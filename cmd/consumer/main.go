@@ -64,6 +64,7 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/pkg/geo"
 	"github.com/warmbly/warmbly/internal/pkg/nodeagent"
+	"github.com/warmbly/warmbly/internal/pkg/nodeauth"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/tasks"
@@ -146,14 +147,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// Event bus + codec. Kafka bootstrap/SASL is only loaded for
-	// EVENTBUS_PROVIDER=kafka; codec.FromEnv owns serialization (Avro pulls
-	// SCHEMA_REGISTRY_URL from env, JSON needs nothing). The bus drives both the
-	// inbound worker-events subscription and outbound publishing, so a NATS +
-	// JSON self-host needs no Kafka or Schema Registry config.
+	// Dual readers retain Kafka credentials until its backlog and rollback window close.
 	var kafkaBootstrapServers string
 	var kafkaSaslConfig *kafka.SASLConfig
-	if config.EventBusProvider() == "kafka" {
+	if config.EventBusUsesKafka() {
 		kafkaBootstrapServers, err = cfg.LoadKafkaBootstrapServers(ctx)
 		if err != nil {
 			log.Fatal(err)
@@ -543,6 +540,7 @@ func main() {
 	}
 
 	jobsService := &jobs.JobsService{
+		CampaignIsolationEnabled:    config.CampaignSendIsolationEnabled(),
 		Bus:                         consumerBus,
 		Codec:                       consumerCodec,
 		UniboxRepository:            uniboxRepo,
@@ -767,6 +765,7 @@ func newConsumerAgent() *nodeagent.Agent {
 		Version:           os.Getenv("WARMBLY_VERSION"),
 		BaseURL:           consumerBackendURL(),
 		Token:             config.NodeAPIToken(),
+		Credential:        nodeauth.FromEnv().Credential,
 		TargetVersionPath: os.Getenv("WARMBLY_TARGET_VERSION_PATH"),
 	})
 }

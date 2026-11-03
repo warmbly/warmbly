@@ -27,6 +27,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/adminoutreach"
 	"github.com/warmbly/warmbly/internal/app/advanced"
 	"github.com/warmbly/warmbly/internal/app/appattest"
+	"github.com/warmbly/warmbly/internal/app/attachmentdownload"
 	"github.com/warmbly/warmbly/internal/app/unsublink"
 	"github.com/warmbly/warmbly/internal/observability/errs"
 
@@ -87,6 +88,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/monitoring"
 	"github.com/warmbly/warmbly/internal/app/nativeactions"
 	"github.com/warmbly/warmbly/internal/app/nodelogs"
+	"github.com/warmbly/warmbly/internal/app/nodescope"
 	"github.com/warmbly/warmbly/internal/app/notification"
 	"github.com/warmbly/warmbly/internal/app/oauth"
 	"github.com/warmbly/warmbly/internal/app/oidcauth"
@@ -162,6 +164,7 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/idtoken"
 	"github.com/warmbly/warmbly/internal/pkg/mailhost"
 	"github.com/warmbly/warmbly/internal/pkg/mailvendor"
+	"github.com/warmbly/warmbly/internal/pkg/servetls"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/scheduler"
@@ -226,10 +229,12 @@ func main() {
 	var fleetNodeRepo repository.FleetNodeRepository
 	var fleetSettingsRepo repository.FleetSettingsRepository
 	var fleetNodeService *fleetnode.Service
+	var nodeScopeService *nodescope.Service
 	var keyStatusDB keystatus.DB
 	var tasksService tasks.TasksService
 	var advancedService advanced.Service
 	var unsubSigner *unsublink.Signer
+	var attachmentDownloads *attachmentdownload.Signer
 	var warmupContentRepo repository.WarmupContentRepository
 	var warmupContentService warmupcontent.Service
 	var creditRepository repository.CreditRepository
@@ -625,14 +630,10 @@ func main() {
 			}
 		}
 
-		// Event bus + codec. Kafka bootstrap/SASL is only loaded for
-		// EVENTBUS_PROVIDER=kafka; the default NATS path needs none of it. The
-		// codec (codec.FromEnv) owns serialization end-to-end — Avro pulls
-		// SCHEMA_REGISTRY_URL from env, JSON needs nothing — so a NATS + JSON
-		// self-host requires no Kafka or Schema Registry config.
+		// Dual readers retain Kafka credentials until its backlog and rollback window close.
 		var kafkaBootstrapServers string
 		var kafkaSaslConfig *kafka.SASLConfig
-		if config.EventBusProvider() == "kafka" {
+		if config.EventBusUsesKafka() {
 			kafkaBootstrapServers, err = cfg.LoadKafkaBootstrapServers(ctx)
 			if err != nil {
 				errs.CaptureFatal(err)
@@ -796,8 +797,7 @@ func main() {
 
 		// Warmup content bank + offline AI generator. The generator rides OpenAI's
 		// Batch API specifically, so it only runs when the selected provider is
-		// OpenAI itself; otherwise the live send path keeps using the static
-		// library and admin generation returns "not configured".
+		// OpenAI itself; otherwise new threads wait for fresh approved content.
 		var generationClient *generation.GenerationClient
 		if (aiProviderName == "" || aiProviderName == "openai") && aiKey != "" {
 			generationClient = generation.NewClient(aiKey)
@@ -919,6 +919,9 @@ func main() {
 		}
 
 		tokenService = token.NewService(primaryDB, tokenRepostory, cache, geoloc, authCfg.AuthSecret)
+		if os.Getenv("CAMPAIGN_ATTACHMENT_DOWNLOAD_PROXY") == "true" {
+			attachmentDownloads = attachmentdownload.New(authCfg.AuthSecret)
+		}
 		adminDevice = admindevice.New(cache, tokenService, oauthPublicBaseURL(apiCfg.Hostname), authCfg.AuthSecret)
 		// A revoked session takes the user's open sockets with it.
 		if streamingPublisher != nil {
@@ -1212,6 +1215,7 @@ func main() {
 		fleetNodeRepo = repository.NewFleetNodeRepository(primaryDB)
 		fleetSettingsRepo = repository.NewFleetSettingsRepository(primaryDB)
 		fleetNodeService = fleetnode.New(fleetNodeRepo, workerRepository, fleetSettingsRepo)
+		nodeScopeService = nodescope.New(repository.NewNodeScopeRepository(primaryDB), cache.Client)
 		// Idle unless a staged rollout was started; every replica may run it.
 		go fleetNodeService.RunRolloutLoop(ctx, 30*time.Second)
 		settingsRegistrar := settings.NewRegistrar(storageBackendRepo)
@@ -1976,6 +1980,8 @@ func main() {
 		// Sending domains: tracking host per domain and the bare-domain redirect.
 		sendingDomainService = sendingdomain.NewService(repository.NewDomainRedirectRepository(primaryDB), emailRepostory, nil, domainProver)
 		sendingDomainService.WireAuditor(auditService)
+		// A website the workspace proves with its TXT record becomes one of its own domains too.
+		ownDomains.WireWebsites(repository.NewWebsiteDomainRepository(primaryDB), domainProver, nil)
 		sendingDomainService.WireOwnDomains(ownDomains)
 		sendingDomainService.WireCustomHosts(customHosts)
 		// A linked self-hosted instance can have Warmbly Cloud serve a redirect instead.
@@ -2560,8 +2566,9 @@ func main() {
 		EmailNotificationService: emailNotificationService,
 
 		// Advanced outreach controls
-		AdvancedService:  advancedService,
-		UnsubscribeLinks: unsubSigner,
+		AdvancedService:     advancedService,
+		UnsubscribeLinks:    unsubSigner,
+		AttachmentDownloads: attachmentDownloads,
 
 		// Warmup health
 		WarmupService:     warmupService,
@@ -2640,6 +2647,7 @@ func main() {
 		FleetNodeRepo:          fleetNodeRepo,
 		FleetSettingsRepo:      fleetSettingsRepo,
 		FleetNodes:             fleetNodeService,
+		NodeScope:              nodeScopeService,
 		KeyStatusDB:            keyStatusDB,
 
 		// Danger zone
@@ -2672,6 +2680,9 @@ func main() {
 		Cache:               authCache,
 		PoolLinkService:     poolLinkService,
 	}
+	if fleetNodeService != nil {
+		m.NodeCredentials = fleetNodeService
+	}
 
 	oidcH := &middleware.OidcHandler{
 		ServiceAccount: serviceAccount,
@@ -2684,19 +2695,30 @@ func main() {
 
 	router := api.Run(h, m, oidcH, addr, ginMode, allowedOrigins)
 
-	srv := &http.Server{
-		Addr:    addr,
-		Handler: router,
+	tlsListen, err := servetls.FromEnv(os.Getenv)
+	if err != nil {
+		log.Fatalf("Invalid TLS listener setting: %v", err)
+	}
+	srv, tlsSrv, err := tlsListen.Servers(addr, router)
+	if err != nil {
+		log.Fatalf("TLS listener: %v", err)
+	}
+	servers := []*http.Server{srv}
+	if tlsSrv != nil {
+		servers = append(servers, tlsSrv)
+		if exp := servetls.Expiry(tlsSrv.TLSConfig); time.Until(exp) < 30*24*time.Hour {
+			log.Printf("TLS listener certificate expires %s; replace it before then", exp.Format(time.RFC3339))
+		}
 	}
 
-	// Start server in a goroutine
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server error: %v", err)
-		}
-	}()
-
-	log.Println("Backend started on", addr)
+	for _, s := range servers {
+		go func(s *http.Server) {
+			if err := servetls.ListenAndServe(s); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("Server error: %v", err)
+			}
+		}(s)
+		log.Println("Backend started on", s.Addr)
+	}
 
 	// Wait for interrupt signal for graceful shutdown
 	sigCh := make(chan os.Signal, 1)
@@ -2723,8 +2745,10 @@ func main() {
 			}
 		}()
 	}
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("Server shutdown error: %v", err)
+	for _, s := range servers {
+		if err := s.Shutdown(shutdownCtx); err != nil {
+			log.Printf("Server shutdown error: %v", err)
+		}
 	}
 	drained.Wait()
 

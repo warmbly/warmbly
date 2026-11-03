@@ -13,6 +13,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/apollo"
 	"github.com/warmbly/warmbly/internal/app/appattest"
 	"github.com/warmbly/warmbly/internal/app/appdirectory"
+	"github.com/warmbly/warmbly/internal/app/attachmentdownload"
 	"github.com/warmbly/warmbly/internal/app/audit"
 	"github.com/warmbly/warmbly/internal/app/auth"
 	"github.com/warmbly/warmbly/internal/app/behavior"
@@ -49,6 +50,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/mcp"
 	"github.com/warmbly/warmbly/internal/app/monitoring"
 	"github.com/warmbly/warmbly/internal/app/nodelogs"
+	"github.com/warmbly/warmbly/internal/app/nodescope"
 	"github.com/warmbly/warmbly/internal/app/notification"
 	"github.com/warmbly/warmbly/internal/app/oauth"
 	"github.com/warmbly/warmbly/internal/app/opsnotify"
@@ -105,9 +107,10 @@ import (
 )
 
 type Handler struct {
-	AuthService    auth.AuthService
-	TokenService   token.TokenService
-	PasskeyService passkey.Service
+	AuthService         auth.AuthService
+	TokenService        token.TokenService
+	AttachmentDownloads *attachmentdownload.Signer
+	PasskeyService      passkey.Service
 	// AppAttestService registers native app keys. Nil when no app id is configured.
 	AppAttestService *appattest.Service
 
@@ -201,6 +204,8 @@ type Handler struct {
 	// Fleet. Nodes enrol with the join token and pull everything else; the
 	// control plane never reaches into a machine.
 	FleetNodes *fleetnode.Service
+	// NodeScope binds a worker node's internal calls to its assignment; nil binds nothing.
+	NodeScope *nodescope.Service
 	// KeyStatusDB is the pool the admin key status scans read through. Nil turns the page off.
 	KeyStatusDB       keystatus.DB
 	NodeLogs          nodelogs.Store
