@@ -79,7 +79,7 @@ The invite-time role can be changed inline from the roster later, so it is fine 
 
 Two things work differently when you run Warmbly yourself.
 
-**An invited person creates their account from the invitation link.** A self-hosted instance ships with signups closed to the public (`DISABLE_REGISTRATION=invite_only`), so visiting the sign-up form directly is refused. The invitation link carries the token that permits the signup, which is why the flow works: the invitee opens the link, clicks **Create an account**, and lands inside your workspace rather than in a new one.
+**An invited person creates their account from the invitation link.** A self-hosted instance ships with signups closed to the public (`DISABLE_REGISTRATION=invite_only`), so visiting the sign-up form directly is refused. The invitation link carries the token that permits the signup. A new invitee opens the link, clicks **Create account and join**, and chooses their own password to join your workspace rather than create a new one. An invitation does not create an account or password by itself, so password reset cannot help someone who has not registered yet. People who already have an account choose **Already have an account? Sign in**. Both paths, including switching away from another signed-in account, keep the invited address and invitation context.
 
 **Invitations may not arrive by email.** Platform mail defaults to a transport that writes messages to the backend log instead of delivering them, so copying the invite link is the path rather than the fallback. The members page shows an amber notice above the **Emails** field when the server reports that mail is not delivered, telling you to invite the person and then copy the link from their row under **Pending invitations**.
 

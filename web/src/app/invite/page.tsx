@@ -55,6 +55,7 @@ export default function InviteAcceptPage() {
         email: invitedEmail || undefined,
         next: "/app/emails",
     };
+    const signInSearch = { ...registerSearch, next: nextPath };
     const signupClosed = authConfig.registration === "true";
     const signedInEmail = me.data?.email ?? "";
     const wrongAccount =
@@ -66,7 +67,7 @@ export default function InviteAcceptPage() {
 
     async function onSwitchAccount() {
         await logout.mutateAsync();
-        navigate({ to: "/auth/login", search: { next: nextPath }, replace: true });
+        navigate({ to: "/auth/login", search: signInSearch, replace: true });
     }
 
     async function onAccept() {
@@ -189,29 +190,37 @@ export default function InviteAcceptPage() {
                                 <div className="space-y-2">
                                     <p className="text-[12px] text-slate-500 flex items-center gap-1.5">
                                         <MailIcon className="w-3.5 h-3.5 shrink-0" />
-                                        Sign in or create an account with <span className="font-medium text-slate-700">{preview.data.email}</span> to join.
+                                        Use <span className="font-medium text-slate-700">{preview.data.email}</span> to join.
                                     </p>
-                                    <Link
-                                        to="/auth/login"
-                                        search={{ next: nextPath }}
-                                        className="w-full h-9 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[13px] font-medium inline-flex items-center justify-center transition-colors"
-                                    >
-                                        Sign in to accept
-                                    </Link>
                                     {signupClosed ? (
                                         <p className="text-[12px] text-slate-500 leading-relaxed">
                                             This server is not accepting new accounts. Ask the administrator who
                                             invited you.
                                         </p>
                                     ) : (
-                                        <Link
-                                            to="/auth/register"
-                                            search={registerSearch}
-                                            className="w-full h-9 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[13px] font-medium inline-flex items-center justify-center transition-colors"
-                                        >
-                                            Create an account
-                                        </Link>
+                                        <>
+                                            <p className="text-[12px] text-slate-500 leading-relaxed">
+                                                New here? Create an account to choose your password and join.
+                                                If you already have an account, sign in below.
+                                            </p>
+                                            <Link
+                                                to="/auth/register"
+                                                search={registerSearch}
+                                                className="w-full h-9 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[13px] font-medium inline-flex items-center justify-center transition-colors"
+                                            >
+                                                Create account and join
+                                            </Link>
+                                        </>
                                     )}
+                                    <Link
+                                        to="/auth/login"
+                                        search={signInSearch}
+                                        className={`w-full h-9 rounded-md text-[13px] font-medium inline-flex items-center justify-center transition-colors ${signupClosed
+                                            ? "bg-sky-600 hover:bg-sky-700 text-white"
+                                            : "border border-slate-200 bg-white hover:bg-slate-50 text-slate-700"}`}
+                                    >
+                                        {signupClosed ? "Sign in to accept" : "Already have an account? Sign in"}
+                                    </Link>
                                 </div>
                             )}
                         </div>
