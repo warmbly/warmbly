@@ -45,6 +45,10 @@ type langRules struct {
 	// conditionals and contrasts qualify only this language's interest phrases, because the
 	// words mean something else elsewhere ("als" is German "than", "mais" is Portuguese "more").
 	conditionals, contrasts []string
+	// negators add this language's own negating words to the shared set, so "mai" stays Italian and is not French "May".
+	negators []string
+	// conditionAfter also reads a condition later in the phrase's sentence, which DE, FR and ES never did.
+	conditionAfter bool
 }
 
 var baseRules = langRules{
@@ -230,8 +234,10 @@ var languageRules = map[string]langRules{
 			"envie mais informações", "envie-me mais informações", "me envie mais informações",
 			"quanto custa", "qual é o preço", "qual o valor",
 		},
-		conditionals: []string{"se", "caso"},
-		contrasts:    []string{"mas", "porém", "contudo"},
+		conditionals:   []string{"se", "caso"},
+		negators:       []string{"nem", "jamais"},
+		conditionAfter: true,
+		contrasts:      []string{"mas", "porém", "contudo"},
 	},
 	"it": {
 		quote:      []quoteMarker{{re: headerBlock(`da`, `inviato|data`)}},
@@ -255,8 +261,10 @@ var languageRules = map[string]langRules{
 			"mandatemi maggiori informazioni", "inviatemi maggiori informazioni", "quanto costa",
 			"qual è il prezzo",
 		},
-		conditionals: []string{"se", "qualora"},
-		contrasts:    []string{"ma", "però", "tuttavia"},
+		conditionals:   []string{"se", "qualora"},
+		negators:       []string{"nemmeno", "mai"},
+		conditionAfter: true,
+		contrasts:      []string{"ma", "però", "tuttavia"},
 	},
 	"nl": {
 		quote:      []quoteMarker{{re: headerBlock(`van`, `verzonden|datum`)}},
@@ -279,8 +287,10 @@ var languageRules = map[string]langRules{
 			"stuur me meer informatie", "stuur mij meer informatie", "stuur ons meer informatie",
 			"wat kost het", "wat zijn de kosten",
 		},
-		conditionals: []string{"als", "indien", "mits"},
-		contrasts:    []string{"maar", "echter"},
+		conditionals:   []string{"als", "indien", "mits"},
+		negators:       []string{"nooit"},
+		conditionAfter: true,
+		contrasts:      []string{"maar", "echter"},
 	},
 	"sv": {
 		quote:      []quoteMarker{nordicAttribution, {re: headerBlock(`från`, `skickat|datum`)}},
@@ -543,6 +553,9 @@ type phrase struct {
 	unlessNextWord     string
 	// conditionals are the phrase's own language's, on top of sharedConditionals; contrasts are its language's.
 	conditionals, contrasts map[string]bool
+	// negators are the phrase's own language's, on top of the shared negators.
+	negators   map[string]bool
+	checkAfter bool
 }
 
 // negators are the words that, earlier in the sentence, turn an interest phrase around.
@@ -558,7 +571,7 @@ var sharedConditionals = map[string]bool{"si": true, "wenn": true, "falls": true
 var politeConditions = map[string]bool{"possivel": true, "possibile": true, "mogelijk": true}
 
 // negatedOrConditionalAt keeps a qualified phrase from counting as definite interest.
-func negatedOrConditionalAt(text string, start int, conditionals map[string]bool) bool {
+func negatedOrConditionalAt(text string, start int, conditionals, own map[string]bool) bool {
 	head := text[:start]
 	if i := strings.LastIndexAny(head, ".!?;"); i >= 0 {
 		head = head[i+1:]
@@ -573,7 +586,7 @@ func negatedOrConditionalAt(text string, start int, conditionals map[string]bool
 			return true
 		}
 		for _, part := range strings.Split(word, "'") {
-			if negators[accentFolder.Replace(part)] || sharedConditionals[part] {
+			if negators[accentFolder.Replace(part)] || own[accentFolder.Replace(part)] || sharedConditionals[part] {
 				return true
 			}
 			if conditionals[accentFolder.Replace(part)] && !(i+1 < len(words) && politeConditions[accentFolder.Replace(words[i+1])]) {
@@ -612,10 +625,10 @@ func conditionalAfter(text string, end int, own map[string]bool) bool {
 }
 
 // refusedAfter reports a contrast of the phrase's language and then a negator later in the reply ("me interesa mucho, pero no ahora").
-func refusedAfter(text string, end int, contrasts map[string]bool) bool {
+func refusedAfter(text string, end int, contrasts, own map[string]bool) bool {
 	contrast := false
 	for _, word := range strings.FieldsFunc(text[end:], func(r rune) bool { return !unicode.IsLetter(r) }) {
-		if contrast && negators[word] {
+		if contrast && (negators[word] || own[word]) {
 			return true
 		}
 		contrast = contrast || contrasts[word]
@@ -663,7 +676,7 @@ func (p phrase) in(text, folded string) bool {
 			if p.negatable && !p.asWritten {
 				originalStart, originalEnd = unfoldedOffset(original, start), unfoldedOffset(original, end)
 			}
-			if !p.negatable || !(negatedOrConditionalAt(original, originalStart, p.conditionals) || conditionalAfter(original, originalEnd, p.conditionals) || refusedAfter(text, end, p.contrasts) || (p.postverbalNegation && frenchNegatedAfter(text, end))) {
+			if !p.negatable || !(negatedOrConditionalAt(original, originalStart, p.conditionals, p.negators) || (p.checkAfter && conditionalAfter(original, originalEnd, p.conditionals)) || refusedAfter(text, end, p.contrasts, p.negators) || (p.postverbalNegation && frenchNegatedAfter(text, end))) {
 				return true
 			}
 		}
@@ -741,12 +754,12 @@ func compileRules(parts []langRules) *ruleSet {
 		for _, n := range p.negative {
 			rs.negative = append(rs.negative, phrase{text: accentFolder.Replace(strings.ToLower(n)), bounded: i > 0})
 		}
-		conditionals, contrasts := foldedSet(p.conditionals), foldedSet(p.contrasts)
+		conditionals, contrasts, negs := foldedSet(p.conditionals), foldedSet(p.contrasts), foldedSet(p.negators)
 		for _, pos := range p.positive {
-			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, postverbalNegation: p.postverbalNegation, conditionals: conditionals, contrasts: contrasts})
+			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, postverbalNegation: p.postverbalNegation, conditionals: conditionals, contrasts: contrasts, negators: negs, checkAfter: p.conditionAfter})
 		}
 		for _, pos := range p.positiveRequests {
-			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, conditionals: conditionals, contrasts: contrasts})
+			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, conditionals: conditionals, contrasts: contrasts, negators: negs, checkAfter: p.conditionAfter})
 		}
 		for _, pos := range p.positiveAsWritten {
 			rs.positive = append(rs.positive, phrase{text: strings.ToLower(pos), bounded: true, negatable: true, asWritten: true})
