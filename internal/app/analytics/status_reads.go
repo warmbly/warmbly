@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/app/behavior"
 	"github.com/warmbly/warmbly/internal/app/warmupramp"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -27,6 +28,7 @@ type statusReads struct {
 	sendHoldsUnavailable bool
 	sendPauses           map[uuid.UUID]models.SendPauseInfo
 	campaignSends        map[uuid.UUID]int
+	warmupPlans          map[uuid.UUID]*models.DailyPlan
 }
 
 // campaignLoadFor is the load an Automatic mailbox's warmup yields to, the same
@@ -35,7 +37,7 @@ func (r *statusReads) campaignLoadFor(email *models.Email, inCampaign bool) warm
 	if !inCampaign || !email.WarmupAuto() {
 		return warmupramp.Load{}
 	}
-	return warmupramp.Load{CampaignPerDay: r.campaignSends[email.ID], Slots: warmupramp.SlotsFor(email)}
+	return warmupramp.Load{CampaignPerDay: r.campaignSends[email.ID], Slots: warmupramp.SlotsFor(email, r.warmupPlans[email.ID])}
 }
 
 // loadStatusReads reads the signals for emails, asking each query only for the
@@ -72,6 +74,7 @@ func (s *analyticsService) loadStatusReads(ctx context.Context, emails []models.
 	}
 
 	var pooled, unpooled, warming, failing, coldRamp, auto []uuid.UUID
+	var autoEmails []models.Email
 	for i := range emails {
 		e := &emails[i]
 		if participants[e.ID] != nil {
@@ -86,6 +89,7 @@ func (s *analyticsService) loadStatusReads(ctx context.Context, emails []models.
 			warming = append(warming, e.ID)
 			if e.WarmupAuto() {
 				auto = append(auto, e.ID)
+				autoEmails = append(autoEmails, *e)
 			}
 			if e.TestSendingAllowed() {
 				failing = append(failing, e.ID)
@@ -112,6 +116,7 @@ func (s *analyticsService) loadStatusReads(ctx context.Context, emails []models.
 			reads.campaignSends = m
 		}
 	}
+	reads.warmupPlans = s.warmupPlans(ctx, autoEmails, reads.now)
 	if reader, ok := s.warmupRepo.(interface {
 		NextWarmupSends(context.Context, []uuid.UUID) (map[uuid.UUID]time.Time, error)
 	}); ok && len(warming) > 0 {
@@ -186,4 +191,38 @@ func (r *rampReads) SumWarmupSentSince(ctx context.Context, accountID uuid.UUID,
 		return n, nil
 	}
 	return r.fallback.SumWarmupSentSince(ctx, accountID, since)
+}
+
+// warmupPlans rolls today's sending plan for each mailbox on one, the plan the
+// scheduler's slot count reads. Rolled from the profile, so nothing is written.
+func (s *analyticsService) warmupPlans(ctx context.Context, emails []models.Email, now time.Time) map[uuid.UUID]*models.DailyPlan {
+	if s.behaviorSvc == nil || len(emails) == 0 {
+		return nil
+	}
+	plans := make(map[uuid.UUID]*models.DailyPlan, len(emails))
+	for id, r := range s.behaviorSvc.ResolveMany(ctx, emails) {
+		if !r.Enabled {
+			continue
+		}
+		days := 0
+		for i := range emails {
+			if emails[i].ID == id {
+				days = emails[i].WarmupDays
+				break
+			}
+		}
+		plan := behavior.NewStandalone(r.Behavior, r.Loc).ForWarmup(days).PlanOn(behavior.PlanDateFor(now, r.Loc))
+		plans[id] = &plan
+	}
+	return plans
+}
+
+// WireBehavior attaches the sending plans the Automatic warmup slot count reads.
+func (s *analyticsService) WireBehavior(svc behavior.Service) {
+	s.behaviorSvc = svc
+}
+
+// BehaviorAware is the optional capability the caller uses to attach it.
+type BehaviorAware interface {
+	WireBehavior(svc behavior.Service)
 }

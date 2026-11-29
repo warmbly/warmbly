@@ -174,7 +174,14 @@ func warmupOnDay(p *projectedSender, localNoon time.Time, inCampaign bool) (int,
 	}
 	n := warmupramp.Target(a.WarmupBase, a.WarmupIncrease, a.WarmupMax, days)
 	if inCampaign && a.WarmupAuto() {
-		n = warmupramp.Share(n, warmupramp.Load{CampaignPerDay: p.cap + int(math.Round(p.other)), Slots: warmupramp.SlotsFor(&a)})
+		// The cap already holds the other campaigns' share; a sending plan's daily target lowers it.
+		campaign := p.cap
+		if p.bhv.Enabled {
+			if cold := p.bhv.PlanOn(behavior.PlanDateFor(localNoon, p.bhv.Loc)); cold.IsWorkingDay && cold.DailyLimit < campaign {
+				campaign = cold.DailyLimit
+			}
+		}
+		n = warmupramp.Share(n, warmupramp.Load{CampaignPerDay: campaign, Slots: warmupramp.SlotsFor(&a, warmupPlan(bhv, localNoon))})
 	}
 	n = warmupramp.Apply(n, warmupramp.HealthVolumeMultiplier(p.health))
 	startMin, endMin := parseTimeOfDay(a.WarmupStartTime), parseTimeOfDay(a.WarmupEndTime)

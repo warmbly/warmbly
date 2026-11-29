@@ -107,7 +107,7 @@ export function MailboxMix({ e, limit, className }: { e: CampaignEstimateResult;
                     )}
                     <Point>
                         A placement reading needs 20 delivered warmup emails in 7 days at Google, Microsoft and Yahoo
-                        {now * 7 < 20 ? `, more than ${now} a day can reach` : ""}.
+                        {w.per_day * 7 < 20 * w.mailboxes ? `, more than ${now} a day can reach` : ""}.
                     </Point>
                     <Point>Warmup shares the gap between sends with the campaign, and this estimate counts it.</Point>
                     <Point>When no campaign uses the mailbox any more, warmup goes back to its own schedule.</Point>

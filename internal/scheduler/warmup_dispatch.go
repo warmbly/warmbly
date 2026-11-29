@@ -64,7 +64,11 @@ func (s *schedulerService) WarmupExecutionNotBefore(ctx context.Context, id, tas
 	if a.Warmup != nil {
 		anchor = *a.Warmup
 	}
-	plan := warmupramp.Resolve(ctx, s.warmupRepo, warmupramp.Input{AccountID: id, WarmupStart: anchor, ActivelyWarming: a.IsWarmingActive(), Base: a.WarmupBase, Increase: a.WarmupIncrease, Max: a.WarmupMax, Health: health.HealthState, Now: now, Load: warmupramp.CampaignLoad(ctx, s.campaignRepo, a)})
+	load, err := warmupramp.CampaignLoad(ctx, s.campaignRepo, a, warmupPlan(bhv, now))
+	if err != nil {
+		return time.Time{}, err
+	}
+	plan := warmupramp.Resolve(ctx, s.warmupRepo, warmupramp.Input{AccountID: id, WarmupStart: anchor, ActivelyWarming: a.IsWarmingActive(), Base: a.WarmupBase, Increase: a.WarmupIncrease, Max: a.WarmupMax, Health: health.HealthState, Now: now, Load: load})
 	target := plan.Target
 	if a.IsWarmingActive() && target > 0 {
 		varied := max(a.WarmupBase, int(float64(target)*dailyVolumeFactor(id, now.In(loadLocation(a.ClockTimezone())))+0.5))

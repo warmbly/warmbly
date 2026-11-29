@@ -1608,7 +1608,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                         <ShieldCheckIcon className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
                         <p className="text-[11.5px] text-sky-900/90 leading-relaxed">
                             {autoVolume
-                                ? "This mailbox is in a live campaign. Automatic warmup gives the campaign the send slots it needs each day and keeps enough warmup running to keep inbox placement measured."
+                                ? "This mailbox is in a live campaign. Automatic warmup gives the campaign the send slots it needs each day and keeps at least three warmup emails a day going."
                                 : "This mailbox is in a live campaign. Manual warmup keeps your ramp, and warmup and campaign emails share the minimum gap, so a high maximum leaves fewer slots for the campaign."}
                         </p>
                     </div>

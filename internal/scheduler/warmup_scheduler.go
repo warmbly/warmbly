@@ -149,6 +149,9 @@ func (s *schedulerService) CalculateNextWarmupTime(ctx context.Context, accountI
 	if account.Warmup != nil {
 		rampAnchor = *account.Warmup
 	}
+	// A failed campaign read places no load here: this only parks the next
+	// slot, and the dispatch gate re-reads it and refuses to send on an error.
+	load, _ := warmupramp.CampaignLoad(ctx, s.campaignRepo, account, warmupPlan(bhv, time.Now()))
 	plan := warmupramp.Resolve(ctx, s.warmupRepo, warmupramp.Input{
 		AccountID:       accountID,
 		WarmupStart:     rampAnchor,
@@ -158,7 +161,7 @@ func (s *schedulerService) CalculateNextWarmupTime(ctx context.Context, accountI
 		Max:             account.WarmupMax,
 		Health:          healthState,
 		Now:             time.Now(),
-		Load:            warmupramp.CampaignLoad(ctx, s.campaignRepo, account),
+		Load:            load,
 	})
 	targetVolume := plan.Target
 	if plan.Cut() {
