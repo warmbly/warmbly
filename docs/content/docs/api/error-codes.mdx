@@ -880,6 +880,9 @@ The [social accounts](/guides/social/) routes (`/social/*`, see [social](/api/en
 |--------|--------|---------|
 | `social_invalid_request` | 400 | A value is malformed or out of range: a `query` that is not a JSON object, a time zone that is not one, an empty sign-in, or a limit above its ceiling (`details.fields` names those). The `message` says which |
 | `social_acknowledgement_required` | 400 | `POST /social/connections` without `acknowledged: true` |
+| `invalid_account_id`, `invalid_contact_id` | 400 | An `account_id` or `contact_id` query parameter on a social route is not a UUID |
+| `invalid_channel` | 400 | `GET /social/conversations` was given a `channel` other than `linkedin`, `instagram`, `whatsapp`, `telegram` or `facebook` |
+| `invalid_limit` | 400 | A social list route was sent a `limit` outside 1 to 100 |
 | `invalid_social_handle` | 400 | A handle in a contact's `social` map does not fit its channel, or names a consent basis the channel does not take. Send a LinkedIn profile address or public id; an Instagram username, profile address or numeric id; a WhatsApp phone number in international format (`+` and the country code); a Telegram `@username`, `t.me` link or numeric id (not a phone number); or a Facebook numeric id, `profile.php?id=` address or `/people/…/<id>` address (not a vanity name). Also answered by contact create, update and import |
 | `social_plan_required` | 402 | Connecting an account Warmbly bills needs a Warmbly plan. Choose a plan, or link a GraphKit workspace |
 | `social_checkout_required` | 402 | The linked GraphKit workspace's plan has no free seat. `details.url` is GraphKit's billing page |

@@ -136,6 +136,10 @@
     {
       "name": "store",
       "description": "Store: buy and renew domains and Google Workspace or Microsoft 365 mailboxes, connect domains registered elsewhere, and manage their DNS."
+    },
+    {
+      "name": "social",
+      "description": "Social accounts: LinkedIn, Instagram, WhatsApp, Telegram and Facebook accounts run through GraphKit, their conversations, voice note recordings, and LinkedIn lead search and import."
     }
   ],
   "paths": {
@@ -4576,7 +4580,28 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Campaign"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Campaign"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "social_account_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "description": "The social accounts that run the campaign's social steps. Absent without the social add-on."
+                        },
+                        "social_missing_handle_count": {
+                          "type": "integer",
+                          "description": "Leads with no handle on a channel the campaign's social steps use, or no consent basis on a channel that needs one; they skip those steps."
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -56245,6 +56270,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "store_sales_paused while new purchases are paused, or mailbox_orders_paused for a quote with mailboxes while new mailbox orders are paused; nothing is charged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -56350,6 +56385,16 @@
           },
           "429": {
             "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "store_sales_paused for a quote that has not made an order yet while new purchases are paused, or mailbox_orders_paused for an order with mailboxes while new mailbox orders are paused; nothing is charged.",
             "content": {
               "application/json": {
                 "schema": {
@@ -57245,6 +57290,16 @@
           },
           "429": {
             "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "store_sales_paused while new purchases are paused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -58717,6 +58772,4459 @@
           },
           "429": {
             "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/status": {
+      "get": {
+        "operationId": "social_get_status",
+        "summary": "Get the social add-on status",
+        "description": "Whether social accounts are available, the workspace's mode (managed seats or a linked GraphKit workspace), whether it can buy, the price and the connected account count. Answers available false when the instance has no GraphKit connection. Scope READ_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/channels": {
+      "get": {
+        "operationId": "social_list_channels",
+        "summary": "List social channels",
+        "description": "What each channel can do: sign-in methods, step actions, branch signals, consent bases and copy limits. Scope READ_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialChannelList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/audio": {
+      "post": {
+        "operationId": "social_upload_audio",
+        "summary": "Upload a voice note recording",
+        "description": "Uploads the recording a voice note step or reply sends. Multipart: file (at most 16 MiB) and duration_seconds (1 to 300, no longer than the channel's voice_note_max_seconds). Scope MANAGE_SOCIAL, org permission manage_campaigns.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "duration_seconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 300
+                  }
+                },
+                "required": [
+                  "file",
+                  "duration_seconds"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAudio"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/audio/{audio_id}": {
+      "delete": {
+        "operationId": "social_delete_audio",
+        "summary": "Delete a voice note recording",
+        "description": "Deletes a recording. Refused while a queued step still uses it. Scope MANAGE_SOCIAL, org permission manage_campaigns.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "audio_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The recording is still used by a queued step.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/link": {
+      "post": {
+        "operationId": "social_start_link",
+        "summary": "Start linking a GraphKit workspace",
+        "description": "Answers GraphKit's page where the customer approves a workspace they administer; it returns to /app/settings/social?link_session=…&status=linked|cancelled on the dashboard. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialLinkStart"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_mode_conflict: accounts Warmbly bills are connected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "social_unlink",
+        "summary": "Unlink the GraphKit workspace",
+        "description": "Removes the linked accounts from Warmbly, leaving them in GraphKit. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/link/{session}/complete": {
+      "post": {
+        "operationId": "social_complete_link",
+        "summary": "Complete linking a GraphKit workspace",
+        "description": "Reads the link session back and answers with the status; repeating it changes nothing. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_mode_conflict: accounts Warmbly bills are connected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/connect-quote": {
+      "get": {
+        "operationId": "social_get_connect_quote",
+        "summary": "Price a social account connection",
+        "description": "What connecting an account costs now. A reconnect (account_id set), a linked workspace and an instance that charges nothing are free. Scope READ_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The account to reconnect; not a UUID answers 400 invalid_account_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialConnectQuote"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/connections": {
+      "post": {
+        "operationId": "social_create_connection",
+        "summary": "Start connecting a social account",
+        "description": "Starts a connect or reconnect session. A new account Warmbly bills needs accept true and a paid plan, and charges its first month now from the balance and the saved card; a session that ends failed, cancelled or expired refunds it in full. Send an Idempotency-Key so a retry never charges twice. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing. A session needs a recent confirmation (POST /auth/reauth); API keys and OAuth tokens skip it.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialConnectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialConnectResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_acknowledgement_required without acknowledged true, social_invalid_request or invalid_body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "social_plan_required, social_checkout_required (details.url), payment_method_required, insufficient_balance or a card refusal; nothing is charged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission, or store_managed_by_partner when the workspace's seats are bought through its partner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_accept_required (details.quote) when the charge was not accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/connections/{session}": {
+      "get": {
+        "operationId": "social_get_connection",
+        "summary": "Get a connect session",
+        "description": "Poll it about every 2 seconds on a qr_code or pairing_code checkpoint. Scope READ_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialConnectSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "social_cancel_connection",
+        "summary": "Cancel a connect session",
+        "description": "Cancels the session; a charge it took is refunded in full. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/connections/{session}/sign-in": {
+      "post": {
+        "operationId": "social_connection_sign_in",
+        "summary": "Sign in on a connect session",
+        "description": "Sends the sign-in with the fields its method uses. The credentials go to GraphKit once and are never stored. Scope MANAGE_SOCIAL, org permission manage_emails. Idempotency-Key is ignored: the credentials go to GraphKit once and no copy of the request or answer is kept.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialSignInRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialConnectSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_session_expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "social_sign_in_failed: the network refused the sign-in; a session takes at most 5 attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "social_too_many_sign_ins, or rate limited. Wait for Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/connections/{session}/answer": {
+      "post": {
+        "operationId": "social_connection_answer",
+        "summary": "Answer a sign-in checkpoint",
+        "description": "Answers the checkpoint the session is on with the field it asks for. Scope MANAGE_SOCIAL, org permission manage_emails. Idempotency-Key is ignored: the credentials go to GraphKit once and no copy of the request or answer is kept.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialCheckpointAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialConnectSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_session_expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "social_sign_in_failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/connections/{session}/method": {
+      "post": {
+        "operationId": "social_connection_method",
+        "summary": "Choose a checkpoint method",
+        "description": "Chooses how a checkpoint is delivered. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialCheckpointMethod"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialConnectSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_session_expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/connections/{session}/resend": {
+      "post": {
+        "operationId": "social_connection_resend",
+        "summary": "Resend a checkpoint code",
+        "description": "Sends the checkpoint's code again when can_resend is true. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialConnectSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_session_expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/accounts": {
+      "get": {
+        "operationId": "social_list_accounts",
+        "summary": "List social accounts",
+        "description": "The workspace's social accounts on every channel. Scope READ_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from pagination.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "description": "1 to 100; outside answers 400 invalid_limit."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccountList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/accounts/{id}": {
+      "get": {
+        "operationId": "social_get_account",
+        "summary": "Get a social account",
+        "description": "One social account with its limits, usage, capabilities and billing. Scope READ_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccount"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "social_update_account",
+        "summary": "Update a social account",
+        "description": "Changes the account's daily and weekly limits, working hours, time zone, warmup and invite withdrawal. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialAccountPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_state_conflict or account_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "social_remove_account",
+        "summary": "Remove a social account",
+        "description": "Removes the account. The month in progress is not refunded; a month charged ahead that has not started is. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing. A session needs a recent confirmation (POST /auth/reauth); API keys and OAuth tokens skip it.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission, or store_managed_by_partner when the workspace's seats are bought through its partner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/accounts/{id}/pause": {
+      "post": {
+        "operationId": "social_pause_account",
+        "summary": "Pause a social account",
+        "description": "Pauses the account at GraphKit until it is resumed. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_state_conflict or account_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/accounts/{id}/resume": {
+      "post": {
+        "operationId": "social_resume_account",
+        "summary": "Resume a social account",
+        "description": "Resumes a paused account. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "social_unpaid: the account was paused because its month went unpaid; paying the month resumes it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_state_conflict or account_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/accounts/{id}/resync": {
+      "post": {
+        "operationId": "social_resync_account",
+        "summary": "Resync a social account",
+        "description": "Asks GraphKit to resync the account and answers with what it holds. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_state_conflict or account_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/search/catalog": {
+      "get": {
+        "operationId": "social_search_catalog",
+        "summary": "Get the LinkedIn search catalog",
+        "description": "Each search source with its groups, filters and cap, as {\"data\": [...]}. Scope READ_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSearchCatalog"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/search": {
+      "post": {
+        "operationId": "social_search",
+        "summary": "Search LinkedIn",
+        "description": "Runs a LinkedIn lead search from a LinkedIn account. Each hit carries warmbly: the matching contact, its campaigns and the outreach so far. Scope READ_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSearchPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "account_unavailable, licence_required, search_limit_reached or stale_cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable or search_busy (Retry-After).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/search/typeahead": {
+      "get": {
+        "operationId": "social_search_typeahead",
+        "summary": "Look up search filter values",
+        "description": "Values for one filter of a search source. Scope READ_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Not a UUID answers 400 invalid_account_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialTypeaheadList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "account_unavailable, licence_required, search_limit_reached or stale_cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable or search_busy (Retry-After).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/search/parse-url": {
+      "post": {
+        "operationId": "social_search_parse_url",
+        "summary": "Turn a LinkedIn search URL into a query",
+        "description": "Answers {\"query\"} for a LinkedIn or Sales Navigator search address. Scope READ_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialParseURLRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialParsedQuery"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/search/ai": {
+      "post": {
+        "operationId": "social_search_ai",
+        "summary": "Build a LinkedIn query from a prompt",
+        "description": "Builds or edits a search query from plain language, charged to the AI balance. Send an Idempotency-Key so a retry is charged once. Scope READ_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialAIRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAIResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "The AI balance is empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The AI spend limit was reached, or rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable or ai_unavailable; nothing was charged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/search/import": {
+      "post": {
+        "operationId": "social_search_import",
+        "summary": "Import LinkedIn search results as contacts",
+        "description": "Updates contacts matched by their LinkedIn handle (or keeps them with skip_existing) and adds them to the segments, categories and campaigns; a person with no contact is counted in no_email. At most 500 at once. With find_emails true it runs in the background, looks up a work email through the lead finder, charged only for an address that verifies, and answers 202 {\"import_id\"}. Scope MANAGE_SOCIAL, org permission manage_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialImportResult"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted: the import runs in the background; follow it at GET /social/imports/{id} or SOCIAL_IMPORT_UPDATED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "import_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "import_id"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "insufficient_balance for the email lookups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "account_unavailable, licence_required, search_limit_reached or stale_cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable, search_busy, or linkedin_email_finder_unavailable with find_emails on an instance without the lead finder.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/imports/{id}": {
+      "get": {
+        "operationId": "social_get_import",
+        "summary": "Get a LinkedIn import",
+        "description": "A background import's progress. Scope READ_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialImport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/contacts/{contact_id}/activity": {
+      "get": {
+        "operationId": "social_get_contact_activity",
+        "summary": "Get a contact's social activity",
+        "description": "The contact's social campaign steps on every channel, newest first, and their social conversations. Scope READ_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialContactActivity"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/saved-searches": {
+      "get": {
+        "operationId": "social_list_saved_searches",
+        "summary": "List saved LinkedIn searches",
+        "description": "The workspace's saved searches. Scope READ_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from pagination.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "description": "1 to 100; outside answers 400 invalid_limit."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSavedSearchList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "social_create_saved_search",
+        "summary": "Save a LinkedIn search",
+        "description": "Saves a query under a name. Scope MANAGE_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialSavedSearchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSavedSearch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/saved-searches/{id}": {
+      "patch": {
+        "operationId": "social_update_saved_search",
+        "summary": "Update a saved LinkedIn search",
+        "description": "Renames it or replaces its query. Scope MANAGE_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialSavedSearchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSavedSearch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "social_delete_saved_search",
+        "summary": "Delete a saved LinkedIn search",
+        "description": "Deletes it. Scope MANAGE_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content."
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/profiles": {
+      "get": {
+        "operationId": "social_get_profile",
+        "summary": "Get a social profile",
+        "description": "One profile on the account's channel. Scope READ_SOCIAL, org permission view_contacts.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "recipient",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The profile's handle, public id or address."
+          },
+          {
+            "name": "identifier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Accepted in place of recipient."
+          },
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Not a UUID answers 400 invalid_account_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "account_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "recipient_invalid: the profile does not exist or cannot be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/conversations": {
+      "get": {
+        "operationId": "social_list_conversations",
+        "summary": "List social conversations",
+        "description": "Social conversations, newest first. Scope READ_SOCIAL, org permission access_unibox.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "contact_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "linkedin",
+                "instagram",
+                "whatsapp",
+                "telegram",
+                "facebook"
+              ]
+            },
+            "description": "Anything else answers 400 invalid_channel."
+          },
+          {
+            "name": "unread",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true for conversations with unread messages."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from pagination.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "description": "1 to 100; outside answers 400 invalid_limit."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialConversationList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_account_id, invalid_contact_id, invalid_channel or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/conversations/{id}": {
+      "get": {
+        "operationId": "social_get_conversation",
+        "summary": "Get a social conversation",
+        "description": "One conversation. Scope READ_SOCIAL, org permission access_unibox.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialConversation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/conversations/{id}/messages": {
+      "get": {
+        "operationId": "social_list_messages",
+        "summary": "List a conversation's messages",
+        "description": "The conversation's messages. Scope READ_SOCIAL, org permission access_unibox.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from pagination.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "description": "1 to 100; outside answers 400 invalid_limit."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialMessageList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "social_send_message",
+        "summary": "Reply in a social conversation",
+        "description": "Sends a text or voice reply from the conversation's account. Scope MANAGE_SOCIAL, org permission access_unibox.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialReplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialMessage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "account_unavailable or capability_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "consent_required or recipient_invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/conversations/{id}/read": {
+      "post": {
+        "operationId": "social_mark_conversation_read",
+        "summary": "Mark a social conversation read",
+        "description": "Marks the conversation read at GraphKit and in Warmbly. Scope READ_SOCIAL, org permission access_unibox.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "No content."
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/social-accounts": {
+      "get": {
+        "operationId": "campaign_get_social_accounts",
+        "summary": "Get a campaign's social accounts",
+        "description": "The social accounts that run the campaign's social steps, across every channel. Empty without the social add-on. Scope READ_CAMPAIGNS, org permission view_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignSocialAccounts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "campaign_set_social_accounts",
+        "summary": "Set a campaign's social accounts",
+        "description": "Replaces the whole set (at most 100), so a retry lands on the same state, and answers with the stored set. Send [] to clear it; an omitted account_ids answers 400. An account or campaign that is not the workspace's answers 404. Scope WRITE_CAMPAIGNS and MANAGE_SOCIAL, org permission manage_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignSocialAccounts"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignSocialAccounts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
             "content": {
               "application/json": {
                 "schema": {
@@ -61413,8 +65921,8 @@
           },
           "action": {
             "type": "object",
-            "description": "Typed config for non-email nodes.",
-            "additionalProperties": true
+            "additionalProperties": true,
+            "description": "Typed config for non-email nodes. A social step is kind action with type social and a social object: channel, action (one of the channel's actions), the copy that action takes (note, body, subject, comments, reaction, voice, with fallbacks), variants for A/B copy, and if_missing (skip or stop)."
           },
           "updated_at": {
             "type": "string",
@@ -61456,6 +65964,11 @@
               "action",
               "wait"
             ]
+          },
+          "action": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "With kind action or wait: the node's config, as on CampaignStep.action. Empty kind is an email."
           }
         }
       },
@@ -63425,6 +67938,13 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "social": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ContactSocialIdentity"
+            },
+            "description": "The contact's handle on each social channel, keyed by channel; absent channels are omitted."
           }
         }
       },
@@ -63722,6 +68242,20 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "social": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ContactSocialIdentity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "The contact's handle on each social channel, keyed by channel. A handle that does not fit its channel answers 400 invalid_social_handle."
           }
         }
       },
@@ -63786,6 +68320,20 @@
               "format": "uuid"
             },
             "description": "Diff-style remove (ignored when categories is set)."
+          },
+          "social": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ContactSocialIdentity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "Handles keyed by channel (linkedin, instagram, whatsapp, telegram, facebook). null clears a channel; absent channels are left as they are. A handle that does not fit its channel answers 400 invalid_social_handle."
           }
         }
       },
@@ -64025,7 +68573,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Column identifiers in display order (built-ins like email, first_name, or custom:<key>). Empty uses defaults."
+            "description": "Column identifiers in display order (built-ins like email, first_name, custom:<key>, or social.<channel> and social.<channel>.consent). Empty uses defaults."
           },
           "filename": {
             "type": "string",
@@ -65778,6 +70326,10 @@
           "window_week_start": {
             "type": "string",
             "format": "date-time"
+          },
+          "social_unread": {
+            "type": "integer",
+            "description": "Social conversations with unread messages. Absent without the social add-on, or for a key or token without READ_SOCIAL."
           }
         }
       },
@@ -68742,6 +73294,10 @@
                 "$ref": "#/components/schemas/CampaignEngagementBreakdown"
               }
             ]
+          },
+          "social": {
+            "$ref": "#/components/schemas/SocialCampaignStats",
+            "description": "Present once the campaign has run a social step, for a session or a key or token holding READ_SOCIAL."
           }
         }
       },
@@ -81977,14 +86533,19 @@
               },
               "amount_micros": {
                 "type": "integer"
+              },
+              "social_seats": {
+                "type": "integer",
+                "description": "Social accounts collected in the same charge."
               }
             },
             "required": [
               "charge_on",
               "mailboxes",
+              "social_seats",
               "amount_micros"
             ],
-            "description": "The next monthly mailbox charge, or null when nothing is due."
+            "description": "The next monthly charge for mailboxes and social accounts, or null when nothing is due."
           },
           "default_forwarding_url": {
             "type": "string",
@@ -81993,6 +86554,14 @@
           "photos": {
             "type": "boolean",
             "description": "Whether mailbox photos can be uploaded on this instance."
+          },
+          "sales_paused": {
+            "type": "boolean",
+            "description": "True while the operator has paused new purchases: quotes, new orders and connecting a domain answer 503 store_sales_paused; everything already bought keeps working."
+          },
+          "mailbox_orders_paused": {
+            "type": "boolean",
+            "description": "True while new mailboxes cannot be ordered for a while: a quote or order with mailboxes answers 503 mailbox_orders_paused; domains alone can still be bought."
           }
         },
         "required": [
@@ -83109,6 +87678,2114 @@
               }
             }
           }
+        ]
+      },
+      "SocialPrice": {
+        "type": "object",
+        "properties": {
+          "monthly_micros": {
+            "type": "integer"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "agency",
+              "agency_pro"
+            ]
+          }
+        },
+        "required": [
+          "monthly_micros",
+          "tier"
+        ],
+        "description": "One price per account, the same on every channel."
+      },
+      "SocialStatus": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "False when the instance has no GraphKit connection."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "managed",
+              "linked"
+            ],
+            "description": "managed: accounts Warmbly bills. linked: a linked GraphKit workspace."
+          },
+          "linked_workspace": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "linked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "can_buy": {
+            "type": "boolean"
+          },
+          "buy_blocked_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plan_required",
+              "partner_managed",
+              null
+            ]
+          },
+          "price": {
+            "$ref": "#/components/schemas/SocialPrice"
+          },
+          "acknowledgement_version": {
+            "type": "string"
+          },
+          "accounts": {
+            "type": "integer",
+            "description": "Connected accounts."
+          },
+          "metered": {
+            "type": "boolean",
+            "description": "False on an instance that does not bill, where accounts are charged nothing."
+          }
+        },
+        "required": [
+          "available",
+          "mode",
+          "can_buy",
+          "price",
+          "accounts",
+          "metered"
+        ]
+      },
+      "SocialChannel": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "linkedin",
+              "instagram",
+              "whatsapp",
+              "telegram",
+              "facebook"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "auth_methods": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "password",
+                "cookie",
+                "qr",
+                "pairing_code"
+              ]
+            }
+          },
+          "cookie_names": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "required": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "optional": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The step actions the channel offers."
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a branch condition can check on this channel."
+          },
+          "consent_required": {
+            "type": "boolean"
+          },
+          "consent_bases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "message_max_chars": {
+            "type": "integer"
+          },
+          "comment_max_chars": {
+            "type": "integer"
+          },
+          "voice_note_max_seconds": {
+            "type": "integer"
+          },
+          "voice_script_max_chars": {
+            "type": "integer"
+          },
+          "invite_note_max_chars": {
+            "type": "integer"
+          },
+          "inmail_subject_max_chars": {
+            "type": "integer"
+          },
+          "inmail_body_max_chars": {
+            "type": "integer"
+          },
+          "reactions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max_post_age_days": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "label",
+          "auth_methods",
+          "actions"
+        ]
+      },
+      "SocialChannelList": {
+        "type": "object",
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialChannel"
+            }
+          }
+        },
+        "required": [
+          "channels"
+        ]
+      },
+      "SocialLinkStart": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "GraphKit's page where the customer approves a workspace they administer."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ]
+      },
+      "SocialConnectQuote": {
+        "type": "object",
+        "properties": {
+          "monthly_micros": {
+            "type": "integer"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "agency",
+              "agency_pro"
+            ]
+          },
+          "due_now_micros": {
+            "type": "integer"
+          },
+          "payment": {
+            "$ref": "#/components/schemas/StorePayment"
+          },
+          "free": {
+            "type": "boolean",
+            "description": "A reconnect, a linked workspace, or an instance that charges nothing."
+          }
+        },
+        "required": [
+          "monthly_micros",
+          "tier",
+          "due_now_micros",
+          "payment",
+          "free"
+        ]
+      },
+      "SocialConnectRequest": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "linkedin",
+              "instagram",
+              "whatsapp",
+              "telegram",
+              "facebook"
+            ],
+            "description": "Required for a new account; a reconnect takes the account's own."
+          },
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Reconnects this account; never charged."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA time zone for the account's working hours."
+          },
+          "accept": {
+            "type": "boolean",
+            "description": "Accepts the charge of a new account Warmbly bills."
+          },
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Must be true."
+          }
+        },
+        "required": [
+          "acknowledged"
+        ]
+      },
+      "SocialError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "SocialCheckpointChoice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "attempts_remaining": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "SocialCheckpoint": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "For example a code, a choice, two_factor, qr_code, pairing_code, encrypted_history or loading checkpoint."
+          },
+          "delivery": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "choices": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SocialCheckpointChoice"
+            }
+          },
+          "attempts_remaining": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "captcha_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "captcha_data": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qr_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "QR payload on a qr_code checkpoint; it rotates, so poll the session about every 2 seconds."
+          },
+          "pairing_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Code to enter in WhatsApp on a pairing_code checkpoint."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "SocialConnectSession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "connect",
+              "reconnect"
+            ]
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "linkedin",
+              "instagram",
+              "whatsapp",
+              "telegram",
+              "facebook"
+            ]
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "password",
+              "cookie",
+              "qr",
+              "pairing_code",
+              null
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "sign_in",
+              "checkpoint",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "checkpoint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SocialCheckpoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_resend": {
+            "type": "boolean"
+          },
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SocialAccount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The account once the session succeeded."
+          },
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SocialError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "channel",
+          "status",
+          "can_resend",
+          "expires_at",
+          "created_at"
+        ]
+      },
+      "SocialConnectResult": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/SocialConnectSession"
+          },
+          "charged_micros": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session",
+          "charged_micros"
+        ]
+      },
+      "SocialSignInRequest": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "password",
+              "cookie",
+              "qr",
+              "pairing_code"
+            ],
+            "description": "One of the channel's auth_methods. A field the method does not use is refused."
+          },
+          "username": {
+            "type": "string",
+            "description": "password: the account's username, email or phone."
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "password: the account's password."
+          },
+          "cookies": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "cookie: the channel's cookie_names and their values."
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "pairing_code: the number with its country code, such as +447700900123."
+          },
+          "two_factor_password": {
+            "type": "string",
+            "format": "password",
+            "description": "Telegram only: the cloud password."
+          },
+          "recruiter": {
+            "type": "boolean",
+            "description": "LinkedIn only, with password or cookie: sign in to Recruiter."
+          },
+          "country": {
+            "type": "string",
+            "description": "Optional two-letter country code, passed to GraphKit with the sign-in."
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "SocialCheckpointAnswer": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "choice": {
+            "type": "string"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "two_factor_password": {
+            "type": "string",
+            "format": "password",
+            "description": "Telegram's cloud password, on a two_factor checkpoint whose delivery is cloud_password."
+          },
+          "secret": {
+            "type": "string",
+            "format": "password",
+            "description": "With choice, on an encrypted_history checkpoint: the PIN or code."
+          }
+        },
+        "description": "Send the one the checkpoint asks for. A loading checkpoint takes no answer."
+      },
+      "SocialUsage": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "today": {
+            "type": "integer"
+          },
+          "daily_limit": {
+            "type": "integer"
+          },
+          "week": {
+            "type": "integer"
+          },
+          "weekly_limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "today",
+          "daily_limit",
+          "week"
+        ]
+      },
+      "SocialWorkingHours": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            }
+          },
+          "start": {
+            "type": "string",
+            "description": "HH:MM"
+          },
+          "end": {
+            "type": "string",
+            "description": "HH:MM"
+          }
+        },
+        "required": [
+          "days",
+          "start",
+          "end"
+        ]
+      },
+      "SocialAccountBilling": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "store",
+              "linked"
+            ]
+          },
+          "monthly_micros": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "paid_through": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "unpaid_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "SocialAccount": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "linkedin",
+              "instagram",
+              "whatsapp",
+              "telegram",
+              "facebook"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "connecting",
+              "active",
+              "reconnect_required",
+              "restricted",
+              "paused",
+              "disconnected",
+              "removed"
+            ]
+          },
+          "status_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "headline": {
+            "type": "string"
+          },
+          "avatar_url": {
+            "type": "string"
+          },
+          "profile_url": {
+            "type": "string"
+          },
+          "public_id": {
+            "type": "string"
+          },
+          "licences": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "LinkedIn only."
+          },
+          "limits": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Keyed by action type; holds only the channel's actions."
+          },
+          "weekly_limits": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Keyed by action type; holds only the channel's actions."
+          },
+          "limit_ceilings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Keyed by action type; holds only the channel's actions."
+          },
+          "weekly_limit_ceilings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Keyed by action type; holds only the channel's actions."
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "supported": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "supported"
+              ]
+            }
+          },
+          "voice": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "available"
+            ]
+          },
+          "working_hours": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SocialWorkingHours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "warmup": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "percent": {
+                "type": "integer"
+              },
+              "ends_on": {
+                "type": "string",
+                "format": "date"
+              }
+            }
+          },
+          "usage": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SocialUsage"
+            }
+          },
+          "inmail_credits": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "LinkedIn only.",
+            "properties": {
+              "classic": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "sales_navigator": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "recruiter": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "pending_invites": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "acceptance_rate": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "withdraw_invites_after_days": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "billing": {
+            "$ref": "#/components/schemas/SocialAccountBilling"
+          },
+          "connected_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "connected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "channel",
+          "status",
+          "display_name",
+          "billing",
+          "updated_at"
+        ]
+      },
+      "SocialAccountList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialAccount"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "SocialAccountPatch": {
+        "type": "object",
+        "properties": {
+          "limits": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Daily limits by action; a limit above its ceiling answers 400 social_invalid_request with details.fields."
+          },
+          "weekly_limits": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Keyed by action type; holds only the channel's actions."
+          },
+          "working_hours": {
+            "$ref": "#/components/schemas/SocialWorkingHours"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "warmup": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "weeks": {
+                "type": "integer"
+              },
+              "start_percent": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "withdraw_invites_after_days": {
+            "type": "integer"
+          }
+        }
+      },
+      "SocialAudio": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "type": "integer"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "duration_seconds",
+          "content_type",
+          "created_at"
+        ]
+      },
+      "SocialSearchRequest": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The LinkedIn account to search from; omitted picks one."
+          },
+          "query": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "A search query: source, keywords, filters (by filter id, a list of {id, text, exclude}) or url."
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "SocialSearchMarks": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "campaigns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "status"
+              ]
+            }
+          },
+          "outreach": {
+            "type": "string",
+            "enum": [
+              "none",
+              "invite_pending",
+              "connected",
+              "messaged",
+              "replied"
+            ]
+          },
+          "company_contacts": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outreach",
+          "company_contacts"
+        ]
+      },
+      "SocialSearchHit": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Pass to POST /social/search/import keys."
+          },
+          "person": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "company": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "insights": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "reach": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "warmbly": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SocialSearchMarks"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "SocialSearchPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialSearchHit"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cap": {
+            "type": "integer"
+          },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "display_name": {
+                "type": "string"
+              }
+            }
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "used": {
+                "type": "integer"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "remaining": {
+                "type": "integer"
+              },
+              "resets_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "cap",
+          "usage"
+        ]
+      },
+      "SocialTypeaheadList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "SocialAIRequest": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "current_query": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      },
+      "SocialAIResult": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "summary": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "filter": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unresolved": {},
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cost_micros": {
+            "type": "integer",
+            "description": "Charged to the AI balance."
+          }
+        },
+        "required": [
+          "query",
+          "summary",
+          "cost_micros"
+        ]
+      },
+      "SocialImportRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Hit keys to import; or send max."
+          },
+          "max": {
+            "type": "integer",
+            "maximum": 500
+          },
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "segment_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "category_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "campaign_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "skip_existing": {
+            "type": "boolean"
+          },
+          "find_emails": {
+            "type": "boolean",
+            "description": "Runs the import in the background and looks up a work email for each person without one (202)."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "SocialImportResult": {
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "integer"
+          },
+          "updated": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "no_email": {
+            "type": "integer"
+          },
+          "contact_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "created",
+          "updated",
+          "skipped",
+          "no_email",
+          "contact_ids"
+        ]
+      },
+      "SocialImport": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ]
+          },
+          "total": {
+            "type": "integer"
+          },
+          "processed": {
+            "type": "integer"
+          },
+          "created": {
+            "type": "integer"
+          },
+          "updated": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "no_email": {
+            "type": "integer"
+          },
+          "emails_found": {
+            "type": "integer"
+          },
+          "contact_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the import failed or stopped looking up addresses early; the people it reached are imported either way."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "total",
+          "processed",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "SocialActionRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "linkedin",
+              "instagram",
+              "whatsapp",
+              "telegram",
+              "facebook"
+            ]
+          },
+          "campaign_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "campaign_name": {
+            "type": "string"
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "step_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "invite",
+              "message",
+              "inmail",
+              "voice_note",
+              "profile_visit",
+              "follow",
+              "like_post",
+              "comment_post",
+              "endorse",
+              "withdraw_invite"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "queued",
+              "running",
+              "succeeded",
+              "skipped",
+              "failed",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "skip_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "queued_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "channel",
+          "contact_id",
+          "type",
+          "status",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "SocialConversation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "linkedin",
+              "instagram",
+              "whatsapp",
+              "telegram",
+              "facebook"
+            ]
+          },
+          "contact_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "participant": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The other person: provider_id, public_id, full_name, headline, profile_url, picture_url."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "unread_count": {
+            "type": "integer"
+          },
+          "last_message_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_message_preview": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "channel",
+          "kind",
+          "unread_count",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "SocialConversationList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialConversation"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "SocialMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "linkedin",
+              "instagram",
+              "whatsapp",
+              "telegram",
+              "facebook"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "inbound",
+              "outbound"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "sent_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "conversation_id",
+          "direction",
+          "body",
+          "status",
+          "kind",
+          "created_at"
+        ]
+      },
+      "SocialMessageList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialMessage"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "SocialReplyRequest": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "1 character up to the channel's message_max_chars. Send body or voice, not both."
+          },
+          "voice": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "recording",
+                  "written"
+                ]
+              },
+              "audio_id": {
+                "type": "string",
+                "description": "recording: an upload from POST /social/audio."
+              },
+              "script": {
+                "type": "string",
+                "description": "written: read in the account's voice, up to voice_script_max_chars."
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "description": "A voice reply, on a channel that takes them."
+          }
+        }
+      },
+      "SocialContactActivity": {
+        "type": "object",
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialActionRow"
+            }
+          },
+          "conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialConversation"
+            }
+          }
+        },
+        "required": [
+          "actions",
+          "conversations"
+        ]
+      },
+      "SocialSavedSearch": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "query": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "query",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "SocialSavedSearchList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialSavedSearch"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "SocialSavedSearchInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "query": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "SocialProfile": {
+        "type": "object",
+        "properties": {
+          "person": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "summary": {
+            "type": "string"
+          },
+          "current_title": {
+            "type": "string"
+          },
+          "current_company": {
+            "type": "string"
+          },
+          "industry": {
+            "type": "string"
+          },
+          "follower_count": {
+            "type": "integer"
+          },
+          "relation": {
+            "type": "object",
+            "properties": {
+              "network_distance": {
+                "type": "string"
+              },
+              "invitation_pending": {
+                "type": "boolean"
+              },
+              "is_following": {
+                "type": "boolean"
+              }
+            }
+          },
+          "experience": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "company": {
+                  "type": "string"
+                },
+                "started_on": {
+                  "type": "string"
+                },
+                "ended_on": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "person"
+        ]
+      },
+      "CampaignSocialAccounts": {
+        "type": "object",
+        "properties": {
+          "account_ids": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "account_ids"
+        ]
+      },
+      "SocialChannelStats": {
+        "type": "object",
+        "properties": {
+          "actions_sent": {
+            "type": "integer"
+          },
+          "replies": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "actions_sent",
+          "replies"
+        ]
+      },
+      "SocialCampaignStats": {
+        "type": "object",
+        "properties": {
+          "invites_sent": {
+            "type": "integer"
+          },
+          "invites_accepted": {
+            "type": "integer"
+          },
+          "acceptance_rate": {
+            "type": "number"
+          },
+          "messages_sent": {
+            "type": "integer"
+          },
+          "inmails_sent": {
+            "type": "integer"
+          },
+          "voice_notes_sent": {
+            "type": "integer"
+          },
+          "replies": {
+            "type": "integer"
+          },
+          "by_channel": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SocialChannelStats"
+            }
+          }
+        },
+        "description": "The campaign's social steps over all time; absent when it has run none."
+      },
+      "ContactSocialIdentity": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "A LinkedIn profile address or public id, an Instagram username, a WhatsApp number, and so on, per channel."
+          },
+          "consent_basis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Required before a WhatsApp, Telegram or Facebook message; one of the channel's consent_bases."
+          },
+          "consent_recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "handle"
+        ]
+      },
+      "SocialCheckpointMethod": {
+        "type": "object",
+        "properties": {
+          "challenge": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge"
+        ]
+      },
+      "SocialSearchCatalog": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "SocialParseURLRequest": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "SocialParsedQuery": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "query"
         ]
       }
     }
