@@ -27,15 +27,7 @@ func (s *schedulerService) WarmupExecutionNotBefore(ctx context.Context, id, tas
 	if a == nil || a.Status != "active" {
 		return time.Time{}, ErrWarmupNotEnabled
 	}
-	inCampaign := false
-	if s.campaignRepo != nil {
-		n, err := s.campaignRepo.CountActiveCampaignsForAccount(ctx, id)
-		if err != nil {
-			return time.Time{}, err
-		}
-		inCampaign = n > 0
-	}
-	if !a.IsWarmingActive() && !inCampaign {
+	if !a.IsWarmingActive() {
 		return time.Time{}, ErrWarmupNotEnabled
 	}
 	var bhv behavior.Resolved
@@ -72,7 +64,7 @@ func (s *schedulerService) WarmupExecutionNotBefore(ctx context.Context, id, tas
 	if a.Warmup != nil {
 		anchor = *a.Warmup
 	}
-	plan := warmupramp.Resolve(ctx, s.warmupRepo, warmupramp.Input{AccountID: id, WarmupStart: anchor, ActivelyWarming: a.IsWarmingActive(), Base: a.WarmupBase, Increase: a.WarmupIncrease, Max: a.WarmupMax, InCampaign: inCampaign, Health: health.HealthState, Now: now})
+	plan := warmupramp.Resolve(ctx, s.warmupRepo, warmupramp.Input{AccountID: id, WarmupStart: anchor, ActivelyWarming: a.IsWarmingActive(), Base: a.WarmupBase, Increase: a.WarmupIncrease, Max: a.WarmupMax, Health: health.HealthState, Now: now, Load: warmupramp.CampaignLoad(ctx, s.campaignRepo, a)})
 	target := plan.Target
 	if a.IsWarmingActive() && target > 0 {
 		varied := max(a.WarmupBase, int(float64(target)*dailyVolumeFactor(id, now.In(loadLocation(a.ClockTimezone())))+0.5))

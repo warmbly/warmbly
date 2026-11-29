@@ -93,14 +93,17 @@ type CampaignRepository interface {
 	AccountHasActiveCampaign(ctx context.Context, accountID uuid.UUID) (bool, error)
 	// CountActiveCampaignsForAccount returns how many active campaigns send
 	// from the given mailbox (matched through the campaign's email tags OR an
-	// explicit campaign_senders row). Used by the warmup scheduler to keep a
-	// low-volume health-check warmup running whenever a mailbox is in use by a
-	// live campaign.
+	// explicit campaign_senders row). Automatic warmup yields to a mailbox's
+	// campaign sending only while this is non-zero.
 	CountActiveCampaignsForAccount(ctx context.Context, accountID uuid.UUID) (int, error)
 	// CountActiveCampaignsForAccounts is the batched form, keyed by account id,
 	// so a status list resolves campaign membership for the whole page in one
 	// query. An account backing no active campaign maps to 0.
 	CountActiveCampaignsForAccounts(ctx context.Context, accountIDs []uuid.UUID) (map[uuid.UUID]int, error)
+	// CampaignSendLoadForAccounts is each mailbox's campaign emails per sending
+	// day: today's count, or the average over the days it sent in the last
+	// `days`, whichever is higher. A mailbox with no campaign sends is absent.
+	CampaignSendLoadForAccounts(ctx context.Context, accountIDs []uuid.UUID, days int) (map[uuid.UUID]int, error)
 
 	// ── Explicit sender pool (feature 1) ────────────────────────────────
 	// GetCampaignSenders returns the campaign's explicit sender rows.
@@ -2195,6 +2198,44 @@ func (r *campaignRepository) CountActiveCampaignsForAccounts(ctx context.Context
 			return nil, err
 		}
 		out[id] = count
+	}
+	return out, rows.Err()
+}
+
+func (r *campaignRepository) CampaignSendLoadForAccounts(ctx context.Context, accountIDs []uuid.UUID, days int) (map[uuid.UUID]int, error) {
+	out := make(map[uuid.UUID]int, len(accountIDs))
+	if len(accountIDs) == 0 || days <= 0 {
+		return out, nil
+	}
+	query := `
+		WITH today AS (SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date::timestamp AT TIME ZONE 'UTC' AS starts_at)
+		SELECT t.email_account_id,
+		       COUNT(*) FILTER (WHERE t.completed_at >= today.starts_at),
+		       COUNT(*) FILTER (WHERE t.completed_at < today.starts_at),
+		       COUNT(DISTINCT (t.completed_at AT TIME ZONE 'UTC')::date) FILTER (WHERE t.completed_at < today.starts_at)
+		FROM tasks t CROSS JOIN today
+		WHERE t.email_account_id = ANY($1)
+		  AND t.task_type = 'campaign'
+		  AND t.status = 'completed'
+		  AND t.completed_at >= today.starts_at - make_interval(days => $2)
+		  AND ` + taskDispatchedEmail + `
+		GROUP BY t.email_account_id`
+	rows, err := resultDB(ctx, r.DB).Query(ctx, query, accountIDs, days)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var today, past, sendingDays int
+		if err := rows.Scan(&id, &today, &past, &sendingDays); err != nil {
+			return nil, err
+		}
+		load := today
+		if sendingDays > 0 {
+			load = max(load, (past+sendingDays-1)/sendingDays)
+		}
+		out[id] = load
 	}
 	return out, rows.Err()
 }

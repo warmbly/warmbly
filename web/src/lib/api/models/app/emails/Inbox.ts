@@ -67,6 +67,8 @@ export default interface Inbox {
     auth_failing_since?: Date | null;
     warmup?: Date | null;
     warmup_paused_at?: Date | null;
+    /** "auto": Warmbly runs the recommended ramp and gives live campaigns the send slots they need. "manual": the ramp numbers apply as set. */
+    warmup_volume_mode?: "auto" | "manual";
     warmup_base: number;
     warmup_max: number;
     warmup_increase: number;

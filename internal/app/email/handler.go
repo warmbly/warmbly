@@ -63,6 +63,14 @@ func (s *emailService) Update(ctx context.Context, orgID, userID, emailAccountID
 		}
 	}
 
+	if udata.WarmupVolumeMode != nil || udata.WarmupBase != nil || udata.WarmupIncrease != nil || udata.WarmupMax != nil {
+		current, xerr := s.emailRepository.Get(ctx, orgID, emailAccountID)
+		if xerr != nil {
+			return nil, xerr
+		}
+		udata.ApplyWarmupVolumeMode(current)
+	}
+
 	relayed, xerr := s.relayCloudWarmup(ctx, orgID, emailAccountID, udata)
 	if xerr != nil {
 		return nil, xerr

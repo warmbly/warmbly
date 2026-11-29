@@ -26,6 +26,16 @@ type statusReads struct {
 	sendHolds            map[uuid.UUID]repository.SendRecoveryHold
 	sendHoldsUnavailable bool
 	sendPauses           map[uuid.UUID]models.SendPauseInfo
+	campaignSends        map[uuid.UUID]int
+}
+
+// campaignLoadFor is the load an Automatic mailbox's warmup yields to, the same
+// one warmupramp.CampaignLoad gives the scheduler.
+func (r *statusReads) campaignLoadFor(email *models.Email, inCampaign bool) warmupramp.Load {
+	if !inCampaign || !email.WarmupAuto() {
+		return warmupramp.Load{}
+	}
+	return warmupramp.Load{CampaignPerDay: r.campaignSends[email.ID], Slots: warmupramp.SlotsFor(email)}
 }
 
 // loadStatusReads reads the signals for emails, asking each query only for the
@@ -61,7 +71,7 @@ func (s *analyticsService) loadStatusReads(ctx context.Context, emails []models.
 		return reads
 	}
 
-	var pooled, unpooled, warming, failing, coldRamp []uuid.UUID
+	var pooled, unpooled, warming, failing, coldRamp, auto []uuid.UUID
 	for i := range emails {
 		e := &emails[i]
 		if participants[e.ID] != nil {
@@ -74,6 +84,9 @@ func (s *analyticsService) loadStatusReads(ctx context.Context, emails []models.
 		}
 		if e.IsWarmingActive() {
 			warming = append(warming, e.ID)
+			if e.WarmupAuto() {
+				auto = append(auto, e.ID)
+			}
 			if e.TestSendingAllowed() {
 				failing = append(failing, e.ID)
 			}
@@ -94,6 +107,11 @@ func (s *analyticsService) loadStatusReads(ctx context.Context, emails []models.
 		}
 	}
 	reads.ramp = s.loadRampReads(ctx, warming, reads.now)
+	if s.campaignRepo != nil && len(auto) > 0 {
+		if m, err := s.campaignRepo.CampaignSendLoadForAccounts(ctx, auto, warmupramp.CampaignLoadLookbackDays); err == nil {
+			reads.campaignSends = m
+		}
+	}
 	if reader, ok := s.warmupRepo.(interface {
 		NextWarmupSends(context.Context, []uuid.UUID) (map[uuid.UUID]time.Time, error)
 	}); ok && len(warming) > 0 {

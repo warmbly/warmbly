@@ -907,9 +907,9 @@ func (s *analyticsService) warmupTargetAndHold(ctx context.Context, email *model
 		Base:            email.WarmupBase,
 		Increase:        email.WarmupIncrease,
 		Max:             email.WarmupMax,
-		InCampaign:      inCampaign,
 		Health:          health,
 		Now:             reads.now,
+		Load:            reads.campaignLoadFor(email, inCampaign),
 	})
 	if plan.FrozenUntil == nil {
 		return plan.Target, nil

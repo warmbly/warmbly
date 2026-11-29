@@ -68,12 +68,6 @@ func recipientRecheckTime() time.Time {
 	)) * time.Minute)
 }
 
-// warmupRampTarget is the scheduler's entry point into the shared ramp policy.
-// It stays here so the existing call sites and tests read unchanged.
-func warmupRampTarget(activelyWarming bool, base, increase, max, daysWarming int, inCampaign bool) int {
-	return warmupramp.Target(activelyWarming, base, increase, max, daysWarming, inCampaign)
-}
-
 // dailyVolumeFactor returns a stable-per-day multiplier (0.75–1.10, with an
 // occasional lighter day near 0.6) for a mailbox's warmup volume. Real senders
 // don't send exactly N every day; a flat daily count is a pattern. Deterministic
@@ -117,21 +111,6 @@ func (s *schedulerService) resolveHealthState(ctx context.Context, accountID uui
 	return models.WarmupHealthHealthy
 }
 
-// accountInActiveCampaign reports whether the mailbox currently backs at
-// least one active campaign (matched through the campaign's email tags).
-// Failing closed on error keeps warmup behaviour conservative: a transient
-// DB error simply means no in-campaign health-check floor this cycle.
-func (s *schedulerService) accountInActiveCampaign(ctx context.Context, accountID uuid.UUID) bool {
-	if s.campaignRepo == nil {
-		return false
-	}
-	count, err := s.campaignRepo.CountActiveCampaignsForAccount(ctx, accountID)
-	if err != nil {
-		return false
-	}
-	return count > 0
-}
-
 // CalculateNextWarmupTime calculates the next best time to send a warmup email
 // This implements the progressive warmup algorithm with anti-spam patterns
 func (s *schedulerService) CalculateNextWarmupTime(ctx context.Context, accountID uuid.UUID) (time.Time, error) {
@@ -141,14 +120,9 @@ func (s *schedulerService) CalculateNextWarmupTime(ctx context.Context, accountI
 		return time.Time{}, xerr
 	}
 
-	// Two reasons a mailbox warms up:
-	//   1. The user has warmup actively enabled — follow the normal ramp.
-	//   2. The mailbox backs a live campaign — keep a small health-check
-	//      volume flowing even when warmup is paused/off so reputation
-	//      signals stay fresh while it sends cold outreach.
+	// Only a mailbox with warmup on warms; a live campaign neither starts nor caps it.
 	activelyWarming := account.IsWarmingActive()
-	inCampaign := s.accountInActiveCampaign(ctx, accountID)
-	if !activelyWarming && !inCampaign {
+	if !activelyWarming {
 		return time.Time{}, ErrWarmupNotEnabled
 	}
 
@@ -182,9 +156,9 @@ func (s *schedulerService) CalculateNextWarmupTime(ctx context.Context, accountI
 		Base:            account.WarmupBase,
 		Increase:        account.WarmupIncrease,
 		Max:             account.WarmupMax,
-		InCampaign:      inCampaign,
 		Health:          healthState,
 		Now:             time.Now(),
+		Load:            warmupramp.CampaignLoad(ctx, s.campaignRepo, account),
 	})
 	targetVolume := plan.Target
 	if plan.Cut() {

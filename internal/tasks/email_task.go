@@ -35,11 +35,6 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 
 	executionKey := "warmup:" + taskID.String()
 	executionStatus := "failed"
-	// lane distinguishes a normal user-enabled warmup send ("warmup") from a
-	// health-check send kept flowing only because the mailbox backs a live
-	// campaign ("health_check"). Set once the account is loaded; the defer
-	// reads it at completion time.
-	lane := "warmup"
 
 	// STEP 2: Load task record
 	taskRecord, err := s.taskRepo.GetTask(ctx, taskID)
@@ -87,15 +82,8 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		executionStatus = "skipped_cloud_warmup"
 		return nil
 	}
-	// Keep the warmup chain alive while the mailbox is actively warming OR
-	// while it backs a live campaign (the low-volume health-check lane). Once
-	// neither holds, the chain is allowed to wind down.
-	activelyWarming := account.IsWarmingActive()
-	inCampaign := false
-	if !activelyWarming {
-		inCampaign = s.accountInActiveCampaign(ctx, account.ID)
-	}
-	if account.Status != "active" || (!activelyWarming && !inCampaign) {
+	// The chain runs only while warmup is on; once it is off the chain winds down.
+	if account.Status != "active" || !account.IsWarmingActive() {
 		if s.warmupHealth != nil {
 			if account.Status == "active" && account.OrganizationID != nil && s.featureGate != nil {
 				canWarmup, xerr := feature.CanWarmMailbox(ctx, s.featureGate, *account.OrganizationID, account.ID)
@@ -114,13 +102,6 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		_ = s.taskRepo.UpdateTaskStatus(ctx, taskID, "cancelled")
 		executionStatus = "completed"
 		return nil
-	}
-	if !activelyWarming && inCampaign {
-		lane = "health_check"
-		log.Info().
-			Str("task_id", taskID.String()).
-			Str("email_account_id", account.ID.String()).
-			Msg("warmup health-check send (mailbox in active campaign, warmup off)")
 	}
 
 	// Tenancy gate: warmup entitlement, pool tier and the shared-pool safety
@@ -288,7 +269,7 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 			return xerr
 		}
 		defer func() {
-			_ = s.advanced.CompleteTaskExecution(ctx, taskID, executionKey, executionStatus, map[string]interface{}{"task_type": "warmup", "lane": lane})
+			_ = s.advanced.CompleteTaskExecution(ctx, taskID, executionKey, executionStatus, map[string]interface{}{"task_type": "warmup", "lane": "warmup"})
 		}()
 	}
 
@@ -500,21 +481,6 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 
 	executionStatus = "completed"
 	return nil
-}
-
-// accountInActiveCampaign reports whether the mailbox currently backs at
-// least one active campaign. Failing closed on error keeps the health-check
-// lane conservative — a transient DB error just lets the chain wind down if
-// warmup is otherwise off.
-func (s *tasksService) accountInActiveCampaign(ctx context.Context, accountID uuid.UUID) bool {
-	if s.campaignRepo == nil {
-		return false
-	}
-	count, err := s.campaignRepo.CountActiveCampaignsForAccount(ctx, accountID)
-	if err != nil {
-		return false
-	}
-	return count > 0
 }
 
 // recentPartnerWindow controls how long a partner stays excluded from
@@ -1007,10 +973,10 @@ func (s *tasksService) scheduleWarmupRecovery(ctx context.Context, accountID uui
 }
 
 // EnsureWarmupScheduled makes sure the mailbox has a pending warmup task so
-// its warmup / health-check chain is running. Safe to call repeatedly: the
+// its warmup chain is running. Safe to call repeatedly: the
 // per-mailbox advisory lock in CreateWarmupTaskWithLock means a duplicate
 // pending task is never created. Returns ErrWarmupNotEnabled (benign) when
-// the mailbox is neither warming nor backing a live campaign.
+// warmup is off or paused.
 func (s *tasksService) EnsureWarmupScheduled(ctx context.Context, accountID uuid.UUID) error {
 	account, xerr := s.emailRepo.GetByID(ctx, accountID)
 	if xerr != nil {
