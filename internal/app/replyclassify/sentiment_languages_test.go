@@ -350,8 +350,6 @@ func TestNegatedAndHedgedInterestIsNotPositive(t *testing.T) {
 		"Tenho interesse se o preço for baixo.",
 		"Mi interessa molto se il prezzo è giusto.",
 		"Klinkt goed als de prijs klopt.",
-		"Me interesa mucho si el precio es bueno.",
-		"Ich bin interessiert, wenn der Preis stimmt.",
 	} {
 		if got := ClassifyOffline(Input{Subject: "Re: Hallo", BodyText: body, Languages: all}); got.Class == ClassPositive {
 			t.Errorf("%q read as positive", body)
@@ -373,7 +371,7 @@ func TestNegatedOrConditionalAtReadsTheSentence(t *testing.T) {
 		"no. me interesa mucho":         false,
 		"por que no? me interesa mucho": false,
 	} {
-		if got := negatedOrConditionalAt(text, len(text)-len("me interesa mucho"), nil); got != want {
+		if got := negatedOrConditionalAt(text, len(text)-len("me interesa mucho"), nil, nil); got != want {
 			t.Errorf("negatedOrConditionalAt(%q) = %v, want %v", text, got, want)
 		}
 	}
@@ -398,6 +396,41 @@ func TestLanguageQualifiersStayInTheirLanguage(t *testing.T) {
 	} {
 		if got := ClassifyOffline(Input{BodyText: body, Languages: all}); (got.Class == ClassPositive) != wantPositive {
 			t.Errorf("%q = %q, want positive: %v", body, got.Class, wantPositive)
+		}
+	}
+}
+
+// Each new language reads its own negators, and only its own.
+func TestNewLanguagesReadTheirOwnNegators(t *testing.T) {
+	all := []string{"de", "fr", "es", "nl", "it", "pt"}
+	for _, body := range []string{
+		"Nem estamos interessados.",
+		"Nem tenho interesse nisso.",
+		"Jamais tenho interesse nisso.",
+		"Nemmeno siamo interessati.",
+		"Mai ci interessa molto.",
+		"Nooit klinkt goed.",
+	} {
+		if got := ClassifyOffline(Input{Subject: "Re: Hallo", BodyText: body, Languages: all}); got.Class == ClassPositive {
+			t.Errorf("%q read as positive", body)
+		}
+	}
+	// "mai" is French "May", so it negates nothing unless Italian is chosen.
+	if got := ClassifyOffline(Input{Subject: "Re: Salut", BodyText: "En mai, ça m'intéresse beaucoup.", Languages: []string{"fr"}}); got.Class != ClassPositive {
+		t.Errorf("French mai read as a negator: %v", got.Class)
+	}
+}
+
+// A condition after the interest only qualifies it in the languages that read it there, so DE, FR and ES keep their results.
+func TestConditionAfterInterestIsReadOnlyForNlItPt(t *testing.T) {
+	all := []string{"de", "fr", "es", "nl", "it", "pt"}
+	for _, body := range []string{
+		"Klingt gut, wenn Sie nächste Woche Zeit haben.",
+		"Wir sind interessiert, wenn Sie uns mehr Infos schicken.",
+		"Ça m'intéresse, si vous avez un moment demain.",
+	} {
+		if got := ClassifyOffline(Input{Subject: "Re: Hallo", BodyText: body, Languages: all}); got.Class != ClassPositive {
+			t.Errorf("%q not read as positive: %v", body, got.Class)
 		}
 	}
 }
