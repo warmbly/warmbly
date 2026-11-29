@@ -1645,6 +1645,10 @@ func main() {
 		if aware, ok := schedulerService.(scheduler.BehaviorAware); ok {
 			aware.WireBehavior(behaviorService)
 		}
+		// The mailbox drawer's warmup target reads the same sending plan the scheduler does.
+		if aware, ok := analyticsService.(analytics.BehaviorAware); ok {
+			aware.WireBehavior(behaviorService)
+		}
 		// The sending-domain authentication gate. Nil settings (no primary DB)
 		// leaves the persisted auth state observe-only, which is the safe
 		// direction: a missing policy must never block a send.

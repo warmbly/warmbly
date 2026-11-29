@@ -316,7 +316,7 @@ function FieldShell({ label, hint, children }: { label: string; hint?: string; c
     );
 }
 
-function NumField({ value, onChange, suffix, min = 0, max }: { value: number; onChange: (v: number) => void; suffix?: string; min?: number; max?: number }) {
+function NumField({ value, onChange, suffix, min = 0, max, disabled }: { value: number; onChange: (v: number) => void; suffix?: string; min?: number; max?: number; disabled?: boolean }) {
     // Themed number field with our own steppers, no native spinner.
     return (
         <NumberInput
@@ -325,6 +325,7 @@ function NumField({ value, onChange, suffix, min = 0, max }: { value: number; on
             suffix={suffix}
             min={min}
             max={max}
+            disabled={disabled}
             align="right"
             className="w-full h-9"
         />
@@ -417,7 +418,7 @@ const EDITABLE: (keyof Inbox)[] = [
     "name", "signature_html", "signature_plain", "signature_sync", "signature_code",
     "send_as_email",
     "tags", "campaign_limit", "min_wait_time", "reply_to", "save_to_sent", "relay_folder_moves", "timezone",
-    "warmup_base", "warmup_max", "warmup_increase", "warmup_reply_rate",
+    "warmup_volume_mode", "warmup_base", "warmup_max", "warmup_increase", "warmup_reply_rate",
     "warmup_tag", "warmup_start_time", "warmup_end_time", "warmup_days",
     "warmup_placement", "warmup_folder", "warmup_retention_days",
     "test_mode", "test_send_enabled", "test_receive_enabled", "shared_daily_limit", "rolling_recipient_limit",
@@ -1391,6 +1392,9 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
     const cloudRow = inCloud ? pool.rowFor(mailbox.id) : undefined;
     // Warmbly Cloud skips a 0 sent from an instance, so the form does not offer one.
     const cloudMin = inCloud ? 1 : 0;
+    // Warmbly Cloud keeps its own ramp, so the mode only applies to warmup sent from here.
+    const autoVolume = !inCloud && form.warmup_volume_mode !== "manual";
+    const rampLocked = autoVolume;
     const startMinute = clockToMinutes(form.warmup_start_time || "08:00");
     const endMinute = clockToMinutes(form.warmup_end_time || "20:00");
     const noOverlap = !inCloud && persona?.enabled && startMinute !== null && endMinute !== null &&
@@ -1597,15 +1601,15 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
             {/* Domain authentication (live SPF/DKIM/DMARC check) */}
             <AuthCheckPanel mailbox={mailbox} />
 
-            {/* In-campaign health-check explainer */}
-            {inCampaign && (
+            {/* How warmup shares the day with a live campaign */}
+            {inCampaign && active && !inCloud && (
                 <div className="px-5 py-4">
                     <div className="rounded-md border border-sky-100 bg-sky-50/70 px-3 py-2.5 flex gap-2.5">
                         <ShieldCheckIcon className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
                         <p className="text-[11.5px] text-sky-900/90 leading-relaxed">
-                            This mailbox is active in a campaign. Warmbly keeps a low volume of
-                            {" "}<b>health-check warmup (~5/day)</b> flowing{active ? "" : " even while warmup is off"} so we can
-                            continuously watch deliverability while it sends cold outreach.
+                            {autoVolume
+                                ? "This mailbox is in a live campaign. Automatic warmup gives the campaign the send slots it needs each day and keeps at least three warmup emails a day going."
+                                : "This mailbox is in a live campaign. Manual warmup keeps your ramp, and warmup and campaign emails share the minimum gap, so a high maximum leaves fewer slots for the campaign."}
                         </p>
                     </div>
                 </div>
@@ -1615,14 +1619,42 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
             <div className="px-5 py-5 space-y-5">
                 <Eyebrow>Ramp configuration</Eyebrow>
                 {inCloud && <CloudSettingsNote syncedAt={cloudRow?.settings_observed_at} unavailable={pool.unavailable} />}
+                {!inCloud && (
+                    <FieldShell label="Volume" hint="Who decides how much warmup this mailbox sends each day.">
+                        <OptionSelect<"auto" | "manual">
+                            aria-label="Warmup volume"
+                            value={autoVolume ? "auto" : "manual"}
+                            onChange={(v) => update({ warmup_volume_mode: v })}
+                            options={[
+                                {
+                                    value: "auto",
+                                    label: "Automatic",
+                                    hint: "Recommended. Warmbly runs the recommended ramp and, while a campaign uses this mailbox, gives the campaign the send slots it needs.",
+                                },
+                                {
+                                    value: "manual",
+                                    label: "Manual",
+                                    hint: "Your starting volume, daily increase and maximum apply exactly, campaign or not.",
+                                },
+                            ]}
+                        />
+                    </FieldShell>
+                )}
+                {autoVolume && !inCloud && (
+                    <p className="text-[11px] text-slate-500 -mt-3 leading-relaxed">
+                        {mailbox.warmup_volume_mode === "auto"
+                            ? "The ramp below is set by Warmbly. Choose Manual to change it."
+                            : "Save to switch to the recommended ramp. Choose Manual to keep setting it yourself."}
+                    </p>
+                )}
                 <FieldShell label="Starting volume" hint="Emails per day when warmup begins.">
-                    <NumField value={form.warmup_base} onChange={(v) => update({ warmup_base: v })} suffix="emails / day" min={cloudMin} />
+                    <NumField value={form.warmup_base} onChange={(v) => update({ warmup_base: v })} suffix="emails / day" min={cloudMin} disabled={rampLocked} />
                 </FieldShell>
                 <FieldShell label="Daily increase" hint="How many more emails to send each day as reputation builds.">
-                    <NumField value={form.warmup_increase} onChange={(v) => update({ warmup_increase: v })} suffix="+ / day" min={cloudMin} />
+                    <NumField value={form.warmup_increase} onChange={(v) => update({ warmup_increase: v })} suffix="+ / day" min={cloudMin} disabled={rampLocked} />
                 </FieldShell>
                 <FieldShell label="Maximum volume" hint="Ceiling the ramp grows toward. Keep conservative for new mailboxes (≈40/day).">
-                    <NumField value={form.warmup_max} onChange={(v) => update({ warmup_max: v })} suffix="emails / day" min={cloudMin} />
+                    <NumField value={form.warmup_max} onChange={(v) => update({ warmup_max: v })} suffix="emails / day" min={cloudMin} disabled={rampLocked} />
                 </FieldShell>
                 {baseOverMax && (
                     <p className="text-[11px] text-rose-600 -mt-3">Starting volume can't exceed the maximum.</p>

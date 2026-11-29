@@ -24,9 +24,10 @@ type Input struct {
 	Base            int
 	Increase        int
 	Max             int
-	InCampaign      bool
 	Health          models.WarmupHealthState
 	Now             time.Time
+	// Load is the campaign sending an Automatic mailbox yields slots to; zero otherwise.
+	Load Load
 }
 
 // Plan is the resolved warmup volume for a mailbox, and why.
@@ -63,7 +64,6 @@ func HealthVolumeMultiplier(state models.WarmupHealthState) float64 {
 func Resolve(ctx context.Context, r Reader, in Input) Plan {
 	var plan Plan
 	if !in.ActivelyWarming {
-		plan.Target = Target(false, in.Base, in.Increase, in.Max, 0, in.InCampaign)
 		return plan
 	}
 
@@ -89,7 +89,7 @@ func Resolve(ctx context.Context, r Reader, in Input) Plan {
 	days := Days(in.WarmupStart, placements, in.Now, FreezeWindow)
 	plan.FrozenUntil = FrozenUntil(placements, in.Now, FreezeWindow)
 
-	target := Target(true, in.Base, in.Increase, in.Max, days, in.InCampaign)
+	target := Share(Target(in.Base, in.Increase, in.Max, days), in.Load)
 	if in.Health == models.WarmupHealthHealthy || in.Health == "" {
 		target = Apply(target, SoftAdjust(plan.Placements))
 	}
