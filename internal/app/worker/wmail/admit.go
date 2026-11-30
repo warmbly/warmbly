@@ -173,6 +173,10 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	if err != nil {
 		return err
 	}
+	bounce, err := w.bounceReport(ctx, msg)
+	if err != nil {
+		return err
+	}
 	// Body first: a map entry without a body would make the message "known"
 	// on the next pass and never retried, while an orphaned body is harmless.
 	if err := w.StoreBody(ctx, data.ID, &emsg.EmailBlob{
@@ -196,7 +200,6 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	// Both still run on every message: a report is one or the other in
 	// practice, and deciding that here by skipping the second would be this
 	// function guessing at a MIME question the parsers already answer.
-	bounce := w.bounceReport(msg)
 	var reportAbout string
 	switch {
 	case bounce != nil:
