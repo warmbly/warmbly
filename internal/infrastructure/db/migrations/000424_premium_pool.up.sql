@@ -1,6 +1,6 @@
 -- The Premium pool: a paid warmup tier above the Regular pool every paid plan
--- includes. Expand only; the previous release reads none of it, and nothing
--- is admitted until an operator turns the tier on.
+-- includes. Expand only; the previous release reads none of it. The admission
+-- index is built concurrently in 000425.
 
 INSERT INTO public.warmup_pools (id, pool_type, name, description)
 VALUES ('77777777-aaaa-0000-0000-000000000003', 'top', 'Premium warmup pool', 'Created at install')
@@ -15,8 +15,6 @@ ALTER TABLE public.email_accounts ADD COLUMN IF NOT EXISTS warmup_top_preference
 ALTER TABLE public.email_accounts DROP CONSTRAINT IF EXISTS email_accounts_warmup_top_preference_check;
 ALTER TABLE public.email_accounts ADD CONSTRAINT email_accounts_warmup_top_preference_check
     CHECK (warmup_top_preference IN ('auto', 'prefer', 'never')) NOT VALID;
-CREATE INDEX IF NOT EXISTS idx_email_accounts_warmup_top_admitted
-    ON public.email_accounts (organization_id) WHERE warmup_top_admitted_at IS NOT NULL;
 
 -- The size the workspace bought, and the Stripe subscription item charging it.
 ALTER TABLE public.subscriptions ADD COLUMN IF NOT EXISTS premium_pool_size integer NOT NULL DEFAULT 0;

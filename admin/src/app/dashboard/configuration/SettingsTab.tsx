@@ -833,7 +833,10 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
                 auth_grace_hours: authGrace,
             },
             mailbox_signin: { auto_vendor_reconnect: form.autoVendorReconnect },
-            warmup: { premium_pool_enabled: form.premiumPoolEnabled },
+            // Sent only when toggled, so a form seeded from a release without the switch never writes it.
+            ...(form.premiumPoolEnabled !== (server?.warmup?.premium_pool_enabled ?? true)
+                ? { warmup: { premium_pool_enabled: form.premiumPoolEnabled } }
+                : {}),
             placement: {
                 tests_per_month_trial: Number(form.placement.testsTrial),
                 tests_per_month_paid: Number(form.placement.testsPaid),

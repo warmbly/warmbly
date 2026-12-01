@@ -11,7 +11,6 @@ ALTER TABLE public.plans DROP COLUMN IF EXISTS premium_pool_included;
 ALTER TABLE public.subscriptions DROP COLUMN IF EXISTS premium_pool_stripe_item_id;
 ALTER TABLE public.subscriptions DROP CONSTRAINT IF EXISTS subscriptions_premium_pool_size_check;
 ALTER TABLE public.subscriptions DROP COLUMN IF EXISTS premium_pool_size;
-DROP INDEX IF EXISTS public.idx_email_accounts_warmup_top_admitted;
 ALTER TABLE public.email_accounts DROP CONSTRAINT IF EXISTS email_accounts_warmup_top_preference_check;
 ALTER TABLE public.email_accounts DROP COLUMN IF EXISTS warmup_top_preference;
 ALTER TABLE public.email_accounts DROP COLUMN IF EXISTS warmup_top_admitted_at;

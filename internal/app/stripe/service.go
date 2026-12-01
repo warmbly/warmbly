@@ -561,7 +561,14 @@ func (s *stripeService) ChangePlan(ctx context.Context, orgID uuid.UUID, newPlan
 		ProrationBehavior: stripe.String(prorationBehavior),
 		AutomaticTax:      &stripe.SubscriptionAutomaticTaxParams{Enabled: stripe.Bool(false)},
 	}
-	if pool := s.planChangePremiumPool(ctx, orgID, stripeSub, newPlan, interval == string(models.DurationYear)); pool != nil {
+	pool, poolErr := planChangePremiumPool(stripeSub, newPlan, interval == string(models.DurationYear))
+	if poolErr != nil {
+		if reservedID != nil {
+			_ = s.discountService.CancelRedemptionByID(ctx, *reservedID)
+		}
+		return nil, poolErr
+	}
+	if pool != nil {
 		params.Items = append(params.Items, pool)
 	}
 	if couponID != nil {
@@ -635,7 +642,11 @@ func (s *stripeService) PreviewPlanChange(ctx context.Context, orgID uuid.UUID, 
 			ProrationBehavior: stripe.String("create_prorations"),
 		},
 	}
-	if pool := s.planChangePremiumPool(ctx, orgID, stripeSub, newPlan, false); pool != nil {
+	pool, poolErr := planChangePremiumPool(stripeSub, newPlan, false)
+	if poolErr != nil {
+		return nil, poolErr
+	}
+	if pool != nil {
 		params.SubscriptionDetails.Items = append(params.SubscriptionDetails.Items, previewItem(pool))
 	}
 
@@ -1149,7 +1160,7 @@ func (s *stripeService) handleSubscriptionUpdated(ctx context.Context, event *st
 	if err := s.subRepo.Update(ctx, sub); err != nil {
 		return errx.New(errx.Internal, "failed to update subscription")
 	}
-	if err := s.recordPremiumPool(ctx, sub.OrganizationID, &stripeSub); err != nil {
+	if err := s.recordPremiumPool(ctx, sub, &stripeSub); err != nil {
 		return errx.New(errx.Internal, "failed to record the Premium pool")
 	}
 
