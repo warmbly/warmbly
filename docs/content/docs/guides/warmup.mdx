@@ -167,7 +167,7 @@ Premium pool mailboxes write to each other. Only when a Premium pool sender has 
 
 The Premium pool is a choice of partners, not a promise about placement: the mailboxes in it are held to the same health bands as every other pool, and no pool guarantees where mail lands.
 
-The Premium pool is an instance setting, off by default: **Premium pool** (`warmup.premium_pool_enabled`) in the admin panel under **Configuration > Settings**. Turned off, the sweep stops and every Premium pool mailbox returns to the Regular pool. A self-host with `BILLING_PROVIDER=none` has no Premium pool, since there is no way to buy a size.
+The Premium pool is on by default and can be turned off per instance: **Premium pool** (`warmup.premium_pool_enabled`) in the admin panel under **Configuration > Settings**. Turned off, the sweep stops and every Premium pool mailbox returns to the Regular pool. A self-host with `BILLING_PROVIDER=none` has no Premium pool, since there is no way to buy a size.
 
 ### Crossing between pools
 

@@ -343,6 +343,7 @@ func Defaults() Document {
 		Deliverability: DefaultDeliverability(),
 		Placement:      DefaultPlacement(),
 		MailboxSignin:  MailboxSignin{AutoVendorReconnect: true},
+		Warmup:         Warmup{PremiumPoolEnabled: true},
 		Usage:          DefaultUsage(),
 		Store:          DefaultStoreRetail(),
 	}
