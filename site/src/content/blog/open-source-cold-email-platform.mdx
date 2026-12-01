@@ -8,7 +8,7 @@ tags: ['deliverability', 'sending', 'open-source']
 ---
 import Callout from '../../components/blog/Callout.astro';
 
-Self-hosting Warmbly gives you a full cold email and warmup stack you run on your own servers, under Apache 2.0, with mailbox credentials and message content sealed with keys you control. What it can't give you is the shared warmup pool on Warmbly Cloud, because a pool needs many organizations' mailboxes talking to each other, and one instance is one organization.
+Self-hosting Warmbly gives you a full cold email and warmup stack you run on your own servers, under Apache 2.0, with mailbox credentials and message content sealed with keys you control. What it can't give you is the shared warmup pool on Warmbly Cloud. A pool needs mailboxes from many organizations talking to each other, and a self-hosted instance pairs only the mailboxes it runs, even when it hosts several organizations.
 
 That trade is the point of this post. Here's what you own, what you have to run yourself, and where Warmbly Cloud does something a single self-hosted instance can't.
 
@@ -37,7 +37,7 @@ Warmbly isn't one binary. It's six services, and the installer runs all of them 
 | Realtime | Elixir | websocket fanout to the dashboard |
 | Dashboard | React | the in-product UI |
 
-Behind those sit Postgres, Redis and NATS by default (Kafka is optional), with a local key for encryption and files on disk for attachments. Workers can run on more machines as you grow: each mailbox is assigned to one worker, and a worker's planned volume is the sum of its mailboxes' daily caps, so losing one machine never stops a large share of your sending. Self-hosting means you decide how many machines to run.
+Behind those sit Postgres, Redis and NATS by default (Kafka is optional), with a local key for encryption and files on disk for attachments. Workers can run on more machines as you grow: each mailbox is assigned to one worker, and a worker's planned volume is the sum of its mailboxes' daily caps. Losing a machine pauses the mailboxes on it, so how much of your sending one failure can stop depends on how many machines you run and how you spread mailboxes across them. That sizing is yours to decide.
 
 The dashboard, tracking and realtime services are the same code that runs the hosted product. Nothing is stubbed for the open source build.
 
@@ -45,14 +45,14 @@ The dashboard, tracking and realtime services are the same code that runs the ho
 
 This is the honest part. Running the code is the easy part. The rest is the infrastructure and the judgment around it.
 
-You own the servers. A worker never talks to a recipient's mail server: it signs in to each mailbox's own provider (Google, Microsoft or your IMAP/SMTP host), and that provider delivers the mail from its own network. So the worker's IP is not what spam filters judge. What the provider does see is where the sign-in comes from, so keep each mailbox on the same machine; moving it can trigger a security check.
+You own the servers. A worker never talks to a recipient's mail server: it signs in to each mailbox's own provider (Google, Microsoft or your IMAP/SMTP host), and that provider delivers the mail from its own network. The recipient's server sees the provider's address, not the worker's. Google and Microsoft leave the worker's address out of the headers; some smaller SMTP hosts record it in a Received header, where a filter can still read it. What the provider does see is where the sign-in comes from, so keep each mailbox on the same machine; moving it can trigger a security check.
 
 You own the domains and their auth. SPF has a 10 DNS-lookup limit, and going over it breaks SPF. DMARC needs SPF or DKIM to align with the visible From domain, so both can pass authentication while DMARC alignment still fails. Google's bulk-sender guidance requires SPF, DKIM, and DMARC with alignment plus one-click unsubscribe for bulk mail. Getting that right is on you. Our [SPF, DKIM, DMARC guide](https://docs.warmbly.com/learn/spf-dkim-dmarc/) and the [alignment post](/blog/spf-dkim-dmarc-alignment-cold-email/) walk through the failure modes.
 
 You own deliverability monitoring. Warmbly runs its own [open and click tracking](/analytics/) and reports the signals, but you decide what to do when complaint rate climbs toward Amazon SES's 0.1% review line or Google's 0.10% reported-spam threshold. The product's defaults help: a 50 emails/mailbox/day cold cap (adjustable; the dashboard warns above 100), a minimum 600 seconds between sends from one mailbox, and warmup that starts at 10/day and ramps +1/day to a 40/day ceiling. A brand-new mailbox typically takes 3 to 6 weeks to reach a stable warmed state. Those numbers ship in the code. Whether your mailboxes and domains can sustain them is your call. See [how many mailboxes and domains you need](/blog/how-many-mailboxes-and-domains-cold-email/) and [budgets, not server settings](/blog/mailbox-budgets-not-server-settings/).
 
 <Callout title="The shared warmup pool lives on the cloud" variant="info">
-  A warmup pool works by pairing your mailboxes with other participants so providers see two-way conversation. A single self-hosted instance is one organization, so on its own its mailboxes can only talk to each other, which providers learn to recognize. The pool mechanics (partner selection, recent partners excluded, verification tokens, health-band quarantine) are in the code, but the network effect needs many organizations. So the pool runs on Warmbly Cloud, for mailboxes connected to a hosted workspace. Self-hosted instances do not link to it. Warmup on a self-hosted instance still runs between its own mailboxes; it just is not effective.
+  A warmup pool works by pairing your mailboxes with other participants so providers see two-way conversation. A self-hosted instance pairs only the mailboxes it runs, even when it hosts several organizations, so its mailboxes keep talking to the same small group, which providers learn to recognize. The pool mechanics (partner selection, recent partners excluded, verification tokens, health-band quarantine) are in the code, but the network effect needs many organizations. So the pool runs on Warmbly Cloud, for mailboxes connected to a hosted workspace. Self-hosted instances do not link to it. Warmup on a self-hosted instance still runs between its own mailboxes; it just is not effective.
 </Callout>
 
 ## How the encryption model keeps credentials and message content private

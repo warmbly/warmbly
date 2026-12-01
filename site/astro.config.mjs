@@ -12,9 +12,10 @@ const blogDates = new Map(
   readdirSync(blogDir)
     .filter((file) => /\.mdx?$/.test(file))
     .flatMap((file) => {
-      const source = readFileSync(new URL(file, blogDir), 'utf8');
-      const date = source.match(/^updatedDate:\s*['"]?([\d-]+)/m)?.[1] ?? source.match(/^pubDate:\s*['"]?([\d-]+)/m)?.[1];
-      return date ? [[file.replace(/\.mdx?$/, ''), new Date(date).toISOString()]] : [];
+      const frontmatter = readFileSync(new URL(file, blogDir), 'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? '';
+      const field = (name) => frontmatter.match(new RegExp(`^${name}:\\s*['"]?(.+?)['"]?\\s*$`, 'm'))?.[1];
+      const date = new Date(field('updatedDate') ?? field('pubDate') ?? NaN);
+      return Number.isNaN(date.getTime()) ? [] : [[file.replace(/\.mdx?$/, ''), date.toISOString()]];
     }),
 );
 
