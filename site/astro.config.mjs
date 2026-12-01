@@ -4,6 +4,19 @@ import tailwindcss from '@tailwindcss/vite';
 import sitemap from '@astrojs/sitemap';
 import mdx from '@astrojs/mdx';
 import contentSecurityPolicyHeaders from './scripts/content-security-policy.mjs';
+import { readdirSync, readFileSync } from 'node:fs';
+
+// Each post's updatedDate (else pubDate), so the sitemap's lastmod is real and only set where we know it.
+const blogDir = new URL('./src/content/blog/', import.meta.url);
+const blogDates = new Map(
+  readdirSync(blogDir)
+    .filter((file) => /\.mdx?$/.test(file))
+    .flatMap((file) => {
+      const source = readFileSync(new URL(file, blogDir), 'utf8');
+      const date = source.match(/^updatedDate:\s*['"]?([\d-]+)/m)?.[1] ?? source.match(/^pubDate:\s*['"]?([\d-]+)/m)?.[1];
+      return date ? [[file.replace(/\.mdx?$/, ''), new Date(date).toISOString()]] : [];
+    }),
+);
 
 // https://astro.build/config
 export default defineConfig({
@@ -14,6 +27,12 @@ export default defineConfig({
     sitemap({
       // The 404 page is noindex and should never appear in the sitemap.
       filter: (page) => !page.includes('/404'),
+      serialize(item) {
+        const slug = item.url.match(/\/blog\/([^/]+)\/$/)?.[1];
+        const lastmod = slug && blogDates.get(slug);
+        if (lastmod) item.lastmod = lastmod;
+        return item;
+      },
     }),
   ],
   vite: {
