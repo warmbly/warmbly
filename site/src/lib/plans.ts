@@ -72,6 +72,7 @@ export const matrix: { group: string; rows: string[][] }[] = [
 export const pricingFaq: [string, string][] = [
   ['Do you charge per email sent?', 'No. Each plan includes a daily send budget. Unused volume doesn’t carry over to the next day.'],
   ['Is warmup charged separately?', 'No. Warmup is unlimited on every paid plan and runs in the premium pool.'],
+  ['Is LinkedIn and social outreach included?', 'It’s an add-on. Each connected LinkedIn, Instagram, WhatsApp, Telegram or Facebook account is $49 a month, $32 on Agency and $19 on Agency Pro, and its steps run in the same campaigns as your email. LinkedIn lead search is included with every LinkedIn account.'],
   ['Is there really no mailbox limit?', 'Mailboxes are unlimited on every paid plan under fair use: one mailbox for every email a day your plan includes, so Grow holds 3,000 and Business 15,000. If you need more, ask from the connect dialog and we usually answer within a business day.'],
   ['Is there a free trial?', 'Yes. A new workspace gets 14 days free with no card: two mailboxes warming in the free pool, 20 cold emails a day, the unified inbox and campaigns. Each owner gets one trial, on their first workspace. After it, connecting and warming mailboxes needs a paid plan, from $29 a month, and nothing you set up is deleted. Workspaces that already had the free plan keep it.'],
   ['Can I pay for warmup only?', 'Not any more. The Warmup plan is no longer sold, and workspaces already on it keep it while they stay subscribed. Every paid plan includes unlimited warmup in the premium pool.'],
