@@ -62,6 +62,10 @@ type StripeService interface {
 	ChangePlan(ctx context.Context, orgID uuid.UUID, newPlanID uuid.UUID, prorationBehavior, discountCode, interval string) (*stripe.Subscription, *errx.Error)
 	PreviewPlanChange(ctx context.Context, orgID uuid.UUID, newPlanID uuid.UUID) (*ProrationPreview, *errx.Error)
 
+	// The Premium pool add-on: a second item on the plan subscription, chargeCents an interval.
+	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*PremiumPoolPreview, *errx.Error)
+	SetPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*string, *errx.Error)
+
 	// Webhooks
 	VerifyWebhook(payload []byte, signature string) (*stripe.Event, *errx.Error)
 	ProcessWebhookEvent(ctx context.Context, event *stripe.Event) *errx.Error
@@ -513,11 +517,12 @@ func (s *stripeService) ChangePlan(ctx context.Context, orgID uuid.UUID, newPlan
 		return nil, xerr
 	}
 
-	if stripeSub.Items == nil || len(stripeSub.Items.Data) == 0 {
+	planIt := planItem(stripeSub)
+	if planIt == nil {
 		return nil, errx.New(errx.Internal, "subscription has no items")
 	}
 
-	itemID := stripeSub.Items.Data[0].ID
+	itemID := planIt.ID
 
 	// Set proration behavior (default to create_prorations)
 	if prorationBehavior == "" {
@@ -555,6 +560,9 @@ func (s *stripeService) ChangePlan(ctx context.Context, orgID uuid.UUID, newPlan
 		},
 		ProrationBehavior: stripe.String(prorationBehavior),
 		AutomaticTax:      &stripe.SubscriptionAutomaticTaxParams{Enabled: stripe.Bool(false)},
+	}
+	if pool := s.planChangePremiumPool(ctx, orgID, stripeSub, newPlan, interval == string(models.DurationYear)); pool != nil {
+		params.Items = append(params.Items, pool)
 	}
 	if couponID != nil {
 		params.Discounts = []*stripe.SubscriptionDiscountParams{{Coupon: stripe.String(*couponID)}}
@@ -605,11 +613,12 @@ func (s *stripeService) PreviewPlanChange(ctx context.Context, orgID uuid.UUID, 
 		return nil, xerr
 	}
 
-	if stripeSub.Items == nil || len(stripeSub.Items.Data) == 0 {
+	planIt := planItem(stripeSub)
+	if planIt == nil {
 		return nil, errx.New(errx.Internal, "subscription has no items")
 	}
 
-	itemID := stripeSub.Items.Data[0].ID
+	itemID := planIt.ID
 
 	// Preview the upcoming invoice with the plan change
 	params := &stripe.InvoiceCreatePreviewParams{
@@ -625,6 +634,9 @@ func (s *stripeService) PreviewPlanChange(ctx context.Context, orgID uuid.UUID, 
 			},
 			ProrationBehavior: stripe.String("create_prorations"),
 		},
+	}
+	if pool := s.planChangePremiumPool(ctx, orgID, stripeSub, newPlan, false); pool != nil {
+		params.SubscriptionDetails.Items = append(params.SubscriptionDetails.Items, previewItem(pool))
 	}
 
 	preview, stripeErr := invoice.CreatePreview(params)
@@ -843,8 +855,8 @@ func (s *stripeService) handleCheckoutCompleted(ctx context.Context, event *stri
 		priceID := ""
 		if checkoutSession.Subscription != nil {
 			stripeSub, _ := subscription.Get(checkoutSession.Subscription.ID, nil)
-			if stripeSub != nil && len(stripeSub.Items.Data) > 0 {
-				priceID = stripeSub.Items.Data[0].Price.ID
+			if it := planItem(stripeSub); it != nil && it.Price != nil {
+				priceID = it.Price.ID
 			}
 		}
 
@@ -1021,8 +1033,8 @@ func (s *stripeService) countSubscriptionStarted(ctx context.Context, sub *model
 	if planName != "" {
 		props["plan"] = planName
 	}
-	if stripeSub.Items != nil && len(stripeSub.Items.Data) > 0 {
-		if price := stripeSub.Items.Data[0].Price; price != nil {
+	if it := planItem(stripeSub); it != nil {
+		if price := it.Price; price != nil {
 			props["currency"] = string(price.Currency)
 			props["amount"] = float64(price.UnitAmount) / 100
 			if price.Recurring != nil {
@@ -1088,9 +1100,9 @@ func (s *stripeService) handleSubscriptionUpdated(ctx context.Context, event *st
 	sub.StripeSubscriptionID = &stripeSub.ID
 
 	// Billing periods live on subscription items in current Stripe API versions.
-	if stripeSub.Items != nil && len(stripeSub.Items.Data) > 0 {
-		periodStart := time.Unix(stripeSub.Items.Data[0].CurrentPeriodStart, 0)
-		periodEnd := time.Unix(stripeSub.Items.Data[0].CurrentPeriodEnd, 0)
+	if it := planItem(&stripeSub); it != nil {
+		periodStart := time.Unix(it.CurrentPeriodStart, 0)
+		periodEnd := time.Unix(it.CurrentPeriodEnd, 0)
 		sub.CurrentPeriodStart = &periodStart
 		sub.CurrentPeriodEnd = &periodEnd
 	} else {
@@ -1124,8 +1136,8 @@ func (s *stripeService) handleSubscriptionUpdated(ctx context.Context, event *st
 
 	// Update plan if price changed
 	var newPlan *models.Plan
-	if stripeSub.Items != nil && len(stripeSub.Items.Data) > 0 {
-		priceID := stripeSub.Items.Data[0].Price.ID
+	if it := planItem(&stripeSub); it != nil && it.Price != nil {
+		priceID := it.Price.ID
 		sub.StripePriceID = &priceID
 
 		newPlan, _ = s.planRepo.GetByStripePriceID(ctx, priceID)
@@ -1136,6 +1148,9 @@ func (s *stripeService) handleSubscriptionUpdated(ctx context.Context, event *st
 
 	if err := s.subRepo.Update(ctx, sub); err != nil {
 		return errx.New(errx.Internal, "failed to update subscription")
+	}
+	if err := s.recordPremiumPool(ctx, sub.OrganizationID, &stripeSub); err != nil {
+		return errx.New(errx.Internal, "failed to record the Premium pool")
 	}
 
 	if s.audit != nil {
@@ -1224,6 +1239,9 @@ func (s *stripeService) handleSubscriptionDeleted(ctx context.Context, event *st
 
 	if s.audit != nil {
 		s.audit.LogAction(ctx, sub.OrganizationID, sub.UserID, models.AuditActionUpdate, models.AuditEntitySubscription, &sub.ID, "", "", nil, nil)
+	}
+	if err := s.subRepo.SetPremiumPool(ctx, sub.OrganizationID, 0, nil); err != nil {
+		return errx.New(errx.Internal, "failed to clear the Premium pool")
 	}
 
 	// Cancelling releases the reserved worker back to the fleet. The mailboxes

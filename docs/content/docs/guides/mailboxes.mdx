@@ -612,8 +612,20 @@ Keep warmup running after campaigns begin rather than switching it off once a ma
 A mailbox marked as a [placement seed inbox](/guides/placement-tests/#your-own-seed-inboxes) is the exception: it never warms up (starting warmup on it is refused until it is unmarked) and never sends campaign mail, because a test inbox has to stay a stranger to your senders.
 
 <Callout type="info" title="Warmup is a paid feature">
-  On Warmbly Cloud every paid plan warms in the premium pool. Without one, a workspace warms in the free pool during its 14-day free trial (up to `2` mailboxes), or if it had the free plan before it closed to new workspaces (up to `10`).
+  On Warmbly Cloud every paid plan warms in the Regular pool, and established Google and Microsoft mailboxes can take one of the workspace's [Premium pool](#premium-pool-slot) slots. Without a paid plan, a workspace warms in the free pool during its 14-day free trial (up to `2` mailboxes), or if it had the free plan before it closed to new workspaces (up to `10`).
 </Callout>
+
+### Premium pool slot
+
+When the workspace holds [Premium pool](/guides/warmup/#the-premium-pool) slots, each paid mailbox's warmup settings show a **Premium pool slot** control with three choices:
+
+| Choice | API value | What it does |
+| --- | --- | --- |
+| **Auto** | `auto` | The default. Takes a free slot once the mailbox qualifies. |
+| **Prefer** | `prefer` | Gets a slot ahead of the workspace's other qualifying mailboxes. |
+| **Never** | `never` | Stays in the Regular pool, and leaves any slot it holds at once. |
+
+**Prefer** does not lower the bar: a mailbox still has to be a Google or Microsoft mailbox, a pool member for at least 30 days, healthy, and landing in the inbox at least 90% of the time at Google, Microsoft and Yahoo. The control also says whether the mailbox holds a slot now and since when. Over the API it is `PATCH /emails/{id}/premium-pool` with `{"preference": "prefer"}`, and a mailbox object carries `warmup_tier` (`free`, `regular` or `premium`, the pool it warms in now), `premium_pool_preference` and `premium_pool_admitted_at` (when it took its slot, absent when it holds none).
 
 </Fold>
 

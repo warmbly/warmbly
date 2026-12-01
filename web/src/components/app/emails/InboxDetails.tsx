@@ -113,7 +113,8 @@ import CloudWarmupCard from "./CloudWarmupCard";
 import WarmupFilterTagField from "./WarmupFilterTagField";
 import WarmupPartnerDiversity from "./WarmupPartnerDiversity";
 import useCloudPool from "@/hooks/useCloudPool";
-import { resolveMailboxWarmup, warmupActivityLabel, warmupUnknown, type MailboxWarmup } from "@/lib/mailboxWarmup";
+import { resolveMailboxWarmup, warmupActivityLabel, warmupPoolLabel, warmupUnknown, type MailboxWarmup } from "@/lib/mailboxWarmup";
+import PremiumPoolPreferenceField from "./PremiumPoolPreferenceField";
 import { cloudOwnedWarmupFields } from "@/lib/cloudWarmup";
 import useAuthConfig from "@/lib/api/hooks/auth/useAuthConfig";
 import { Toggle } from "@/components/app/campaigns/preferences/components/CampaignPreferenceBoolBox";
@@ -1567,7 +1568,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                             <Eyebrow>Warmup reputation</Eyebrow>
                             {(wh.pool_type || wh.source === "cloud") && (
                                 <span className="text-[10.5px] text-slate-400">
-                                    {[wh.source === "cloud" ? "Warmbly Cloud" : "", wh.pool_type ? (wh.pool_type === "premium" ? "Premium pool" : "Free pool") : ""].filter(Boolean).join(" · ")}
+                                    {[wh.source === "cloud" ? "Warmbly Cloud" : "", wh.pool_type ? warmupPoolLabel(wh.source === "cloud" ? undefined : mailbox.warmup_tier, wh.pool_type) : ""].filter(Boolean).join(" · ")}
                                 </span>
                             )}
                         </div>
@@ -1597,6 +1598,9 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                     <WarmupPartnerDiversity health={wh} />
                 </div>
             )}
+
+            {/* Premium pool slot preference; Warmbly Cloud places the mailboxes it warms itself. */}
+            {!inCloud && <PremiumPoolPreferenceField mailbox={mailbox} />}
 
             {/* Domain authentication (live SPF/DKIM/DMARC check) */}
             <AuthCheckPanel mailbox={mailbox} />

@@ -1,3 +1,5 @@
+import type { PremiumPoolPreference } from "@/lib/api/models/app/subscription/PremiumPool";
+
 export default interface Inbox {
     id: string;
     email: string;
@@ -73,7 +75,14 @@ export default interface Inbox {
     warmup_max: number;
     warmup_increase: number;
     warmup_reply_rate: number;
+    /** Stored pool type: "free" or "premium" (the Regular pool). */
     warmup_pool_type?: string;
+    /** The pool the mailbox warms in, in customer names; absent outside any pool. */
+    warmup_tier?: "free" | "regular" | "premium";
+    /** The owner's say over a Premium pool slot. */
+    premium_pool_preference?: PremiumPoolPreference;
+    /** When the mailbox took a Premium pool slot; absent when it holds none. */
+    premium_pool_admitted_at?: string | null;
     warmup_tag?: string;
     warmup_start_time?: string;
     warmup_end_time?: string;

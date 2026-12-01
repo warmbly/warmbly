@@ -3,13 +3,13 @@ title: Partnership plan
 description: "Connect mailboxes through the API, sign Google and Microsoft mailboxes in through your own OAuth app, and let Warmbly run their warmup on Warmbly Cloud."
 ---
 
-The Partnership plan is for a business that brings many mailboxes to Warmbly from its own product. You connect mailboxes through the API, Warmbly warms them in the premium pool on its own workers, and you read their health and placement back through the same API.
+The Partnership plan is for a business that brings many mailboxes to Warmbly from its own product. You connect mailboxes through the API, Warmbly warms them in the Regular pool on its own workers, and you read their health and placement back through the same API.
 
 ## Good to know
 
 - The plan is offered by Warmbly to one workspace at a time. Ask Warmbly to offer it, then buy it under **Settings > Billing**. See [billing](/guides/billing/).
 - It runs on Warmbly Cloud only. Each mailbox's credential is stored in your workspace on Warmbly Cloud, sealed with your workspace's own key, and Warmbly's workers send and receive its warmup mail. There is no option to keep credentials on your own servers.
-- Mailboxes warm in the premium pool with no mailbox cap. Campaigns, the unified inbox and the other product pages are not part of the plan.
+- Mailboxes warm in the Regular pool with no mailbox cap. Campaigns, the unified inbox and the other product pages are not part of the plan.
 - Google and Microsoft mailboxes sign in through **your own OAuth app**, never through Warmbly's. The owner signs in once, on your site, and your server [hands that sign-in to Warmbly](#google-and-microsoft-mailboxes-one-sign-in). A Google or Microsoft sign-in in a Partnership workspace without one is refused with `partnership_oauth_app_required`. Mailboxes connected with an app password or SMTP/IMAP need no OAuth app at all.
 - Placement tests are included, on your own seed inboxes and on Warmbly's shared panel.
 - The API routes on this page answer `403` `partnership_plan_required` in a workspace on any other plan.

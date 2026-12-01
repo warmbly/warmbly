@@ -5,7 +5,7 @@ import { WINDOW, EYEBROW, TOPBAR } from '../../../lib/scene';
 
 /**
  * A Warmbly Cloud workspace's Accounts page: mailboxes on a paid plan warming
- * in the shared premium pool, with no mailbox allowance to count against.
+ * in the shared Regular pool, with no mailbox allowance to count against.
  */
 const rows = [
   { addr: 'alex@northwind.dev', mark: 'google', warm: [18, 40] },
@@ -28,7 +28,7 @@ const rows = [
         <span class="text-[12px] font-medium text-slate-700">Mailboxes</span>
         <span class="font-mono text-[11.5px] tabular-nums text-slate-700">5<span class="text-slate-400"> / unlimited</span></span>
       </div>
-      <div class="mt-1 text-[10.5px] text-slate-400">Warming in the shared premium pool</div>
+      <div class="mt-1 text-[10.5px] text-slate-400">Warming in the shared Regular pool</div>
     </div>
     <div class="divide-y divide-slate-200/60">
       {rows.map((r) => (

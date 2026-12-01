@@ -204,6 +204,13 @@ type MailboxSignin struct {
 	AutoVendorReconnect bool `json:"auto_vendor_reconnect"`
 }
 
+// Warmup holds the warmup pool switches.
+type Warmup struct {
+	// PremiumPoolEnabled opens the Premium pool: its admission sweep runs and workspaces may buy a size.
+	// Off, every mailbox warms in its plan's pool and Premium pool members return to the Regular pool.
+	PremiumPoolEnabled bool `json:"premium_pool_enabled"`
+}
+
 // Placement holds the inbox placement test knobs.
 type Placement struct {
 	// TestsPerMonthTrial and TestsPerMonthPaid are how many tests one workspace
@@ -315,6 +322,7 @@ type Document struct {
 	Placement      Placement      `json:"placement"`
 	Notifications  Notifications  `json:"notifications"`
 	MailboxSignin  MailboxSignin  `json:"mailbox_signin"`
+	Warmup         Warmup         `json:"warmup"`
 	Usage          Usage          `json:"usage"`
 	Store          StoreRetail    `json:"store"`
 }
@@ -559,6 +567,9 @@ type Patch struct {
 	MailboxSignin *struct {
 		AutoVendorReconnect *bool `json:"auto_vendor_reconnect"`
 	} `json:"mailbox_signin"`
+	Warmup *struct {
+		PremiumPoolEnabled *bool `json:"premium_pool_enabled"`
+	} `json:"warmup"`
 	// Models and Units replace the whole list or map when present.
 	Usage *struct {
 		MarkupPercent *int                `json:"markup_percent"`
@@ -701,6 +712,9 @@ func (p Patch) Apply(doc Document) Document {
 	}
 	if p.MailboxSignin != nil && p.MailboxSignin.AutoVendorReconnect != nil {
 		doc.MailboxSignin.AutoVendorReconnect = *p.MailboxSignin.AutoVendorReconnect
+	}
+	if p.Warmup != nil && p.Warmup.PremiumPoolEnabled != nil {
+		doc.Warmup.PremiumPoolEnabled = *p.Warmup.PremiumPoolEnabled
 	}
 	if p.Usage != nil {
 		if p.Usage.MarkupPercent != nil {

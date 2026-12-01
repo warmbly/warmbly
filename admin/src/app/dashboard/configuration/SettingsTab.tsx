@@ -567,6 +567,7 @@ interface FormState {
     enforceDomainAuth: boolean;
     authGraceHours: string;
     autoVendorReconnect: boolean;
+    premiumPoolEnabled: boolean;
     usage: UsageForm;
     store: StoreForm;
 }
@@ -613,6 +614,7 @@ function toForm(s: InstanceSettings): FormState {
         enforceDomainAuth: s.deliverability.enforce_domain_auth,
         authGraceHours: String(s.deliverability.auth_grace_hours),
         autoVendorReconnect: s.mailbox_signin?.auto_vendor_reconnect ?? true,
+        premiumPoolEnabled: s.warmup?.premium_pool_enabled ?? false,
         usage: toUsageForm(s.usage),
         store: toStoreForm(s.store),
     };
@@ -693,6 +695,7 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
             form.enforceDomainAuth !== server.deliverability.enforce_domain_auth ||
             form.authGraceHours !== String(server.deliverability.auth_grace_hours) ||
             form.autoVendorReconnect !== (server.mailbox_signin?.auto_vendor_reconnect ?? true) ||
+            form.premiumPoolEnabled !== (server.warmup?.premium_pool_enabled ?? false) ||
             retentionDirty ||
             trackingDirty ||
             placementDirty ||
@@ -830,6 +833,7 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
                 auth_grace_hours: authGrace,
             },
             mailbox_signin: { auto_vendor_reconnect: form.autoVendorReconnect },
+            warmup: { premium_pool_enabled: form.premiumPoolEnabled },
             placement: {
                 tests_per_month_trial: Number(form.placement.testsTrial),
                 tests_per_month_paid: Number(form.placement.testsPaid),
@@ -1137,6 +1141,21 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
                             <Switch
                                 checked={form.autoVendorReconnect}
                                 onCheckedChange={(v) => setForm({ ...form, autoVendorReconnect: v })}
+                            />
+                        </SettingsRow>
+                    </SettingsGroup>
+
+                    <SettingsGroup
+                        title="Warmup"
+                        description="Warmup runs in three pools: Free, Regular (included with every paid plan) and Premium (a paid add-on, with mailboxes admitted per workspace slots)."
+                    >
+                        <SettingsRow
+                            label="Premium pool"
+                            description="Opens the Premium pool: the admission sweep runs and workspaces on Stripe billing may buy a size. Off, every mailbox warms in its plan's pool and Premium pool members return to the Regular pool."
+                        >
+                            <Switch
+                                checked={form.premiumPoolEnabled}
+                                onCheckedChange={(v) => setForm({ ...form, premiumPoolEnabled: v })}
                             />
                         </SettingsRow>
                     </SettingsGroup>

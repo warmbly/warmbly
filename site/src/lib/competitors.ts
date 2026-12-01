@@ -87,7 +87,7 @@ export const warmbly: Tool = {
       'Priced by cold emails a day, with no per-seat or per-mailbox fees. Starter is $29 a month ($23 billed yearly) for 150 a day; Grow is $89 ($71) for 3,000 a day; Business is $329 ($263) for 15,000 a day.',
     mailboxes: 'Unlimited on every paid plan, under fair use of one mailbox per daily email in the plan.',
     warmup:
-      'Unlimited on every paid plan, in a premium pool that measures placement at Gmail, Outlook and Yahoo and takes out mailboxes with complaints, bounces or tampering.',
+      'Unlimited on every paid plan, in the Regular pool, which measures placement at Gmail, Outlook and Yahoo and takes out mailboxes with complaints, bounces or tampering.',
     trial: '14 days, no card: two mailboxes warming and 20 cold emails a day.',
     campaigns: 'Yes, multi-step sequences with branching and a unified inbox.',
     providers: 'Google Workspace and Gmail, Microsoft 365 and Outlook, and any IMAP/SMTP server.',
@@ -407,7 +407,7 @@ export function compareFaq(c: Competitor): [string, string][] {
   } else {
     faq.push([
       `Can I use ${c.name} and Warmbly together?`,
-      `You can, but there is little reason to: every paid Warmbly plan already warms every mailbox in the premium pool, so a separate warmup service would warm the same mailboxes twice.`,
+      `You can, but there is little reason to: every paid Warmbly plan already warms every mailbox in the Regular pool, so a separate warmup service would warm the same mailboxes twice.`,
     ]);
   }
   faq.push([

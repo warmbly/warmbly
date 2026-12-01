@@ -69,6 +69,7 @@ func (r *warmupRepository) WarmupPartnerCounts(ctx context.Context, poolType str
 	// Bounces are rare, so each sender walks only the bounced few.
 	var bounced []models.WarmupPartnerCandidate
 	borrowedByOrg := make(map[uuid.UUID]int)
+	ownByOrg := make(map[uuid.UUID]int)
 	own, borrowed := 0, 0
 	for _, c := range cands {
 		if len(c.BouncedBy) > 0 {
@@ -78,6 +79,9 @@ func (r *warmupRepository) WarmupPartnerCounts(ctx context.Context, poolType str
 		case models.WarmupPartnerOwnTier:
 			own++
 			ownIDs[c.ID] = true
+			if c.OrganizationID != nil {
+				ownByOrg[*c.OrganizationID]++
+			}
 		case models.WarmupPartnerBorrowed:
 			borrowed++
 			if c.OrganizationID != nil {
@@ -88,23 +92,31 @@ func (r *warmupRepository) WarmupPartnerCounts(ctx context.Context, poolType str
 		}
 	}
 	for id, org := range orgs {
-		out[id] = own
+		ownCount, foreign, lent := own, own-ownByOrg[org], 0
 		if ownIDs[id] {
-			out[id]--
+			ownCount--
 		}
 		if borrows {
-			out[id] += borrowed - borrowedByOrg[org]
+			lent = borrowed - borrowedByOrg[org]
 		}
 		for _, c := range bounced {
 			if !c.BouncedFrom(&org) {
 				continue
 			}
+			otherOrg := c.OrganizationID == nil || *c.OrganizationID != org
 			switch {
 			case c.Origin == models.WarmupPartnerOwnTier && c.ID != id:
-				out[id]--
-			case c.Origin == models.WarmupPartnerBorrowed && borrows && (c.OrganizationID == nil || *c.OrganizationID != org):
-				out[id]--
+				ownCount--
+				if otherOrg {
+					foreign--
+				}
+			case c.Origin == models.WarmupPartnerBorrowed && borrows && otherOrg:
+				lent--
 			}
+		}
+		out[id] = ownCount
+		if borrows && models.WarmupBorrowNeeded(poolType, foreign) {
+			out[id] += lent
 		}
 	}
 	if returnsTo {

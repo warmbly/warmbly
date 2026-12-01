@@ -15,8 +15,8 @@ import (
 )
 
 // poolTypesForHealthLookup lists the pools a participant could be in, in
-// priority order. Premium first so paid orgs apply premium-pool health.
-var poolTypesForHealthLookup = []string{"premium", "free"}
+// priority order, the highest tier first.
+var poolTypesForHealthLookup = []string{"top", "premium", "free"}
 
 const (
 	minWarmupRecipientRecheck = 4 * time.Hour
@@ -56,9 +56,9 @@ func (s *schedulerService) warmupPoolTypeForAccount(ctx context.Context, account
 		return "free"
 	}
 	if account.WarmupPoolType != "" {
-		return account.WarmupPoolType
+		return models.WarmupPoolWithAdmission(account.WarmupPoolType, account.WarmupTopAdmittedAt)
 	}
-	return "premium"
+	return models.WarmupPoolWithAdmission("premium", account.WarmupTopAdmittedAt)
 }
 
 func recipientRecheckTime() time.Time {

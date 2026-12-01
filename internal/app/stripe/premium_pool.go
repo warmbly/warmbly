@@ -1,0 +1,279 @@
+package stripe
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stripe/stripe-go/v86"
+	"github.com/stripe/stripe-go/v86/invoice"
+	"github.com/stripe/stripe-go/v86/product"
+	"github.com/stripe/stripe-go/v86/subscription"
+
+	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/models"
+)
+
+// The Premium pool is a second item on the workspace's plan subscription,
+// priced inline from the size catalogue so no Stripe price has to be set up by hand.
+const (
+	premiumPoolProductID = "warmbly_premium_pool"
+	premiumPoolSizeKey   = "premium_pool_size"
+)
+
+// PremiumPoolPreview is what changing the Premium pool size charges now and from the next invoice.
+type PremiumPoolPreview struct {
+	AmountDueCents  int64     `json:"amount_due_cents"`
+	ProrationCents  int64     `json:"proration_cents"`
+	Currency        string    `json:"currency"`
+	NextBillingDate time.Time `json:"next_billing_date"`
+}
+
+func isPremiumPoolItem(it *stripe.SubscriptionItem) bool {
+	if it == nil {
+		return false
+	}
+	if _, ok := it.Metadata[premiumPoolSizeKey]; ok {
+		return true
+	}
+	return it.Price != nil && it.Price.Product != nil && it.Price.Product.ID == premiumPoolProductID
+}
+
+// planItem is the subscription's plan item: the first that is not the Premium pool.
+func planItem(sub *stripe.Subscription) *stripe.SubscriptionItem {
+	if sub == nil || sub.Items == nil {
+		return nil
+	}
+	for _, it := range sub.Items.Data {
+		if !isPremiumPoolItem(it) {
+			return it
+		}
+	}
+	return nil
+}
+
+func premiumPoolItem(sub *stripe.Subscription) *stripe.SubscriptionItem {
+	if sub == nil || sub.Items == nil {
+		return nil
+	}
+	for _, it := range sub.Items.Data {
+		if isPremiumPoolItem(it) {
+			return it
+		}
+	}
+	return nil
+}
+
+func premiumPoolItemSize(it *stripe.SubscriptionItem) int {
+	if it == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(it.Metadata[premiumPoolSizeKey])
+	return max(n, 0)
+}
+
+func interval(yearly bool) string {
+	if yearly {
+		return "year"
+	}
+	return "month"
+}
+
+// premiumPoolItemParams sets the Premium pool item to size at chargeCents an
+// interval, or removes it when nothing is charged.
+func premiumPoolItemParams(existing *stripe.SubscriptionItem, size int, chargeCents int64, yearly bool) *stripe.SubscriptionItemsParams {
+	if chargeCents <= 0 || size <= 0 {
+		if existing == nil {
+			return nil
+		}
+		return &stripe.SubscriptionItemsParams{ID: stripe.String(existing.ID), Deleted: stripe.Bool(true)}
+	}
+	p := &stripe.SubscriptionItemsParams{
+		PriceData: &stripe.SubscriptionItemPriceDataParams{
+			Currency:   stripe.String("usd"),
+			Product:    stripe.String(premiumPoolProductID),
+			Recurring:  &stripe.SubscriptionItemPriceDataRecurringParams{Interval: stripe.String(interval(yearly))},
+			UnitAmount: stripe.Int64(chargeCents),
+		},
+		Quantity: stripe.Int64(1),
+		Metadata: map[string]string{premiumPoolSizeKey: strconv.Itoa(size)},
+	}
+	if existing != nil {
+		p.ID = stripe.String(existing.ID)
+	}
+	return p
+}
+
+// ensurePremiumPoolProduct creates the product the inline prices name, once per Stripe account.
+func ensurePremiumPoolProduct() error {
+	if _, err := product.Get(premiumPoolProductID, nil); err == nil {
+		return nil
+	} else {
+		var se *stripe.Error
+		if !errors.As(err, &se) || se.Code != stripe.ErrorCodeResourceMissing {
+			return err
+		}
+	}
+	_, err := product.New(&stripe.ProductParams{
+		ID:          stripe.String(premiumPoolProductID),
+		Name:        stripe.String("Premium warmup pool"),
+		Description: stripe.String("Premium pool slots for warmup, by size."),
+	})
+	var se *stripe.Error
+	if errors.As(err, &se) && se.Code == stripe.ErrorCodeResourceAlreadyExists {
+		return nil
+	}
+	return err
+}
+
+func (s *stripeService) premiumPoolSubscription(ctx context.Context, orgID uuid.UUID) (*models.Subscription, *stripe.Subscription, *errx.Error) {
+	sub, err := s.subRepo.GetByOrganizationID(ctx, orgID)
+	if err != nil {
+		return nil, nil, errx.New(errx.Internal, "failed to get subscription")
+	}
+	if sub == nil || sub.StripeSubscriptionID == nil || strings.TrimSpace(*sub.StripeSubscriptionID) == "" {
+		return nil, nil, errx.New(errx.BadRequest, "no active subscription")
+	}
+	stripeSub, xerr := s.GetSubscription(ctx, *sub.StripeSubscriptionID)
+	if xerr != nil {
+		return nil, nil, xerr
+	}
+	return sub, stripeSub, nil
+}
+
+// PreviewPremiumPool is what moving the Premium pool to size at chargeCents would charge.
+func (s *stripeService) PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*PremiumPoolPreview, *errx.Error) {
+	sub, stripeSub, xerr := s.premiumPoolSubscription(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	item := premiumPoolItemParams(premiumPoolItem(stripeSub), size, chargeCents, yearly)
+	if item == nil {
+		return &PremiumPoolPreview{Currency: "usd"}, nil
+	}
+	if err := ensurePremiumPoolProduct(); err != nil {
+		return nil, errx.New(errx.Internal, "failed to prepare the Premium pool product")
+	}
+	preview, err := invoice.CreatePreview(&stripe.InvoiceCreatePreviewParams{
+		AutomaticTax: &stripe.InvoiceCreatePreviewAutomaticTaxParams{Enabled: stripe.Bool(false)},
+		Customer:     stripe.String(sub.StripeCustomerID),
+		Subscription: stripe.String(*sub.StripeSubscriptionID),
+		SubscriptionDetails: &stripe.InvoiceCreatePreviewSubscriptionDetailsParams{
+			Items:             []*stripe.InvoiceCreatePreviewSubscriptionDetailsItemParams{previewItem(item)},
+			ProrationBehavior: stripe.String("always_invoice"),
+		},
+	})
+	if err != nil {
+		return nil, errx.New(errx.Internal, "failed to preview the Premium pool change")
+	}
+	var proration int64
+	for _, line := range preview.Lines.Data {
+		if invoiceLineIsProration(line) {
+			proration += line.Amount
+		}
+	}
+	return &PremiumPoolPreview{
+		AmountDueCents:  max(proration, 0),
+		ProrationCents:  proration,
+		Currency:        string(preview.Currency),
+		NextBillingDate: time.Unix(preview.PeriodEnd, 0),
+	}, nil
+}
+
+func previewItem(p *stripe.SubscriptionItemsParams) *stripe.InvoiceCreatePreviewSubscriptionDetailsItemParams {
+	out := &stripe.InvoiceCreatePreviewSubscriptionDetailsItemParams{ID: p.ID, Deleted: p.Deleted, Quantity: p.Quantity, Metadata: p.Metadata}
+	if p.PriceData != nil {
+		out.PriceData = &stripe.InvoiceCreatePreviewSubscriptionDetailsItemPriceDataParams{
+			Currency:   p.PriceData.Currency,
+			Product:    p.PriceData.Product,
+			UnitAmount: p.PriceData.UnitAmount,
+			Recurring: &stripe.InvoiceCreatePreviewSubscriptionDetailsItemPriceDataRecurringParams{
+				Interval: p.PriceData.Recurring.Interval,
+			},
+		}
+	}
+	return out
+}
+
+// SetPremiumPool moves the workspace's Premium pool to size at chargeCents an
+// interval. A raise is invoiced now and refused when the card declines; a cut
+// is credited on the next invoice. Returns the item now charging it, nil when none.
+func (s *stripeService) SetPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*string, *errx.Error) {
+	_, stripeSub, xerr := s.premiumPoolSubscription(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	existing := premiumPoolItem(stripeSub)
+	item := premiumPoolItemParams(existing, size, chargeCents, yearly)
+	if item == nil {
+		return nil, nil
+	}
+	if item.PriceData != nil {
+		if err := ensurePremiumPoolProduct(); err != nil {
+			return nil, errx.New(errx.Internal, "failed to prepare the Premium pool product")
+		}
+	}
+	var current int64
+	if existing != nil && existing.Price != nil {
+		current = existing.Price.UnitAmount
+	}
+	params := &stripe.SubscriptionParams{
+		Items:             []*stripe.SubscriptionItemsParams{item},
+		ProrationBehavior: stripe.String("create_prorations"),
+		AutomaticTax:      &stripe.SubscriptionAutomaticTaxParams{Enabled: stripe.Bool(false)},
+	}
+	if chargeCents > current {
+		params.ProrationBehavior = stripe.String("always_invoice")
+		params.PaymentBehavior = stripe.String("error_if_incomplete")
+	}
+	params.SetIdempotencyKey("premium-pool:" + stripeSub.ID + ":" + strconv.Itoa(size) + ":" + strconv.FormatInt(chargeCents, 10) + ":" + interval(yearly) + ":" + itemKey(existing))
+	updated, err := subscription.Update(stripeSub.ID, params)
+	if err != nil {
+		var se *stripe.Error
+		if errors.As(err, &se) && se.Type == stripe.ErrorTypeCard {
+			return nil, errx.NewWithIdentifier(errx.PaymentRequired, "premium_pool_payment_failed", "The card on file was declined, so the Premium pool size was not changed.")
+		}
+		return nil, errx.New(errx.Internal, "failed to update the Premium pool")
+	}
+	if it := premiumPoolItem(updated); it != nil {
+		return &it.ID, nil
+	}
+	return nil, nil
+}
+
+func itemKey(it *stripe.SubscriptionItem) string {
+	if it == nil {
+		return "new"
+	}
+	return it.ID
+}
+
+// planChangePremiumPool keeps the Premium pool item on a plan change: re-priced
+// for the new plan's included size and interval, or removed when the plan covers it.
+func (s *stripeService) planChangePremiumPool(ctx context.Context, orgID uuid.UUID, stripeSub *stripe.Subscription, newPlan *models.Plan, yearly bool) *stripe.SubscriptionItemsParams {
+	existing := premiumPoolItem(stripeSub)
+	if existing == nil {
+		return nil
+	}
+	size := premiumPoolItemSize(existing)
+	charge, ok := models.PremiumPoolCharge(size, newPlan.PremiumPoolIncluded, yearly)
+	if !ok {
+		charge = 0
+	}
+	if charge > 0 && ensurePremiumPoolProduct() != nil {
+		return nil
+	}
+	return premiumPoolItemParams(existing, size, charge, yearly)
+}
+
+// recordPremiumPool mirrors the subscription's Premium pool item onto the workspace.
+func (s *stripeService) recordPremiumPool(ctx context.Context, orgID uuid.UUID, stripeSub *stripe.Subscription) error {
+	it := premiumPoolItem(stripeSub)
+	if it == nil {
+		return s.subRepo.SetPremiumPool(ctx, orgID, 0, nil)
+	}
+	return s.subRepo.SetPremiumPool(ctx, orgID, premiumPoolItemSize(it), &it.ID)
+}

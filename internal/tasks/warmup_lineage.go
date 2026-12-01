@@ -142,8 +142,12 @@ func (s *tasksService) validateWarmupPair(ctx context.Context, sender, recipient
 	if err != nil {
 		return err
 	}
-	if !allowed && s.replyMayCrossTiers(ctx, sender, pool) {
-		allowed, err = s.warmupRepo.IsPoolEligible(ctx, recipient.ID, otherPoolType(pool), false)
+	if err == nil && !allowed {
+		for _, other := range s.replyTiers(ctx, sender, pool) {
+			if allowed, err = s.warmupRepo.IsPoolEligible(ctx, recipient.ID, other, false); err != nil || allowed {
+				break
+			}
+		}
 	}
 	if err != nil {
 		return err
@@ -237,7 +241,7 @@ func (s *tasksService) ValidateWarmupExecution(ctx context.Context, taskID uuid.
 func (s *tasksService) validateWarmupRecipient(ctx context.Context, taskID uuid.UUID, reply bool, recipientID uuid.UUID, account *Email, pool string) error {
 	if reply && s.warmupHealth != nil {
 		// replyPartner reads unavailable routing rules as none, so the execution recheck fails closed on them first.
-		if pool == "premium" && s.warmupRoutingRepo != nil && account.OrganizationID != nil {
+		if models.WarmupPoolPaid(pool) && s.warmupRoutingRepo != nil && account.OrganizationID != nil {
 			if _, err := s.warmupRoutingRepo.ListForOrganization(ctx, *account.OrganizationID); err != nil {
 				return err
 			}
@@ -267,7 +271,7 @@ func (s *tasksService) validateWarmupRecipient(ctx context.Context, taskID uuid.
 	if !allowed {
 		return errors.New("warmup recipient no longer eligible")
 	}
-	if pool == "premium" && s.warmupRoutingRepo != nil && account.OrganizationID != nil {
+	if models.WarmupPoolPaid(pool) && s.warmupRoutingRepo != nil && account.OrganizationID != nil {
 		rules, err := s.warmupRoutingRepo.ListForOrganization(ctx, *account.OrganizationID)
 		if err != nil {
 			return err

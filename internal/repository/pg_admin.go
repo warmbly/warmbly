@@ -2017,7 +2017,13 @@ func (r *adminRepository) SearchMailboxesForAdmin(ctx context.Context, search *m
 		args = append(args, search.RiskBand)
 		argNum++
 	}
-	if search.WarmupPoolType != "" {
+	switch search.WarmupPoolType {
+	case "":
+	case string(models.WarmupPoolTop):
+		where += " AND ea.warmup_top_admitted_at IS NOT NULL"
+	case string(models.WarmupPoolPremium):
+		where += " AND ea.warmup_pool_type = 'premium' AND ea.warmup_top_admitted_at IS NULL"
+	default:
 		where += " AND ea.warmup_pool_type = $" + itoa(argNum)
 		args = append(args, search.WarmupPoolType)
 		argNum++
@@ -2097,7 +2103,7 @@ func (r *adminRepository) SearchMailboxesForAdmin(ctx context.Context, search *m
 			ea.organization_id, o.name,
 			ea.worker_id,
 			(ea.warmup IS NOT NULL) AS warmup_enabled,
-			ea.risk_band::text, ea.warmup_pool_type,
+			ea.risk_band::text, CASE WHEN ea.warmup_top_admitted_at IS NOT NULL AND ea.warmup_pool_type::text = 'premium' THEN 'top' ELSE ea.warmup_pool_type::text END,
 			ea.campaign_limit, ea.last_synced_at, ea.created_at
 		FROM email_accounts ea
 		JOIN users u ON u.id = ea.user_id

@@ -69,3 +69,10 @@ export function resolveMailboxWarmup(mailbox: Pick<Inbox, "id" | "status" | "war
     if (!diagnosticSendingAllowed(mailbox)) return { ...values, activity: mailbox.test_receive_enabled ? "receive_only" : "off" };
     return { ...values, activity: "active" };
 }
+
+/** Customer name of the pool a mailbox warms in: its tier when known, else a stored pool type ("top" is Premium, "premium" is Regular). */
+export function warmupPoolLabel(tier?: Inbox["warmup_tier"], poolType?: string): string {
+    if (tier === "premium" || (!tier && poolType === "top")) return "Premium pool";
+    if (tier === "regular" || (!tier && poolType === "premium")) return "Regular pool";
+    return "Free pool";
+}

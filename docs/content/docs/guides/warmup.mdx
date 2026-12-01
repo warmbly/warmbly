@@ -39,7 +39,7 @@ Pause to stop both sending and receiving warmup mail, or Stop to also turn diagn
 
 ## Good to know
 
-- On Warmbly Cloud, every paid plan warms unlimited mailboxes in the premium pool. A new workspace warms up to 2 mailboxes in the free pool during its 14-day [free trial](/guides/billing/#the-free-trial), and a workspace that had the free plan before it closed to new workspaces keeps warming up to 10 there. Otherwise warmup needs a paid plan.
+- On Warmbly Cloud, every paid plan warms unlimited mailboxes in the Regular pool, and a workspace can add [Premium pool](#the-premium-pool) slots for its established Google and Microsoft mailboxes. A new workspace warms up to 2 mailboxes in the free pool during its 14-day [free trial](/guides/billing/#the-free-trial), and a workspace that had the free plan before it closed to new workspaces keeps warming up to 10 there. Otherwise warmup needs a paid plan.
 - A self-hosted instance warms every mailbox, but only against the other mailboxes on that instance, with no shared pool.
 - New mailboxes start with warmup off. Once on, it starts at `10` emails a day by default and climbs by `+1` a day to a ceiling of `40`.
 - Keep warmup on after campaigns start. On **Automatic** volume, the default, Warmbly gives a live campaign the send slots it needs and keeps at least three warmup emails a day going; on **Manual**, your own ramp applies, campaign or not. The pool replies to more of it either way.
@@ -136,20 +136,46 @@ Each email step of a campaign shows its **Warmup placement** under the step's A/
 
 ## Pools
 
-A pool is the set of mailboxes that warm each other. Your mailbox exchanges warmup mail within its own pool, with the mirrored crossings documented below. Every instance has both pools from install, so a self-hosted instance warms within its own pools from the first mailbox. Only an instance [linked to Warmbly Cloud](/guides/warmbly-cloud/) earlier joins the hosted one; Cloud links no new instances.
+A pool is the set of mailboxes that warm each other. Your mailbox exchanges warmup mail within its own pool, with the mirrored crossings documented below. Every instance has all three pools from install, so a self-hosted instance warms within its own pools from the first mailbox. Only an instance [linked to Warmbly Cloud](/guides/warmbly-cloud/) earlier joins the hosted one; Cloud links no new instances.
 
-| Pool | Who is in it |
-|------|--------------|
-| `premium` | Paid organizations' mailboxes. The default for paid accounts, isolated from lower-trust traffic. |
-| `free` | Mailboxes of workspaces in their free trial or that kept the earlier free plan, and lower-trust mailboxes, kept separate so free traffic does not mix into premium reputation. Other workspaces without a plan do not join it. |
+| Pool | Stored as | Who is in it |
+|------|-----------|--------------|
+| Premium pool | `top` | A paid add-on: the workspace's established Google and Microsoft mailboxes that meet a placement bar, up to the number of slots the workspace holds. See [the Premium pool](#the-premium-pool). |
+| Regular pool | `premium` | Every mailbox of a workspace on a paid plan that does not hold a Premium pool slot. The default for paid accounts, isolated from lower-trust traffic. |
+| Free pool | `free` | Mailboxes of workspaces in their free trial or that kept the earlier free plan, and lower-trust mailboxes, kept separate so free traffic does not mix into paid reputation. Other workspaces without a plan do not join it. |
 
-A mailbox belongs to exactly one pool at a time. When its plan changes the mailbox moves between pools rather than joining a second one, and it takes its warmup standing with it, so a quarantine or block is not cleared by changing tier.
+The stored names predate the Premium pool: the API's `warmup_pool_type` still reads `premium` for the Regular pool, and a mailbox's `warmup_tier` (`free`, `regular` or `premium`) names the pool it warms in today, including a Premium pool slot.
 
-Premium access is to the safe partner set, not just to receivers with paid subscriptions. Its eligible recipients include free-tier mailboxes that have been pool members for at least three days, are healthy now, and belong to another workspace in good standing. These partners are available even when the premium tier is large. Both tiers are weighted by coverage, observed placement and exchange balance, without a paid-receiver-first preference. Every borrowed mailbox is checked against its own pool's standing before use. Mailboxes remain members of their original pool; this is a permitted exchange, not a pool merge.
+A mailbox belongs to exactly one pool at a time. When its plan changes, or it takes or loses a Premium pool slot, the mailbox moves between pools rather than joining a second one, and it takes its warmup standing with it, so a quarantine or block is not cleared by changing tier.
 
-The borrow is returned: a free-tier mailbox that meets the same bar (healthy now, a member for at least three days, in a workspace in good standing) may write to a paying mailbox that wrote to it in the last 14 days, and to no other paying mailbox. A visit is returned alongside the mailbox's own tier rather than after it, so a paying inbox is written back to even when the free tier is large. Nothing unsolicited from the free tier reaches a paying inbox: the paying side always opens the exchange, and a free mailbox on watch keeps warming in its own tier but stops calling on paying ones.
+### The Premium pool
 
-Every draw also favours the inbox that is owed the most. A mailbox that has sent to many partners and heard back from few is drawn up to four times as often as one in balance, and the preference fades as the pool pays it back, so traffic settles near parity instead of overshooting. The other way is bounded too: an inbox is sent at most about twice as many new threads a day as it sends (never fewer than 10, never more than 60), and once it reaches that it is left out of every draw for the rest of the day. Free-tier senders stop at three quarters of that, so the rest of every inbox's day is kept for premium mailboxes. Replies are outside this count, because each answers mail the inbox sent itself. A mailbox with nobody left to write to sends nothing and tries again later rather than mailing the same partner twice.
+The Premium pool is a separate pool of established Google and Microsoft mailboxes that meet a placement bar. A workspace buys a size, a number of mailbox slots, on **Settings > Billing**; Business includes 250 and Agency Pro includes 1,000, shared across the agency's client workspaces. Sizes and prices are on [billing](/guides/billing/#premium-pool).
+
+Every 15 minutes a sweep fills each workspace's slots with its mailboxes that qualify:
+
+- a Google or Microsoft mailbox
+- a member of a warmup pool for at least 30 days
+- healthy standing
+- an inbox rate of at least 90% at Google, Microsoft and Yahoo over at least 20 verified warmup deliveries in the last seven days
+
+A mailbox that holds a slot keeps it until that inbox rate drops below 85%, so a mailbox near the bar does not flip in and out. When more mailboxes qualify than the workspace has slots, they are ranked: mailboxes set to **Prefer** first, then those already in the Premium pool, then the busiest, then the best placed. The rest keep warming in the Regular pool. A mailbox set to **Never** never takes a slot, and setting it leaves its slot at once. The setting is in the mailbox's settings, and through the API as `PATCH /emails/:id/premium-pool` with `preference` set to `auto`, `prefer` or `never`.
+
+No workspace holds more than 250 slots, or 15% of the slots all workspaces together can fill if that is more, at one time, so no single workspace makes up most of the pool. A purchased size above that cap waits until the pool grows.
+
+Premium pool mailboxes write to each other. Only when a Premium pool sender has fewer than 40 Premium pool recipients outside its own workspace does it borrow proven Regular pool mailboxes, on the same terms the Regular pool borrows from the free pool (below). A Regular pool mailbox a Premium pool mailbox wrote to in the last 14 days can write back. Free pool mailboxes never reach the Premium pool directly.
+
+The Premium pool is a choice of partners, not a promise about placement: the mailboxes in it are held to the same health bands as every other pool, and no pool guarantees where mail lands.
+
+The Premium pool is an instance setting, off by default: **Premium pool** (`warmup.premium_pool_enabled`) in the admin panel under **Configuration > Settings**. Turned off, the sweep stops and every Premium pool mailbox returns to the Regular pool. A self-host with `BILLING_PROVIDER=none` has no Premium pool, since there is no way to buy a size.
+
+### Crossing between pools
+
+Regular pool access is to the safe partner set, not just to receivers with paid subscriptions. Its eligible recipients include free pool mailboxes that have been pool members for at least three days, are healthy now, and belong to another workspace in good standing. These partners are available even when the Regular pool is large. Both tiers are weighted by coverage, observed placement and exchange balance, without a paid-receiver-first preference. Every borrowed mailbox is checked against its own pool's standing before use. Mailboxes remain members of their original pool; this is a permitted exchange, not a pool merge.
+
+The borrow is returned: a free pool mailbox that meets the same bar (healthy now, a member for at least three days, in a workspace in good standing) may write to a paying mailbox that wrote to it in the last 14 days, and to no other paying mailbox. A visit is returned alongside the mailbox's own tier rather than after it, so a paying inbox is written back to even when the free pool is large. Nothing unsolicited from a lower tier reaches an inbox in a higher one: the higher side always opens the exchange, and a mailbox on watch keeps warming in its own tier but stops calling on higher ones.
+
+Every draw also favours the inbox that is owed the most. A mailbox that has sent to many partners and heard back from few is drawn up to four times as often as one in balance, and the preference fades as the pool pays it back, so traffic settles near parity instead of overshooting. The other way is bounded too: an inbox is sent at most about twice as many new threads a day as it sends (never fewer than 10, never more than 60), and once it reaches that it is left out of every draw for the rest of the day. Each tier's senders can use a share of that: Premium pool senders all of it, Regular pool senders 85% and free pool senders 75%, so the rest of every inbox's day is kept for the tiers above. Replies are outside this count, because each answers mail the inbox sent itself. A mailbox with nobody left to write to sends nothing and tries again later rather than mailing the same partner twice.
 
 Partner/domain diversity broadens diagnostic coverage. It is not identity rotation to evade quotas or evidence of reputation efficacy.
 
@@ -303,7 +329,7 @@ Replies reach that share two ways:
 
 Together these hold the measured rate near the setting, including for busy mailboxes whose next send is almost always less than 45 minutes away and for mailboxes whose new threads often find no available recipient. Small send counts and a recent setting change can make it differ temporarily. The rate can fall short when eligible received mail is unavailable, threads have reached their message caps, or the partners that wrote to it can no longer receive. Reply selection proceeds in batches with recovery priority, continuing past messages with unavailable content or partners until it finds a usable reply or exhausts the candidates.
 
-A reply is not held to the recipient's daily receiving cap and does not count against it. The cap limits new threads into an inbox; a reply answers mail that inbox sent, so its own sending already bounds how many replies it can get, and a free mailbox's replies never take the share of a paying inbox's day that is kept for premium senders. Replies stop before a thread reaches its message cap so replies cannot answer replies indefinitely. A reply crosses the free and paid tiers like the mail it answers: a paid mailbox answers a free partner that wrote to it, and a free mailbox answers a paid one while it is healthy and its workspace is in good standing.
+A reply is not held to the recipient's daily receiving cap and does not count against it. The cap limits new threads into an inbox; a reply answers mail that inbox sent, so its own sending already bounds how many replies it can get, and a lower tier's replies never take the share of an inbox's day that is kept for the tiers above it. Replies stop before a thread reaches its message cap so replies cannot answer replies indefinitely. A reply crosses tiers like the mail it answers: a mailbox answers a lower-tier partner that wrote to it, and a lower-tier mailbox answers one in a higher tier while it is healthy and its workspace is in good standing.
 
 Scheduling respects windows, provider feedback, shared limits and spacing. Jitter distributes load, not human identities. Receiving participation allows probabilistic spam rescue, reads, importance and stars or flags on verified warmup messages. Filing and selected spam rescues are requested immediately; reads, importance and stars are durably scheduled after a randomized dwell. Current receiving permission and worker assignment are checked again at execution time. These actions are automation, not human feedback or a guaranteed reputation improvement.
 
