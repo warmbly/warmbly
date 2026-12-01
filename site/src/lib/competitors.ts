@@ -424,7 +424,7 @@ function cheaperAnswer(c: Competitor): string {
     case 'smartlead':
       return 'At the entry level, yes: $29 a month against Smartlead’s $39 Base plan. For agencies the gap is larger, because Smartlead charges $29 a month per client workspace and Warmbly’s agency plans have no per-client fee. Smartlead’s top plans include unlimited active leads, which Warmbly does not count in the first place.';
     case 'lemlist':
-      return 'For email, usually yes: Warmbly starts at $29 a month and charges nothing per seat, while lemlist’s Email plan is $69 a month and Multichannel is $109 per user. lemlist includes calling, WhatsApp and SMS steps that Warmbly does not.';
+      return 'For email, usually yes: Warmbly starts at $29 a month and charges nothing per seat, while lemlist’s Email plan is $69 a month and Multichannel is $109 per user. lemlist includes calling and SMS steps that Warmbly does not; LinkedIn and WhatsApp steps are on both, billed per connected account on Warmbly.';
     case 'saleshandy':
       return 'At the entry level, yes: $29 a month against Saleshandy’s $41 Starter (or $23 against $34 billed yearly). Saleshandy bundles lead finder, verification and AI credits into its plans, so if you would otherwise buy lead data, its bundle can work out cheaper.';
     case 'woodpecker':
