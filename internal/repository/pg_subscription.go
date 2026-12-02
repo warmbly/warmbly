@@ -35,9 +35,9 @@ type SubscriptionRepository interface {
 	SetManagedPlan(ctx context.Context, orgID, planID, adminID uuid.UUID, reason string, until *time.Time) error
 	ClearManagedPlan(ctx context.Context, orgID uuid.UUID) error
 
-	// SetPremiumPool records the Premium pool size and Stripe item that read returns,
-	// holding the workspace's lock across read so recorders apply in the order they read.
-	SetPremiumPool(ctx context.Context, orgID uuid.UUID, read func() (int, *string, error)) error
+	// LockPremiumPool runs fn holding the workspace's Premium pool lock, which plan
+	// changes and Premium pool changes and records all take; record writes the size inside it.
+	LockPremiumPool(ctx context.Context, orgID uuid.UUID, fn func(record func(size int, itemID *string) error) error) error
 
 	// With limits - for realtime
 	GetWithLimits(ctx context.Context, orgID uuid.UUID) (*models.SubscriptionWithLimits, error)
@@ -288,7 +288,7 @@ func (r *subscriptionRepository) ClearManagedPlan(ctx context.Context, orgID uui
 	return err
 }
 
-func (r *subscriptionRepository) SetPremiumPool(ctx context.Context, orgID uuid.UUID, read func() (int, *string, error)) error {
+func (r *subscriptionRepository) LockPremiumPool(ctx context.Context, orgID uuid.UUID, fn func(record func(size int, itemID *string) error) error) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -297,12 +297,12 @@ func (r *subscriptionRepository) SetPremiumPool(ctx context.Context, orgID uuid.
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('premium_pool:' || $1::text, 0))`, orgID); err != nil {
 		return err
 	}
-	size, itemID, err := read()
-	if err != nil {
+	err = fn(func(size int, itemID *string) error {
+		_, err := tx.Exec(ctx, `UPDATE subscriptions SET premium_pool_size = $2, premium_pool_stripe_item_id = $3, updated_at = NOW()
+			WHERE organization_id = $1`, orgID, size, itemID)
 		return err
-	}
-	if _, err = tx.Exec(ctx, `UPDATE subscriptions SET premium_pool_size = $2, premium_pool_stripe_item_id = $3, updated_at = NOW()
-		WHERE organization_id = $1`, orgID, size, itemID); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

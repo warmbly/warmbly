@@ -129,7 +129,8 @@ func ensurePremiumPoolProduct() error {
 	return err
 }
 
-func (s *stripeService) premiumPoolSubscription(ctx context.Context, orgID uuid.UUID) (*models.Subscription, *stripe.Subscription, *errx.Error) {
+// premiumPoolSubscription reads the subscription a size priced against planPriceID applies to.
+func (s *stripeService) premiumPoolSubscription(ctx context.Context, orgID uuid.UUID, planPriceID string) (*models.Subscription, *stripe.Subscription, *errx.Error) {
 	sub, err := s.subRepo.GetByOrganizationID(ctx, orgID)
 	if err != nil {
 		return nil, nil, errx.New(errx.Internal, "failed to get subscription")
@@ -141,16 +142,16 @@ func (s *stripeService) premiumPoolSubscription(ctx context.Context, orgID uuid.
 	if xerr != nil {
 		return nil, nil, xerr
 	}
-	// The size is priced from the recorded plan, so it has to be the plan Stripe bills.
-	if it := planItem(stripeSub); it != nil && it.Price != nil && (sub.StripePriceID == nil || *sub.StripePriceID != it.Price.ID) {
-		return nil, nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_change_in_progress", "A plan change for this workspace is still being applied. Reload and try again in a moment.")
+	// The charge was priced from planPriceID, so it has to be the plan Stripe bills.
+	if it := planItem(stripeSub); it == nil || it.Price == nil || it.Price.ID != planPriceID {
+		return nil, nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_change_in_progress", "This workspace's plan changed while the Premium pool was being priced. Reload and try again.")
 	}
 	return sub, stripeSub, nil
 }
 
 // PreviewPremiumPool is what moving the Premium pool to size at chargeCents would charge.
-func (s *stripeService) PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*PremiumPoolPreview, *errx.Error) {
-	sub, stripeSub, xerr := s.premiumPoolSubscription(ctx, orgID)
+func (s *stripeService) PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*PremiumPoolPreview, *errx.Error) {
+	sub, stripeSub, xerr := s.premiumPoolSubscription(ctx, orgID, planPriceID)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -205,17 +206,37 @@ func previewItem(p *stripe.SubscriptionItemsParams) *stripe.InvoiceCreatePreview
 }
 
 // SetPremiumPool moves the workspace's Premium pool to size at chargeCents an
-// interval. A raise is invoiced now and refused when the card declines; a cut
-// is credited on the next invoice. Returns the item now charging it, nil when none.
-func (s *stripeService) SetPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*string, *errx.Error) {
-	_, stripeSub, xerr := s.premiumPoolSubscription(ctx, orgID)
+// interval, priced against planPriceID. A raise is invoiced now and refused when
+// the card declines; a cut is credited on the next invoice. It runs under the
+// workspace's Premium pool lock and records the result. Returns the item now
+// charging it, nil when none.
+func (s *stripeService) SetPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*string, *errx.Error) {
+	var (
+		itemID *string
+		xerr   *errx.Error
+	)
+	lockErr := s.subRepo.LockPremiumPool(ctx, orgID, func(record func(int, *string) error) error {
+		itemID, xerr = s.setPremiumPool(ctx, orgID, planPriceID, size, chargeCents, yearly, record)
+		return nil
+	})
+	if xerr != nil {
+		return nil, xerr
+	}
+	if lockErr != nil {
+		return nil, errx.New(errx.Internal, "failed to record the Premium pool size")
+	}
+	return itemID, nil
+}
+
+func (s *stripeService) setPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool, record func(int, *string) error) (*string, *errx.Error) {
+	_, stripeSub, xerr := s.premiumPoolSubscription(ctx, orgID, planPriceID)
 	if xerr != nil {
 		return nil, xerr
 	}
 	existing := premiumPoolItem(stripeSub)
 	if premiumPoolItemIs(existing, size, chargeCents, yearly) {
 		// Already applied, as when a retry follows a change whose answer was lost.
-		if err := s.syncPremiumPool(ctx, orgID, stripeSub.ID); err != nil {
+		if err := recordPremiumPoolItem(record, existing); err != nil {
 			return nil, errx.New(errx.Internal, "failed to record the Premium pool size")
 		}
 		return &existing.ID, nil
@@ -254,10 +275,12 @@ func (s *stripeService) SetPremiumPool(ctx context.Context, orgID uuid.UUID, siz
 		}
 		return nil, errx.New(errx.Internal, "failed to update the Premium pool")
 	}
-	if err := s.syncPremiumPool(ctx, orgID, stripeSub.ID); err != nil {
+	// Nothing else changes the item while the lock is held, so the answer is current.
+	it := premiumPoolItem(updated)
+	if err := recordPremiumPoolItem(record, it); err != nil {
 		return nil, errx.New(errx.Internal, "failed to record the Premium pool size")
 	}
-	if it := premiumPoolItem(updated); it != nil {
+	if it != nil {
 		return &it.ID, nil
 	}
 	return nil, nil
@@ -317,17 +340,20 @@ func (s *stripeService) recordPremiumPool(ctx context.Context, sub *models.Subsc
 
 // syncPremiumPool records the Premium pool item Stripe holds now, read under the workspace's lock.
 func (s *stripeService) syncPremiumPool(ctx context.Context, orgID uuid.UUID, stripeSubID string) error {
-	return s.subRepo.SetPremiumPool(ctx, orgID, func() (int, *string, error) {
+	return s.subRepo.LockPremiumPool(ctx, orgID, func(record func(int, *string) error) error {
 		current, err := subscription.Get(stripeSubID, nil)
 		if err != nil {
-			return 0, nil, err
+			return err
 		}
-		it := premiumPoolItem(current)
-		if it == nil {
-			return 0, nil, nil
-		}
-		return premiumPoolItemSize(it), &it.ID, nil
+		return recordPremiumPoolItem(record, premiumPoolItem(current))
 	})
+}
+
+func recordPremiumPoolItem(record func(int, *string) error, it *stripe.SubscriptionItem) error {
+	if it == nil {
+		return record(0, nil)
+	}
+	return record(premiumPoolItemSize(it), &it.ID)
 }
 
 func premiumPoolRecorded(sub *models.Subscription, it *stripe.SubscriptionItem) bool {

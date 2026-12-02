@@ -63,8 +63,8 @@ type StripeService interface {
 	PreviewPlanChange(ctx context.Context, orgID uuid.UUID, newPlanID uuid.UUID) (*ProrationPreview, *errx.Error)
 
 	// The Premium pool add-on: a second item on the plan subscription, chargeCents an interval.
-	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*PremiumPoolPreview, *errx.Error)
-	SetPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*string, *errx.Error)
+	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*PremiumPoolPreview, *errx.Error)
+	SetPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*string, *errx.Error)
 
 	// Webhooks
 	VerifyWebhook(payload []byte, signature string) (*stripe.Event, *errx.Error)
@@ -511,6 +511,27 @@ func (s *stripeService) ChangePlan(ctx context.Context, orgID uuid.UUID, newPlan
 		resolved = dc
 	}
 
+	// Under the Premium pool lock, so the pool item it reprices cannot change underneath it.
+	var (
+		updated *stripe.Subscription
+		xerr    *errx.Error
+	)
+	lockErr := s.subRepo.LockPremiumPool(ctx, orgID, func(func(int, *string) error) error {
+		updated, xerr = s.changePlan(ctx, sub, newPlan, newPlanID, *priceID, prorationBehavior, interval, resolved)
+		return nil
+	})
+	if xerr != nil {
+		return nil, xerr
+	}
+	if updated == nil && lockErr != nil {
+		return nil, errx.New(errx.Internal, "failed to update subscription")
+	}
+	return updated, nil
+}
+
+// changePlan moves the Stripe subscription to priceID, repricing any Premium pool item with it.
+func (s *stripeService) changePlan(ctx context.Context, sub *models.Subscription, newPlan *models.Plan, newPlanID uuid.UUID, priceID, prorationBehavior, interval string, resolved *models.DiscountCode) (*stripe.Subscription, *errx.Error) {
+	orgID := sub.OrganizationID
 	// Get current subscription from Stripe
 	stripeSub, xerr := s.GetSubscription(ctx, *sub.StripeSubscriptionID)
 	if xerr != nil {
@@ -555,7 +576,7 @@ func (s *stripeService) ChangePlan(ctx context.Context, orgID uuid.UUID, newPlan
 		Items: []*stripe.SubscriptionItemsParams{
 			{
 				ID:    stripe.String(itemID),
-				Price: stripe.String(*priceID),
+				Price: stripe.String(priceID),
 			},
 		},
 		ProrationBehavior: stripe.String(prorationBehavior),
@@ -1252,7 +1273,7 @@ func (s *stripeService) handleSubscriptionDeleted(ctx context.Context, event *st
 	if s.audit != nil {
 		s.audit.LogAction(ctx, sub.OrganizationID, sub.UserID, models.AuditActionUpdate, models.AuditEntitySubscription, &sub.ID, "", "", nil, nil)
 	}
-	if err := s.subRepo.SetPremiumPool(ctx, sub.OrganizationID, func() (int, *string, error) { return 0, nil, nil }); err != nil {
+	if err := s.subRepo.LockPremiumPool(ctx, sub.OrganizationID, func(record func(int, *string) error) error { return record(0, nil) }); err != nil {
 		return errx.New(errx.Internal, "failed to clear the Premium pool")
 	}
 

@@ -30,8 +30,8 @@ type Settings interface {
 
 // Billing is the slice of the Stripe service that charges for a size.
 type Billing interface {
-	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*stripe.PremiumPoolPreview, *errx.Error)
-	SetPremiumPool(ctx context.Context, orgID uuid.UUID, size int, chargeCents int64, yearly bool) (*string, *errx.Error)
+	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*stripe.PremiumPoolPreview, *errx.Error)
+	SetPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*string, *errx.Error)
 }
 
 type Service struct {
@@ -298,43 +298,54 @@ func (s *Service) purchasable(ctx context.Context, sub *models.Subscription) (*m
 	return plan, yearly, ""
 }
 
+// premiumPoolQuote is a size priced against the plan price Stripe must still bill when it is applied.
+type premiumPoolQuote struct {
+	planPriceID string
+	charge      int64
+	yearly      bool
+}
+
 // quote validates size and prices it for this workspace.
-func (s *Service) quote(ctx context.Context, orgID uuid.UUID, size int) (int64, bool, *errx.Error) {
+func (s *Service) quote(ctx context.Context, orgID uuid.UUID, size int) (premiumPoolQuote, *errx.Error) {
 	if !s.enabled(ctx) {
-		return 0, false, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", "The Premium pool is not offered on this instance.")
+		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", "The Premium pool is not offered on this instance.")
 	}
 	if _, ok := models.PremiumPoolMonthlyCents(size); !ok {
-		return 0, false, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "Choose one of the listed Premium pool sizes, or a multiple of 10,000 above 50,000 up to 1,000,000.")
+		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "Choose one of the listed Premium pool sizes, or a multiple of 10,000 above 50,000 up to 1,000,000.")
 	}
 	sub, err := s.subs.GetByOrganizationID(ctx, orgID)
 	if err != nil {
-		return 0, false, errx.New(errx.Internal, "failed to load the subscription")
+		return premiumPoolQuote{}, errx.New(errx.Internal, "failed to load the subscription")
 	}
 	plan, yearly, reason := s.purchasable(ctx, sub)
 	if reason != "" {
-		return 0, false, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", reason)
+		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", reason)
 	}
-	charge, _ := models.PremiumPoolCharge(size, plan.PremiumPoolIncluded, yearly)
-	return charge, yearly, nil
+	q := premiumPoolQuote{yearly: yearly}
+	if sub.StripePriceID != nil {
+		q.planPriceID = *sub.StripePriceID
+	}
+	q.charge, _ = models.PremiumPoolCharge(size, plan.PremiumPoolIncluded, yearly)
+	return q, nil
 }
 
 // Preview is what moving to size would charge now and from the next invoice.
 func (s *Service) Preview(ctx context.Context, orgID uuid.UUID, size int) (*stripe.PremiumPoolPreview, *errx.Error) {
-	charge, yearly, xerr := s.quote(ctx, orgID, size)
+	q, xerr := s.quote(ctx, orgID, size)
 	if xerr != nil {
 		return nil, xerr
 	}
-	return s.billing.PreviewPremiumPool(ctx, orgID, size, charge, yearly)
+	return s.billing.PreviewPremiumPool(ctx, orgID, q.planPriceID, size, q.charge, q.yearly)
 }
 
 // SetSize charges for size and records it; the next sweep fills the slots.
 func (s *Service) SetSize(ctx context.Context, orgID uuid.UUID, size int) (*models.PremiumPoolStatus, *errx.Error) {
-	charge, yearly, xerr := s.quote(ctx, orgID, size)
+	q, xerr := s.quote(ctx, orgID, size)
 	if xerr != nil {
 		return nil, xerr
 	}
-	// Billing records the size from Stripe's state under the workspace's lock.
-	if _, xerr := s.billing.SetPremiumPool(ctx, orgID, size, charge, yearly); xerr != nil {
+	// Billing refuses the quote if the plan it was priced on is no longer billed, and records the result.
+	if _, xerr := s.billing.SetPremiumPool(ctx, orgID, q.planPriceID, size, q.charge, q.yearly); xerr != nil {
 		return nil, xerr
 	}
 	go func() {

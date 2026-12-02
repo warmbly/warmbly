@@ -62,11 +62,11 @@ func (d *disabledService) PreviewPlanChange(_ context.Context, _, _ uuid.UUID) (
 	return nil, billingDisabled()
 }
 
-func (d *disabledService) PreviewPremiumPool(_ context.Context, _ uuid.UUID, _ int, _ int64, _ bool) (*PremiumPoolPreview, *errx.Error) {
+func (d *disabledService) PreviewPremiumPool(_ context.Context, _ uuid.UUID, _ string, _ int, _ int64, _ bool) (*PremiumPoolPreview, *errx.Error) {
 	return nil, billingDisabled()
 }
 
-func (d *disabledService) SetPremiumPool(_ context.Context, _ uuid.UUID, _ int, _ int64, _ bool) (*string, *errx.Error) {
+func (d *disabledService) SetPremiumPool(_ context.Context, _ uuid.UUID, _ string, _ int, _ int64, _ bool) (*string, *errx.Error) {
 	return nil, billingDisabled()
 }
 
