@@ -243,6 +243,10 @@ func (s *stripeService) setPremiumPool(ctx context.Context, orgID uuid.UUID, pla
 	}
 	item := premiumPoolItemParams(existing, size, chargeCents, yearly)
 	if item == nil {
+		// No item and none wanted, as when a retry follows a removal whose answer was lost.
+		if err := recordPremiumPoolItem(record, nil); err != nil {
+			return nil, errx.New(errx.Internal, "failed to record the Premium pool size")
+		}
 		return nil, nil
 	}
 	if item.PriceData != nil {
