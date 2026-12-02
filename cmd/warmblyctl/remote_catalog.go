@@ -117,6 +117,7 @@ var remoteAdminRoutes = []remoteAdminRoute{
 	{"POST", "/admin/workers/:id/reassign", []string{"ManageWorkers"}, false, ""},
 	{"PUT", "/admin/workers/:id/tags", []string{"ManageWorkers"}, false, ""},
 	{"GET", "/admin/warmup/pools", []string{"ViewWarmupPool"}, false, ""},
+	{"GET", "/admin/warmup/tiers", []string{"ViewWarmupPool"}, false, ""},
 	{"GET", "/admin/warmup/health", []string{"ViewWarmupPool"}, false, ""},
 	{"GET", "/admin/warmup/pools/:type/participants", []string{"ViewWarmupPool"}, false, ""},
 	{"GET", "/admin/warmup/blocked", []string{"ViewWarmupPool"}, false, ""},

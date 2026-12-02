@@ -25,11 +25,11 @@ func TestWarmupPartnerCandidateStarvation(t *testing.T) {
 }
 
 func TestWarmupPoolReturnsToMirrorsTheBorrow(t *testing.T) {
-	for _, pool := range []string{"free", "premium"} {
+	for _, pool := range []string{"free", "premium", "top"} {
 		borrowFrom, borrows := WarmupPoolBorrowsFrom(pool)
 		returnTo, returns := WarmupPoolReturnsTo(pool)
-		if borrows == returns {
-			t.Fatalf("%s both borrows and returns, or neither", pool)
+		if !borrows && !returns {
+			t.Fatalf("%s neither borrows nor returns", pool)
 		}
 		if borrows {
 			if back, ok := WarmupPoolReturnsTo(borrowFrom); !ok || back != pool {

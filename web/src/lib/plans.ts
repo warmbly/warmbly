@@ -5,7 +5,7 @@
 // The marketing site advertises four paid plans (Starter / Grow /
 // Business / Enterprise). "Free" is kept here as a private label for
 // the "no active subscription" state — never marketed, never sold.
-// "Warmup" is the $15 pool plan: the premium pool, with no mailbox cap, and
+// "Warmup" is the $15 pool plan: the Regular pool, with no mailbox cap, and
 // nothing else, bought from the mailboxes page or a linked instance rather
 // than from the plans grid. Its pitch lives in WARMUP_PLAN_* below.
 // "Partnership" carries the Warmup plan's entitlements at a partner price and
@@ -54,7 +54,7 @@ export const PLAN_CATALOG: Record<PlanID, PlanDef> = {
     warmup: {
         id: "warmup",
         label: "Warmup",
-        description: "Better deliverability for every mailbox: the premium warmup pool, reputation protection and no mailbox cap.",
+        description: "Better deliverability for every mailbox: the Regular warmup pool, reputation protection and no mailbox cap.",
         priceMonthly: 15,
         priceAnnual: 12,
         sendsPerDay: 0,
@@ -65,11 +65,11 @@ export const PLAN_CATALOG: Record<PlanID, PlanDef> = {
     partnership: {
         id: "partnership",
         label: "Partnership",
-        description: "The premium warmup pool and no mailbox cap, offered by Warmbly to partners.",
+        description: "The Regular warmup pool and no mailbox cap, offered by Warmbly to partners.",
         priceMonthly: 90,
         priceAnnual: null,
         sendsPerDay: 0,
-        bullets: ["Premium warmup pool", "Every mailbox, no cap", "Offered by Warmbly"],
+        bullets: ["Regular warmup pool", "Every mailbox, no cap", "Offered by Warmbly"],
         accent: "sky",
         isolatedSending: false,
     },
@@ -112,6 +112,7 @@ export const PLAN_CATALOG: Record<PlanID, PlanDef> = {
             "Everything in Grow",
             "Sending kept apart from other customers",
             "Team roles and audit log",
+            "250 Premium pool slots included",
             "Priority support",
         ],
         accent: "sky",
@@ -152,7 +153,7 @@ export function isWarmupOnlyPlan(id: PlanID): boolean {
 
 export const PAID_PLANS: PlanID[] = ["starter", "grow", "business", "enterprise"];
 
-// What the premium pool does for deliverability. Each line rests on a rule
+// What the Regular pool does for deliverability. Each line rests on a rule
 // the pool enforces (priority matching, early quarantine, the borrowing
 // floor in WarmupPartnerCandidates), never on a marketing number.
 export const WARMUP_PLAN_PITCH = "Better deliverability for every mailbox you warm.";
@@ -160,7 +161,7 @@ export const WARMUP_PLAN_PITCH = "Better deliverability for every mailbox you wa
 export const WARMUP_PLAN_BENEFITS: { title: string; body: string }[] = [
     {
         title: "Better deliverability",
-        body: "Your mailboxes warm in the premium pool, built for inbox placement, so more of your mail reaches the inbox.",
+        body: "Your mailboxes warm in the Regular pool, the warmup pool every paid plan includes.",
     },
     {
         title: "Reputation protected",

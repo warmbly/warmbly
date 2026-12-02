@@ -129,6 +129,12 @@ type Email struct {
 	WarmupReplyRate int        `json:"warmup_reply_rate"`
 	WarmupTag       string     `json:"warmup_tag"`
 	WarmupPoolType  string     `json:"warmup_pool_type"`
+	// WarmupTopAdmittedAt is when the mailbox took a Premium pool slot; nil when it holds none.
+	WarmupTopAdmittedAt *time.Time `json:"premium_pool_admitted_at,omitempty"`
+	// WarmupTopPreference is the owner's say over the slot: auto, prefer or never.
+	WarmupTopPreference string `json:"premium_pool_preference"`
+	// WarmupTier is the pool the mailbox warms in, as customers name it.
+	WarmupTier      WarmupTier `json:"warmup_tier,omitempty"`
 	WarmupStartTime string     `json:"warmup_start_time"`
 	WarmupEndTime   string     `json:"warmup_end_time"`
 	WarmupDays      int        `json:"warmup_days"`

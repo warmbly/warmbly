@@ -787,6 +787,18 @@ A session signed in on an agency's [portal domain](/guides/white-label/#where-cl
 |--------|--------|---------|
 | `action_provider_mismatch` | 400 | `POST /automations`, `PATCH /automations/:id` or `POST /integrations/connections/:id/events` paired an action with a connection whose provider does not run it, such as a Slack message on a HubSpot connection. Each action runs only on the integration it belongs to; the provider's actions are listed under `capability.actions` in `GET /integrations/catalog` |
 
+#### Premium pool refusals
+
+The [Premium pool](/guides/billing/#premium-pool) routes answer these. A refused size change charges nothing and leaves the size as it was.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `premium_pool_invalid_size` | 400 | `GET /subscription/premium-pool/preview` or `PUT /subscription/premium-pool` named a size that is not for sale: use `0`, a listed size, or a multiple of 10,000 above 50,000 up to 1,000,000 |
+| `invalid_premium_pool_preference` | 400 | `PATCH /emails/:id/premium-pool` sent a `preference` other than `auto`, `prefer` or `never` |
+| `premium_pool_change_in_progress` | 409 | Another change to this workspace's Premium pool size was in flight, or its plan changed after the size was priced, so this one was not applied. Reload the billing page and try again |
+| `premium_pool_payment_failed` | 402 | The card on file declined the prorated charge for a larger size, so the size was not changed. Update the card under **Settings > Billing** and try again |
+| `premium_pool_unavailable` | 409 | The Premium pool is not offered on this instance (turned off, or billing is not Stripe), or this workspace cannot buy a size: it has no active paid plan, uses its agency's slots, or is on a plan an operator granted. The `message` says which |
+
 #### Domain and mailbox store refusals
 
 The [Buy mailboxes](/guides/buy-mailboxes/) routes (`/store/*`, see [domains and mailboxes](/api/endpoints/#domains-and-mailboxes)) answer these codes, in the usual `{error, message, code, request_id}` shape. Nothing is charged when one of them comes back from `POST /store/quotes` or `POST /store/orders`, except where a row says so, and nothing changes when one comes back from any other store route.

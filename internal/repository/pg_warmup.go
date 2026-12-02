@@ -342,7 +342,7 @@ func NewWarmupRepository(db *pgxpool.Pool) WarmupRepository {
 		partnerDay:     newPoolSnapshot(db, partnerDayTTL, loadPartnerDay),
 		partnerCohorts: make(map[string]*poolSnapshot[[]poolMember]),
 	}
-	for _, pool := range []models.WarmupPoolType{models.WarmupPoolFree, models.WarmupPoolPremium} {
+	for _, pool := range []models.WarmupPoolType{models.WarmupPoolFree, models.WarmupPoolPremium, models.WarmupPoolTop} {
 		r.partnerCohorts[string(pool)] = newPoolSnapshot(db, partnerDayTTL, func(ctx context.Context, q sendResultDB) ([]poolMember, error) {
 			return loadPoolCohort(ctx, q, string(pool))
 		})
@@ -1462,7 +1462,17 @@ func (r *warmupRepository) WarmupPartnerCandidates(ctx context.Context, poolType
 		return nil, err
 	}
 	// An address that bounced this workspace's warmup is not mailed by it again.
-	return slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool { return c.BouncedFrom(senderOrg) }), nil
+	cands = slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool { return c.BouncedFrom(senderOrg) })
+	ownForeign := 0
+	for _, c := range cands {
+		if c.Origin == models.WarmupPartnerOwnTier && orgDistinct(c.OrganizationID, senderOrg) {
+			ownForeign++
+		}
+	}
+	if !models.WarmupBorrowNeeded(poolType, ownForeign) {
+		cands = slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool { return c.Origin == models.WarmupPartnerBorrowed })
+	}
+	return cands, nil
 }
 
 type warmupExecutionExclusion struct{}
@@ -2615,13 +2625,15 @@ type WarmupParticipantMembership struct {
 	Status         string
 	OrganizationID *uuid.UUID
 	WarmupPoolType string
-	PoolTypes      []string
+	// WarmupTopAdmittedAt is set while the mailbox holds a Premium pool slot.
+	WarmupTopAdmittedAt *time.Time
+	PoolTypes           []string
 }
 
 // ListParticipantMemberships reads every participant with its mailbox in one query.
 func (r *warmupRepository) ListParticipantMemberships(ctx context.Context) ([]WarmupParticipantMembership, error) {
 	rows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT p.email_account_id, ea.status::text, ea.organization_id, COALESCE(ea.warmup_pool_type, ''),
+		SELECT p.email_account_id, ea.status::text, ea.organization_id, COALESCE(ea.warmup_pool_type, ''), ea.warmup_top_admitted_at,
 		       array_agg(DISTINCT wp.pool_type::text)
 		  FROM warmup_pool_participants p
 		  JOIN warmup_pools wp ON wp.id = p.pool_id
@@ -2635,7 +2647,7 @@ func (r *warmupRepository) ListParticipantMemberships(ctx context.Context) ([]Wa
 	var out []WarmupParticipantMembership
 	for rows.Next() {
 		var m WarmupParticipantMembership
-		if err := rows.Scan(&m.EmailAccountID, &m.Status, &m.OrganizationID, &m.WarmupPoolType, &m.PoolTypes); err != nil {
+		if err := rows.Scan(&m.EmailAccountID, &m.Status, &m.OrganizationID, &m.WarmupPoolType, &m.WarmupTopAdmittedAt, &m.PoolTypes); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

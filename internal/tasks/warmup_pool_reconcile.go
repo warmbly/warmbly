@@ -11,6 +11,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/app/feature"
 	"github.com/warmbly/warmbly/internal/jobrun"
+	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -140,8 +141,8 @@ func (s *tasksService) ReconcileWarmupPoolMembership(ctx context.Context) (moved
 			}
 		}
 
-		poolType := warmupPoolTypeFor(m.OrganizationID, m.WarmupPoolType,
-			func(uuid.UUID) bool { return restricted[org] }, hasPremium)
+		poolType := models.WarmupPoolWithAdmission(warmupPoolTypeFor(m.OrganizationID, m.WarmupPoolType,
+			func(uuid.UUID) bool { return restricted[org] }, hasPremium), m.WarmupTopAdmittedAt)
 		if !slices.ContainsFunc(m.PoolTypes, func(p string) bool { return p != poolType }) {
 			continue
 		}

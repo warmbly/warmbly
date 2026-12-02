@@ -2,7 +2,7 @@
 // /llms.txt (llmstxt.org), /llms-full.txt and a .md twin of the key pages.
 // Built from the same modules the HTML pages render, so the two cannot drift.
 import { DOCS, SITE, featureList, keyFacts, oneLiner, planLines } from './product';
-import { matrix, plans, pricingFaq } from './plans';
+import { count, matrix, plans, premiumPoolBlock, premiumPoolFacts, premiumPoolSizes, premiumPoolYearlyMonths, pricingFaq, usd } from './plans';
 import { faqGroups } from './faq';
 import {
   CHECKED_ON,
@@ -153,6 +153,18 @@ export function pricingMd(): string {
     '- Mailboxes bought in the app: Google Workspace or Microsoft 365, $3 a mailbox a month; domains at cost.',
     '- Social accounts (LinkedIn, Instagram, WhatsApp, Telegram, Facebook): $49 an account a month, $32 on Agency and $19 on Agency Pro.',
     '- Agency send top-ups: 50,000 sends for $85 on Agency, $60 on Agency Pro.',
+    '- Premium pool: a separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar, priced by how many of your mailboxes may hold a slot (below).',
+    '',
+    '## Premium pool add-on',
+    '',
+    ...premiumPoolFacts.map(([k, v]) => `- ${k}: ${v}`),
+    '',
+    '| Mailbox slots | Monthly | Yearly |',
+    '| --- | --- | --- |',
+    ...premiumPoolSizes.map((s) => `| ${count(s.mailboxes)} | ${usd(s.monthly)} | ${usd(s.monthly * premiumPoolYearlyMonths)} |`),
+    `| Each ${count(premiumPoolBlock.mailboxes)} more | +${usd(premiumPoolBlock.monthly)} | +${usd(premiumPoolBlock.monthly * premiumPoolYearlyMonths)} |`,
+    '',
+    'A workspace fills at most 250 slots at a time, or 15% of the slots every workspace together can fill when that is more. The Premium pool does not guarantee where mail lands.',
     '',
     '## Questions',
     '',

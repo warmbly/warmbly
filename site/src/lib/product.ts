@@ -34,7 +34,7 @@ export const keyFacts: [string, string][] = [
   ['Self-host', 'curl -fsSL https://warmbly.com/install.sh | sh (Docker, no cloud account needed). Self-hosted warmup pairs only the mailboxes on that instance; self-hosted instances are community supported.'],
   ['Hosted price', 'From $29 a month (Starter, 150 cold emails a day). 20% off yearly. No per-seat or per-mailbox fees.'],
   ['Mailboxes', 'Unlimited on every paid plan, under fair use of one mailbox per daily email the plan includes.'],
-  ['Warmup', 'Unlimited on every paid plan, in the premium pool. Starts at 10 a day, adds one a day, tops out at 40; most mailboxes settle in 3 to 6 weeks.'],
+  ['Warmup', 'Unlimited on every paid plan, in the Regular pool. Starts at 10 a day, adds one a day, tops out at 40; most mailboxes settle in 3 to 6 weeks.'],
   ['Free trial', '14 days, no card: two mailboxes warming in the free pool and 20 cold emails a day.'],
   ['Mailbox providers', 'Google Workspace and Gmail, Microsoft 365 and Outlook, and any IMAP/SMTP server.'],
   ['Default sending limit', '50 cold emails a day per mailbox, adjustable.'],

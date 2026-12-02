@@ -615,7 +615,7 @@ func (s *emailService) resolveWarmupPoolType(ctx context.Context, account *model
 		return "free"
 	}
 	if account.WarmupPoolType != "" {
-		return account.WarmupPoolType
+		return models.WarmupPoolWithAdmission(account.WarmupPoolType, account.WarmupTopAdmittedAt)
 	}
 	if s.featureGate != nil {
 		isPaid, err := s.featureGate.HasPremiumWarmup(ctx, *account.OrganizationID)
@@ -623,7 +623,7 @@ func (s *emailService) resolveWarmupPoolType(ctx context.Context, account *model
 			return "free"
 		}
 	}
-	return "premium"
+	return models.WarmupPoolWithAdmission("premium", account.WarmupTopAdmittedAt)
 }
 
 // UpdateTrackDirectMail switches open/click tracking on this mailbox's
