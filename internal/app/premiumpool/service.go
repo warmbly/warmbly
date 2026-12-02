@@ -333,16 +333,9 @@ func (s *Service) SetSize(ctx context.Context, orgID uuid.UUID, size int) (*mode
 	if xerr != nil {
 		return nil, xerr
 	}
-	itemID, xerr := s.billing.SetPremiumPool(ctx, orgID, size, charge, yearly)
-	if xerr != nil {
+	// Billing records the size from Stripe's state under the workspace's lock.
+	if _, xerr := s.billing.SetPremiumPool(ctx, orgID, size, charge, yearly); xerr != nil {
 		return nil, xerr
-	}
-	recorded := size
-	if itemID == nil {
-		recorded = 0
-	}
-	if err := s.subs.SetPremiumPool(ctx, orgID, recorded, itemID); err != nil {
-		return nil, errx.New(errx.Internal, "failed to record the Premium pool size")
 	}
 	go func() {
 		if err := s.Sweep(context.WithoutCancel(ctx)); err != nil {

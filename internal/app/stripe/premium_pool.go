@@ -213,6 +213,13 @@ func (s *stripeService) SetPremiumPool(ctx context.Context, orgID uuid.UUID, siz
 		return nil, xerr
 	}
 	existing := premiumPoolItem(stripeSub)
+	if premiumPoolItemIs(existing, size, chargeCents, yearly) {
+		// Already applied, as when a retry follows a change whose answer was lost.
+		if err := s.syncPremiumPool(ctx, orgID, stripeSub.ID); err != nil {
+			return nil, errx.New(errx.Internal, "failed to record the Premium pool size")
+		}
+		return &existing.ID, nil
+	}
 	item := premiumPoolItemParams(existing, size, chargeCents, yearly)
 	if item == nil {
 		return nil, nil
@@ -247,10 +254,21 @@ func (s *stripeService) SetPremiumPool(ctx context.Context, orgID uuid.UUID, siz
 		}
 		return nil, errx.New(errx.Internal, "failed to update the Premium pool")
 	}
+	if err := s.syncPremiumPool(ctx, orgID, stripeSub.ID); err != nil {
+		return nil, errx.New(errx.Internal, "failed to record the Premium pool size")
+	}
 	if it := premiumPoolItem(updated); it != nil {
 		return &it.ID, nil
 	}
 	return nil, nil
+}
+
+// premiumPoolItemIs reports whether the item already charges chargeCents an interval for size.
+func premiumPoolItemIs(it *stripe.SubscriptionItem, size int, chargeCents int64, yearly bool) bool {
+	if it == nil || it.Price == nil || it.Price.Recurring == nil || chargeCents <= 0 {
+		return false
+	}
+	return premiumPoolItemSize(it) == size && it.Price.UnitAmount == chargeCents && string(it.Price.Recurring.Interval) == interval(yearly)
 }
 
 // premiumPoolChangeKey names one change by the state it starts from, so a retry
@@ -288,22 +306,28 @@ func planChangePremiumPool(stripeSub *stripe.Subscription, newPlan *models.Plan,
 }
 
 // recordPremiumPool mirrors the subscription's Premium pool item onto the workspace.
-// A snapshot that disagrees with the record is re-read from Stripe first, so an
-// event delivered out of order cannot record a stale size.
+// An event that agrees with the record writes nothing; one that disagrees is settled
+// from Stripe's current state, so an event delivered out of order records nothing stale.
 func (s *stripeService) recordPremiumPool(ctx context.Context, sub *models.Subscription, stripeSub *stripe.Subscription) error {
-	orgID := sub.OrganizationID
-	if !premiumPoolRecorded(sub, premiumPoolItem(stripeSub)) {
-		current, err := subscription.Get(stripeSub.ID, nil)
+	if premiumPoolRecorded(sub, premiumPoolItem(stripeSub)) {
+		return nil
+	}
+	return s.syncPremiumPool(ctx, sub.OrganizationID, stripeSub.ID)
+}
+
+// syncPremiumPool records the Premium pool item Stripe holds now, read under the workspace's lock.
+func (s *stripeService) syncPremiumPool(ctx context.Context, orgID uuid.UUID, stripeSubID string) error {
+	return s.subRepo.SetPremiumPool(ctx, orgID, func() (int, *string, error) {
+		current, err := subscription.Get(stripeSubID, nil)
 		if err != nil {
-			return err
+			return 0, nil, err
 		}
-		stripeSub = current
-	}
-	it := premiumPoolItem(stripeSub)
-	if it == nil {
-		return s.subRepo.SetPremiumPool(ctx, orgID, 0, nil)
-	}
-	return s.subRepo.SetPremiumPool(ctx, orgID, premiumPoolItemSize(it), &it.ID)
+		it := premiumPoolItem(current)
+		if it == nil {
+			return 0, nil, nil
+		}
+		return premiumPoolItemSize(it), &it.ID, nil
+	})
 }
 
 func premiumPoolRecorded(sub *models.Subscription, it *stripe.SubscriptionItem) bool {

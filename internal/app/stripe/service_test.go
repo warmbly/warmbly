@@ -68,7 +68,9 @@ func (r *billingSubRepo) Update(_ context.Context, sub *models.Subscription) err
 	r.sub, r.updated = sub, true
 	return nil
 }
-func (r *billingSubRepo) SetPremiumPool(context.Context, uuid.UUID, int, *string) error { return nil }
+func (r *billingSubRepo) SetPremiumPool(context.Context, uuid.UUID, func() (int, *string, error)) error {
+	return nil
+}
 
 type billingPlanRepo struct {
 	repository.PlanRepository

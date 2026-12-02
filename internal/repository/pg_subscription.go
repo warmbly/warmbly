@@ -35,8 +35,9 @@ type SubscriptionRepository interface {
 	SetManagedPlan(ctx context.Context, orgID, planID, adminID uuid.UUID, reason string, until *time.Time) error
 	ClearManagedPlan(ctx context.Context, orgID uuid.UUID) error
 
-	// SetPremiumPool records the Premium pool size bought and the Stripe item charging it.
-	SetPremiumPool(ctx context.Context, orgID uuid.UUID, size int, itemID *string) error
+	// SetPremiumPool records the Premium pool size and Stripe item that read returns,
+	// holding the workspace's lock across read so recorders apply in the order they read.
+	SetPremiumPool(ctx context.Context, orgID uuid.UUID, read func() (int, *string, error)) error
 
 	// With limits - for realtime
 	GetWithLimits(ctx context.Context, orgID uuid.UUID) (*models.SubscriptionWithLimits, error)
@@ -287,8 +288,22 @@ func (r *subscriptionRepository) ClearManagedPlan(ctx context.Context, orgID uui
 	return err
 }
 
-func (r *subscriptionRepository) SetPremiumPool(ctx context.Context, orgID uuid.UUID, size int, itemID *string) error {
-	_, err := r.db.Exec(ctx, `UPDATE subscriptions SET premium_pool_size = $2, premium_pool_stripe_item_id = $3, updated_at = NOW()
-		WHERE organization_id = $1`, orgID, size, itemID)
-	return err
+func (r *subscriptionRepository) SetPremiumPool(ctx context.Context, orgID uuid.UUID, read func() (int, *string, error)) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('premium_pool:' || $1::text, 0))`, orgID); err != nil {
+		return err
+	}
+	size, itemID, err := read()
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE subscriptions SET premium_pool_size = $2, premium_pool_stripe_item_id = $3, updated_at = NOW()
+		WHERE organization_id = $1`, orgID, size, itemID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

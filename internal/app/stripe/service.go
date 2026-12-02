@@ -1252,7 +1252,7 @@ func (s *stripeService) handleSubscriptionDeleted(ctx context.Context, event *st
 	if s.audit != nil {
 		s.audit.LogAction(ctx, sub.OrganizationID, sub.UserID, models.AuditActionUpdate, models.AuditEntitySubscription, &sub.ID, "", "", nil, nil)
 	}
-	if err := s.subRepo.SetPremiumPool(ctx, sub.OrganizationID, 0, nil); err != nil {
+	if err := s.subRepo.SetPremiumPool(ctx, sub.OrganizationID, func() (int, *string, error) { return 0, nil, nil }); err != nil {
 		return errx.New(errx.Internal, "failed to clear the Premium pool")
 	}
 
