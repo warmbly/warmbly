@@ -1160,9 +1160,6 @@ func (s *stripeService) handleSubscriptionUpdated(ctx context.Context, event *st
 	if err := s.subRepo.Update(ctx, sub); err != nil {
 		return errx.New(errx.Internal, "failed to update subscription")
 	}
-	if err := s.recordPremiumPool(ctx, sub, &stripeSub); err != nil {
-		return errx.New(errx.Internal, "failed to record the Premium pool")
-	}
 
 	if s.audit != nil {
 		s.audit.LogAction(ctx, sub.OrganizationID, sub.UserID, models.AuditActionUpdate, models.AuditEntitySubscription, &sub.ID, "", "", nil, nil)
@@ -1220,6 +1217,10 @@ func (s *stripeService) handleSubscriptionUpdated(ctx context.Context, event *st
 		}
 	}
 
+	// Last, so a failure retried by Stripe has already scheduled the plan's placement change.
+	if err := s.recordPremiumPool(ctx, sub, &stripeSub); err != nil {
+		return errx.New(errx.Internal, "failed to record the Premium pool")
+	}
 	return nil
 }
 

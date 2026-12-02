@@ -141,6 +141,10 @@ func (s *stripeService) premiumPoolSubscription(ctx context.Context, orgID uuid.
 	if xerr != nil {
 		return nil, nil, xerr
 	}
+	// The size is priced from the recorded plan, so it has to be the plan Stripe bills.
+	if it := planItem(stripeSub); it != nil && it.Price != nil && (sub.StripePriceID == nil || *sub.StripePriceID != it.Price.ID) {
+		return nil, nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_change_in_progress", "A plan change for this workspace is still being applied. Reload and try again in a moment.")
+	}
 	return sub, stripeSub, nil
 }
 
@@ -175,8 +179,10 @@ func (s *stripeService) PreviewPremiumPool(ctx context.Context, orgID uuid.UUID,
 			proration += line.Amount
 		}
 	}
+	// The proration, less any credit the customer's balance applies to it.
+	due := min(max(proration, 0), max(preview.AmountDue, 0))
 	return &PremiumPoolPreview{
-		AmountDueCents:  max(proration, 0),
+		AmountDueCents:  due,
 		ProrationCents:  proration,
 		Currency:        string(preview.Currency),
 		NextBillingDate: time.Unix(preview.PeriodEnd, 0),

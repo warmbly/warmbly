@@ -1154,9 +1154,10 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
                     >
                         <SettingsRow
                             label="Premium pool"
-                            description="Opens the Premium pool: the admission sweep runs and workspaces on Stripe billing may buy a size. Off, every mailbox warms in its plan's pool and Premium pool members return to the Regular pool."
+                            description="Opens the Premium pool: the admission sweep runs and workspaces on Stripe billing may buy a size. Off, every mailbox warms in its plan's pool and Premium pool members return to the Regular pool. Has no effect without Stripe billing."
                         >
                             <Switch
+                                aria-label="Premium pool"
                                 checked={form.premiumPoolEnabled}
                                 onCheckedChange={(v) => setForm({ ...form, premiumPoolEnabled: v })}
                             />

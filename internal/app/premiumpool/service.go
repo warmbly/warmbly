@@ -304,7 +304,7 @@ func (s *Service) quote(ctx context.Context, orgID uuid.UUID, size int) (int64, 
 		return 0, false, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", "The Premium pool is not offered on this instance.")
 	}
 	if _, ok := models.PremiumPoolMonthlyCents(size); !ok {
-		return 0, false, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "Choose one of the listed Premium pool sizes, or a multiple of 10,000 above 50,000.")
+		return 0, false, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "Choose one of the listed Premium pool sizes, or a multiple of 10,000 above 50,000 up to 1,000,000.")
 	}
 	sub, err := s.subs.GetByOrganizationID(ctx, orgID)
 	if err != nil {
