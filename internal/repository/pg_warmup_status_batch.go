@@ -117,10 +117,10 @@ var rampHoldsSQL = `
 				FROM warmup_spam_reports sr
 				WHERE sr.reported_account_id = ANY($1::uuid[])
 				  AND sr.report_type = 'spam_placement'
-				  AND sr.created_at >= $2 - make_interval(hours => $3::int)
+				  AND sr.created_at >= $2::timestamptz - make_interval(hours => $3::int)
 				  AND ` + majorRecipientSQL + `
 			) c
-			WHERE created_at >= $2 AND n >= $4::int
+			WHERE created_at >= $2::timestamptz AND n >= $4::int
 		)
 		SELECT p.account_id, p.created_at
 		FROM p
