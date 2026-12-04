@@ -332,6 +332,8 @@ type warmupRepository struct {
 	partnerWeeks7d *poolSnapshot[map[uuid.UUID]partnerWeek]
 	partnerDay     *poolSnapshot[partnerDay]
 	partnerCohorts map[string]*poolSnapshot[[]poolMember]
+	// The pool's big-three placement by hour, which a ramp hold is measured against.
+	poolPlacement *poolSnapshot[poolPlacementHours]
 }
 
 // NewWarmupRepository creates a new warmup repository
@@ -341,6 +343,7 @@ func NewWarmupRepository(db *pgxpool.Pool) WarmupRepository {
 		partnerWeeks7d: newPoolSnapshot(db, partnerWeekTTL, loadPartnerWeeks),
 		partnerDay:     newPoolSnapshot(db, partnerDayTTL, loadPartnerDay),
 		partnerCohorts: make(map[string]*poolSnapshot[[]poolMember]),
+		poolPlacement:  newPoolSnapshot(db, poolPlacementTTL, loadPoolPlacement),
 	}
 	for _, pool := range []models.WarmupPoolType{models.WarmupPoolFree, models.WarmupPoolPremium, models.WarmupPoolTop} {
 		r.partnerCohorts[string(pool)] = newPoolSnapshot(db, partnerDayTTL, func(ctx context.Context, q sendResultDB) ([]poolMember, error) {

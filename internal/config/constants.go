@@ -673,6 +673,12 @@ const (
 	WarmupRampHoldMinPlacements = 2
 	WarmupRampHoldRatePercent   = 10
 	WarmupRampHoldWindowHours   = 72
+	// A hold also needs the landings to be unlikely as chance at the pool's
+	// own big-three rate in the window (one-sided binomial below this), so
+	// bad luck or a provider-wide shift does not freeze an average mailbox.
+	// Below the delivery floor the pool has no rate and the watch line is used.
+	WarmupRampHoldSignificance      = 0.05
+	WarmupRampHoldPoolMinDeliveries = 200
 	// A recipient is unreachable when this many handed-off warmup sends from at
 	// least this many sender workspaces over seven days never verifiably
 	// arrived. Sends younger than the grace are left out, so a slow sync is
