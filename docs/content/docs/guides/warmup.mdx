@@ -290,13 +290,19 @@ Warmup hours must end later than they start on the same day. Equal or reversed h
 
 ### Holding the ramp on an early signal
 
-A mailbox stops climbing as soon as its warmup mail shows a pattern of landing in spam at Google, Microsoft and Yahoo: at least `2` spam landings there in the last three days, making up at least `10%` (the [watch line](#how-spam-placement-is-judged)) of its deliveries to those providers in that time. Then:
+A mailbox stops climbing as soon as its warmup mail shows a pattern of landing in spam at Google, Microsoft and Yahoo. All three of these have to hold for the last three days:
+
+- at least `2` spam landings at those providers
+- those landings make up at least `10%` (the [watch line](#how-spam-placement-is-judged)) of its deliveries there
+- the mailbox is doing worse than the pool, not just unlucky: that many landings would happen by chance less than `5%` of the time at the spam rate the whole pool saw at those providers over the same three days
+
+Then:
 
 - today's target is cut by about a quarter, for 48 hours
 - the daily increase pauses for three days
 - the paused days are subtracted rather than made up, so the ramp does not jump three steps in one morning when it resumes
 
-A single spam landing does not hold the ramp. Every mailbox sees an occasional one from these providers, so one landing is background noise, not evidence about your mailbox. Another landing that keeps the pattern going during a pause extends it and does not lift the ramp: repeated spam placement can only ever slow a mailbox down.
+A single spam landing does not hold the ramp, and neither does a rate in line with the pool. Every mailbox sees occasional landings from these providers, and when a provider tightens its filtering for everyone, the whole pool lands in spam more often at once. Neither says anything about your mailbox in particular, so the ramp holds only when your mailbox stands out from the rest. When the pool has too few deliveries at those providers to give a rate (fewer than `200` in three days), the `10%` watch line is the baseline instead. Another landing that keeps the pattern going during a pause extends it and does not lift the ramp: repeated spam placement can only ever slow a mailbox down.
 
 A landing at any other mail host never holds the ramp. Those hosts each run their own filter, so their spam folder says more about the server than about your mailbox; see [how spam placement is judged](#how-spam-placement-is-judged).
 

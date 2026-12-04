@@ -97,6 +97,9 @@ type Service interface {
 	CancelBatch(ctx context.Context, jobID uuid.UUID) error
 	// RunScheduled tops every enabled pool/segment up toward its target.
 	RunScheduled(ctx context.Context) error
+	// RereviewRejected judges a slice of threads rejected under the old
+	// naturalness rule again; it no-ops once none are left.
+	RereviewRejected(ctx context.Context) error
 	// Enabled reports whether an AI client is configured.
 	Enabled() bool
 	// WireJudge selects TypeSafe review; nil uses a separate OpenAI review.
