@@ -2112,6 +2112,7 @@ func (r *emailRepository) DKIMVerifiedOnDelivery(ctx context.Context, domain str
 		  AND wr.evidence->>'trust' = 'worker_cryptographic'
 		  AND wr.evidence->'dkim_verification'->>'dkim' = 'pass'
 		  AND wr.evidence->'dkim_verification'->>'alignment' = 'pass'
+		  AND (wr.evidence->'dkim_verification'->>'observed_at')::timestamptz > $2
 		  AND lower(wr.evidence->>'from_domain') = $1
 		LIMIT 1`, strings.ToLower(strings.TrimSpace(domain)), time.Now().Add(-dkimDeliveryWindow)).Scan(&selector)
 	if errors.Is(err, pgx.ErrNoRows) {
