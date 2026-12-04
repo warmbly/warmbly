@@ -54,7 +54,7 @@ func (s *service) RereviewRejected(ctx context.Context) error {
 			defer func() { <-slots; wg.Done() }()
 			approve, err := s.rereviewPasses(ctx, c)
 			if err == nil {
-				err = s.repo.ResolveRereview(ctx, c.ID, approve)
+				err = s.repo.ResolveRereview(ctx, c.ID, c.UpdatedAt, approve)
 			}
 			mu.Lock()
 			defer mu.Unlock()

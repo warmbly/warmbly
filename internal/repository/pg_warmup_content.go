@@ -72,10 +72,11 @@ type WarmupContentRepository interface {
 	// RejectedForRereview lists AI threads of these versions rejected before
 	// `before` and not looked at since, newest first.
 	RejectedForRereview(ctx context.Context, scenarioVersion, renderingVersion string, before time.Time, n int) ([]models.WarmupConversation, error)
-	// ResolveRereview records a second review: approve activates the thread
-	// unless an approved one shares its subject or opening
-	// (ErrWarmupConversationDuplicate); otherwise it stays rejected.
-	ResolveRereview(ctx context.Context, id uuid.UUID, approve bool) error
+	// ResolveRereview records a second review of the row as selected at seen
+	// (its updated_at): approve activates the thread unless an approved one
+	// shares its subject or opening (ErrWarmupConversationDuplicate);
+	// otherwise it stays rejected. A row changed since selection is left alone.
+	ResolveRereview(ctx context.Context, id uuid.UUID, seen time.Time, approve bool) error
 	// RefreshUnusedConversations replaces unused stock without retiring active threads.
 	RefreshUnusedConversations(ctx context.Context, poolType, segment string, n int) (int, error)
 	RetireRiskyConversations(ctx context.Context, since time.Time, minSends, minSpamPlacements int, maxSpamRate float64) (int, error)
@@ -198,11 +199,11 @@ func (r *warmupContentRepository) RejectedForRereview(ctx context.Context, scena
 	return out, rows.Err()
 }
 
-func (r *warmupContentRepository) ResolveRereview(ctx context.Context, id uuid.UUID, approve bool) error {
+func (r *warmupContentRepository) ResolveRereview(ctx context.Context, id uuid.UUID, seen time.Time, approve bool) error {
 	// Touching updated_at is what marks a rejected row as looked at again.
-	const keep = `UPDATE warmup_conversations SET updated_at = NOW() WHERE id = $1 AND semantic_review = 'rejected'`
+	const keep = `UPDATE warmup_conversations SET updated_at = NOW() WHERE id = $1 AND semantic_review = 'rejected' AND updated_at = $2`
 	if !approve {
-		_, err := r.db.Exec(ctx, keep, id)
+		_, err := r.db.Exec(ctx, keep, id, seen)
 		return err
 	}
 	tx, err := r.db.Begin(ctx)
@@ -218,7 +219,7 @@ func (r *warmupContentRepository) ResolveRereview(ctx context.Context, id uuid.U
 		if !errors.Is(err, ErrWarmupConversationDuplicate) {
 			return err
 		}
-		if _, kerr := tx.Exec(ctx, keep, id); kerr != nil {
+		if _, kerr := tx.Exec(ctx, keep, id, seen); kerr != nil {
 			return kerr
 		}
 		if kerr := tx.Commit(ctx); kerr != nil {
@@ -228,7 +229,7 @@ func (r *warmupContentRepository) ResolveRereview(ctx context.Context, id uuid.U
 	}
 	if _, err := tx.Exec(ctx, `UPDATE warmup_conversations
 		SET status = 'active', semantic_review = 'passed', reply_eligible = true, updated_at = NOW()
-		WHERE id = $1 AND semantic_review = 'rejected'`, id); err != nil {
+		WHERE id = $1 AND semantic_review = 'rejected' AND updated_at = $2`, id, seen); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

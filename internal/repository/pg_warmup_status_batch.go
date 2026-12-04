@@ -222,11 +222,12 @@ func loadPoolPlacement(ctx context.Context, db sendResultDB) (poolPlacementHours
 }
 
 // holds reports whether spam landings among delivered are unlikely as chance
-// at the pool's rate over the hours ending at the landing.
+// at the pool's rate over the whole hours before the landing, so a later
+// refresh cannot add pool events from after it.
 func (p poolPlacementHours) holds(at time.Time, spam, delivered int) bool {
 	var poolDelivered, poolSpam int
 	end := at.Unix() / 3600
-	for h := end - config.WarmupRampHoldWindowHours + 1; h <= end; h++ {
+	for h := end - config.WarmupRampHoldWindowHours; h < end; h++ {
 		poolDelivered += p[h][0]
 		poolSpam += p[h][1]
 	}
