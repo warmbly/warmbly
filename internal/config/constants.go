@@ -666,6 +666,13 @@ const (
 	// No workspace holds more than this share of the Premium pool, except up to the floor.
 	WarmupTopMaxSharePercent = 15
 	WarmupTopShareFloor      = 250
+	// A big-three spam landing holds the warmup ramp only as part of a pattern:
+	// at least this many in the trailing window, making up at least the watch
+	// line's share of the big-three deliveries in it. A lone landing is the
+	// pool's background rate, not evidence about the mailbox.
+	WarmupRampHoldMinPlacements = 2
+	WarmupRampHoldRatePercent   = 10
+	WarmupRampHoldWindowHours   = 72
 	// A recipient is unreachable when this many handed-off warmup sends from at
 	// least this many sender workspaces over seven days never verifiably
 	// arrived. Sends younger than the grace are left out, so a slow sync is

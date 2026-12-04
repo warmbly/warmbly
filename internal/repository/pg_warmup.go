@@ -180,11 +180,11 @@ type WarmupRepository interface {
 	// StampColdRampStart records a mailbox's first cold send. Idempotent: a
 	// mailbox that already has an anchor keeps it.
 	StampColdRampStart(ctx context.Context, accountID uuid.UUID) error
-	// SpamPlacementsSince lists when this sender's warmup mail was found in the
-	// junk folder of a Google, Microsoft or Yahoo recipient; another host's
-	// junk folder is never held against a sender. The ramp subtracts a freeze
-	// window per placement, so it needs all of them, not just the newest.
-	SpamPlacementsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error)
+	// RampHoldsSince lists the big-three spam landings that hold this sender's
+	// ramp: each one inside a run of them over the pool's background rate (see
+	// config.WarmupRampHold*); another host's junk folder never counts. The
+	// ramp subtracts a freeze window per hold, so it needs all of them.
+	RampHoldsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error)
 	SumWarmupSentSince(ctx context.Context, accountID uuid.UUID, since time.Time) (int, error)
 
 	// Health sweep
@@ -253,7 +253,7 @@ type WarmupRepository interface {
 	// Batched per-mailbox reads for a status page; see pg_warmup_status_batch.go.
 	GetPartnerDiversityForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID]WarmupPartnerDiversity, error)
 	GetCloudStandings(ctx context.Context, accountIDs []uuid.UUID) (map[uuid.UUID]*models.WarmupHealthInfo, error)
-	SpamPlacementsSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID][]time.Time, error)
+	RampHoldsSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID][]time.Time, error)
 	SumWarmupSentSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID]int, error)
 	LastWarmupSendFailures(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID]*models.WarmupSendFailure, error)
 	GetRecentPartnerDomainCounts(ctx context.Context, accountID uuid.UUID, since time.Time) (map[string]int, error)
@@ -971,7 +971,8 @@ type ColdRampState struct {
 	// WarmupStoppedAt is set only in the Stop state (test_mode off); a pause,
 	// even of a stopped mailbox, or a status-only stamp does not count.
 	WarmupStoppedAt *time.Time
-	Placements      []time.Time
+	// Placements are the ramp holds (RampHoldsSince), not every spam landing.
+	Placements []time.Time
 }
 
 // CeilingApplies is the one gate every reader of the cold ceiling asks: a
@@ -1018,33 +1019,16 @@ func (r *warmupRepository) ColdRampStateForAccounts(ctx context.Context, account
 		return nil, err
 	}
 
-	placementRows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT reported_account_id, created_at
-		FROM warmup_spam_reports sr
-		WHERE reported_account_id = ANY($1::uuid[])
-		  AND report_type = 'spam_placement'
-		  AND created_at >= $2
-		  AND `+majorRecipientSQL+`
-		ORDER BY created_at
-	`, accountIDs, since)
+	holds, err := r.RampHoldsSinceForAccounts(ctx, accountIDs, since)
 	if err != nil {
 		return nil, err
 	}
-	defer placementRows.Close()
-	for placementRows.Next() {
-		var id uuid.UUID
-		var at time.Time
-		if err := placementRows.Scan(&id, &at); err != nil {
-			return nil, err
+	for id, at := range holds {
+		if state, ok := out[id]; ok {
+			state.Placements = at
+			out[id] = state
 		}
-		state := out[id]
-		state.Placements = append(state.Placements, at)
-		out[id] = state
 	}
-	if err := placementRows.Err(); err != nil {
-		return nil, err
-	}
-	placementRows.Close()
 	feedback, err := resultDB(ctx, r.db).Query(ctx, `SELECT t.email_account_id,COUNT(DISTINCT p.contact_id) FILTER(WHERE p.replied_at>NOW()-INTERVAL '7 days' AND p.bounced_at IS NULL AND p.complained_at IS NULL),
 	 MAX(p.bounced_at),MAX(p.complained_at)
 	 FROM campaign_contact_progress p JOIN tasks t ON t.id=p.dispatch_task_id
@@ -1084,30 +1068,12 @@ func (r *warmupRepository) StampColdRampStart(ctx context.Context, accountID uui
 	return err
 }
 
-func (r *warmupRepository) SpamPlacementsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error) {
-	rows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT created_at
-		FROM warmup_spam_reports sr
-		WHERE reported_account_id = $1
-		  AND report_type = 'spam_placement'
-		  AND created_at >= $2
-		  AND `+majorRecipientSQL+`
-		ORDER BY created_at
-	`, accountID, since)
+func (r *warmupRepository) RampHoldsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error) {
+	holds, err := r.RampHoldsSinceForAccounts(ctx, []uuid.UUID{accountID}, since)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var out []time.Time
-	for rows.Next() {
-		var at time.Time
-		if err := rows.Scan(&at); err != nil {
-			return nil, err
-		}
-		out = append(out, at)
-	}
-	return out, rows.Err()
+	return holds[accountID], nil
 }
 
 func (r *warmupRepository) SumWarmupSentSince(ctx context.Context, accountID uuid.UUID, since time.Time) (int, error) {

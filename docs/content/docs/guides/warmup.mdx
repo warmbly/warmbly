@@ -266,11 +266,11 @@ The **Volume** setting on the **Warmup** tab decides who sets these numbers.
 
 Changing the starting volume, daily increase or maximum switches a mailbox to **Manual**, from the drawer, **Start warmup** for several mailboxes or the API (`warmup_volume_mode` on `PATCH /emails/:id`). Choosing **Automatic** writes the recommended ramp back. A mailbox that never chose is **Automatic** while it still runs the recommended ramp and **Manual** once its numbers differ, so numbers you set before this setting existed keep applying.
 
-On a fixed schedule with the defaults (warmup hours 08:00 to 20:00 and a 10 minute gap, about 73 slots), a mailbox sending 50 campaign emails a day warms at about 23 a day, and one sending 20 warms at its full ramp. Health bands, a recent spam placement and partner availability can lower the day further, on either setting. A mailbox Warmbly Cloud warms keeps the ramp Warmbly Cloud holds for it.
+On a fixed schedule with the defaults (warmup hours 08:00 to 20:00 and a 10 minute gap, about 73 slots), a mailbox sending 50 campaign emails a day warms at about 23 a day, and one sending 20 warms at its full ramp. Health bands, a recent run of spam placement and partner availability can lower the day further, on either setting. A mailbox Warmbly Cloud warms keeps the ramp Warmbly Cloud holds for it.
 
 On a self-hosted instance, a mailbox warmed by Warmbly Cloud runs the ramp, hours and days Warmbly Cloud holds for it. The Warmup tab edits those through the cloud, and hides the content segment, placement, folder and retention, which only apply to warmup sent from your instance. See [warmup settings](/guides/warmbly-cloud/#warmup-settings).
 
-Four things shape the real daily number: sends are spread across your warmup hours with jitter, the target is capped by how many eligible partners exist, a mailbox whose health drops gets reduced volume and wider spacing until it recovers, and a recent spam placement holds the ramp where it is.
+Four things shape the real daily number: sends are spread across your warmup hours with jitter, the target is capped by how many eligible partners exist, a mailbox whose health drops gets reduced volume and wider spacing until it recovers, and a recent run of spam placement holds the ramp where it is.
 
 The partner cap exists because a mailbox never writes to the same partner twice in a day. When it applies, the **Warmup** tab of the mailbox drawer says so: it shows the ramp's number next to how many partners are available to the mailbox today, and the target it reports is the lower of the two. The count can fall during the day as partners reach their daily limit, and it recovers the next day. The same tab names the pool the mailbox warms in.
 
@@ -290,13 +290,13 @@ Warmup hours must end later than they start on the same day. Equal or reversed h
 
 ### Holding the ramp on an early signal
 
-If any warmup email lands in the spam folder of a Google, Microsoft or Yahoo recipient, that mailbox stops climbing immediately:
+A mailbox stops climbing as soon as its warmup mail shows a pattern of landing in spam at Google, Microsoft and Yahoo: at least `2` spam landings there in the last three days, making up at least `10%` (the [watch line](#how-spam-placement-is-judged)) of its deliveries to those providers in that time. Then:
 
 - today's target is cut by about a quarter, for 48 hours
 - the daily increase pauses for three days
 - the paused days are subtracted rather than made up, so the ramp does not jump three steps in one morning when it resumes
 
-Another placement during a pause extends it and does not lift the ramp: repeated spam placement can only ever slow a mailbox down.
+A single spam landing does not hold the ramp. Every mailbox sees an occasional one from these providers, so one landing is background noise, not evidence about your mailbox. Another landing that keeps the pattern going during a pause extends it and does not lift the ramp: repeated spam placement can only ever slow a mailbox down.
 
 A landing at any other mail host never holds the ramp. Those hosts each run their own filter, so their spam folder says more about the server than about your mailbox; see [how spam placement is judged](#how-spam-placement-is-judged).
 
