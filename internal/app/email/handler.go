@@ -406,6 +406,11 @@ func (s *emailService) resolveDomainAuth(ctx context.Context, orgID, emailAccoun
 	}
 
 	res := dnsauth.Check(ctx, domain, nil)
+	if !res.DKIMFound && domain != "" {
+		if selector, ok, _ := s.emailRepository.DKIMVerifiedOnDelivery(ctx, domain); ok {
+			res.ConfirmDKIMOnDelivery(selector)
+		}
+	}
 	return domain, &res, nil
 }
 

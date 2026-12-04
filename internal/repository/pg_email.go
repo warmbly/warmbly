@@ -164,6 +164,10 @@ type EmailRepository interface {
 	// workspace pressing a button must not rewrite rows belonging to every
 	// other workspace that happens to send from the same domain.
 	UpdateDomainAuthStateForOrg(ctx context.Context, orgID uuid.UUID, domain, state string, spf, dkim, dmarc bool, dmarcPolicy, reason string, checkedAt time.Time) ([]models.EmailAuthTransition, *errx.Error)
+	// DKIMVerifiedOnDelivery reports whether a worker cryptographically
+	// verified an aligned DKIM signature on recent warmup mail from the
+	// domain, and the selector it carried.
+	DKIMVerifiedOnDelivery(ctx context.Context, domain string) (string, bool, *errx.Error)
 	// Delete removes a mailbox and refunds workerLoadRefund of its worker's
 	// load in the same transaction, so a deleted mailbox can never leave a
 	// worker permanently charged for it.
@@ -2093,6 +2097,31 @@ func (r *emailRepository) UpdateDomainAuthState(ctx context.Context, domain, sta
 
 func (r *emailRepository) UpdateDomainAuthStateForOrg(ctx context.Context, orgID uuid.UUID, domain, state string, spf, dkim, dmarc bool, dmarcPolicy, reason string, checkedAt time.Time) ([]models.EmailAuthTransition, *errx.Error) {
 	return r.updateDomainAuthState(ctx, &orgID, domain, state, spf, dkim, dmarc, dmarcPolicy, reason, checkedAt)
+}
+
+// dkimDeliveryWindow bounds how old a verified signature may be to vouch for a domain.
+const dkimDeliveryWindow = 14 * 24 * time.Hour
+
+func (r *emailRepository) DKIMVerifiedOnDelivery(ctx context.Context, domain string) (string, bool, *errx.Error) {
+	var selector string
+	err := r.DB.QueryRow(ctx, `
+		SELECT COALESCE(wr.evidence->>'selector_claim', '')
+		FROM email_accounts s
+		JOIN warmup_received wr ON wr.sender_account_id = s.id AND wr.created_at > $2
+		WHERE lower(split_part(s.email, '@', 2)) = $1
+		  AND wr.evidence->>'trust' = 'worker_cryptographic'
+		  AND wr.evidence->'dkim_verification'->>'dkim' = 'pass'
+		  AND wr.evidence->'dkim_verification'->>'alignment' = 'pass'
+		  AND (wr.evidence->'dkim_verification'->>'observed_at')::timestamptz > $2
+		  AND lower(wr.evidence->>'from_domain') = $1
+		LIMIT 1`, strings.ToLower(strings.TrimSpace(domain)), time.Now().Add(-dkimDeliveryWindow)).Scan(&selector)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, errx.InternalError()
+	}
+	return selector, true, nil
 }
 
 func (r *emailRepository) updateDomainAuthState(ctx context.Context, orgID *uuid.UUID, domain, state string, spf, dkim, dmarc bool, dmarcPolicy, reason string, checkedAt time.Time) ([]models.EmailAuthTransition, *errx.Error) {
