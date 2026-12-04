@@ -12,7 +12,7 @@ import (
 // Reader is the repository surface a plan needs. Declared here so the policy
 // does not depend on the repository package.
 type Reader interface {
-	SpamPlacementsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error)
+	RampHoldsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error)
 	SumWarmupSentSince(ctx context.Context, accountID uuid.UUID, since time.Time) (int, error)
 }
 
@@ -69,7 +69,7 @@ func Resolve(ctx context.Context, r Reader, in Input) Plan {
 
 	var placements []time.Time
 	if r != nil {
-		if got, err := r.SpamPlacementsSince(ctx, in.AccountID, in.Now.Add(-LookbackWindow)); err == nil {
+		if got, err := r.RampHoldsSince(ctx, in.AccountID, in.Now.Add(-LookbackWindow)); err == nil {
 			placements = got
 		}
 	}

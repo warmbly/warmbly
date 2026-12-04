@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
 )
 
@@ -103,9 +104,43 @@ func (r *warmupRepository) GetCloudStandings(ctx context.Context, accountIDs []u
 	return cloudStatuses(ctx, resultDB(ctx, r.db), linked)
 }
 
-// SpamPlacementsSinceForAccounts is SpamPlacementsSince over a set; every
-// requested id is present, empty when it has none.
-func (r *warmupRepository) SpamPlacementsSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID][]time.Time, error) {
+// rampHoldsSQL keeps a big-three landing only when the window ending at it
+// has enough of them, at enough of a share of that window's big-three
+// deliveries. $1 accounts, $2 since, $3 window hours, $4 count, $5 percent.
+var rampHoldsSQL = `
+		WITH p AS (
+			SELECT account_id, created_at, n
+			FROM (
+				SELECT sr.reported_account_id AS account_id, sr.created_at,
+					COUNT(*) OVER (PARTITION BY sr.reported_account_id ORDER BY sr.created_at
+						RANGE BETWEEN make_interval(hours => $3::int) PRECEDING AND CURRENT ROW) AS n
+				FROM warmup_spam_reports sr
+				WHERE sr.reported_account_id = ANY($1::uuid[])
+				  AND sr.report_type = 'spam_placement'
+				  AND sr.created_at >= $2 - make_interval(hours => $3::int)
+				  AND ` + majorRecipientSQL + `
+			) c
+			WHERE created_at >= $2 AND n >= $4::int
+		)
+		SELECT p.account_id, p.created_at
+		FROM p
+		CROSS JOIN LATERAL (
+			SELECT COUNT(*) AS n
+			FROM warmup_received wr
+			JOIN email_accounts rec ON rec.id = wr.email_account_id
+			WHERE wr.sender_account_id = p.account_id
+			  AND wr.created_at > p.created_at - make_interval(hours => $3::int) AND wr.created_at <= p.created_at
+			  AND wr.message_id <> ''
+			  AND ` + recipientGroupSQL("rec") + ` <> 'other'
+			  AND ` + trustedReporterSQL("wr.email_account_id") + `
+			  AND (wr.first_landing IN ('inbox','tabs','spam') OR wr.landed_spam)
+		) d
+		WHERE p.n * 100 >= $5::int * d.n
+		ORDER BY p.account_id, p.created_at`
+
+// RampHoldsSinceForAccounts is RampHoldsSince over a set; every requested id
+// is present, empty when it has none.
+func (r *warmupRepository) RampHoldsSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID][]time.Time, error) {
 	out := make(map[uuid.UUID][]time.Time, len(accountIDs))
 	if len(accountIDs) == 0 {
 		return out, nil
@@ -113,14 +148,8 @@ func (r *warmupRepository) SpamPlacementsSinceForAccounts(ctx context.Context, a
 	for _, id := range accountIDs {
 		out[id] = nil
 	}
-	rows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT reported_account_id, created_at
-		FROM warmup_spam_reports sr
-		WHERE reported_account_id = ANY($1::uuid[])
-		  AND report_type = 'spam_placement'
-		  AND created_at >= $2
-		  AND `+majorRecipientSQL+`
-		ORDER BY reported_account_id, created_at`, accountIDs, since)
+	rows, err := resultDB(ctx, r.db).Query(ctx, rampHoldsSQL,
+		accountIDs, since, config.WarmupRampHoldWindowHours, config.WarmupRampHoldMinPlacements, config.WarmupRampHoldRatePercent)
 	if err != nil {
 		return nil, err
 	}

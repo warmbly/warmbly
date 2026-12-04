@@ -156,7 +156,7 @@ func (s *analyticsService) loadRampReads(ctx context.Context, warming []uuid.UUI
 	if len(warming) == 0 {
 		return r
 	}
-	placements, err := s.warmupRepo.SpamPlacementsSinceForAccounts(ctx, warming, r.placementsSince)
+	placements, err := s.warmupRepo.RampHoldsSinceForAccounts(ctx, warming, r.placementsSince)
 	if err != nil {
 		return r
 	}
@@ -179,11 +179,11 @@ func (s *analyticsService) loadRampReads(ctx context.Context, warming []uuid.UUI
 	return r
 }
 
-func (r *rampReads) SpamPlacementsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error) {
+func (r *rampReads) RampHoldsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error) {
 	if at, ok := r.placements[accountID]; ok && since.Equal(r.placementsSince) {
 		return at, nil
 	}
-	return r.fallback.SpamPlacementsSince(ctx, accountID, since)
+	return r.fallback.RampHoldsSince(ctx, accountID, since)
 }
 
 func (r *rampReads) SumWarmupSentSince(ctx context.Context, accountID uuid.UUID, since time.Time) (int, error) {
