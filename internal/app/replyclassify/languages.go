@@ -159,7 +159,6 @@ var languageRules = map[string]langRules{
 			"lassen sie uns telefonieren", "lass uns telefonieren", "können wir telefonieren",
 			"gerne mehr erfahren", "schicken sie mir mehr informationen", "was kostet das",
 		},
-		contrasts: []string{"aber", "jedoch", "allerdings"},
 	},
 	"fr": {
 		postverbalNegation: true,
@@ -186,7 +185,6 @@ var languageRules = map[string]langRules{
 			"envoyez-moi plus d'informations", "envoyez-moi une offre", "envoyez-moi un devis",
 			"quel est le tarif", "quels sont vos tarifs",
 		},
-		contrasts: []string{"mais", "cependant", "toutefois"},
 	},
 	"es": {
 		quote:      []quoteMarker{{re: headerBlock(`de`, `enviado|fecha`)}},
@@ -209,7 +207,6 @@ var languageRules = map[string]langRules{
 		},
 		// "Si me interesa, les aviso" is conditional; only the accented "sí" says yes.
 		positiveAsWritten: []string{"sí me interesa", "sí, me interesa"},
-		contrasts:         []string{"pero", "aunque"},
 	},
 	"pt": {
 		quote: []quoteMarker{
@@ -551,7 +548,7 @@ type phrase struct {
 	asWritten          bool
 	postverbalNegation bool
 	unlessNextWord     string
-	// conditionals are the phrase's own language's, on top of sharedConditionals; contrasts are its language's.
+	// conditionals are the phrase's own language's, on top of sharedConditionals; contrasts are its language's or sharedContrasts.
 	conditionals, contrasts map[string]bool
 	// negators are the phrase's own language's, on top of the shared negators.
 	negators   map[string]bool
@@ -566,6 +563,9 @@ var negators = map[string]bool{
 
 // sharedConditionals make interest conditional in any chosen language.
 var sharedConditionals = map[string]bool{"si": true, "wenn": true, "falls": true, "sofern": true}
+
+// sharedContrasts serve every language without its own list, so a reservation in DE, FR or ES is read in any of the three.
+var sharedContrasts = []string{"aber", "jedoch", "allerdings", "mais", "cependant", "toutefois", "pero", "aunque"}
 
 // politeConditions follow a conditional word without making a request conditional ("se possível").
 var politeConditions = map[string]bool{"possivel": true, "possibile": true, "mogelijk": true}
@@ -755,6 +755,9 @@ func compileRules(parts []langRules) *ruleSet {
 			rs.negative = append(rs.negative, phrase{text: accentFolder.Replace(strings.ToLower(n)), bounded: i > 0})
 		}
 		conditionals, contrasts, negs := foldedSet(p.conditionals), foldedSet(p.contrasts), foldedSet(p.negators)
+		if len(p.contrasts) == 0 {
+			contrasts = foldedSet(sharedContrasts)
+		}
 		for _, pos := range p.positive {
 			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, postverbalNegation: p.postverbalNegation, conditionals: conditionals, contrasts: contrasts, negators: negs, checkAfter: p.conditionAfter})
 		}
@@ -762,7 +765,7 @@ func compileRules(parts []langRules) *ruleSet {
 			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, conditionals: conditionals, contrasts: contrasts, negators: negs, checkAfter: p.conditionAfter})
 		}
 		for _, pos := range p.positiveAsWritten {
-			rs.positive = append(rs.positive, phrase{text: strings.ToLower(pos), bounded: true, negatable: true, asWritten: true})
+			rs.positive = append(rs.positive, phrase{text: strings.ToLower(pos), bounded: true, negatable: true, asWritten: true, contrasts: contrasts})
 		}
 	}
 	rs.quote = append(rs.quote, quoteMarker{re: regexp.MustCompile(`(?i)-{2,}\s*(` + strings.Join(separators, `|`) + `)\s*-{2,}`)})
