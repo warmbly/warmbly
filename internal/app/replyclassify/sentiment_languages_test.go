@@ -434,3 +434,16 @@ func TestConditionAfterInterestIsReadOnlyForNlItPt(t *testing.T) {
 		}
 	}
 }
+
+// DE, FR and ES share one contrast list, which also covers the accented affirmation.
+func TestSharedContrastsTakeBackDeFrEsInterest(t *testing.T) {
+	all := []string{"de", "fr", "es", "nl", "it", "pt"}
+	for _, body := range []string{
+		"Sí, me interesa, pero no ahora.",
+		"Ça m'intéresse, aber nicht jetzt.",
+	} {
+		if got := ClassifyOffline(Input{Subject: "Re: Hallo", BodyText: body, Languages: all}); got.Class == ClassPositive {
+			t.Errorf("%q read as positive", body)
+		}
+	}
+}
