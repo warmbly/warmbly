@@ -158,7 +158,7 @@ func (s *Service) loadSource(ctx context.Context, orgID uuid.UUID, campaignID *u
 // copyInto writes one destination's copy and records what happened in res.
 func (s *Service) copyInto(ctx context.Context, caller Caller, src *source, dest uuid.UUID, res *models.WorkspaceCopyResult) {
 	if src.campaign != nil && s.d.Throttle != nil {
-		if xerr := s.d.Throttle.CheckAndIncrement(ctx, dest, dailythrottle.ResourceCampaign, config.DailyThrottleNewCampaigns); xerr != nil {
+		if xerr := s.d.Throttle.CheckAndIncrement(ctx, dest, dailythrottle.ResourceCampaign, config.NewCampaignsPerDay()); xerr != nil {
 			fail(res, xerr)
 			return
 		}

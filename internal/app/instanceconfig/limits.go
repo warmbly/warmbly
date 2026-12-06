@@ -71,7 +71,7 @@ func Limits() []LimitGroup {
 		{
 			Title: "Daily creation throttles",
 			Entries: []LimitEntry{
-				{"New campaigns", n(config.DailyThrottleNewCampaigns), "per organization/day", "Resets at UTC midnight. Not raisable per organization."},
+				{"New campaigns", n(config.NewCampaignsPerDay()), "per organization/day", "Resets at UTC midnight. Not raisable per organization."},
 				{"New workspaces", n(config.DailyThrottleNewOrgs), "per owner/day", "Resets at UTC midnight."},
 			},
 		},
