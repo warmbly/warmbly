@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/app/behavior"
 	"github.com/warmbly/warmbly/internal/app/warmupramp"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
@@ -68,6 +69,8 @@ type analyticsService struct {
 	// placementRepo reads warmup placement history. Optional/nil-safe.
 	placementRepo repository.WarmupPlacementRepository
 	cloudReports  CloudWarmupReports
+	// behaviorSvc reads sending plans for the warmup slot count. Optional/nil-safe.
+	behaviorSvc behavior.Service
 }
 
 func NewService(
@@ -907,9 +910,9 @@ func (s *analyticsService) warmupTargetAndHold(ctx context.Context, email *model
 		Base:            email.WarmupBase,
 		Increase:        email.WarmupIncrease,
 		Max:             email.WarmupMax,
-		InCampaign:      inCampaign,
 		Health:          health,
 		Now:             reads.now,
+		Load:            reads.campaignLoadFor(email, inCampaign),
 	})
 	if plan.FrozenUntil == nil {
 		return plan.Target, nil

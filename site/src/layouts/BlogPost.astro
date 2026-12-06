@@ -14,7 +14,10 @@ interface Props {
   headings?: MarkdownHeading[];
 }
 const { post, prev, next, headings = [] } = Astro.props;
-const { title, description, pubDate, updatedDate, author, tags, cover } = post.data;
+const { title, seoTitle, description, pubDate, updatedDate, author, tags, cover } = post.data;
+// The <title> keeps the brand only while the whole thing fits a search result.
+const headTitle = seoTitle ?? title;
+const pageTitle = `${headTitle} | Warmbly`.length <= 60 ? `${headTitle} | Warmbly` : headTitle;
 const reading = readingTimeOf(post);
 const words = wordCountOf(post);
 const chapters = headings.filter((h) => h.depth === 2);
@@ -66,7 +69,7 @@ const neighbors = [
   next ? { label: 'Up next', post: next } : null,
 ].filter(Boolean) as { label: string; post: BlogPost }[];
 ---
-<Layout title={`${title} | Warmbly Blog`} description={description} ogImage={shareImage} ogImageWidth={shareImageSize.w} ogImageHeight={shareImageSize.h} {...(cover ? { ogImageAlt: title } : {})} ogType="article" jsonLd={[articleJsonLd, breadcrumbJsonLd]}>
+<Layout title={pageTitle} description={description} markdown={`/blog/${post.id}.md`} ogImage={shareImage} ogImageWidth={shareImageSize.w} ogImageHeight={shareImageSize.h} {...(cover ? { ogImageAlt: title } : {})} ogType="article" jsonLd={[articleJsonLd, breadcrumbJsonLd]}>
   <!-- TOP BAR: sticky under the site header, carries the reading progress -->
   <div class="sticky top-16 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200">
     <div class="container-page py-3 flex items-center justify-between text-[13px]">
@@ -99,7 +102,7 @@ const neighbors = [
           <h1 class="text-[38px] md:text-[56px] font-medium tracking-[-0.045em] leading-[1.04] text-slate-900">{title}</h1>
           <p class="mt-4 text-[16px] md:text-[17px] text-slate-500 max-w-2xl leading-relaxed">{description}</p>
           <div class="mt-6 flex items-center gap-3 text-[12.5px] text-slate-400">
-            <img src="/brand/social-avatar.jpg" alt="" width="24" height="24" class="w-6 h-6 rounded-full ring-1 ring-slate-200" loading="lazy" />
+            <img src="/brand/social-avatar-256.webp" alt="" width="24" height="24" class="w-6 h-6 rounded-full ring-1 ring-slate-200" loading="lazy" />
             <span class="font-medium text-slate-700">{author}</span>
             <span class="w-1 h-1 rounded-full bg-slate-300"></span>
             <time datetime={pubDate.toISOString()}>{formatDate(pubDate)}</time>

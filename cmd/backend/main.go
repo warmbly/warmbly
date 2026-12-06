@@ -121,6 +121,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/planoffer"
 	"github.com/warmbly/warmbly/internal/app/poollink"
 	"github.com/warmbly/warmbly/internal/app/portalhandoff"
+	"github.com/warmbly/warmbly/internal/app/premiumpool"
 	"github.com/warmbly/warmbly/internal/app/ratelimit"
 	"github.com/warmbly/warmbly/internal/app/referral"
 	"github.com/warmbly/warmbly/internal/app/releases"
@@ -413,6 +414,7 @@ func main() {
 	// instanceSettings and the health registry are built after the handler
 	// dependencies, so the pool is hoisted out of the connection block.
 	var instanceSettings instancesettings.Service
+	var premiumPoolService *premiumpool.Service
 	// opsNotifier fans instance-wide operator alerts out to the Discord/Slack/
 	// webhook/email channels an admin configured. Nil-safe everywhere: a
 	// deployment with no channels simply never delivers anything.
@@ -581,9 +583,9 @@ func main() {
 		}
 		// Once, not per warmup tick: the pools are fixed rows, and their absence
 		// (a data-only restore, a manual delete) otherwise fails every tick quietly.
-		if n, perr := instancecheck.CountSeededWarmupPools(ctx, primaryDB.Pool); perr == nil && n != 2 {
-			errs.CaptureException(fmt.Errorf("warmup pools missing: %d of 2 present; see the warmup_pools_missing health check", n))
-			log.Printf("WARNING: only %d of the 2 warmup pools exist; warmup cannot place any mailbox until they are restored", n)
+		if n, perr := instancecheck.CountSeededWarmupPools(ctx, primaryDB.Pool); perr == nil && n != 3 {
+			errs.CaptureException(fmt.Errorf("warmup pools missing: %d of 3 present; see the warmup_pools_missing health check", n))
+			log.Printf("WARNING: only %d of the 3 warmup pools exist; warmup cannot place any mailbox until they are restored", n)
 		}
 
 		primaryRedis, err := cfg.LoadPrimaryRedisEndpoint(ctx)
@@ -980,6 +982,11 @@ func main() {
 		} else {
 			stripeService = stripe.NewDisabledService()
 		}
+		var premiumPoolBilling premiumpool.Billing
+		if config.BillingProvider() == "stripe" {
+			premiumPoolBilling = stripeService
+		}
+		premiumPoolService = premiumpool.NewService(repository.NewPremiumPoolRepository(primaryDB.Pool), subscriptionRepository, planRepository, instanceSettings, premiumPoolBilling)
 
 		tokenService = token.NewService(primaryDB, tokenRepostory, cache, geoloc, authCfg.AuthSecret)
 		if os.Getenv("CAMPAIGN_ATTACHMENT_DOWNLOAD_PROXY") == "true" {
@@ -1643,6 +1650,10 @@ func main() {
 
 		schedulerService := scheduler.NewSchedulerService(taskRepository, warmupRepository, campaignProgressRepository, emailRepostory, campaignRepostory, contactRepostory, campaignLogRepository)
 		if aware, ok := schedulerService.(scheduler.BehaviorAware); ok {
+			aware.WireBehavior(behaviorService)
+		}
+		// The mailbox drawer's warmup target reads the same sending plan the scheduler does.
+		if aware, ok := analyticsService.(analytics.BehaviorAware); ok {
 			aware.WireBehavior(behaviorService)
 		}
 		// The sending-domain authentication gate. Nil settings (no primary DB)
@@ -2426,6 +2437,8 @@ func main() {
 		// the bootstrap — enabling warmup or starting a campaign doesn't itself
 		// enqueue the first warmup task.
 		go tasksService.StartWarmupReconciler(ctx, time.Minute)
+		// Premium pool: fill each workspace's slots with its mailboxes that clear the bar.
+		go jobrun.Loop(ctx, "premium_pool_sweep", 15*time.Minute, true, premiumPoolService.Sweep)
 		go jobs.NewWarmupOperationsJob(warmupRepository, taskRepository, cache, opsNotifier).Start(ctx)
 
 		// Tracking-domain sweep: re-resolve every custom tracking domain hourly,
@@ -2995,6 +3008,7 @@ func main() {
 		// Subscription & billing
 		SubscriptionService:    subscriptionService,
 		StripeService:          stripeService,
+		PremiumPoolService:     premiumPoolService,
 		DiscountService:        discountService,
 		PlanOfferService:       planOfferService,
 		MailboxConnectService:  mailboxConnectService,

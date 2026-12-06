@@ -215,29 +215,87 @@ func WarmupPoolID(poolType string) (uuid.UUID, bool) {
 		return WarmupPoolFreeID, true
 	case "premium":
 		return WarmupPoolPremiumID, true
+	case "top":
+		return WarmupPoolTopID, true
 	}
 	return uuid.Nil, false
 }
 
-// WarmupPoolBorrowsFrom is the tier a thin pool may borrow proven recipients
-// from. Only premium borrows, and only free, so nothing unsolicited from the
-// free tier reaches a paying inbox on the draw.
+// WarmupPoolBorrowsFrom is the tier below a pool whose proven recipients it may
+// draw: premium (Regular) borrows free, top (Premium) borrows premium. Only the
+// higher tier ever opens an exchange, so nothing unsolicited reaches an inbox
+// from a tier below it.
 func WarmupPoolBorrowsFrom(poolType string) (string, bool) {
-	if poolType == "premium" {
+	switch poolType {
+	case "premium":
 		return "free", true
+	case "top":
+		return "premium", true
 	}
 	return "", false
 }
 
 // WarmupPoolReturnsTo is the tier a proven mailbox may write back into: the
-// mirror of the borrow, so a free mailbox only ever calls on a paying inbox
+// mirror of the borrow, so a mailbox only ever calls on an inbox a tier above
 // that wrote to it first. Without this half a thin premium tier sends into
 // the free tier and receives nothing (#633).
 func WarmupPoolReturnsTo(poolType string) (string, bool) {
-	if poolType == "free" {
+	switch poolType {
+	case "free":
 		return "premium", true
+	case "premium":
+		return "top", true
 	}
 	return "", false
+}
+
+// WarmupBorrowNeeded reports whether a sender in poolType draws on the tier
+// below, given how many own-tier recipients outside its workspace it can reach.
+// The Premium pool borrows only while thin, or its senders would mostly write
+// into the much larger Regular pool.
+func WarmupBorrowNeeded(poolType string, ownForeign int) bool {
+	if poolType == string(WarmupPoolTop) {
+		return ownForeign < config.WarmupTopBorrowFloor
+	}
+	return true
+}
+
+// WarmupPoolPaid reports a tier only paying workspaces reach: the Regular and Premium pools.
+func WarmupPoolPaid(poolType string) bool {
+	return poolType == string(WarmupPoolPremium) || poolType == string(WarmupPoolTop)
+}
+
+// WarmupPoolRank orders the tiers, free lowest; an unknown type ranks with free.
+func WarmupPoolRank(poolType string) int {
+	switch poolType {
+	case string(WarmupPoolTop):
+		return 2
+	case string(WarmupPoolPremium):
+		return 1
+	}
+	return 0
+}
+
+// WarmupPoolNeighbours are the tiers a borrowed or returned exchange may reach from poolType.
+func WarmupPoolNeighbours(poolType string) []string {
+	var out []string
+	if up, ok := WarmupPoolReturnsTo(poolType); ok {
+		out = append(out, up)
+	}
+	if down, ok := WarmupPoolBorrowsFrom(poolType); ok {
+		out = append(out, down)
+	}
+	return out
+}
+
+// WarmupPoolWithAdmission is the pool a mailbox warms in: a Regular pool
+// mailbox holding a Premium pool slot warms in the Premium pool. Restriction
+// is the caller's to apply first.
+func WarmupPoolWithAdmission(poolType string, admittedAt *time.Time) string {
+	if poolType == string(WarmupPoolPremium) && admittedAt != nil {
+		return string(WarmupPoolTop)
+	}
+	return poolType
 }
 
 // WarmupPartnerOrigin says how a candidate came to be in a sender's draw.

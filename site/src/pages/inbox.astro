@@ -18,6 +18,7 @@ import SnoozeScene from '../components/scenes/inbox/SnoozeScene.astro';
 // inbox-agent.mdx and collaboration.mdx.
 
 const faq: [string, string][] = [
+  ['How do I manage replies from many cold email mailboxes in one inbox?', 'Connect every mailbox to Warmbly and replies from all of them land in one unified inbox, matched to the campaign email they answer, with out-of-office notices never counted as replies. Filter by mailbox, tag or reply label, and answer from the address the contact wrote to, without logging in to each mailbox.'],
   ['Which mailboxes can I connect?', 'Google Workspace and Gmail, Microsoft 365 and Outlook, and any mailbox that speaks IMAP and SMTP. Every connected mailbox feeds the same inbox, and you can narrow it to one mailbox, a tag or a label at any time.'],
   ['Who replies from which address?', 'A reply starts on the mailbox that holds the conversation, so the contact keeps hearing from the address they wrote to. You can switch it to any other active mailbox, and the picker shows each one’s budget for today and its history with that contact.'],
   ['What does labelling run on?', 'Labels come from TypeSafe, a classification service. A self-hosted instance turns labelling on with its own TypeSafe API key, and those calls are billed to that key.'],
@@ -35,7 +36,7 @@ const cardBody = 'mt-2 max-w-xl text-[16px] md:text-[17px] leading-[1.55] text-s
 ---
 <Layout
   title="Unified Inbox for Cold Email Replies | Warmbly"
-  description="Every reply from every connected mailbox in one inbox, labelled as it arrives: interested, meeting, pricing, not now, unsubscribe. Keyboard triage, AI reply drafts, undo send and snooze."
+  description="A unified inbox for cold email: every reply from every connected mailbox in one place, labelled as it arrives, with keyboard triage and AI reply drafts."
 >
   <!-- HERO: copy, then the whole unibox as one wide window. -->
   <section class="container-page pt-14 md:pt-24">

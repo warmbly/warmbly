@@ -612,8 +612,20 @@ Keep warmup running after campaigns begin rather than switching it off once a ma
 A mailbox marked as a [placement seed inbox](/guides/placement-tests/#your-own-seed-inboxes) is the exception: it never warms up (starting warmup on it is refused until it is unmarked) and never sends campaign mail, because a test inbox has to stay a stranger to your senders.
 
 <Callout type="info" title="Warmup is a paid feature">
-  On Warmbly Cloud every paid plan warms in the premium pool. Without one, a workspace warms in the free pool during its 14-day free trial (up to `2` mailboxes), or if it had the free plan before it closed to new workspaces (up to `10`).
+  On Warmbly Cloud every paid plan warms in the Regular pool, and established Google and Microsoft mailboxes can take one of the workspace's [Premium pool](#premium-pool-slot) slots. Without a paid plan, a workspace warms in the free pool during its 14-day free trial (up to `2` mailboxes), or if it had the free plan before it closed to new workspaces (up to `10`).
 </Callout>
+
+### Premium pool slot
+
+When the workspace holds [Premium pool](/guides/warmup/#the-premium-pool) slots, each paid mailbox's warmup settings show a **Premium pool slot** control with three choices:
+
+| Choice | API value | What it does |
+| --- | --- | --- |
+| **Auto** | `auto` | The default. Takes a free slot once the mailbox qualifies. |
+| **Prefer** | `prefer` | Gets a slot ahead of the workspace's other qualifying mailboxes. |
+| **Never** | `never` | Stays in the Regular pool, and leaves any slot it holds at once. |
+
+**Prefer** does not lower the bar: a mailbox still has to be a Google or Microsoft mailbox, a pool member for at least 30 days, healthy, and landing in the inbox at least 90% of the time at Google, Microsoft and Yahoo. The control also says whether the mailbox holds a slot now and since when. Over the API it is `PATCH /emails/{id}/premium-pool` with `{"preference": "prefer"}`, and a mailbox object carries `warmup_tier` (`free`, `regular` or `premium`, the pool it warms in now), `premium_pool_preference` and `premium_pool_admitted_at` (when it took its slot, absent when it holds none).
 
 </Fold>
 
@@ -775,7 +787,7 @@ For an authorized warmup send whose outcome remains unknown after ten minutes, W
 
 The **Inbox** column is the share of the mailbox's warmup mail that reached partners' inboxes at Google, Microsoft and Yahoo over the last seven days (smaller mail hosts run their own filters and are never counted), and the score is capped at it, so a mailbox landing some mail in spam no longer reads `100`. Click it, or open the drawer's **Deliverability** tab, for the day-by-day history and the split per provider. See [seeing where warmup lands](/guides/warmup/#seeing-where-warmup-lands).
 
-The detail drawer runs a live `SPF`, `DKIM`, and `DMARC` check on your sending domain. Confirm it is green before sending; major providers require alignment for bulk and cold mail. A domain that stays Failing eventually stops cold sending and warmup from every mailbox on it, so fix the records and press **Check** to clear it straight away; for anyone who can manage mailboxes, the check records its verdict. A lookup DNS did not answer shows the records as Not verified and is never held against the domain. DKIM reads **Not verified** rather than Missing when no key answers, because its selector is not something DNS can be asked for; that never gates sending. See [Deliverability](/guides/deliverability/) for the grace period and exactly what is stopped.
+The detail drawer runs a live `SPF`, `DKIM`, and `DMARC` check on your sending domain. Confirm it is green before sending; major providers require alignment for bulk and cold mail. A domain that stays Failing eventually stops cold sending and warmup from every mailbox on it, so fix the records and press **Check** to clear it straight away; for anyone who can manage mailboxes, the check records its verdict. A lookup DNS did not answer shows the records as Not verified and is never held against the domain. DKIM reads **Not verified** rather than Missing when no key answers and no recent warmup mail from the domain carried a verified signature, because its selector is not something DNS can be asked for; that never gates sending. See [Deliverability](/guides/deliverability/) for the grace period and exactly what is stopped.
 
 Underneath, health moves through `healthy`, `watch`, `throttled`, `quarantined`, and `blocked`. These feed warmup pool selection, which only picks healthy mailboxes as partners, so an unhealthy one can be lowered in volume, removed from the pool, or blocked entirely. A blocked mailbox shows the reason and any appeal option on the Warmup tab, and must requalify on a fresh probation sample rather than waiting out the clock.
 

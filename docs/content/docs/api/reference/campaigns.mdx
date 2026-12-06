@@ -145,7 +145,7 @@ Project an audience against a sender pool before a campaign exists. The campaign
 | `steps`, `total_sends` | Emails per contact, and `recipients` times `steps`. |
 | `first_touch_finish_at` | The day the last contact gets their first email. |
 | `ramping`, `held` | Mailboxes still climbing their warmup graduation ceiling, and mailboxes that send nothing today. A campaign that ramps on a schedule shows its climb in `first_day_cap`, `steady_cap` and `full_capacity_at` instead. |
-| `warmup` | `{mailboxes, per_day, per_day_without, reply_rate}`: the warmup mail running alongside the campaign, what the same mailboxes warm at with no live campaign, and the least chance (in percent) that a pool partner with reply share left answers it on arrival while the campaign runs. Partners answer this warmup before other warmup mail, within their own reply rate. |
+| `warmup` | `{mailboxes, per_day, per_day_without, reply_rate}`: `mailboxes` and `per_day` are the warmup mail running alongside the campaign, `per_day_without` is what the same mailboxes warm at with no live campaign (higher than `per_day` only for mailboxes on Automatic warmup volume, which give the campaign the send slots it needs), and `reply_rate` is the least chance (in percent) that a pool partner with reply share left answers it on arrival while the campaign runs. Partners answer this warmup before other warmup mail, within their own reply rate. |
 | `other_campaigns_per_day` | What the pool's mailboxes sent for other campaigns on an average day over the last week. |
 | `bottleneck` | The clamp that costs the most sends on the first full sending day: `campaign_limit`, `campaign_ramp`, `warmup_graduation`, `spacing`, `other_campaigns`, `health`, `held`, `workspace_risk`, `org_daily_limit` or `sending_behavior`. Empty when the mailboxes' own caps are the limit. |
 | `timeline` | Up to 120 days from the start: `date`, `sending_day`, `capacity`, `sends`, `first_emails`, `follow_ups`, `warmup`. |
@@ -167,14 +167,14 @@ Project an audience against a sender pool before a campaign exists. The campaign
   "full_capacity_at": "2026-10-06T00:00:00+02:00",
   "ramping": 4,
   "held": 0,
-  "warmup": { "mailboxes": 4, "per_day": 20, "per_day_without": 120, "reply_rate": 60 },
+  "warmup": { "mailboxes": 4, "per_day": 92, "per_day_without": 120, "reply_rate": 60 },
   "other_campaigns_per_day": 0,
   "bottleneck": "warmup_graduation",
   "timeline": [
     { "date": "2026-09-28", "sending_day": true, "capacity": 60, "sends": 60, "first_emails": 60, "follow_ups": 0, "warmup": 20 }
   ],
   "senders": [
-    { "id": "5d0c…", "email": "anna@acme.io", "provider": "gmail", "state": "ramping", "first_day_cap": 20, "steady_cap": 45, "warmup_per_day": 5, "warmup_without": 30, "full_cap_at": "2026-10-06T00:00:00+02:00" }
+    { "id": "5d0c…", "email": "anna@acme.io", "provider": "gmail", "state": "ramping", "first_day_cap": 20, "steady_cap": 45, "warmup_per_day": 23, "warmup_without": 30, "full_cap_at": "2026-10-06T00:00:00+02:00" }
   ],
   "scenarios": [
     { "kind": "replies", "value": 3, "finish_at": "2026-10-14T00:00:00+02:00" },

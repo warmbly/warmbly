@@ -15,6 +15,9 @@ const (
 	judgePitchYes = 0.60
 	// judgeTemplateStrong is the noul above which the thread reads as filler.
 	judgeTemplateStrong = 0.80
+	// The score is an expected rubric position, so a confident top reading
+	// lands just under 1; this is "coherent", not a demand for exactly 1.
+	judgeNaturalnessFloor = 0.90
 	// An uncertain judgment never grants semantic approval.
 	judgeConfFloor = 0.70
 	// judgeStateLimit caps the runes sent as state; a thread is short, and a
@@ -97,7 +100,7 @@ func (j ThreadJudgment) Reject() (bool, string) {
 		return true, fmt.Sprintf("contains a pitch (%.2f)", j.Pitch)
 	case j.Template >= judgeTemplateStrong:
 		return true, fmt.Sprintf("reads as generated filler (%.2f)", j.Template)
-	case j.Naturalness < 1 || j.Confidence < judgeConfFloor:
+	case j.Naturalness < judgeNaturalnessFloor || j.Confidence < judgeConfFloor:
 		return true, fmt.Sprintf("unnatural exchange (%.2f at %.2f confidence)", j.Naturalness, j.Confidence)
 	}
 	return false, ""

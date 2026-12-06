@@ -77,8 +77,8 @@ export interface WarmupRampHold {
 // Warmup-pool reputation for this mailbox. Folded into health.score and also
 // surfaced in detail. Present only when the mailbox is in a warmup pool.
 export interface WarmupHealthInfo {
-    /** The pool the mailbox warms in. */
-    pool_type?: "premium" | "free";
+    /** The pool the mailbox warms in: "top" is the Premium pool, "premium" the Regular pool. */
+    pool_type?: "top" | "premium" | "free";
     /** "cloud" when Warmbly Cloud warms the mailbox and reported this standing. */
     source?: "cloud";
     state: "healthy" | "watch" | "throttled" | "quarantined" | "blocked";

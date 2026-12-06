@@ -484,7 +484,7 @@ type AdminMailboxSearch struct {
 
 	// Classification
 	RiskBand       string `form:"risk_band"`        // clean, risky, quarantine
-	WarmupPoolType string `form:"warmup_pool_type"` // free, premium
+	WarmupPoolType string `form:"warmup_pool_type"` // free, premium (Regular), top (Premium)
 	SyncedStatus   string `form:"synced_status"`    // never, stale, recent
 
 	// Flags

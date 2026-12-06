@@ -40,7 +40,7 @@ export default function TrialBar() {
                         feature: "Your trial",
                         title: "Choose a plan to keep sending",
                         minPlan: "starter",
-                        blurb: "Keep everything you set up in the trial, with every mailbox warming in the premium pool and more sends a day.",
+                        blurb: "Keep everything you set up in the trial, with every mailbox warming in the Regular pool and more sends a day.",
                     })
                 }
                 className="h-7 px-3 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors"

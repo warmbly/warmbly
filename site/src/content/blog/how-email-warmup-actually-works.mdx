@@ -1,8 +1,9 @@
 ---
 title: 'How email warmup actually works, ramp curve and all'
-description: 'Warmup ramps a mailbox from 10/day, +1/day, to a 40/day ceiling over a few weeks. Here is the real mechanism: pools, partner selection, tokens, and why we cap it.'
+seoTitle: 'How Email Warmup Actually Works'
+description: 'Email warmup ramps a mailbox from 10 a day, plus one a day, to a 40 a day ceiling. The real mechanism: pools, partner selection, tokens and why we cap it.'
 pubDate: 2026-06-30
-cover: '/blog/how-email-warmup-actually-works.webp'
+updatedDate: 2026-11-30
 tags: ['warmup', 'deliverability']
 ---
 import Callout from '../../components/blog/Callout.astro';
@@ -31,7 +32,7 @@ We cap at 40, not 100, on purpose. The ceiling is a warmup ceiling, not your sen
 
 A warmup pool is a set of participating mailboxes that send to and reply to each other. When your mailbox sends a warmup message, the pool picks a partner mailbox from the same pool to receive it, and that partner may reply so providers see a two-sided conversation instead of one-way blasting.
 
-The selection avoids repeat pairings. Warmbly excludes any mailbox you've been paired with in the last 7 days, so you're not sending the same two addresses back and forth all week. Repetitive pairing is a pattern spam filters can learn, and it's the opposite of what a real inbox looks like. Pool quality matters more than pool size here: a small pool of warmed, monitored mailboxes beats a large one padded with throwaway inboxes. Warmbly keeps free and premium pools separate, and a free-pool mailbox never silently joins the premium pool, because mixing low-trust senders into a paid pool spreads their risk to everyone in it. Pool mechanics in more depth are in the [warmup-pools reference](https://docs.warmbly.com/learn/warmup-pools/).
+The selection avoids repeat pairings. Warmbly excludes any mailbox you've been paired with in the last 7 days, so you're not sending the same two addresses back and forth all week. Repetitive pairing is a pattern spam filters can learn, and it's the opposite of what a real inbox looks like. Pool quality matters more than pool size here: a small pool of warmed, monitored mailboxes beats a large one padded with throwaway inboxes. Warmbly keeps the free pool and the Regular pool (the one every paid plan includes) separate, and a free-pool mailbox never silently joins the Regular pool, because mixing low-trust senders into a paid pool spreads their risk to everyone in it. Pool mechanics in more depth are in the [warmup-pools reference](https://docs.warmbly.com/learn/warmup-pools/).
 
 ## How long warmup takes a new domain
 
@@ -41,9 +42,9 @@ Named sources land in the same range. Postmark describes domain warmup as slowly
 
 ## Verification tokens: telling real warmup from gaming
 
-A pool only works if the messages inside it are genuine warmup traffic. If a mailbox could claim it sent warmup mail without delivering it, or an outsider could forge pool messages, the reputation signal would be worthless. So every Warmbly warmup message carries a signed HMAC verification token, embedded as a footer reference line.
+A pool only works if the messages inside it are genuine warmup traffic. If a mailbox could claim it sent warmup mail without delivering it, or an outsider could forge pool messages, the reputation signal would be worthless. So every Warmbly warmup message carries a verification token in a message header, minted by the platform for that one send and bound to its recipient.
 
-When the receiving side classifies a warmup message, it validates that token on five checks: the HMAC signature, a 48-hour expiry, a single-use ULID so a token can't be replayed, pool membership, and a sender/recipient match. A message that fails these isn't counted as valid warmup. A failed token is not held against the receiving mailbox, which did not put it there; what is held against a mailbox is deleting or spam-flagging warmup mail it received. A mailbox that does that repeatedly gets quarantined, because forged or malformed tokens usually mean someone's trying to inflate warmup numbers without doing the sending.
+When the receiving mailbox syncs a warmup message, the token is checked against the platform's record of that send: it has to be unused and addressed to that recipient. A token can be spent once, so warmup mail cannot be replayed or redirected to inflate anyone's numbers, and a token that lands anywhere else is filed as ordinary mail. Mail arriving in a mailbox is never held against it, because the mailbox did not choose what it was sent. What can count against a mailbox is what its owner does with warmup mail it received: deleting it or junking it, once a search confirms the move and the evidence points to the owner rather than the provider's filter. One strike is a warning, two quarantine the mailbox and four block it.
 
 <Callout title="Tokens catch gaming, not deliverability problems">
   A clean token record means the warmup happened as claimed. It says nothing about whether those
@@ -55,17 +56,18 @@ When the receiving side classifies a warmup message, it validates that token on 
 
 In a shared pool, every mailbox's reputation touches every partner it sends to. A mailbox that lands in spam drags its partners into fishing messages out of the junk folder, or leaves replies unanswered, and each healthy mailbox paired with it absorbs a little damage. Left in the pool, one bad sender degrades the signal for everyone paying for a clean one.
 
-Warmbly pulls mailboxes on health bands, set well below where providers start penalizing. The full band math and the reasoning for acting early is in [quarantine early](/blog/quarantine-early/).
+Warmbly acts on health bands set well below where providers start penalizing. Complaints, bounces and tampering take a mailbox out of the pool; spam placement only slows it down, because warming is how placement recovers. The full band math and the reasoning for acting early is in [quarantine early](/blog/quarantine-early/).
 
 | Band | Trigger | What happens |
 | --- | --- | --- |
-| Watch | 10% spam placement | lower volume, more spacing |
-| Quarantine | 20% placement, or 0.10% complaints, or 5% bounces | out of the shared pool, 7 days |
-| Block | 40% placement, or 0.30% complaints, or 10% bounces | out 30 days, manual review |
+| Watch | 10% spam placement, or 0.03% complaints | cold volume eased to 70%, the pool works harder to rescue and answer its mail |
+| Throttled | 20% spam placement | warmup at half volume and double spacing, cold volume halved |
+| Quarantine | 0.10% complaints, 5% bounces, or repeated tampering | out of the shared pool for 7 days, cold sending paused |
+| Blocked | 0.30% complaints, 10% bounces, or four tampering strikes in 7 days | out of the shared pool for 30 days |
 
-Those complaint numbers track named provider thresholds. Google's bulk-sender guidance says keep user-reported spam under 0.10% and never reach 0.30%. Amazon SES says keep complaint rate under 0.1% (review around 0.1%, possible pause around 0.5%) and bounce rate under 5% (review at 5%, possible pause at 10%). Warmbly's quarantine and block triggers sit at or below those, so a mailbox leaves the shared pool before provider enforcement hits your IP.
+Those complaint numbers track named provider thresholds. Google's bulk-sender guidance says keep user-reported spam under 0.10% and never reach 0.30%. Amazon SES says keep complaint rate under 0.1% (review around 0.1%, possible pause around 0.5%) and bounce rate under 5% (review at 5%, possible pause at 10%). Warmbly's quarantine and block triggers sit at or below those, so a mailbox leaves the shared pool before provider enforcement hits it.
 
-Time served doesn't restore a mailbox. Re-entry requires authentication intact, no recent complaint or bounce spikes, clean token behavior, spam placement back under 10% on a fresh probation sample, and re-warming from low volume (5 to 10 a day). Getting a specific mailbox back is covered in [getting a mailbox back into the warmup pool](/blog/getting-a-mailbox-back-into-warmup-pool/).
+A quarantine or block runs its full term, and the standing follows the address, so removing and re-adding the mailbox does not clear it. Getting back in means requalifying: authentication intact, no recent complaint or hard-bounce spikes, spam placement back to a low level, and re-warming from low volume rather than jumping back to the old ceiling. Getting a specific mailbox back is covered in [getting a mailbox back into the warmup pool](/blog/getting-a-mailbox-back-into-warmup-pool/).
 
 ## Keep warming after campaigns start
 

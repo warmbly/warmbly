@@ -45010,6 +45010,142 @@
         }
       }
     },
+    "/emails/{id}/premium-pool": {
+      "patch": {
+        "operationId": "mailboxes_set_premium_pool_preference",
+        "summary": "Set the Premium pool preference",
+        "description": "Sets whether the mailbox should take one of the workspace's Premium pool slots. It does not lower the bar a mailbox must meet; never also gives up any slot it holds at once. Retry-safe without an Idempotency-Key: it stores the value sent. Scope WRITE_EMAILS, org permission manage_emails.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The mailbox id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "preference"
+                ],
+                "properties": {
+                  "preference": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "prefer",
+                      "never"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved preference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "premium_pool_preference": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "prefer",
+                        "never"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id or `invalid_premium_pool_preference`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient scope, permission, or mailbox not allowed for this key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mailbox not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`premium_pool_unavailable`: the Premium pool is not offered on this instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/emails/{id}/track/verify": {
       "post": {
         "operationId": "mailboxes_verify_email_tracking_domain",
@@ -64319,7 +64455,31 @@
             "enum": [
               "free",
               "premium"
-            ]
+            ],
+            "description": "The stored pool type: `premium` is the Regular pool every paid plan includes. A Premium pool slot does not change it; read `warmup_tier`."
+          },
+          "warmup_tier": {
+            "type": "string",
+            "enum": [
+              "free",
+              "regular",
+              "premium"
+            ],
+            "description": "The pool the mailbox warms in now, as customers name it: the free pool, the Regular pool, or the Premium pool when it holds a slot."
+          },
+          "premium_pool_preference": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "prefer",
+              "never"
+            ],
+            "description": "The owner's say over a Premium pool slot: auto takes one once the mailbox qualifies, prefer ranks it ahead of the workspace's other qualifying mailboxes, never keeps it in the Regular pool."
+          },
+          "premium_pool_admitted_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the mailbox took its Premium pool slot. Absent when it holds none."
           },
           "warmup_start_time": {
             "type": "string",
@@ -73891,10 +74051,11 @@
           "pool_type": {
             "type": "string",
             "enum": [
+              "top",
               "premium",
               "free"
             ],
-            "description": "The warmup pool the mailbox warms in."
+            "description": "The warmup pool the mailbox warms in: top is the Premium pool, premium the Regular pool."
           },
           "source": {
             "type": "string",
@@ -76051,7 +76212,7 @@
       },
       "WarmupRoutingRule": {
         "type": "object",
-        "description": "A customer-defined preference applied during premium-pool partner selection.",
+        "description": "A customer-defined preference applied during partner selection in the paid pools (the Regular pool and the Premium pool).",
         "properties": {
           "id": {
             "type": "string",

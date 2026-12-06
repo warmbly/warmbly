@@ -154,7 +154,8 @@ type senderDay struct {
 }
 
 // warmupOnDay is the warmup mail a mailbox sends on its local day, while it
-// backs a live campaign or not, and the spans it is spread over.
+// backs this campaign or not, and the spans it is spread over. Only an
+// Automatic mailbox changes with the campaign.
 func warmupOnDay(p *projectedSender, localNoon time.Time, inCampaign bool) (int, []span) {
 	a := p.acct
 	if !a.IsWarmingActive() || p.state == models.EstimateSenderHealthHold {
@@ -171,7 +172,17 @@ func warmupOnDay(p *projectedSender, localNoon time.Time, inCampaign bool) (int,
 	if a.Warmup != nil {
 		days = max(0, int(localNoon.Sub(*a.Warmup).Hours()/24))
 	}
-	n := warmupramp.Target(true, a.WarmupBase, a.WarmupIncrease, a.WarmupMax, days, inCampaign)
+	n := warmupramp.Target(a.WarmupBase, a.WarmupIncrease, a.WarmupMax, days)
+	if inCampaign && a.WarmupAuto() {
+		// The cap already holds the other campaigns' share; a sending plan's daily target lowers it.
+		campaign := p.cap
+		if p.bhv.Enabled {
+			if cold := p.bhv.PlanOn(behavior.PlanDateFor(localNoon, p.bhv.Loc)); cold.IsWorkingDay && cold.DailyLimit < campaign {
+				campaign = cold.DailyLimit
+			}
+		}
+		n = warmupramp.Share(n, warmupramp.Load{CampaignPerDay: campaign, Slots: warmupramp.SlotsFor(&a, warmupPlan(bhv, localNoon))})
+	}
 	n = warmupramp.Apply(n, warmupramp.HealthVolumeMultiplier(p.health))
 	startMin, endMin := parseTimeOfDay(a.WarmupStartTime), parseTimeOfDay(a.WarmupEndTime)
 	if bhv.Enabled {

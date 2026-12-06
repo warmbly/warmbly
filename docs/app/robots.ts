@@ -8,9 +8,9 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: '*',
       allow: '/',
-      // Machine-readable mirrors of pages that already exist as HTML; indexing
-      // both sides is duplicate content.
-      disallow: ['/llms.mdx/', '/og/'],
+      // The /llms.mdx/ markdown mirrors stay crawlable for AI assistants; their
+      // X-Robots-Tag noindex (public/_headers) keeps them out of search results.
+      disallow: ['/og/'],
     },
     sitemap: 'https://docs.warmbly.com/sitemap.xml',
   };

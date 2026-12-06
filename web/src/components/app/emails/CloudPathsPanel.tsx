@@ -79,7 +79,7 @@ export default function CloudPathsPanel({ mailboxCount, onAdd }: { mailboxCount:
                             )}
                             {canBuy && (
                                 <Link to="/app/settings/billing/{-$tab}" params={{ tab: undefined }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-slate-200 hover:border-slate-300 text-[12.5px] font-medium text-slate-800 transition-colors">
-                                    <InboxIcon className="w-3.5 h-3.5 text-sky-600" /> Premium pool on a paid plan
+                                    <InboxIcon className="w-3.5 h-3.5 text-sky-600" /> Regular pool on a paid plan
                                 </Link>
                             )}
                         </div>
@@ -104,7 +104,7 @@ export default function CloudPathsPanel({ mailboxCount, onAdd }: { mailboxCount:
                                 : `${total} mailbox${total === 1 ? "" : "es"} connected.`
                             : warming === 0
                               ? "No mailbox is warming yet."
-                              : `${warming} of ${total} mailbox${total === 1 ? "" : "es"} warming in the ${onWarmupPlan ? "premium " : ""}pool.`}
+                              : `${warming} of ${total} mailbox${total === 1 ? "" : "es"} warming in the ${onWarmupPlan ? "Regular " : ""}pool.`}
                     </span>
                     {warming === 0 && total > 0 && (
                         <span className="text-slate-500"> Turn on warmup from a mailbox&apos;s Warmup tab, or select several and start it for all.</span>
@@ -112,7 +112,7 @@ export default function CloudPathsPanel({ mailboxCount, onAdd }: { mailboxCount:
                     {(linkedLabel || (free && canBuy)) && (
                         <span className="text-slate-500">
                             {linkedLabel}
-                            {free && canBuy ? " Paid plans warm every mailbox in the premium pool." : ""}
+                            {free && canBuy ? " Paid plans warm every mailbox in the Regular pool." : ""}
                         </span>
                     )}
                 </span>

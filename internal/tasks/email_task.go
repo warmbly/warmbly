@@ -35,11 +35,6 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 
 	executionKey := "warmup:" + taskID.String()
 	executionStatus := "failed"
-	// lane distinguishes a normal user-enabled warmup send ("warmup") from a
-	// health-check send kept flowing only because the mailbox backs a live
-	// campaign ("health_check"). Set once the account is loaded; the defer
-	// reads it at completion time.
-	lane := "warmup"
 
 	// STEP 2: Load task record
 	taskRecord, err := s.taskRepo.GetTask(ctx, taskID)
@@ -87,15 +82,8 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		executionStatus = "skipped_cloud_warmup"
 		return nil
 	}
-	// Keep the warmup chain alive while the mailbox is actively warming OR
-	// while it backs a live campaign (the low-volume health-check lane). Once
-	// neither holds, the chain is allowed to wind down.
-	activelyWarming := account.IsWarmingActive()
-	inCampaign := false
-	if !activelyWarming {
-		inCampaign = s.accountInActiveCampaign(ctx, account.ID)
-	}
-	if account.Status != "active" || (!activelyWarming && !inCampaign) {
+	// The chain runs only while warmup is on; once it is off the chain winds down.
+	if account.Status != "active" || !account.IsWarmingActive() {
 		if s.warmupHealth != nil {
 			if account.Status == "active" && account.OrganizationID != nil && s.featureGate != nil {
 				canWarmup, xerr := feature.CanWarmMailbox(ctx, s.featureGate, *account.OrganizationID, account.ID)
@@ -114,13 +102,6 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		_ = s.taskRepo.UpdateTaskStatus(ctx, taskID, "cancelled")
 		executionStatus = "completed"
 		return nil
-	}
-	if !activelyWarming && inCampaign {
-		lane = "health_check"
-		log.Info().
-			Str("task_id", taskID.String()).
-			Str("email_account_id", account.ID.String()).
-			Msg("warmup health-check send (mailbox in active campaign, warmup off)")
 	}
 
 	// Tenancy gate: warmup entitlement, pool tier and the shared-pool safety
@@ -288,7 +269,7 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 			return xerr
 		}
 		defer func() {
-			_ = s.advanced.CompleteTaskExecution(ctx, taskID, executionKey, executionStatus, map[string]interface{}{"task_type": "warmup", "lane": lane})
+			_ = s.advanced.CompleteTaskExecution(ctx, taskID, executionKey, executionStatus, map[string]interface{}{"task_type": "warmup", "lane": "warmup"})
 		}()
 	}
 
@@ -500,21 +481,6 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 
 	executionStatus = "completed"
 	return nil
-}
-
-// accountInActiveCampaign reports whether the mailbox currently backs at
-// least one active campaign. Failing closed on error keeps the health-check
-// lane conservative — a transient DB error just lets the chain wind down if
-// warmup is otherwise off.
-func (s *tasksService) accountInActiveCampaign(ctx context.Context, accountID uuid.UUID) bool {
-	if s.campaignRepo == nil {
-		return false
-	}
-	count, err := s.campaignRepo.CountActiveCampaignsForAccount(ctx, accountID)
-	if err != nil {
-		return false
-	}
-	return count > 0
 }
 
 // recentPartnerWindow controls how long a partner stays excluded from
@@ -953,9 +919,9 @@ func (s *tasksService) resolveWarmupPoolType(ctx context.Context, account *Email
 	if account == nil {
 		return "premium"
 	}
-	return warmupPoolTypeFor(account.OrganizationID, account.WarmupPoolType,
+	return models.WarmupPoolWithAdmission(warmupPoolTypeFor(account.OrganizationID, account.WarmupPoolType,
 		func(org uuid.UUID) bool { return s.orgSuspendedOrRestricted(ctx, org) },
-		func(org uuid.UUID) (bool, bool) { return s.hasPremiumWarmup(ctx, org) })
+		func(org uuid.UUID) (bool, bool) { return s.hasPremiumWarmup(ctx, org) }), account.WarmupTopAdmittedAt)
 }
 
 // warmupPoolTypeFor is the pool a mailbox belongs in, given lookups for its organization.
@@ -1007,10 +973,10 @@ func (s *tasksService) scheduleWarmupRecovery(ctx context.Context, accountID uui
 }
 
 // EnsureWarmupScheduled makes sure the mailbox has a pending warmup task so
-// its warmup / health-check chain is running. Safe to call repeatedly: the
+// its warmup chain is running. Safe to call repeatedly: the
 // per-mailbox advisory lock in CreateWarmupTaskWithLock means a duplicate
 // pending task is never created. Returns ErrWarmupNotEnabled (benign) when
-// the mailbox is neither warming nor backing a live campaign.
+// warmup is off or paused.
 func (s *tasksService) EnsureWarmupScheduled(ctx context.Context, accountID uuid.UUID) error {
 	account, xerr := s.emailRepo.GetByID(ctx, accountID)
 	if xerr != nil {
@@ -1205,9 +1171,14 @@ func (s *tasksService) replyPartner(ctx context.Context, target uuid.UUID, accou
 		if herr != nil {
 			return nil
 		}
-		if !ok && reason == "not_in_pool" && s.replyMayCrossTiers(ctx, account, poolType) {
-			if ok, _, herr = s.warmupHealth.CanParticipate(ctx, target, otherPoolType(poolType)); herr != nil {
-				return nil
+		if !ok && reason == "not_in_pool" {
+			for _, other := range s.replyTiers(ctx, account, poolType) {
+				if ok, _, herr = s.warmupHealth.CanParticipate(ctx, target, other); herr != nil {
+					return nil
+				}
+				if ok {
+					break
+				}
 			}
 		}
 		if !ok {
@@ -1234,10 +1205,10 @@ func (s *tasksService) replyPartner(ctx context.Context, target uuid.UUID, accou
 	return partner
 }
 
-// warmupRoutingRules are the sender organization's rules, premium pool only:
+// warmupRoutingRules are the sender organization's rules, paid tiers only:
 // a free-tier mailbox has no provider-shape preferences to express.
 func (s *tasksService) warmupRoutingRules(ctx context.Context, account *Email, poolType string) []models.WarmupRoutingRule {
-	if poolType != "premium" || s.warmupRoutingRepo == nil || account == nil || account.OrganizationID == nil {
+	if !models.WarmupPoolPaid(poolType) || s.warmupRoutingRepo == nil || account == nil || account.OrganizationID == nil {
 		return nil
 	}
 	rules, err := s.warmupRoutingRepo.ListForOrganization(ctx, *account.OrganizationID)
@@ -1247,15 +1218,25 @@ func (s *tasksService) warmupRoutingRules(ctx context.Context, account *Email, p
 	return rules
 }
 
-// replyMayCrossTiers: a paid mailbox may always answer a borrowed partner; a
-// free one may answer a paid mailbox only while it is healthy, from a
-// workspace whose standing is known to be good. Unlike the other risk reads
-// this fails closed: the downside is one unanswered warmup thread, not free
-// mail in a paying inbox.
-func (s *tasksService) replyMayCrossTiers(ctx context.Context, account *Email, poolType string) bool {
-	if poolType == "premium" {
-		return true
+// replyTiers are the other tiers a reply may reach: the tier below always,
+// since it answers a partner this mailbox borrowed, and the tier above only
+// while mayAnswerUpward holds.
+func (s *tasksService) replyTiers(ctx context.Context, account *Email, poolType string) []string {
+	var out []string
+	for _, other := range models.WarmupPoolNeighbours(poolType) {
+		if models.WarmupPoolRank(other) > models.WarmupPoolRank(poolType) && !s.mayAnswerUpward(ctx, account, poolType) {
+			continue
+		}
+		out = append(out, other)
 	}
+	return out
+}
+
+// mayAnswerUpward: a mailbox may answer one a tier above only while it is
+// healthy, from a workspace whose standing is known to be good. Unlike the
+// other risk reads this fails closed: the downside is one unanswered warmup
+// thread, not lower-tier mail in a higher tier's inbox.
+func (s *tasksService) mayAnswerUpward(ctx context.Context, account *Email, poolType string) bool {
 	if s.orgRiskRepo == nil || account == nil || account.OrganizationID == nil {
 		return false
 	}
@@ -1297,14 +1278,6 @@ func (s *tasksService) orgBlocksSending(ctx context.Context, orgID *uuid.UUID) b
 		return false
 	}
 	return states[*orgID].BlocksSending()
-}
-
-// otherPoolType is the tier on the far side of a borrowed exchange.
-func otherPoolType(poolType string) string {
-	if poolType == "premium" {
-		return "free"
-	}
-	return "premium"
 }
 
 // warmupFilterTagReader is implemented by the Postgres warmup repository.

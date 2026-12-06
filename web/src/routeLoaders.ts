@@ -37,6 +37,7 @@ import { emailsListQuery } from "./lib/api/hooks/app/emails/useEmails";
 import { sendingDomainsQuery } from "./lib/api/hooks/app/emails/useSendingDomains";
 import { signinMigrationQuery } from "./lib/api/hooks/app/emails/useMailboxGrants";
 import { featureStatusQuery } from "./lib/api/hooks/app/subscription/useFeatureStatus";
+import { premiumPoolQuery } from "./lib/api/hooks/app/subscription/usePremiumPool";
 import { balanceBurnQuery, balanceQuery } from "./lib/api/hooks/app/subscription/useBalance";
 import { orderQuery, storeDomainsQuery, storeOrdersQuery, storeStatusQuery } from "./lib/api/hooks/app/store/useStore";
 import { socialAccountsQuery, socialChannelsQuery, socialConversationsQuery, socialStatusQuery } from "./lib/api/hooks/app/social/useSocial";
@@ -484,6 +485,7 @@ export const billingLoader = pageLoader((qc, { params }) => {
         qc.prefetchQuery(usageOverviewQuery("month")),
         qc.prefetchQuery(appliedDiscountsQuery()),
         qc.prefetchQuery(planOffersQuery),
+        can("MANAGE_BILLING") && qc.prefetchQuery(premiumPoolQuery),
         can("MANAGE_API_KEYS") && qc.prefetchQuery(apiKeyUsageSummaryQuery),
     ];
 });

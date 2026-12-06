@@ -117,11 +117,11 @@ The estimate simulates the campaign day by day against the mailboxes that would 
 - sending behaviour profiles
 - the sending window, with the spacing between sends
 
-Warmup keeps running on every warming mailbox, reduced to 5 emails a day while it backs a live campaign, and those emails use the same spacing clock as campaign sends. The estimate counts them, so a narrow window with a long gap between sends finishes later than the caps alone suggest. Mailboxes that already send for other campaigns keep that share of their cap, judged from their last seven days.
+Warmup keeps running on every warming mailbox, and those emails use the same spacing clock as campaign sends. A mailbox on [Automatic warmup volume](/guides/warmup/#automatic-and-manual-volume) gives the campaign the slots it needs; one on Manual keeps its own ramp. The estimate counts them, so a narrow window with a long gap between sends finishes later than the caps alone suggest. Mailboxes that already send for other campaigns keep that share of their cap, judged from their last seven days.
 
 The headline shows the arithmetic behind the date (the emails, about how many go out a day, and how many sending days that takes) with a label for what sets the pace, such as **Paced by replies**. Under **To finish sooner**, the estimate runs the same simulation again with one change at a time and lists each change that would beat the date, with its own finish: 3% of leads replying, twice the mailboxes, or sending on every day of the week when the schedule skips some. When raising the daily limit would not move the date, it says so.
 
-The chart draws one bar per day for campaigns up to about three months long and one bar per week beyond that; the corner of the chart says which. Hovering a bar shows its first emails, follow-ups and warmup, the total sent and, on a daily chart, about how many that is per mailbox. Below it, a table compares what one mailbox sends on a sending day with no campaign and while this one runs, and explains what happens to its warmup: it drops to five a day, pool partners [reply to more of it](/guides/warmup/#recovery-engagement), and it returns to its own schedule once no campaign uses the mailbox.
+The chart draws one bar per day for campaigns up to about three months long and one bar per week beyond that; the corner of the chart says which. Hovering a bar shows its first emails, follow-ups and warmup, the total sent and, on a daily chart, about how many that is per mailbox. Below it, a table compares what one mailbox sends on a sending day with no campaign and while this one runs, and explains what happens to its warmup: on Automatic it steps down to the slots the campaign leaves, on Manual it keeps its ramp, and pool partners [reply to more of it](/guides/warmup/#recovery-engagement).
 
 Follow-ups that are due go out before new leads start, and the total assumes nobody replies or unsubscribes, so real sequences usually finish sooner. Replies, bounces, new contacts joining a linked segment and changes to a mailbox's health all move the real finish.
 
@@ -708,7 +708,7 @@ Defaults are deliberately conservative, aiming at a low complaint rate rather th
 Choose configured caps using provider policy, recipient permission and observed campaign outcomes. A configured cap is a maximum, not evidence that the volume is safe or that the mailbox is ready for it.
 
 <Callout type="warn" title="Diagnostics are optional">
-When enabled, Warmbly limits a campaign mailbox to at most five diagnostic warmup messages per day, so campaign traffic stays primary. Diagnostic participation is not a proven reputation benefit and cannot compensate for a repetitive template sent to a poorly targeted list: personalize, test meaningful A/B variants, and honor suppression and unsubscribe signals.
+When enabled, warmup on Automatic volume leaves a campaign mailbox the send slots its campaign needs, so campaign traffic stays primary; a mailbox on Manual keeps its own ramp. Diagnostic participation is not a proven reputation benefit and cannot compensate for a repetitive template sent to a poorly targeted list: personalize, test meaningful A/B variants, and honor suppression and unsubscribe signals.
 </Callout>
 
 </Fold>

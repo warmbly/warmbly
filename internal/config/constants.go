@@ -648,9 +648,37 @@ const (
 	WarmupInboundDailyFloor    = 10
 	WarmupInboundDailyCeiling  = 60
 	WarmupInboundDailyMultiple = 2
-	// A free sender stops at this share of an inbox's daily cap, so the rest
-	// of every inbox's day is left for premium senders.
-	WarmupFreeInboundSharePercent = 75
+	// A sender stops at its tier's share of an inbox's daily cap, so the rest of
+	// every inbox's day is left for the tiers above it: free 75%, the Regular
+	// pool 85%, the Premium pool all of it.
+	WarmupFreeInboundSharePercent    = 75
+	WarmupRegularInboundSharePercent = 85
+	// A Premium pool sender borrows proven Regular pool mailboxes only while
+	// fewer than this many Premium recipients outside its workspace can take mail today.
+	WarmupTopBorrowFloor = 40
+	// The Premium pool's bar: a Google or Microsoft mailbox, a pool member this
+	// long, healthy, with this inbox rate at the big three over at least
+	// WarmupPlacementMinSample verified deliveries in WarmupPlacementWindowDays.
+	// A member keeps its slot down to the exit rate, so a mailbox near the bar is not flipped.
+	WarmupTopMinMemberDays  = 30
+	WarmupTopEnterInboxRate = 90.0
+	WarmupTopExitInboxRate  = 85.0
+	// No workspace holds more than this share of the Premium pool, except up to the floor.
+	WarmupTopMaxSharePercent = 15
+	WarmupTopShareFloor      = 250
+	// A big-three spam landing holds the warmup ramp only as part of a pattern:
+	// at least this many in the trailing window, making up at least the watch
+	// line's share of the big-three deliveries in it. A lone landing is the
+	// pool's background rate, not evidence about the mailbox.
+	WarmupRampHoldMinPlacements = 2
+	WarmupRampHoldRatePercent   = 10
+	WarmupRampHoldWindowHours   = 72
+	// A hold also needs the landings to be unlikely as chance at the pool's
+	// own big-three rate in the window (one-sided binomial below this), so
+	// bad luck or a provider-wide shift does not freeze an average mailbox.
+	// Below the delivery floor the pool has no rate and the watch line is used.
+	WarmupRampHoldSignificance      = 0.05
+	WarmupRampHoldPoolMinDeliveries = 200
 	// A recipient is unreachable when this many handed-off warmup sends from at
 	// least this many sender workspaces over seven days never verifiably
 	// arrived. Sends younger than the grace are left out, so a slow sync is
