@@ -326,6 +326,16 @@ func (r *taskRepository) ApplySendResult(ctx context.Context, result models.Send
 	if status == "cancelled" && (!isolated || state == "unknown") {
 		return nil
 	}
+	// A preparation failure is not authoritative for a send whose executor has since started.
+	if state == "failed" && result.Error != nil && result.Error.Failure != nil && result.Error.Failure.Protocol == "internal" && result.Error.Failure.Stage == "prepare" {
+		var started bool
+		if err = tx.QueryRow(ctx, `SELECT send_executor_started_at IS NOT NULL FROM tasks WHERE id = $1`, result.TaskID).Scan(&started); err != nil {
+			return err
+		}
+		if started {
+			return nil
+		}
+	}
 	if state == "failed" && status == "active" {
 		return errors.New("send result arrived before task stamping")
 	}
