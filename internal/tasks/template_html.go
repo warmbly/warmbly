@@ -96,45 +96,75 @@ const (
 // own reading of each action's context decides which ones get the step.
 func breakTextLines(t *htmltemplate.Template) {
 	t.Funcs(htmltemplate.FuncMap{textLinesFunc: textLines})
+	// A trailing `html` would stand in for the context's escaper and hide it; the
+	// contextual escaping it duplicates still runs without it.
+	for _, tt := range t.Templates() {
+		if tt.Tree != nil {
+			walkActions(tt.Tree.Root, dropTrailingHTML)
+		}
+	}
 	// html/template escapes on first execution; a zero output budget stops it right after.
 	_, _ = tmplfuncs.ExecuteLimit(t, nil, 0)
 	for _, tt := range t.Templates() {
 		if tt.Tree != nil {
-			addTextLines(tt.Tree.Root)
+			walkActions(tt.Tree.Root, addTextLines)
 		}
 	}
 }
 
-func addTextLines(n parse.Node) {
+func walkActions(n parse.Node, visit func(*parse.ActionNode)) {
 	switch x := n.(type) {
 	case *parse.ListNode:
 		if x == nil {
 			return
 		}
 		for _, c := range x.Nodes {
-			addTextLines(c)
+			walkActions(c, visit)
 		}
 	case *parse.ActionNode:
-		cmds := x.Pipe.Cmds
-		if len(cmds) < 2 || !isIdent(cmds[len(cmds)-1], htmlTextEscaper) {
-			return
-		}
-		step := &parse.CommandNode{
-			NodeType: parse.NodeCommand,
-			Pos:      x.Pos,
-			Args:     []parse.Node{parse.NewIdentifier(textLinesFunc).SetTree(nil).SetPos(x.Pos)},
-		}
-		x.Pipe.Cmds = append(cmds[:len(cmds)-1:len(cmds)-1], step, cmds[len(cmds)-1])
+		visit(x)
 	case *parse.IfNode:
-		addTextLines(x.List)
-		addTextLines(x.ElseList)
+		walkActions(x.List, visit)
+		walkActions(x.ElseList, visit)
 	case *parse.RangeNode:
-		addTextLines(x.List)
-		addTextLines(x.ElseList)
+		walkActions(x.List, visit)
+		walkActions(x.ElseList, visit)
 	case *parse.WithNode:
-		addTextLines(x.List)
-		addTextLines(x.ElseList)
+		walkActions(x.List, visit)
+		walkActions(x.ElseList, visit)
 	}
+}
+
+// dropTrailingHTML turns `{{.x | html}}` into `{{.x}}` and `{{html .x}}` into `{{.x}}`.
+func dropTrailingHTML(x *parse.ActionNode) {
+	cmds := x.Pipe.Cmds
+	if len(x.Pipe.Decl) > 0 || len(cmds) == 0 {
+		return
+	}
+	last := cmds[len(cmds)-1]
+	id, ok := last.Args[0].(*parse.IdentifierNode)
+	if !ok || id.Ident != "html" {
+		return
+	}
+	switch {
+	case len(last.Args) == 1 && len(cmds) > 1:
+		x.Pipe.Cmds = cmds[:len(cmds)-1]
+	case len(last.Args) == 2 && len(cmds) == 1:
+		last.Args = last.Args[1:]
+	}
+}
+
+func addTextLines(x *parse.ActionNode) {
+	cmds := x.Pipe.Cmds
+	if len(cmds) < 2 || !isIdent(cmds[len(cmds)-1], htmlTextEscaper) {
+		return
+	}
+	step := &parse.CommandNode{
+		NodeType: parse.NodeCommand,
+		Pos:      x.Pos,
+		Args:     []parse.Node{parse.NewIdentifier(textLinesFunc).SetTree(nil).SetPos(x.Pos)},
+	}
+	x.Pipe.Cmds = append(cmds[:len(cmds)-1:len(cmds)-1], step, cmds[len(cmds)-1])
 }
 
 func isIdent(cmd *parse.CommandNode, name string) bool {
