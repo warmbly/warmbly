@@ -1180,6 +1180,8 @@ BILLING_PROVIDER=none
 CAPTCHA_PROVIDER=none
 PUBSUB_ENABLED=false
 ENCRYPTED_KEYS_PROVIDER=postgres
+# GeoIP City database for location labels; the backend refuses to boot with it unset.
+GEODB_PATH=/app/data/GeoLite2-City.mmdb
 
 # ── What is kept, and for how long ───────────────────────────────────────
 # Applied on the first boot of a fresh database and editable from then on in
@@ -1279,6 +1281,7 @@ render_env_mail() {
         cat <<MAILEOF
 MAIL_TRANSPORT=smtp
 EMAIL_ADDRESS=$SMTP_FROM
+EMAIL_NAME=Warmbly
 SMTP_HOST=$SMTP_HOST
 SMTP_PORT=$SMTP_PORT
 SMTP_USERNAME=$SMTP_USER
@@ -1293,6 +1296,7 @@ MAILEOF
 # Switch to a relay by setting MAIL_TRANSPORT=smtp and the SMTP_* values.
 MAIL_TRANSPORT=log
 EMAIL_ADDRESS=noreply@$HOSTNAME_ANSWER
+EMAIL_NAME=Warmbly
 MAILEOF
     fi
 }
