@@ -64492,6 +64492,14 @@
           "warmup_days": {
             "type": "integer"
           },
+          "warmup_volume_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "description": "Who decides the warmup volume. `auto` runs the recommended ramp and, while a live campaign uses the mailbox, gives the campaign the send slots it needs; `manual` follows `warmup_base`, `warmup_increase` and `warmup_max` as set."
+          },
           "warmup_placement": {
             "type": "string",
             "enum": [
@@ -64676,15 +64684,15 @@
           },
           "warmup_base": {
             "type": "integer",
-            "description": "Warmup starting volume per day."
+            "description": "Warmup starting volume per day. Changing it switches the mailbox to `manual` unless `warmup_volume_mode` is sent too."
           },
           "warmup_max": {
             "type": "integer",
-            "description": "Warmup daily ceiling."
+            "description": "Warmup daily ceiling. Changing it switches the mailbox to `manual` unless `warmup_volume_mode` is sent too."
           },
           "warmup_increase": {
             "type": "integer",
-            "description": "Per-day warmup ramp increment."
+            "description": "Per-day warmup ramp increment. Changing it switches the mailbox to `manual` unless `warmup_volume_mode` is sent too."
           },
           "warmup_reply_rate": {
             "type": "integer",
@@ -64703,6 +64711,14 @@
           },
           "warmup_days": {
             "type": "integer"
+          },
+          "warmup_volume_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "description": "`auto` writes the recommended ramp over `warmup_base`, `warmup_increase` and `warmup_max`; `manual` keeps the numbers sent. Anything else returns `400`."
           },
           "warmup_placement": {
             "type": "string",
@@ -76009,6 +76025,10 @@
             "type": "number",
             "format": "double",
             "description": "Present only on an agency plan: what the agency's shared AI balance refills to each period, in USD."
+          },
+          "premium_pool_included": {
+            "type": "integer",
+            "description": "How many of the workspace's mailboxes the plan lets hold a Premium pool slot at no extra charge. 0 when the plan includes none."
           }
         }
       },
