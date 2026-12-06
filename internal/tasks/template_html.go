@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"text/template/parse"
 
 	"github.com/warmbly/warmbly/internal/pkg/tmplfuncs"
 )
@@ -77,9 +78,83 @@ func compiledHTMLTemplate(tmpl string) *htmlBody {
 		htmlTmplCache.Store(tmpl, nil)
 		return nil
 	}
+	breakTextLines(t)
 	body := &htmlBody{t: t, comments: comments}
 	htmlTmplCache.Store(tmpl, body)
 	return body
+}
+
+// The escaper html/template puts on an action that lands in HTML text, and the
+// step breakTextLines puts ahead of it.
+const (
+	htmlTextEscaper = "_html_template_htmlescaper"
+	textLinesFunc   = "_warmbly_text_lines"
+)
+
+// breakTextLines makes a value's line breaks show where it lands as HTML text,
+// where a bare newline renders as a space. Escaping runs first so the escaper's
+// own reading of each action's context decides which ones get the step.
+func breakTextLines(t *htmltemplate.Template) {
+	t.Funcs(htmltemplate.FuncMap{textLinesFunc: textLines})
+	// html/template escapes on first execution; a zero output budget stops it right after.
+	_, _ = tmplfuncs.ExecuteLimit(t, nil, 0)
+	for _, tt := range t.Templates() {
+		if tt.Tree != nil {
+			addTextLines(tt.Tree.Root)
+		}
+	}
+}
+
+func addTextLines(n parse.Node) {
+	switch x := n.(type) {
+	case *parse.ListNode:
+		if x == nil {
+			return
+		}
+		for _, c := range x.Nodes {
+			addTextLines(c)
+		}
+	case *parse.ActionNode:
+		cmds := x.Pipe.Cmds
+		if len(cmds) < 2 || !isIdent(cmds[len(cmds)-1], htmlTextEscaper) {
+			return
+		}
+		step := &parse.CommandNode{
+			NodeType: parse.NodeCommand,
+			Pos:      x.Pos,
+			Args:     []parse.Node{parse.NewIdentifier(textLinesFunc).SetTree(nil).SetPos(x.Pos)},
+		}
+		x.Pipe.Cmds = append(cmds[:len(cmds)-1:len(cmds)-1], step, cmds[len(cmds)-1])
+	case *parse.IfNode:
+		addTextLines(x.List)
+		addTextLines(x.ElseList)
+	case *parse.RangeNode:
+		addTextLines(x.List)
+		addTextLines(x.ElseList)
+	case *parse.WithNode:
+		addTextLines(x.List)
+		addTextLines(x.ElseList)
+	}
+}
+
+func isIdent(cmd *parse.CommandNode, name string) bool {
+	if len(cmd.Args) != 1 {
+		return false
+	}
+	id, ok := cmd.Args[0].(*parse.IdentifierNode)
+	return ok && id.Ident == name
+}
+
+var lineBreaks = strings.NewReplacer("\r\n", "<br>", "\r", "<br>", "\n", "<br>")
+
+// textLines escapes a string holding line breaks itself, each break as <br>.
+// Anything else, trusted HTML such as a signature included, passes untouched.
+func textLines(v any) any {
+	s, ok := v.(string)
+	if !ok || !strings.ContainsAny(s, "\r\n") {
+		return v
+	}
+	return htmltemplate.HTML(lineBreaks.Replace(htmltemplate.HTMLEscapeString(s)))
 }
 
 type htmlState int
@@ -211,7 +286,9 @@ var urlAttrs = map[string]bool{
 // tel, and a value inside a tag, a script, a style or an event handler is dropped.
 func (p htmlPosition) escape(v string) string {
 	switch p.state {
-	case inText, inComment:
+	case inText:
+		return lineBreaks.Replace(html.EscapeString(v))
+	case inComment:
 		return html.EscapeString(v)
 	case inQuotedValue:
 		switch {

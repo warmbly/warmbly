@@ -85,6 +85,57 @@ export function TextInput({
     );
 }
 
+// A TextInput that keeps line breaks: one line tall until the value has more,
+// then it grows with it (scrolling past maxRows), so pasted paragraphs survive.
+export function MultilineInput({
+    value,
+    onChange,
+    placeholder,
+    disabled,
+    className,
+    title,
+    maxRows = 8,
+    "aria-label": ariaLabel,
+}: {
+    value: string;
+    onChange: (v: string) => void;
+    placeholder?: string;
+    disabled?: boolean;
+    className?: string;
+    title?: string;
+    maxRows?: number;
+    "aria-label"?: string;
+}) {
+    const ref = React.useRef<HTMLTextAreaElement>(null);
+    React.useLayoutEffect(() => {
+        const el = ref.current;
+        if (!el) return;
+        el.style.height = "auto";
+        const style = getComputedStyle(el);
+        const line = parseFloat(style.lineHeight) || 18;
+        const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+        const border = el.offsetHeight - el.clientHeight;
+        el.style.height = `${Math.min(el.scrollHeight, line * maxRows + padding) + border}px`;
+    }, [value, maxRows]);
+    return (
+        <textarea
+            ref={ref}
+            rows={1}
+            value={value}
+            placeholder={placeholder}
+            disabled={disabled}
+            title={title}
+            aria-label={ariaLabel}
+            onChange={(e) => onChange(e.target.value)}
+            className={cn(
+                base,
+                "h-auto min-h-7 min-w-0 py-[5px] leading-[18px] resize-none block",
+                className,
+            )}
+        />
+    );
+}
+
 export function SearchInput({
     value,
     onChange,
