@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"fmt"
 	"html"
 	htmltemplate "html/template"
 	"regexp"
@@ -149,17 +148,20 @@ func replaceTrailingHTML(x *parse.ActionNode) {
 	}
 }
 
-// asText is the text `html` escapes, as a plain string the escaper cannot trust.
-func asText(args ...any) string {
-	if len(args) == 1 {
-		switch v := args[0].(type) {
-		case nil:
-			return ""
-		case string:
-			return v
+// asText is the text `html` escapes, as a plain string the escaper cannot
+// trust, under the same size limit; a missing value is empty.
+func asText(args ...any) (string, error) {
+	for i, a := range args {
+		if a == nil {
+			args[i] = ""
 		}
 	}
-	return fmt.Sprint(args...)
+	if len(args) == 1 {
+		if s, ok := args[0].(string); ok {
+			return s, nil
+		}
+	}
+	return tmplfuncs.Sprint(args...)
 }
 
 func addTextLines(x *parse.ActionNode) {
