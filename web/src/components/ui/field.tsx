@@ -107,7 +107,7 @@ export function MultilineInput({
     "aria-label"?: string;
 }) {
     const ref = React.useRef<HTMLTextAreaElement>(null);
-    React.useLayoutEffect(() => {
+    const fit = React.useCallback(() => {
         const el = ref.current;
         if (!el) return;
         el.style.height = "auto";
@@ -116,7 +116,21 @@ export function MultilineInput({
         const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
         const border = el.offsetHeight - el.clientHeight;
         el.style.height = `${Math.min(el.scrollHeight, line * maxRows + padding) + border}px`;
-    }, [value, maxRows]);
+    }, [maxRows]);
+    React.useLayoutEffect(fit, [value, fit]);
+    // A narrower field wraps onto more lines; refit on width changes only, since fitting sets the height.
+    React.useEffect(() => {
+        const el = ref.current;
+        if (!el || typeof ResizeObserver === "undefined") return;
+        let width = el.clientWidth;
+        const observer = new ResizeObserver(() => {
+            if (el.clientWidth === width) return;
+            width = el.clientWidth;
+            fit();
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [fit]);
     return (
         <textarea
             ref={ref}
