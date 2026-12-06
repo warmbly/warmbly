@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"fmt"
 	"html"
 	htmltemplate "html/template"
 	"regexp"
@@ -89,18 +90,18 @@ func compiledHTMLTemplate(tmpl string) *htmlBody {
 const (
 	htmlTextEscaper = "_html_template_htmlescaper"
 	textLinesFunc   = "_warmbly_text_lines"
+	asTextFunc      = "_warmbly_as_text"
 )
 
 // breakTextLines makes a value's line breaks show where it lands as HTML text,
 // where a bare newline renders as a space. Escaping runs first so the escaper's
 // own reading of each action's context decides which ones get the step.
 func breakTextLines(t *htmltemplate.Template) {
-	t.Funcs(htmltemplate.FuncMap{textLinesFunc: textLines})
-	// A trailing `html` would stand in for the context's escaper and hide it; the
-	// contextual escaping it duplicates still runs without it.
+	t.Funcs(htmltemplate.FuncMap{textLinesFunc: textLines, asTextFunc: asText})
+	// A trailing `html` would stand in for the context's escaper and hide it.
 	for _, tt := range t.Templates() {
 		if tt.Tree != nil {
-			walkActions(tt.Tree.Root, dropTrailingHTML)
+			walkActions(tt.Tree.Root, replaceTrailingHTML)
 		}
 	}
 	// html/template escapes on first execution; a zero output budget stops it right after.
@@ -135,23 +136,30 @@ func walkActions(n parse.Node, visit func(*parse.ActionNode)) {
 	}
 }
 
-// dropTrailingHTML turns `{{.x | html}}` into `{{.x}}` and `{{html .x}}` into `{{.x}}`.
-func dropTrailingHTML(x *parse.ActionNode) {
+// replaceTrailingHTML swaps a trailing `html` for asText, so the context's
+// escaper still escapes the value as text, trusted HTML included, as html did.
+func replaceTrailingHTML(x *parse.ActionNode) {
 	cmds := x.Pipe.Cmds
 	if len(x.Pipe.Decl) > 0 || len(cmds) == 0 {
 		return
 	}
 	last := cmds[len(cmds)-1]
-	id, ok := last.Args[0].(*parse.IdentifierNode)
-	if !ok || id.Ident != "html" {
-		return
+	if id, ok := last.Args[0].(*parse.IdentifierNode); ok && id.Ident == "html" {
+		last.Args[0] = parse.NewIdentifier(asTextFunc).SetTree(nil).SetPos(id.Pos)
 	}
-	switch {
-	case len(last.Args) == 1 && len(cmds) > 1:
-		x.Pipe.Cmds = cmds[:len(cmds)-1]
-	case len(last.Args) == 2 && len(cmds) == 1:
-		last.Args = last.Args[1:]
+}
+
+// asText is the text `html` escapes, as a plain string the escaper cannot trust.
+func asText(args ...any) string {
+	if len(args) == 1 {
+		switch v := args[0].(type) {
+		case nil:
+			return ""
+		case string:
+			return v
+		}
 	}
+	return fmt.Sprint(args...)
 }
 
 func addTextLines(x *parse.ActionNode) {
