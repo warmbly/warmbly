@@ -75,7 +75,7 @@ func (s *schedulerService) OutboundExecutionNotBefore(ctx context.Context, mailb
 			return hEnd, nil
 		}
 		if last != nil {
-			if next := last.Add(time.Duration(s.behaviorGapFloor(bhv, now, a.MinWaitTime)) * time.Second); next.After(now) {
+			if next := last.Add(sendClaimWindow(s.behaviorGapFloor(bhv, now, a.MinWaitTime))); next.After(now) {
 				return next, nil
 			}
 		}

@@ -1208,6 +1208,7 @@ func (r *taskRepository) UpdateTaskStatusWithLock(ctx context.Context, taskID uu
 		    updated_at = NOW(),
 		    completed_at = CASE WHEN $1 = 'completed' THEN NOW() ELSE completed_at END
 		WHERE id = $2
+		  AND NOT ($1 = 'completed' AND send_released_at IS NOT NULL)
 	`
 	_, err = tx.Exec(ctx, query, status, taskID)
 	if err != nil {

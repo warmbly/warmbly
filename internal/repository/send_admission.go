@@ -622,6 +622,12 @@ func (r *taskRepository) releaseOutbound(ctx context.Context, task, mailbox, wor
 	if lane == "campaign" {
 		var c, contact, sequence uuid.UUID
 		var newLead bool
+		// Nothing started, so a stamp the hand-off wrote is undone for this task's step only; ReleaseSend skips stamped rows.
+		if _, err = tx.Exec(ctx, `UPDATE campaign_contact_progress p SET sent_at=NULL FROM campaign_tasks ct
+		 WHERE ct.task_id=$1 AND p.campaign_id=ct.campaign_id AND p.contact_id=ct.contact_id AND p.sequence_id=ct.sequence_id
+		 AND p.dispatch_task_id=$1 AND p.sent_at IS NOT NULL`, task); err != nil {
+			return "", err
+		}
 		err = tx.QueryRow(ctx, `SELECT ct.campaign_id,ct.contact_id,ct.sequence_id,NOT EXISTS(SELECT 1 FROM campaign_contact_progress p WHERE p.campaign_id=ct.campaign_id AND p.contact_id=ct.contact_id AND p.sent_at IS NOT NULL) FROM campaign_tasks ct WHERE ct.task_id=$1`, task).Scan(&c, &contact, &sequence, &newLead)
 		if err != nil {
 			return "", err
