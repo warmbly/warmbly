@@ -365,6 +365,9 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 			out.Limits = p.Limits
 		}
 		out.MailboxOrdersPaused = p.MailboxOrdersPaused
+		if offered := p.OrderableProviders(); len(offered) > 0 {
+			out.Providers = offered
+		}
 	}
 	active, err := s.planActive(ctx, orgID)
 	if err != nil {
