@@ -114,7 +114,7 @@ func TrackLinks(htmlBody string, opts LinkTracking) (string, []repository.Tracke
 		if rawHref == "" {
 			rawHref = bare
 		}
-		dest := strings.TrimSpace(html.UnescapeString(rawHref))
+		dest := strings.TrimSpace(unescapeAttr(rawHref))
 		if !trackableURL(dest, trackingDomain) {
 			return match
 		}
@@ -181,6 +181,16 @@ func trackableURL(dest, trackingDomain string) bool {
 
 // bareURL matches an http(s) URL in plain text, stopping at whitespace and
 // the characters that close it in prose.
+// attrCharRef is a character reference a browser decodes inside an attribute:
+// numeric, or named and closed by ';'. A bare "&region" stays text, where
+// html.UnescapeString would turn it into "®ion".
+var attrCharRef = regexp.MustCompile(`&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[A-Za-z][A-Za-z0-9]*;)`)
+
+// unescapeAttr decodes an attribute value the way a browser reads it.
+func unescapeAttr(v string) string {
+	return attrCharRef.ReplaceAllStringFunc(v, html.UnescapeString)
+}
+
 var bareURL = regexp.MustCompile(`(?i)https?://[^\s<>"'` + "`" + `]+`)
 
 // TagPlainTextLinks appends UTM parameters to every bare URL of a plain-text

@@ -436,7 +436,7 @@ func (s *schedulerService) PlanCampaignDay(ctx context.Context, campaignID uuid.
 		return nil, err
 	}
 	now := time.Now()
-	projectRampLevel(campaign, now)
+	projectRampLevel(campaign, now, s.rampUsage(ctx, campaign))
 	tz := loadLocation(campaign.ClockTimezone())
 	window, windowSecondsLeft, closesAt := s.planDayWindow(ctx, campaign, now)
 
@@ -658,6 +658,9 @@ func (s *schedulerService) PoolCapacityToday(ctx context.Context, campaign *mode
 	if campaign == nil {
 		campaign = &models.Campaign{WarmupGraduation: true}
 	}
+	settled := *campaign
+	projectRampLevel(&settled, time.Now(), s.rampUsage(ctx, &settled))
+	campaign = &settled
 	pass := s.newCampaignPass(ctx, campaign, accounts)
 	// One read for the whole pool. A miss is not an error here: a mailbox
 	// whose sends are unknown counts toward capacity and nothing toward
@@ -705,7 +708,7 @@ func (s *schedulerService) runningCampaignCaps(ctx context.Context, pass *campai
 		if err != nil {
 			return nil, err
 		}
-		projectRampLevel(campaign, now)
+		projectRampLevel(campaign, now, s.rampUsage(ctx, campaign))
 		senders, _, err := s.campaignSenders(ctx, campaign)
 		if err != nil {
 			return nil, err

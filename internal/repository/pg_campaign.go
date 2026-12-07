@@ -119,9 +119,12 @@ type CampaignRepository interface {
 	AdvanceCampaignSender(ctx context.Context, campaignID, accountID uuid.UUID) error
 
 	// ── Per-campaign ramp + daily counters (features 2 & 4) ─────────────
-	// AdvanceRampLevel advances the persisted ramp level once per UTC day.
-	// Idempotent and a no-op when ramp is disabled or already advanced today.
+	// AdvanceRampLevel settles today's ramp level once per UTC day: it rises
+	// only after a day the campaign sent. Idempotent; a no-op when ramp is off.
 	AdvanceRampLevel(ctx context.Context, campaignID uuid.UUID) error
+	// RampUsage reports which days the campaign sent on, relative to its ramp
+	// level, for projections that mirror AdvanceRampLevel.
+	RampUsage(ctx context.Context, campaignID uuid.UUID) (CampaignRampUsage, error)
 	// CountNewLeadsStartedToday returns new_leads_started for the current UTC
 	// day (0 when no row exists yet).
 	CountNewLeadsStartedToday(ctx context.Context, campaignID uuid.UUID) (int, error)
@@ -2437,19 +2440,63 @@ func (r *campaignRepository) AdvanceCampaignSender(ctx context.Context, campaign
 	return err
 }
 
-// AdvanceRampLevel advances the persisted ramp level once per UTC day. It is a
-// no-op when ramp is off or already advanced today. Applied via min() in the
-// scheduler so it can only LOWER the effective per-mailbox cap.
+// CampaignRampUsage is what the ramp reads off campaign_daily_sends.
+type CampaignRampUsage struct {
+	// SentDays counts the days before today the campaign sent on. Today's level
+	// is never above ramp_start plus that many increments.
+	SentDays int
+	// SentSinceLevel is a send between ramp_level_date and yesterday, which is
+	// what spends the current level.
+	SentSinceLevel bool
+	SentToday      bool
+}
+
+// rampSentSQL selects campaign c's sending days matching a send_date filter.
+const rampSentSQL = `SELECT 1 FROM campaign_daily_sends d WHERE d.campaign_id = c.id AND d.emails_sent > 0 AND %s`
+
+var (
+	rampSentDaysSQL       = "(SELECT count(*) FROM (" + fmt.Sprintf(rampSentSQL, "d.send_date < CURRENT_DATE") + ") s)"
+	rampSentSinceLevelSQL = "EXISTS (" + fmt.Sprintf(rampSentSQL, "d.send_date >= COALESCE(c.ramp_level_date, '-infinity'::date) AND d.send_date < CURRENT_DATE") + ")"
+	rampSentTodaySQL      = "EXISTS (" + fmt.Sprintf(rampSentSQL, "d.send_date = CURRENT_DATE") + ")"
+	// rampEarnedSQL is the most today's level can be: one increment per day sent.
+	rampEarnedSQL = "(c.ramp_start + c.ramp_increment * " + rampSentDaysSQL + ")"
+)
+
+// AdvanceRampLevel settles the persisted ramp level once per UTC day. The
+// level counts sending days, not calendar days: it holds at ramp_start until
+// the first send (a campaign scheduled to start later does not ramp while it
+// waits) and rises by one increment only after a day it sent on, so paused,
+// out-of-window and scheduled days do not count. It is never above ramp_start
+// plus one increment per sending day, which also pulls a level raised on idle
+// days back down the same day. Mirrored by settleRampLevel in the scheduler.
+// Applied via min() so it can only LOWER the cap.
 func (r *campaignRepository) AdvanceRampLevel(ctx context.Context, campaignID uuid.UUID) error {
 	_, err := resultDB(ctx, r.DB).Exec(ctx, `
-		UPDATE campaigns
-		SET ramp_level = LEAST(ramp_ceiling, CASE WHEN ramp_level < ramp_start THEN ramp_start ELSE ramp_level + ramp_increment END),
+		UPDATE campaigns c
+		SET ramp_level = LEAST(c.ramp_ceiling, `+rampEarnedSQL+`, CASE
+		        WHEN c.ramp_level < c.ramp_start THEN c.ramp_start
+		        WHEN (c.ramp_level_date IS NULL OR c.ramp_level_date < CURRENT_DATE) AND `+rampSentSinceLevelSQL+` THEN c.ramp_level + c.ramp_increment
+		        ELSE c.ramp_level
+		    END),
 		    ramp_level_date = CURRENT_DATE
-		WHERE id = $1
-		  AND ramp_enabled
-		  AND (ramp_level_date IS NULL OR ramp_level_date < CURRENT_DATE)
+		WHERE c.id = $1
+		  AND c.ramp_enabled
+		  AND (c.ramp_level_date IS NULL OR c.ramp_level_date < CURRENT_DATE OR c.ramp_level > `+rampEarnedSQL+`)
 	`, campaignID)
 	return err
+}
+
+// RampUsage implements CampaignRepository.
+func (r *campaignRepository) RampUsage(ctx context.Context, campaignID uuid.UUID) (CampaignRampUsage, error) {
+	var u CampaignRampUsage
+	err := resultDB(ctx, r.DB).QueryRow(ctx, `
+		SELECT `+rampSentDaysSQL+`, `+rampSentSinceLevelSQL+`, `+rampSentTodaySQL+`
+		FROM campaigns c WHERE c.id = $1
+	`, campaignID).Scan(&u.SentDays, &u.SentSinceLevel, &u.SentToday)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CampaignRampUsage{}, nil
+	}
+	return u, err
 }
 
 // DecrementCampaignDailySend reverses the count ReserveSend took for a send

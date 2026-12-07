@@ -1157,7 +1157,8 @@ func estimateRampUp(draft, saved *models.Campaign, in *models.CampaignEstimate) 
 	if saved != nil {
 		draft.WarmupGraduation, draft.RampEnabled = saved.WarmupGraduation, saved.RampEnabled
 		draft.RampStart, draft.RampIncrement, draft.RampCeiling = saved.RampStart, saved.RampIncrement, saved.RampCeiling
-		draft.RampLevel, draft.RampLevelDate = saved.RampLevel, saved.RampLevelDate
+		// The saved id lets the projection read which days the campaign sent.
+		draft.ID, draft.RampLevel, draft.RampLevelDate = saved.ID, saved.RampLevel, saved.RampLevelDate
 	}
 	if in.WarmupGraduation != nil {
 		draft.WarmupGraduation = *in.WarmupGraduation
@@ -1182,7 +1183,7 @@ func estimateRampUp(draft, saved *models.Campaign, in *models.CampaignEstimate) 
 	}
 	// A ramp edited in the wizard is drawn from its first day.
 	if edited || saved == nil || !saved.RampEnabled {
-		draft.RampLevel, draft.RampLevelDate = 0, nil
+		draft.ID, draft.RampLevel, draft.RampLevelDate = uuid.Nil, 0, nil
 	}
 	return nil
 }
@@ -1317,9 +1318,9 @@ func (s *campaignService) Estimate(ctx context.Context, orgID uuid.UUID, in *mod
 	// send path will honour rather than the caps added up.
 	if planner, ok := s.planner(); ok {
 		capacity, err := planner.PoolCapacityToday(ctx, &models.Campaign{
-			OrganizationID: &orgID, DailyLimit: dailyLimit, WarmupGraduation: draft.WarmupGraduation,
+			ID: draft.ID, OrganizationID: &orgID, DailyLimit: dailyLimit, WarmupGraduation: draft.WarmupGraduation,
 			RampEnabled: draft.RampEnabled, RampStart: draft.RampStart, RampIncrement: draft.RampIncrement,
-			RampCeiling: draft.RampCeiling, RampLevel: draft.RampLevel,
+			RampCeiling: draft.RampCeiling, RampLevel: draft.RampLevel, RampLevelDate: draft.RampLevelDate,
 		}, accounts)
 		if err != nil {
 			errs.CaptureException(err)
