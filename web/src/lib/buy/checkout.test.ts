@@ -1,20 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { QuotePayment } from "@/lib/api/models/app/store/Store";
-import { autoReloadLine, balanceLine, monthlyLine, payBlocker, payChecklist, payLabel, paymentPlan, withTopUp, type PayGate } from "./checkout";
+import { autoReloadLine, balanceLine, monthlyLine, payBlocker, payChecklist, payLabel, paymentPlan, shortfall, shortfallLine, withTopUp, type PayGate } from "./checkout";
 
 const visa = { brand: "visa", last4: "4242" };
-const clear: PayGate = { cartIssue: null, planNeeded: false, canPay: true, registrantMissing: false, cardIncomplete: false, quoteProblem: null };
+const clear: PayGate = { cartIssue: null, planNeeded: false, canPay: true, registrantMissing: false, quoteProblem: null };
 
 describe("checkout summary", () => {
-    it("places the order where nothing is charged and names the total where it is", () => {
-        expect(payLabel({ metered: false, due: 53_670_000, card: null, cardEntry: "inline" })).toBe("Place order · $53.67");
-        expect(payLabel({ metered: false, due: null, card: null, cardEntry: "inline" })).toBe("Place order");
-        expect(payLabel({ metered: true, due: null, card: visa, cardEntry: "inline" })).toBe("Pay");
-        expect(payLabel({ metered: true, due: 53_670_000, card: visa, cardEntry: "inline" })).toBe("Pay $53.67");
-        expect(payLabel({ metered: true, due: 53_670_000, card: null, cardEntry: "inline" })).toBe("Pay $53.67");
-        // Without Stripe.js the card is added on Stripe's page, and the button says so.
-        expect(payLabel({ metered: true, due: 53_670_000, card: null, cardEntry: "redirect" })).toBe("Add a card and pay $53.67");
-        expect(payLabel({ metered: true, due: 7_900_000, card: null, cardEntry: "redirect", fromBalance: true })).toBe("Pay $7.90 from balance");
+    it("places the order where nothing is charged, pays from the balance, and tops it up first when short", () => {
+        expect(payLabel({ metered: false, due: 53_670_000, add: 0 })).toBe("Place order · $53.67");
+        expect(payLabel({ metered: false, due: null, add: 0 })).toBe("Place order");
+        expect(payLabel({ metered: true, due: null, add: 0 })).toBe("Pay");
+        expect(payLabel({ metered: true, due: 7_900_000, add: 0 })).toBe("Pay $7.90 from balance");
+        expect(payLabel({ metered: true, due: 53_670_000, add: 60_000_000 })).toBe("Add $60 and pay");
     });
 
     it("explains the first thing that stops paying, in the order a buyer fixes them", () => {
@@ -22,16 +19,13 @@ describe("checkout summary", () => {
         expect(payBlocker({ ...clear, cartIssue: "Add at least one domain to continue.", canPay: false })).toBe("Add at least one domain to continue.");
         expect(payBlocker({ ...clear, planNeeded: true, canPay: false })).toMatch(/plan/);
         expect(payBlocker({ ...clear, canPay: false, registrantMissing: true })).toMatch(/Manage billing/);
-        expect(payBlocker({ ...clear, registrantMissing: true, cardIncomplete: true })).toMatch(/registrant/);
-        expect(payBlocker({ ...clear, cardIncomplete: true })).toMatch(/card details/);
+        expect(payBlocker({ ...clear, registrantMissing: true })).toMatch(/registrant/);
         expect(payBlocker({ ...clear, quoteProblem: "That domain was just taken. Pick another one." })).toMatch(/taken/);
     });
 
-    it("says where the months after are charged", () => {
-        expect(monthlyLine(9_000_000, true, visa)).toBe("Then $9/mo, charged automatically to Visa •••• 4242");
-        expect(monthlyLine(9_000_000, true, "new_card")).toBe("Then $9/mo, charged automatically to your card");
-        expect(monthlyLine(9_000_000, true, "balance")).toBe("Then $9/mo, taken from your balance automatically");
-        expect(monthlyLine(9_000_000, false, visa)).toBeNull();
+    it("takes the months after from the balance", () => {
+        expect(monthlyLine(9_000_000, true)).toBe("Then $9/mo, from your balance");
+        expect(monthlyLine(9_000_000, false)).toBeNull();
     });
 
     it("shows a minimum card charge as money added to the balance, and the button charges the card's amount", () => {
@@ -41,12 +35,17 @@ describe("checkout summary", () => {
         };
         const plan = paymentPlan(p, 0, 3_000_000);
         expect(balanceLine(plan, 3_000_000)).toBe("Adds $10.00 to your balance · $3.00 used now, $7.00 left for next month");
-        expect(payLabel({ metered: true, due: plan.cardCharge, card: visa, cardEntry: "inline" })).toBe("Pay $10.00");
+        const short = shortfall(plan, 0, 3_000_000)!;
+        expect(shortfallLine(short, visa)).toBe("Your balance is short by $3.00. Add $10 and the order goes through at once, leaving $7.00 on your balance. Charged to Visa •••• 4242.");
+        expect(shortfallLine(short, null)).toMatch(/Stripe takes your card on its own secure page/);
+        expect(payLabel({ metered: true, due: 3_000_000, add: short.add })).toBe("Add $10 and pay");
         expect(autoReloadLine({ kind: "offer", amount: plan.autoReload!.amount })).toBe("Keep my balance topped up · adds $10.00 (+3% processing fee) when it won't cover next month's mailboxes");
         expect(autoReloadLine({ kind: "on", amount: 10_000_000, threshold: 3_000_000 })).toBe("Balance tops up by $10.00 (+3% processing fee) when it falls below $3.00");
         // Rounding the card charge up to a preset leaves the difference on the balance.
         const rounded = withTopUp(plan, 100_000_000, 3_000_000);
-        expect(balanceLine(rounded, 3_000_000)).toBe("Adds $100.00 to your balance · $3.00 used now, $97.00 left for next month");
+        expect(shortfallLine(shortfall(rounded, 0, 3_000_000)!, visa)).toBe(
+            "Your balance is short by $3.00. Add $100 and the order goes through at once, leaving $97.00 on your balance. Visa •••• 4242 is charged $103.00, with the 3% processing fee.",
+        );
         expect(withTopUp(plan, 5_000_000, 3_000_000)).toBe(plan);
     });
 
@@ -55,30 +54,30 @@ describe("checkout summary", () => {
         const plan = paymentPlan(p, 50_000_000, 7_900_000);
         expect(plan.balanceCovers).toBe(true);
         expect(balanceLine(plan, 7_900_000)).toBe("Paid from your balance ($42.10 left)");
+        expect(shortfall(plan, 50_000_000, 7_900_000)).toBeNull();
         // Before a quote, the balance on hand is the estimate.
         expect(paymentPlan(undefined, 50_000_000, 7_900_000).balanceCovers).toBe(true);
         expect(paymentPlan(undefined, 1_000_000, 7_900_000)).toMatchObject({ balanceCovers: false, cardCharge: 6_900_000 });
     });
 
-    it("says nothing extra when the card pays exactly what is due", () => {
+    it("leaves nothing on the balance when the top-up is exactly what is due", () => {
         const p: QuotePayment = { balance_micros: 0, from_balance_micros: 0, card_charge_micros: 7_900_000, card: visa, needs_payment_method: false };
-        expect(balanceLine(paymentPlan(p, 0, 7_900_000), 7_900_000)).toBeNull();
+        expect(shortfallLine(shortfall(paymentPlan(p, 0, 7_900_000), 0, 7_900_000)!, visa)).toBe("Your balance is short by $7.90. Add $7.90 and the order goes through at once. Charged to Visa •••• 4242.");
     });
 });
 
 describe("payChecklist", () => {
-    const ok = { hasDomain: true, sendersOk: true, addressesOk: true, forwardOk: true, registrantOk: null, cardOk: null };
+    const ok = { hasDomain: true, sendersOk: true, addressesOk: true, forwardOk: true, registrantOk: null };
 
     it("lists what the order needs and ticks each off", () => {
         expect(payChecklist({ ...ok, hasDomain: false }).map((s) => [s.label, s.done])).toEqual([
             ["Add a domain", false],
             ["Name every sender", true],
         ]);
-        expect(payChecklist({ ...ok, registrantOk: false, cardOk: true }).map((s) => [s.key, s.done])).toEqual([
+        expect(payChecklist({ ...ok, registrantOk: false }).map((s) => [s.key, s.done])).toEqual([
             ["domain", true],
             ["senders", true],
             ["registrant", false],
-            ["card", true],
         ]);
     });
 

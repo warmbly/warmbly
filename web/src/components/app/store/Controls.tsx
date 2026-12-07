@@ -12,6 +12,10 @@ export interface SegmentOption<T extends string> {
     label: React.ReactNode;
     /** The accessible name when the label is not plain text. */
     name?: string;
+    /** A second, smaller line under the label: a price, or why it cannot be chosen. */
+    hint?: React.ReactNode;
+    /** Shown but not choosable, such as a provider that is paused for now. */
+    disabled?: boolean;
 }
 
 /** A radio group drawn as a segmented control; arrow keys move the choice like any radio group. */
@@ -35,15 +39,26 @@ export function Segmented<T extends string>({
 }) {
     const reduced = useReducedMotion();
     const refs = React.useRef<(HTMLButtonElement | null)[]>([]);
+    const tall = options.some((o) => o.hint);
     const move = (from: number, by: number) => {
-        const next = (from + by + options.length) % options.length;
-        onChange(options[next].value);
-        refs.current[next]?.focus();
+        for (let step = 1; step <= options.length; step++) {
+            const next = (from + by * step + options.length * step) % options.length;
+            if (options[next].disabled) continue;
+            onChange(options[next].value);
+            refs.current[next]?.focus();
+            return;
+        }
     };
     return (
-        <div role="radiogroup" aria-label={label} title={title} className={cn("relative inline-flex items-center h-8 p-0.5 rounded-lg bg-slate-100/80 border border-slate-200/70", className)}>
+        <div
+            role="radiogroup"
+            aria-label={label}
+            title={title}
+            className={cn("relative inline-flex items-center p-0.5 rounded-lg bg-slate-100/80 border border-slate-200/70", tall ? "min-h-8" : "h-8", className)}
+        >
             {options.map((o, i) => {
                 const on = o.value === value;
+                const off = !!o.disabled;
                 return (
                     <button
                         key={o.value}
@@ -53,9 +68,12 @@ export function Segmented<T extends string>({
                         type="button"
                         role="radio"
                         aria-checked={on}
+                        aria-disabled={off || undefined}
                         aria-label={o.name}
                         tabIndex={on ? 0 : -1}
-                        onClick={() => onChange(o.value)}
+                        onClick={() => {
+                            if (!off) onChange(o.value);
+                        }}
                         onKeyDown={(e) => {
                             if (e.key === "ArrowRight" || e.key === "ArrowDown") {
                                 e.preventDefault();
@@ -66,8 +84,9 @@ export function Segmented<T extends string>({
                             }
                         }}
                         className={cn(
-                            "relative flex-1 h-full px-2.5 rounded-md inline-flex items-center justify-center gap-1.5 text-[12px] font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-sky-200 transition-colors",
-                            on ? "text-slate-900" : "text-slate-500 hover:text-slate-800",
+                            "relative flex-1 self-stretch px-2.5 rounded-md inline-flex flex-col items-center justify-center text-[12px] font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-sky-200 transition-colors",
+                            tall && "py-1",
+                            off ? "text-slate-400 cursor-not-allowed" : on ? "text-slate-900" : "text-slate-500 hover:text-slate-800",
                         )}
                     >
                         {on && (
@@ -78,6 +97,7 @@ export function Segmented<T extends string>({
                             />
                         )}
                         <span className="relative inline-flex items-center gap-1.5">{o.label}</span>
+                        {o.hint && <span className={cn("relative text-[10.5px] font-normal leading-tight", off ? "text-slate-400" : "text-slate-500")}>{o.hint}</span>}
                     </button>
                 );
             })}
