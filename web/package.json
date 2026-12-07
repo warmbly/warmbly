@@ -92,6 +92,7 @@
     "html-to-image": "^1.11.13",
     "immer": "^11.1.18",
     "input-otp": "^1.5.0",
+    "libphonenumber-js": "1.13.16",
     "lucide-react": "^0.563.0",
     "maplibre-gl": "^6.16.0",
     "motion": "^12.43.0",

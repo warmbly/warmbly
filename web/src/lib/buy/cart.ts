@@ -7,6 +7,8 @@ import { checkLocalParts, forwardingProblem, normalizeForwarding, normalizeTyped
 import { fillSignature, type SignatureTemplate } from "@/lib/email/signaturePlaceholders";
 import { defaultPatterns, isPattern, pickAddress, patternsFromStyle, type AddressPattern } from "./patterns";
 
+/** Every provider the store can sell, in the order they are shown; one paused for now is shown but not choosable. */
+export const STORE_PROVIDERS: readonly StoreProvider[] = ["google", "microsoft"];
 export const PROVIDER_NAMES: Record<StoreProvider, string> = { google: "Google Workspace", microsoft: "Microsoft 365" };
 export const PROVIDER_SHORT: Record<StoreProvider, string> = { google: "Google", microsoft: "Microsoft" };
 
