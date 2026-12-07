@@ -157,9 +157,12 @@ func TestPlacementCompareHalvesDifferOnlyByTracking(t *testing.T) {
 		if !strings.Contains(a.BodyHTML, `href="https://example.com/pricing"`) || strings.Contains(b.BodyHTML, `href="https://example.com/pricing"`) {
 			t.Fatalf("seed %s: links not wrapped in the tracked half only", seed)
 		}
-		// The signature and the opt-out go on after tracking, as on a real send.
-		if !strings.Contains(b.BodyHTML, `href="https://sender.com"`) || !strings.Contains(b.BodyHTML, a.UnsubscribeURL) {
-			t.Fatalf("seed %s: signature or unsubscribe link was wrapped: %s", seed, b.BodyHTML)
+		// The signature goes on before tracking and the opt-out after, as on a real send.
+		if !strings.Contains(a.BodyHTML, `href="https://sender.com"`) || strings.Contains(b.BodyHTML, `href="https://sender.com"`) {
+			t.Fatalf("seed %s: signature link not wrapped in the tracked half only: %s", seed, b.BodyHTML)
+		}
+		if !strings.Contains(b.BodyHTML, a.UnsubscribeURL) {
+			t.Fatalf("seed %s: unsubscribe link was wrapped: %s", seed, b.BodyHTML)
 		}
 		if a.Tracking != nil || b.Tracking == nil || !b.Tracking.OpenTracking || !b.Tracking.LinkTracking {
 			t.Fatalf("seed %s: tracking info wrong: %+v / %+v", seed, a.Tracking, b.Tracking)

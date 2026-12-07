@@ -450,7 +450,7 @@ func (r *taskRepository) GetWarmupTask(ctx context.Context, taskID uuid.UUID) (*
 func (r *taskRepository) GetEmailTask(ctx context.Context, taskID uuid.UUID) (*EmailTask, error) {
 	query := `
 		SELECT task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted,
-		       forwarded_html, forwarded_plain
+		       tracked, forwarded_html, forwarded_plain
 		FROM email_tasks
 		WHERE task_id = $1
 	`
@@ -469,6 +469,7 @@ func (r *taskRepository) GetEmailTask(ctx context.Context, taskID uuid.UUID) (*E
 		&emailTask.ThreadID,
 		&emailTask.SendMode,
 		&emailTask.Encrypted,
+		&emailTask.Tracked,
 		&emailTask.ForwardedHTML,
 		&emailTask.ForwardedPlain,
 	)
