@@ -48,10 +48,10 @@ export function PlanPill() {
                     to={cloudTo}
                     className={premium ? "bg-sky-50 text-sky-700 border-sky-100" : "bg-slate-100 text-slate-600 border-slate-200"}
                     dot={premium ? "bg-sky-500" : "bg-slate-400"}
-                    label={premium ? "Cloud · Premium" : "Cloud · Free"}
+                    label={premium ? "Cloud · Regular" : "Cloud · Free"}
                     title={
                         premium
-                            ? "Warmbly Cloud Premium: better deliverability for every mailbox"
+                            ? "Warmbly Cloud: every mailbox warms in the Regular pool"
                             : cloudAddsNeedSubscription(pool.plan)
                               ? `Warmbly Cloud: ${pool.plan.enrolled} mailboxes keep warming. Subscribe to add more`
                               : `Warmbly Cloud: ${pool.plan.enrolled} of ${pool.plan.mailbox_limit ?? 10} free pool mailboxes used`

@@ -111,6 +111,20 @@ func (e *Error) UnavailableProvider() string {
 	return d.Provider
 }
 
+// MailboxOrdersPaused reports a refusal because GraphKit paused new mailbox orders of every
+// provider. A pause of one provider (all_providers false) is an UnavailableProvider refusal.
+func (e *Error) MailboxOrdersPaused() bool {
+	if e.Code != CodeUpstreamUnavailable || len(e.Details) == 0 {
+		return false
+	}
+	var d struct {
+		Reason       string `json:"reason"`
+		AllProviders *bool  `json:"all_providers"`
+	}
+	_ = json.Unmarshal(e.Details, &d)
+	return d.Reason == "mailbox_orders_paused" && (d.AllProviders == nil || *d.AllProviders)
+}
+
 // ContactFields names the registrant fields a contact_invalid refusal rejected.
 func (e *Error) ContactFields() []string {
 	var d struct {

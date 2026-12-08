@@ -175,7 +175,7 @@ const mapPanel = 'flex flex-col gap-0.5 rounded-lg border border-slate-200 bg-wh
       <!-- ── Header ─────────────────────────────────────────────────── -->
       <header class="shrink-0 h-12 px-4 flex items-center gap-2 border-b border-slate-200">
         <Fragment set:html={svg(I.mapPinned, 16, 'text-sky-600')} />
-        <h1 class="text-[13.5px] font-semibold text-slate-900">Lead finder</h1>
+        <div class="text-[13.5px] font-semibold text-slate-900">Lead finder</div>
         <div class="h-4 w-px bg-slate-200"></div>
         <span class="lf-scope-all text-[12px] text-slate-500">All leads</span>
         <span class="lf-scope inline-flex h-6 items-center gap-1 rounded-md bg-sky-50 pl-2 pr-1 text-[12px] text-sky-800">
@@ -492,7 +492,7 @@ const mapPanel = 'flex flex-col gap-0.5 rounded-lg border border-slate-200 bg-wh
               <div class="flex items-start gap-2">
                 <div class="mt-0.5 size-8 shrink-0 rounded-md bg-sky-50 text-sky-700 flex items-center justify-center"><Fragment set:html={svg(I.building, 16)} /></div>
                 <div class="min-w-0 flex-1">
-                  <h2 class="truncate text-[14px] font-semibold text-slate-900">{rows[0].name}</h2>
+                  <div class="truncate text-[14px] font-semibold text-slate-900">{rows[0].name}</div>
                   <p class="truncate text-[11.5px] text-slate-500">Dentist · Austin</p>
                 </div>
                 <span class="lf-close size-7 rounded-md text-slate-500 inline-flex items-center justify-center transition-colors [&.is-hover]:bg-slate-100 [&.is-hover]:text-slate-900"><Fragment set:html={svg(I.x, 14)} /></span>

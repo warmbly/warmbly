@@ -424,13 +424,28 @@ func poolRemainingOn(pool []AccountCandidate, at time.Time) int {
 	return total
 }
 
-// nextRampLevel is the ramp level after one day's advance, mirroring
-// campaignRepo.AdvanceRampLevel: the first sending day is ramp_start.
+// nextRampLevel is the ramp level on the sending day after one at level: the
+// first sending day is ramp_start.
 func nextRampLevel(level, start, increment, ceiling int) int {
 	if level < start {
 		return min(ceiling, start)
 	}
 	return min(ceiling, level+increment)
+}
+
+// settleRampLevel is today's level from the persisted one, mirroring
+// campaignRepo.AdvanceRampLevel: ramp_start until the first send, then one
+// increment per day the campaign sent, never above what those days earned.
+// stale is whether the persisted level is from an earlier day.
+func settleRampLevel(level, start, increment, ceiling int, stale bool, u repository.CampaignRampUsage) int {
+	next := level
+	switch {
+	case level < start:
+		next = start
+	case stale && u.SentSinceLevel:
+		next = level + increment
+	}
+	return min(ceiling, start+increment*u.SentDays, next)
 }
 
 // campaignRampCeiling returns the day's effective ramp ceiling. When ramp is

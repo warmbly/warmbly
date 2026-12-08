@@ -128,12 +128,28 @@ export function notifyPopupBlocked() {
     );
 }
 
+export const POPUP_ABORTED = "Sign-in window replaced by a newer attempt.";
+
+export interface PopupWaitOptions {
+    /** Keep listening this long after the window reads as closed: a provider page with COOP (Google's sign-in) severs it mid sign-in. */
+    listenAfterClose?: number;
+    /** Called once when the window reads as closed and listenAfterClose keeps the wait open. */
+    onClosed?: () => void;
+    /** Ends the wait with POPUP_ABORTED. */
+    signal?: AbortSignal;
+}
+
 /**
  * Settles with the first message `accept` recognises (anything but undefined),
- * closing the window. Rejects with POPUP_CLOSED once `popup` closes without one;
- * with no window to watch (blocked) it listens for BLOCKED_WAIT_MS.
+ * closing the window. Rejects with POPUP_CLOSED once `popup` closes without one
+ * (after `listenAfterClose` when set); with no window to watch (blocked) it
+ * listens for BLOCKED_WAIT_MS.
  */
-export function waitForPopupMessage<T>(popup: Window | null, accept: (event: MessageEvent) => T | undefined): Promise<T> {
+export function waitForPopupMessage<T>(
+    popup: Window | null,
+    accept: (event: MessageEvent) => T | undefined,
+    opts: PopupWaitOptions = {},
+): Promise<T> {
     return new Promise<T>((resolve, reject) => {
         let settled = false;
         let graceTimer: number | undefined;
@@ -143,7 +159,18 @@ export function waitForPopupMessage<T>(popup: Window | null, accept: (event: Mes
             window.clearInterval(closedTimer);
             window.clearTimeout(graceTimer);
             window.clearTimeout(blockedTimer);
+            opts.signal?.removeEventListener("abort", onAbort);
         };
+        const onAbort = () => {
+            if (settled) return;
+            finish();
+            reject(new Error(POPUP_ABORTED));
+        };
+        if (opts.signal?.aborted) {
+            reject(new Error(POPUP_ABORTED));
+            return;
+        }
+        opts.signal?.addEventListener("abort", onAbort);
         const onMessage = (event: MessageEvent) => {
             if (settled) return;
             let value: T | undefined;
@@ -165,11 +192,15 @@ export function waitForPopupMessage<T>(popup: Window | null, accept: (event: Mes
         const closedTimer = popup
             ? window.setInterval(() => {
                   if (settled || graceTimer !== undefined || !popup.closed) return;
+                  if (opts.listenAfterClose) {
+                      window.clearInterval(closedTimer);
+                      opts.onClosed?.();
+                  }
                   graceTimer = window.setTimeout(() => {
                       if (settled) return;
                       finish();
                       reject(new Error(POPUP_CLOSED));
-                  }, CLOSE_GRACE_MS);
+                  }, opts.listenAfterClose ?? CLOSE_GRACE_MS);
               }, 500)
             : undefined;
         const blockedTimer = popup

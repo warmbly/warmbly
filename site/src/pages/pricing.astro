@@ -12,22 +12,11 @@ import CloudPoolScene from '../components/scenes/pricing/CloudPoolScene.astro';
 import MailboxLimitScene from '../components/scenes/pricing/MailboxLimitScene.astro';
 import PlacementScene from '../components/scenes/pricing/PlacementScene.astro';
 import SuppressionScene from '../components/scenes/pricing/SuppressionScene.astro';
+import { plans, agencyPlans, matrix, pricingFaq as faq, Y, N, premiumPoolSizes, premiumPoolBlock, premiumPoolYearlyMonths, premiumPoolFacts, usd, count } from '../lib/plans';
+import { softwareApplicationJsonLd } from '../lib/product';
 import { calc, CLIENTS_DEFAULT, CLIENTS_MAX, CLIENTS_MIN, DAYS_A_MONTH, type CalcPlan, type RegularPlan } from '../lib/agencyCalc';
 
-// Prices and volumes mirror web/src/lib/plans.ts.
-const plans = [
-  { name: 'Starter', price: 29, annual: 23, perDay: 150, sends: '150', href: 'https://app.warmbly.com/auth/register?plan=starter', summary: 'For small teams starting cold outreach.' },
-  { name: 'Grow', price: 89, annual: 71, perDay: 3_000, sends: '3,000', href: 'https://app.warmbly.com/auth/register?plan=grow', summary: 'For teams sending from many mailboxes.' },
-  { name: 'Business', price: 329, annual: 263, perDay: 15_000, sends: '15,000', href: 'https://app.warmbly.com/auth/register?plan=business', summary: 'For established teams at real volume.', featured: true },
-  { name: 'Enterprise', price: null, annual: null, perDay: null, sends: '15,000+', href: '/contact/?topic=sales', summary: 'Custom volume, contract and support.' },
-];
 
-// Agency plans: one plan for every client workspace, sending from a shared monthly pool.
-const agencyPlans = [
-  { name: 'Agency', price: 249, annual: 199, pool: 150_000, poolLabel: '150,000', href: 'https://app.warmbly.com/auth/register?plan=agency', summary: 'For agencies running outreach for a handful of clients or dozens.', features: ['Unlimited clients, no per-client fee', 'The CRM, the API and signed webhooks in every client workspace', 'Staff added to every client', 'Your logo, colour and portal domain on client pages', '$10 of shared AI each month', 'Top-up packs: 50,000 sends for $85'] },
-  { name: 'Agency Pro', price: 599, annual: 479, pool: 500_000, poolLabel: '500,000', href: 'https://app.warmbly.com/auth/register?plan=agency-pro', summary: 'For agencies that sell outreach under their own brand.', featured: true, features: ['Everything in Agency', 'Team roles and the audit log in every client workspace', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers', '$30 of shared AI each month', 'Top-up packs: 50,000 sends for $60'] },
-  { name: 'Agency Scale', price: null, annual: null, pool: null, poolLabel: '1,000,000+', href: '/contact/?topic=sales', summary: 'For agencies sending at the largest volumes.', features: ['Everything in Agency Pro', 'Pool sized to your volume', 'Contract and support'] },
-];
 const calcPlans: CalcPlan[] = agencyPlans.flatMap((p) =>
   p.price !== null && p.annual !== null && p.pool !== null ? [{ name: p.name, price: p.price, annual: p.annual, pool: p.pool }] : [],
 );
@@ -43,7 +32,7 @@ const agencyIncluded = [
   { icon: 'layers', t: 'One shared monthly pool', d: 'Every client sends from the same pool, so a quiet week for one is volume another can use.' },
   { icon: 'filter', t: 'Caps per client', d: 'Hold any client to a monthly share of the pool or of the AI balance, or pause it with a cap of 0.' },
   { icon: 'spark', t: 'Shared AI balance', d: 'Clients spend their own balance first, then the agency’s, and you can move balance to a client.' },
-  { icon: 'flame', t: 'Warmup in the premium pool', d: 'Every mailbox warms on the same ramp and health rules, and warmup never draws on the send pool.' },
+  { icon: 'flame', t: 'Warmup in the Regular pool', d: 'Every mailbox warms on the same ramp and health rules, and warmup never draws on the send pool.' },
   { icon: 'link', t: 'Client connect links', d: 'Clients connect their own mailboxes from a link, so their passwords never reach you.' },
   { icon: 'chart', t: 'Shareable client reports', d: 'Branded report links and embeds, or a summary emailed to the client every week or month.' },
   { icon: 'inbox', t: 'A cross-client inbox', d: 'Conversations from every client in one list, filtered by client, unread, needs reply or positive.' },
@@ -52,44 +41,6 @@ const agencyIncluded = [
   { icon: 'key', t: 'Agency API keys', d: 'One key reaches every client, so one integration serves them all without a key per workspace.' },
 ];
 
-const Y = '✓', N = '–';
-const matrix = [
-  {
-    group: 'Sending',
-    rows: [
-      ['Cold emails a day', '150', '3,000', '15,000', '15,000+'],
-      ['Mailboxes', 'Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'],
-      ['Limit per mailbox', '50 a day, adjustable', '50 a day, adjustable', '50 a day, adjustable', '50 a day, adjustable'],
-      ['A sign-in address no other customer uses', N, N, Y, Y],
-    ],
-  },
-  {
-    group: 'Deliverability',
-    rows: [
-      ['Warmup in the premium pool', 'Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'],
-      ['Inbox placement tests', Y, Y, Y, Y],
-      ['Suppression and one-click unsubscribe', Y, Y, Y, Y],
-    ],
-  },
-  {
-    group: 'Outreach',
-    rows: [
-      ['Sequences with branching', Y, Y, Y, Y],
-      ['Unified inbox with reply labels', Y, Y, Y, Y],
-      ['Automations', Y, Y, Y, Y],
-    ],
-  },
-  {
-    group: 'Team and platform',
-    rows: [
-      ['CRM with pipelines, deals and tasks', N, Y, Y, Y],
-      ['API and signed webhooks', N, Y, Y, Y],
-      ['Team roles and audit log', N, N, Y, Y],
-      ['Single sign-on', N, N, N, Y],
-      ['Support', 'Community', 'Email', 'Priority', 'Dedicated'],
-    ],
-  },
-];
 
 const billingFacts: [string, string][] = [
   ['Switching', 'Moving to another plan is prorated and takes effect straight away.'],
@@ -104,24 +55,13 @@ const title = 'mt-6 text-[21px] md:text-[23px] tracking-[-0.02em] text-slate-900
 const body = 'mt-2 max-w-xl text-[16px] md:text-[17px] leading-[1.55] text-slate-500';
 const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:var(--brand)] hover:text-[color:var(--brand-strong)]';
 
-const faq: [string, string][] = [
-  ['Do you charge per email sent?', 'No. Each plan includes a daily send budget. Unused volume doesn’t carry over to the next day.'],
-  ['Is warmup charged separately?', 'No. Warmup is unlimited on every paid plan and runs in the premium pool.'],
-  ['Is there really no mailbox limit?', 'Mailboxes are unlimited on every paid plan under fair use: one mailbox for every email a day your plan includes, so Grow holds 3,000 and Business 15,000. If you need more, ask from the connect dialog and we usually answer within a business day.'],
-  ['Is there a free trial?', 'Yes. A new workspace gets 14 days free with no card: two mailboxes warming in the free pool, 20 cold emails a day, the unified inbox and campaigns. Each owner gets one trial, on their first workspace. After it, connecting and warming mailboxes needs a paid plan, from $29 a month, and nothing you set up is deleted. Workspaces that already had the free plan keep it.'],
-  ['Can I pay for warmup only?', 'Not any more. The Warmup plan is no longer sold, and workspaces already on it keep it while they stay subscribed. Every paid plan includes unlimited warmup in the premium pool.'],
-  ['What does self-hosting cost?', 'Nothing. Warmbly is Apache 2.0, free to run on your own servers and fully functional on its own. Its warmup only pairs the mailboxes on your own instance, with no shared pool, and self-hosted instances do not link to the Warmbly Cloud pool. If deliverability is what you need, Warmbly Cloud is the better choice. Self-hosting suits experienced operators who want to own the whole stack: Warmbly does not support self-hosted instances, and help comes from the community on Discord.'],
-  ['Is there a charge per seat?', 'No. Add as many teammates as you like. Roles and the audit log come with Business.'],
-  ['Do you charge per client for agencies?', 'No. An agency plan covers every client workspace, with no limit on clients. Clients share one monthly send pool instead of a daily cap each, and you can add 50,000-send top-up packs when it runs low.'],
-  ['Can I pay yearly?', 'Yes, with 20% off. Use the switch at the top of this page.'],
-  ['Can I buy as a business?', 'Yes. Add your legal name and tax ID at checkout. They appear on your invoices, and reverse charge is applied where the rules allow it. Taxes are calculated from your billing address and shown before you pay.'],
-  ['What is your refund policy?', 'A full refund within 14 days of a paid purchase if Warmbly didn’t work for you.'],
-  ['Do you have startup pricing?', '50% off Grow for a year for pre-seed and seed companies from YC, Antler, EF, Techstars and similar programmes.'],
-];
 ---
 <Layout
   title="Pricing: Unlimited Mailboxes and Warmup | Warmbly"
   description="Warmbly pricing from $29 a month with unlimited mailboxes and unlimited warmup on every paid plan. Free to self-host, and 20% off yearly."
+  jsonLd={softwareApplicationJsonLd()}
+  markdown="/pricing.md"
+  breadcrumbs={[{ name: 'Pricing', href: '/pricing/' }]}
 >
   <!-- HEADER: the promise and the billing switch. -->
   <section class="container-page pt-14 md:pt-24">
@@ -352,7 +292,7 @@ const faq: [string, string][] = [
     <div class="mt-12 md:mt-16 grid gap-x-3 gap-y-12 md:grid-cols-2 lg:grid-cols-6">
       <article class="md:col-span-2 lg:col-span-3">
         <WarmupScene />
-        <h3 class={title}>Unlimited warmup in the premium pool</h3>
+        <h3 class={title}>Unlimited warmup in the Regular pool</h3>
         <p class={body}>Every mailbox trades real email with other inboxes, starting at 10 a day and growing by one a day to 40, for as long as it stays connected.</p>
       </article>
       <article class="md:col-span-2 lg:col-span-3">
@@ -375,6 +315,53 @@ const faq: [string, string][] = [
         <h3 class={title}>Suppression and one-click unsubscribe</h3>
         <p class={body}>Unsubscribes, bounces and complaints stop mail across the whole workspace, and campaigns carry a one-click unsubscribe header by default.</p>
       </article>
+    </div>
+  </section>
+
+  <!-- PREMIUM POOL: the warmup add-on, its bar and its size ladder. -->
+  <Rule />
+  <section id="premium-pool" class="container-page py-20 md:py-28 scroll-mt-24">
+    <div class="grid gap-6 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:gap-16">
+      <h2 class={h2}><span class="text-slate-400">Premium pool add-on.</span> A second pool, for proven mailboxes.</h2>
+      <p class={lead}>A separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar. Pick how many of your mailboxes may hold a slot, and the ones that qualify warm there with each other.</p>
+    </div>
+    <div class="mt-12 md:mt-16 grid gap-10 lg:grid-cols-[1fr_1.1fr] lg:gap-16">
+      <dl class="divide-y divide-slate-200 border-y border-slate-200 self-start">
+        {premiumPoolFacts.map(([k, v]) => (
+          <div class="grid gap-1 py-3.5 sm:grid-cols-[130px_1fr] sm:gap-6">
+            <dt class="text-[15px] font-medium text-slate-900">{k}</dt>
+            <dd class="text-[15px] leading-[1.55] text-slate-500">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <div>
+        <div class="overflow-x-auto rounded-[6px] bg-white ring-1 ring-slate-200">
+          <table class="w-full min-w-[320px] border-collapse text-left">
+            <thead>
+              <tr class="text-[13px] text-slate-400">
+                <th class="px-4 md:px-6 py-3.5 font-normal">Mailbox slots</th>
+                <th class="px-4 md:px-6 py-3.5 font-normal">Monthly</th>
+                <th class="px-4 md:px-6 py-3.5 font-normal">Yearly</th>
+              </tr>
+            </thead>
+            <tbody>
+              {premiumPoolSizes.map((s) => (
+                <tr class="transition-colors hover:bg-slate-50/60">
+                  <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">{count(s.mailboxes)}</td>
+                  <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">{usd(s.monthly)}<span class="text-slate-400"> / month</span></td>
+                  <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">{usd(s.monthly * premiumPoolYearlyMonths)}<span class="text-slate-400"> / year</span></td>
+                </tr>
+              ))}
+              <tr>
+                <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-700">Each {count(premiumPoolBlock.mailboxes)} more</td>
+                <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">+{usd(premiumPoolBlock.monthly)}<span class="text-slate-400"> / month</span></td>
+                <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">+{usd(premiumPoolBlock.monthly * premiumPoolYearlyMonths)}<span class="text-slate-400"> / year</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="mt-4 text-[13.5px] leading-[1.55] text-slate-400">Every size is self-serve from Settings > Billing on a paid plan. So no one customer dominates the pool, a workspace fills at most 250 slots at a time, or 15% of the slots every workspace together can fill when that is more. Like any warmup, the Premium pool does not guarantee where your mail lands.</p>
+      </div>
     </div>
   </section>
 
@@ -412,7 +399,7 @@ const faq: [string, string][] = [
           <h3 class="text-[21px] md:text-[23px] tracking-[-0.02em] text-slate-900">Warmbly Cloud</h3>
           <span class="text-[21px] md:text-[23px] font-medium tracking-[-0.03em] text-slate-900">From $29</span>
         </div>
-        <p class={`${body} flex-1`}>Unlimited mailboxes warming in the shared premium pool, with replies and spam rescue, alongside sending, the inbox and the CRM. We run it, update it and support it. The better choice when deliverability matters.</p>
+        <p class={`${body} flex-1`}>Unlimited mailboxes warming in the shared Regular pool, with replies and spam rescue, alongside sending, the inbox and the CRM. We run it, update it and support it. The better choice when deliverability matters.</p>
         <a href="https://app.warmbly.com/auth/register" class={link}>Get started <Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
       </article>
       <article class="flex flex-col">
@@ -432,7 +419,7 @@ const faq: [string, string][] = [
     <p class="mt-4 text-[16px] leading-[1.6] text-slate-500">Something else? Email <a class="font-medium text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900" href="mailto:team@warmbly.com">team@warmbly.com</a>.</p>
   </Faq>
 
-  <CTA photo="sheer-blue" title="Try it free for 14 days." description="Two mailboxes warming and 20 cold emails a day, no card needed. Every paid plan then includes unlimited mailboxes and unlimited warmup in the premium pool." secondaryLabel="Talk to sales" secondaryHref="/contact/?topic=sales" />
+  <CTA photo="sheer-blue" title="Try it free for 14 days." description="Two mailboxes warming and 20 cold emails a day, no card needed. Every paid plan then includes unlimited mailboxes and unlimited warmup in the Regular pool." secondaryLabel="Talk to sales" secondaryHref="/contact/?topic=sales" />
 </Layout>
 
 <script>

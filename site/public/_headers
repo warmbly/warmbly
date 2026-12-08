@@ -13,3 +13,18 @@
 # URL and the old one can be cached for good.
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
+
+# Text copies of the site for AI assistants (/llms.txt and the .md twins).
+# Readable and citable, but the HTML page stays the one that ranks.
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+  Access-Control-Allow-Origin: *
+
+/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+  Access-Control-Allow-Origin: *
+
+/*.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+  Access-Control-Allow-Origin: *

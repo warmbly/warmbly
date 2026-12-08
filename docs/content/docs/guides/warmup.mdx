@@ -39,10 +39,10 @@ Pause to stop both sending and receiving warmup mail, or Stop to also turn diagn
 
 ## Good to know
 
-- On Warmbly Cloud, every paid plan warms unlimited mailboxes in the premium pool. A new workspace warms up to 2 mailboxes in the free pool during its 14-day [free trial](/guides/billing/#the-free-trial), and a workspace that had the free plan before it closed to new workspaces keeps warming up to 10 there. Otherwise warmup needs a paid plan.
+- On Warmbly Cloud, every paid plan warms unlimited mailboxes in the Regular pool, and a workspace can add [Premium pool](#the-premium-pool) slots for its established Google and Microsoft mailboxes. A new workspace warms up to 2 mailboxes in the free pool during its 14-day [free trial](/guides/billing/#the-free-trial), and a workspace that had the free plan before it closed to new workspaces keeps warming up to 10 there. Otherwise warmup needs a paid plan.
 - A self-hosted instance warms every mailbox, but only against the other mailboxes on that instance, with no shared pool.
 - New mailboxes start with warmup off. Once on, it starts at `10` emails a day by default and climbs by `+1` a day to a ceiling of `40`.
-- Keep warmup on after campaigns start. A mailbox backing a live campaign drops to at most five warmup messages a day, and the pool replies to more of them.
+- Keep warmup on after campaigns start. On **Automatic** volume, the default, Warmbly gives a live campaign the send slots it needs and keeps at least three warmup emails a day going; on **Manual**, your own ramp applies, campaign or not. The pool replies to more of it either way.
 - Warmup mail never appears in the unibox, and it is removed from the mailbox after 30 days by default.
 - Spam placement is judged at Google, Microsoft and Yahoo only. It slows a mailbox down but does not, on its own, quarantine or block it.
 
@@ -136,20 +136,46 @@ Each email step of a campaign shows its **Warmup placement** under the step's A/
 
 ## Pools
 
-A pool is the set of mailboxes that warm each other. Your mailbox exchanges warmup mail within its own pool, with the mirrored crossings documented below. Every instance has both pools from install, so a self-hosted instance warms within its own pools from the first mailbox. Only an instance [linked to Warmbly Cloud](/guides/warmbly-cloud/) earlier joins the hosted one; Cloud links no new instances.
+A pool is the set of mailboxes that warm each other. Your mailbox exchanges warmup mail within its own pool, with the mirrored crossings documented below. Every instance has all three pools from install, so a self-hosted instance warms within its own pools from the first mailbox. Only an instance [linked to Warmbly Cloud](/guides/warmbly-cloud/) earlier joins the hosted one; Cloud links no new instances.
 
-| Pool | Who is in it |
-|------|--------------|
-| `premium` | Paid organizations' mailboxes. The default for paid accounts, isolated from lower-trust traffic. |
-| `free` | Mailboxes of workspaces in their free trial or that kept the earlier free plan, and lower-trust mailboxes, kept separate so free traffic does not mix into premium reputation. Other workspaces without a plan do not join it. |
+| Pool | Stored as | Who is in it |
+|------|-----------|--------------|
+| Premium pool | `top` | A paid add-on: the workspace's established Google and Microsoft mailboxes that meet a placement bar, up to the number of slots the workspace holds. See [the Premium pool](#the-premium-pool). |
+| Regular pool | `premium` | Every mailbox of a workspace on a paid plan that does not hold a Premium pool slot. The default for paid accounts, isolated from lower-trust traffic. |
+| Free pool | `free` | Mailboxes of workspaces in their free trial or that kept the earlier free plan, and lower-trust mailboxes, kept separate so free traffic does not mix into paid reputation. Other workspaces without a plan do not join it. |
 
-A mailbox belongs to exactly one pool at a time. When its plan changes the mailbox moves between pools rather than joining a second one, and it takes its warmup standing with it, so a quarantine or block is not cleared by changing tier.
+The stored names predate the Premium pool: the API's `warmup_pool_type` still reads `premium` for the Regular pool, and a mailbox's `warmup_tier` (`free`, `regular` or `premium`) names the pool it warms in today, including a Premium pool slot.
 
-Premium access is to the safe partner set, not just to receivers with paid subscriptions. Its eligible recipients include free-tier mailboxes that have been pool members for at least three days, are healthy now, and belong to another workspace in good standing. These partners are available even when the premium tier is large. Both tiers are weighted by coverage, observed placement and exchange balance, without a paid-receiver-first preference. Every borrowed mailbox is checked against its own pool's standing before use. Mailboxes remain members of their original pool; this is a permitted exchange, not a pool merge.
+A mailbox belongs to exactly one pool at a time. When its plan changes, or it takes or loses a Premium pool slot, the mailbox moves between pools rather than joining a second one, and it takes its warmup standing with it, so a quarantine or block is not cleared by changing tier.
 
-The borrow is returned: a free-tier mailbox that meets the same bar (healthy now, a member for at least three days, in a workspace in good standing) may write to a paying mailbox that wrote to it in the last 14 days, and to no other paying mailbox. A visit is returned alongside the mailbox's own tier rather than after it, so a paying inbox is written back to even when the free tier is large. Nothing unsolicited from the free tier reaches a paying inbox: the paying side always opens the exchange, and a free mailbox on watch keeps warming in its own tier but stops calling on paying ones.
+### The Premium pool
 
-Every draw also favours the inbox that is owed the most. A mailbox that has sent to many partners and heard back from few is drawn up to four times as often as one in balance, and the preference fades as the pool pays it back, so traffic settles near parity instead of overshooting. The other way is bounded too: an inbox is sent at most about twice as many new threads a day as it sends (never fewer than 10, never more than 60), and once it reaches that it is left out of every draw for the rest of the day. Free-tier senders stop at three quarters of that, so the rest of every inbox's day is kept for premium mailboxes. Replies are outside this count, because each answers mail the inbox sent itself. A mailbox with nobody left to write to sends nothing and tries again later rather than mailing the same partner twice.
+The Premium pool is a separate pool of established Google and Microsoft mailboxes that meet a placement bar. A workspace buys a size, a number of mailbox slots, on **Settings > Billing**; Business includes 250 and Agency Pro includes 1,000, shared across the agency's client workspaces. Sizes and prices are on [billing](/guides/billing/#premium-pool).
+
+Every 15 minutes a sweep fills each workspace's slots with its mailboxes that qualify:
+
+- a Google or Microsoft mailbox
+- a member of a warmup pool for at least 30 days
+- healthy standing
+- an inbox rate of at least 90% at Google, Microsoft and Yahoo over at least 20 verified warmup deliveries in the last seven days
+
+A mailbox that holds a slot keeps it until that inbox rate drops below 85%, so a mailbox near the bar does not flip in and out. When more mailboxes qualify than the workspace has slots, they are ranked: mailboxes set to **Prefer** first, then those already in the Premium pool, then the busiest, then the best placed. The rest keep warming in the Regular pool. A mailbox set to **Never** never takes a slot, and setting it leaves its slot at once. The setting is in the mailbox's settings, and through the API as `PATCH /emails/:id/premium-pool` with `preference` set to `auto`, `prefer` or `never`.
+
+No workspace holds more than 250 slots, or 15% of the slots all workspaces together can fill if that is more, at one time, so no single workspace makes up most of the pool. A purchased size above that cap waits until the pool grows.
+
+Premium pool mailboxes write to each other. Only when a Premium pool sender has fewer than 40 Premium pool recipients outside its own workspace does it borrow proven Regular pool mailboxes, on the same terms the Regular pool borrows from the free pool (below). A Regular pool mailbox a Premium pool mailbox wrote to in the last 14 days can write back. Free pool mailboxes never reach the Premium pool directly.
+
+The Premium pool is a choice of partners, not a promise about placement: the mailboxes in it are held to the same health bands as every other pool, and no pool guarantees where mail lands.
+
+The Premium pool is on by default and can be turned off per instance: **Premium pool** (`warmup.premium_pool_enabled`) in the admin panel under **Configuration > Settings**. Turned off, the sweep stops and every Premium pool mailbox returns to the Regular pool. A self-host with `BILLING_PROVIDER=none` has no Premium pool, since there is no way to buy a size.
+
+### Crossing between pools
+
+Regular pool access is to the safe partner set, not just to receivers with paid subscriptions. Its eligible recipients include free pool mailboxes that have been pool members for at least three days, are healthy now, and belong to another workspace in good standing. These partners are available even when the Regular pool is large. Both tiers are weighted by coverage, observed placement and exchange balance, without a paid-receiver-first preference. Every borrowed mailbox is checked against its own pool's standing before use. Mailboxes remain members of their original pool; this is a permitted exchange, not a pool merge.
+
+The borrow is returned: a free pool mailbox that meets the same bar (healthy now, a member for at least three days, in a workspace in good standing) may write to a paying mailbox that wrote to it in the last 14 days, and to no other paying mailbox. A visit is returned alongside the mailbox's own tier rather than after it, so a paying inbox is written back to even when the free pool is large. Nothing unsolicited from a lower tier reaches an inbox in a higher one: the higher side always opens the exchange, and a mailbox on watch keeps warming in its own tier but stops calling on higher ones.
+
+Every draw also favours the inbox that is owed the most. A mailbox that has sent to many partners and heard back from few is drawn up to four times as often as one in balance, and the preference fades as the pool pays it back, so traffic settles near parity instead of overshooting. The other way is bounded too: an inbox is sent at most about twice as many new threads a day as it sends (never fewer than 10, never more than 60), and once it reaches that it is left out of every draw for the rest of the day. Each tier's senders can use a share of that: Premium pool senders all of it, Regular pool senders 85% and free pool senders 75%, so the rest of every inbox's day is kept for the tiers above. Replies are outside this count, because each answers mail the inbox sent itself. A mailbox with nobody left to write to sends nothing and tries again later rather than mailing the same partner twice.
 
 Partner/domain diversity broadens diagnostic coverage. It is not identity rotation to evade quotas or evidence of reputation efficacy.
 
@@ -231,9 +257,20 @@ Filter by provider to distinguish observations from gaps. Confirmed out of spam 
 
 Configured diagnostic targets start at 10/day and rise by one toward 40/day before other constraints. These are product pacing defaults, not universal safe volumes or readiness evidence.
 
+### Automatic and manual volume
+
+The **Volume** setting on the **Warmup** tab decides who sets these numbers.
+
+- **Automatic** (the default) runs the ramp in the table above, and Warmbly sets the numbers for you. While a live campaign uses the mailbox, warmup steps aside for it. Each day it takes the send slots the campaign leaves: the slots are how many sends the mailbox's minimum gap fits into its warmup hours, and the campaign's share is what the mailbox sends for campaigns on a sending day (today's count, or its average over the last seven days, whichever is higher). With [Sending behavior](/guides/sending-behavior/) on, the slots are counted inside that day's workday, without its break, at the plan's average gap. Warmup never goes above the ramp and never drops below three a day. Three a day reaches the 20 deliveries in seven days a [placement reading](#seeing-where-warmup-lands) needs only when the mailbox warms every day and that mail is delivered; on a weekday-only schedule it does not. When no live campaign uses the mailbox, warmup runs the full ramp again.
+- **Manual** applies your starting volume, daily increase and maximum exactly, campaign or not.
+
+Changing the starting volume, daily increase or maximum switches a mailbox to **Manual**, from the drawer, **Start warmup** for several mailboxes or the API (`warmup_volume_mode` on `PATCH /emails/:id`). Choosing **Automatic** writes the recommended ramp back. A mailbox that never chose is **Automatic** while it still runs the recommended ramp and **Manual** once its numbers differ, so numbers you set before this setting existed keep applying.
+
+On a fixed schedule with the defaults (warmup hours 08:00 to 20:00 and a 10 minute gap, about 73 slots), a mailbox sending 50 campaign emails a day warms at about 23 a day, and one sending 20 warms at its full ramp. Health bands, a recent run of spam placement and partner availability can lower the day further, on either setting. A mailbox Warmbly Cloud warms keeps the ramp Warmbly Cloud holds for it.
+
 On a self-hosted instance, a mailbox warmed by Warmbly Cloud runs the ramp, hours and days Warmbly Cloud holds for it. The Warmup tab edits those through the cloud, and hides the content segment, placement, folder and retention, which only apply to warmup sent from your instance. See [warmup settings](/guides/warmbly-cloud/#warmup-settings).
 
-Four things shape the real daily number: sends are spread across your warmup hours with jitter, the target is capped by how many eligible partners exist, a mailbox whose health drops gets reduced volume and wider spacing until it recovers, and a recent spam placement holds the ramp where it is.
+Four things shape the real daily number: sends are spread across your warmup hours with jitter, the target is capped by how many eligible partners exist, a mailbox whose health drops gets reduced volume and wider spacing until it recovers, and a recent run of spam placement holds the ramp where it is.
 
 The partner cap exists because a mailbox never writes to the same partner twice in a day. When it applies, the **Warmup** tab of the mailbox drawer says so: it shows the ramp's number next to how many partners are available to the mailbox today, and the target it reports is the lower of the two. The count can fall during the day as partners reach their daily limit, and it recovers the next day. The same tab names the pool the mailbox warms in.
 
@@ -253,13 +290,19 @@ Warmup hours must end later than they start on the same day. Equal or reversed h
 
 ### Holding the ramp on an early signal
 
-If any warmup email lands in the spam folder of a Google, Microsoft or Yahoo recipient, that mailbox stops climbing immediately:
+A mailbox stops climbing as soon as its warmup mail shows a pattern of landing in spam at Google, Microsoft and Yahoo. All three of these have to hold for the last three days:
+
+- at least `2` spam landings at those providers
+- those landings make up at least `10%` (the [watch line](#how-spam-placement-is-judged)) of its deliveries there
+- the mailbox is doing worse than the pool, not just unlucky: that many landings would happen by chance less than `5%` of the time at the spam rate the whole pool saw at those providers over the same three days
+
+Then:
 
 - today's target is cut by about a quarter, for 48 hours
 - the daily increase pauses for three days
 - the paused days are subtracted rather than made up, so the ramp does not jump three steps in one morning when it resumes
 
-Another placement during a pause extends it and does not lift the ramp: repeated spam placement can only ever slow a mailbox down.
+A single spam landing does not hold the ramp, and neither does a rate in line with the pool. Every mailbox sees occasional landings from these providers, and when a provider tightens its filtering for everyone, the whole pool lands in spam more often at once. Neither says anything about your mailbox in particular, so the ramp holds only when your mailbox stands out from the rest. When the pool has too few deliveries at those providers to give a rate (fewer than `200` in three days), the `10%` watch line is the baseline instead. Another landing that keeps the pattern going during a pause extends it and does not lift the ramp: repeated spam placement can only ever slow a mailbox down.
 
 A landing at any other mail host never holds the ramp. Those hosts each run their own filter, so their spam folder says more about the server than about your mailbox; see [how spam placement is judged](#how-spam-placement-is-judged).
 
@@ -268,7 +311,7 @@ Nothing needs to be switched on and no health band has to trip first. That matte
 Placement slowdown and ramp pause have different windows. The drawer shows observed targets/holds. Lifecycle actions retain ramp history and restrictive holds rather than erasing negative evidence.
 
 <Callout type="info" title="Warmup and campaigns coexist">
-  Keep warmup on after campaigns start. A mailbox backing a live campaign drops to at most five warmup messages per day, leaving the campaign as primary traffic, and gets [recovery engagement](#recovery-engagement) on them, so it keeps receiving replies while most cold recipients do not answer. Five a day is also what keeps its [inbox placement](#pool-safety) measured, which needs 20 delivered warmup emails in seven days. When no live campaign uses the mailbox, warmup returns to its own ramp. Warmup does not make repetitive or unwanted copy safe: you still need real targeting, personalization, suppression, and unsubscribe support.
+  Keep warmup on after campaigns start. Warmup and campaign emails share the mailbox's minimum gap. On [Automatic volume](#automatic-and-manual-volume) warmup leaves the campaign the slots it needs and keeps at least three a day; whether that keeps [inbox placement](#pool-safety) measured depends on how many days a week the mailbox warms. On Manual your own ramp applies, so a high maximum leaves fewer slots for the campaign; the campaign estimate shows the split. While it backs a live campaign the mailbox gets [recovery engagement](#recovery-engagement) on its warmup, so it keeps receiving replies while most cold recipients do not answer. Turning warmup off or pausing it stops warmup mail, campaign or not. Warmup does not make repetitive or unwanted copy safe: you still need real targeting, personalization, suppression, and unsubscribe support.
 </Callout>
 
 </Fold>
@@ -292,7 +335,7 @@ Replies reach that share two ways:
 
 Together these hold the measured rate near the setting, including for busy mailboxes whose next send is almost always less than 45 minutes away and for mailboxes whose new threads often find no available recipient. Small send counts and a recent setting change can make it differ temporarily. The rate can fall short when eligible received mail is unavailable, threads have reached their message caps, or the partners that wrote to it can no longer receive. Reply selection proceeds in batches with recovery priority, continuing past messages with unavailable content or partners until it finds a usable reply or exhausts the candidates.
 
-A reply is not held to the recipient's daily receiving cap and does not count against it. The cap limits new threads into an inbox; a reply answers mail that inbox sent, so its own sending already bounds how many replies it can get, and a free mailbox's replies never take the share of a paying inbox's day that is kept for premium senders. Replies stop before a thread reaches its message cap so replies cannot answer replies indefinitely. A reply crosses the free and paid tiers like the mail it answers: a paid mailbox answers a free partner that wrote to it, and a free mailbox answers a paid one while it is healthy and its workspace is in good standing.
+A reply is not held to the recipient's daily receiving cap and does not count against it. The cap limits new threads into an inbox; a reply answers mail that inbox sent, so its own sending already bounds how many replies it can get, and a lower tier's replies never take the share of an inbox's day that is kept for the tiers above it. Replies stop before a thread reaches its message cap so replies cannot answer replies indefinitely. A reply crosses tiers like the mail it answers: a mailbox answers a lower-tier partner that wrote to it, and a lower-tier mailbox answers one in a higher tier while it is healthy and its workspace is in good standing.
 
 Scheduling respects windows, provider feedback, shared limits and spacing. Jitter distributes load, not human identities. Receiving participation allows probabilistic spam rescue, reads, importance and stars or flags on verified warmup messages. Filing and selected spam rescues are requested immediately; reads, importance and stars are durably scheduled after a randomized dwell. Current receiving permission and worker assignment are checked again at execution time. These actions are automation, not human feedback or a guaranteed reputation improvement.
 

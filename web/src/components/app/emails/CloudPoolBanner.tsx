@@ -68,7 +68,7 @@ export default function CloudPoolBanner() {
                                 ? "Cloud warmup status unavailable."
                                 : `${enrolled} of ${mailboxCount} mailboxes connected to Warmbly Cloud. ${active} warming.`}
                         </span>{" "}
-                        <span className="text-slate-500">{premium ? "Premium pool." : closed ? "Free, no new mailboxes." : "Free pool."}</span>
+                        <span className="text-slate-500">{premium ? "Regular pool." : closed ? "Free, no new mailboxes." : "Free pool."}</span>
                     </span>
                     <Link to="/app/settings/warmbly-cloud" className="shrink-0 text-[12px] font-medium text-sky-700 hover:text-sky-900 underline underline-offset-2">
                         Manage

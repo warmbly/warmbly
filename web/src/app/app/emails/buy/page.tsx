@@ -26,7 +26,7 @@ import usePartnerManaged from "@/hooks/usePartnerManaged";
 import { storePhotoFromProfile } from "@/lib/api/client/app/store/store";
 import { storeErrorCode } from "@/lib/buy/errors";
 import type { DomainSearchResult, Order, StoreDomain, StoreProvider, StoreStatus } from "@/lib/api/models/app/store/Store";
-import { cartReducer, DEFAULT_LIMITS, emptyCart, loadCart, saveCart, type CartLimits, type PriceBook } from "@/lib/buy/cart";
+import { cartReducer, DEFAULT_LIMITS, emptyCart, loadCart, saveCart, STORE_PROVIDERS, type CartLimits, type PriceBook } from "@/lib/buy/cart";
 import { ownedFromDomain } from "@/lib/buy/connection";
 import { EASE } from "@/lib/buy/motion";
 import { useAppStore } from "@/stores/useAppStore";
@@ -89,7 +89,9 @@ function Checkout({ status }: { status: StoreStatus }) {
         max: status.limits?.mailboxes_per_domain_max || DEFAULT_LIMITS.max,
         recommended: status.limits?.mailboxes_per_domain_recommended || DEFAULT_LIMITS.recommended,
     };
-    const providers = status.providers?.length ? status.providers : (["google", "microsoft"] as const).slice();
+    const providers = status.providers?.length ? status.providers : STORE_PROVIDERS.slice();
+    // A provider the store sells but cannot take orders for right now; every one while all mailbox ordering is paused.
+    const pausedProviders = STORE_PROVIDERS.filter((p) => status.mailbox_orders_paused || !providers.includes(p));
 
     const [cart, dispatch] = React.useReducer(cartReducer, undefined, () => loadCart(orgId) ?? emptyCart(person));
     React.useEffect(() => saveCart(orgId, cart), [orgId, cart]);
@@ -155,6 +157,14 @@ function Checkout({ status }: { status: StoreStatus }) {
                         A sending domain next to your main one, with Google or Microsoft mailboxes set up, connected and warming for you.
                     </p>
                 </div>
+                {status.mailbox_orders_paused && (
+                    <div role="status" className="rounded-lg border border-amber-200 bg-amber-50/60 px-3.5 py-2.5 flex items-start gap-2.5">
+                        <PauseCircleIcon className="w-4 h-4 text-amber-600 mt-px shrink-0" />
+                        <p className="text-[12px] text-amber-900 leading-relaxed">
+                            New mailboxes are paused for a short while and will be available again soon. You can still buy domains on their own.
+                        </p>
+                    </div>
+                )}
                 <DomainSearch
                     query={query}
                     onQuery={setQuery}
@@ -164,7 +174,7 @@ function Checkout({ status }: { status: StoreStatus }) {
                     atCost={status.domain_markup === "at_cost"}
                     hasOrder={cart.domains.length > 0}
                 />
-                <Senders cart={cart} dispatch={dispatch} limits={limits} providers={providers} photos={!!status.photos}
+                <Senders cart={cart} dispatch={dispatch} limits={limits} paused={pausedProviders} monthlyMicros={status.mailbox_monthly_micros} photos={!!status.photos}
                     profileUrl={profileUrl}
                     nudged={checkout.nudge > 0}
                 />

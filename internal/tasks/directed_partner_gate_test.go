@@ -99,7 +99,7 @@ func TestDirectedWarmupPartnerReplyAcrossTiers(t *testing.T) {
 		asked      []string
 		standing   models.WarmupHealthState
 	}{
-		{"a paid mailbox answers a borrowed free partner", "premium", "free", riskRepo{state: models.OrgRiskTrusted}, true, []string{"premium", "free"}, models.WarmupHealthHealthy},
+		{"a paid mailbox answers a borrowed free partner", "premium", "free", riskRepo{state: models.OrgRiskTrusted}, true, []string{"premium", "top", "free"}, models.WarmupHealthHealthy},
 		{"a free mailbox answers the paid one that borrowed it", "free", "premium", riskRepo{state: models.OrgRiskTrusted}, true, []string{"free", "premium"}, models.WarmupHealthHealthy},
 		{"a free mailbox on watch leaves a paying inbox unanswered", "free", "premium", riskRepo{state: models.OrgRiskTrusted}, false, []string{"free"}, models.WarmupHealthWatch},
 		{"a restricted workspace may not answer into a paying inbox", "free", "premium", riskRepo{state: models.OrgRiskRestricted}, false, []string{"free"}, models.WarmupHealthHealthy},

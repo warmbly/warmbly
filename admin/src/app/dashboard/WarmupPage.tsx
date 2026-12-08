@@ -3,7 +3,7 @@
 // access for one risky mailbox, so the page foregrounds:
 //
 //   1. Aggregate health (counts by state, avg spam-score & placement rate)
-//   2. Per-pool participant + blocked counts
+//   2. Per-pool participant + blocked counts, and per-tier placement and flows
 //   3. Blocked account list with unblock action
 //   4. Pending appeals with one-click approve/reject
 //
@@ -48,6 +48,7 @@ import {
 import {
     approveAppeal,
     getWarmupHealthSummary,
+    getWarmupTiers,
     listBlockedWarmupAccounts,
     listWarmupActions,
     listWarmupAppeals,
@@ -58,9 +59,11 @@ import {
 import type {
     AdminBlockedAccount,
     WarmupAppeal,
+    WarmupTiers,
 } from "@/lib/api/models/admin";
 import { TONE_DOT, TONE_TEXT, type Tone } from "@/lib/tones";
 import { cn } from "@/lib/utils";
+import { warmupPoolLabel, warmupPoolRank, warmupPoolTone } from "@/lib/warmupPools";
 
 // Hand-rolled table chrome, matching DataTable.
 const TABLE = "w-full border-collapse text-[13px]";
@@ -147,6 +150,8 @@ function Overview() {
             <Section title="Pools" className="mt-8 first:mt-8">
                 <PoolsList />
             </Section>
+
+            <TiersSection />
 
             <Section title="Blocked mailboxes">
                 <BlockedAccounts />
@@ -310,7 +315,7 @@ function PoolsList() {
     if (error) {
         return <ErrorState error={error} title="Failed to load pools" onRetry={() => refetch()} />;
     }
-    const pools = data ?? [];
+    const pools = [...(data ?? [])].sort((a, b) => warmupPoolRank(a.type) - warmupPoolRank(b.type));
 
     if (pools.length === 0) return <EmptyFrame icon={Inbox} title="No pools." />;
 
@@ -329,7 +334,7 @@ function PoolsList() {
                     {pools.map((p) => (
                         <tr key={p.type} className={TR}>
                             <td className={TD}>
-                                <StatusBadge tone={p.type === "premium" ? "strong" : "neutral"}>{cap(p.type)}</StatusBadge>
+                                <StatusBadge tone={warmupPoolTone(p.type)}>{warmupPoolLabel(p.type)}</StatusBadge>
                             </td>
                             <td className={cn(TD, "text-right tabular-nums")}>{p.total_participants.toLocaleString()}</td>
                             <td className={cn(TD, "text-right tabular-nums", TONE_TEXT.success)}>
@@ -349,6 +354,156 @@ function PoolsList() {
                 </tbody>
             </table>
         </TableFrame>
+    );
+}
+
+// Members and big-three placement per tier, and the new threads each tier
+// sent another, over the backend's placement window.
+function TiersSection() {
+    const { data, isLoading, error, refetch } = useQuery({
+        queryKey: ["admin", "warmup", "tiers"],
+        queryFn: getWarmupTiers,
+    });
+
+    const since = data?.since ? new Date(data.since) : null;
+    const description =
+        since && !Number.isNaN(since.getTime())
+            ? `Members, inbox rate at Google, Microsoft and Yahoo, and new threads between tiers since ${since.toLocaleDateString()}.`
+            : "Members, inbox rate at Google, Microsoft and Yahoo, and new threads between tiers.";
+
+    return (
+        <Section title="Tiers" description={description}>
+            {isLoading ? (
+                <Skeleton className="h-40 rounded-lg" />
+            ) : error ? (
+                <ErrorState error={error} title="Failed to load warmup tiers" onRetry={() => refetch()} />
+            ) : !data || (data.tiers.length === 0 && data.flows.length === 0) ? (
+                <EmptyFrame icon={Inbox} title="No tier activity yet." />
+            ) : (
+                <div className="grid gap-4 lg:grid-cols-2">
+                    <TierStats tiers={data.tiers} />
+                    <TierFlows flows={data.flows} />
+                </div>
+            )}
+        </Section>
+    );
+}
+
+const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : null);
+
+// Placement only watches at 10% spam and throttles at 20%, so the inbox
+// rate is toned against those two lines.
+function inboxTone(spamPct: number): Tone {
+    return spamPct >= 20 ? "orange" : spamPct >= 10 ? "warning" : "success";
+}
+
+function TierStats({ tiers }: { tiers: WarmupTiers["tiers"] }) {
+    const rows = [...tiers].sort((a, b) => warmupPoolRank(a.tier) - warmupPoolRank(b.tier));
+    return (
+        <Panel title="Per tier" description="Verified warmup deliveries at the big three" bodyClassName="p-0">
+            {rows.length === 0 ? (
+                <EmptyState icon={Inbox} title="No members." className="py-8" />
+            ) : (
+                <div className="overflow-x-auto">
+                    <table className={TABLE}>
+                        <thead>
+                            <tr className="border-b border-border">
+                                <th className={TH}>Tier</th>
+                                <th className={cn(TH, "text-right")}>Members</th>
+                                <th className={cn(TH, "text-right")}>Deliveries</th>
+                                <th className={cn(TH, "text-right")}>Inbox rate</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((t) => {
+                                const delivered = t.major_delivered ?? 0;
+                                const spam = t.major_spam ?? 0;
+                                const spamPct = pct(spam, delivered);
+                                return (
+                                    <tr key={t.tier} className={TR}>
+                                        <td className={TD}>
+                                            <StatusBadge tone={warmupPoolTone(t.tier)}>{warmupPoolLabel(t.tier)}</StatusBadge>
+                                        </td>
+                                        <td className={cn(TD, "text-right tabular-nums")}>
+                                            {(t.members ?? 0).toLocaleString()}
+                                        </td>
+                                        <td className={cn(TD, "text-right tabular-nums text-muted-foreground")}>
+                                            {delivered.toLocaleString()}
+                                        </td>
+                                        <td
+                                            className={cn(
+                                                TD,
+                                                "text-right font-medium tabular-nums",
+                                                spamPct === null ? "text-subtle-foreground" : TONE_TEXT[inboxTone(spamPct)],
+                                            )}
+                                            title={spamPct === null ? undefined : `${spam.toLocaleString()} in spam`}
+                                        >
+                                            {spamPct === null ? "No data" : `${(100 - spamPct).toFixed(1)}%`}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </Panel>
+    );
+}
+
+function TierFlows({ flows }: { flows: WarmupTiers["flows"] }) {
+    const rows = [...flows].sort(
+        (a, b) =>
+            warmupPoolRank(a.sender_tier) - warmupPoolRank(b.sender_tier) ||
+            warmupPoolRank(a.recipient_tier) - warmupPoolRank(b.recipient_tier),
+    );
+    return (
+        <Panel title="Between tiers" description="New threads sent, and how many verifiably arrived" bodyClassName="p-0">
+            {rows.length === 0 ? (
+                <EmptyState icon={Inbox} title="No new threads in the window." className="py-8" />
+            ) : (
+                <div className="overflow-x-auto">
+                    <table className={TABLE}>
+                        <thead>
+                            <tr className="border-b border-border">
+                                <th className={TH}>From</th>
+                                <th className={TH}>To</th>
+                                <th className={cn(TH, "text-right")}>Threads</th>
+                                <th className={cn(TH, "text-right")}>Arrived</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((f) => {
+                                const threads = f.threads ?? 0;
+                                const arrived = f.arrived ?? 0;
+                                const rate = pct(arrived, threads);
+                                return (
+                                    <tr key={`${f.sender_tier}:${f.recipient_tier}`} className={TR}>
+                                        <td className={TD}>
+                                            <StatusBadge tone={warmupPoolTone(f.sender_tier)}>
+                                                {warmupPoolLabel(f.sender_tier)}
+                                            </StatusBadge>
+                                        </td>
+                                        <td className={TD}>
+                                            <StatusBadge tone={warmupPoolTone(f.recipient_tier)}>
+                                                {warmupPoolLabel(f.recipient_tier)}
+                                            </StatusBadge>
+                                        </td>
+                                        <td className={cn(TD, "text-right tabular-nums")}>{threads.toLocaleString()}</td>
+                                        <td
+                                            className={cn(TD, "text-right tabular-nums text-muted-foreground")}
+                                            title={`${arrived.toLocaleString()} of ${threads.toLocaleString()}`}
+                                        >
+                                            {rate === null ? "No data" : `${rate.toFixed(1)}%`}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </Panel>
     );
 }
 

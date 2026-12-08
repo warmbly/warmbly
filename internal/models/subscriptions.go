@@ -88,6 +88,9 @@ type Plan struct {
 	AgencyAIAllowance    *Micro   `json:"-"`
 	AgencyAIAllowanceUSD *float64 `json:"agency_ai_allowance_usd,omitempty"`
 
+	// PremiumPoolIncluded is the Premium pool size the plan includes.
+	PremiumPoolIncluded int `json:"premium_pool_included"`
+
 	UpdatedAt time.Time `json:"updated_at"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -171,6 +174,9 @@ type Subscription struct {
 	ManagedPlanID *uuid.UUID `json:"managed_plan_id,omitempty"`
 	// ManagedByAgencyID is the agency whose subscription the grant mirrors.
 	ManagedByAgencyID *uuid.UUID `json:"managed_by_agency_id,omitempty"`
+	// PremiumPoolSize is the Premium pool size bought, charged by PremiumPoolStripeItemID; written only by the Premium pool paths.
+	PremiumPoolSize         int     `json:"premium_pool_size"`
+	PremiumPoolStripeItemID *string `json:"-"`
 	// Managed is IsManaged resolved server-side, carried on the base type so
 	// every endpoint that returns a subscription reports it. A granted plan
 	// never touches Stripe, so Status stays whatever it was ("incomplete" on a

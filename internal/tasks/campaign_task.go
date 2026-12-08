@@ -744,6 +744,17 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	s.warnOnWeakContent(ctx, orgID, campaign.ID, sequence.ID, sequence.Position+1,
 		subject, bodyHTML, bodyPlain, len(attachmentRefs))
 
+	// STEP 10.9: Add the signature before tracking, so its links are tracked
+	// and tagged like the body's and the open pixel sits under it.
+	if account.SignatureSync {
+		if bodyHTML != "" {
+			bodyHTML = AddSignature(bodyHTML, account.SignatureHTML, true)
+		}
+		if bodyPlain != "" {
+			bodyPlain = AddSignature(bodyPlain, account.SignaturePlain, false)
+		}
+	}
+
 	// STEP 11: Add tracking on the host resolveTrackingHost picks, and log any
 	// override that was configured but not verified so a customer whose links
 	// are not going through their own domain can see why.
@@ -791,18 +802,8 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		bodyPlain = TagPlainTextLinks(bodyPlain, CampaignUTM(campaign), trackingDomain)
 	}
 
-	// STEP 12: Add signature
-	if account.SignatureSync {
-		if bodyHTML != "" {
-			bodyHTML = AddSignature(bodyHTML, account.SignatureHTML, true)
-		}
-		if bodyPlain != "" {
-			bodyPlain = AddSignature(bodyPlain, account.SignaturePlain, false)
-		}
-	}
-
-	// STEP 12.5: Opt-out footer, after the signature and after click tracking
-	// so the link is never rewritten into a tracked ticket.
+	// STEP 12.5: Opt-out footer, after click tracking so the link is never
+	// rewritten into a tracked ticket.
 	bodyHTML, bodyPlain = appendOptOut(bodyHTML, bodyPlain, optOut, unsubscribeURL)
 
 	// STEP 12.75: Copy any embedded stylesheet onto the elements it matches.

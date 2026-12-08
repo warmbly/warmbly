@@ -11,6 +11,7 @@ export const AGENCY_PLAN_FEATURES: Record<string, string[]> = {
         "Everything in Agency",
         "No \"Powered by Warmbly\" on client pages",
         "Sending kept apart from other customers",
+        "1,000 Premium pool slots included",
         "Extra sends when you need them: 50,000 for $60",
     ],
 };

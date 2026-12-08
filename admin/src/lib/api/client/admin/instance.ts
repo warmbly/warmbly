@@ -176,6 +176,12 @@ export interface InstanceSettings {
     mailbox_signin?: {
         auto_vendor_reconnect: boolean;
     };
+    // Opens the Premium pool: the admission sweep runs and workspaces on
+    // Stripe billing may buy a size. Optional so an older backend that does
+    // not send the section reads as off, its default.
+    warmup?: {
+        premium_pool_enabled: boolean;
+    };
     // Inbox placement tests. The monthly allowances count tests on the
     // instance and cloud panels only, and a self-hosted instance does not
     // meter at all. Zero or negative on write resolves to the default. A test
