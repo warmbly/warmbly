@@ -1006,12 +1006,13 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		}
 		failureCode := campaignDispatchFailureCode(err)
 		s.taskRepo.RecordTaskFailure(ctx, taskID, "Send failed", err.Error())
+		// A send held back before it left is a postponement, not something to act on.
+		deferredMessage, deferred := models.AdmissionDeferredMessage(contact.Email, failureCode)
 		if s.campaignLogRepo != nil {
 			eventType, level := "email_failed", "error"
 			message := fmt.Sprintf("%s%s's email, will retry: %s", models.DispatchFailedLogPrefix, contact.Email, err.Error())
-			// A send held back before it left is a postponement, not something to act on.
-			if deferred, ok := models.AdmissionDeferredMessage(contact.Email, failureCode); ok {
-				eventType, level, message = "email_deferred", "info", deferred
+			if deferred {
+				eventType, level, message = "email_deferred", "info", deferredMessage
 			}
 			s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
 				CampaignID: campaign.ID,
@@ -1037,7 +1038,11 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 				"code":        failureCode,
 			})
 
-			s.streamingPublisher.PublishTaskProgress(ctx, s.sendProgress(ctx, campaign, taskID, contact, sequence, "failed", processedCount, totalEmails, totalContacts))
+			progressStatus := "failed"
+			if deferred {
+				progressStatus = "deferred"
+			}
+			s.streamingPublisher.PublishTaskProgress(ctx, s.sendProgress(ctx, campaign, taskID, contact, sequence, progressStatus, processedCount, totalEmails, totalContacts))
 		}
 		// The pass ends here, and the campaign's next one follows shortly
 		// rather than waiting on the reconciler: it re-picks a mailbox, and one
