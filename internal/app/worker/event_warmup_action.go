@@ -572,6 +572,14 @@ func (w *WorkerService) runImapWarmupActions(ctx context.Context, mail *wmail.WM
 			// A message already in the destination is not moved, and its UID is
 			// still good for the actions after this one.
 			did, err := imapClient.MoveToFolder(ctx, boxName, dst, uid)
+			if errors.Is(err, imap.ErrNoSingleMessageDelete) {
+				// Never retried: the server cannot move one message without expunging others, so the mail stays where it landed.
+				if _, logged := w.unfileableMailboxes.LoadOrStore(action.EmailID, struct{}{}); !logged {
+					log.Warn().Str("email_id", action.EmailID.String()).
+						Msg("Warmup mail left in place: the IMAP server offers neither MOVE nor UIDPLUS")
+				}
+				continue
+			}
 			if err != nil {
 				return fmt.Errorf("file warmup message (IMAP): %w", err)
 			}
