@@ -58,6 +58,10 @@ func ParseMIME(raw []byte) Report {
 			}
 			for _, group := range reBlankLine.Split(string(body), -1) {
 				result := Parse(group)
+				// Within one recipient group an explicit 4.x.x Status stays transient, whatever its diagnostic says.
+				if m := reStatus.FindStringSubmatch(group); m != nil && m[1] == "4" {
+					continue
+				}
 				if result.Permanent {
 					report = result
 					break
