@@ -324,6 +324,13 @@ func (s *Service) ConnectDomain(ctx context.Context, orgID uuid.UUID, in Connect
 	if err := s.ensureAccount(ctx, orgID); err != nil {
 		return nil, err
 	}
+	if method == graphkit.ConnectionManual {
+		// Only a lookup that names Cloudflare refuses; an unknown host keeps the manual way open.
+		if l, lerr := s.api().LookupDomain(ctx, externalID(orgID), name); lerr == nil && l.DNSProvider.CanConnectCloudflare() {
+			return nil, errx.NewWithIdentifier(errx.Unprocessable, CodeCloudflareConnectRequired,
+				"The DNS for "+name+" is in Cloudflare. Connect your Cloudflare account and Warmbly adds the records there for you.")
+		}
+	}
 	gid := ""
 	if method == graphkit.ConnectionCloudflare {
 		if gid, err = s.graphkitDNSConnection(ctx, orgID, *in.CloudflareAccountID); err != nil {

@@ -65,16 +65,23 @@ func recordsNoticeText(typ, name string, dr *graphkit.DomainRecords) (title, bod
 	if len(missing) != 1 {
 		n += "s"
 	}
+	p := dr.Domain.DNSProvider
+	if p.CanConnectCloudflare() {
+		// Cloudflare: the workspace connects the account and Warmbly writes the records, so the notice asks
+		// for that and lists nothing to type in. The records stay on the domain's page for anyone who wants them.
+		title = "Connect Cloudflare to finish setting up " + name
+		if dr.Reminder > 0 {
+			title = "Reminder: connect Cloudflare to finish setting up " + name
+		}
+		return title, "The DNS for " + name + " is in Cloudflare. Connect your Cloudflare account in Warmbly, by signing in with Cloudflare or pasting an API token, " +
+			"and Warmbly adds the " + n + " its mailboxes need. It takes about a minute, and nothing else in your Cloudflare account changes.", true
+	}
 	title = "Add " + n + " to finish setting up " + name
 	if dr.Reminder > 0 {
 		title = "Reminder: " + name + " still needs " + n
 	}
-	p := dr.Domain.DNSProvider
 	var b strings.Builder
 	switch {
-	case p.CanConnectCloudflare():
-		connect = true
-		b.WriteString("The DNS for " + name + " is at Cloudflare. Connect your Cloudflare account in Warmbly and it adds these records for you, or add them yourself:")
 	case p != nil:
 		b.WriteString("Add these records for " + name + " at " + p.Name + ", where its DNS is hosted:")
 	default:
@@ -89,7 +96,7 @@ func recordsNoticeText(typ, name string, dr *graphkit.DomainRecords) (title, bod
 		b.WriteString("\n" + r.Content + "\n")
 	}
 	b.WriteString("\n@ means " + name + " itself.")
-	if p != nil && p.HelpURL != nil && !connect {
+	if p != nil && p.HelpURL != nil {
 		b.WriteString(" " + p.Name + "'s guide: " + *p.HelpURL)
 	}
 	return title, b.String(), connect

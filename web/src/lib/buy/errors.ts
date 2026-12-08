@@ -59,6 +59,7 @@ const COPY: Record<string, string> = {
     cloudflare_sign_in_unavailable: "Signing in with Cloudflare is not available right now. Connect with an API token instead.",
     cloudflare_in_use: "A domain is still connected through this Cloudflare account. Remove that domain first.",
     connection_unchangeable: "This domain cannot switch that way now. Refresh to see where it stands.",
+    cloudflare_connect_required: "The DNS for this domain is in Cloudflare. Connect your Cloudflare account and Warmbly adds the records there for you.",
     sign_in_unavailable: "This mailbox has no sign-in to show.",
     store_managed_by_partner: "This workspace's domains and mailboxes are bought through its partner.",
     store_state_conflict: "That cannot be done right now. Refresh to see where it stands.",
