@@ -137,13 +137,14 @@ func (s *Service) billMailboxes(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// billOrg runs a workspace's mailbox billing: a charge left half done is
-// finished under its own key, the billing run charges what its window holds,
-// and between runs an unpaid charge is tried again once a day (at once when
-// retryNow, after the card changed). One batch that cannot finish never holds
-// up the rest.
+// billOrg runs a workspace's mailbox billing: mailboxes move to their plan's
+// price, a charge left half done is finished under its own key, the billing
+// run charges what its window holds, and between runs an unpaid charge is
+// tried again once a day (at once when retryNow, after the card changed). One
+// batch that cannot finish never holds up the rest.
 func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) error {
 	now, lead := s.now(), s.billLead(ctx)
+	s.retier(ctx, orgID)
 	var errs []error
 	keys, err := s.Repo.PendingChargeKeys(ctx, orgID, now.Add(-replayAfter))
 	if err == nil {

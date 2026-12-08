@@ -221,8 +221,12 @@ export interface InstanceSettings {
 }
 
 export interface StoreSettings {
-    /** What a workspace pays per mailbox per month, any provider, in micro-USD. */
+    /** What a workspace pays per mailbox per month, any provider, on every plan but the agency ones, in micro-USD. */
     mailbox_monthly_micros: number;
+    /** The same price on the Agency plan and its client workspaces. Absent from an older backend. */
+    mailbox_agency_micros?: number;
+    /** The same price on the Agency Pro plan and its client workspaces. */
+    mailbox_agency_pro_micros?: number;
     /** Added to the wholesale domain price, as a whole percent. */
     domain_markup_percent: number;
     /** Added to every domain price after the percent, in micro-USD. */

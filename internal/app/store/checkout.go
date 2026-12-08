@@ -105,9 +105,9 @@ func cleanItems(in []graphkit.QuoteItem) ([]graphkit.QuoteItem, bool, error) {
 	return out, hasDomain, nil
 }
 
-// retailQuote prices a GraphKit quote for the buyer.
-func retailQuote(r instancesettings.StoreRetail, q *graphkit.Quote, items []graphkit.QuoteItem) quoteSnapshot {
-	snap := quoteSnapshot{GraphKitQuoteID: q.ID, Items: items, Wholesale: q.Lines, MailboxMonthly: r.MailboxMonthly(), ExpiresAt: q.ExpiresAt}
+// retailQuote prices a GraphKit quote for the buyer, with mailboxes at monthly, the price on the buyer's plan.
+func retailQuote(r instancesettings.StoreRetail, monthly int64, q *graphkit.Quote, items []graphkit.QuoteItem) quoteSnapshot {
+	snap := quoteSnapshot{GraphKitQuoteID: q.ID, Items: items, Wholesale: q.Lines, MailboxMonthly: monthly, ExpiresAt: q.ExpiresAt}
 	for _, l := range q.Lines {
 		line := QuoteLine{Type: l.Type, Domain: l.Domain, Years: l.Years, Provider: l.Provider, Count: l.Count, NameserversChange: l.NameserversChange}
 		if l.AdminEmail != "" {
@@ -121,7 +121,7 @@ func retailQuote(r instancesettings.StoreRetail, q *graphkit.Quote, items []grap
 			line.RenewMicros = retailDomain(r, l.RenewMicros)
 			snap.RenewalMicros += line.RenewMicros
 		case graphkit.ItemMailboxes:
-			line.MonthlyMicros = r.MailboxMonthly()
+			line.MonthlyMicros = monthly
 			line.AmountMicros = int64(l.Count) * line.MonthlyMicros
 			snap.RecurringMicros += line.AmountMicros
 		}
@@ -219,7 +219,11 @@ func (s *Service) quote(ctx context.Context, orgID uuid.UUID, items []graphkit.Q
 	if gerr != nil {
 		return quoteSnapshot{}, uuid.Nil, s.upstream(ctx, "quote", gerr)
 	}
-	snap := retailQuote(s.retail(ctx), q, items)
+	monthly, err := s.mailboxMonthly(ctx, orgID)
+	if err != nil {
+		return quoteSnapshot{}, uuid.Nil, err
+	}
+	snap := retailQuote(s.retail(ctx), monthly, q, items)
 	snap.Photos, snap.Signatures = photos, sigs
 	raw, _ := json.Marshal(snap)
 	if err := s.Repo.CreateQuote(ctx, &models.StoreQuote{ID: id, OrganizationID: orgID, GraphKitQuoteID: q.ID, Snapshot: raw, ExpiresAt: q.ExpiresAt}); err != nil {
