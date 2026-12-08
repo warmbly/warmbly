@@ -283,6 +283,15 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 				return nil
 			}
 			if cerr := s.completeCampaign(ctx, campaign, completionReason(err)); cerr != nil {
+				if errors.Is(cerr, repository.ErrCampaignSendsSettling) {
+					// A step was given back moments ago; a later pass routes it.
+					if terr := s.createCampaignTask(ctx, campaign.ID, taskRecord.EmailAccountID, time.Now().Add(config.CampaignTickRetrySeconds*time.Second)); terr != nil {
+						log.Warn().Err(terr).Str("campaign_id", campaign.ID.String()).Msg("could not schedule the pass after a refused completion")
+					}
+					s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
+					executionStatus = "completed"
+					return nil
+				}
 				log.Warn().Err(cerr).Str("campaign_id", campaign.ID.String()).Msg("Failed to mark campaign completed")
 			}
 			if s.campaignLogRepo != nil {
@@ -465,6 +474,12 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// outgoing connection, so the contact drops out of routing afterwards while
 	// the campaign keeps processing other contacts.
 	if sequence.Kind != "email" {
+		// Routing continues from the latest stamped step, so a node stamped while
+		// the email before it is unconfirmed would strand that email if it is given back.
+		if s.holdForThreadParent(ctx, campaign, contact, sequence, taskID, accountID, nextTime) {
+			executionStatus = "completed"
+			return nil
+		}
 		var cfg models.ActionConfig
 		if len(sequence.Action) > 0 {
 			_ = json.Unmarshal(sequence.Action, &cfg)
@@ -1916,31 +1931,32 @@ func (s *tasksService) endReleasedSend(ctx context.Context, campaign *Campaign, 
 	}
 }
 
-// holdForThreadParent holds a step that replies in the lead's thread while an
-// earlier email to them has no confirmed outcome, and reports whether it did.
-// The latest email recorded as never sent is given back and offered again first. A
-// lookup that fails holds the step too: an unknown parent is not an absent one.
+// holdForThreadParent holds a step that replies in the lead's thread, or any
+// non-email node, while an earlier email to them has no confirmed outcome, and
+// reports whether it did. The latest email recorded as never sent is given back
+// and offered again first. A lookup that fails holds the step too: an unknown
+// parent is not an absent one.
 func (s *tasksService) holdForThreadParent(ctx context.Context, campaign *models.Campaign, contact *models.Contact, sequence *Sequence, taskID, accountID uuid.UUID, nextTime time.Time) bool {
 	state, err := s.campaignProgressRepo.ResolveThreadParent(ctx, campaign.ID, contact.ID, sequence.ID)
 	now := time.Now().UTC()
 	logger := log.With().Str("campaign_id", campaign.ID.String()).Str("contact_id", contact.ID.String()).Str("sequence_id", sequence.ID.String()).Logger()
 	switch {
 	case err != nil:
-		logger.Warn().Err(err).Msg("could not check the email this step replies to; holding the reply")
+		logger.Warn().Err(err).Msg("could not check the email before this step; holding the step")
 	case state.WalkedBack > 0:
-		logger.Info().Int("walked_back", state.WalkedBack).Msg("the lead's latest email was never sent; it is offered again before the reply")
+		logger.Info().Int("walked_back", state.WalkedBack).Msg("the lead's latest email was never sent; it is offered again before the next step")
 		if s.campaignLogRepo != nil {
 			_ = s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{CampaignID: campaign.ID, EventType: "email_deferred",
-				Message:  fmt.Sprintf("The follow-up to %s waits: the email before it was never sent, so that email is offered again first.", contact.Email),
+				Message:  fmt.Sprintf("The next step for %s waits: the email before it was never sent, so that email is offered again first.", contactLabel(contact)),
 				Metadata: map[string]interface{}{"level": "info", "code": "THREAD_PARENT_UNSENT", "contact_id": contact.ID.String(), "sequence_id": sequence.ID.String()}})
 		}
 	case state.PendingSince != nil:
 		if now.Sub(*state.PendingSince) >= config.CampaignThreadParentWarnAfterMinutes*time.Minute {
-			logger.Warn().Time("pending_since", *state.PendingSince).Msg("a reply has waited past its timeout for the email it answers to be confirmed")
+			logger.Warn().Time("pending_since", *state.PendingSince).Msg("a step is held behind an email whose hand-off is still unconfirmed past its timeout")
 			if s.campaignLogRepo != nil {
 				key := contact.ID.String() + ":" + sequence.ID.String()
 				_, _ = s.campaignLogRepo.CreateLogOnce(ctx, &repository.CampaignLogEntry{CampaignID: campaign.ID, EventType: "email_deferred",
-					Message:  fmt.Sprintf("The follow-up to %s is waiting: the email it replies to has not been confirmed as sent yet.", contact.Email),
+					Message:  fmt.Sprintf("The next step for %s is waiting: the email before it has not been confirmed as sent yet.", contactLabel(contact)),
 					Metadata: map[string]interface{}{"level": "warn", "code": "THREAD_PARENT_UNCONFIRMED", "contact_id": contact.ID.String(), "sequence_id": sequence.ID.String(), "thread_parent": key}},
 					"thread_parent", key, *state.PendingSince)
 			}
@@ -1950,11 +1966,11 @@ func (s *tasksService) holdForThreadParent(ctx context.Context, campaign *models
 	}
 	resumeAt := nextTime
 	if derr := s.campaignProgressRepo.DeferStep(ctx, campaign.ID, contact.ID, sequence.ID, now.Add(config.CampaignThreadParentRecheckSeconds*time.Second)); derr != nil {
-		logger.Warn().Err(derr).Msg("could not hold the reply; the next pass looks again")
+		logger.Warn().Err(derr).Msg("could not hold the step; the next pass looks again")
 		resumeAt = now.Add(config.CampaignThreadParentRecheckSeconds * time.Second)
 	}
 	if cerr := s.createCampaignTask(ctx, campaign.ID, accountID, resumeAt); cerr != nil {
-		logger.Warn().Err(cerr).Msg("could not schedule the next pass after holding a reply")
+		logger.Warn().Err(cerr).Msg("could not schedule the next pass after holding a step")
 	}
 	s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
 	return true

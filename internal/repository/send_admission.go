@@ -679,6 +679,11 @@ func (r *taskRepository) releaseOutbound(ctx context.Context, task, mailbox, wor
 
 // logReleasedCampaignSend reopens the campaign and records why a walked-back step did not go out.
 func logReleasedCampaignSend(ctx context.Context, tx pgx.Tx, task, mailbox, campaign, contact, sequence uuid.UUID, reason error, recordedSent bool) error {
+	// The row lock orders this release against MarkCompleted: a completion that
+	// commits first is reopened here, one that waits sees this walk-back.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM campaigns WHERE id=$1 FOR NO KEY UPDATE`, campaign); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `UPDATE campaigns SET status='active',last_status_change_at=NOW(),updated_at=NOW() WHERE id=$1 AND status='completed'`, campaign); err != nil {
 		return err
 	}
