@@ -154,6 +154,8 @@ type OAuthAuthorizedApp struct {
 	Scopes        uint64     `json:"scopes"`
 	AuthorizedAt  time.Time  `json:"authorized_at"`
 	LastUsedAt    *time.Time `json:"last_used_at,omitempty"`
+	// SelfRegistered marks a client that registered itself (RFC 7591), which is how MCP agents connect.
+	SelfRegistered bool `json:"self_registered"`
 }
 
 // OAuthMemberAuthorization is one member's live authorization of an app, as a workspace admin sees it.

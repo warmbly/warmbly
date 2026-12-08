@@ -11,6 +11,12 @@ Warmbly speaks the [Model Context Protocol](https://modelcontextprotocol.io). Po
 
 There are two ways to connect. OAuth is the one-command path: you run a single `add` command, approve access in the browser, and the client holds a short-lived token it can refresh. An API key is the static path: you mint a key and paste it into the client config. Both reach the exact same tools, gated the exact same way.
 
+## Connect from the dashboard
+
+The quickest way is **Copy setup prompt** in the dashboard header. It copies a prompt with your instance's MCP address and the setup command for Claude Code, Codex, Cursor and VS Code. Paste it into your agent, and the agent adds the server and opens the sign-in page for you to approve. The prompt holds no key or token.
+
+The menu waits for up to 10 minutes after you copy, and shows the agent as soon as it signs in. From then on, the header shows your connected agents and when each last worked. It also has a way to connect another one.
+
 ## Connect with OAuth
 
 This is the recommended path. You do not paste a key anywhere: the client discovers Warmbly's authorization server, opens a browser for you to sign in and approve the scopes, and stores the resulting token itself.
