@@ -383,20 +383,21 @@ func checkSendRecipients(ctx context.Context, tx pgx.Tx, task, org uuid.UUID, la
 	return &RecipientSuppressedError{Address: match}
 }
 
+// checkMailboxSendingPlan reads today's plan in the mailbox's current timezone, as the scheduler does, never the zone it was rolled in.
 func checkMailboxSendingPlan(ctx context.Context, tx pgx.Tx, task, mailbox uuid.UUID) error {
 	var allowed bool
 	err := tx.QueryRow(ctx, `SELECT NOT COALESCE(b.enabled,false) OR (p.email_account_id IS NOT NULL
 	 AND p.is_working_day
-	 AND EXTRACT(EPOCH FROM (NOW() AT TIME ZONE p.timezone)::time)/60>=p.work_start_minute
-	 AND EXTRACT(EPOCH FROM (NOW() AT TIME ZONE p.timezone)::time)/60<p.work_end_minute
-	 AND (p.lunch_start_minute IS NULL OR EXTRACT(EPOCH FROM (NOW() AT TIME ZONE p.timezone)::time)/60<p.lunch_start_minute
-	 OR EXTRACT(EPOCH FROM (NOW() AT TIME ZONE p.timezone)::time)/60>=p.lunch_end_minute)
-	 AND (SELECT COUNT(*)<p.daily_limit AND COUNT(*) FILTER(WHERE t.completed_at>=date_trunc('hour',NOW() AT TIME ZONE p.timezone) AT TIME ZONE p.timezone)<p.hourly_limit
+	 AND m.minute>=p.work_start_minute AND m.minute<p.work_end_minute
+	 AND (p.lunch_start_minute IS NULL OR m.minute<p.lunch_start_minute OR m.minute>=p.lunch_end_minute)
+	 AND (SELECT COUNT(*)<p.daily_limit AND COUNT(*) FILTER(WHERE t.completed_at>=date_trunc('hour',NOW() AT TIME ZONE z.zone) AT TIME ZONE z.zone)<p.hourly_limit
 	 FROM tasks t WHERE t.email_account_id=ea.id AND t.id<>$2 AND t.task_type IN ('campaign','placement') AND `+taskConsumesSendBudget+`
-	 AND (t.completed_at AT TIME ZONE p.timezone)::date=p.plan_date AND `+taskDispatchedEmail+`))
+	 AND (t.completed_at AT TIME ZONE z.zone)::date=p.plan_date AND `+taskDispatchedEmail+`))
 	 FROM email_accounts ea JOIN organizations o ON o.id=ea.organization_id
+	 CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC') AS zone) z
+	 CROSS JOIN LATERAL (SELECT EXTRACT(EPOCH FROM (NOW() AT TIME ZONE z.zone)::time)/60 AS minute) m
 	 LEFT JOIN email_account_behavior b ON b.email_account_id=ea.id
-	 LEFT JOIN email_account_daily_plan p ON p.email_account_id=ea.id AND p.plan_date=(NOW() AT TIME ZONE COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC'))::date
+	 LEFT JOIN email_account_daily_plan p ON p.email_account_id=ea.id AND p.plan_date=(NOW() AT TIME ZONE z.zone)::date
 	 WHERE ea.id=$1`, mailbox, task).Scan(&allowed)
 	if err != nil {
 		return err
