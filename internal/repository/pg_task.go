@@ -197,6 +197,9 @@ type TaskRepository interface {
 	// answer earlier, never delay work it had already planned.
 	DirectPendingWarmupTask(ctx context.Context, accountID, targetAccountID uuid.UUID, at time.Time) (bool, error)
 	UpdateTaskStatusWithLock(ctx context.Context, taskID uuid.UUID, status string) error
+	// CompleteSendTask marks a handed-off send completed unless its send was
+	// released meanwhile, and reports whether it did.
+	CompleteSendTask(ctx context.Context, taskID uuid.UUID) (bool, error)
 	UpdateTaskMessageID(ctx context.Context, taskID uuid.UUID, messageID string) error
 	UpdateTaskThreadID(ctx context.Context, taskID uuid.UUID, threadID string) error
 	// UpdateTaskEmailAccount repoints a task at the mailbox it is actually
@@ -1216,6 +1219,20 @@ func (r *taskRepository) UpdateTaskStatusWithLock(ctx context.Context, taskID uu
 	}
 
 	return tx.Commit(ctx)
+}
+
+// CompleteSendTask is the completion write after a send is handed off. A
+// release from the start gate may land first and cancel the task; it stands.
+func (r *taskRepository) CompleteSendTask(ctx context.Context, taskID uuid.UUID) (bool, error) {
+	tag, err := r.db.Exec(ctx, `
+		UPDATE tasks
+		SET status = 'completed', updated_at = NOW(), completed_at = NOW()
+		WHERE id = $1 AND status IN ('active', 'completed') AND send_released_at IS NULL
+	`, taskID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // UpdateTaskMessageID persists the outbound Message-ID on the task row. Warmup

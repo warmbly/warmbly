@@ -274,6 +274,14 @@ const (
 	// it must stay well clear of a slow provider handshake.
 	CampaignSendReclaimAfterMinutes = 30
 
+	// CampaignThreadParentRecheckSeconds is how soon a step replying in a thread
+	// looks again while the email it answers has no confirmed outcome.
+	CampaignThreadParentRecheckSeconds = 120
+
+	// CampaignThreadParentWarnAfterMinutes is how long a reply may wait on its
+	// parent's outcome before the wait is logged as a warning.
+	CampaignThreadParentWarnAfterMinutes = CampaignSendReclaimAfterMinutes
+
 	// MailboxUnreachableSwitchOffHours is how long a custom-server mailbox may go without one successful sync or send,
 	// while its server keeps refusing the connection, before Warmbly switches it off instead of retrying forever.
 	MailboxUnreachableSwitchOffHours = 72

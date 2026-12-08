@@ -3,10 +3,12 @@ package tasks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/scheduler"
 )
 
@@ -65,7 +67,7 @@ func (s *tasksService) ValidateOutboundExecution(ctx context.Context, taskID uui
 			return err
 		}
 		if at.After(now) {
-			return errors.New("send outside current calendar or pacing")
+			return fmt.Errorf("%w (not before %s)", repository.ErrSendNotDue, at.UTC().Format(time.RFC3339))
 		}
 	}
 	return nil
