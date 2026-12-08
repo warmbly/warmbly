@@ -1391,6 +1391,9 @@ NATSEOF
     environment:
       API_HOST: "0.0.0.0:8080"
       GIN_MODE: release
+      # Required at boot; the .env can override either.
+      GEODB_PATH: \${GEODB_PATH:-/app/data/GeoLite2-City.mmdb}
+      EMAIL_NAME: \${EMAIL_NAME:-Warmbly}
     volumes:
       - \${WARMBLY_BLOBS}:/data/blobs
     depends_on:$(depends_infra)
@@ -1405,6 +1408,9 @@ NATSEOF
   consumer:
     <<: *app
     image: \${WARMBLY_IMAGE_PREFIX}/consumer:\${WARMBLY_TAG}
+    environment:
+      GEODB_PATH: \${GEODB_PATH:-/app/data/GeoLite2-City.mmdb}
+      EMAIL_NAME: \${EMAIL_NAME:-Warmbly}
     volumes:
       - \${WARMBLY_BLOBS}:/data/blobs
     depends_on:
