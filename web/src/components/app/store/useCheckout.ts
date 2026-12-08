@@ -1,5 +1,6 @@
-// Everything the order summary decides: the live quote, the registrant saved quietly behind it, the card
-// saved in the page, and one Pay that does all of it in order. The total on screen is the one sent; a price
+// Everything the order summary decides: the live quote, the registrant saved quietly behind it, the balance
+// that pays and what tops it up, and one Pay that does all of it in order. No card is typed here: a saved card
+// tops the balance up, and without one Stripe's own page takes it. The total on screen is the one sent; a price
 // that moved is shown and waits for another press, never paid on its own.
 import React from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -9,17 +10,16 @@ import useDebouncedValue from "@/hooks/useDebouncedValue";
 import { useUserProfile } from "@/hooks/context/user";
 import { usePermission } from "@/hooks/usePermission";
 import type { AppError } from "@/lib/api/client/normalizeError";
-import { adoptCardSetup, topUpBalance } from "@/lib/api/client/app/subscription/balance";
+import { topUpBalance } from "@/lib/api/client/app/subscription/balance";
 import { balanceQuery, useAddPaymentMethod, useBalance } from "@/lib/api/hooks/app/subscription/useBalance";
 import { quoteQuery, STORE_KEY, useCreateOrder, useQuote, useSaveRegistrant } from "@/lib/api/hooks/app/store/useStore";
 import type { CreateOrderRequest, Order, Quote, Registrant, StoreCard, StoreStatus } from "@/lib/api/models/app/store/Store";
 import { addressIssue, cartBlocker, cartEstimate, forwardIssue, orderForwarding, quoteItems, registersDomain, sendersIssue, type Cart, type PriceBook } from "@/lib/buy/cart";
-import { payBlocker, payChecklist, payLabel, paymentPlan, withTopUp, type CardEntry, type PaymentPlan, type ReloadView } from "@/lib/buy/checkout";
+import { payBlocker, payChecklist, payLabel, paymentPlan, shortfall, withTopUp, type PaymentPlan, type ReloadView } from "@/lib/buy/checkout";
 import { isPlanRequired, refusedRegistrantFields, repricedQuote, storeErrorCode, storeErrorMessage } from "@/lib/buy/errors";
-import { blankRegistrant, registrantComplete, registrantGaps, type RegistrantField } from "@/lib/buy/registrant";
+import { blankRegistrant, registrantComplete, registrantForForm, registrantForSave, registrantGaps, type RegistrantField } from "@/lib/buy/registrant";
 import { resumeKey, saveResume, settleResume, takeResume } from "@/lib/buy/resume";
 import { minFundUsd, nextPresetAbove } from "@/components/app/billing/funds";
-import type { CardFieldHandle, CardFieldState } from "./CardField";
 
 // Answers that end a request without running it free its idempotency key; anything else is final for that key.
 const KEY_FREED = new Set([401, 403, 429]);
@@ -28,8 +28,13 @@ const DOMAIN_REFUSED = new Set(["domain_unavailable", "domain_premium", "tld_uns
 const QUOTE_DEBOUNCE_MS = 450;
 // A registrant finished by hand is saved once the typing stops.
 const REGISTRANT_DEBOUNCE_MS = 800;
+// Back from Stripe, the saved card lands by webhook; an order placed before it is asked again a few times.
+const CARD_LANDING_TRIES = 5;
+const CARD_LANDING_WAIT_MS = 1500;
 
-export type Busy = null | "pricing" | "card" | "paying" | "redirecting";
+export type Busy = null | "pricing" | "adding" | "paying" | "redirecting";
+
+type Placed = "placed" | "needs_card" | "failed";
 
 const nonBlank = (o: object | null | undefined) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => typeof v === "string" && v.trim()));
 
@@ -69,8 +74,10 @@ export function useCheckout({
     // ---- registrant: saved quietly from billing details and the account; asked for only where it has gaps ----
     const seed = React.useCallback(
         (): Registrant =>
-            status.registrant ??
-            blankRegistrant({ first_name: user?.first_name ?? "", last_name: user?.last_name ?? "", email: user?.email ?? "", ...nonBlank(status.registrant_prefill) }),
+            registrantForForm(
+                status.registrant ??
+                    blankRegistrant({ first_name: user?.first_name ?? "", last_name: user?.last_name ?? "", email: user?.email ?? "", ...nonBlank(status.registrant_prefill) }),
+            ),
         [status.registrant, status.registrant_prefill, user?.first_name, user?.last_name, user?.email],
     );
     const [registrant, setRegistrant] = React.useState<Registrant>(seed);
@@ -116,10 +123,11 @@ export function useCheckout({
     const { mutate: saveRegistrantQuietly } = saveRegistrant;
     React.useEffect(() => {
         if (!registrantNeeded || refused.length > 0 || !canPay || !registrantComplete(settledRegistrant)) return;
-        const key = JSON.stringify(settledRegistrant);
+        const body = registrantForSave(settledRegistrant);
+        const key = JSON.stringify(body);
         if (savedFor.current === key) return;
         savedFor.current = key;
-        saveRegistrantQuietly(settledRegistrant, { onSuccess: () => setRegistrantError(null), onError: refuseRegistrant });
+        saveRegistrantQuietly(body, { onSuccess: () => setRegistrantError(null), onError: refuseRegistrant });
     }, [settledRegistrant, registrantNeeded, refused.length, canPay, refuseRegistrant, saveRegistrantQuietly]);
 
     // ---- quote ----
@@ -153,21 +161,17 @@ export function useCheckout({
     const monthly = q?.recurring_monthly_micros ?? estimate?.monthly ?? 0;
     const yearly = q?.yearly_domain_renewal_micros ?? estimate?.yearly ?? null;
 
-    // ---- payment: the balance first, then the card, and whether a card is asked for at all ----
+    // ---- payment: the balance pays; when it is short, the saved card (or one added on Stripe's page) tops it up ----
     const savedCard: StoreCard | null = q?.payment.card ?? status.balance?.card ?? null;
     const balance = q?.payment.balance_micros ?? status.balance?.balance_micros ?? 0;
     const basePlan: PaymentPlan | null = metered ? paymentPlan(q?.payment, balance, due) : null;
-    // A short balance can take a round preset instead of the bare shortfall; the rest stays on the balance.
-    const topUpOffer = basePlan && !basePlan.balanceCovers && basePlan.cardCharge > 0 && canPay ? nextPresetAbove(basePlan.cardCharge / 1_000_000) : null;
+    // A saved card can top up a round preset instead of the bare shortfall; the rest stays on the balance.
+    const topUpOffer = basePlan && !basePlan.balanceCovers && basePlan.cardCharge > 0 && canPay && savedCard ? nextPresetAbove(basePlan.cardCharge / 1_000_000) : null;
     const [topUpTo, setTopUpTo] = React.useState<number | null>(null);
     const topUp = topUpTo !== null && topUpTo === topUpOffer ? topUpTo : null;
     const plan: PaymentPlan | null = basePlan && topUp ? withTopUp(basePlan, topUp * 1_000_000, due) : basePlan;
-    const [cardState, setCardState] = React.useState<CardFieldState>({ status: "loading", complete: false });
-    const cardRef = React.useRef<CardFieldHandle>(null);
-    const publishableKey = status.stripe_publishable_key ?? "";
-    const cardEntry: CardEntry = publishableKey && cardState.status !== "failed" ? "inline" : "redirect";
+    const short = plan ? shortfall(plan, balance, due) : null;
     const wantsCard = metered && canPay && !planNeeded && !savedCard && cart.domains.length > 0 && !plan?.balanceCovers;
-    const showCardField = wantsCard && !!publishableKey;
 
     // The first purchase turns the automatic top-up on unless switched off here; one already on is shown, not offered.
     const reloadNow = useBalance(metered && canPay).data?.auto_reload?.enabled ?? false;
@@ -197,7 +201,6 @@ export function useCheckout({
         planNeeded: planNeeded || planFromQuote,
         canPay,
         registrantMissing: registrantNeeded && gaps.length > 0,
-        cardIncomplete: showCardField && cardEntry === "inline" && !cardState.complete,
         quoteProblem: domainRefused ? quoteProblem : null,
     });
     const checklist = payChecklist({
@@ -206,31 +209,27 @@ export function useCheckout({
         addressesOk: !addressIssue(cart),
         forwardOk: !forwardIssue(cart),
         registrantOk: registrantNeeded ? gaps.length === 0 : null,
-        cardOk: showCardField && cardEntry === "inline" ? cardState.complete : null,
     });
-    const label = payLabel({
-        metered,
-        due: plan && plan.cardCharge > 0 ? plan.cardCharge + (plan.topUpFee ?? 0) : due,
-        card: savedCard,
-        cardEntry: wantsCard ? cardEntry : "inline",
-        fromBalance: !!plan?.balanceCovers,
-    });
+    const label = payLabel({ metered, due, add: short?.add ?? 0 });
 
     // Places an order and handles every answer the same way, whether Pay was pressed or a card setup came back.
-    const place = async (body: CreateOrderRequest, idempotencyKey: string) => {
+    // Back from card setup, a missing card is reported rather than sent to Stripe again.
+    const place = async (body: CreateOrderRequest, idempotencyKey: string, resumed = false): Promise<Placed> => {
         setBusy("paying");
         try {
             const placed = await createOrder.mutateAsync({ body, idempotencyKey });
             onPlaced(placed);
+            return "placed";
         } catch (e) {
             const err = e as AppError;
             const code = storeErrorCode(err);
             if (err.status && err.status < 500 && !KEY_FREED.has(err.status)) attempt.current = null;
             if (code === "payment_method_required") {
-                // Stripe's own page saves the card, and the order is placed on the way back without another press.
+                if (resumed) return "needs_card";
+                // Stripe's own page takes the card, and the order is placed on the way back without another press.
                 saveResume(body);
                 setBusy("redirecting");
-                toast.loading("Opening card setup. Your order waits here.", { id: "store-card" });
+                toast.loading("Opening Stripe to add your card. Your order waits here.", { id: "store-card" });
                 if (err.setup_url) window.location.assign(err.setup_url);
                 else
                     addCard.mutate(undefined, {
@@ -239,7 +238,7 @@ export function useCheckout({
                             toast.dismiss("store-card");
                         },
                     });
-                return;
+                return "failed";
             }
             if (code === "price_changed" || code === "quote_not_found") {
                 const fresh = code === "price_changed" ? repricedQuote(err) : null;
@@ -256,6 +255,20 @@ export function useCheckout({
             }
         }
         setBusy(null);
+        return "failed";
+    };
+
+    // The card saved on Stripe's page reaches the workspace by webhook, so the order waits a moment for it.
+    const placeResumed = async (body: CreateOrderRequest) => {
+        for (let i = 0; i < CARD_LANDING_TRIES; i++) {
+            // A refused answer is final for its key, so each try after one has its own.
+            const result = await place(body, i === 0 ? resumeKey(body) : `${resumeKey(body)}-${i}`, true);
+            if (result !== "needs_card") return;
+            setBusy("paying");
+            await new Promise((r) => window.setTimeout(r, CARD_LANDING_WAIT_MS));
+        }
+        setBusy(null);
+        setError("Your card is still being saved. Press Pay again in a moment to place the order.");
     };
 
     const pay = async () => {
@@ -271,9 +284,10 @@ export function useCheckout({
         setBusy("pricing");
         try {
             if (registrantNeeded) {
+                const body = registrantForSave(registrant);
                 try {
-                    await saveRegistrant.mutateAsync(registrant);
-                    savedFor.current = JSON.stringify(registrant);
+                    await saveRegistrant.mutateAsync(body);
+                    savedFor.current = JSON.stringify(body);
                 } catch (e) {
                     refuseRegistrant(e);
                     return;
@@ -300,22 +314,9 @@ export function useCheckout({
                 ...(offerAutoReload ? { enable_auto_reload: autoReload } : {}),
             };
             const freshPlan = paymentPlan(fresh.payment, fresh.payment.balance_micros, fresh.due_now_micros);
-            const cardNeeded = !freshPlan.balanceCovers || topUp !== null;
-            if (showCardField && cardEntry === "inline" && !fresh.payment.card && cardNeeded && cardRef.current) {
-                setBusy("card");
-                // A bank that insists on a redirect comes back to the page, which places this order then.
-                saveResume(body);
-                const saved = await cardRef.current.save(new URL("/app/emails/buy?payment_method=success", window.location.origin).toString());
-                settleResume(false);
-                if (!saved.ok) {
-                    if (saved.message) setError(saved.message);
-                    return;
-                }
-                void qc.invalidateQueries({ queryKey: [...STORE_KEY, "status"] });
-            }
-            if (topUp !== null && !freshPlan.balanceCovers) {
+            if (topUp !== null && !freshPlan.balanceCovers && fresh.payment.card) {
                 // The round amount goes on the balance first; the order is then paid from it, at the same total.
-                setBusy("card");
+                setBusy("adding");
                 try {
                     const added = await topUpBalance(topUp);
                     void qc.invalidateQueries({ queryKey: balanceQuery.queryKey });
@@ -346,17 +347,14 @@ export function useCheckout({
         }
     };
 
-    // ---- back from Stripe's card page (the fallback): place the order it left to set up, at the total it showed ----
-    const search = useSearch({ strict: false }) as { payment_method?: string; redirect_status?: string; setup_intent?: string };
+    // ---- back from Stripe's card page: place the order it left to set up, at the total it showed ----
+    const search = useSearch({ strict: false }) as { payment_method?: string };
     const handledReturn = React.useRef(false);
     React.useEffect(() => {
         if (handledReturn.current) return;
         handledReturn.current = true;
-        // A bank that redirected skipped the in-page default; the card it saved becomes the default before the order is paid.
-        let adopted: Promise<unknown> = Promise.resolve();
         if (search.payment_method) {
-            const saved = search.payment_method === "success" && (!search.redirect_status || search.redirect_status === "succeeded");
-            if (saved && search.setup_intent) adopted = adoptCardSetup(search.setup_intent).catch(() => undefined);
+            const saved = search.payment_method === "success";
             toast.dismiss("store-card");
             void qc.resetQueries({ queryKey: [...STORE_KEY, "quote"] });
             void qc.invalidateQueries({ queryKey: [...STORE_KEY, "status"] });
@@ -367,7 +365,7 @@ export function useCheckout({
             void navigate({ to: "/app/emails/buy", search: {}, replace: true });
         }
         const body = takeResume();
-        if (body) void adopted.then(() => place(body, resumeKey(body)));
+        if (body) void placeResumed(body);
         // Once, on arrival.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -395,14 +393,9 @@ export function useCheckout({
             saving: saveRegistrant.isPending,
             edit: editRegistrant,
         },
-        card: {
-            saved: savedCard,
-            show: showCardField,
-            entry: cardEntry,
-            publishableKey,
-            ref: cardRef,
-            onState: setCardState,
-        },
+        card: savedCard,
+        balance,
+        short,
         plan,
         autoReload: { view: reload, value: autoReload, set: setAutoReload },
         topUp: { offer: topUpOffer, chosen: topUp, choose: setTopUpTo },

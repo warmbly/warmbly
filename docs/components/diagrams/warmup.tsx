@@ -102,19 +102,27 @@ export function HealthBands() {
   );
 }
 
-/** Free and premium pools stay apart; the one crossing is mirrored. */
+/** The three pools stay apart; each crossing is opened from above and mirrored. */
 export function PoolTiers() {
   return (
-    <Frame caption="The pools are separate. A premium mailbox short of partners borrows proven free mailboxes, and they write back.">
-      <div className="grid items-stretch gap-3 md:grid-cols-[1fr_auto_1fr]">
-        <Tier name="Premium pool" t="info" items={['Only warmed mailboxes that meet reputation criteria', 'Stricter quarantine thresholds']} />
-        <div className="flex flex-col items-center justify-center gap-2 px-2 text-center text-[12px] text-fd-muted-foreground">
-          <span className="inline-flex items-center gap-1.5"><Dir />borrows proven free mailboxes</span>
-          <span className="inline-flex items-center gap-1.5"><Dir back />they write back</span>
-        </div>
-        <Tier name="Free pool" t="plain" items={['Useful for testing', 'Includes higher-risk members', 'Never mixed silently into premium']} />
+    <Frame caption="The pools are separate. A mailbox short of partners in its own pool borrows proven mailboxes from the pool below, and they write back.">
+      <div className="grid items-stretch gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
+        <Tier name="Premium pool" t="good" items={['A paid add-on, filled per workspace slots', 'Google and Microsoft mailboxes, 30+ days in a pool', '90% inbox rate at Google, Microsoft and Yahoo']} />
+        <Crossing below="Regular" />
+        <Tier name="Regular pool" t="info" items={['Every paid plan', 'Paid mailboxes without a Premium pool slot', 'Never mixed silently with free']} />
+        <Crossing below="free" />
+        <Tier name="Free pool" t="plain" items={['Trial and earlier free plan', 'Includes higher-risk members', 'Never reaches the Premium pool directly']} />
       </div>
     </Frame>
+  );
+}
+
+function Crossing({ below }: { below: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center gap-2 px-2 text-center text-[12px] text-fd-muted-foreground">
+      <span className="inline-flex items-center gap-1.5"><Dir />borrows proven {below} mailboxes</span>
+      <span className="inline-flex items-center gap-1.5"><Dir back />they write back</span>
+    </div>
   );
 }
 

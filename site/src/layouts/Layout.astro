@@ -18,6 +18,10 @@ interface Props {
   noIndex?: boolean;
   /** Toggle "marketing chrome" header/footer */
   bare?: boolean;
+  /** Path of a plain-markdown copy of this page, for agents and LLM crawlers. */
+  markdown?: string;
+  /** Trail below Home, emitted as BreadcrumbList structured data. */
+  breadcrumbs?: { name: string; href: string }[];
 }
 
 const {
@@ -31,6 +35,8 @@ const {
   jsonLd,
   noIndex = false,
   bare = false,
+  markdown,
+  breadcrumbs,
 } = Astro.props;
 
 const extraJsonLd = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
@@ -100,10 +106,27 @@ const organizationJsonLd = {
 const websiteJsonLd = {
   '@context': 'https://schema.org',
   '@type': 'WebSite',
+  '@id': `${siteOrigin}#website`,
   name: 'Warmbly',
+  alternateName: 'Warmbly cold email and warmup',
   url: siteOrigin,
+  inLanguage: 'en',
   publisher: { '@id': `${siteOrigin}#org` },
 };
+
+const breadcrumbJsonLd = breadcrumbs?.length
+  ? {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [{ name: 'Home', href: '/' }, ...breadcrumbs].map((crumb, i) => ({
+        '@type': 'ListItem',
+        position: i + 1,
+        name: crumb.name,
+        item: new URL(crumb.href, siteOrigin).toString(),
+      })),
+    }
+  : undefined;
+if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
 ---
 <!doctype html>
 <html lang="en" class="bg-background text-foreground">
@@ -164,6 +187,7 @@ const websiteJsonLd = {
 
     <link rel="sitemap" href="/sitemap-index.xml" />
     <link rel="alternate" type="application/rss+xml" title="Warmbly Blog" href="/blog/rss.xml" />
+    {markdown && <link rel="alternate" type="text/markdown" title={`${title} (markdown)`} href={markdown} />}
 
     <!-- Structured data: Organization + WebSite (+ optional per-page schema) -->
     <script type="application/ld+json" is:inline set:html={JSON.stringify(organizationJsonLd)} />

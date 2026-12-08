@@ -126,9 +126,9 @@ export default function BillingSettingsPage() {
         if (!poolParam || access.loading) return;
         if (poolParam === "1" && access.billing) {
             upgradeDialog.open({
-                feature: "Premium warmup",
+                feature: "Regular pool warmup",
                 minPlan: "starter",
-                blurb: "Every plan warms all of its mailboxes in the premium pool, including the ones a linked self-hosted instance adds.",
+                blurb: "Every plan warms all of its mailboxes in the Regular pool, including the ones a linked self-hosted instance adds.",
             });
         }
         if (poolParam === "done") {

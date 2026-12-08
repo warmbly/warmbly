@@ -9,7 +9,7 @@ A warmup pool is a group of mailboxes that send warmup mail to one another. Your
 
 - A warmup pool is a group of mailboxes that send warmup mail to one another.
 - Pool quality matters more than size: vetted mailboxes across the major providers beat thousands of throwaways.
-- Free and premium pools are kept apart.
+- Free and paid pools are kept apart. Warmbly has three: the free pool, the Regular pool every paid plan includes, and the Premium pool, a paid add-on for established Google and Microsoft mailboxes that meet a placement bar.
 
 </ShortVersion>
 
@@ -35,20 +35,20 @@ A pool of 500 vetted, warmed, monitored mailboxes across the major receivers is 
 - **Avoidance-aware**: the same two mailboxes don't pair up over and over (recent-partner gap of 7 days or more).
 - **Token-verified**: every message carries a single-use token bound to its recipient, so warmup mail cannot be replayed or redirected, and mail arriving in a mailbox is never held against it.
 
-## Free vs premium pools
+## Free vs paid pools
 
-Free pools are useful for testing the mechanics but include higher-risk members. Premium pools should:
+Free pools are useful for testing the mechanics but include higher-risk members. Paid pools should:
 
 - Only include warmed mailboxes meeting reputation criteria.
 - Apply stricter quarantine thresholds than free pools.
 - Keep a separate recovery pool for senders coming back from quarantine.
-- Never silently mix free-tier mailboxes into the premium recipient set.
+- Never silently mix free-tier mailboxes into the paid recipient set.
 
-In Warmbly, free and premium pools are physically separated. Reserved sending infrastructure does not change that: it is for isolation, not a reputation shortcut.
+In Warmbly, the free pool, the Regular pool and the Premium pool are physically separated. The [Premium pool](/guides/warmup/#the-premium-pool) holds a workspace's mailboxes that have been pool members for at least 30 days, are healthy and land in the inbox at Google, Microsoft and Yahoo at least 90% of the time over a verified sample, up to the slots the workspace holds. Reserved sending infrastructure does not change that: it is for isolation, not a reputation shortcut.
 
-Separation has to stay an exchange, though. A tier that only sends into the other and never receives builds nothing: reputation comes from mail arriving, being read and being answered, not from mail leaving. So the one crossing Warmbly allows is mirrored: a premium mailbox short of partners outside its own workspace borrows the best proven free mailboxes as recipients, and those same mailboxes write back to the paying mailboxes that wrote to them. Free senders leave part of every inbox's daily capacity unused, so premium mailboxes are never crowded out of it. Every draw then favours whichever inbox is furthest behind on what it sent, and caps what any inbox receives in a day, so neither tier is starved and neither is flooded.
+Separation has to stay an exchange, though. A tier that only sends into the other and never receives builds nothing: reputation comes from mail arriving, being read and being answered, not from mail leaving. So each crossing Warmbly allows is mirrored and opened from above: a Regular pool mailbox short of partners outside its own workspace borrows the best proven free mailboxes as recipients, a Premium pool mailbox short of Premium pool partners borrows proven Regular pool mailboxes, and in each case those same mailboxes write back to the mailboxes that wrote to them. Lower tiers leave part of every inbox's daily capacity unused (free senders a quarter, Regular pool senders 15%), so the tiers above are never crowded out of it. Every draw then favours whichever inbox is furthest behind on what it sent, and caps what any inbox receives in a day, so neither tier is starved and neither is flooded.
 
-When a workspace's paid subscription becomes active, Warmbly records the premium tier on every existing mailbox and moves its active warmup participants to the premium pool. Mailboxes connected later inherit the same tier. A workspace restricted or suspended for abuse keeps the paid tier on its mailboxes but cannot enter the premium participant pool until the restriction clears. Stripe webhook retries are safe, so an interrupted promotion finishes on redelivery without duplicating pool membership. Payment-recovery and cancellation events do not churn existing pool membership.
+When a workspace's paid subscription becomes active, Warmbly records the paid tier on every existing mailbox and moves its active warmup participants to the Regular pool. Mailboxes connected later inherit the same tier. A workspace restricted or suspended for abuse keeps the paid tier on its mailboxes but cannot enter the Regular pool until the restriction clears. Stripe webhook retries are safe, so an interrupted promotion finishes on redelivery without duplicating pool membership. Payment-recovery and cancellation events do not churn existing pool membership.
 
 <PoolTiers />
 

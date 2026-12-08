@@ -55,6 +55,8 @@ type Service interface {
 	PlacementPolicy(ctx context.Context) Placement
 	// AutoVendorReconnect is whether vendor-linked Google mailboxes are reconnected without a click.
 	AutoVendorReconnect(ctx context.Context) bool
+	// PremiumPoolEnabled is whether the Premium pool admits mailboxes and sells sizes.
+	PremiumPoolEnabled(ctx context.Context) bool
 	// UsagePrices is the price list a workspace's balance is charged by.
 	UsagePrices(ctx context.Context) Usage
 	// StoreRetail is what the store charges for domains and mailboxes, already normalized.
@@ -184,6 +186,10 @@ func (s *service) PlacementPolicy(ctx context.Context) Placement {
 
 func (s *service) AutoVendorReconnect(ctx context.Context) bool {
 	return s.Get(ctx).MailboxSignin.AutoVendorReconnect
+}
+
+func (s *service) PremiumPoolEnabled(ctx context.Context) bool {
+	return s.Get(ctx).Warmup.PremiumPoolEnabled
 }
 
 func (s *service) DomainAuth(ctx context.Context) (bool, time.Duration) {

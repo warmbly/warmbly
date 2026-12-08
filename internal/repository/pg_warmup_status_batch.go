@@ -2,10 +2,12 @@ package repository
 
 import (
 	"context"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
 )
 
@@ -103,9 +105,44 @@ func (r *warmupRepository) GetCloudStandings(ctx context.Context, accountIDs []u
 	return cloudStatuses(ctx, resultDB(ctx, r.db), linked)
 }
 
-// SpamPlacementsSinceForAccounts is SpamPlacementsSince over a set; every
-// requested id is present, empty when it has none.
-func (r *warmupRepository) SpamPlacementsSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID][]time.Time, error) {
+// rampHoldsSQL keeps a big-three landing only when the window ending at it
+// has enough of them, at enough of a share of that window's big-three
+// deliveries, and returns both counts for the pool comparison. $1 accounts,
+// $2 since, $3 window hours, $4 count, $5 percent.
+var rampHoldsSQL = `
+		WITH p AS (
+			SELECT account_id, created_at, n
+			FROM (
+				SELECT sr.reported_account_id AS account_id, sr.created_at,
+					COUNT(*) OVER (PARTITION BY sr.reported_account_id ORDER BY sr.created_at
+						RANGE BETWEEN make_interval(hours => $3::int) PRECEDING AND CURRENT ROW) AS n
+				FROM warmup_spam_reports sr
+				WHERE sr.reported_account_id = ANY($1::uuid[])
+				  AND sr.report_type = 'spam_placement'
+				  AND sr.created_at >= $2::timestamptz - make_interval(hours => $3::int)
+				  AND ` + majorRecipientSQL + `
+			) c
+			WHERE created_at >= $2::timestamptz AND n >= $4::int
+		)
+		SELECT p.account_id, p.created_at, p.n, d.n
+		FROM p
+		CROSS JOIN LATERAL (
+			SELECT COUNT(*) AS n
+			FROM warmup_received wr
+			JOIN email_accounts rec ON rec.id = wr.email_account_id
+			WHERE wr.sender_account_id = p.account_id
+			  AND wr.created_at > p.created_at - make_interval(hours => $3::int) AND wr.created_at <= p.created_at
+			  AND wr.message_id <> ''
+			  AND ` + recipientGroupSQL("rec") + ` <> 'other'
+			  AND ` + trustedReporterSQL("wr.email_account_id") + `
+			  AND (wr.first_landing IN ('inbox','tabs','spam') OR wr.landed_spam)
+		) d
+		WHERE p.n * 100 >= $5::int * d.n
+		ORDER BY p.account_id, p.created_at`
+
+// RampHoldsSinceForAccounts is RampHoldsSince over a set; every requested id
+// is present, empty when it has none.
+func (r *warmupRepository) RampHoldsSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID][]time.Time, error) {
 	out := make(map[uuid.UUID][]time.Time, len(accountIDs))
 	if len(accountIDs) == 0 {
 		return out, nil
@@ -113,14 +150,11 @@ func (r *warmupRepository) SpamPlacementsSinceForAccounts(ctx context.Context, a
 	for _, id := range accountIDs {
 		out[id] = nil
 	}
-	rows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT reported_account_id, created_at
-		FROM warmup_spam_reports sr
-		WHERE reported_account_id = ANY($1::uuid[])
-		  AND report_type = 'spam_placement'
-		  AND created_at >= $2
-		  AND `+majorRecipientSQL+`
-		ORDER BY reported_account_id, created_at`, accountIDs, since)
+	db := resultDB(ctx, r.db)
+	// An unread pool has no rate, so holds measures against the watch line.
+	pool, _ := r.poolPlacement.get(ctx, db)
+	rows, err := db.Query(ctx, rampHoldsSQL,
+		accountIDs, since, config.WarmupRampHoldWindowHours, config.WarmupRampHoldMinPlacements, config.WarmupRampHoldRatePercent)
 	if err != nil {
 		return nil, err
 	}
@@ -128,12 +162,100 @@ func (r *warmupRepository) SpamPlacementsSinceForAccounts(ctx context.Context, a
 	for rows.Next() {
 		var id uuid.UUID
 		var at time.Time
-		if err := rows.Scan(&id, &at); err != nil {
+		var spam, delivered int
+		if err := rows.Scan(&id, &at, &spam, &delivered); err != nil {
 			return nil, err
+		}
+		if !pool.holds(at, spam, delivered) {
+			continue
 		}
 		out[id] = append(out[id], at)
 	}
 	return out, rows.Err()
+}
+
+// poolPlacementTTL bounds how stale the pool's hourly big-three counts are;
+// a hold compares against three days of them, so minutes do not matter.
+const poolPlacementTTL = 15 * time.Minute
+
+// poolPlacementDays covers the ramp's 60-day lookback plus one window.
+const poolPlacementDays = 63
+
+// poolPlacementHours is the pool's big-three deliveries and spam landings by
+// hour (Unix seconds / 3600), from trusted reporters only.
+type poolPlacementHours map[int64][2]int
+
+var poolPlacementSQL = `
+		WITH rec AS (
+			SELECT rec.id FROM email_accounts rec
+			WHERE ` + recipientGroupSQL("rec") + ` <> 'other' AND ` + trustedReporterSQL("rec.id") + `
+		), d AS (
+			SELECT date_trunc('hour', wr.created_at) AS h, COUNT(*) AS n
+			FROM warmup_received wr JOIN rec ON rec.id = wr.email_account_id
+			WHERE wr.created_at >= now() - make_interval(days => $1::int) AND wr.message_id <> ''
+			  AND (wr.first_landing IN ('inbox','tabs','spam') OR wr.landed_spam)
+			GROUP BY 1
+		), s AS (
+			SELECT date_trunc('hour', sr.created_at) AS h, COUNT(*) AS n
+			FROM warmup_spam_reports sr JOIN rec ON rec.id = sr.reporter_account_id
+			WHERE sr.created_at >= now() - make_interval(days => $1::int) AND sr.report_type = 'spam_placement'
+			GROUP BY 1
+		)
+		SELECT h, COALESCE(d.n, 0), COALESCE(s.n, 0) FROM d FULL JOIN s USING (h)`
+
+func loadPoolPlacement(ctx context.Context, db sendResultDB) (poolPlacementHours, error) {
+	rows, err := db.Query(ctx, poolPlacementSQL, poolPlacementDays)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(poolPlacementHours)
+	for rows.Next() {
+		var h time.Time
+		var delivered, spam int
+		if err := rows.Scan(&h, &delivered, &spam); err != nil {
+			return nil, err
+		}
+		out[h.Unix()/3600] = [2]int{delivered, spam}
+	}
+	return out, rows.Err()
+}
+
+// holds reports whether spam landings among delivered are unlikely as chance
+// at the pool's rate over the whole hours before the landing, so a later
+// refresh cannot add pool events from after it.
+func (p poolPlacementHours) holds(at time.Time, spam, delivered int) bool {
+	var poolDelivered, poolSpam int
+	end := at.Unix() / 3600
+	for h := end - config.WarmupRampHoldWindowHours; h < end; h++ {
+		poolDelivered += p[h][0]
+		poolSpam += p[h][1]
+	}
+	rate := float64(config.WarmupRampHoldRatePercent) / 100
+	if poolDelivered >= config.WarmupRampHoldPoolMinDeliveries {
+		rate = float64(poolSpam) / float64(poolDelivered)
+	}
+	return binomialTail(spam, delivered, rate) < config.WarmupRampHoldSignificance
+}
+
+// binomialTail is P(X >= k) for X ~ Binomial(n, p).
+func binomialTail(k, n int, p float64) float64 {
+	switch {
+	case k <= 0:
+		return 1
+	case k > n || p <= 0:
+		return 0
+	case p >= 1:
+		return 1
+	}
+	lgN, _ := math.Lgamma(float64(n + 1))
+	var tail float64
+	for i := k; i <= n; i++ {
+		lgI, _ := math.Lgamma(float64(i + 1))
+		lgR, _ := math.Lgamma(float64(n - i + 1))
+		tail += math.Exp(lgN - lgI - lgR + float64(i)*math.Log(p) + float64(n-i)*math.Log1p(-p))
+	}
+	return tail
 }
 
 // SumWarmupSentSinceForAccounts is SumWarmupSentSince over a set; every

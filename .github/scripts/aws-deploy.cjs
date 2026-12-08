@@ -208,7 +208,13 @@ async function runTask(clients, config, network, arn, definition, label, sleep, 
   if (!task) throw new Error(`${label} task was not created`);
   report(`${label} task: ${task.split("/").pop()}`);
   for (let attempt = 0; attempt < 240; attempt++) {
-    const out = assertResponse(await clients.ecs.send(new DescribeTasksCommand({ cluster: config.cluster, tasks: [task] })));
+    const described = await clients.ecs.send(new DescribeTasksCommand({ cluster: config.cluster, tasks: [task] }));
+    // A task RunTask just created can read as MISSING for a few seconds.
+    if (attempt < 12 && !described.tasks?.length && described.failures?.length && described.failures.every((f) => f.reason === "MISSING")) {
+      await sleep(5000);
+      continue;
+    }
+    const out = assertResponse(described);
     const status = out.tasks?.[0];
     if (!status) throw new Error(`${label} task is missing`);
     if (status.lastStatus === "STOPPED") {

@@ -34,7 +34,7 @@ With no subscription yet, finish in Stripe Checkout. An existing subscription sw
 ## Good to know
 
 - A new workspace gets a 14-day free trial with up to 2 mailboxes, once per owner. Every other workspace that owner creates starts without one.
-- After the trial, a workspace without a paid plan cannot connect or warm mailboxes. Paid plans start at $29 a month with unlimited mailboxes and unlimited warmup in the premium pool.
+- After the trial, a workspace without a paid plan cannot connect or warm mailboxes. Paid plans start at $29 a month with unlimited mailboxes and unlimited warmup in the Regular pool. Established Google and Microsoft mailboxes can also join the [Premium pool](#premium-pool), a paid add-on.
 - A workspace that already had the free plan keeps it: up to 10 mailboxes warming in the free pool, no card and no time limit.
 - Annual billing is 20% off the monthly price.
 - Only the workspace owner can change the plan.
@@ -57,7 +57,7 @@ An owner's first hosted workspace starts on a 14-day free trial the moment it is
 
 Each owner gets one trial. It goes to the first workspace they create, whether at sign-up or later from the workspace switcher, and every workspace after that starts without one and needs a plan to connect mailboxes. Joining someone else's workspace as a member does not use it.
 
-The dashboard counts the days down in a bar across the top and on **Settings > Billing**. Pick a plan at any point and the trial ends there: the plan takes over at once and every mailbox moves to the premium pool.
+The dashboard counts the days down in a bar across the top and on **Settings > Billing**. Pick a plan at any point and the trial ends there: the plan takes over at once and every mailbox moves to the Regular pool.
 
 **When the trial ends without a plan**, nothing is deleted. Active campaigns are paused as **paused, trial expired**, warmup stops and the mailboxes leave the free pool, and members with billing access get a notice. Warmup is paused rather than switched off, so choosing a plan resumes it on its own, with the ramp where it stopped; resume the paused campaigns from their pages.
 
@@ -69,7 +69,7 @@ The dashboard counts the days down in a bar across the top and on **Settings > B
 
 Warmbly Cloud has no free plan for new workspaces. After its trial, or from the start on a workspace that owner created after their trial, a workspace without a paid plan has a [mailbox allowance](/guides/mailboxes/#mailbox-allowance) of `0`: connecting a mailbox is refused with [`mailbox_allowance_reached`](/api/error-codes/#mailbox_allowance_reached), and no warmup is scheduled. Choosing any plan lifts both.
 
-Workspaces that had the free plan before it closed to new workspaces keep it, unchanged, for as long as they like: up to 10 mailboxes connected on the cloud, warming in the free pool, with no card. Subscribing moves those mailboxes to the premium pool with no cap. Warmbly Cloud no longer links new self-hosted instances on any plan; a free workspace [linked earlier](/guides/warmbly-cloud/#free-workspaces-linked-earlier) keeps what it already enrolled but adds no new mailboxes until it picks a plan. Sending from Warmbly Cloud, the unified inbox, contacts, the CRM, automations and integrations turn on with a paid plan.
+Workspaces that had the free plan before it closed to new workspaces keep it, unchanged, for as long as they like: up to 10 mailboxes connected on the cloud, warming in the free pool, with no card. Subscribing moves those mailboxes to the Regular pool with no cap. Warmbly Cloud no longer links new self-hosted instances on any plan; a free workspace [linked earlier](/guides/warmbly-cloud/#free-workspaces-linked-earlier) keeps what it already enrolled but adds no new mailboxes until it picks a plan. Sending from Warmbly Cloud, the unified inbox, contacts, the CRM, automations and integrations turn on with a paid plan.
 
 A [self-hosted instance](/development/install/) has no billing and no allowance: every mailbox connects and warms. Its warmup only pairs the mailboxes on that instance, with no shared pool, so it does far less for deliverability than warming on Warmbly Cloud. Self-hosting suits teams that want to own the whole stack.
 
@@ -108,13 +108,42 @@ Top-up packs add 50,000 sends to the current period: $85 on Agency, $60 on Agenc
 
 The Warmup plan is no longer sold, to hosted or self-hosted workspaces. A workspace already on it keeps it, unchanged, for as long as it stays subscribed; once cancelled it cannot be bought again, and the workspace picks one of the plans above instead.
 
-The plan warms mailboxes and does not send from Warmbly Cloud. It puts every mailbox the workspace holds, connected on the cloud or through a [linked self-hosted instance](/guides/warmbly-cloud/), into the premium warmup pool with no mailbox cap, and counts as a paid plan for a link that already exists. Sending, the unified inbox, contacts, the CRM, automations, integrations, AI and team invitations stay locked as on a free workspace, and the server refuses them the same way. Its header badge reads **Warmup**, and the billing overview shows it with the usual cancel and resume controls.
+The plan warms mailboxes and does not send from Warmbly Cloud. It puts every mailbox the workspace holds, connected on the cloud or through a [linked self-hosted instance](/guides/warmbly-cloud/), into the Regular warmup pool with no mailbox cap, and counts as a paid plan for a link that already exists. Sending, the unified inbox, contacts, the CRM, automations, integrations, AI and team invitations stay locked as on a free workspace, and the server refuses them the same way. Its header badge reads **Warmup**, and the billing overview shows it with the usual cancel and resume controls.
 
 ### The Partnership plan
 
-The Partnership plan is a warmup plan for partners who bring mailboxes from their own product: the premium warmup pool, its reputation protection and no mailbox cap, at $90 a month. It adds the API that connects mailboxes and starts their warmup, Google and Microsoft sign-in through the workspace's own OAuth app, API keys and placement tests. Campaign sending, the inbox, AI and integrations stay locked, and the server refuses them the same way. It runs on Warmbly Cloud only. See [Partnership plan](/guides/partnership/).
+The Partnership plan is a warmup plan for partners who bring mailboxes from their own product: the Regular warmup pool, its reputation protection and no mailbox cap, at $90 a month. It adds the API that connects mailboxes and starts their warmup, Google and Microsoft sign-in through the workspace's own OAuth app, API keys and placement tests. Campaign sending, the inbox, AI and integrations stay locked, and the server refuses them the same way. It runs on Warmbly Cloud only. See [Partnership plan](/guides/partnership/).
 
 It is not for sale to everyone. A workspace can buy it only after Warmbly has [offered it](#plans-offered-to-a-workspace), and it then appears on that workspace's billing overview. Once active the header badge reads **Partnership**.
+
+</Fold>
+
+<Fold>
+
+## Premium pool
+
+The [Premium pool](/guides/warmup/#the-premium-pool) is a paid add-on to a plan: a separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar. A workspace buys a size, the number of its mailboxes that may hold a Premium pool slot, and every 15 minutes Warmbly fills those slots with the mailboxes that qualify. Mailboxes that do not qualify, or do not fit, keep warming in the Regular pool. A size is a number of slots, not a promise that they fill, and no pool guarantees where mail lands.
+
+| Size (mailboxes) | Monthly | Yearly |
+| --- | --- | --- |
+| 250 | $149 | $1,490 |
+| 500 | $290 | $2,900 |
+| 1,000 | $490 | $4,900 |
+| 2,500 | $990 | $9,900 |
+| 5,000 | $1,690 | $16,900 |
+| 10,000 | $2,890 | $28,900 |
+| 25,000 | $5,990 | $59,900 |
+| 50,000 | $9,990 | $99,900 |
+| Each further 10,000 | +$1,490 | +$14,900 |
+
+A yearly size costs ten months, so two months are free. Every size is self-serve; none needs a sales call.
+
+- **Included sizes.** Business includes 250 slots. Agency Pro includes 1,000, shared across the agency's client workspaces, and agencies cannot buy more yet. Moving above an included size costs the difference between the two prices: a Business workspace moving to 1,000 pays $341 a month.
+- **Where it is billed.** The size is a line on the plan's own subscription, on the same interval. A raise is invoiced at once, prorated for the rest of the period; a cut is credited on the next invoice. **Settings > Billing** shows the size, how many slots are filled and how many mailboxes qualify, and previews the charge before you confirm. Changing it needs the **Manage billing** permission and a fresh sign-in, like changing the plan. A declined card leaves the size unchanged (`premium_pool_payment_failed`). Changing the plan re-prices the size for the new plan's included size and interval, and drops the line when the new plan includes as much.
+- **Who can buy.** A workspace on an active paid plan billed through Stripe. A client workspace billed through an agency uses the agency's slots, and a plan granted by an operator is changed through support.
+- **How slots fill.** Each mailbox's **Premium pool** setting, **Auto**, **Prefer** or **Never**, decides how it ranks; see [the Premium pool](/guides/warmup/#the-premium-pool) for the bar and the ranking.
+
+The Premium pool is offered only when the instance turns it on. A self-hosted instance with `BILLING_PROVIDER=none` has no Premium pool, since nothing can sell a size.
 
 </Fold>
 

@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/warmbly/warmbly/internal/observability/errs"
@@ -13,7 +14,7 @@ import (
 // WarmupBatchPoller reconciles in-flight OpenAI Batch API warmup-generation jobs:
 // it polls each active batch, ingests what each finished one produced into the
 // content bank, and marks empty ones failed. It is a thin scheduler around
-// warmupcontent.Service.PollBatches; all policy lives in the service. Batches run
+// warmupcontent.Service.PollBatches and RereviewRejected; all policy lives in the service. Batches run
 // async (up to a 24h window) so a coarse 5-minute tick is plenty.
 type WarmupBatchPoller struct {
 	svc      warmupcontent.Service
@@ -39,11 +40,15 @@ func (p *WarmupBatchPoller) Run(ctx context.Context) error {
 	if p.svc == nil || !p.svc.Enabled() {
 		return nil
 	}
-	if err := p.svc.PollBatches(ctx); err != nil {
-		errs.CaptureException(err)
-		return err
+	pollErr := p.svc.PollBatches(ctx)
+	if pollErr != nil {
+		errs.CaptureException(pollErr)
 	}
-	return nil
+	rereviewErr := p.svc.RereviewRejected(ctx)
+	if rereviewErr != nil {
+		errs.CaptureException(rereviewErr)
+	}
+	return errors.Join(pollErr, rereviewErr)
 }
 
 // Start begins scheduled execution on the configured interval.

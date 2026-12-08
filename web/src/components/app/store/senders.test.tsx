@@ -11,7 +11,7 @@ function Harness({ start }: { start: Cart }) {
     const limits = { max: 5, recommended: 3 };
     return (
         <>
-            <Senders cart={cart} dispatch={dispatch} limits={limits} providers={["google", "microsoft"]} photos={false} profileUrl={null} nudged={false} />
+            <Senders cart={cart} dispatch={dispatch} limits={limits} paused={[]} monthlyMicros={3_000_000} photos={false} profileUrl={null} nudged={false} />
             <OrderList cart={cart} dispatch={dispatch} limits={limits} providers={["google", "microsoft"]} />
         </>
     );

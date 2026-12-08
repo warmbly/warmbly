@@ -919,9 +919,9 @@ func (s *tasksService) resolveWarmupPoolType(ctx context.Context, account *Email
 	if account == nil {
 		return "premium"
 	}
-	return warmupPoolTypeFor(account.OrganizationID, account.WarmupPoolType,
+	return models.WarmupPoolWithAdmission(warmupPoolTypeFor(account.OrganizationID, account.WarmupPoolType,
 		func(org uuid.UUID) bool { return s.orgSuspendedOrRestricted(ctx, org) },
-		func(org uuid.UUID) (bool, bool) { return s.hasPremiumWarmup(ctx, org) })
+		func(org uuid.UUID) (bool, bool) { return s.hasPremiumWarmup(ctx, org) }), account.WarmupTopAdmittedAt)
 }
 
 // warmupPoolTypeFor is the pool a mailbox belongs in, given lookups for its organization.
@@ -1171,9 +1171,14 @@ func (s *tasksService) replyPartner(ctx context.Context, target uuid.UUID, accou
 		if herr != nil {
 			return nil
 		}
-		if !ok && reason == "not_in_pool" && s.replyMayCrossTiers(ctx, account, poolType) {
-			if ok, _, herr = s.warmupHealth.CanParticipate(ctx, target, otherPoolType(poolType)); herr != nil {
-				return nil
+		if !ok && reason == "not_in_pool" {
+			for _, other := range s.replyTiers(ctx, account, poolType) {
+				if ok, _, herr = s.warmupHealth.CanParticipate(ctx, target, other); herr != nil {
+					return nil
+				}
+				if ok {
+					break
+				}
 			}
 		}
 		if !ok {
@@ -1200,10 +1205,10 @@ func (s *tasksService) replyPartner(ctx context.Context, target uuid.UUID, accou
 	return partner
 }
 
-// warmupRoutingRules are the sender organization's rules, premium pool only:
+// warmupRoutingRules are the sender organization's rules, paid tiers only:
 // a free-tier mailbox has no provider-shape preferences to express.
 func (s *tasksService) warmupRoutingRules(ctx context.Context, account *Email, poolType string) []models.WarmupRoutingRule {
-	if poolType != "premium" || s.warmupRoutingRepo == nil || account == nil || account.OrganizationID == nil {
+	if !models.WarmupPoolPaid(poolType) || s.warmupRoutingRepo == nil || account == nil || account.OrganizationID == nil {
 		return nil
 	}
 	rules, err := s.warmupRoutingRepo.ListForOrganization(ctx, *account.OrganizationID)
@@ -1213,15 +1218,25 @@ func (s *tasksService) warmupRoutingRules(ctx context.Context, account *Email, p
 	return rules
 }
 
-// replyMayCrossTiers: a paid mailbox may always answer a borrowed partner; a
-// free one may answer a paid mailbox only while it is healthy, from a
-// workspace whose standing is known to be good. Unlike the other risk reads
-// this fails closed: the downside is one unanswered warmup thread, not free
-// mail in a paying inbox.
-func (s *tasksService) replyMayCrossTiers(ctx context.Context, account *Email, poolType string) bool {
-	if poolType == "premium" {
-		return true
+// replyTiers are the other tiers a reply may reach: the tier below always,
+// since it answers a partner this mailbox borrowed, and the tier above only
+// while mayAnswerUpward holds.
+func (s *tasksService) replyTiers(ctx context.Context, account *Email, poolType string) []string {
+	var out []string
+	for _, other := range models.WarmupPoolNeighbours(poolType) {
+		if models.WarmupPoolRank(other) > models.WarmupPoolRank(poolType) && !s.mayAnswerUpward(ctx, account, poolType) {
+			continue
+		}
+		out = append(out, other)
 	}
+	return out
+}
+
+// mayAnswerUpward: a mailbox may answer one a tier above only while it is
+// healthy, from a workspace whose standing is known to be good. Unlike the
+// other risk reads this fails closed: the downside is one unanswered warmup
+// thread, not lower-tier mail in a higher tier's inbox.
+func (s *tasksService) mayAnswerUpward(ctx context.Context, account *Email, poolType string) bool {
 	if s.orgRiskRepo == nil || account == nil || account.OrganizationID == nil {
 		return false
 	}
@@ -1263,14 +1278,6 @@ func (s *tasksService) orgBlocksSending(ctx context.Context, orgID *uuid.UUID) b
 		return false
 	}
 	return states[*orgID].BlocksSending()
-}
-
-// otherPoolType is the tier on the far side of a borrowed exchange.
-func otherPoolType(poolType string) string {
-	if poolType == "premium" {
-		return "free"
-	}
-	return "premium"
 }
 
 // warmupFilterTagReader is implemented by the Postgres warmup repository.
