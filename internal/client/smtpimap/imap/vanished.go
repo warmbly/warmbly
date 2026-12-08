@@ -28,7 +28,16 @@ type vanishedFilter struct {
 	// the digits, 3 after '}', 4 after its CR.
 	mark     int
 	markSize int64
+
+	// A status or continuation line ends in free text, where `{n}` is not a
+	// literal: tok holds its first two tokens, spaces counts the gaps seen.
+	tok      [2][]byte
+	spaces   int
+	textLine bool
 }
+
+// statusWords open the free-text responses (RFC 9051 resp-cond-state and friends).
+var statusWords = map[string]bool{"OK": true, "NO": true, "BAD": true, "BYE": true, "PREAUTH": true}
 
 func newVanishedFilter(conn net.Conn) *vanishedFilter {
 	return &vanishedFilter{Conn: conn, lineStart: true}
@@ -101,15 +110,19 @@ func (f *vanishedFilter) release() {
 // and where the response ends.
 func (f *vanishedFilter) scan(b byte) {
 	f.out = append(f.out, b)
+	if f.spaces < 2 && b != '\r' && b != '\n' {
+		f.token(b)
+	}
 	switch {
 	case b == '\n':
 		if f.mark == 4 {
 			f.literal = f.markSize
 		} else {
 			f.lineStart = true
+			f.tok[0], f.tok[1], f.spaces, f.textLine = f.tok[0][:0], f.tok[1][:0], 0, false
 		}
 		f.mark = 0
-	case b == '{':
+	case b == '{' && !f.textLine:
 		f.mark, f.markSize = 1, 0
 	case b >= '0' && b <= '9' && (f.mark == 1 || f.mark == 2):
 		f.mark = 2
@@ -123,6 +136,23 @@ func (f *vanishedFilter) scan(b byte) {
 		f.mark = 4
 	default:
 		f.mark = 0
+	}
+}
+
+// token reads a line's first two tokens to tell a free-text response from a data one.
+func (f *vanishedFilter) token(b byte) {
+	if b != ' ' {
+		if len(f.tok[f.spaces]) <= len("PREAUTH") {
+			f.tok[f.spaces] = append(f.tok[f.spaces], upper(b))
+		}
+		return
+	}
+	f.spaces++
+	switch f.spaces {
+	case 1:
+		f.textLine = string(f.tok[0]) == "+"
+	case 2:
+		f.textLine = f.textLine || statusWords[string(f.tok[1])]
 	}
 }
 
