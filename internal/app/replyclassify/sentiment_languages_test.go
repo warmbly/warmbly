@@ -247,6 +247,7 @@ func TestInterestedRepliesByLanguage(t *testing.T) {
 			"Mi sembra interessante.",
 			"Se possibile, mi mandi maggiori informazioni.",
 			"Qual è il prezzo?",
+			"Quanto costa e come si paga?",
 		},
 		"pt": {
 			"Tenho interesse, podemos conversar amanhã?",
@@ -371,7 +372,7 @@ func TestNegatedOrConditionalAtReadsTheSentence(t *testing.T) {
 		"no. me interesa mucho":         false,
 		"por que no? me interesa mucho": false,
 	} {
-		if got := negatedOrConditionalAt(text, len(text)-len("me interesa mucho"), nil, nil); got != want {
+		if got := negatedOrConditionalAt(text, len(text)-len("me interesa mucho"), nil, nil, nil); got != want {
 			t.Errorf("negatedOrConditionalAt(%q) = %v, want %v", text, got, want)
 		}
 	}

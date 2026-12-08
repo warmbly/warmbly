@@ -49,6 +49,8 @@ type langRules struct {
 	negators []string
 	// conditionAfter also reads a condition later in the phrase's sentence, which DE, FR and ES never did.
 	conditionAfter bool
+	// notConditional are shared conditional words that are ordinary words here (Italian and Portuguese reflexive "si").
+	notConditional []string
 }
 
 var baseRules = langRules{
@@ -232,6 +234,7 @@ var languageRules = map[string]langRules{
 			"quanto custa", "qual é o preço", "qual o valor",
 		},
 		conditionals:   []string{"se", "caso"},
+		notConditional: []string{"si"},
 		negators:       []string{"nem", "jamais"},
 		conditionAfter: true,
 		contrasts:      []string{"mas", "porém", "contudo"},
@@ -259,6 +262,7 @@ var languageRules = map[string]langRules{
 			"qual è il prezzo",
 		},
 		conditionals:   []string{"se", "qualora"},
+		notConditional: []string{"si"},
 		negators:       []string{"nemmeno", "mai"},
 		conditionAfter: true,
 		contrasts:      []string{"ma", "però", "tuttavia"},
@@ -553,6 +557,8 @@ type phrase struct {
 	// negators are the phrase's own language's, on top of the shared negators.
 	negators   map[string]bool
 	checkAfter bool
+	// notConditional drops shared conditional words that are ordinary words in the phrase's language.
+	notConditional map[string]bool
 }
 
 // negators are the words that, earlier in the sentence, turn an interest phrase around.
@@ -571,7 +577,7 @@ var sharedContrasts = []string{"aber", "jedoch", "allerdings", "mais", "cependan
 var politeConditions = map[string]bool{"possivel": true, "possibile": true, "mogelijk": true}
 
 // negatedOrConditionalAt keeps a qualified phrase from counting as definite interest.
-func negatedOrConditionalAt(text string, start int, conditionals, own map[string]bool) bool {
+func negatedOrConditionalAt(text string, start int, conditionals, own, notConditional map[string]bool) bool {
 	head := text[:start]
 	if i := strings.LastIndexAny(head, ".!?;"); i >= 0 {
 		head = head[i+1:]
@@ -586,7 +592,7 @@ func negatedOrConditionalAt(text string, start int, conditionals, own map[string
 			return true
 		}
 		for _, part := range strings.Split(word, "'") {
-			if negators[accentFolder.Replace(part)] || own[accentFolder.Replace(part)] || sharedConditionals[part] {
+			if negators[accentFolder.Replace(part)] || own[accentFolder.Replace(part)] || (sharedConditionals[part] && !notConditional[part]) {
 				return true
 			}
 			if conditionals[accentFolder.Replace(part)] && !(i+1 < len(words) && politeConditions[accentFolder.Replace(words[i+1])]) {
@@ -609,7 +615,7 @@ func unfoldedOffset(text string, offset int) int {
 }
 
 // conditionalAfter reports a condition later in the phrase's sentence ("tenho interesse se o preço for baixo").
-func conditionalAfter(text string, end int, own map[string]bool) bool {
+func conditionalAfter(text string, end int, own, notConditional map[string]bool) bool {
 	tail := text[end:]
 	if i := strings.IndexAny(tail, ".!?;"); i >= 0 {
 		tail = tail[:i]
@@ -617,7 +623,7 @@ func conditionalAfter(text string, end int, own map[string]bool) bool {
 	words := strings.FieldsFunc(tail, func(r rune) bool { return !unicode.IsLetter(r) })
 	for i, word := range words {
 		polite := i+1 < len(words) && politeConditions[accentFolder.Replace(words[i+1])]
-		if sharedConditionals[word] || (own[accentFolder.Replace(word)] && !polite) {
+		if (sharedConditionals[word] && !notConditional[word]) || (own[accentFolder.Replace(word)] && !polite) {
 			return true
 		}
 	}
@@ -676,7 +682,7 @@ func (p phrase) in(text, folded string) bool {
 			if p.negatable && !p.asWritten {
 				originalStart, originalEnd = unfoldedOffset(original, start), unfoldedOffset(original, end)
 			}
-			if !p.negatable || !(negatedOrConditionalAt(original, originalStart, p.conditionals, p.negators) || (p.checkAfter && conditionalAfter(original, originalEnd, p.conditionals)) || refusedAfter(text, end, p.contrasts, p.negators) || (p.postverbalNegation && frenchNegatedAfter(text, end))) {
+			if !p.negatable || !(negatedOrConditionalAt(original, originalStart, p.conditionals, p.negators, p.notConditional) || (p.checkAfter && conditionalAfter(original, originalEnd, p.conditionals, p.notConditional)) || refusedAfter(text, end, p.contrasts, p.negators) || (p.postverbalNegation && frenchNegatedAfter(text, end))) {
 				return true
 			}
 		}
@@ -754,15 +760,15 @@ func compileRules(parts []langRules) *ruleSet {
 		for _, n := range p.negative {
 			rs.negative = append(rs.negative, phrase{text: accentFolder.Replace(strings.ToLower(n)), bounded: i > 0})
 		}
-		conditionals, contrasts, negs := foldedSet(p.conditionals), foldedSet(p.contrasts), foldedSet(p.negators)
+		conditionals, contrasts, negs, notConditional := foldedSet(p.conditionals), foldedSet(p.contrasts), foldedSet(p.negators), foldedSet(p.notConditional)
 		if len(p.contrasts) == 0 {
 			contrasts = foldedSet(sharedContrasts)
 		}
 		for _, pos := range p.positive {
-			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, postverbalNegation: p.postverbalNegation, conditionals: conditionals, contrasts: contrasts, negators: negs, checkAfter: p.conditionAfter})
+			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, postverbalNegation: p.postverbalNegation, conditionals: conditionals, contrasts: contrasts, negators: negs, checkAfter: p.conditionAfter, notConditional: notConditional})
 		}
 		for _, pos := range p.positiveRequests {
-			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, conditionals: conditionals, contrasts: contrasts, negators: negs, checkAfter: p.conditionAfter})
+			rs.positive = append(rs.positive, phrase{text: accentFolder.Replace(strings.ToLower(pos)), bounded: i > 0, negatable: i > 0, conditionals: conditionals, contrasts: contrasts, negators: negs, checkAfter: p.conditionAfter, notConditional: notConditional})
 		}
 		for _, pos := range p.positiveAsWritten {
 			rs.positive = append(rs.positive, phrase{text: strings.ToLower(pos), bounded: true, negatable: true, asWritten: true, contrasts: contrasts})
