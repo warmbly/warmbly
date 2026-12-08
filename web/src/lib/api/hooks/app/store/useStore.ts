@@ -441,7 +441,10 @@ export function useConnectStoreDomain() {
             cloudflareAccountId?: string;
         }) => connectStoreDomain(domain, method, idempotencyKey, cloudflareAccountId),
         onSuccess: (d) => storeDomainAnswer(qc, d),
-        onSettled: () => void qc.invalidateQueries({ queryKey: [...STORE_KEY, "domains", "list"] }),
+        onSettled: () => {
+            void qc.invalidateQueries({ queryKey: [...STORE_KEY, "domains", "list"] });
+            void qc.invalidateQueries({ queryKey: [...STORE_KEY, "lookup"] });
+        },
     });
 }
 
@@ -536,6 +539,8 @@ export function useRemoveStoreDomain() {
         onSettled: () => {
             void qc.invalidateQueries({ queryKey: [...STORE_KEY, "domains", "list"] });
             void qc.invalidateQueries({ queryKey: ["sending-domains"] });
+            // A lookup may still name the removed domain as already in the workspace.
+            void qc.invalidateQueries({ queryKey: [...STORE_KEY, "lookup"] });
         },
     });
 }

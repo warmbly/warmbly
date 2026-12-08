@@ -309,6 +309,19 @@ func (s *Service) requireBuyer(ctx context.Context, orgID uuid.UUID) error {
 	return nil
 }
 
+// requireManager refuses managing what the workspace already has (its Cloudflare accounts, a connected
+// domain's method) only where the store is off or a partner manages it. A sales pause or a lapsed plan
+// does not stop it.
+func (s *Service) requireManager(ctx context.Context, orgID uuid.UUID) error {
+	if !s.Enabled() {
+		return errDisabled
+	}
+	if s.managed(ctx, orgID) {
+		return errManaged
+	}
+	return nil
+}
+
 // livePricing is GraphKit's price list, read at most every ten minutes.
 func (s *Service) livePricing(ctx context.Context) (*graphkit.Pricing, error) {
 	s.mu.Lock()

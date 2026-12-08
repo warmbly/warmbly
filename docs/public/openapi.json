@@ -63392,7 +63392,7 @@
       "get": {
         "operationId": "store_lookup_domain",
         "summary": "Look a domain up before connecting it",
-        "description": "The domain's nameservers, the DNS provider they belong to and the recommended method: cloudflare when the DNS is in Cloudflare, otherwise nameservers. Nothing is created. Scope MANAGE_STORE, org permission manage_emails.",
+        "description": "The domain's nameservers, the DNS provider they belong to and the recommended method: cloudflare when the DNS is in Cloudflare, otherwise nameservers. Nothing is created. Scope MANAGE_STORE, org permission manage_emails. Needs a paid Warmbly plan (402 plan_required) and is refused while buying is paused (503 store_sales_paused).",
         "tags": [
           "store"
         ],
@@ -63442,6 +63442,16 @@
               }
             }
           },
+          "402": {
+            "description": "plan_required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "403": {
             "description": "Forbidden: missing scope or member permission, or partner-managed workspace (store_managed_by_partner on writes).",
             "content": {
@@ -63464,6 +63474,16 @@
           },
           "429": {
             "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "store_sales_paused while new purchases are paused.",
             "content": {
               "application/json": {
                 "schema": {

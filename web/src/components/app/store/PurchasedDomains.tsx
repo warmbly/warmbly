@@ -193,7 +193,10 @@ export default function PurchasedDomains({ query }: { query: string }) {
     const all = list.data?.data ?? [];
     const q = query.trim().toLowerCase();
     const shown = q ? all.filter((d) => d.name.includes(q)) : all;
-    const current = all.find((d) => d.id === open) ?? null;
+    // A linked domain past the first page of the list is read on its own.
+    const listed = all.find((d) => d.id === open) ?? null;
+    const unlisted = useStoreDomain(open && !listed && list.isSuccess && !paused ? open : null);
+    const current = listed ?? unlisted.data ?? null;
 
     if (list.isPending) {
         return (

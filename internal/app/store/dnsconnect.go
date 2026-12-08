@@ -177,7 +177,7 @@ func (s *Service) ChangeConnection(ctx context.Context, orgID, id uuid.UUID, in 
 
 // ListCloudflareAccounts is the Cloudflare accounts the workspace connected.
 func (s *Service) ListCloudflareAccounts(ctx context.Context, orgID uuid.UUID) ([]CloudflareAccount, error) {
-	if err := s.requireBuyer(ctx, orgID); err != nil {
+	if err := s.requireManager(ctx, orgID); err != nil {
 		return nil, err
 	}
 	if err := s.ensureAccount(ctx, orgID); err != nil {
@@ -198,7 +198,7 @@ func (s *Service) ListCloudflareAccounts(ctx context.Context, orgID uuid.UUID) (
 
 // ConnectCloudflareToken connects a Cloudflare account by a scoped API token.
 func (s *Service) ConnectCloudflareToken(ctx context.Context, orgID uuid.UUID, token string) (*CloudflareAccount, error) {
-	if err := s.requireBuyer(ctx, orgID); err != nil {
+	if err := s.requireManager(ctx, orgID); err != nil {
 		return nil, err
 	}
 	token = strings.TrimSpace(token)
@@ -218,7 +218,7 @@ func (s *Service) ConnectCloudflareToken(ctx context.Context, orgID uuid.UUID, t
 
 // StartCloudflareSignIn returns Cloudflare's consent page; the browser comes back to returnTo, a dashboard path.
 func (s *Service) StartCloudflareSignIn(ctx context.Context, orgID uuid.UUID, returnTo string) (*CloudflareSignIn, error) {
-	if err := s.requireBuyer(ctx, orgID); err != nil {
+	if err := s.requireManager(ctx, orgID); err != nil {
 		return nil, err
 	}
 	if !strings.HasPrefix(returnTo, "/app/") || strings.HasPrefix(returnTo, "//") || strings.ContainsAny(returnTo, "\\\r\n") {

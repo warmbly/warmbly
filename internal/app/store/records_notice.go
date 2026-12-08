@@ -31,7 +31,21 @@ func (s *Service) recordsNotice(ctx context.Context, typ string, row *models.Sto
 	if title == "" {
 		return
 	}
-	s.notifyMailboxes(ctx, row.OrganizationID, models.NotifDomainAuth, title, body, domainLink(row.ID, connect), "store_domain_"+row.ID.String()+"_records")
+	s.notifyMailboxes(ctx, row.OrganizationID, models.NotifDomainAuth, title, body, domainLink(row.ID, connect), recordsGroup(typ, row.ID, dr))
+}
+
+// recordsGroup is one notice's email group: shared by its recipients, never by a later reminder or the
+// "complete" notice, so a digest window cannot fold them together and send only the first.
+func recordsGroup(typ string, id uuid.UUID, dr *graphkit.DomainRecords) string {
+	g := "store_domain_" + id.String() + "_records_complete"
+	if typ != graphkit.EventDomainRecordsComplete {
+		reminder := 0
+		if dr != nil {
+			reminder = dr.Reminder
+		}
+		g = fmt.Sprintf("store_domain_%s_records_needed_%d", id, reminder)
+	}
+	return g
 }
 
 func recordsNoticeText(typ, name string, dr *graphkit.DomainRecords) (title, body string, connect bool) {

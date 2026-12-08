@@ -283,6 +283,12 @@ function SwitchMethod({ d, openCloudflare }: { d: StoreDomain; openCloudflare: b
     const change = useChangeStoreDomainConnection();
     const onCloudflare = d.connection?.dns_provider?.connect === "cloudflare";
     const [open, setOpen] = React.useState(openCloudflare && onCloudflare);
+    // The list row can lack the provider the detail read then reports: open the requested step once it does,
+    // unless "Not now" closed it.
+    const [dismissed, setDismissed] = React.useState(false);
+    React.useEffect(() => {
+        if (openCloudflare && onCloudflare && !dismissed) setOpen(true);
+    }, [openCloudflare, onCloudflare, dismissed]);
     const [account, setAccount] = React.useState<string | null>(null);
     const [error, setError] = React.useState<string | null>(null);
     const ref = React.useRef<HTMLDivElement>(null);
@@ -322,7 +328,14 @@ function SwitchMethod({ d, openCloudflare }: { d: StoreDomain; openCloudflare: b
                             <PressButton onClick={() => void run("cloudflare")} disabled={!account || change.isPending}>
                                 {change.isPending && <Loader2Icon className="w-3 h-3 animate-spin" />} Switch to Cloudflare
                             </PressButton>
-                            <button type="button" onClick={() => setOpen(false)} className="text-[11.5px] text-slate-500 hover:text-slate-900 transition-colors">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setOpen(false);
+                                    setDismissed(true);
+                                }}
+                                className="text-[11.5px] text-slate-500 hover:text-slate-900 transition-colors"
+                            >
                                 Not now
                             </button>
                         </div>

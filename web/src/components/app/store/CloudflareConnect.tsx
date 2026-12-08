@@ -165,6 +165,14 @@ function ConnectForm({
     const [token, setToken] = React.useState("");
     const [error, setError] = React.useState<string | null>(null);
     const [signInOff, setSignInOff] = React.useState(false);
+    // A token check that finishes after the form closed (another account was picked) must not take the selection.
+    const alive = React.useRef(true);
+    React.useEffect(() => {
+        alive.current = true;
+        return () => {
+            alive.current = false;
+        };
+    }, []);
 
     const submit = async () => {
         const t = token.trim();
@@ -172,10 +180,11 @@ function ConnectForm({
         setError(null);
         try {
             const a = await connect.mutateAsync(t);
+            if (!alive.current) return;
             setToken("");
             onConnected(a);
         } catch (e) {
-            setError(storeErrorMessage(e as AppError));
+            if (alive.current) setError(storeErrorMessage(e as AppError));
         }
     };
 
