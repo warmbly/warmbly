@@ -1225,17 +1225,30 @@ func (r *taskRepository) UpdateTaskStatusWithLock(ctx context.Context, taskID uu
 // release from the start gate may land first and cancel the task; it stands.
 // completed_at keeps the reservation's time, the clock the start check spaces sends by.
 func (r *taskRepository) CompleteSendTask(ctx context.Context, taskID uuid.UUID) (bool, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// The row lock waits out a release in flight and reads what it committed.
 	var released bool
-	err := r.db.QueryRow(ctx, `
-		WITH done AS (
-			UPDATE tasks
-			SET status = 'completed', updated_at = NOW(), completed_at = COALESCE(completed_at, NOW())
-			WHERE id = $1 AND status IN ('active', 'completed') AND send_released_at IS NULL
-			RETURNING id
-		)
-		SELECT NOT EXISTS (SELECT 1 FROM done) AND EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND send_released_at IS NOT NULL)
-	`, taskID).Scan(&released)
-	return released, err
+	if err = tx.QueryRow(ctx, `SELECT send_released_at IS NOT NULL FROM tasks WHERE id = $1 FOR UPDATE`, taskID).Scan(&released); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if released {
+		return true, nil
+	}
+	if _, err = tx.Exec(ctx, `
+		UPDATE tasks
+		SET status = 'completed', updated_at = NOW(), completed_at = COALESCE(completed_at, NOW())
+		WHERE id = $1 AND status IN ('active', 'completed')
+	`, taskID); err != nil {
+		return false, err
+	}
+	return false, tx.Commit(ctx)
 }
 
 // UpdateTaskMessageID persists the outbound Message-ID on the task row. Warmup

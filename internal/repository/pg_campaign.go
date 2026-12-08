@@ -2550,7 +2550,12 @@ func (r *campaignRepository) DecrementCampaignDailySend(ctx context.Context, cam
 // completed state is touched: a paused campaign stays paused and picks the
 // retry up when it is resumed.
 func (r *campaignRepository) ReopenAfterSendFailure(ctx context.Context, campaignID uuid.UUID) (bool, error) {
-	tag, err := resultDB(ctx, r.DB).Exec(ctx, `
+	db := resultDB(ctx, r.DB)
+	// Held to the failure's commit, so a MarkCompleted waiting on it sees the walk-back and one that won is reopened.
+	if _, err := db.Exec(ctx, `SELECT 1 FROM campaigns WHERE id = $1 FOR NO KEY UPDATE`, campaignID); err != nil {
+		return false, err
+	}
+	tag, err := db.Exec(ctx, `
 		UPDATE campaigns
 		SET status = 'active', last_status_change_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND status = 'completed'

@@ -347,7 +347,8 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 	}
 
 	reopened := false
-	if rolledBack && !exhausted && campaign != nil && campaign.Status == "completed" && s.CampaignRepo != nil {
+	// Decided under the campaign row lock, not from the status read before the walk-back.
+	if rolledBack && !exhausted && s.CampaignRepo != nil {
 		if ok, rerr := s.CampaignRepo.ReopenAfterSendFailure(ctx, campaignID); rerr != nil {
 			log.Warn().Err(rerr).Str("campaign_id", campaignID.String()).Msg("could not reopen campaign after send failure")
 		} else {
