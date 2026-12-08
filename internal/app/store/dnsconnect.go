@@ -22,6 +22,9 @@ const (
 	CodeCloudflareSignInUnavailable = "cloudflare_sign_in_unavailable"
 	CodeCloudflareInUse             = "cloudflare_in_use"
 	CodeConnectionUnchangeable      = "connection_unchangeable"
+	// CodeCloudflareConnectRequired refuses adding by hand the records of a domain whose DNS is in
+	// Cloudflare: the workspace connects its Cloudflare account and Warmbly writes them there.
+	CodeCloudflareConnectRequired = "cloudflare_connect_required"
 )
 
 // DNSProvider is who serves a domain's DNS. Connect is "cloudflare" when Warmbly can write the

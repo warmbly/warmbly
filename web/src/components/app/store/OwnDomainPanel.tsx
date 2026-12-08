@@ -68,7 +68,8 @@ export default function OwnDomainPanel({
     const lookup = useStoreDomainLookup(settled && looksLikeDomain(settled) ? settled : "");
     const found = lookup.data && lookup.data.domain === domain ? lookup.data : undefined;
     const onCloudflare = found?.dns_provider?.connect === "cloudflare";
-    const methods = METHODS.filter((m) => m.key !== "cloudflare" || onCloudflare || picked === "cloudflare");
+    // DNS in Cloudflare: Warmbly writes the records there through the account, so adding them by hand is not offered.
+    const methods = METHODS.filter((m) => (m.key === "cloudflare" ? onCloudflare || picked === "cloudflare" : m.key !== "manual" || !onCloudflare));
     const recommended: ConnectMethod = found?.recommended_method ?? "nameservers";
     const method: ConnectMethod = picked && methods.some((m) => m.key === picked) ? picked : recommended;
     const yours = (list.data?.data ?? []).filter(

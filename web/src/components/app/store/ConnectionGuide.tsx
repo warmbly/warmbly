@@ -61,6 +61,7 @@ function headline(d: StoreDomain): { text: string; tone: Tone } {
         case "active": {
             if ((d.dns_conflicts ?? []).length > 0) return { text: "Connected, with records in the way of mail", tone: "amber" };
             const missing = missingRecords(d);
+            if (missing > 0 && c.method === "manual" && c.dns_provider?.connect === "cloudflare") return { text: "Connect Cloudflare to finish", tone: "amber" };
             if (missing > 0) return { text: `Connected, ${missing} ${missing === 1 ? "record" : "records"} still to add`, tone: "amber" };
             return { text: c.method === "cloudflare" ? "Connected through Cloudflare" : "Connected", tone: "emerald" };
         }
@@ -78,6 +79,7 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
     const now = useNow();
     const check = useCheckStoreDomainConnection();
     const regenerate = useRegenerateStoreDomainConnection();
+    const [byHand, setByHand] = React.useState(false);
     const c = d.connection;
     if (!c) return null;
     const head = headline(d);
@@ -85,6 +87,9 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
     const checked = ago(c.checked_at, now);
     const showSteps = c.status === "pending" || c.status === "moved" || (c.method === "manual" && missingRecords(d) > 0);
     const conflicts = d.dns_conflicts ?? [];
+    // A hand-added domain whose DNS is in Cloudflare: connecting the account comes first, the records only on request.
+    const cloudflareFirst = canEdit && c.method === "manual" && c.status !== "expired" && c.dns_provider?.connect === "cloudflare";
+    const manualSteps = showSteps && c.method === "manual" && (!cloudflareFirst || byHand);
 
     return (
         <div className="space-y-3">
@@ -100,6 +105,8 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
                     {checked && <span>{checked}</span>}
                 </span>
             </div>
+
+            {cloudflareFirst && <SwitchMethod d={d} openCloudflare />}
 
             <AnimatePresence initial={false} mode="wait">
                 <motion.div
@@ -126,11 +133,21 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
                         </p>
                     )}
                     {showSteps && c.method === "nameservers" && <NameserverSteps d={d} moved={c.status === "moved"} />}
-                    {showSteps && c.method === "manual" && <ManualSteps d={d} moved={c.status === "moved"} />}
+                    {manualSteps && <ManualSteps d={d} moved={c.status === "moved"} />}
                 </motion.div>
             </AnimatePresence>
 
-            {canEdit && c.method === "manual" && c.status !== "expired" && <SwitchMethod d={d} openCloudflare={!!connectCloudflare} />}
+            {cloudflareFirst && showSteps && (
+                <button
+                    type="button"
+                    onClick={() => setByHand((v) => !v)}
+                    className="text-[11.5px] text-slate-500 hover:text-slate-900 transition-colors"
+                    aria-expanded={byHand}
+                >
+                    {byHand ? "Hide the records" : "Add the records by hand instead"}
+                </button>
+            )}
+            {canEdit && c.method === "manual" && c.status !== "expired" && !cloudflareFirst && <SwitchMethod d={d} openCloudflare={!!connectCloudflare} />}
 
             {conflicts.length > 0 && <Conflicts d={d} conflicts={conflicts} canEdit={canEdit} />}
 

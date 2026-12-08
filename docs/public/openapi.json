@@ -57313,7 +57313,7 @@
       "post": {
         "operationId": "store_connect_domain",
         "summary": "Connect a domain",
-        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. cloudflare has Warmbly write the records in the workspace's Cloudflare account (cloudflare_account_id) and is active at once; nameservers copies the records the domain serves today; manual has the customer add the records in dns at the current DNS provider, starting with the ownership one. Scope MANAGE_STORE, org permission manage_emails.",
+        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. cloudflare has Warmbly write the records in the workspace's Cloudflare account (cloudflare_account_id) and is active at once; nameservers copies the records the domain serves today; manual has the customer add the records in dns at the current DNS provider, starting with the ownership one; a domain whose DNS is in Cloudflare cannot use it (422 cloudflare_connect_required). Scope MANAGE_STORE, org permission manage_emails.",
         "tags": [
           "store"
         ],
@@ -57431,7 +57431,7 @@
             }
           },
           "422": {
-            "description": "cloudflare_zone_missing: the Cloudflare account does not hold the domain or its token cannot edit it.",
+            "description": "cloudflare_zone_missing: the Cloudflare account does not hold the domain or its token cannot edit it; cloudflare_connect_required: the domain's DNS is in Cloudflare, so connect it with the cloudflare method.",
             "content": {
               "application/json": {
                 "schema": {
