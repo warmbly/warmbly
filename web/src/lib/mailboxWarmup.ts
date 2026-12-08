@@ -24,6 +24,14 @@ export interface MailboxWarmup {
     sentToday?: number;
 }
 
+/** Replies are at least this share of warmup sends while on; mirrors warmupramp.ReplyShareFloor. */
+export const WARMUP_REPLY_SHARE_FLOOR = 50;
+
+/** The reply share a mailbox aims for: its setting raised to the floor, 0 when replies are off. */
+export function warmupReplyTarget(setting: number): number {
+    return setting <= 0 ? 0 : Math.min(Math.max(setting, WARMUP_REPLY_SHARE_FLOOR), 100);
+}
+
 export const warmupActivityLabel: Record<WarmupActivity, string> = {
     active: "warming up", paused: "warmup paused", receive_only: "receiving warmup only",
     off: "warmup off", inactive: "warmup mailbox off", needs_credential: "paused until Warmbly Cloud holds its credential",

@@ -113,7 +113,7 @@ import CloudWarmupCard from "./CloudWarmupCard";
 import WarmupFilterTagField from "./WarmupFilterTagField";
 import WarmupPartnerDiversity from "./WarmupPartnerDiversity";
 import useCloudPool from "@/hooks/useCloudPool";
-import { resolveMailboxWarmup, warmupActivityLabel, warmupPoolLabel, warmupUnknown, type MailboxWarmup } from "@/lib/mailboxWarmup";
+import { resolveMailboxWarmup, warmupActivityLabel, warmupPoolLabel, warmupReplyTarget, warmupUnknown, type MailboxWarmup } from "@/lib/mailboxWarmup";
 import PremiumPoolPreferenceField from "./PremiumPoolPreferenceField";
 import { cloudOwnedWarmupFields } from "@/lib/cloudWarmup";
 import useAuthConfig from "@/lib/api/hooks/auth/useAuthConfig";
@@ -606,7 +606,7 @@ function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsume
             <div className="flex-1 min-h-0 overflow-y-auto">
                 {tab === "overview" && <OverviewTab status={status.data} loading={status.isPending} mailbox={mailbox} warmup={warmup.data} warmupState={effectiveWarmup} onOpenSignin={() => setTab("settings")} />}
                 {tab === "deliverability" && <MailboxPlacementTab mailboxId={mailbox.id} poolHealth={status.data?.warmup_health} />}
-                {tab === "analytics" && <AnalyticsTab warmup={warmup.data} replyTarget={mailbox.warmup_reply_rate} loading={warmup.isPending} failed={warmup.isError} retry={() => void warmup.refetch()} />}
+                {tab === "analytics" && <AnalyticsTab warmup={warmup.data} replyTarget={warmupReplyTarget(mailbox.warmup_reply_rate)} loading={warmup.isPending} failed={warmup.isError} retry={() => void warmup.refetch()} />}
                 {tab === "warmup" && <WarmupTab form={form} update={update} status={status.data} mailbox={mailbox} canWarmup={canWarmup} warmup={effectiveWarmup} />}
                 {tab === "sending" && <SendingBehaviorTab mailboxId={mailbox.id} />}
                 {tab === "settings" && <SettingsTab form={form} update={update} mailbox={mailbox} onDisconnected={onClose} />}
@@ -865,7 +865,7 @@ function OverviewTab({ status, loading, mailbox, warmup, warmupState, onOpenSign
                     }
                 />
                 <StatCard label="Warmup today" value={warmupState.sentToday ?? "—"} sub={warmupUnknown(warmupState) ? warmupActivityLabel[warmupState.activity] : `${warmupState.source === "cloud" ? "Warmbly Cloud · " : ""}${ws ? `target ${ws.target_volume}` : warmupActivityLabel[warmupState.activity]}`} accent />
-                <StatCard label="Reply target" value={ws ? `${ws.reply_rate}%` : "—"} sub={replyShare === null ? "configured warmup share" : `${replyShare}% over the last 7 days`} />
+                <StatCard label="Reply target" value={ws ? `${warmupReplyTarget(ws.reply_rate)}%` : "—"} sub={replyShare === null ? "warmup share aimed for" : `${replyShare}% over the last 7 days`} />
                 <StatCard label="Days warming" value={ws ? ws.days_active : "—"} sub={ws ? `max ${ws.max_volume}/day` : undefined} />
             </div>
 
@@ -1663,7 +1663,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                 {baseOverMax && (
                     <p className="text-[11px] text-rose-600 -mt-3">Starting volume can't exceed the maximum.</p>
                 )}
-                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies over the last 7 UTC days, when eligible mail is available. 0% turns replies off.">
+                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies over the last 7 UTC days, when eligible mail is available. Anything below 50% aims at 50%, because providers junk a reply less often than a new thread. 0% turns replies off.">
                     <NumField value={form.warmup_reply_rate} onChange={(v) => update({ warmup_reply_rate: v })} suffix="%" min={cloudMin} />
                 </FieldShell>
                 {/* Warmbly Cloud writes its own content, so the segment only applies to warmup sent from here. */}

@@ -222,7 +222,7 @@ export default function BulkWarmupDialog({
                                                 <div className="mt-4">
                                                     <SettingRow
                                                         title="Reply rate"
-                                                        description="Share of each mailbox's warmup sends that are replies. 0% turns replies off."
+                                                        description="Share of each mailbox's warmup sends that are replies. Anything below 50% aims at 50%. 0% turns replies off."
                                                         control={<NumberInput value={replyRate} min={0} max={100} onChange={setReplyRate} suffix="%" className="w-24" />}
                                                     />
                                                 </div>
