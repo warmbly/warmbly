@@ -380,8 +380,27 @@ func (c *Client) moveUIDLocked(src, dst string, uid uint32) error {
 		// another client flagged in the folder, not just ours.
 		return ErrNoSingleMessageDelete
 	}
-	if _, err := c.client.Move(set, dst).Wait(); err != nil {
-		return fmt.Errorf("move uid %d %q→%q: %w", uid, src, dst, err)
+	if caps.Has(imap.CapMove) {
+		if _, err := c.client.Move(set, dst).Wait(); err != nil {
+			return fmt.Errorf("move uid %d %q→%q: %w", uid, src, dst, err)
+		}
+		return nil
+	}
+	// One step at a time: go-imap's own fallback pipelines the delete behind
+	// the COPY, so a refused COPY would still remove the only copy.
+	if _, err := c.client.Copy(set, dst).Wait(); err != nil {
+		return fmt.Errorf("copy uid %d %q→%q: %w", uid, src, dst, err)
+	}
+	storeCmd := c.client.Store(set, &imap.StoreFlags{
+		Op:     imap.StoreFlagsAdd,
+		Silent: true,
+		Flags:  []imap.Flag{imap.FlagDeleted},
+	}, nil)
+	if err := storeCmd.Close(); err != nil {
+		return fmt.Errorf("store \\Deleted on uid %d: %w", uid, err)
+	}
+	if err := c.client.UIDExpunge(set).Close(); err != nil {
+		return fmt.Errorf("uid expunge %d in %q: %w", uid, src, err)
 	}
 	return nil
 }
