@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blankRegistrant, normalizePhone, registrantComplete, registrantGaps, registrantProblems } from "./registrant";
+import { blankRegistrant, checkPhone, registrantComplete, registrantGaps, registrantProblems } from "./registrant";
 
 const full = blankRegistrant({
     first_name: "Ada",
@@ -34,10 +34,10 @@ describe("registrant", () => {
         expect(registrantComplete(null)).toBe(false);
     });
 
-    it("rewrites a loosely typed international number into the registry form", () => {
-        expect(normalizePhone("+1 (415) 555-0100")).toBe("+1.4155550100");
-        expect(normalizePhone("+44 20 7946 0958")).toBe("+44.2079460958");
-        expect(normalizePhone("+1.4155550100")).toBe("+1.4155550100");
-        expect(normalizePhone("4155550100")).toBe("4155550100");
+    it("rewrites a loosely typed number into the registry form", () => {
+        expect(checkPhone("+1 (415) 555-0100")).toMatchObject({ ok: true, stored: "+1.4155550100" });
+        expect(checkPhone("0044 20 7946 0958")).toMatchObject({ ok: true, stored: "+44.2079460958" });
+        expect(checkPhone("020 7946 0958", "GB")).toMatchObject({ ok: true, stored: "+44.2079460958" });
+        expect(checkPhone("4155550100").ok).toBe(false);
     });
 });

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"text/template/parse"
 
 	"github.com/warmbly/warmbly/internal/pkg/tmplfuncs"
 )
@@ -77,9 +78,123 @@ func compiledHTMLTemplate(tmpl string) *htmlBody {
 		htmlTmplCache.Store(tmpl, nil)
 		return nil
 	}
+	breakTextLines(t)
 	body := &htmlBody{t: t, comments: comments}
 	htmlTmplCache.Store(tmpl, body)
 	return body
+}
+
+// The escaper html/template puts on an action that lands in HTML text, and the
+// step breakTextLines puts ahead of it.
+const (
+	htmlTextEscaper = "_html_template_htmlescaper"
+	textLinesFunc   = "_warmbly_text_lines"
+	asTextFunc      = "_warmbly_as_text"
+)
+
+// breakTextLines makes a value's line breaks show where it lands as HTML text,
+// where a bare newline renders as a space. Escaping runs first so the escaper's
+// own reading of each action's context decides which ones get the step.
+func breakTextLines(t *htmltemplate.Template) {
+	t.Funcs(htmltemplate.FuncMap{textLinesFunc: textLines, asTextFunc: asText})
+	// A trailing `html` would stand in for the context's escaper and hide it.
+	for _, tt := range t.Templates() {
+		if tt.Tree != nil {
+			walkActions(tt.Tree.Root, replaceTrailingHTML)
+		}
+	}
+	// html/template escapes on first execution; a zero output budget stops it right after.
+	_, _ = tmplfuncs.ExecuteLimit(t, nil, 0)
+	for _, tt := range t.Templates() {
+		if tt.Tree != nil {
+			walkActions(tt.Tree.Root, addTextLines)
+		}
+	}
+}
+
+func walkActions(n parse.Node, visit func(*parse.ActionNode)) {
+	switch x := n.(type) {
+	case *parse.ListNode:
+		if x == nil {
+			return
+		}
+		for _, c := range x.Nodes {
+			walkActions(c, visit)
+		}
+	case *parse.ActionNode:
+		visit(x)
+	case *parse.IfNode:
+		walkActions(x.List, visit)
+		walkActions(x.ElseList, visit)
+	case *parse.RangeNode:
+		walkActions(x.List, visit)
+		walkActions(x.ElseList, visit)
+	case *parse.WithNode:
+		walkActions(x.List, visit)
+		walkActions(x.ElseList, visit)
+	}
+}
+
+// replaceTrailingHTML swaps a trailing `html` for asText, so the context's
+// escaper still escapes the value as text, trusted HTML included, as html did.
+func replaceTrailingHTML(x *parse.ActionNode) {
+	cmds := x.Pipe.Cmds
+	if len(x.Pipe.Decl) > 0 || len(cmds) == 0 {
+		return
+	}
+	last := cmds[len(cmds)-1]
+	if id, ok := last.Args[0].(*parse.IdentifierNode); ok && id.Ident == "html" {
+		last.Args[0] = parse.NewIdentifier(asTextFunc).SetTree(nil).SetPos(id.Pos)
+	}
+}
+
+// asText is the text `html` escapes, as a plain string the escaper cannot
+// trust, under the same size limit; a missing value is empty.
+func asText(args ...any) (string, error) {
+	for i, a := range args {
+		if a == nil {
+			args[i] = ""
+		}
+	}
+	if len(args) == 1 {
+		if s, ok := args[0].(string); ok {
+			return s, nil
+		}
+	}
+	return tmplfuncs.Sprint(args...)
+}
+
+func addTextLines(x *parse.ActionNode) {
+	cmds := x.Pipe.Cmds
+	if len(cmds) < 2 || !isIdent(cmds[len(cmds)-1], htmlTextEscaper) {
+		return
+	}
+	step := &parse.CommandNode{
+		NodeType: parse.NodeCommand,
+		Pos:      x.Pos,
+		Args:     []parse.Node{parse.NewIdentifier(textLinesFunc).SetTree(nil).SetPos(x.Pos)},
+	}
+	x.Pipe.Cmds = append(cmds[:len(cmds)-1:len(cmds)-1], step, cmds[len(cmds)-1])
+}
+
+func isIdent(cmd *parse.CommandNode, name string) bool {
+	if len(cmd.Args) != 1 {
+		return false
+	}
+	id, ok := cmd.Args[0].(*parse.IdentifierNode)
+	return ok && id.Ident == name
+}
+
+var lineBreaks = strings.NewReplacer("\r\n", "<br>", "\r", "<br>", "\n", "<br>")
+
+// textLines escapes a string holding line breaks itself, each break as <br>.
+// Anything else, trusted HTML such as a signature included, passes untouched.
+func textLines(v any) any {
+	s, ok := v.(string)
+	if !ok || !strings.ContainsAny(s, "\r\n") {
+		return v
+	}
+	return htmltemplate.HTML(lineBreaks.Replace(htmltemplate.HTMLEscapeString(s)))
 }
 
 type htmlState int
@@ -211,7 +326,9 @@ var urlAttrs = map[string]bool{
 // tel, and a value inside a tag, a script, a style or an event handler is dropped.
 func (p htmlPosition) escape(v string) string {
 	switch p.state {
-	case inText, inComment:
+	case inText:
+		return lineBreaks.Replace(html.EscapeString(v))
+	case inComment:
 		return html.EscapeString(v)
 	case inQuotedValue:
 		switch {

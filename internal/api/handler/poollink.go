@@ -1,10 +1,14 @@
 package handler
 
 import (
+	"context"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/poollink"
 	"github.com/warmbly/warmbly/internal/errx"
@@ -327,6 +331,23 @@ func (h *Handler) PoolLinkPatchMailbox(c *gin.Context) {
 	c.JSON(http.StatusOK, state)
 }
 
+// A removal deletes the mailbox and everything it holds, which can outlast the instance's request
+// timeout. It runs detached so it finishes instead of rolling back and restarting on every retry;
+// the instance keeps retrying until the mailbox reads as gone.
+const (
+	unenrollAnswerWithin = 8 * time.Second
+	unenrollTimeout      = 15 * time.Minute
+	unenrollConcurrency  = 2
+)
+
+var (
+	unenrolling   sync.Map
+	unenrollSlots = make(chan struct{}, unenrollConcurrency)
+)
+
+var errUnenrollInProgress = errx.NewWithIdentifier(errx.TooManyRequests, "pool_link_removal_in_progress",
+	"This mailbox is still being removed. Try again in a few minutes.")
+
 func (h *Handler) PoolLinkUnenroll(c *gin.Context) {
 	inst := middleware.GetPoolLinkInstance(c)
 	if inst == nil {
@@ -337,11 +358,41 @@ func (h *Handler) PoolLinkUnenroll(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if xerr := h.PoolLinkService.Unenroll(c.Request.Context(), inst, id); xerr != nil {
-		errx.JSON(c, xerr)
+	key := inst.ID.String() + "/" + id.String()
+	if _, running := unenrolling.LoadOrStore(key, struct{}{}); running {
+		errx.JSON(c, errUnenrollInProgress)
 		return
 	}
-	c.Status(http.StatusNoContent)
+	select {
+	case unenrollSlots <- struct{}{}:
+	default:
+		unenrolling.Delete(key)
+		errx.JSON(c, errUnenrollInProgress)
+		return
+	}
+	done := make(chan *errx.Error, 1)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), unenrollTimeout)
+	go func() {
+		defer cancel()
+		defer func() { <-unenrollSlots; unenrolling.Delete(key) }()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error().Interface("panic", r).Str("remote_id", id.String()).Msg("pool link: mailbox removal panicked")
+				done <- errx.InternalError()
+			}
+		}()
+		done <- h.PoolLinkService.Unenroll(ctx, inst, id)
+	}()
+	select {
+	case xerr := <-done:
+		if xerr != nil {
+			errx.JSON(c, xerr)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	case <-time.After(unenrollAnswerWithin):
+		errx.JSON(c, errUnenrollInProgress)
+	}
 }
 
 // Cloud-managed mailboxes for a linked instance.

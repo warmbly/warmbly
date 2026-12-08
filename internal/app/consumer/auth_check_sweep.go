@@ -62,6 +62,11 @@ func (s *JobsService) runAuthCheckSweep(ctx context.Context, staleAfter time.Dur
 		seen[domain] = struct{}{}
 
 		res := dnsauth.Check(ctx, domain, nil)
+		if !res.DKIMFound {
+			if selector, ok, _ := s.EmailRepository.DKIMVerifiedOnDelivery(ctx, domain); ok {
+				res.ConfirmDKIMOnDelivery(selector)
+			}
+		}
 		state := res.State()
 		transitions, uerr := s.EmailRepository.UpdateDomainAuthState(ctx, domain, state, res.SPFFound, res.DKIMFound, res.DMARCFound, res.DMARCPolicy, res.Summary, checkedAt)
 		if uerr != nil {

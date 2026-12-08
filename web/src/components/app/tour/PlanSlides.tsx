@@ -109,7 +109,7 @@ function Rise({ i, className, children }: { i: number; className?: string; child
 }
 
 const INCLUDED: { icon: ReactNode; name: string; line: string }[] = [
-    { icon: <FlameIcon className="size-4 text-orange-500" />, name: "Mailboxes and warmup", line: "Unlimited mailboxes, every one warming in the premium pool" },
+    { icon: <FlameIcon className="size-4 text-orange-500" />, name: "Mailboxes and warmup", line: "Unlimited mailboxes, every one warming in the Regular pool" },
     { icon: <MegaphoneIcon className="size-4 text-sky-600" />, name: "Campaigns", line: "Sequences with branching, Stop on reply and AI-written lines" },
     { icon: <InboxIcon className="size-4 text-sky-600" />, name: "Unified inbox", line: "Every reply in one place, with the inbox agent drafting answers" },
     { icon: <UsersIcon className="size-4 text-emerald-600" />, name: "Contacts and forms", line: "Imports, Google Sheets, segments and hosted forms" },

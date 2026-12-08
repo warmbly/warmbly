@@ -277,7 +277,7 @@ function Body({
                                 "More mailboxes",
                                 "starter",
                                 needsPlan
-                                    ? "A paid plan holds one mailbox for every send a day it includes, and more on request. Every plan warms its mailboxes in the premium pool."
+                                    ? "A paid plan holds one mailbox for every send a day it includes, and more on request. Every plan warms its mailboxes in the Regular pool."
                                     : trial
                                     ? `Your trial holds ${cap?.toLocaleString() ?? "2"} mailboxes. A paid plan holds one for every send a day it includes, and more on request.`
                                     : `Your free plan holds ${cap?.toLocaleString() ?? "10"} mailboxes. A paid plan holds one for every send a day it includes, and more on request.`,
@@ -350,7 +350,7 @@ function Explanation({ a, planLabel, trial }: { a: MailboxAllowance; planLabel: 
                 return (
                     <>
                         Your free trial holds up to {a.allowance?.toLocaleString()} mailboxes, warming in the free pool. A
-                        paid plan holds more and warms them in the premium pool.
+                        paid plan holds more and warms them in the Regular pool.
                     </>
                 );
             }
@@ -360,7 +360,7 @@ function Explanation({ a, planLabel, trial }: { a: MailboxAllowance; planLabel: 
                     without a fixed cap, come with a plan.
                 </>
             ) : (
-                <>Connecting and warming mailboxes starts with a plan. Every plan warms its mailboxes in the premium pool.</>
+                <>Connecting and warming mailboxes starts with a plan. Every plan warms its mailboxes in the Regular pool.</>
             );
         case "override":
             return (

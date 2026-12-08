@@ -283,7 +283,7 @@ export default function OverviewTab({
                 <Section title="Custom fields">
                     <div className="rounded-md border border-slate-200 bg-white overflow-hidden">
                         {Object.entries(contact.custom_fields).map(([k, v]) => (
-                            <ProfileRow key={k} label={k} value={v} mono />
+                            <ProfileRow key={k} label={k} value={v} mono lines />
                         ))}
                     </div>
                 </Section>
@@ -403,10 +403,13 @@ function ProfileRow({
     label,
     value,
     mono,
+    lines,
 }: {
     label: string;
     value: React.ReactNode;
     mono?: boolean;
+    // Keeps the value's own line breaks, for free text such as a custom field.
+    lines?: boolean;
 }) {
     return (
         <div className="flex items-start gap-2 px-3 py-1.5 border-b last:border-b-0 border-slate-100">
@@ -416,7 +419,7 @@ function ProfileRow({
             <div
                 className={`text-[12px] flex-1 text-right break-words text-slate-900 ${
                     mono ? "font-mono" : ""
-                }`}
+                } ${lines ? "whitespace-pre-line" : ""}`}
             >
                 {value}
             </div>

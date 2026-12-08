@@ -15,13 +15,12 @@ import (
 const warmupReconcileBatch = 500
 
 // ReconcileWarmupSchedules (re)seeds warmup chains for mailboxes that should
-// be warming but have no pending warmup task — either because warmup was just
-// enabled, the mailbox joined a live campaign (health-check lane), or a prior
-// chain wound down. Returns the number of chains seeded this pass.
+// be warming but have no pending warmup task, because warmup was just enabled
+// or a prior chain wound down. Returns the number of chains seeded this pass.
 //
-// This is the single bootstrap for warmup: enabling warmup or starting a
-// campaign does not itself enqueue a task, so without this pass a freshly
-// enabled mailbox would never start warming.
+// This is the single bootstrap for warmup: enabling warmup does not itself
+// enqueue a task, so without this pass a freshly enabled mailbox would never
+// start warming.
 func (s *tasksService) ReconcileWarmupSchedules(ctx context.Context, limit int) (int, error) {
 	if recovery, ok := s.taskRepo.(interface {
 		RecoverAbandonedWarmupPreparations(context.Context, time.Time, int) (int, error)

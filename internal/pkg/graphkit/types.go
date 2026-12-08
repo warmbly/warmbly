@@ -57,6 +57,8 @@ type MailboxPrice struct {
 	MonthlyMicros int64  `json:"monthly_micros"`
 	// Scheduled is the next announced price, applied from its effective date.
 	Scheduled *ScheduledPrice `json:"scheduled"`
+	// OrdersPaused is set while GraphKit takes no new mailboxes of this provider on live keys.
+	OrdersPaused bool `json:"orders_paused"`
 }
 
 // ScheduledPrice is an announced mailbox price and when it applies.
@@ -87,10 +89,22 @@ type Pricing struct {
 	Domains   []TLDPrice     `json:"domains"`
 	Mailboxes []MailboxPrice `json:"mailboxes"`
 	Limits    Limits         `json:"limits"`
-	// MailboxOrdersPaused is set while GraphKit takes no new mailbox orders on live keys.
+	// MailboxOrdersPaused is set while GraphKit takes no new mailboxes of any provider on live keys.
 	MailboxOrdersPaused bool           `json:"mailbox_orders_paused"`
 	Sending             *SendingPrices `json:"sending,omitempty"`
 	Social              *SocialPrices  `json:"social,omitempty"`
+}
+
+// OrderableProviders are the mailbox providers GraphKit takes new orders for, in its order. A
+// pause of every provider leaves them all listed: MailboxOrdersPaused says that one.
+func (p *Pricing) OrderableProviders() []string {
+	var out []string
+	for _, m := range p.Mailboxes {
+		if p.MailboxOrdersPaused || !m.OrdersPaused {
+			out = append(out, m.Provider)
+		}
+	}
+	return out
 }
 
 // MinYears is the shortest registration a TLD takes, 1 when it is not listed.

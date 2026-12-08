@@ -497,6 +497,30 @@ export interface WarmupPoolInfo {
     blocked_count: number;
 }
 
+// One tier's members and verified big-three (Google, Microsoft, Yahoo)
+// warmup deliveries over the window, and how many of those landed in spam.
+export interface WarmupTierStat {
+    tier: string;
+    members: number;
+    major_delivered: number;
+    major_spam: number;
+}
+
+// New warmup threads one tier sent another over the window, and how many
+// verifiably arrived.
+export interface WarmupTierFlow {
+    sender_tier: string;
+    recipient_tier: string;
+    threads: number;
+    arrived: number;
+}
+
+export interface WarmupTiers {
+    since: string;
+    tiers: WarmupTierStat[];
+    flows: WarmupTierFlow[];
+}
+
 export interface AdminBlockedAccount {
     id: string;
     email: string;

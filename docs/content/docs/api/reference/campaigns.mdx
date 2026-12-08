@@ -145,7 +145,7 @@ Project an audience against a sender pool before a campaign exists. The campaign
 | `steps`, `total_sends` | Emails per contact, and `recipients` times `steps`. |
 | `first_touch_finish_at` | The day the last contact gets their first email. |
 | `ramping`, `held` | Mailboxes still climbing their warmup graduation ceiling, and mailboxes that send nothing today. A campaign that ramps on a schedule shows its climb in `first_day_cap`, `steady_cap` and `full_capacity_at` instead. |
-| `warmup` | `{mailboxes, per_day, per_day_without, reply_rate}`: the warmup mail running alongside the campaign, what the same mailboxes warm at with no live campaign, and the least chance (in percent) that a pool partner with reply share left answers it on arrival while the campaign runs. Partners answer this warmup before other warmup mail, within their own reply rate. |
+| `warmup` | `{mailboxes, per_day, per_day_without, reply_rate}`: `mailboxes` and `per_day` are the warmup mail running alongside the campaign, `per_day_without` is what the same mailboxes warm at with no live campaign (higher than `per_day` only for mailboxes on Automatic warmup volume, which give the campaign the send slots it needs), and `reply_rate` is the least chance (in percent) that a pool partner with reply share left answers it on arrival while the campaign runs. Partners answer this warmup before other warmup mail, within their own reply rate. |
 | `other_campaigns_per_day` | What the pool's mailboxes sent for other campaigns on an average day over the last week. |
 | `bottleneck` | The clamp that costs the most sends on the first full sending day: `campaign_limit`, `campaign_ramp`, `warmup_graduation`, `spacing`, `other_campaigns`, `health`, `held`, `workspace_risk`, `org_daily_limit` or `sending_behavior`. Empty when the mailboxes' own caps are the limit. |
 | `timeline` | Up to 120 days from the start: `date`, `sending_day`, `capacity`, `sends`, `first_emails`, `follow_ups`, `warmup`. |
@@ -167,14 +167,14 @@ Project an audience against a sender pool before a campaign exists. The campaign
   "full_capacity_at": "2026-10-06T00:00:00+02:00",
   "ramping": 4,
   "held": 0,
-  "warmup": { "mailboxes": 4, "per_day": 20, "per_day_without": 120, "reply_rate": 60 },
+  "warmup": { "mailboxes": 4, "per_day": 92, "per_day_without": 120, "reply_rate": 60 },
   "other_campaigns_per_day": 0,
   "bottleneck": "warmup_graduation",
   "timeline": [
     { "date": "2026-09-28", "sending_day": true, "capacity": 60, "sends": 60, "first_emails": 60, "follow_ups": 0, "warmup": 20 }
   ],
   "senders": [
-    { "id": "5d0c…", "email": "anna@acme.io", "provider": "gmail", "state": "ramping", "first_day_cap": 20, "steady_cap": 45, "warmup_per_day": 5, "warmup_without": 30, "full_cap_at": "2026-10-06T00:00:00+02:00" }
+    { "id": "5d0c…", "email": "anna@acme.io", "provider": "gmail", "state": "ramping", "first_day_cap": 20, "steady_cap": 45, "warmup_per_day": 23, "warmup_without": 30, "full_cap_at": "2026-10-06T00:00:00+02:00" }
   ],
   "scenarios": [
     { "kind": "replies", "value": 3, "finish_at": "2026-10-14T00:00:00+02:00" },
@@ -229,7 +229,7 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 | `ramp_ceiling` | integer | no | Ramp ceiling, `1` to `5000` and at least `ramp_start` (default `50`). It never raises a mailbox above its own cap. |
 | `warmup_graduation` | boolean | no | Hold mailboxes whose warmup is running or paused to the reply-earned ceiling in this campaign: `5` a day, plus one a day for each lead who replied in the last seven days. Default `true`. `false` leaves each mailbox's daily cap, `daily_limit` and the ramp. The dashboard sets `false` with `ramp_enabled: true` for **On a schedule**, and both `false` for **Full volume**. See [ramp-up](/guides/campaigns/#ramp-up). |
 | `esp_match_mode` | string | no | `off`, `prefer`, or `strict`. |
-| `max_new_leads_per_day` | integer | no | New-lead throttle, `0` is unlimited. |
+| `max_new_leads_per_day` | integer | no | New-lead throttle, `0` is unlimited, up to `10000`. |
 | `prioritize_new_leads` | boolean | no | Prefer new leads in each send window. |
 | `entry_delay_minutes` | integer | no | Hold a contact's first email this long after they entered the campaign. `0` (the default) sends it as soon as the schedule and mailbox limits allow; the maximum is `129600` (90 days). Follow-up spacing is unaffected: that is each step's `wait_after`. |
 | `continuous` | boolean | no | Keep running for new leads: out of leads, the campaign stays `active` and waits instead of finishing. Linking a segment, a form or an automation that enrols leads turns it on, and so does starting a campaign whose every lead has finished. Default `false`. |

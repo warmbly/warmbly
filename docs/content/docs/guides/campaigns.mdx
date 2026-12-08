@@ -117,11 +117,11 @@ The estimate simulates the campaign day by day against the mailboxes that would 
 - sending behaviour profiles
 - the sending window, with the spacing between sends
 
-Warmup keeps running on every warming mailbox, reduced to 5 emails a day while it backs a live campaign, and those emails use the same spacing clock as campaign sends. The estimate counts them, so a narrow window with a long gap between sends finishes later than the caps alone suggest. Mailboxes that already send for other campaigns keep that share of their cap, judged from their last seven days.
+Warmup keeps running on every warming mailbox, and those emails use the same spacing clock as campaign sends. A mailbox on [Automatic warmup volume](/guides/warmup/#automatic-and-manual-volume) gives the campaign the slots it needs; one on Manual keeps its own ramp. The estimate counts them, so a narrow window with a long gap between sends finishes later than the caps alone suggest. Mailboxes that already send for other campaigns keep that share of their cap, judged from their last seven days.
 
 The headline shows the arithmetic behind the date (the emails, about how many go out a day, and how many sending days that takes) with a label for what sets the pace, such as **Paced by replies**. Under **To finish sooner**, the estimate runs the same simulation again with one change at a time and lists each change that would beat the date, with its own finish: 3% of leads replying, twice the mailboxes, or sending on every day of the week when the schedule skips some. When raising the daily limit would not move the date, it says so.
 
-The chart draws one bar per day for campaigns up to about three months long and one bar per week beyond that; the corner of the chart says which. Hovering a bar shows its first emails, follow-ups and warmup, the total sent and, on a daily chart, about how many that is per mailbox. Below it, a table compares what one mailbox sends on a sending day with no campaign and while this one runs, and explains what happens to its warmup: it drops to five a day, pool partners [reply to more of it](/guides/warmup/#recovery-engagement), and it returns to its own schedule once no campaign uses the mailbox.
+The chart draws one bar per day for campaigns up to about three months long and one bar per week beyond that; the corner of the chart says which. Hovering a bar shows its first emails, follow-ups and warmup, the total sent and, on a daily chart, about how many that is per mailbox. Below it, a table compares what one mailbox sends on a sending day with no campaign and while this one runs, and explains what happens to its warmup: on Automatic it steps down to the slots the campaign leaves, on Manual it keeps its ramp, and pool partners [reply to more of it](/guides/warmup/#recovery-engagement).
 
 Follow-ups that are due go out before new leads start, and the total assumes nobody replies or unsubscribes, so real sequences usually finish sooner. Replies, bounces, new contacts joining a linked segment and changes to a mailbox's health all move the real finish.
 
@@ -333,14 +333,14 @@ Anything above `50`/day per cold mailbox needs positive reputation signals and a
 | Option | What each mailbox sends |
 | --- | --- |
 | **As replies come in** (the default) | A mailbox whose warmup is running or paused starts at `5` a day and gains one a day for each lead who replied to it in the last seven days, at most `5` more per clean day (see [easing out of warmup](#easing-out-of-warmup)). A mailbox that never warmed, or whose warmup is stopped, sends at its own limit. With a typical cold reply rate this stays close to `5` a day |
-| **On a schedule** | Starts at the **start** volume (default `10`) on the first sending day and adds the **increase** (default `5`) every sending day until the **ceiling** (default `50`), whatever the replies |
+| **On a schedule** | Starts at the **start** volume (default `10`) on the first sending day and adds the **increase** (default `5`) after every day it sends until the **ceiling** (default `50`), whatever the replies. A campaign started before its start date holds at the start volume until it sends, and days it sends nothing (paused, or outside its sending window) do not count |
 | **Full volume** | Up to its daily limit from the first day |
 
 Every option applies as another minimum against the mailbox's own daily cap, the campaign's daily limit and the minimum gap between sends, so none of them raises a mailbox above its cap. The schedule does not pause on a bounce or a spam placement, and full volume does not climb at all, so watch the campaign's health while volume rises. Warmup keeps running alongside in all three. The launch plan and the estimate in the wizard follow the option you pick.
 
 Changing the option on an active campaign takes effect from its next send. Setting the schedule's numbers again keeps the level it has reached; it never goes back below the start.
 
-**Lead flow** throttles new contacts with **Max new leads per day** (`0` for unlimited, up to `1000`). At the cap, follow-ups to in-flight contacts continue and new leads resume tomorrow. You can prioritize new leads over follow-ups, and choose whether to attempt addresses verification flagged risky.
+**Lead flow** throttles new contacts with **Max new leads per day** (`0` for unlimited, up to `10000`). At the cap, follow-ups to in-flight contacts continue and new leads resume tomorrow. You can prioritize new leads over follow-ups, and choose whether to attempt addresses verification flagged risky.
 
 **Keep running for new leads** turns a campaign into an ongoing one: when it runs out of leads it stays **active** and shows **waiting for leads** instead of finishing, then sends the sequence to each lead as they arrive from a linked segment, a form, the API, Zapier, Make, n8n or an automation. Linking a segment, pointing a form at the campaign, or saving an automation that enrols leads in it turns it on, and so does pressing play on a finished campaign whose every lead is done; turn it off in the campaign's preferences to have the campaign finish once every lead is done. A campaign with this on can be started with no leads yet. An end date still ends it.
 
@@ -449,9 +449,9 @@ No contact is emailed the same step twice. Each step is recorded as attempted be
 
 ## Link tracking and UTM parameters
 
-With **Link tracking** on, every link in the email body becomes its own tracked link, so Warmbly records which link was clicked, not only that one was. Open a contact's **Activity** tab and a click reads **Clicked Pricing**, with the campaign, step and sending mailbox on the row and, expanded, the link's text, its full URL, every UTM parameter it carried, the browser, and whether a person or a scanner followed it. The campaign's live feed names the link the same way, and the `campaign.email_clicked` webhook carries the URL and the link text.
+With **Link tracking** on, every link in the email, the mailbox signature included, becomes its own tracked link, so Warmbly records which link was clicked, not only that one was. Open a contact's **Activity** tab and a click reads **Clicked Pricing**, with the campaign, step and sending mailbox on the row and, expanded, the link's text, its full URL, every UTM parameter it carried, the browser, and whether a person or a scanner followed it. The campaign's live feed names the link the same way, and the `campaign.email_clicked` webhook carries the URL and the link text.
 
-**UTM parameters** (on by default for campaigns created in the dashboard, off for campaigns created through the API unless you send `utm_tracking`) tag every link when the email is sent, so nobody has to add them by hand and clicks show up attributed in your web analytics:
+**UTM parameters** (on by default for campaigns created in the dashboard, off for campaigns created through the API unless you send `utm_tracking`) tag every link when the email is sent, signature links included, so nobody has to add them by hand and clicks show up attributed in your web analytics:
 
 | Parameter | Value |
 |-----------|-------|
@@ -708,7 +708,7 @@ Defaults are deliberately conservative, aiming at a low complaint rate rather th
 Choose configured caps using provider policy, recipient permission and observed campaign outcomes. A configured cap is a maximum, not evidence that the volume is safe or that the mailbox is ready for it.
 
 <Callout type="warn" title="Diagnostics are optional">
-When enabled, Warmbly limits a campaign mailbox to at most five diagnostic warmup messages per day, so campaign traffic stays primary. Diagnostic participation is not a proven reputation benefit and cannot compensate for a repetitive template sent to a poorly targeted list: personalize, test meaningful A/B variants, and honor suppression and unsubscribe signals.
+When enabled, warmup on Automatic volume leaves a campaign mailbox the send slots its campaign needs, so campaign traffic stays primary; a mailbox on Manual keeps its own ramp. Diagnostic participation is not a proven reputation benefit and cannot compensate for a repetitive template sent to a poorly targeted list: personalize, test meaningful A/B variants, and honor suppression and unsubscribe signals.
 </Callout>
 
 </Fold>

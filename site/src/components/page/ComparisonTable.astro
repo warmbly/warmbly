@@ -1,0 +1,38 @@
+---
+import { ROW_LABELS, type Row, type Tool } from '../../lib/competitors';
+
+/** Tools side by side, one row per fact; a fact a tool has no verified value for reads "Not stated". */
+interface Props {
+  tools: Tool[];
+  rows: Row[];
+  caption: string;
+}
+const { tools, rows, caption } = Astro.props;
+---
+<div class="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
+  <table class="w-full min-w-[640px] border-collapse text-left">
+    <caption class="sr-only">{caption}</caption>
+    <thead>
+      <tr>
+        <th scope="col" class="w-[180px] px-4 md:px-5 pb-4 text-[13px] font-normal text-slate-400"><span class="sr-only">Fact</span></th>
+        {tools.map((t, i) => (
+          <th scope="col" class={`px-4 md:px-5 pb-4 align-bottom text-[16px] font-medium text-slate-900 ${i === 0 ? 'bg-slate-50 rounded-t-[6px] pt-4' : ''}`}>
+            {t.slug === 'warmbly' ? t.name : <a href={t.site} rel="nofollow noopener" target="_blank" class="underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900">{t.name}</a>}
+          </th>
+        ))}
+      </tr>
+    </thead>
+    <tbody>
+      {rows.map((r) => (
+        <tr>
+          <th scope="row" class="border-t border-slate-200 px-4 md:px-5 py-4 align-top text-[14px] font-normal text-slate-500">{ROW_LABELS[r]}</th>
+          {tools.map((t, i) => (
+            <td class={`border-t border-slate-200 px-4 md:px-5 py-4 align-top text-[14.5px] leading-[1.55] ${i === 0 ? 'bg-slate-50 text-slate-900' : 'text-slate-700'}`}>
+              {t.rows[r] ?? <span class="text-slate-400">Not stated</span>}
+            </td>
+          ))}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>

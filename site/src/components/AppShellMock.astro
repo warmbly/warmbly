@@ -377,9 +377,9 @@ const online = [
 
     <!-- [&>*]:flex-1 stretches the screen mock to the shell height, so a
          short one does not leave a white band under the sidebar. -->
-    <main class={`flex-1 min-w-0 bg-white overflow-hidden flex flex-col [&>*]:flex-1 ${mainEdge}`}>
+    <div class={`flex-1 min-w-0 bg-white overflow-hidden flex flex-col [&>*]:flex-1 ${mainEdge}`}>
       <slot />
-    </main>
+    </div>
   </div>
 </div>
 

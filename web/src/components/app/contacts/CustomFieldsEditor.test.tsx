@@ -21,8 +21,8 @@ function Harness({ initial = [] }: { initial?: CustomField[] }) {
     return <CustomFieldsEditor value={rows} onChange={setRows} />;
 }
 
-function input(label: string): HTMLInputElement {
-    return screen.getByLabelText(label) as HTMLInputElement;
+function input(label: string): HTMLTextAreaElement {
+    return screen.getByLabelText(label) as HTMLTextAreaElement;
 }
 
 describe("CustomFieldsEditor", () => {

@@ -29,6 +29,21 @@ const groups: { title: string; links: { label: string; href: string }[] }[] = [
     ],
   },
   {
+    title: 'Compare',
+    links: [
+      { label: 'All tools compared', href: '/compare/' },
+      { label: 'Warmbly vs Instantly', href: '/compare/warmbly-vs-instantly/' },
+      { label: 'Warmbly vs Smartlead', href: '/compare/warmbly-vs-smartlead/' },
+      { label: 'Warmbly vs lemlist', href: '/compare/warmbly-vs-lemlist/' },
+      { label: 'Warmbly vs Saleshandy', href: '/compare/warmbly-vs-saleshandy/' },
+      { label: 'Warmbly vs Woodpecker', href: '/compare/warmbly-vs-woodpecker/' },
+      { label: 'Warmbly vs MailReach', href: '/compare/warmbly-vs-mailreach/' },
+      { label: 'Instantly alternatives', href: '/alternatives/instantly/' },
+      { label: 'Smartlead alternatives', href: '/alternatives/smartlead/' },
+      { label: 'lemlist alternatives', href: '/alternatives/lemlist/' },
+    ],
+  },
+  {
     title: 'Learn',
     links: [
       { label: 'Email warmup guide', href: 'https://docs.warmbly.com/learn/email-warmup/' },
@@ -46,6 +61,7 @@ const groups: { title: string; links: { label: string; href: string }[] }[] = [
     links: [
       { label: 'About', href: '/about/' },
       { label: 'Blog', href: '/blog/' },
+      { label: 'FAQ', href: '/faq/' },
       { label: 'Contact', href: '/contact/' },
       { label: 'Brand', href: '/brand/' },
       { label: 'Trust', href: '/trust/' },
@@ -78,10 +94,10 @@ const year = new Date().getFullYear();
         </div>
       </div>
 
-      <div class="md:col-span-9 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-8">
+      <div class="md:col-span-9 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-8">
         {groups.map((g) => (
-          <div>
-            <h4 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-3">{g.title}</h4>
+          <nav aria-label={g.title}>
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-3">{g.title}</div>
             <ul class="space-y-2">
               {g.links.map((l) => (
                 <li>
@@ -89,7 +105,7 @@ const year = new Date().getFullYear();
                 </li>
               ))}
             </ul>
-          </div>
+          </nav>
         ))}
       </div>
     </div>

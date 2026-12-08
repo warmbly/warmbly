@@ -220,6 +220,7 @@ var (
 	ErrEmailWarmupBase             = New(BadRequest, "Warmup base must be between 0 and 100.")
 	ErrEmailWarmupMax              = New(BadRequest, "Warmup max amount must be between 0 and 100.")
 	ErrEmailWarmupIncrease         = New(BadRequest, "Warmup increase amount must be between 0 and 100.")
+	ErrEmailWarmupVolumeMode       = New(BadRequest, "Warmup volume mode must be auto or manual.")
 	ErrEmailReplyRate              = New(BadRequest, "Warmup reply rate must be between 0 and 100.")
 	ErrEmailWarmupPlacement        = New(BadRequest, "Warmup filing must be one of: folder, inbox, archive.")
 	ErrEmailWarmupFolder           = New(BadRequest, fmt.Sprintf("Warmup folder must be at most %d characters and contain no folder separators or control characters.", config.WarmupFolderMaxLen))

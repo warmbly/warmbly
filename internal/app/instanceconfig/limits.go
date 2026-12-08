@@ -38,7 +38,7 @@ func Limits() []LimitGroup {
 				{"Campaign ramp increment", n(config.CampaignRampIncrementDefault), "emails/day", "Added each day, applied only as a lower bound against the mailbox cap."},
 				{"Campaign ramp ceiling", n(config.CampaignRampCeilingDefault), "emails/day", "Where the ramp stops lifting."},
 				{"Sender weight ceiling", n(config.CampaignSenderWeightMax), "weight", "The largest share one mailbox can take in a rotation."},
-				{"New leads per campaign", n(config.CampaignMaxNewLeadsMax), "contacts", "The most contacts one campaign can pull in per run."},
+				{"New leads per campaign", n(config.CampaignMaxNewLeadsMax), "contacts/day", "The highest Max new leads per day a campaign accepts."},
 			},
 		},
 		{
@@ -62,7 +62,7 @@ func Limits() []LimitGroup {
 			Title: "Organization hard caps",
 			Entries: []LimitEntry{
 				{"Campaigns created", n(config.HardCapCampaignsTotal), "per organization", "Total campaigns ever created."},
-				{"Active campaigns", n(config.HardCapCampaignsActive), "per organization", "Running at the same time."},
+				{"Active campaigns", n(config.HardCapCampaignsActive), "per organization", "Running at the same time. An organization override replaces it."},
 				{"Team members", n(config.HardCapTeamMembers), "seats", "Members in one organization."},
 				{"Contacts", n(config.HardCapContacts), "per organization", "Stored contacts."},
 				{"Campaign sends", n(config.HardCapDailyCampaignSends), "emails/day", "Across every mailbox in one organization."},

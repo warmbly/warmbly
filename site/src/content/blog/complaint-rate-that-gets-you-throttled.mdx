@@ -1,8 +1,9 @@
 ---
 title: 'What complaint, bounce, and spam rate gets you throttled?'
+seoTitle: 'Complaint, Bounce and Spam Rates That Get You Throttled'
 description: 'The numbers that actually trigger enforcement: Google spam under 0.10%, SES complaint under 0.1% and bounce under 5%. Plus the stricter bands we quarantine at.'
 pubDate: 2026-06-16
-cover: '/blog/complaint-rate-that-gets-you-throttled.webp'
+updatedDate: 2026-11-30
 tags: ['deliverability', 'policy']
 ---
 import Callout from '../../components/blog/Callout.astro';
@@ -49,13 +50,14 @@ Providers act at their thresholds to protect their own users. A shared warmup po
 
 | Band | Trigger | What happens |
 | --- | --- | --- |
-| Watch | 10% spam placement | lower volume, wider spacing |
-| Quarantine | 20% placement, or 0.10% complaints, or 5% bounce | out of the shared pool, 7 days |
-| Block | 40% placement, or 0.30% complaints, or 10% bounce | out 30 days, manual review |
+| Watch | 10% spam placement, or 0.03% complaints | cold volume eased to 70%, the pool works harder to rescue and answer its mail |
+| Throttled | 20% spam placement | warmup at half volume and double spacing, cold volume halved |
+| Quarantine | 0.10% complaints, 5% bounces, or repeated tampering | out of the shared pool for 7 days, cold sending paused |
+| Blocked | 0.30% complaints, 10% bounces, or four tampering strikes in 7 days | out of the shared pool for 30 days |
 
 Notice where the block band lands. 0.30% complaints and 10% bounce are the exact points Google and SES escalate to rejection or pause. By the time a mailbox hits our block band, it's already at the provider's cliff. Quarantine fires at 0.10% complaints and 5% bounce, one full band earlier, so the mailbox leaves the pool while its reputation can still recover. We make the case for acting early in [quarantine early: how we protect shared warmup pools](/blog/quarantine-early/).
 
-None of these bands fire on one bad data point. Placement is judged on at least 20 warmup deliveries across 7 days, so a single message in spam on a Tuesday quarantines nobody. Re-entry isn't automatic when the 7 days expire, either. A mailbox has to requalify with authentication intact, no new complaint or bounce spike, clean warmup-token behavior, and placement back under 10% on a fresh probation sample, [re-warming from 5 to 10 a day](/blog/getting-a-mailbox-back-into-warmup-pool/).
+Spam placement never takes a mailbox out of the pool; it slows it down and lifts on its own as placement recovers. None of these bands fire on one bad data point either. Complaints need at least 100 delivered emails over 30 days before the rate counts, and placement is judged on at least 20 verified warmup deliveries at Gmail, Outlook and Yahoo over 7 days. A quarantine runs its full term, and getting back in means requalifying with authentication intact, no new complaint or bounce spike and placement back to a low level, then [re-warming from low volume](/blog/getting-a-mailbox-back-into-warmup-pool/).
 
 ## Bounce, complaint, and placement are different failures, measure them apart
 

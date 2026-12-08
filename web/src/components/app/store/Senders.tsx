@@ -17,12 +17,14 @@ import {
     PROVIDER_NAMES,
     PROVIDER_SHORT,
     senderProblems,
+    STORE_PROVIDERS,
     sendersSummary,
     type Cart,
     type CartAction,
     type CartLimits,
     type Sender,
 } from "@/lib/buy/cart";
+import { fmtMonthly } from "@/lib/buy/money";
 import { CARD_SPRING, EASE, PRESS_SPRING } from "@/lib/buy/motion";
 import { defaultPatterns } from "@/lib/buy/patterns";
 import { cn } from "@/lib/utils";
@@ -55,7 +57,8 @@ export default function Senders({
     cart,
     dispatch,
     limits,
-    providers,
+    paused,
+    monthlyMicros,
     photos,
     profileUrl,
     nudged,
@@ -63,7 +66,10 @@ export default function Senders({
     cart: Cart;
     dispatch: React.Dispatch<CartAction>;
     limits: CartLimits;
-    providers: StoreProvider[];
+    /** Providers shown but not choosable for now. */
+    paused: readonly StoreProvider[];
+    /** What one mailbox costs a month, on either provider. */
+    monthlyMicros: number;
     /** Whether profile photos can be uploaded on this instance. */
     photos: boolean;
     /** The account's own photo, previewed on the first sender until it is copied for the order. */
@@ -209,9 +215,11 @@ export default function Senders({
                                     pillId="buy-provider-pill"
                                     value={cart.provider}
                                     onChange={(provider) => dispatch({ type: "default_provider", provider })}
-                                    options={providers.map((p) => ({
+                                    options={STORE_PROVIDERS.map((p) => ({
                                         value: p,
-                                        name: PROVIDER_NAMES[p],
+                                        name: paused.includes(p) ? `${PROVIDER_NAMES[p]}, paused for now` : PROVIDER_NAMES[p],
+                                        disabled: paused.includes(p),
+                                        hint: paused.includes(p) ? "Paused for now, back soon" : monthlyMicros > 0 ? `${fmtMonthly(monthlyMicros)} each` : undefined,
                                         label: (
                                             <>
                                                 <ProviderLogo id={p} size="xs" framed={false} />
