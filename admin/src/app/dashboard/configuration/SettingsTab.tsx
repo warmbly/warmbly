@@ -471,6 +471,8 @@ const SOCIAL_USD_MAX = 500;
 
 const STORE_DEFAULTS: StoreSettings = {
     mailbox_monthly_micros: 3_000_000,
+    mailbox_agency_micros: 2_800_000,
+    mailbox_agency_pro_micros: 2_500_000,
     domain_markup_percent: 0,
     domain_markup_fixed_micros: 0,
     mailbox_bill_lead_days: 5,
@@ -483,6 +485,8 @@ const STORE_DEFAULTS: StoreSettings = {
 
 interface StoreForm {
     mailboxMonthly: string;
+    mailboxAgency: string;
+    mailboxAgencyPro: string;
     markupPercent: string;
     markupFixed: string;
     billLead: string;
@@ -504,8 +508,12 @@ function dollarsToMicros(raw: string): number {
 
 function toStoreForm(s: StoreSettings | undefined): StoreForm {
     const store = { ...STORE_DEFAULTS, ...s };
+    // An older backend sends one price: a customised one covers the agency plans too.
+    const flat = store.mailbox_monthly_micros !== STORE_DEFAULTS.mailbox_monthly_micros;
     return {
         mailboxMonthly: microsToDollars(store.mailbox_monthly_micros),
+        mailboxAgency: microsToDollars(s?.mailbox_agency_micros ?? (flat ? store.mailbox_monthly_micros : 2_800_000)),
+        mailboxAgencyPro: microsToDollars(s?.mailbox_agency_pro_micros ?? (flat ? store.mailbox_monthly_micros : 2_500_000)),
         markupPercent: String(store.domain_markup_percent),
         markupFixed: microsToDollars(store.domain_markup_fixed_micros),
         billLead: String(store.mailbox_bill_lead_days ?? 5),
@@ -525,6 +533,8 @@ function dollarsValid(raw: string, max: number): boolean {
 function storeFormValid(f: StoreForm): boolean {
     return (
         dollarsValid(f.mailboxMonthly, STORE_USD_MAX) &&
+        dollarsValid(f.mailboxAgency, STORE_USD_MAX) &&
+        dollarsValid(f.mailboxAgencyPro, STORE_USD_MAX) &&
         syncFieldValid(f.markupPercent, 0, STORE_PERCENT_MAX) &&
         dollarsValid(f.markupFixed, STORE_USD_MAX) &&
         syncFieldValid(f.billLead, STORE_LEAD_MIN, STORE_LEAD_MAX) &&
@@ -543,7 +553,8 @@ function retailDomainMicros(wholesale: number, percent: number, fixed: number): 
 }
 
 function mailboxPreview(f: StoreForm): string {
-    return `Customers pay ${formatUSD(dollarsToMicros(f.mailboxMonthly) / MICROS_PER_USD)} per mailbox per month`;
+    const usd = (v: string) => formatUSD(dollarsToMicros(v) / MICROS_PER_USD);
+    return `Customers pay ${usd(f.mailboxMonthly)} per mailbox per month, ${usd(f.mailboxAgency)} on Agency and ${usd(f.mailboxAgencyPro)} on Agency Pro`;
 }
 
 // What a .com sells for at the form's markup, from the live wholesale price.
@@ -860,6 +871,8 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
             },
             store: {
                 mailbox_monthly_micros: dollarsToMicros(form.store.mailboxMonthly),
+                mailbox_agency_micros: dollarsToMicros(form.store.mailboxAgency),
+                mailbox_agency_pro_micros: dollarsToMicros(form.store.mailboxAgencyPro),
                 domain_markup_percent: Number(form.store.markupPercent),
                 domain_markup_fixed_micros: dollarsToMicros(form.store.markupFixed),
                 mailbox_bill_lead_days: Number(form.store.billLead),
@@ -1389,11 +1402,33 @@ function StorePricingGroup({
             <NumberRow
                 id="store-mailbox-monthly"
                 label="Mailbox price ($ per month)"
-                help="What one mailbox costs each month, Google or Microsoft alike."
+                help="What one mailbox costs each month, Google or Microsoft alike, on every plan except the agency plans."
                 range={`Between $0 and $${STORE_USD_MAX}.`}
                 value={store.mailboxMonthly}
                 onChange={(v) => onChange({ ...store, mailboxMonthly: v })}
                 valid={dollarsValid(store.mailboxMonthly, STORE_USD_MAX)}
+                error={`Enter a dollar amount between 0 and ${STORE_USD_MAX}.`}
+                inputMode="decimal"
+            />
+            <NumberRow
+                id="store-mailbox-agency"
+                label="Mailbox price on Agency ($ per month)"
+                help="The same price for workspaces on the Agency plan, and the client workspaces of an Agency. A mailbox held at one of these three prices moves to its plan's price at the next monthly bill."
+                range={`Between $0 and $${STORE_USD_MAX}.`}
+                value={store.mailboxAgency}
+                onChange={(v) => onChange({ ...store, mailboxAgency: v })}
+                valid={dollarsValid(store.mailboxAgency, STORE_USD_MAX)}
+                error={`Enter a dollar amount between 0 and ${STORE_USD_MAX}.`}
+                inputMode="decimal"
+            />
+            <NumberRow
+                id="store-mailbox-agency-pro"
+                label="Mailbox price on Agency Pro ($ per month)"
+                help="The same price for workspaces on the Agency Pro plan, and the client workspaces of an Agency Pro."
+                range={`Between $0 and $${STORE_USD_MAX}.`}
+                value={store.mailboxAgencyPro}
+                onChange={(v) => onChange({ ...store, mailboxAgencyPro: v })}
+                valid={dollarsValid(store.mailboxAgencyPro, STORE_USD_MAX)}
                 error={`Enter a dollar amount between 0 and ${STORE_USD_MAX}.`}
                 inputMode="decimal"
             />

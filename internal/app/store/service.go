@@ -135,8 +135,10 @@ type Deps struct {
 	Notifier  Notifier
 	Publisher Publisher
 	Plans     PlanGate
-	Managed   ManagedOrgs
-	Ops       OperatorAlerts
+	// Subscriptions resolves the plan a mailbox is priced at; nil prices every workspace at the standard rate.
+	Subscriptions Subscriptions
+	Managed       ManagedOrgs
+	Ops           OperatorAlerts
 	// Blobs keeps uploaded mailbox photos; nil turns photos off.
 	Blobs PhotoBlobs
 	// Websites is the workspace's own website, the default a new domain forwards to.
@@ -368,7 +370,11 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		return off, nil
 	}
 	r := s.retail(ctx)
-	out := &Status{Enabled: true, Configured: true, SalesPaused: r.SalesPaused, Metered: s.metered(), Currency: "USD", MailboxMonthlyMicros: r.MailboxMonthly(),
+	monthly, err := s.mailboxMonthly(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	out := &Status{Enabled: true, Configured: true, SalesPaused: r.SalesPaused, Metered: s.metered(), Currency: "USD", MailboxMonthlyMicros: monthly,
 		DomainMarkup: "at_cost", Limits: defaultLimits, Providers: []string{graphkit.ProviderGoogle, graphkit.ProviderMicrosoft}}
 	if !atCost(r) {
 		out.DomainMarkup = "markup"

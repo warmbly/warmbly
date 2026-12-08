@@ -2210,6 +2210,8 @@ func main() {
 			Delegator: delegationService, Mailboxes: emailService, Publisher: streamingPublisher,
 			// Buying needs a paid plan; the gate answers yes on a self-host.
 			Plans: featureGateService, Ops: opsNotifier,
+			// A mailbox is priced by the plan the workspace pays at.
+			Subscriptions: subscriptionRepository,
 			// Mailbox photos are private objects; a new domain forwards to the workspace's brand website by default.
 			Blobs: s3ForHandler, Websites: brandRepository,
 			// Only a self-host shows an unconfigured store as locked; hosted keeps it hidden until the key is added.

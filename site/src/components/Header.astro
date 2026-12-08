@@ -36,6 +36,8 @@ const products = [
   { icon: 'flame',    href: '/warmup/',     title: 'Warmup',         desc: 'Build sender reputation before you send.' },
   { icon: 'workflow', href: '/campaigns/',  title: 'Campaigns',      desc: 'Sequences with follow-ups and A/B tests.' },
   { icon: 'inbox',    href: '/inbox/',      title: 'Unified inbox',  desc: 'Every reply from every mailbox in one place.' },
+  { icon: 'mail',     href: '/mailboxes/',  title: 'Mailboxes & domains', desc: 'Buy Google or Microsoft mailboxes, set up for you.' },
+  { icon: 'linkedin', href: '/social/',     title: 'LinkedIn & social', desc: 'Social steps in the same campaigns as email.' },
   { icon: 'chart',    href: '/analytics/',  title: 'Analytics',      desc: 'Sends, replies, bounces and inbox placement.' },
   { icon: 'contact',  href: '/crm/',        title: 'CRM',            desc: 'Turn interested replies into deals.' },
   { icon: 'webhook',  href: '/developers/', title: 'API & webhooks', desc: 'Build on Warmbly with REST and webhooks.' },
@@ -63,7 +65,7 @@ const nav: NavItem[] = [
   {
     label: 'Product',
     href: '/warmup/',
-    match: '/warmup|/developers|/inbox|/campaigns|/analytics|/crm|/automations',
+    match: '/warmup|/developers|/inbox|/campaigns|/analytics|/crm|/automations|/mailboxes|/social',
     mega: true,
     megaItems: products,
     megaFeatured: productFeatured,

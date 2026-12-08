@@ -2,6 +2,7 @@
 // files (/llms.txt, /llms-full.txt, the .md page copies). Keep every line
 // true of the product as shipped; the docs are the source for each one.
 import { agencyPlans, plans } from './plans';
+import { channelList, mailboxPriceLadder, socialPrice } from './addons';
 
 export const SITE = 'https://warmbly.com';
 export const DOCS = 'https://docs.warmbly.com';
@@ -15,8 +16,10 @@ export const featureList = [
   'Spam placement measured at Gmail, Outlook and Yahoo, with quarantine for complaints, bounces and tampering',
   'Unlimited mailboxes and unlimited warmup on every paid plan',
   'Google Workspace, Microsoft 365 and any IMAP/SMTP mailbox',
+  `Domains and Google Workspace or Microsoft 365 mailboxes bought in the app, set up and connected with warmup on, at ${mailboxPriceLadder}, with domains at cost`,
   'Multi-step sequences with branching, sending windows and per-mailbox daily caps (50 a day by default)',
-  'Social steps in the same campaigns: LinkedIn, Instagram, WhatsApp, Telegram and Facebook, priced per connected account',
+  `Social steps in the same campaigns: ${channelList}, priced per connected account`,
+  'LinkedIn lead search across people search, Sales Navigator and Recruiter, included with every LinkedIn account',
   'Unified inbox across every mailbox and social account, with reply labels and an AI agent that drafts replies for approval',
   'Automations, analytics and a built-in CRM with pipelines, deals and tasks',
   'Remie, an AI assistant that searches your data and manages campaigns, sending only with your approval',
@@ -38,6 +41,8 @@ export const keyFacts: [string, string][] = [
   ['Free trial', '14 days, no card: two mailboxes warming in the free pool and 20 cold emails a day.'],
   ['Mailbox providers', 'Google Workspace and Gmail, Microsoft 365 and Outlook, and any IMAP/SMTP server.'],
   ['Default sending limit', '50 cold emails a day per mailbox, adjustable.'],
+  ['Buying mailboxes', `Domains and Google Workspace or Microsoft 365 mailboxes can be bought inside Warmbly: ${mailboxPriceLadder}, domains at cost, registered, authenticated (MX, SPF, DKIM, DMARC) and connected with warmup on. Needs a paid plan. Details at https://warmbly.com/mailboxes/.`],
+  ['LinkedIn and social', `${channelList} accounts run steps in the same campaigns as email, and their replies land in the unified inbox. $${socialPrice.standard} per connected account a month, $${socialPrice.agency} on Agency and $${socialPrice.agencyPro} on Agency Pro, with LinkedIn lead search included. Details at https://warmbly.com/social/.`],
   ['Integrations', 'HubSpot, Salesforce, Pipedrive, Close, Slack, Discord, Zapier, Make, n8n, Calendly and Cal.com.'],
   ['API', 'REST at https://api.warmbly.com/v1 with bearer API keys; OpenAPI at https://docs.warmbly.com/openapi.json. API and webhooks from the Grow plan.'],
   ['MCP server', 'https://api.warmbly.com/v1/mcp (streamable HTTP, OAuth 2.1 or an API key). Claude Code: claude mcp add --transport http warmbly https://api.warmbly.com/v1/mcp'],
