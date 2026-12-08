@@ -8,14 +8,17 @@ import Photo from '../components/Photo.astro';
 import CTA from '../components/CTA.astro';
 import FeatureGrid from '../components/FeatureGrid.astro';
 import OutboundSteps from '../components/OutboundSteps.astro';
+import AddonsShowcase from '../components/AddonsShowcase.astro';
+import ProviderMarks from '../components/ProviderMarks.astro';
+import { mailboxPrice, mailboxPriceRange, money, sellsMailboxes } from '../lib/addons';
 import AutomationsShowcase from '../components/AutomationsShowcase.astro';
 import LeadFinderShowcase from '../components/LeadFinderShowcase.astro';
 
 
 // Agency plans, as on /pricing/#agencies.
 const agencyPlans = [
-  { name: 'Agency', price: '$249', annual: '$199', pool: '150,000', features: ['Unlimited clients, no per-client fee', 'Your logo, colour and portal domain', '$10 of shared AI each month'] },
-  { name: 'Agency Pro', price: '$599', annual: '$479', pool: '500,000', features: ['Everything in Agency', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers'] },
+  { name: 'Agency', price: '$249', annual: '$199', pool: '150,000', features: ['Unlimited clients, no per-client fee', 'Your logo, colour and portal domain', '$10 of shared AI each month', `Mailboxes at ${money(mailboxPrice.agency)} each a month`] },
+  { name: 'Agency Pro', price: '$599', annual: '$479', pool: '500,000', features: ['Everything in Agency', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers', `Mailboxes at ${money(mailboxPrice.agencyPro)} each a month`] },
 ];
 
 // Mirrors web/src/lib/plans.ts — single source of truth.
@@ -39,6 +42,7 @@ const plans = [
     features: [
       'Unlimited warmup',
       'Unlimited mailboxes',
+      `Buy mailboxes in the app, ${money(mailboxPrice.standard)} each a month`,
       'Unified inbox with reply detection',
       'Sequences that stop on reply',
       'Inbox placement monitoring',
@@ -141,7 +145,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
       </h1>
 
       <p class="mt-6 max-w-2xl text-[17px] md:text-[20px] leading-[1.5] text-slate-500">
-        Warmbly warms up your mailboxes, sends your campaigns across them, and brings every reply into one inbox. Use our cloud or host it yourself.
+        Warmbly warms up your mailboxes, sends your campaigns across them, and brings every reply into one inbox. Buy new mailboxes in the app, set up for you, or connect your own. Use our cloud or host it yourself.
       </p>
 
       <div class="mt-9 flex flex-wrap items-center gap-3">
@@ -154,7 +158,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
           Star on GitHub
         </a>
       </div>
-      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month</p>
+      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month</a></p>
     </div>
 
     <div class="container-page mt-14 md:mt-20">
@@ -190,6 +194,12 @@ const softwareJsonLd = softwareApplicationJsonLd();
     <FeatureGrid />
     <div class="container-page"><div class="h-px md:-mx-6 bg-slate-900/[0.06]"></div></div>
     <OutboundSteps />
+    <div class="container-page"><div class="h-px md:-mx-6 bg-slate-900/[0.06]"></div></div>
+
+    <!-- ============================================================
+         ADD-ONS: mailboxes bought in the app, and social accounts.
+    ============================================================ -->
+    <AddonsShowcase />
     <div class="container-page"><div class="h-px md:-mx-6 bg-slate-900/[0.06]"></div></div>
 
     <!-- ============================================================
@@ -295,7 +305,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
                 {p.features.map((f) => (
                   <li class="flex items-start gap-2.5">
                     <Icon name="check" size={14} class="mt-[3px] shrink-0 text-slate-400" />
-                    <span>{f}</span>
+                    <span>{f}{sellsMailboxes(f) && <ProviderMarks size={13} class="ml-1.5" />}</span>
                   </li>
                 ))}
               </ul>
@@ -337,7 +347,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
                   {a.features.map((f) => (
                     <li class="flex items-start gap-2.5">
                       <Icon name="check" size={14} class="mt-[3px] shrink-0 text-slate-400" />
-                      <span>{f}</span>
+                      <span>{f}{sellsMailboxes(f) && <ProviderMarks size={13} class="ml-1.5" />}</span>
                     </li>
                   ))}
                 </ul>

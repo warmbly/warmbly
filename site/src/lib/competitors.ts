@@ -96,7 +96,7 @@ export const warmbly: Tool = {
       'Agency plans from $249 a month: unlimited client workspaces with no per-client fee, one shared monthly send pool and your own brand on client pages.',
     leads: 'A map-based lead finder for local businesses, plus Apollo and Clay integrations. No large B2B contact database.',
     multichannel: 'LinkedIn, Instagram, WhatsApp, Telegram and Facebook steps in campaigns, $49 per connected account a month.',
-    buyMailboxes: 'Google Workspace or Microsoft 365 mailboxes at $3 a month each, domains at cost.',
+    buyMailboxes: 'Google Workspace or Microsoft 365 mailboxes from $2.50 to $3 a month each by plan, domains at cost.',
     openSource: 'Yes. Apache 2.0, self-hosted with one command. Self-hosted warmup pairs only that instance’s mailboxes.',
   },
 };

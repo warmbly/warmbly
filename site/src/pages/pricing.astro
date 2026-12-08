@@ -14,6 +14,8 @@ import PlacementScene from '../components/scenes/pricing/PlacementScene.astro';
 import SuppressionScene from '../components/scenes/pricing/SuppressionScene.astro';
 import { plans, agencyPlans, matrix, pricingFaq as faq, Y, N, premiumPoolSizes, premiumPoolBlock, premiumPoolYearlyMonths, premiumPoolFacts, usd, count } from '../lib/plans';
 import { softwareApplicationJsonLd } from '../lib/product';
+import ProviderMarks from '../components/ProviderMarks.astro';
+import { MAILBOXES_PER_DOMAIN, channelList, mailboxPrice, mailboxPriceRange, money, sellsMailboxes, socialPrice } from '../lib/addons';
 import { calc, CLIENTS_DEFAULT, CLIENTS_MAX, CLIENTS_MIN, DAYS_A_MONTH, type CalcPlan, type RegularPlan } from '../lib/agencyCalc';
 
 
@@ -74,6 +76,7 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
         <p class="mt-6 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
           Start with a 14-day free trial, no card needed. Every paid plan has unlimited mailboxes and unlimited warmup, and plans differ in how much cold email you can send a day and in what your team needs around it.
         </p>
+        <p class="mt-5 text-[13.5px] text-slate-500"><ProviderMarks size={12} class="mr-1" /><a href="#add-ons" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month</a></p>
       </div>
       <div class="inline-flex items-center gap-3" data-billing-toggle>
         <div class="relative inline-flex rounded-full bg-slate-100 p-1 text-[14px] ring-1 ring-slate-200/70">
@@ -156,7 +159,7 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
               </tr>
               {section.rows.map((row) => (
                 <tr class="transition-colors hover:bg-slate-50/60">
-                  <td class="sticky left-0 z-[1] border-t border-slate-100 bg-white px-4 md:px-6 py-3.5 text-[14px] md:text-[14.5px] text-slate-700 md:static">{row[0]}</td>
+                  <td class="sticky left-0 z-[1] border-t border-slate-100 bg-white px-4 md:px-6 py-3.5 text-[14px] md:text-[14.5px] text-slate-700 md:static">{row[0]}{sellsMailboxes(row[0]) && <ProviderMarks class="ml-2" />}</td>
                   {row.slice(1).map((cell, i) => (
                     <td class={`border-t border-slate-100 px-4 md:px-6 py-3.5 text-[14.5px] ${plans[i].featured ? 'bg-slate-50' : ''}`}>
                       {cell === Y ? <Icon name="check" size={15} class="text-slate-900" /> : cell === N ? <span class="text-slate-300">–</span> : <span class="text-slate-900">{cell}</span>}
@@ -200,7 +203,7 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
           <div class="mt-2 text-[14px] text-slate-600"><span class="font-medium text-slate-900">{p.poolLabel}</span> sends a month, shared by every client</div>
           <ul class="mt-5 flex-1 space-y-2">
             {p.features.map((f) => (
-              <li class="flex gap-2 text-[14px] leading-snug text-slate-600"><Icon name="check" size={15} class="mt-0.5 shrink-0 text-slate-900" />{f}</li>
+              <li class="flex gap-2 text-[14px] leading-snug text-slate-600"><Icon name="check" size={15} class="mt-0.5 shrink-0 text-slate-900" /><span>{f}{sellsMailboxes(f) && <ProviderMarks class="ml-1.5" />}</span></li>
             ))}
           </ul>
           <a href={p.href} class={`mt-6 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${p.featured ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50'}`}>
@@ -361,6 +364,35 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
           </table>
         </div>
         <p class="mt-4 text-[13.5px] leading-[1.55] text-slate-400">Every size is self-serve from Settings > Billing on a paid plan. So no one customer dominates the pool, a workspace fills at most 250 slots at a time, or 15% of the slots every workspace together can fill when that is more. Like any warmup, the Premium pool does not guarantee where your mail lands.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- PER UNIT: mailboxes bought in the app, and social accounts. -->
+  <Rule />
+  <section id="add-ons" class="container-page py-20 md:py-28 scroll-mt-24">
+    <div class="grid gap-6 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:gap-16">
+      <h2 class={h2}><span class="text-slate-400">Priced per unit.</span> Mailboxes and social accounts.</h2>
+      <p class={lead}>Two things are bought one at a time on top of a plan, from the workspace balance. Neither is needed to send from mailboxes you already have.</p>
+    </div>
+    <div class="mt-12 md:mt-16 grid gap-6 lg:grid-cols-2">
+      <div class="rounded-[6px] bg-white p-6 md:p-8 ring-1 ring-slate-200">
+        <div class="flex items-center gap-2 text-[15px] font-medium text-slate-900">Mailboxes and domains<ProviderMarks size={15} /></div>
+        <div class="mt-4 flex items-baseline gap-2">
+          <span class="text-[44px] font-medium tracking-[-0.04em] leading-none text-slate-900">{money(mailboxPrice.standard)}</span>
+          <span class="text-[15px] text-slate-500">a mailbox a month</span>
+        </div>
+        <p class="mt-4 text-[15px] leading-[1.6] text-slate-500">Google Workspace or Microsoft 365, the same price: {money(mailboxPrice.agency)} on Agency and {money(mailboxPrice.agencyPro)} on Agency Pro. Domains are sold at the registry price, up to {MAILBOXES_PER_DOMAIN} mailboxes on each, and a domain you already own costs nothing to use.</p>
+        <a href="/mailboxes/" class="group mt-5 inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-900 hover:text-slate-600">How buying mailboxes works <Icon name="arrowRight" size={13} class="transition-transform group-hover:translate-x-0.5" /></a>
+      </div>
+      <div class="rounded-[6px] bg-white p-6 md:p-8 ring-1 ring-slate-200">
+        <div class="text-[15px] font-medium text-slate-900">Social accounts</div>
+        <div class="mt-4 flex items-baseline gap-2">
+          <span class="text-[44px] font-medium tracking-[-0.04em] leading-none text-slate-900">${socialPrice.standard}</span>
+          <span class="text-[15px] text-slate-500">an account a month</span>
+        </div>
+        <p class="mt-4 text-[15px] leading-[1.6] text-slate-500">{channelList}, one price on any channel: ${socialPrice.agency} on Agency and ${socialPrice.agencyPro} on Agency Pro. LinkedIn lead search comes with every LinkedIn account.</p>
+        <a href="/social/" class="group mt-5 inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-900 hover:text-slate-600">How social outreach works <Icon name="arrowRight" size={13} class="transition-transform group-hover:translate-x-0.5" /></a>
       </div>
     </div>
   </section>

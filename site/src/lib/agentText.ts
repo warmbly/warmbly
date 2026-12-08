@@ -5,6 +5,20 @@ import { DOCS, SITE, featureList, keyFacts, oneLiner, planLines } from './produc
 import { count, matrix, plans, premiumPoolBlock, premiumPoolFacts, premiumPoolSizes, premiumPoolYearlyMonths, pricingFaq, usd } from './plans';
 import { faqGroups } from './faq';
 import {
+  addonLines,
+  consentBases,
+  mailboxFacts,
+  mailboxesFaq,
+  mailboxesSummary,
+  ownDomainMethods,
+  setupSteps,
+  socialActions,
+  socialBranches,
+  socialFacts,
+  socialFaq,
+  socialSummary,
+} from './addons';
+import {
   CHECKED_ON,
   ROW_LABELS,
   alternativesFor,
@@ -30,6 +44,8 @@ const pages: [string, string, string][] = [
   ['Sending engine', '/sending/', 'Per-mailbox limits, pacing and sending windows'],
   ['Unified inbox', '/inbox/', 'Every mailbox’s replies in one inbox'],
   ['Campaigns', '/campaigns/', 'Multi-step sequences with branching'],
+  ['Mailboxes and domains', '/mailboxes/', 'Buy domains and Google Workspace or Microsoft 365 mailboxes in the app, set up and connected with warmup on'],
+  ['LinkedIn and social outreach', '/social/', 'LinkedIn, Instagram, WhatsApp, Telegram and Facebook steps in campaigns, LinkedIn lead search and social replies in the inbox'],
   ['Automations', '/automations/', 'Workflows triggered by replies and events'],
   ['Deliverability', '/deliverability/', 'Placement tests, suppression and authentication checks'],
   ['CRM', '/crm/', 'Pipelines, deals and tasks'],
@@ -49,6 +65,8 @@ const docsLinks: [string, string, string][] = [
   ['CLI', `${DOCS}/api/cli/`, 'The warmbly command-line client'],
   ['Self-host install', `${DOCS}/development/install/`, 'The one-command installer and its options'],
   ['Migrate from another tool', `${DOCS}/guides/migrate-from-another-tool/`, 'Import from Smartlead, Instantly, lemlist and others'],
+  ['Buy mailboxes guide', `${DOCS}/guides/buy-mailboxes/`, 'Buying domains and mailboxes, setup, billing, renewals and transfers'],
+  ['Social accounts guide', `${DOCS}/guides/social/`, 'Connecting social accounts, social steps, consent, LinkedIn search and pricing'],
   ['Email warmup guide', `${DOCS}/learn/email-warmup/`, 'How warmup works, from first principles'],
   ['Deliverability handbook', `${DOCS}/learn/deliverability/`, 'Inbox placement, authentication and reputation'],
 ];
@@ -72,6 +90,8 @@ export function llmsTxt(posts: BlogPost[]): string {
     ...pages.map(linkLine),
     `- [Product summary (markdown)](${SITE}/index.md): What Warmbly does, in one page`,
     `- [Pricing (markdown)](${SITE}/pricing.md): Every plan and price as plain text`,
+    `- [Mailboxes and domains (markdown)](${SITE}/mailboxes.md): Buying domains and mailboxes in the app, as plain text`,
+    `- [LinkedIn and social outreach (markdown)](${SITE}/social.md): Social accounts, steps, lead search and prices as plain text`,
     `- [FAQ (markdown)](${SITE}/faq.md): The site FAQ as plain text`,
     '',
     '## Compare',
@@ -150,8 +170,8 @@ export function pricingMd(): string {
     '',
     '## Add-ons',
     '',
-    '- Mailboxes bought in the app: Google Workspace or Microsoft 365, $3 a mailbox a month; domains at cost.',
-    '- Social accounts (LinkedIn, Instagram, WhatsApp, Telegram, Facebook): $49 an account a month, $32 on Agency and $19 on Agency Pro.',
+    `- ${addonLines[0]} More at ${SITE}/mailboxes.md`,
+    `- ${addonLines[1]} More at ${SITE}/social.md`,
     '- Agency send top-ups: 50,000 sends for $85 on Agency, $60 on Agency Pro.',
     '- Premium pool: a separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar, priced by how many of your mailboxes may hold a slot (below).',
     '',
@@ -169,6 +189,68 @@ export function pricingMd(): string {
     '## Questions',
     '',
     ...pricingFaq.flatMap(([q, a]) => [`### ${q}`, '', a, '']),
+  ].join('\n');
+}
+
+/** /mailboxes.md: the in-app store for domains and mailboxes. */
+export function mailboxesMd(): string {
+  return [
+    '# Buy cold email mailboxes and domains in Warmbly',
+    '',
+    `> ${mailboxesSummary}`,
+    '',
+    `Page: ${SITE}/mailboxes/ · Guide: ${DOCS}/guides/buy-mailboxes/`,
+    '',
+    '## Key facts',
+    '',
+    ...mailboxFacts.map(([k, v]) => `- **${k}**: ${v}`),
+    '',
+    '## What happens after you pay',
+    '',
+    ...setupSteps.map(([k, v], i) => `${i + 1}. **${k}**: ${v}.`),
+    '',
+    'Registering the domain and publishing its records usually takes a few minutes. Creating the mailboxes at Google or Microsoft can take from a few hours to a couple of days. DMARC starts at `p=none`.',
+    '',
+    '## A domain you already own',
+    '',
+    '| Method | What you do | What Warmbly does |',
+    '| --- | --- | --- |',
+    ...ownDomainMethods.map((m) => `| ${m.title} | ${m.you} | ${m.warmbly} |`),
+    '',
+    '## Questions',
+    '',
+    ...mailboxesFaq.flatMap(([q, a]) => [`### ${q}`, '', a, '']),
+  ].join('\n');
+}
+
+/** /social.md: social accounts, steps and LinkedIn lead search. */
+export function socialMd(): string {
+  return [
+    '# LinkedIn and social outreach in Warmbly',
+    '',
+    `> ${socialSummary}`,
+    '',
+    `Page: ${SITE}/social/ · Guide: ${DOCS}/guides/social/`,
+    '',
+    '## Key facts',
+    '',
+    ...socialFacts.map(([k, v]) => `- **${k}**: ${v}`),
+    '',
+    '## Campaign steps',
+    '',
+    ...socialActions.map(([k, v]) => `- **${k}**: ${v}`),
+    '',
+    `A campaign can branch on: ${socialBranches.map((b) => b.toLowerCase()).join(', ')}.`,
+    '',
+    '## Consent on WhatsApp, Telegram and Facebook',
+    '',
+    '| Basis | Meaning |',
+    '| --- | --- |',
+    ...consentBases.map(([k, v]) => `| ${k} | ${v} |`),
+    '',
+    '## Questions',
+    '',
+    ...socialFaq.flatMap(([q, a]) => [`### ${q}`, '', a, '']),
   ].join('\n');
 }
 
@@ -300,6 +382,10 @@ export function llmsFullTxt(posts: BlogPost[]): string {
     productMd(),
     ...sep,
     pricingMd(),
+    ...sep,
+    mailboxesMd(),
+    ...sep,
+    socialMd(),
     ...sep,
     faqMd(),
     ...sep,
