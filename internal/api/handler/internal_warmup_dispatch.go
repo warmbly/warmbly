@@ -69,7 +69,7 @@ func (h *Handler) InternalWarmupDispatch(c *gin.Context) {
 					reason := err
 					if !errors.Is(err, repository.ErrSendAdmissionDenied) {
 						log.Warn().Err(err).Str("task_id", req.TaskID.String()).Msg("send refused at its start check")
-						reason = repository.ErrSendAdmissionDenied
+						reason = repository.ErrSendNotStarted
 					}
 					if err = admission.CancelOutbound(ctx, req.TaskID, req.MailboxID, req.WorkerID, req.Nonce, reason); err != nil {
 						c.Status(http.StatusServiceUnavailable)

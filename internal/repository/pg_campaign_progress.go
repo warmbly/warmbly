@@ -142,8 +142,8 @@ type ThreadParentState struct {
 	// PendingSince is set while an earlier step is handed off with no outcome
 	// and no Message-ID yet: the oldest such hand-off. The reply waits.
 	PendingSince *time.Time
-	// WalkedBack counts earlier steps whose recorded outcome is that nothing
-	// was sent, given back so routing offers them before the reply.
+	// WalkedBack counts latest steps whose recorded outcome is that nothing
+	// was sent, given back so routing offers them again before the reply.
 	WalkedBack int
 }
 
@@ -643,10 +643,12 @@ func (r *campaignProgressRepository) StampReservedSend(ctx context.Context, camp
 }
 
 // ResolveThreadParent settles the lead's earlier email steps before one is
-// replied to. A step whose send has a recorded outcome of failed with no
-// Message-ID was never delivered and is given back, so routing offers it
-// first; a step handed off and still unanswered leaves the reply waiting.
-// Sends from before outcomes were recorded (no executor nonce) never block.
+// replied to. The latest step, if its send has a recorded outcome of failed
+// with no Message-ID, was never delivered and is given back, so routing offers
+// it again before the reply. An older undelivered step stays as it is: the
+// reply threads onto the latest delivered email. A step handed off and still
+// unanswered leaves the reply waiting. Sends from before outcomes were
+// recorded (no executor nonce) never block.
 func (r *campaignProgressRepository) ResolveThreadParent(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) (*ThreadParentState, error) {
 	tx, err := beginResultTx(ctx, r.db)
 	if err != nil {
@@ -665,6 +667,11 @@ func (r *campaignProgressRepository) ResolveThreadParent(ctx context.Context, ca
 			  AND t.id = p.dispatch_task_id
 			  AND (p.sent_at IS NOT NULL OR p.dispatched_at IS NOT NULL)
 			  AND t.message_id = '' AND t.send_result_state = 'failed' AND t.send_result_applied_at IS NOT NULL
+			  -- Routing continues from the latest sent step only, so an older one given back would never be offered again.
+			  AND COALESCE(p.sent_at, p.dispatched_at) >= COALESCE((
+			    SELECT MAX(l.sent_at) FROM campaign_contact_progress l
+			    WHERE l.campaign_id = $1 AND l.contact_id = $2 AND l.sequence_id <> $3 AND l.sent_at IS NOT NULL
+			  ), '-infinity'::timestamptz)
 			RETURNING p.sequence_id
 		)
 		SELECT COUNT(*) FROM walked

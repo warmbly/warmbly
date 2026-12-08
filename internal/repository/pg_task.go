@@ -198,8 +198,8 @@ type TaskRepository interface {
 	DirectPendingWarmupTask(ctx context.Context, accountID, targetAccountID uuid.UUID, at time.Time) (bool, error)
 	UpdateTaskStatusWithLock(ctx context.Context, taskID uuid.UUID, status string) error
 	// CompleteSendTask marks a handed-off send completed unless its send was
-	// released meanwhile, and reports whether it did.
-	CompleteSendTask(ctx context.Context, taskID uuid.UUID) (bool, error)
+	// released meanwhile, and reports whether it was released.
+	CompleteSendTask(ctx context.Context, taskID uuid.UUID) (released bool, err error)
 	UpdateTaskMessageID(ctx context.Context, taskID uuid.UUID, messageID string) error
 	UpdateTaskThreadID(ctx context.Context, taskID uuid.UUID, threadID string) error
 	// UpdateTaskEmailAccount repoints a task at the mailbox it is actually
@@ -1223,16 +1223,19 @@ func (r *taskRepository) UpdateTaskStatusWithLock(ctx context.Context, taskID uu
 
 // CompleteSendTask is the completion write after a send is handed off. A
 // release from the start gate may land first and cancel the task; it stands.
+// completed_at keeps the reservation's time, the clock the start check spaces sends by.
 func (r *taskRepository) CompleteSendTask(ctx context.Context, taskID uuid.UUID) (bool, error) {
-	tag, err := r.db.Exec(ctx, `
-		UPDATE tasks
-		SET status = 'completed', updated_at = NOW(), completed_at = NOW()
-		WHERE id = $1 AND status IN ('active', 'completed') AND send_released_at IS NULL
-	`, taskID)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+	var released bool
+	err := r.db.QueryRow(ctx, `
+		WITH done AS (
+			UPDATE tasks
+			SET status = 'completed', updated_at = NOW(), completed_at = COALESCE(completed_at, NOW())
+			WHERE id = $1 AND status IN ('active', 'completed') AND send_released_at IS NULL
+			RETURNING id
+		)
+		SELECT NOT EXISTS (SELECT 1 FROM done) AND EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND send_released_at IS NOT NULL)
+	`, taskID).Scan(&released)
+	return released, err
 }
 
 // UpdateTaskMessageID persists the outbound Message-ID on the task row. Warmup
