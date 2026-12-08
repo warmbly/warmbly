@@ -52,3 +52,15 @@ export function fullRecordName(name: string, domain: string): string {
     if (!name || name === "@") return domain;
     return name.endsWith(`.${domain}`) || name === domain ? name : `${name}.${domain}`;
 }
+
+/** Where the buy flow's own-domain panel reopens, with the domain filled in, after Cloudflare's sign-in. */
+export const OWN_DOMAIN_PARAM = "own_domain";
+
+/** The dashboard path Cloudflare's sign-in sends the browser back to, without a previous sign-in's answer. */
+export function cloudflareReturnPath(extra: Record<string, string>): string {
+    const params = new URLSearchParams(window.location.search);
+    params.delete("dns_connection");
+    params.delete("dns_connection_error");
+    for (const [k, v] of Object.entries(extra)) params.set(k, v);
+    return `${window.location.pathname}?${params.toString()}`;
+}

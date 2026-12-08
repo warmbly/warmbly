@@ -109,6 +109,17 @@ func (s *Service) apply(ctx context.Context, ev graphkit.Event) error {
 			return errNotYet
 		}
 		return s.applyOrder(ctx, row, &o)
+	case ev.Type == graphkit.EventDomainRecordsNeeded || ev.Type == graphkit.EventDomainRecordsComplete:
+		var dr graphkit.DomainRecords
+		if err := json.Unmarshal(ev.Data, &dr); err != nil || dr.Domain.ID == "" {
+			return nil
+		}
+		row, err := s.upsertDomain(ctx, orgID, nil, &dr.Domain)
+		if err != nil || row == nil {
+			return err
+		}
+		s.recordsNotice(ctx, ev.Type, row, &dr)
+		return nil
 	case strings.HasPrefix(ev.Type, "domain."):
 		var d graphkit.Domain
 		if err := json.Unmarshal(ev.Data, &d); err != nil {
@@ -159,10 +170,14 @@ func (s *Service) domainNoticeFor(ctx context.Context, typ string, row *models.S
 		}
 		s.notify(ctx, orgID, name+" is being transferred", "Another registrar asked for "+name+"."+when, domainsLink, group+"_transfer")
 	case graphkit.EventDomainConnected:
-		if row.Source == models.StoreDomainConnected {
-			s.notifyMailboxes(ctx, orgID, models.NotifDomainAuth, name+" is connected",
-				name+" now points at Warmbly. You can buy mailboxes on it.", domainsLink, group+"_connected")
+		if row.Source != models.StoreDomainConnected {
+			return
 		}
+		body := name + " now points at Warmbly. You can buy mailboxes on it."
+		if d.Connection == graphkit.ConnectionCloudflare {
+			body = "Warmbly writes the records for " + name + " in your Cloudflare account from now on. You can buy mailboxes on it."
+		}
+		s.notifyMailboxes(ctx, orgID, models.NotifDomainAuth, name+" is connected", body, domainLink(row.ID, false), group+"_connected")
 	case graphkit.EventDomainDisconnected:
 		if row.Source != models.StoreDomainConnected {
 			return

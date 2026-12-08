@@ -100,14 +100,31 @@ Neither the number of domains nor how they are named guarantees inbox placement.
 
 A domain registered somewhere else can take Google Workspace or Microsoft 365 mailboxes bought here. The domain stays registered where it is, you keep renewing it there, and nothing is charged for it in Warmbly.
 
-On **Buy new mailboxes**, open **Use a domain I already own** under the search, type the domain, and pick how to connect it:
+On **Buy new mailboxes**, open **Use a domain I already own** under the search and type the domain. Warmbly looks up who hosts its DNS (Cloudflare, GoDaddy, Namecheap, Route 53 and many others), says so under the field, and preselects the best way to connect it:
 
 | Method | What you do | What Warmbly does |
 |--------|-------------|-------------------|
-| **Change nameservers** (recommended) | At your registrar, replace the domain's nameservers with the two Warmbly shows, and turn DNSSEC off if it is on, or the change does not take | Copies the records the domain serves today, so your website and other services keep working, then keeps every mail record right from then on |
-| **Add DNS records** | Keep your DNS where it is and add the records Warmbly lists at your DNS provider, starting with the ownership record | Watches for the records and tells you which ones it has seen |
+| **Connect Cloudflare** (recommended when the DNS is in Cloudflare) | Connect the Cloudflare account that holds the domain, by signing in with Cloudflare or with an API token | Adds every record the domain needs in your Cloudflare zone and keeps them up to date, including those for mailboxes you add later. The domain is connected at once and nothing else in the zone changes |
+| **Change nameservers** (recommended otherwise) | At your registrar, replace the domain's nameservers with the two Warmbly shows, and turn DNSSEC off if it is on, or the change does not take | Copies the records the domain serves today, so your website and other services keep working, then keeps every mail record right from then on |
+| **Add DNS records** | Keep your DNS where it is and add the records Warmbly lists at your DNS provider, starting with the ownership record | Watches for the records, marks each one found or not found yet, and emails you the ones still missing |
 
 The domain's page shows where the connection stands and updates live: waiting for the nameservers or records, connected, or moved away. Warmbly checks on its own, often at first, and **Check now** checks straight away. Members with **Manage mailboxes** get a notification when the domain connects.
+
+### Connecting Cloudflare
+
+**Sign in with Cloudflare** takes you to Cloudflare to approve access and back to the same page. Where signing in is not available, use an API token:
+
+1. In Cloudflare, open **My Profile**, then **API Tokens**, and choose **Create Token**.
+2. Use the **Edit zone DNS** template. Under **Zone Resources**, pick the domain, or all zones to connect more domains with the same token.
+3. Create the token, copy it and paste it into Warmbly. A Global API Key is refused.
+
+The token is stored encrypted and never shown again. Warmbly uses it only to add and update the domain's records. A connected Cloudflare account appears for every domain you connect afterwards, so you only do this once.
+
+### Records added by hand
+
+When you add the records yourself, the domain's page lists each one with **Found** or **Not found yet**, names your DNS provider and links to its guide for adding a record. If records are still missing a while after you connected the domain, members with **Manage mailboxes** get an email listing exactly which ones to add, with a reminder after a day and again after three days, and another email once they are all in place.
+
+You can change your mind without starting over. When the domain's DNS is in Cloudflare, **Connect Cloudflare** on the domain lets Warmbly add the records for you. Otherwise, **Change nameservers instead** moves the domain to Warmbly's nameservers, with today's records copied over.
 
 The instructions last 48 hours. If the change has not shown up by then, the connection times out, you get a notification, and **Start again** on the domain gives you a fresh set of nameservers or a fresh ownership record. Anything you already changed for the old set has to be changed again.
 

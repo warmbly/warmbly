@@ -45,6 +45,7 @@ const status = {
 const fixture = vi.hoisted(() => ({ store: { kind: "hidden" } as StoreState, detailIds: [] as (string | null)[] }));
 
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: ReactNode }) => <a>{children}</a>, useNavigate: () => () => {} }));
+vi.mock("@/hooks/useSearchParams", () => ({ useSearchParams: () => [new URLSearchParams(), () => {}] }));
 vi.mock("@/lib/api/hooks/auth/useAuthConfig", () => ({ default: () => ({ config: { billing_enabled: true } }) }));
 vi.mock("@/lib/api/hooks/app/store/useStore", async (original) => {
     const idle = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false, isError: false });

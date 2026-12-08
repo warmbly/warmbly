@@ -6,19 +6,24 @@ import toast from "react-hot-toast/headless";
 import {
     addDnsRecord,
     cancelStoreMailbox,
+    changeStoreDomainConnection,
     checkDnsRecords,
     checkStoreDomainConnection,
+    connectCloudflareAccount,
     connectStoreDomain,
     createOrder,
     createQuote,
     deleteDnsRecord,
+    disconnectCloudflareAccount,
     getOrder,
     getStoreDomain,
     getStorePhoto,
     getStoreStatus,
+    listCloudflareAccounts,
     listOrders,
     listStoreDomains,
     listStoreMailboxes,
+    lookupStoreDomain,
     patchDnsRecord,
     patchStoreDomain,
     putRegistrant,
@@ -28,10 +33,12 @@ import {
     resumeStoreMailbox,
     searchStoreDomains,
     setStoreMailboxPhoto,
+    startCloudflareSignIn,
     transferOutStoreDomain,
 } from "@/lib/api/client/app/store/store";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import type {
+    CloudflareAccount,
     ConnectMethod,
     CreateOrderRequest,
     DnsRecord,
@@ -422,10 +429,83 @@ function storeDomainAnswer(qc: ReturnType<typeof useQueryClient>, d: StoreDomain
 export function useConnectStoreDomain() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: ({ domain, method, idempotencyKey }: { domain: string; method: ConnectMethod; idempotencyKey: string }) =>
-            connectStoreDomain(domain, method, idempotencyKey),
+        mutationFn: ({
+            domain,
+            method,
+            idempotencyKey,
+            cloudflareAccountId,
+        }: {
+            domain: string;
+            method: ConnectMethod;
+            idempotencyKey: string;
+            cloudflareAccountId?: string;
+        }) => connectStoreDomain(domain, method, idempotencyKey, cloudflareAccountId),
         onSuccess: (d) => storeDomainAnswer(qc, d),
-        onSettled: () => void qc.invalidateQueries({ queryKey: [...STORE_KEY, "domains", "list"] }),
+        onSettled: () => {
+            void qc.invalidateQueries({ queryKey: [...STORE_KEY, "domains", "list"] });
+            void qc.invalidateQueries({ queryKey: [...STORE_KEY, "lookup"] });
+        },
+    });
+}
+
+/** Who hosts a domain's DNS, for a domain name that looks complete. */
+export function useStoreDomainLookup(domain: string) {
+    return useQuery({
+        queryKey: [...STORE_KEY, "lookup", domain],
+        queryFn: ({ signal }) => lookupStoreDomain(domain, signal),
+        enabled: domain.length > 3,
+        staleTime: 5 * 60_000,
+        retry: false,
+    });
+}
+
+/** Moves a connected domain to a Cloudflare account or to nameservers; the caller shows refusals in place. */
+export function useChangeStoreDomainConnection() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, method, cloudflareAccountId }: { id: string; method: "cloudflare" | "nameservers"; cloudflareAccountId?: string }) =>
+            changeStoreDomainConnection(id, method, cloudflareAccountId),
+        onSuccess: (d) => storeDomainAnswer(qc, d),
+        onSettled: (_d, _e, v) => {
+            void qc.invalidateQueries({ queryKey: [...STORE_KEY, "domains", "list"] });
+            void qc.invalidateQueries({ queryKey: storeDomainQuery(v.id).queryKey });
+        },
+    });
+}
+
+export const cloudflareAccountsQuery = queryOptions({
+    queryKey: [...STORE_KEY, "cloudflare-accounts"],
+    queryFn: () => listCloudflareAccounts(),
+    staleTime: 30_000,
+});
+
+export function useCloudflareAccounts(enabled = true) {
+    return useQuery({ ...cloudflareAccountsQuery, enabled });
+}
+
+/** Connects a Cloudflare account by API token; the caller shows refusals next to the field. */
+export function useConnectCloudflareAccount() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (apiToken: string) => connectCloudflareAccount(apiToken),
+        onSuccess: (a) =>
+            qc.setQueryData<List<CloudflareAccount>>(cloudflareAccountsQuery.queryKey, (prev) =>
+                prev ? { ...prev, data: [a, ...prev.data.filter((x) => x.id !== a.id)] } : prev,
+            ),
+        onSettled: () => void qc.invalidateQueries({ queryKey: cloudflareAccountsQuery.queryKey }),
+    });
+}
+
+export function useStartCloudflareSignIn() {
+    return useMutation({ mutationFn: (returnTo: string) => startCloudflareSignIn(returnTo) });
+}
+
+export function useDisconnectCloudflareAccount() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (id: string) => disconnectCloudflareAccount(id),
+        onSettled: () => void qc.invalidateQueries({ queryKey: cloudflareAccountsQuery.queryKey }),
+        onError: (e: AppError) => toast.error(storeErrorMessage(e)),
     });
 }
 
@@ -459,6 +539,8 @@ export function useRemoveStoreDomain() {
         onSettled: () => {
             void qc.invalidateQueries({ queryKey: [...STORE_KEY, "domains", "list"] });
             void qc.invalidateQueries({ queryKey: ["sending-domains"] });
+            // A lookup may still name the removed domain as already in the workspace.
+            void qc.invalidateQueries({ queryKey: [...STORE_KEY, "lookup"] });
         },
     });
 }
@@ -523,4 +605,15 @@ export function useDeleteDnsRecord() {
 /** What public DNS serves for each record right now; the answer is shown, not cached. */
 export function useCheckDnsRecords() {
     return useMutation({ mutationFn: (domainId: string) => checkDnsRecords(domainId), gcTime: 0 });
+}
+
+/** Each record's state in public DNS, for records added by hand; checked again every minute while shown. */
+export function useDnsRecordStatus(domainId: string, enabled: boolean) {
+    return useQuery({
+        queryKey: [...STORE_KEY, "dns-status", domainId],
+        queryFn: () => checkDnsRecords(domainId),
+        enabled,
+        refetchInterval: 60_000,
+        retry: false,
+    });
 }

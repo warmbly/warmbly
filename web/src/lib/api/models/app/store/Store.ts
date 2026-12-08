@@ -180,8 +180,25 @@ export interface OrderStep {
 export type MailAuthState = "ok" | "pending" | "failed" | string;
 
 export type StoreDomainSource = "purchased" | "connected";
-export type ConnectMethod = "nameservers" | "manual";
+export type ConnectMethod = "nameservers" | "cloudflare" | "manual";
 export type ConnectionStatus = "pending" | "active" | "moved" | "expired";
+
+/** A DNS host recognised from a domain's nameservers. */
+export interface DnsProvider {
+    id: string;
+    name: string;
+    /** "cloudflare" when Warmbly can write the records through the workspace's Cloudflare account. */
+    connect: "cloudflare" | null;
+    /** The provider's guide to adding a DNS record. */
+    help_url: string | null;
+}
+
+/** The last public-DNS check of records added by hand. */
+export interface RecordsCheck {
+    status: "ok" | "missing" | string;
+    missing: number;
+    checked_at: Date | string | null;
+}
 
 export interface DomainConnection {
     method: ConnectMethod;
@@ -191,6 +208,29 @@ export interface DomainConnection {
     checked_at: Date | string | null;
     /** What public DNS showed at the last check. */
     current_nameservers: string[];
+    /** Who serves the DNS when the customer hosts it; absent from an older backend. */
+    dns_provider?: DnsProvider | null;
+    /** manual only; absent from an older backend. */
+    records_check?: RecordsCheck | null;
+}
+
+/** A domain's DNS host before it is connected. */
+export interface DomainLookup {
+    domain: string;
+    nameservers: string[];
+    dns_provider: DnsProvider | null;
+    recommended_method: "cloudflare" | "nameservers";
+    /** The workspace's domain when it is already added. */
+    existing_id: string | null;
+}
+
+/** A Cloudflare account the workspace connected; its token never leaves the server. */
+export interface CloudflareAccount {
+    id: string;
+    kind: "oauth" | "api_token" | string;
+    account_name: string;
+    status: "active" | "invalid" | "revoked" | string;
+    created_at: Date | string;
 }
 
 /** A record that blocks mail; record_id set means it can be removed here, null means at the DNS provider. */

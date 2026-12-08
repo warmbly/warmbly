@@ -44,9 +44,7 @@ You have {{.Count}} notifications waiting, bundled into one email. The newest ar
 {{if .URL}}<a href="{{.URL}}" target="_blank" style="color:#0f172a;text-decoration:none;">{{.Title}}</a>{{else}}{{.Title}}{{end}}
 </p>
 {{if .Body}}
-<p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;color:#475569;line-height:19px;">
-{{.Body}}
-</p>
+<p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;color:#475569;line-height:19px;white-space:pre-line;overflow-wrap:anywhere;">{{.Body}}</p>
 {{end}}
 </div>
 {{end}}
