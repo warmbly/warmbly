@@ -60,10 +60,13 @@ test("the menu shows the agent once it signs in", async ({ page, context, proof 
   const q = new URLSearchParams({ response_type: "code", client_id, redirect_uri: redirect, scope: meta.scopes_supported.join(" "), state: "qa", code_challenge: challenge, code_challenge_method: "S256" });
   await consent.goto(`/oauth/authorize?${q}`);
   await consent.getByRole("button", { name: "Authorize" }).click();
-  // Approving hands out a standing credential, so the session confirms the password first.
+  // Approving hands out a standing credential, so a session not confirmed recently enters the password.
   const confirm = consent.getByRole("alertdialog");
-  await confirm.locator('input[type="password"]').fill(env.password);
-  await confirm.getByRole("button", { name: "Confirm" }).click();
+  await expect.poll(async () => code !== "" || await confirm.isVisible()).toBe(true);
+  if (!code) {
+    await confirm.locator('input[type="password"]').fill(env.password);
+    await confirm.getByRole("button", { name: "Confirm" }).click();
+  }
   await expect.poll(() => code).not.toBe("");
   const token = await fetch(`${env.apiURL}/v1/oauth/token`, {
     method: "POST",
