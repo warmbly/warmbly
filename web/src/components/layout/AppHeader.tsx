@@ -32,6 +32,7 @@ import { BetaPill } from "./BetaPill";
 import { PlanPill } from "./PlanPill";
 import { VersionPill } from "./VersionPill";
 import { BalanceMeter } from "./BalanceMeter";
+import { AgentMenu } from "./AgentMenu";
 import usePartnerManaged from "@/hooks/usePartnerManaged";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -155,6 +156,8 @@ export function AppHeader({ onMenu }: { onMenu?: () => void }) {
                     {!restricted && !clientBrand && !managed && <div className="hidden lg:contents"><BalanceMeter /></div>}
                     <div className="hidden lg:block h-4 w-px bg-slate-200/80" />
                 </div>
+                {/* Its prompt is pasted into a coding agent, so a phone has no use for it. */}
+                {!clientBrand && <div className="hidden md:contents"><AgentMenu /></div>}
                 <OutboxIndicator />
                 <PresenceAvatars />
                 <ConnectionIndicator />

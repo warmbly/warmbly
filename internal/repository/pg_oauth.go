@@ -499,11 +499,12 @@ func (r *oauthRepository) RevokeGrantByTokenHash(ctx context.Context, appID uuid
 func (r *oauthRepository) ListAuthorizedApps(ctx context.Context, orgID, userID uuid.UUID) ([]models.OAuthAuthorizedApp, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT a.id, a.name, a.logo_url, a.website_url,
-			bit_or(g.scopes)::bigint AS scopes, min(g.created_at) AS authorized_at, max(g.last_used_at) AS last_used_at
+			bit_or(g.scopes)::bigint AS scopes, min(g.created_at) AS authorized_at, max(g.last_used_at) AS last_used_at,
+			a.dynamically_registered
 		FROM oauth_access_grants g
 		JOIN oauth_applications a ON a.id = g.application_id
 		WHERE g.organization_id = $1 AND g.user_id = $2 AND `+grantIsLiveAs+`
-		GROUP BY a.id, a.name, a.logo_url, a.website_url
+		GROUP BY a.id, a.name, a.logo_url, a.website_url, a.dynamically_registered
 		ORDER BY authorized_at DESC`, orgID, userID)
 	if err != nil {
 		return nil, err
@@ -513,7 +514,7 @@ func (r *oauthRepository) ListAuthorizedApps(ctx context.Context, orgID, userID 
 	for rows.Next() {
 		var ap models.OAuthAuthorizedApp
 		var scopes int64
-		if err := rows.Scan(&ap.ApplicationID, &ap.Name, &ap.LogoURL, &ap.WebsiteURL, &scopes, &ap.AuthorizedAt, &ap.LastUsedAt); err != nil {
+		if err := rows.Scan(&ap.ApplicationID, &ap.Name, &ap.LogoURL, &ap.WebsiteURL, &scopes, &ap.AuthorizedAt, &ap.LastUsedAt, &ap.SelfRegistered); err != nil {
 			return nil, err
 		}
 		ap.Scopes = uint64(scopes)

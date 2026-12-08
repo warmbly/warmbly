@@ -84,6 +84,8 @@ export interface OAuthAuthorizedApp {
     scopes: number;
     authorized_at: Date;
     last_used_at?: Date;
+    // Registered itself (RFC 7591), which is how MCP agents connect. Absent from older backends.
+    self_registered?: boolean;
 }
 
 export interface OAuthAuthorizedAppsResult {
