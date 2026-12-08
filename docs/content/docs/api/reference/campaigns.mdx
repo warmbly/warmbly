@@ -280,7 +280,7 @@ Fetch a single campaign by id. **Scope** `READ_CAMPAIGNS` · **Org permission** 
 
 ### Response
 
-A `Campaign` object (see the [list](#list-campaigns) shape).
+A `Campaign` object (see the [list](#list-campaigns) shape). It also carries `step_order_locked`, `true` once the campaign has sent or reserved a step, when [reorder steps](#reorder-steps) answers `409` `step_order_started`. It is left out when it could not be read.
 
 ## Update a campaign
 
@@ -367,7 +367,7 @@ Optional.
 
 Put the steps of a sequence that runs straight through in a new order. **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_campaigns`.
 
-Each position keeps its wait (`wait_after`), so the order changes which step is sent at each point, not when. Every step is connected to the one after it, and the last step ends the sequence. The body names every step, so sending the same request again gives the same result.
+Each position keeps its wait (`wait_after`), so the order changes which step is sent at each point, not when. Every step is connected to the one after it, and the last step ends the sequence. The body names every step, so sending the same request again gives the same result. It also accepts an `Idempotency-Key`, which replays the first answer. A member restricted to [selected resources](/guides/team-roles/#access-scope) can reorder only a campaign that sends from mailboxes they were granted, in an explicit list with no mailbox tags.
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |

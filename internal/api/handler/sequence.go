@@ -165,6 +165,10 @@ func (h *Handler) ReorderSteps(c *gin.Context) {
 		errx.Handle(c, errx.ErrSequenceOrder)
 		return
 	}
+	if xerr := h.restrictedPoolAllowed(c, *orgID, id); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
 
 	resp, err := h.SequenceService.ReorderSteps(c.Request.Context(), orgID.String(), id, body.StepIDs)
 	if err != nil {

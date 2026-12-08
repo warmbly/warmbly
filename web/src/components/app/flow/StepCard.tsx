@@ -68,6 +68,8 @@ export interface StepMenuItem {
     onSelect: () => void;
     danger?: boolean;
     disabled?: boolean;
+    // A muted second line, e.g. why the item is disabled.
+    description?: string;
 }
 
 export function StepCard({
@@ -139,7 +141,7 @@ export function StepCard({
                         </PopoverMenuTrigger>
                         <PopoverMenuContent minWidth={180}>
                             {plain.map((m) => (
-                                <PopoverMenuItem key={m.label} icon={m.icon} onSelect={m.onSelect} disabled={m.disabled}>
+                                <PopoverMenuItem key={m.label} icon={m.icon} onSelect={m.onSelect} disabled={m.disabled} description={m.description}>
                                     {m.label}
                                 </PopoverMenuItem>
                             ))}

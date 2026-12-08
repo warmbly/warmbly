@@ -34,6 +34,8 @@ type SequenceRepository interface {
 	// steps read under the campaign lock, refusing once the campaign has sent a
 	// step. Returns the step now at position 1.
 	Reorder(ctx context.Context, orgID, campaignID string, plan ReorderPlan) (*models.Sequence, *errx.Error)
+	// OrderLocked reports whether the campaign has sent or reserved a step, which is when Reorder refuses.
+	OrderLocked(ctx context.Context, orgID, campaignID string) (bool, *errx.Error)
 	Delete(ctx context.Context, orgID, campaignID, sequenceID string) *errx.Error
 }
 
@@ -394,6 +396,26 @@ func (r *sequenceRepository) UpdateLayout(ctx context.Context, orgID, campaignID
 	return nil
 }
 
+// sentStepPredicate marks a progress row whose step was sent or is reserved for sending.
+const sentStepPredicate = `(sent_at IS NOT NULL OR dispatched_at IS NOT NULL)`
+
+// OrderLocked reads the same condition Reorder refuses on, scoped to the organization.
+func (r *sequenceRepository) OrderLocked(ctx context.Context, orgID, campaignID string) (bool, *errx.Error) {
+	query := `
+		SELECT EXISTS (
+			SELECT 1 FROM campaign_contact_progress p
+			JOIN campaigns c ON c.id = p.campaign_id
+			WHERE p.campaign_id = $1 AND c.organization_id = $2 AND ` + sentStepPredicate + `
+		)
+	`
+	var locked bool
+	if err := r.DB.QueryRow(ctx, query, campaignID, orgID).Scan(&locked); err != nil {
+		db.CaptureError(err, query, []any{campaignID, orgID}, "queryrow")
+		return false, errx.InternalError()
+	}
+	return locked, nil
+}
+
 // Reorder runs plan against the steps read under the campaign row lock and writes its result in one transaction.
 func (r *sequenceRepository) Reorder(ctx context.Context, orgID, campaignID string, plan ReorderPlan) (*models.Sequence, *errx.Error) {
 	tx, err := r.DB.Begin(ctx)
@@ -419,7 +441,7 @@ func (r *sequenceRepository) Reorder(ctx context.Context, orgID, campaignID stri
 
 	// A contact mid-sequence would skip or repeat steps under a new order.
 	var started bool
-	startedQuery := `SELECT EXISTS (SELECT 1 FROM campaign_contact_progress WHERE campaign_id = $1 AND (sent_at IS NOT NULL OR dispatched_at IS NOT NULL))`
+	startedQuery := `SELECT EXISTS (SELECT 1 FROM campaign_contact_progress WHERE campaign_id = $1 AND ` + sentStepPredicate + `)`
 	if err := tx.QueryRow(ctx, startedQuery, campaignID).Scan(&started); err != nil {
 		db.CaptureError(err, startedQuery, []any{campaignID}, "queryrow")
 		return nil, errx.InternalError()

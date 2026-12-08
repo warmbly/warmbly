@@ -248,22 +248,31 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
 
     // Move up and Move down only apply to a sequence that runs straight through; anything else is arranged by its paths.
     const linear = React.useMemo(() => isLinearChain(steps), [steps]);
+    // Once a step has gone out the server refuses every move (step_order_started), so the actions are shown disabled.
+    const orderLocked = !!campaign?.step_order_locked;
     const reorderPending = React.useRef(false);
     const [reorderBusy, setReorderBusy] = React.useState(false);
-    const reorder = React.useCallback(
-        async (fromIndex: number, direction: -1 | 1) => {
+    // The order a move would produce, or null with the reason shown when it cannot be made.
+    const planMove = React.useCallback(
+        (fromIndex: number, direction: -1 | 1): string[] | null => {
             const toIndex = fromIndex + direction;
-            if (reorderPending.current || toIndex < 0 || toIndex >= steps.length) return;
+            if (toIndex < 0 || toIndex >= steps.length) return null;
             const next = steps.slice();
             [next[fromIndex], next[toIndex]] = [next[toIndex], next[fromIndex]];
             if (!firstEmailHasSubject(next)) {
                 toast.error("The first email needs a subject of its own. Give that step a subject before moving it to the front.");
-                return;
+                return null;
             }
+            return next.map((s) => s.id);
+        },
+        [steps],
+    );
+    const reorder = React.useCallback(
+        async (stepIds: string[]) => {
+            if (reorderPending.current) return;
             // Set before the first await so a second click cannot start a second move.
             reorderPending.current = true;
             setReorderBusy(true);
-            const stepIds = next.map((s) => s.id);
             await qc.cancelQueries({ queryKey: SEQ_KEY(campaignId) });
             const snapshot = qc.getQueryData<Sequence[]>(SEQ_KEY(campaignId));
             qc.setQueryData<Sequence[]>(SEQ_KEY(campaignId), (old) => (old ? reorderLinear(old, stepIds) : old));
@@ -271,25 +280,28 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
                 await reorderMutation.mutateAsync(stepIds);
             } catch (err) {
                 qc.setQueryData(SEQ_KEY(campaignId), snapshot);
-                toast.error(buildError(err as AppError));
+                const e = err as AppError;
+                if (e?.code === "step_order_started") void qc.invalidateQueries({ queryKey: ["campaigns", campaignId] });
+                toast.error(buildError(e));
             } finally {
                 reorderPending.current = false;
                 setReorderBusy(false);
                 void invalidate();
             }
         },
-        [campaignId, steps, reorderMutation, qc, invalidate],
+        [campaignId, reorderMutation, qc, invalidate],
     );
-    // A move can rewrite the open path, so unsaved edits there are confirmed away first, as select does.
+    // A move can rewrite the open path, so unsaved edits there are confirmed first, as select does. The registry is
+    // left alone: an editor the move remounts unregisters itself, and one that survives a refused move stays dirty.
     const requestReorder = React.useCallback(
         (fromIndex: number, direction: -1 | 1) => {
-            if (!dirty.isDirty()) return void reorder(fromIndex, direction);
-            confirm.show("Discard your unsaved changes to this step?", async () => {
-                dirty.clear();
-                await reorder(fromIndex, direction);
-            });
+            if (reorderPending.current || orderLocked) return;
+            const stepIds = planMove(fromIndex, direction);
+            if (!stepIds) return;
+            if (!dirty.isDirty()) return void reorder(stepIds);
+            confirm.show("Discard your unsaved changes to this step?", () => reorder(stepIds));
         },
-        [confirm, dirty, reorder],
+        [confirm, dirty, reorder, planMove, orderLocked],
     );
 
     const saveWait = React.useCallback(
@@ -532,12 +544,14 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
         const menu: StepMenuItem[] = [];
         if (canEdit && linear) {
             const index = indexOf.get(id) ?? 0;
+            const lockedNote = orderLocked ? "Already sent. Duplicate the campaign to reorder" : undefined;
             if (index > 0) {
                 menu.push({
                     label: "Move up",
                     icon: <ArrowUpIcon className="size-3.5" />,
                     onSelect: () => requestReorder(index, -1),
-                    disabled: reorderBusy,
+                    disabled: reorderBusy || orderLocked,
+                    description: lockedNote,
                 });
             }
             if (index < steps.length - 1) {
@@ -545,7 +559,8 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
                     label: "Move down",
                     icon: <ArrowDownIcon className="size-3.5" />,
                     onSelect: () => requestReorder(index, 1),
-                    disabled: reorderBusy,
+                    disabled: reorderBusy || orderLocked,
+                    description: lockedNote,
                 });
             }
         }

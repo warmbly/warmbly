@@ -212,6 +212,9 @@ type Campaign struct {
 
 	LastStatusChangeAt *time.Time `json:"last_status_change_at,omitempty"`
 
+	// StepOrderLocked is set only on a single-campaign read: true once a step has been sent, when steps can no longer be reordered.
+	StepOrderLocked *bool `json:"step_order_locked,omitempty"`
+
 	UpdatedAt time.Time `json:"updated_at"`
 	CreatedAt time.Time `json:"created_at"`
 }

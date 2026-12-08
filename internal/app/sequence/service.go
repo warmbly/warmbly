@@ -20,6 +20,8 @@ type SequenceService interface {
 	Delete(ctx context.Context, orgID, campaignID, sequenceID string) *errx.Error
 	// ReorderSteps puts a straight-through sequence that has not sent yet in a new order.
 	ReorderSteps(ctx context.Context, orgID, campaignID string, order []string) (*models.Sequence, *errx.Error)
+	// OrderLocked reports whether ReorderSteps would refuse because the campaign has sent.
+	OrderLocked(ctx context.Context, orgID, campaignID string) (bool, *errx.Error)
 }
 
 type sequenceService struct {
@@ -54,6 +56,10 @@ func (s *sequenceService) ReorderSteps(ctx context.Context, orgID, campaignID st
 		return buildReorder(steps, order)
 	}
 	return s.sequenceRepository.Reorder(ctx, orgID, campaignID, plan)
+}
+
+func (s *sequenceService) OrderLocked(ctx context.Context, orgID, campaignID string) (bool, *errx.Error) {
+	return s.sequenceRepository.OrderLocked(ctx, orgID, campaignID)
 }
 
 // buildReorder turns a permutation of steps (given in position order) into the rows to write.
