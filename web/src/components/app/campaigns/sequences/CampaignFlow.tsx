@@ -19,6 +19,7 @@ import type { SequenceActionType } from "@/lib/api/models/app/campaigns/sequence
 import useSequences from "@/lib/api/hooks/app/campaigns/sequences/useSequences";
 import useCreateSequence from "@/lib/api/hooks/app/campaigns/sequences/useCreateSequence";
 import useDeleteSequence from "@/lib/api/hooks/app/campaigns/sequences/useDeleteSequence";
+import useReorderSteps from "@/lib/api/hooks/app/campaigns/sequences/useReorderSteps";
 import updateSequence from "@/lib/api/client/app/campaigns/sequences/updateSequence";
 import useCampaign from "@/lib/api/hooks/app/campaigns/useCampaign";
 import useUpdateCampaign from "@/lib/api/hooks/app/campaigns/useUpdateCampaign";
@@ -71,6 +72,9 @@ import {
     normalize,
     planRemoval,
     reachableSteps,
+    firstEmailHasSubject,
+    isLinearChain,
+    reorderLinear,
     routePort,
 } from "./campaignGraph";
 import { SOCIAL_CONDITIONS, SOCIAL_CONDITION_PREFIX, SOCIAL_FLOW_KEY, entryView, pickerItems, stepIssue, stepView } from "./campaignSteps";
@@ -81,6 +85,7 @@ import type { SocialChannel } from "@/lib/api/models/app/social/Social";
 
 const MAX_STEPS = 50;
 const MAX_WAIT_DAYS = 60;
+const MOVE_PENDING = "Wait for the step move to finish, then try again.";
 const SEQ_KEY = (id: string) => ["campaigns", id, "sequences"] as const;
 const POSITIVE_REPLY_FIELDS = ["replied", "reply_positive", "reply_negative", "reply_neutral", "reply_automated"];
 
@@ -102,6 +107,7 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
     const steps = React.useMemo(() => sequences ?? [], [sequences]);
     const createSequence = useCreateSequence(campaignId);
     const deleteSequence = useDeleteSequence(campaignId);
+    const reorderMutation = useReorderSteps(campaignId);
     const { data: campaign } = useCampaign(campaignId);
     const updateCampaign = useUpdateCampaign(campaignId);
     const { data: variants } = useCampaignABVariants(campaignId);
@@ -223,38 +229,121 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
         [qc, campaignId],
     );
 
+    // Structural writes plan from the order on screen, so none starts while a move is pending and a move waits for them.
+    const reorderPending = React.useRef(false);
+    const [reorderBusy, setReorderBusy] = React.useState(false);
+    const editsInFlight = React.useRef(0);
+    const [editing, setEditing] = React.useState(false);
+    const structuralWrite = React.useCallback(async <T,>(write: () => Promise<T>): Promise<T> => {
+        if (reorderPending.current) {
+            toast.error(MOVE_PENDING);
+            throw new Error(MOVE_PENDING);
+        }
+        editsInFlight.current += 1;
+        setEditing(true);
+        try {
+            return await write();
+        } finally {
+            editsInFlight.current -= 1;
+            if (editsInFlight.current === 0) setEditing(false);
+        }
+    }, []);
+
     const saveBranches = React.useCallback(
-        async (id: string, branches: SequenceBranch[]) => {
-            const b = normalize(branches);
-            // A refetch still in flight would land on top of this patch and undo it.
-            await qc.cancelQueries({ queryKey: SEQ_KEY(campaignId) });
-            patchCache(id, { conditions: { branches: b } });
-            try {
-                await updateSequence(campaignId, id, { conditions: { branches: b } });
-            } catch (err) {
-                toast.error(buildError(err as AppError));
-                throw err;
-            } finally {
-                void invalidate();
-            }
-        },
-        [campaignId, patchCache, invalidate, qc],
+        (id: string, branches: SequenceBranch[]) =>
+            structuralWrite(async () => {
+                const b = normalize(branches);
+                // A refetch still in flight would land on top of this patch and undo it.
+                await qc.cancelQueries({ queryKey: SEQ_KEY(campaignId) });
+                patchCache(id, { conditions: { branches: b } });
+                try {
+                    await updateSequence(campaignId, id, { conditions: { branches: b } });
+                } catch (err) {
+                    toast.error(buildError(err as AppError));
+                    throw err;
+                } finally {
+                    void invalidate();
+                }
+            }),
+        [campaignId, patchCache, invalidate, qc, structuralWrite],
     );
 
-    const saveWait = React.useCallback(
-        async (id: string, value: number) => {
-            const d = Math.max(0, Math.min(MAX_WAIT_DAYS, Math.round(value)));
+    // Move up and Move down only apply to a sequence that runs straight through; anything else is arranged by its paths.
+    const linear = React.useMemo(() => isLinearChain(steps), [steps]);
+    // The server refuses a move once a step has gone out (step_order_started) or while the campaign runs
+    // (step_order_campaign_active), so the actions are shown disabled with the reason.
+    const orderLocked = !!campaign?.step_order_locked;
+    const campaignActive = campaign?.status === "active";
+    const orderNote = orderLocked ? "Already sent. Duplicate the campaign to reorder" : campaignActive ? "Pause the campaign to reorder its steps" : undefined;
+    // The order a move would produce, or null with the reason shown when it cannot be made.
+    const planMove = React.useCallback(
+        (fromIndex: number, direction: -1 | 1): string[] | null => {
+            const toIndex = fromIndex + direction;
+            if (toIndex < 0 || toIndex >= steps.length) return null;
+            const next = steps.slice();
+            [next[fromIndex], next[toIndex]] = [next[toIndex], next[fromIndex]];
+            if (!firstEmailHasSubject(next)) {
+                toast.error("The first email needs a subject of its own. Give that step a subject before moving it to the front.");
+                return null;
+            }
+            return next.map((s) => s.id);
+        },
+        [steps],
+    );
+    const reorder = React.useCallback(
+        async (stepIds: string[]) => {
+            if (reorderPending.current || editsInFlight.current > 0) return;
+            // Set before the first await so a second click cannot start a second move.
+            reorderPending.current = true;
+            setReorderBusy(true);
             await qc.cancelQueries({ queryKey: SEQ_KEY(campaignId) });
-            patchCache(id, { wait_after: d });
+            const snapshot = qc.getQueryData<Sequence[]>(SEQ_KEY(campaignId));
+            qc.setQueryData<Sequence[]>(SEQ_KEY(campaignId), (old) => (old ? reorderLinear(old, stepIds) : old));
             try {
-                await updateSequence(campaignId, id, { wait_after: d });
+                await reorderMutation.mutateAsync(stepIds);
             } catch (err) {
-                toast.error(buildError(err as AppError));
+                qc.setQueryData(SEQ_KEY(campaignId), snapshot);
+                const e = err as AppError;
+                if (e?.code === "step_order_started" || e?.code === "step_order_campaign_active") void qc.invalidateQueries({ queryKey: ["campaigns", campaignId] });
+                toast.error(buildError(e));
             } finally {
-                void invalidate();
+                // Other structural edits come back only once the order on screen is the server's.
+                await invalidate();
+                reorderPending.current = false;
+                setReorderBusy(false);
             }
         },
-        [campaignId, patchCache, invalidate, qc],
+        [campaignId, reorderMutation, qc, invalidate],
+    );
+    // A move can rewrite the open path, so unsaved edits there are confirmed first, as select does. The registry is
+    // left alone: an editor the move remounts unregisters itself, and one that survives a refused move stays dirty.
+    const requestReorder = React.useCallback(
+        (fromIndex: number, direction: -1 | 1) => {
+            if (reorderPending.current || editsInFlight.current > 0 || orderNote) return;
+            const stepIds = planMove(fromIndex, direction);
+            if (!stepIds) return;
+            if (!dirty.isDirty()) return void reorder(stepIds);
+            confirm.show("Discard your unsaved changes to this step?", () => reorder(stepIds));
+        },
+        [confirm, dirty, reorder, planMove, orderNote],
+    );
+
+    // A move keeps each wait at its position, so a wait edit is a structural write too.
+    const saveWait = React.useCallback(
+        (id: string, value: number) =>
+            structuralWrite(async () => {
+                const d = Math.max(0, Math.min(MAX_WAIT_DAYS, Math.round(value)));
+                await qc.cancelQueries({ queryKey: SEQ_KEY(campaignId) });
+                patchCache(id, { wait_after: d });
+                try {
+                    await updateSequence(campaignId, id, { wait_after: d });
+                } catch (err) {
+                    toast.error(buildError(err as AppError));
+                } finally {
+                    void invalidate();
+                }
+            }).catch(() => {}),
+        [campaignId, patchCache, invalidate, qc, structuralWrite],
     );
 
     // Entry delay commits are chained: the PATCH has no revision check, so two
@@ -321,53 +410,58 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
         const from = at.from === ENTRY_ID ? null : byId.get(at.from);
         setBusy(true);
         try {
-            if (item.key.startsWith("goto:")) {
-                if (from) await saveBranches(from.id, routePort(from, at.port, item.key.slice("goto:".length)));
-                return;
-            }
-            if (item.key === SOCIAL_FLOW_KEY) {
-                // Built leaves first, so every step is wired before anything points at it.
-                const message = await createStep("social", [], { channel: "linkedin", action: "message" });
-                const email = await createStep("email", []);
-                const router = await createStep("router", [
-                    { branch_id: newBranchId(), target_step_id: message, conditions: [{ field: "social_connected", operator: "within_days", value: 7 }] },
-                    { branch_id: newBranchId(), target_step_id: email, conditions: [] },
-                ]);
-                const invite = await createStep("social", [{ branch_id: newBranchId(), target_step_id: router, conditions: [] }], { channel: "linkedin", action: "invite" });
-                if (from) await saveBranches(from.id, routePort(from, at.port, invite));
-                setSelection({ kind: "step", id: invite });
-                return;
-            }
-            const socialCond = item.key.startsWith(SOCIAL_CONDITION_PREFIX) ? SOCIAL_CONDITIONS[item.key.slice(SOCIAL_CONDITION_PREFIX.length)] : undefined;
-            if (item.key === "condition" || item.key === "reply" || socialCond) {
-                // A new condition is a draft until it is saved in the path panel, so
-                // nothing routes on a default the user never chose.
-                const draft = draftCondition(socialCond ?? (item.key === "reply" ? REPLY_CONDITION : DEFAULT_CONDITION));
-                if (from && canAttachCondition(at)) {
-                    setSelection({ kind: "path", stepId: from.id, port: `b:${draft.branch_id}`, draft });
-                    return;
-                }
-                const id = await createStep("router", continueTo(at.before));
-                if (from) await saveBranches(from.id, routePort(from, at.port, id));
-                setSelection({ kind: "path", stepId: id, port: `b:${draft.branch_id}`, draft });
-                return;
-            }
-            const choice: Choice = item.key === "email" ? "email" : (item.key.slice("action:".length) as SequenceActionType);
-            const socialPick = choice === "social" ? socialPickFromQuery(query, socialCatalog.data, preferredChannels(accountChannels)) : undefined;
-            const id = await createStep(choice, continueTo(at.before), socialPick);
-            if (from) await saveBranches(from.id, routePort(from, at.port, id));
-            setSelection({ kind: "step", id });
+            await structuralWrite(() => insertAt(at, item, query, from));
         } catch (err) {
-            toast.error(buildError(err as AppError));
+            if ((err as Error)?.message !== MOVE_PENDING) toast.error(buildError(err as AppError));
         } finally {
             setBusy(false);
             void invalidate();
         }
     };
 
+    const insertAt = async (at: InsertPoint, item: PickerItem, query: string, from: Sequence | null | undefined) => {
+        if (item.key.startsWith("goto:")) {
+            if (from) await saveBranches(from.id, routePort(from, at.port, item.key.slice("goto:".length)));
+            return;
+        }
+        if (item.key === SOCIAL_FLOW_KEY) {
+            // Built leaves first, so every step is wired before anything points at it.
+            const message = await createStep("social", [], { channel: "linkedin", action: "message" });
+            const email = await createStep("email", []);
+            const router = await createStep("router", [
+                { branch_id: newBranchId(), target_step_id: message, conditions: [{ field: "social_connected", operator: "within_days", value: 7 }] },
+                { branch_id: newBranchId(), target_step_id: email, conditions: [] },
+            ]);
+            const invite = await createStep("social", [{ branch_id: newBranchId(), target_step_id: router, conditions: [] }], { channel: "linkedin", action: "invite" });
+            if (from) await saveBranches(from.id, routePort(from, at.port, invite));
+            setSelection({ kind: "step", id: invite });
+            return;
+        }
+        const socialCond = item.key.startsWith(SOCIAL_CONDITION_PREFIX) ? SOCIAL_CONDITIONS[item.key.slice(SOCIAL_CONDITION_PREFIX.length)] : undefined;
+        if (item.key === "condition" || item.key === "reply" || socialCond) {
+            // A new condition is a draft until it is saved in the path panel, so
+            // nothing routes on a default the user never chose.
+            const draft = draftCondition(socialCond ?? (item.key === "reply" ? REPLY_CONDITION : DEFAULT_CONDITION));
+            if (from && canAttachCondition(at)) {
+                setSelection({ kind: "path", stepId: from.id, port: `b:${draft.branch_id}`, draft });
+                return;
+            }
+            const id = await createStep("router", continueTo(at.before));
+            if (from) await saveBranches(from.id, routePort(from, at.port, id));
+            setSelection({ kind: "path", stepId: id, port: `b:${draft.branch_id}`, draft });
+            return;
+        }
+        const choice: Choice = item.key === "email" ? "email" : (item.key.slice("action:".length) as SequenceActionType);
+        const socialPick = choice === "social" ? socialPickFromQuery(query, socialCatalog.data, preferredChannels(accountChannels)) : undefined;
+        const id = await createStep(choice, continueTo(at.before), socialPick);
+        if (from) await saveBranches(from.id, routePort(from, at.port, id));
+        setSelection({ kind: "step", id });
+    };
+
     const removeStep = (id: string) => {
         const s = byId.get(id);
         if (!s) return;
+        if (reorderPending.current) return void toast.error(MOVE_PENDING);
         const name = viewOf(s).title;
         const plan = planRemoval(steps, id);
         const after = plan.successor
@@ -376,27 +470,29 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
               ? ` ${plan.stranded.length === 1 ? "1 step" : `${plan.stranded.length} steps`} after it will be left unconnected and never run until something leads to them again.`
               : "";
         const first = indexOf.get(id) === 0 && steps.length > 1 ? " The next step in the order they were added becomes the first email." : "";
-        confirm.show(`Delete “${name}”?${after}${first} This can't be undone.`, async () => {
-            try {
-                for (const r of plan.rewrites) {
-                    patchCache(r.id, { conditions: { branches: r.branches } });
-                    await updateSequence(campaignId, r.id, { conditions: { branches: r.branches } });
+        confirm.show(`Delete “${name}”?${after}${first} This can't be undone.`, () =>
+            structuralWrite(async () => {
+                try {
+                    for (const r of plan.rewrites) {
+                        patchCache(r.id, { conditions: { branches: r.branches } });
+                        await updateSequence(campaignId, r.id, { conditions: { branches: r.branches } });
+                    }
+                    await deleteSequence.mutateAsync(id);
+                    // Only the panel of the step being deleted loses its unsaved edits.
+                    const cur = selectionRef.current;
+                    if (cur && (cur.kind === "step" || cur.kind === "path") && (cur.kind === "step" ? cur.id : cur.stepId) === id) {
+                        dirty.clear();
+                        setSelection(null);
+                    }
+                    toast.success("Step deleted");
+                } catch (err) {
+                    toast.error(buildError(err as AppError));
+                    throw err;
+                } finally {
+                    void invalidate();
                 }
-                await deleteSequence.mutateAsync(id);
-                // Only the panel of the step being deleted loses its unsaved edits.
-                const cur = selectionRef.current;
-                if (cur && (cur.kind === "step" || cur.kind === "path") && (cur.kind === "step" ? cur.id : cur.stepId) === id) {
-                    dirty.clear();
-                    setSelection(null);
-                }
-                toast.success("Step deleted");
-            } catch (err) {
-                toast.error(buildError(err as AppError));
-                throw err;
-            } finally {
-                void invalidate();
-            }
-        });
+            }),
+        );
     };
 
     const removePath = (stepId: string, port: string) => {
@@ -479,6 +575,27 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
             </StepBadge>
         ) : null;
         const menu: StepMenuItem[] = [];
+        if (canEdit && linear) {
+            const index = indexOf.get(id) ?? 0;
+            if (index > 0) {
+                menu.push({
+                    label: "Move up",
+                    icon: <ArrowUpIcon className="size-3.5" />,
+                    onSelect: () => requestReorder(index, -1),
+                    disabled: reorderBusy || editing || !!orderNote,
+                    description: orderNote,
+                });
+            }
+            if (index < steps.length - 1) {
+                menu.push({
+                    label: "Move down",
+                    icon: <ArrowDownIcon className="size-3.5" />,
+                    onSelect: () => requestReorder(index, 1),
+                    disabled: reorderBusy || editing || !!orderNote,
+                    description: orderNote,
+                });
+            }
+        }
         if (canEdit && !isSwitchStep(s)) {
             menu.push({
                 label: "Add a condition",
@@ -489,7 +606,7 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
                 },
             });
         }
-        if (canEdit) menu.push({ label: "Delete step", icon: <Trash2Icon className="size-3.5" />, onSelect: () => removeStep(id), danger: true });
+        if (canEdit) menu.push({ label: "Delete step", icon: <Trash2Icon className="size-3.5" />, onSelect: () => removeStep(id), danger: true, disabled: reorderBusy });
         const hint = !reachable.has(id) ? "Not connected: nothing leads here, so contacts never reach this step" : issue ? `Needs setup: ${issue}` : undefined;
         return <StepCard icon={v.icon} tone={v.tone} kicker={v.kicker} title={v.title} summary={v.summary} badge={badge} hint={hint} selected={selected} detached={!reachable.has(id)} menu={menu} />;
     };
@@ -546,12 +663,12 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
                         stepTitle={stepTitle}
                         selectedId={selectedStep}
                         onSelect={onSelectNode}
-                        onInsert={canEdit && !busy ? openPicker : undefined}
+                        onInsert={canEdit && !busy && !reorderBusy ? openPicker : undefined}
                         onRemoveGoto={
-                            canEdit
+                            canEdit && !reorderBusy
                                 ? (from, port) => {
                                       const s = byId.get(from);
-                                      if (s) void saveBranches(from, routePort(s, port, null).filter((b) => isCond(b) || port !== ELSE_PORT || b.target_step_id !== null));
+                                      if (s) saveBranches(from, routePort(s, port, null).filter((b) => isCond(b) || port !== ELSE_PORT || b.target_step_id !== null)).catch(() => {});
                                   }
                                 : undefined
                         }
@@ -600,6 +717,7 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
                             onClose={() => select(null)}
                             onChanged={() => void invalidate()}
                             onDelete={() => removeStep(panelStep.id)}
+                            deleteDisabled={reorderBusy}
                             onSelectPath={(port) => select({ kind: "path", stepId: panelStep.id, port })}
                             onAddCondition={() => {
                                 const draft = draftCondition(DEFAULT_CONDITION);
@@ -616,7 +734,7 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
                             port={selection.port}
                             draft={selection.draft}
                             title={viewOf(pathStep).title}
-                            canEdit={canEdit}
+                            canEdit={canEdit && !reorderBusy}
                             onClose={() => select(null)}
                             onSave={async (updated) => {
                                 const all = pathStep.conditions?.branches ?? [];
@@ -631,7 +749,7 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
                                 if (!exists) setSelection({ kind: "path", stepId: pathStep.id, port: `b:${updated.branch_id}` });
                                 toast.success("Path saved");
                             }}
-                            onMove={(branchId, dir) => void saveBranches(pathStep.id, moveCondition(pathStep, branchId, dir))}
+                            onMove={(branchId, dir) => void saveBranches(pathStep.id, moveCondition(pathStep, branchId, dir)).catch(() => {})}
                             onRemove={() => (selection.draft ? select(null) : removePath(pathStep.id, selection.port))}
                             waitDays={byId.get(branchAt(pathStep, selection.port)?.target_step_id ?? "")?.wait_after ?? 0}
                             onSetWait={(d) => {
@@ -700,6 +818,7 @@ function StepPanel({
     onClose,
     onChanged,
     onDelete,
+    deleteDisabled,
     onSelectPath,
     onAddCondition,
     review,
@@ -713,6 +832,7 @@ function StepPanel({
     onClose: () => void;
     onChanged: () => void;
     onDelete: () => void;
+    deleteDisabled?: boolean;
     onSelectPath: (port: string) => void;
     onAddCondition: () => void;
     // Set when a link asked for this step's Review tab, with the lead to open.
@@ -756,7 +876,12 @@ function StepPanel({
     // Parses earlier bodies; kept stable so the editor's AI context is too.
     const earlierEmails = React.useMemo(() => earlierEmailsFor(steps, index), [steps, index]);
     const footer = canEdit ? (
-        <button type="button" onClick={onDelete} className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-50">
+        <button
+            type="button"
+            onClick={onDelete}
+            disabled={deleteDisabled}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-50 disabled:opacity-40 disabled:hover:bg-transparent"
+        >
             <Trash2Icon className="h-3.5 w-3.5" />
             Delete step
         </button>

@@ -141,8 +141,8 @@ type CampaignProgressRepository interface {
 	// ReserveSend claims (campaign, contact, step) for one send BEFORE the
 	// command goes on the bus, which is what lets a later tick tell "dispatched,
 	// outcome unknown" apart from "never attempted". It also refuses a lead
-	// whose flow is held, under a row lock, so a pause cannot be raced by a send
-	// already on its way. It stamps dispatched_at and
+	// whose flow is held, or whose campaign is no longer active, under a row lock,
+	// so a pause cannot be raced by a send already on its way. It stamps dispatched_at and
 	// counts the send against the day's counters in one transaction, and reports
 	// false when the step is already in flight or already sent — in which case
 	// the caller must NOT dispatch. Resolve every reservation exactly once:
@@ -464,6 +464,18 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 	case err != nil:
 		return false, err
 	case held:
+		return false, nil
+	}
+
+	// Refuse a campaign that stopped running after the task read it; Reorder locks this row and needs it stopped.
+	var active bool
+	err = tx.QueryRow(ctx, `SELECT status = 'active' FROM campaigns WHERE id = $1 FOR KEY SHARE`, campaignID).Scan(&active)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !active:
 		return false, nil
 	}
 
