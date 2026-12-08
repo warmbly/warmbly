@@ -31,8 +31,8 @@ type SequenceRepository interface {
 	// change. Cosmetic and unaudited.
 	UpdateLayout(ctx context.Context, orgID, campaignID string, positions []models.SequencePosition) *errx.Error
 	// Reorder writes the position, wait and connections plan computes from the
-	// steps read under the campaign lock, refusing once the campaign has sent a
-	// step. Returns the step now at position 1.
+	// steps read under the campaign lock, refusing while the campaign is active
+	// or once it has sent a step. Returns the step now at position 1.
 	Reorder(ctx context.Context, orgID, campaignID string, plan ReorderPlan) (*models.Sequence, *errx.Error)
 	// OrderLocked reports whether the campaign has sent or reserved a step, which is when Reorder refuses.
 	OrderLocked(ctx context.Context, orgID, campaignID string) (bool, *errx.Error)
@@ -426,17 +426,21 @@ func (r *sequenceRepository) Reorder(ctx context.Context, orgID, campaignID stri
 	defer tx.Rollback(ctx)
 
 	lockQuery := `
-		SELECT id
+		SELECT status
 		FROM campaigns WHERE id = $1 AND organization_id = $2
 		FOR UPDATE
 	`
-	var locked uuid.UUID
-	if err := tx.QueryRow(ctx, lockQuery, campaignID, orgID).Scan(&locked); err != nil {
+	var status string
+	if err := tx.QueryRow(ctx, lockQuery, campaignID, orgID).Scan(&status); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errx.ErrNotFound
 		}
 		db.CaptureError(err, lockQuery, []any{campaignID, orgID}, "queryrow")
 		return nil, errx.InternalError()
+	}
+	// A running campaign may have a send already routed to the old first step; ReserveSend re-reads this status under the same row.
+	if status == "active" {
+		return nil, errx.ErrSequenceOrderActive
 	}
 
 	// A contact mid-sequence would skip or repeat steps under a new order.

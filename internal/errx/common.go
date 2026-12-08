@@ -272,6 +272,8 @@ var (
 		"Steps can only be moved in a sequence that runs straight through, with no conditions and every step connected in order.")
 	ErrSequenceOrderStarted = NewWithIdentifier(Conflict, "step_order_started",
 		"This campaign has already sent, so moving steps would change what contacts partway through receive next. Duplicate the campaign to send them in another order.")
+	ErrSequenceOrderActive = NewWithIdentifier(Conflict, "step_order_campaign_active",
+		"This campaign is running, so a send may already be on its way to the current first step. Pause the campaign to reorder its steps, then resume it.")
 	ErrSequenceOrderSubject = NewWithIdentifier(BadRequest, "step_order_no_subject",
 		"The first email needs a subject of its own. Give that step a subject before moving it to the front.")
 
