@@ -48,6 +48,9 @@ func (w *WMail) bounceReport(ctx context.Context, msg *models.EmailMessageData) 
 			parsed := dsn.ParseMIME(raw)
 			clear(raw)
 			if parsed.Permanent {
+				if parsed.OriginalMessageID == "" {
+					parsed.OriginalMessageID = report.OriginalMessageID
+				}
 				report = parsed.WithFailedRecipients(failedRecipients, msg.Subject, body)
 			}
 		}

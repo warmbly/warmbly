@@ -106,11 +106,13 @@ func Detect(from, subject, contentType string) bool {
 func Parse(body string) Report {
 	var r Report
 
-	if m := reStatus.FindStringSubmatch(body); m != nil {
+	status := reStatus.FindStringSubmatch(body)
+	if status != nil {
 		r.IsBounce = true
-		r.Permanent = m[1] == "5"
+		r.Permanent = status[1] == "5"
 	}
-	if !r.Permanent {
+	// An explicit Status decides; the diagnostic only speaks when there is none.
+	if status == nil {
 		if m := reDiagnostic.FindStringSubmatch(body); m != nil {
 			r.IsBounce = true
 			r.Permanent = m[1] == "5"
