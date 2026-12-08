@@ -290,6 +290,10 @@ func (c *Client) MoveToFolder(ctx context.Context, sourceMailbox, dstFolder stri
 	if strings.EqualFold(c.qualifyMailboxLocked(sourceMailbox), dst) {
 		return false, nil
 	}
+	// Refused before the folder is created, since nothing could be filed into it.
+	if caps := c.client.Caps(); !caps.Has(imap.CapMove) && !caps.Has(imap.CapUIDPlus) {
+		return false, ErrNoSingleMessageDelete
+	}
 	if err := c.ensureMailboxExists(dst); err != nil {
 		return false, err
 	}

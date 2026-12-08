@@ -46,6 +46,7 @@ type WorkerService struct {
 	loads                  sync.Map // uuid.UUID -> *mailboxLoad
 	pendingSendResults     sync.Map // uuid.UUID -> pendingSendResult
 	pendingFilingDeferrals sync.Map // uuid.UUID -> models.WarmupFilingDeferralRequest
+	unfileableMailboxes    sync.Map // uuid.UUID -> struct{}, logged once per process
 
 	// HealthCounters tracks the per-window send-side telemetry the worker
 	// reports via JobEventTypeWorkerHealth. Lazily initialised by

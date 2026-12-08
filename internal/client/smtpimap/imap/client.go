@@ -291,9 +291,10 @@ func (c *Client) connectLocked() *errx.MailError {
 	var client *imapclient.Client
 	switch {
 	case c.plaintext, resolved == models.MailSecurityNone:
-		client = imapclient.New(conn, c.options(nil))
+		client = imapclient.New(newVanishedFilter(conn), c.options(nil))
 	case resolved == models.MailSecurityStartTLS:
-		// Plaintext greeting, upgraded in-band. NewStartTLS closes conn
+		// Plaintext greeting, upgraded in-band. go-imap owns the upgraded
+		// stream, so VANISHED is not filtered here. NewStartTLS closes conn
 		// itself when the upgrade fails.
 		client, err = imapclient.NewStartTLS(conn, c.options(tlsConf))
 		if err != nil {
@@ -312,7 +313,7 @@ func (c *Client) connectLocked() *errx.MailError {
 			}
 			return errx.ErrMailServerUnreachableAt(errx.MailConnectionStageIMAPTLS, errors.New(connectionFailureReason(err)))
 		}
-		client = imapclient.New(tconn, c.options(nil))
+		client = imapclient.New(newVanishedFilter(tconn), c.options(nil))
 	}
 
 	c.client = client
