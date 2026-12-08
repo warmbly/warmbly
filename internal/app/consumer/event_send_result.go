@@ -276,19 +276,13 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 	// spending one of the lead's attempts, and bring the domain's re-check
 	// forward so the send gate stops choosing that mailbox. Another mailbox in
 	// the campaign's pool picks the lead up on the next tick.
-	if code == string(errx.MailErrorCodeDomainAuthRejected) {
+	domainAuth := code == string(errx.MailErrorCodeDomainAuthRejected)
+	if domainAuth {
 		s.recheckSendingDomainAuth(ctx, task.EmailAccountID)
-		if ct.ContactID != nil && ct.SequenceID != nil && s.CampaignProgressRepo != nil {
-			if relErr := s.CampaignProgressRepo.ReleaseSend(ctx, campaignID, *ct.ContactID, *ct.SequenceID, false); relErr != nil {
-				log.Warn().Err(relErr).Str("campaign_id", campaignID.String()).Msg("could not release a domain-auth refusal for retry")
-			}
-		}
-		s.logCampaignSendFailure(ctx, campaignID, ct, recipient, reason, code, 0, false, true, false)
-		return nil
 	}
 
 	// Only permanent recipient refusals are bounce evidence; deferrals may use the same wording.
-	if s.Evidence != nil && ct.ContactID != nil && ct.SequenceID != nil && !copyRefused &&
+	if s.Evidence != nil && ct.ContactID != nil && ct.SequenceID != nil && !copyRefused && !domainAuth &&
 		code != string(errx.MailErrorCodeServerUnreachable) && code != models.ServerPacingCode && code != models.SenderPausedCode && emailverify.NamesRecipient(reason) {
 		s.Evidence.RecordEvidence(ctx, *ct.ContactID, models.Step(&campaignID, ct.SequenceID), "bounced_recipient", "send:"+ct.SequenceID.String(), reason)
 	}
@@ -305,7 +299,7 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 
 	attempts, exhausted, rolledBack := 0, false, false
 	if ct.ContactID != nil && ct.SequenceID != nil && s.CampaignProgressRepo != nil {
-		if copyExcluded || code == models.MailboxLoadingCode || code == models.ServerPacingCode || code == models.SenderPausedCode {
+		if copyExcluded || domainAuth || code == models.MailboxLoadingCode || code == models.ServerPacingCode || code == models.SenderPausedCode {
 			attempts, exhausted, rolledBack, err = s.CampaignProgressRepo.WalkBackSend(ctx, campaignID, *ct.ContactID, *ct.SequenceID, reason, false)
 		} else {
 			attempts, exhausted, rolledBack, err = s.CampaignProgressRepo.RecordSendFailure(ctx, campaignID, *ct.ContactID, *ct.SequenceID, reason)
@@ -353,7 +347,8 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 	}
 
 	reopened := false
-	if rolledBack && !exhausted && campaign != nil && campaign.Status == "completed" && s.CampaignRepo != nil {
+	// Decided under the campaign row lock, not from the status read before the walk-back.
+	if rolledBack && !exhausted && s.CampaignRepo != nil {
 		if ok, rerr := s.CampaignRepo.ReopenAfterSendFailure(ctx, campaignID); rerr != nil {
 			log.Warn().Err(rerr).Str("campaign_id", campaignID.String()).Msg("could not reopen campaign after send failure")
 		} else {

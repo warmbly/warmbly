@@ -1684,15 +1684,46 @@ func (r *campaignRepository) UpdateStatus(ctx context.Context, campaignID uuid.U
 	return err
 }
 
+// ErrCampaignSendsSettling refuses to close a campaign one of whose sends was
+// walked back within config.CampaignCompletionSettleSeconds.
+var ErrCampaignSendsSettling = errors.New("a campaign send was walked back moments ago; the campaign is not finished yet")
+
 // MarkCompleted is the compare-and-swap form of active -> completed, so
-// concurrent completers can tell which one closed the campaign.
+// concurrent completers can tell which one closed the campaign. It takes the
+// campaign row lock a release takes before reopening, then refuses while a
+// recent walk-back may have given a step back after the caller read it as sent.
 func (r *campaignRepository) MarkCompleted(ctx context.Context, campaignID uuid.UUID) (bool, error) {
-	query := `UPDATE campaigns SET status = 'completed', idle_since = NULL, updated_at = NOW() WHERE id = $1 AND status = 'active'`
-	tag, err := resultDB(ctx, r.DB).Exec(ctx, query, campaignID)
+	tx, err := beginResultTx(ctx, r.DB)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	defer func() { _ = tx.Rollback(ctx) }()
+	var active bool
+	if err = tx.QueryRow(ctx, `SELECT status = 'active' FROM campaigns WHERE id = $1 FOR NO KEY UPDATE`, campaignID).Scan(&active); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !active {
+		return false, nil
+	}
+	var settling bool
+	if err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM campaign_tasks ct JOIN tasks t ON t.id = ct.task_id
+		  WHERE ct.campaign_id = $1 AND ct.contact_id IS NOT NULL
+		    AND t.send_released_at > NOW() - make_interval(secs => $2)
+		)`, campaignID, config.CampaignCompletionSettleSeconds).Scan(&settling); err != nil {
+		return false, err
+	}
+	if settling {
+		return false, ErrCampaignSendsSettling
+	}
+	if _, err = tx.Exec(ctx, `UPDATE campaigns SET status = 'completed', idle_since = NULL, updated_at = NOW() WHERE id = $1`, campaignID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
 }
 
 // StartCampaign sets campaign status to active and updates last_status_change_at.
@@ -2519,7 +2550,12 @@ func (r *campaignRepository) DecrementCampaignDailySend(ctx context.Context, cam
 // completed state is touched: a paused campaign stays paused and picks the
 // retry up when it is resumed.
 func (r *campaignRepository) ReopenAfterSendFailure(ctx context.Context, campaignID uuid.UUID) (bool, error) {
-	tag, err := resultDB(ctx, r.DB).Exec(ctx, `
+	db := resultDB(ctx, r.DB)
+	// Held to the failure's commit, so a MarkCompleted waiting on it sees the walk-back and one that won is reopened.
+	if _, err := db.Exec(ctx, `SELECT 1 FROM campaigns WHERE id = $1 FOR NO KEY UPDATE`, campaignID); err != nil {
+		return false, err
+	}
+	tag, err := db.Exec(ctx, `
 		UPDATE campaigns
 		SET status = 'active', last_status_change_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND status = 'completed'

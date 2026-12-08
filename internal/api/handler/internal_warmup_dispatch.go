@@ -2,11 +2,13 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -64,7 +66,12 @@ func (h *Handler) InternalWarmupDispatch(c *gin.Context) {
 					return
 				}
 				if err = validator.ValidateOutboundExecution(ctx, req.TaskID); err != nil {
-					if err = admission.CancelOutbound(ctx, req.TaskID, req.MailboxID, req.WorkerID, req.Nonce); err != nil {
+					reason := err
+					if !errors.Is(err, repository.ErrSendAdmissionDenied) {
+						log.Warn().Err(err).Str("task_id", req.TaskID.String()).Msg("send refused at its start check")
+						reason = repository.ErrSendNotStarted
+					}
+					if err = admission.CancelOutbound(ctx, req.TaskID, req.MailboxID, req.WorkerID, req.Nonce, reason); err != nil {
 						c.Status(http.StatusServiceUnavailable)
 						return
 					}

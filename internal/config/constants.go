@@ -274,6 +274,20 @@ const (
 	// it must stay well clear of a slow provider handshake.
 	CampaignSendReclaimAfterMinutes = 30
 
+	// CampaignThreadParentRecheckSeconds is how soon a step replying in a thread
+	// looks again while the email it answers has no confirmed outcome.
+	CampaignThreadParentRecheckSeconds = 120
+
+	// CampaignThreadParentWarnAfterMinutes is how old an earlier email's
+	// unconfirmed hand-off may be (now minus its dispatch) before a step held
+	// behind it is logged as a warning.
+	CampaignThreadParentWarnAfterMinutes = CampaignSendReclaimAfterMinutes
+
+	// CampaignCompletionSettleSeconds is how long after one of its sends is
+	// walked back a campaign is not closed as finished, so a pass that read
+	// that step as sent before the walk-back cannot close it.
+	CampaignCompletionSettleSeconds = 300
+
 	// MailboxUnreachableSwitchOffHours is how long a custom-server mailbox may go without one successful sync or send,
 	// while its server keeps refusing the connection, before Warmbly switches it off instead of retrying forever.
 	MailboxUnreachableSwitchOffHours = 72

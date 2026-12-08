@@ -508,7 +508,7 @@ The full catalog is available at `GET /webhooks/event-types`. Below is the compl
 | `template.created` | An email template is created. | |
 | `template.updated` | An email template changes. | |
 | `template.deleted` | An email template is deleted. | |
-| `campaign.email_sent` | A campaign email is dispatched by a worker. | yes |
+| `campaign.email_sent` | A campaign email is handed to its mailbox's worker. A send the worker then holds back before it starts can fire this once and again when it goes out later, so deduplicate on `campaign_id`, `contact_id` and `sequence_id`. | yes |
 | `campaign.email_delivered` | **Deprecated, never delivered.** Warmbly cannot observe delivery. Use `campaign.email_sent` and `campaign.email_bounced`. | yes |
 | `campaign.email_opened` | A person opens a tracked email. The payload carries `origin` when the open said anything about itself: the mail client, app or webmail, device and location, as on a [contact timeline](/api/reference/contacts/#list-a-contacts-timeline) event. Automated opens (mail privacy proxies, fetches inside seconds of the send) do not fire it. | yes |
 | `campaign.email_clicked` | A person clicks a tracked link. The payload carries the `url`, the link's `link_label`, and `origin` with the device and browser the link opened in. Automated clicks (security gateways walking the links) do not fire it. | yes |

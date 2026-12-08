@@ -312,8 +312,8 @@ Each email step has a **Reply in thread** switch, on by default. Turn it off for
 - The subject is repeated as it was sent, with no `Re:` added: the contact has not replied, so the follow-up does not claim they did.
 - When the campaign [rotates follow-ups](/guides/campaigns/#follow-ups-from-other-mailboxes), a follow-up from another mailbox carries the same headers and subject. Most mail apps use those to keep it in the conversation, but how a thread is grouped is up to the recipient's app. The Gmail thread in your own Sent folder is only joined when the same mailbox sent the previous email.
 
-<Callout type="info" title="The reply headers need the first email to have been confirmed sent">
-They point at the message id the sending provider put on the wire, which Warmbly learns when the worker reports the send. If that confirmation never arrives the follow-up still sends, carrying the conversation's subject, but as its own conversation.
+<Callout type="info" title="A follow-up waits for the email it replies to">
+The reply headers point at the message id the sending provider put on the wire, which Warmbly learns when the worker reports the send. Until every earlier email to the contact is confirmed, a step that replies in the thread waits and looks again every couple of minutes, so it never arrives as a new conversation ahead of the email it follows. Action and wait steps wait the same way, so an email that turns out never to have been sent is not skipped past. If an earlier email is still unconfirmed 30 minutes after it was handed off, the campaign's activity log says so. When the email just before it turns out never to have been sent, that email is offered again first and the follow-up comes after it on its usual schedule. When an older email was never sent, the follow-up goes out and replies to the latest email the contact did receive. Emails sent before Warmbly recorded send outcomes never hold a follow-up; when one of them has no confirmed message id, the follow-up goes out as its own conversation.
 </Callout>
 
 </Fold>
