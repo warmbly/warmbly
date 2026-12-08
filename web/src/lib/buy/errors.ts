@@ -54,6 +54,11 @@ const COPY: Record<string, string> = {
     dns_record_conflict: "That record clashes with one mail needs. Remove or change the clashing record first.",
     dns_record_invalid: "That record is not valid. Check the name and the value.",
     dns_not_hosted: "Your DNS provider holds this domain's records. Change them there.",
+    cloudflare_token_invalid: "Cloudflare did not accept that token. Create one from the Edit zone DNS template, then paste it again.",
+    cloudflare_zone_missing: "That Cloudflare account does not hold this domain, or its token cannot edit it.",
+    cloudflare_sign_in_unavailable: "Signing in with Cloudflare is not available right now. Connect with an API token instead.",
+    cloudflare_in_use: "A domain is still connected through this Cloudflare account. Remove that domain first.",
+    connection_unchangeable: "This domain cannot switch that way now. Refresh to see where it stands.",
     sign_in_unavailable: "This mailbox has no sign-in to show.",
     store_managed_by_partner: "This workspace's domains and mailboxes are bought through its partner.",
     store_state_conflict: "That cannot be done right now. Refresh to see where it stands.",
@@ -91,6 +96,8 @@ export function isPlanRequired(err: unknown): boolean {
 /** Why a domain cannot be connected, from details.reason on domain_unavailable. */
 export function connectErrorMessage(err: unknown): string {
     const e = (err ?? {}) as Partial<AppError>;
+    // The server names the domain and the Cloudflare account in these.
+    if ((e.code === "cloudflare_zone_missing" || e.code === "domain_not_ready") && e.message) return e.message;
     if (e.code === "domain_unavailable") {
         const reason = unavailableReason(e);
         if (reason && UNAVAILABLE_REASON[reason]) return UNAVAILABLE_REASON[reason];

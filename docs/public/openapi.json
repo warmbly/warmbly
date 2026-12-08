@@ -57313,7 +57313,7 @@
       "post": {
         "operationId": "store_connect_domain",
         "summary": "Connect a domain",
-        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. nameservers (recommended) copies the records the domain serves today; manual has the customer add the records in dns at the current DNS provider, starting with the ownership one. Scope MANAGE_STORE, org permission manage_emails.",
+        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. cloudflare has Warmbly write the records in the workspace's Cloudflare account (cloudflare_account_id) and is active at once; nameservers copies the records the domain serves today; manual has the customer add the records in dns at the current DNS provider, starting with the ownership one. Scope MANAGE_STORE, org permission manage_emails.",
         "tags": [
           "store"
         ],
@@ -57341,8 +57341,14 @@
                     "type": "string",
                     "enum": [
                       "nameservers",
+                      "cloudflare",
                       "manual"
                     ]
+                  },
+                  "cloudflare_account_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Required for cloudflare."
                   }
                 },
                 "required": [
@@ -57416,6 +57422,16 @@
           },
           "409": {
             "description": "domain_unavailable, with a top-level reason.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "cloudflare_zone_missing: the Cloudflare account does not hold the domain or its token cannot edit it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -63361,6 +63377,608 @@
           },
           "503": {
             "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/store/domains/lookup": {
+      "get": {
+        "operationId": "store_lookup_domain",
+        "summary": "Look a domain up before connecting it",
+        "description": "The domain's nameservers, the DNS provider they belong to and the recommended method: cloudflare when the DNS is in Cloudflare, otherwise nameservers. Nothing is created. Scope MANAGE_STORE, org permission manage_emails.",
+        "tags": [
+          "store"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreDomainLookup"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "store_items_invalid: not a registrable domain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission, or partner-managed workspace (store_managed_by_partner on writes).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or store_disabled when the instance has no GraphKit API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/store/domains/{id}/connection": {
+      "post": {
+        "operationId": "store_change_domain_connection",
+        "summary": "Change how a domain is connected",
+        "description": "Moves a connected domain without removing it. A manual domain, or a nameservers one that is not active yet, moves to cloudflare (cloudflare_account_id) and is active at once; a manual domain moves to nameservers. Scope MANAGE_STORE, org permission manage_emails.",
+        "tags": [
+          "store"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "cloudflare",
+                      "nameservers"
+                    ]
+                  },
+                  "cloudflare_account_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "method"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreDomain"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "store_items_invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission, or partner-managed workspace (store_managed_by_partner on writes).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or store_disabled when the instance has no GraphKit API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "connection_unchangeable, domain_not_ready (not active in Cloudflare yet) or domain_registered_here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "cloudflare_zone_missing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/store/cloudflare-accounts": {
+      "get": {
+        "operationId": "store_list_cloudflare_accounts",
+        "summary": "List Cloudflare accounts",
+        "description": "The Cloudflare accounts the workspace connected. Scope MANAGE_STORE, org permission manage_emails.",
+        "tags": [
+          "store"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StoreCloudflareAccount"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission, or partner-managed workspace (store_managed_by_partner on writes).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or store_disabled when the instance has no GraphKit API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "store_connect_cloudflare_account",
+        "summary": "Connect a Cloudflare account with an API token",
+        "description": "A token with Zone: Read and DNS: Edit, such as one from Cloudflare's Edit zone DNS template. A Global API Key is refused. The token is never returned. Scope MANAGE_STORE, org permission manage_emails.",
+        "tags": [
+          "store"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "api_token": {
+                    "type": "string",
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "api_token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreCloudflareAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "cloudflare_token_invalid: empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission, or partner-managed workspace (store_managed_by_partner on writes).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or store_disabled when the instance has no GraphKit API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "cloudflare_token_invalid: Cloudflare refused it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/store/cloudflare-accounts/sign-in": {
+      "post": {
+        "operationId": "store_start_cloudflare_sign_in",
+        "summary": "Connect a Cloudflare account by signing in",
+        "description": "Answers authorize_url, Cloudflare's consent page. Cloudflare returns the browser to return_to, a dashboard path starting /app/, with dns_connection or dns_connection_error added. Scope MANAGE_STORE, org permission manage_emails.",
+        "tags": [
+          "store"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "return_to": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "authorize_url": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "authorize_url"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission, or partner-managed workspace (store_managed_by_partner on writes).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or store_disabled when the instance has no GraphKit API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "cloudflare_sign_in_unavailable: use an API token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/store/cloudflare-accounts/{id}": {
+      "delete": {
+        "operationId": "store_disconnect_cloudflare_account",
+        "summary": "Disconnect a Cloudflare account",
+        "description": "Refused while a domain is connected through it. Scope MANAGE_STORE, org permission manage_emails.",
+        "tags": [
+          "store"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected."
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission, or partner-managed workspace (store_managed_by_partner on writes).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or store_disabled when the instance has no GraphKit API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "cloudflare_in_use.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
             "content": {
               "application/json": {
                 "schema": {
@@ -87311,6 +87929,7 @@
                 "type": "string",
                 "enum": [
                   "nameservers",
+                  "cloudflare",
                   "manual"
                 ]
               },
@@ -87337,6 +87956,48 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "dns_provider": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/StoreDnsProvider"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Who serves the domain's DNS when the customer hosts it."
+              },
+              "records_check": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "For manual: the last public-DNS check of the records added by hand.",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "missing"
+                    ]
+                  },
+                  "missing": {
+                    "type": "integer"
+                  },
+                  "checked_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "status",
+                  "missing",
+                  "checked_at"
+                ]
               }
             },
             "required": [
@@ -89967,6 +90628,129 @@
         },
         "required": [
           "query"
+        ]
+      },
+      "StoreDnsProvider": {
+        "type": "object",
+        "description": "A DNS host recognised from a domain's nameservers.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "cloudflare, godaddy, namecheap, route53 and others."
+          },
+          "name": {
+            "type": "string"
+          },
+          "connect": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "cloudflare",
+              null
+            ],
+            "description": "cloudflare when Warmbly can write the records through the workspace's Cloudflare account."
+          },
+          "help_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "The provider's guide to adding a DNS record."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "connect",
+          "help_url"
+        ]
+      },
+      "StoreDomainLookup": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "nameservers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dns_provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StoreDnsProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recommended_method": {
+            "type": "string",
+            "enum": [
+              "cloudflare",
+              "nameservers"
+            ]
+          },
+          "existing_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The workspace's domain when it is already added."
+          }
+        },
+        "required": [
+          "domain",
+          "nameservers",
+          "dns_provider",
+          "recommended_method",
+          "existing_id"
+        ]
+      },
+      "StoreCloudflareAccount": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "oauth",
+              "api_token"
+            ]
+          },
+          "account_name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "invalid",
+              "revoked"
+            ],
+            "description": "invalid: Cloudflare stopped accepting it; connect it again."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "account_name",
+          "status",
+          "created_at"
         ]
       }
     }

@@ -864,6 +864,11 @@ The [Buy mailboxes](/guides/buy-mailboxes/) routes (`/store/*`, see [domains and
 | `dns_record_conflict` | 409 | From a DNS write: the record clashes with one Warmbly keeps for mail, so change its name or type. From a quote or order: the domain has records in the way of mail, listed in its `dns_conflicts`; remove them first |
 | `dns_record_managed` | 409 | Editing or deleting a `managed` DNS record, which Warmbly keeps for mail delivery and forwarding |
 | `dns_not_hosted` | 409 | A DNS write on a domain connected with `method` `manual`. Its DNS provider holds the records, so change them there |
+| `cloudflare_token_invalid` | 400 or 422 | `POST /store/cloudflare-accounts` without a token (400), or with one Cloudflare refused (422). Create one from the Edit zone DNS template with Zone: Read and DNS: Edit |
+| `cloudflare_zone_missing` | 400 or 422 | Connecting a domain through a Cloudflare account that does not hold it or whose token cannot edit it (422), or naming a `cloudflare_account_id` that is no longer connected (400) |
+| `cloudflare_sign_in_unavailable` | 409 | `POST /store/cloudflare-accounts/sign-in` where signing in with Cloudflare is not available. Connect with an API token instead |
+| `cloudflare_in_use` | 409 | `DELETE /store/cloudflare-accounts/:id` while a domain is connected through that account. Remove the domain first |
+| `connection_unchangeable` | 409 | `POST /store/domains/:id/connection` with a move the domain's connection does not allow, such as an active `nameservers` domain to `cloudflare` |
 | `sign_in_unavailable` | 409 | `POST /store/mailboxes/:id/sign-in` for a mailbox that has no sign-in to show |
 | `mailbox_grant_not_configured` | 400 or 422 | `POST /store/domains/:id/microsoft-consent` on an instance without a Microsoft app for admin grants. The same route answers `mailbox_grant_domain_mismatch` (400) for a name that is not a domain and `mailbox_grant_unavailable` (503) when Microsoft did not answer; see [mailbox source refusals](#mailbox-source-refusals) |
 | `photo_invalid` | 400 | `POST /store/photos`: the upload is not a PNG or JPG photo the store can use (up to 2 MB and 2048 px on each side) |

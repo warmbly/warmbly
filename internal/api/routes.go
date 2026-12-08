@@ -784,6 +784,13 @@ func Run(
 				storeRoutes.POST("/domains/:id/renew", manage, billing, middleware.RequireFreshAuth(), h.RenewStoreDomain)
 				// Domains registered elsewhere, and DNS records on any store domain. Nothing here is charged.
 				storeRoutes.POST("/domains/connect", manage, h.ConnectStoreDomain)
+				storeRoutes.GET("/domains/lookup", manage, h.LookupStoreDomain)
+				storeRoutes.POST("/domains/:id/connection", manage, h.ChangeStoreDomainConnection)
+				// The workspace's Cloudflare accounts, where Warmbly writes a connected domain's records itself.
+				storeRoutes.GET("/cloudflare-accounts", manage, h.ListStoreCloudflareAccounts)
+				storeRoutes.POST("/cloudflare-accounts", manage, h.ConnectStoreCloudflareAccount)
+				storeRoutes.POST("/cloudflare-accounts/sign-in", manage, h.StartStoreCloudflareSignIn)
+				storeRoutes.DELETE("/cloudflare-accounts/:id", manage, h.DisconnectStoreCloudflareAccount)
 				storeRoutes.POST("/domains/:id/connection/check", manage, h.CheckStoreDomainConnection)
 				storeRoutes.POST("/domains/:id/connection/regenerate", manage, h.RegenerateStoreDomainConnection)
 				storeRoutes.DELETE("/domains/:id", manage, h.RemoveStoreDomain)

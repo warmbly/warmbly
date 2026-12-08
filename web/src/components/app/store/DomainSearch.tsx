@@ -4,8 +4,10 @@ import React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { CheckIcon, ChevronDownIcon, GlobeIcon, Loader2Icon, PlusIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
 import useDebouncedValue from "@/hooks/useDebouncedValue";
+import { useSearchParams } from "@/hooks/useSearchParams";
 import { useDomainSearch } from "@/lib/api/hooks/app/store/useStore";
 import type { DomainSearchResult, StoreDomain } from "@/lib/api/models/app/store/Store";
+import { OWN_DOMAIN_PARAM } from "@/lib/buy/connection";
 import { storeErrorMessage } from "@/lib/buy/errors";
 import { fmtMicros, fmtYearly } from "@/lib/buy/money";
 import { EASE, HOVER_LIFT, PRESS_SPRING } from "@/lib/buy/motion";
@@ -52,7 +54,20 @@ export default function DomainSearch({
     hasOrder: boolean;
 }) {
     const reduced = useReducedMotion();
-    const [own, setOwn] = React.useState(false);
+    const [params, setParams] = useSearchParams();
+    // Back from Cloudflare's sign-in, the own-domain panel opens again with the domain filled in.
+    const [own, setOwn] = React.useState(() => params.has(OWN_DOMAIN_PARAM));
+    React.useEffect(() => {
+        if (!params.has(OWN_DOMAIN_PARAM)) return;
+        setParams(
+            (prev) => {
+                const next = new URLSearchParams(prev);
+                next.delete(OWN_DOMAIN_PARAM);
+                return next;
+            },
+            { replace: true },
+        );
+    }, [params, setParams]);
     const [showAll, setShowAll] = React.useState(false);
     const term = searchTerm(query);
     const debounced = useDebouncedValue(term, 280);

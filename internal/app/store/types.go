@@ -228,6 +228,10 @@ type DomainConnection struct {
 	ExpiresAt          *time.Time `json:"expires_at"`
 	CheckedAt          *time.Time `json:"checked_at"`
 	CurrentNameservers []string   `json:"current_nameservers"`
+	// DNSProvider is who serves the domain's DNS when the customer hosts it; nil when unknown or on Warmbly's nameservers.
+	DNSProvider *DNSProvider `json:"dns_provider"`
+	// RecordsCheck is the last check of records added by hand; nil for any other method.
+	RecordsCheck *RecordsCheck `json:"records_check"`
 }
 
 // DNSConflict is a record that blocks mail; RecordID is set when it can be removed here.
@@ -282,8 +286,11 @@ type Domain struct {
 // ConnectRequest is the body of POST /v1/store/domains/connect.
 type ConnectRequest struct {
 	Domain string `json:"domain"`
-	// Method is nameservers (move the domain's DNS here) or manual (add records at its DNS provider).
+	// Method is nameservers (move the domain's DNS here), cloudflare (Warmbly writes the records in the
+	// workspace's Cloudflare account) or manual (add records at its DNS provider).
 	Method string `json:"method"`
+	// CloudflareAccountID is required for cloudflare.
+	CloudflareAccountID *uuid.UUID `json:"cloudflare_account_id"`
 }
 
 // Mailbox is a purchased mailbox.
