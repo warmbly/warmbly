@@ -252,6 +252,18 @@ const (
 	// another campaign looks again, plus up to as much again of spread.
 	CampaignSendClaimRetrySeconds = 10
 
+	// CampaignThreadParentRecheckSeconds is how soon a campaign pass retries a
+	// step configured to reply in the thread whose parent send has no confirmed
+	// Message-ID. A live worker answers within seconds; this is the re-check
+	// interval, not a deadline, and routing passes the contact over meanwhile.
+	CampaignThreadParentRecheckSeconds = 300
+
+	// CampaignThreadParentWarnAfterMinutes is how long a completed parent send
+	// may stay without its Message-ID before the deferred follow-up starts
+	// logging at warn for the operator. It matches the stuck-send reclaimer, so
+	// by then the parent result is either late or about to be walked back.
+	CampaignThreadParentWarnAfterMinutes = CampaignSendReclaimAfterMinutes
+
 	// CampaignStaleParkHours is when the reconciler starts distrusting a parked
 	// wakeup. Even-distribution can only push a successor to the end of the
 	// mailbox's current day, so a pending tick further out than this was parked

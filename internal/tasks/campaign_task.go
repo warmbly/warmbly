@@ -517,6 +517,18 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		return nil
 	}
 
+	// STEP 7.5: The conversation this step joins. Resolved before the mailbox
+	// is claimed and before anything is reserved: a step configured to reply in
+	// the thread whose parent has no confirmed Message-ID is deferred, not sent
+	// as a new conversation (issue #1334). The parent's Message-ID becomes
+	// In-Reply-To/References, and a contact's first email has no parent and
+	// opens the thread.
+	threadParent, terr := s.threadParent(ctx, campaign.ID, contact.ID, sequence)
+	if s.deferThreadedFollowUp(ctx, campaign, taskID, accountID, contact, sequence, threadParent, terr) {
+		executionStatus = "completed"
+		return nil
+	}
+
 	// STEP 7.4: Load the sending mailbox and take it for this send. Campaigns
 	// sharing a pool read it independently, so two passes can pick the same
 	// mailbox in the same moment; only one claim wins its gap (issue #942).
@@ -612,18 +624,8 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		return errx.InternalError()
 	}
 
-	// STEP 9.4: The conversation this step joins. A follow-up is a nudge on the
-	// email the contact already has, not a second cold email, so every step
-	// after their first is threaded onto the last one they received: the
-	// parent's Message-ID becomes In-Reply-To/References, which is what the
-	// RECIPIENT's client threads on, and the parent's provider thread handle
-	// files it in the same conversation in the SENDER's mailbox (issue #472).
-	// A contact's first email has no parent and opens the thread.
-	threadParent := s.threadParent(ctx, campaign.ID, contact.ID, sequence)
-
-	// STEP 9.5: Resolve {{form_link:...}} markers to per-recipient form URLs
-	// BEFORE templating, so the substituted literal survives the naive
-	// fallback and gets wrapped by click tracking in STEP 11 like any link.
+	// STEP 9.4: The conversation this step joins was resolved above, before
+	// the mailbox was claimed, so a deferred follow-up never takes a slot.
 	rawSubject, rawBodyHTML, rawBodyPlain := sequence.Subject, sequence.BodyHTML, sequence.BodyPlain
 	// A reply carries the conversation's subject, so a threading step does not
 	// have one of its own: it inherits it here, before rendering, so the merge
@@ -1172,26 +1174,81 @@ func campaignDispatchFailureCode(err error) string {
 
 // threadParent resolves the email this step should be sent as a reply to, or
 // nil when it must open a new conversation: the step has reply-in-thread
-// turned off, the contact has had nothing from this campaign yet, or the
-// previous send left no Message-ID to reference.
+// turned off or the contact has had nothing from this campaign yet.
 //
-// A lookup failure is never fatal. Losing the thread costs the recipient a
-// tidy conversation; refusing the send costs them the email, so a database
-// error here degrades to a new thread and is logged.
-func (s *tasksService) threadParent(ctx context.Context, campaignID, contactID uuid.UUID, sequence *Sequence) *repository.ThreadParent {
+// A completed send whose Message-ID has not come back is not a new
+// conversation: it comes back as a Pending parent and the caller defers
+// instead of sending unthreaded. A lookup failure is returned so the caller
+// can defer too; refusing to guess is what keeps a configured thread intact.
+func (s *tasksService) threadParent(ctx context.Context, campaignID, contactID uuid.UUID, sequence *Sequence) (*repository.ThreadParent, error) {
 	if sequence == nil || !sequence.ThreadReply {
-		return nil
+		return nil, nil
 	}
 	parent, err := s.campaignProgressRepo.ThreadParentForLead(ctx, campaignID, contactID)
 	if err != nil {
-		log.Warn().Err(err).Str("campaign_id", campaignID.String()).Str("contact_id", contactID.String()).
-			Msg("Could not resolve the thread to reply on; sending as a new conversation")
-		return nil
+		return nil, err
 	}
-	if parent == nil || parent.MessageID == "" {
-		return nil
+	if parent == nil {
+		return nil, nil
 	}
-	return parent
+	if parent.MessageID == "" && !parent.Pending {
+		return nil, nil
+	}
+	return parent, nil
+}
+
+// deferThreadedFollowUp holds a step configured to reply in the thread when
+// there is no confirmed parent to reply to, and reports whether it did.
+//
+// DeferStep is the existing not-due-yet outcome: routing passes this contact
+// over until the re-check, so the rest of the campaign keeps moving. The
+// follow-up is never sent as a new conversation, which is what puts a "just
+// following up" email in front of somebody who never received the first one.
+func (s *tasksService) deferThreadedFollowUp(ctx context.Context, campaign *models.Campaign, taskID, accountID uuid.UUID, contact *models.Contact, sequence *Sequence, parent *repository.ThreadParent, lookupErr error) bool {
+	if sequence == nil || !sequence.ThreadReply {
+		return false
+	}
+	if lookupErr == nil && (parent == nil || !parent.Pending) {
+		return false
+	}
+
+	now := time.Now().UTC()
+	wait := config.CampaignThreadParentRecheckSeconds * time.Second
+	if lookupErr != nil {
+		wait = config.CampaignTickRetrySeconds * time.Second
+		log.Warn().Err(lookupErr).Str("campaign_id", campaign.ID.String()).
+			Str("contact_id", contact.ID.String()).Str("sequence_id", sequence.ID.String()).
+			Msg("Could not read the thread this step replies on; deferring instead of sending it as a new conversation")
+	} else {
+		// Each deferral re-checks one re-check interval later, so warning only
+		// inside that window past the timeout keeps it to one line per step.
+		warnAfter := config.CampaignThreadParentWarnAfterMinutes * time.Minute
+		if elapsed := now.Sub(parent.PendingSince); elapsed >= warnAfter && elapsed < warnAfter+2*config.CampaignThreadParentRecheckSeconds*time.Second {
+			log.Warn().Str("campaign_id", campaign.ID.String()).
+				Str("contact_id", contact.ID.String()).Str("sequence_id", sequence.ID.String()).
+				Dur("waiting", elapsed).
+				Msg("Threaded follow-up is still waiting for the parent step's Message-ID; it will not be sent as a new conversation")
+		} else {
+			log.Debug().Str("campaign_id", campaign.ID.String()).Str("contact_id", contact.ID.String()).
+				Str("sequence_id", sequence.ID.String()).Msg("Deferred a threaded follow-up until its parent's Message-ID is confirmed")
+		}
+	}
+
+	resumeAt := scheduler.DeferSlot(now.Add(wait))
+	if err := s.campaignProgressRepo.DeferStep(ctx, campaign.ID, contact.ID, sequence.ID, resumeAt); err != nil {
+		// Still schedule the pass: routing may offer the pair again, and the
+		// next deferral retries the hold rather than dropping the thread.
+		log.Warn().Err(err).Str("campaign_id", campaign.ID.String()).
+			Str("contact_id", contact.ID.String()).Str("sequence_id", sequence.ID.String()).
+			Msg("Could not defer the threaded follow-up step; it stays queued")
+	}
+	if err := s.createCampaignTask(ctx, campaign.ID, accountID, resumeAt); err != nil {
+		log.Warn().Err(err).Str("campaign_id", campaign.ID.String()).Str("task_id", taskID.String()).
+			Msg("Failed to schedule the campaign's next pass after deferring a threaded follow-up")
+	}
+	s.clearIdle(ctx, campaign)
+	s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
+	return true
 }
 
 // threadSubject is the subject a step inherits from the conversation it is

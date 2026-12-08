@@ -134,6 +134,13 @@ type ThreadParent struct {
 	// References is every Message-ID of the conversation the contact received,
 	// oldest first and ending with MessageID, whichever mailbox sent each.
 	References []string
+	// Pending marks an earlier completed send whose Message-ID has not come
+	// back yet. MessageID is then empty: a step configured to reply in the
+	// thread must wait for it instead of opening a new conversation.
+	Pending bool
+	// PendingSince is when that send was recorded, so a caller can tell a
+	// result a few seconds late from one that never arrived.
+	PendingSince time.Time
 }
 
 // CampaignProgressRepository defines methods for campaign progress tracking
@@ -199,7 +206,9 @@ type CampaignProgressRepository interface {
 	// ThreadParentForLead is the last email this contact actually received
 	// from this campaign, for threading the next step onto it. Nil when the
 	// contact has had nothing from this campaign yet (their first email opens
-	// the conversation) or when the worker never reported a Message-ID for it.
+	// the conversation). A completed send with no Message-ID yet is returned
+	// with Pending set, so a threaded follow-up waits instead of sending
+	// without a parent.
 	ThreadParentForLead(ctx context.Context, campaignID, contactID uuid.UUID) (*ThreadParent, error)
 	// HasSentSteps reports whether the contact has any other step of the
 	// campaign stamped sent, which is what decides if a failed send was the
@@ -715,13 +724,14 @@ const threadParentScan = 50
 // ThreadParentForLead reads the email to thread the contact's next step onto:
 // the most recent completed campaign task for the pair that a Message-ID was
 // ever recorded for. The Message-ID is written by the worker's own EMAIL_SENT
-// result, so a step whose result never came back simply has no parent and its
-// follow-up opens a new conversation rather than referencing an id the
-// recipient never saw.
+// result. When a completed send has no Message-ID yet and no earlier send has
+// one either, the result is a Pending parent rather than a nil one: a step
+// configured to reply in the thread has to wait for that id, never open a new
+// conversation the recipient has no first email for.
 //
 // Action and wait nodes never reach the tracking stamp that writes a
 // campaign_tasks row, and never carry a Message-ID, so they cannot be picked
-// as a parent.
+// as a parent or make a parent pending.
 //
 // The conversation's subject is read off the sends themselves where they
 // recorded it, and walked from the steps only for sends from before they did.
@@ -795,7 +805,27 @@ func (r *campaignProgressRepository) ThreadParentForLead(ctx context.Context, ca
 		return nil, err
 	}
 	if parent == nil {
-		return nil, nil
+		// Nothing confirmed to reply to. A completed send that never got its
+		// Message-ID back is not "no earlier email": its follow-up must wait
+		// for the worker's result rather than start a conversation of its own.
+		var pendingSince time.Time
+		perr := resultDB(ctx, r.db).QueryRow(ctx, `
+			SELECT COALESCE(t.completed_at, t.created_at)
+			FROM campaign_tasks ct
+			JOIN tasks t ON t.id = ct.task_id
+			WHERE ct.campaign_id = $1 AND ct.contact_id = $2
+			  AND t.task_type = 'campaign' AND `+completedSendTaskSQL("t")+`
+			  AND t.message_id = ''
+			ORDER BY t.created_at DESC
+			LIMIT 1
+		`, campaignID, contactID).Scan(&pendingSince)
+		if errors.Is(perr, pgx.ErrNoRows) || errors.Is(perr, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if perr != nil {
+			return nil, perr
+		}
+		return &ThreadParent{Pending: true, PendingSince: pendingSince}, nil
 	}
 	parent.Subject, parent.SubjectSent = subject, recorded
 	slices.Reverse(chain)
