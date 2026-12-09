@@ -17,7 +17,8 @@ test("the consent screen groups what an app may do by area", async ({ page, proo
 
   await page.goto(`/oauth/authorize?${q}`);
   await expect(page.getByText("It will be able to")).toBeVisible();
-  await expect(page.getByText("Connect Emails")).toHaveCount(0);
+  // connect_emails would render as a "Connect" chip under Mailboxes.
+  await expect(page.getByText("Connect", { exact: true })).toHaveCount(0);
   const card = page.locator("div.rounded-2xl").filter({ hasText: "It will be able to" }).first();
   await proof.chapter("Consent", "What the app may do, grouped by area");
   await proof.shot("oauth-consent-grouped", { caption: "Scopes grouped by area, launch as its own choice", target: card });
