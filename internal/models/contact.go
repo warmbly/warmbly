@@ -899,11 +899,11 @@ const (
 	SearchContactsFilterTypeNotContains SearchContactsFilterType = "not_contains"
 )
 
-// SearchContactsFilterTypes is every custom-field filter type this release
-// evaluates. The dashboard offers a type only when the backend lists it.
-var SearchContactsFilterTypes = []SearchContactsFilterType{
-	SearchContactsFilterTypeEqual, SearchContactsFilterTypeNotEqual,
-	SearchContactsFilterTypeContains, SearchContactsFilterTypeNotContains,
+// OfferedFilterTypes are the custom-field filter types the dashboard may offer.
+// A type is listed one release after the release that evaluates it, so every
+// backend a rolling deploy or a one-release rollback leaves serving reads it.
+var OfferedFilterTypes = []SearchContactsFilterType{
+	SearchContactsFilterTypeEqual, SearchContactsFilterTypeContains,
 	SearchContactsFilterTypeStartsWith, SearchContactsFilterTypeEndsWith,
 }
 

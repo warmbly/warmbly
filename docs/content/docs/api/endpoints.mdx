@@ -385,7 +385,7 @@ The `cc` calls under the same path set the contacts copied on every email to one
 | GET | `/contacts/:id/research` | `AI_RESEARCH` |
 | POST | `/contacts/research/batch` | `AI_RESEARCH` |
 
-`GET /contacts/custom-fields` lists the distinct custom-field keys used across your contacts (frequency-ranked), for building personalization pickers and import column mappers. It returns a flat string array under `data`, capped at 200 keys. `filter_types` lists the custom-field filter types `POST /contacts/search` accepts on this instance, so a client can offer `not_contains` and `not_equal` only where they are evaluated.
+`GET /contacts/custom-fields` lists the distinct custom-field keys used across your contacts (frequency-ranked), for building personalization pickers and import column mappers. It returns a flat string array under `data`, capped at 200 keys. `filter_types` lists the custom-field filter types a client should offer. `POST /contacts/search` may accept more than it lists: a type is listed once every server that can answer the request evaluates it.
 
 The import pair is two steps over the same file: preview parses it and suggests a column mapping (matching headers to your existing custom fields), commit applies the mapping you chose. Commit takes the stricter `BULK_CONTACTS` scope because one call writes up to 50,000 rows. A mapping problem, an unusable custom-field name or no `email` column, is a `400` on the whole request; see [contacts](/api/reference/contacts/).
 
