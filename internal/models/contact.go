@@ -894,6 +894,9 @@ const (
 	SearchContactsFilterTypeStartsWith SearchContactsFilterType = "starts_with"
 	SearchContactsFilterTypeEndsWith   SearchContactsFilterType = "ends_with"
 	SearchContactsFilterTypeContains   SearchContactsFilterType = "contains"
+	// The negations match a contact that lacks the field too.
+	SearchContactsFilterTypeNotEqual    SearchContactsFilterType = "not_equal"
+	SearchContactsFilterTypeNotContains SearchContactsFilterType = "not_contains"
 )
 
 type SearchContactsFilter struct {

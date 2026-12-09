@@ -26,7 +26,7 @@ Every field is optional; an empty body matches all contacts in the organization.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `query` | string | No | Text search across core fields (name, email, company). |
-| `custom_field_filters` | array | No | Per custom-field filters: `{ "name", "value", "type" }` where `type` is one of `equal`, `starts_with`, `ends_with`, `contains`. |
+| `custom_field_filters` | array | No | Per custom-field filters: `{ "name", "value", "type" }` where `type` is one of `equal`, `not_equal`, `starts_with`, `ends_with`, `contains`, `not_contains`. Matching is case-insensitive except `equal` and `not_equal`, and `%` and `_` in the value match literally. A contact without the field matches `not_equal` and `not_contains`. An empty `name` or `value` drops the filter, and an unknown `type` reads as `contains`. |
 | `campaign_ids` | string[] | No | Contact must be in ALL of these campaigns. |
 | `lead_status` | string | No | Filter to one derived lead status: `pending`, `active`, `completed`, `replied`, `bounced`, `failed`, `paused`, `undeliverable`, or `unsubscribed`. Requires exactly one `campaign_ids` entry, otherwise the request is rejected with `lead_filter_requires_campaign`; an unknown value is rejected with `invalid_lead_status`. |
 | `engagement` | string | No | Filter by engagement inside that campaign: `opened`, `not_opened`, `clicked`, `not_clicked`, `replied`, `not_replied`, or `bounced`. `opened` means a human open (machine opens never count); the `not_*` values match only leads sent at least one step. Combines with `lead_status` as AND. Requires exactly one `campaign_ids` entry (`lead_filter_requires_campaign`); an unknown value is rejected with `invalid_engagement`. |

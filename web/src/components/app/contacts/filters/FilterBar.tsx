@@ -39,7 +39,9 @@ type Setter = React.Dispatch<React.SetStateAction<SearchContacts>>;
 
 const FILTER_TYPES: { id: SearchContactsFilterType; label: string }[] = [
     { id: "contains", label: "contains" },
+    { id: "not_contains", label: "does not contain" },
     { id: "equal", label: "is" },
+    { id: "not_equal", label: "is not" },
     { id: "starts_with", label: "starts with" },
     { id: "ends_with", label: "ends with" },
 ];

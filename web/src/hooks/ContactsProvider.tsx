@@ -103,13 +103,15 @@ const SortByNames: Record<SortBy, string> = {
     'campaign_count': "Campaign Count"
 }
 
-type CustomFieldFilterType = 'equal' | 'starts_with' | 'ends_with' | 'contains';
+type CustomFieldFilterType = 'equal' | 'not_equal' | 'starts_with' | 'ends_with' | 'contains' | 'not_contains';
 
 const CustomFieldFilterTypeNames: Record<CustomFieldFilterType, string> = {
     'equal': "Equal",
+    'not_equal': "Not Equal",
     'starts_with': "Starts With",
     'ends_with': "Ends With",
-    'contains': "Contains"
+    'contains': "Contains",
+    'not_contains': "Does Not Contain"
 }
 
 export interface CustomFieldFilter {
