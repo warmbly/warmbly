@@ -52,6 +52,7 @@ func bindOAuthMember(c *gin.Context, inv *aitools.Invocation) {
 		return
 	}
 	inv.ActsForMember = true
+	inv.ViaOAuth = middleware.GetAuthType(c) == middleware.AuthTypeOAuth
 	inv.OrgPerms, _ = middleware.GetMemberPermissions(c)
 }
 

@@ -127,7 +127,7 @@ func (d Deps) updateAPIKey(ctx context.Context, inv Invocation, args json.RawMes
 		return "", err
 	}
 	// A key may edit another only within its own reach, matching PATCH /api-keys/:id. Sessions and OAuth tokens are bounded by the member's role.
-	if inv.IsAPIKey && !inv.ActsForMember {
+	if inv.IsAPIKey && !inv.ViaOAuth {
 		if err := d.apiKeyEditWithinCaller(ctx, inv, kid); err != nil {
 			return "", err
 		}

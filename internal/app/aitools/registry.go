@@ -33,6 +33,8 @@ type Invocation struct {
 	CallerKeyID uuid.UUID
 	// ActsForMember marks an OAuth token: it also needs OrgPerms, its member's permissions.
 	ActsForMember bool
+	// ViaOAuth marks an OAuth token, whose key edits are bounded by its member's role rather than by a calling key.
+	ViaOAuth bool
 	// FreshAuthed marks a member session that confirmed the account holder within the reauth window.
 	FreshAuthed bool
 	// ViaDashboardSession marks a person signed in to the dashboard, set only by that path; the
