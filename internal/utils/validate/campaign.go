@@ -11,16 +11,23 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
+// Campaign name and description bounds, in bytes.
+const (
+	CampaignNameMin        = 3
+	CampaignNameMax        = 50
+	CampaignDescriptionMax = 300
+)
+
 func CampaignName(name string) *errx.Error {
 	l := len(name)
-	if l < 3 || l > 50 {
+	if l < CampaignNameMin || l > CampaignNameMax {
 		return errx.ErrCampaignName
 	}
 	return nil
 }
 
 func CampaignDescription(description string) *errx.Error {
-	if len(description) > 300 {
+	if len(description) > CampaignDescriptionMax {
 		return errx.ErrCampaignDescription
 	}
 	return nil

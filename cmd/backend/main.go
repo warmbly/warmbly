@@ -1870,6 +1870,8 @@ func main() {
 			FeatureGate:    featureGateService,
 			ToolMigrations: toolMigrations,
 			Skills:         skillsService,
+			ReplyDrafts:    repository.NewAIDraftRepository(primaryDB.Pool),
+			DraftReady:     streamingPublisher.PublishAIDraftReady,
 			AppBaseURL:     cfg.GetStringOptional(ctx, "APP_BASE_URL", "app_base_url", ""),
 			// tasksService is built later in boot, so it is read at call time.
 			WarmupScheduler: func(ctx context.Context, accountID uuid.UUID) error {

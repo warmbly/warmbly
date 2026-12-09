@@ -9,7 +9,24 @@ import (
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
+	"github.com/warmbly/warmbly/internal/utils/validate"
 )
+
+// mergeVarsHelp is how campaign copy names contact and sender data, for every tool that writes copy.
+const mergeVarsHelp = "Merge variables are Go template actions with a leading dot: {{.FirstName}}, {{.LastName}}, {{.Email}}, {{.Company}}, {{.Phone}}, " +
+	"and the sending mailbox as {{.Sender.FirstName}} or {{.Sender.Name}}. A contact custom field is {{.key}} with the key exactly as stored; keys are case-sensitive. " +
+	"Built-in fields also accept first_name, firstName and firstname spellings, but not other casings such as {{.FIRSTNAME}}. " +
+	"{{.Company | default \"your team\"}} sets a fallback for an empty field. read_doc guides/expressions covers conditions and helpers."
+
+// campaignNameProp and campaignDescriptionProp carry the bounds validate.CampaignName enforces.
+func campaignNameProp(desc string) map[string]any {
+	return strLenProp(fmt.Sprintf("%s %d to %d bytes; a non-ASCII character counts as more than one.", desc, validate.CampaignNameMin, validate.CampaignNameMax),
+		validate.CampaignNameMin, validate.CampaignNameMax)
+}
+
+func campaignDescriptionProp(desc string) map[string]any {
+	return strLenProp(fmt.Sprintf("%s At most %d bytes.", desc, validate.CampaignDescriptionMax), 0, validate.CampaignDescriptionMax)
+}
 
 func (d Deps) registerCampaignTools(r *Registry) {
 	r.Register(Tool{
@@ -87,13 +104,13 @@ func (d Deps) registerCampaignTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "create_campaign_draft",
-		Description: "Create a new DRAFT campaign with optional starter email steps. The campaign is never started; the user opens it in the sequence editor to review and launch. Returns a link to open it.",
+		Description: "Create a new DRAFT campaign with optional starter email steps. The campaign is never started; the user opens it in the sequence editor to review and launch. Returns a link to open it. " + mergeVarsHelp,
 		InputSchema: objectSchema(map[string]any{
-			"name":        strProp("Campaign name (required)."),
-			"description": strProp("Optional description."),
+			"name":        campaignNameProp("Campaign name (required)."),
+			"description": campaignDescriptionProp("Optional description."),
 			"steps": arrProp("Optional email steps to seed the sequence.", objectSchema(map[string]any{
-				"subject":   strProp("Email subject (may contain {{merge}} vars). Follow-ups reply in the first email's thread and carry its subject, so only the first step's subject is used."),
-				"body":      strProp("Email body text (may contain {{merge}} vars)."),
+				"subject":   strProp("Email subject; may contain merge variables. Follow-ups reply in the first email's thread and carry its subject, so only the first step's subject is used."),
+				"body":      strProp("Email body text; may contain merge variables."),
 				"wait_days": intProp("Days to wait before this step (0 for the first)."),
 			}, "subject", "body")),
 		}, "name"),
@@ -120,8 +137,8 @@ func (d Deps) registerCampaignTools(r *Registry) {
 		Description: "Update a campaign's settings. Only provided fields change. Editing a draft is safe; changing an active campaign takes effect on the next sends.",
 		InputSchema: objectSchema(map[string]any{
 			"campaign_id":        strProp("The campaign's UUID."),
-			"name":               strProp("New name."),
-			"description":        strProp("New description."),
+			"name":               campaignNameProp("New name."),
+			"description":        campaignDescriptionProp("New description."),
 			"daily_limit":        intProp("Per-day send cap for the campaign."),
 			"stop_on_reply":      boolProp("Stop sequencing a lead once they reply."),
 			"stop_on_meeting":    boolProp("Stop sequencing a lead once they book a meeting."),

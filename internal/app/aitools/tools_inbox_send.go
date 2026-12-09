@@ -12,6 +12,7 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // Inbox send tools. These are the ONLY tools that transmit mail to a real
@@ -21,11 +22,15 @@ import (
 // handlers, including the suppression guard.
 func (d Deps) registerInboxSendTools(r *Registry) {
 	r.Register(Tool{
-		Name:        "send_reply",
-		Description: "Send a reply into an existing inbox thread from one of your mailboxes. This actually sends email to the recipient. The recipient and subject are resolved from the thread; the sending mailbox is auto-picked (the one already in the conversation) unless account_id is given.",
+		Name: "send_reply",
+		Description: "Send a reply into an existing inbox thread from one of your mailboxes. This actually sends email to the recipient. " +
+			"The reply answers the thread's newest message: it goes to that message's sender, or to its outside recipient when one of your mailboxes sent it. " +
+			"The subject is the thread's, taken from the newest message that is not an auto-reply such as an out-of-office, unless subject is given. " +
+			"The sending mailbox is auto-picked (the one already in the conversation) unless account_id is given.",
 		InputSchema: objectSchema(map[string]any{
 			"thread_id":  strProp("The thread to reply within."),
 			"body":       strProp("The reply body (plain text)."),
+			"subject":    strLenProp("Optional subject for the reply. Omit to reply on the thread's subject.", 0, replyDraftSubjectMax),
 			"body_html":  strProp("Optional HTML body."),
 			"account_id": strProp("Optional mailbox UUID to send from; omit to auto-pick the mailbox in the conversation."),
 		}, "thread_id", "body"),
@@ -60,6 +65,7 @@ type sendReplyArgs struct {
 	Body      string `json:"body"`
 	BodyHTML  string `json:"body_html"`
 	AccountID string `json:"account_id"`
+	Subject   string `json:"subject,omitempty"`
 	// ExpectTo is pinned at approval; a reply whose recipient has changed since is refused.
 	ExpectTo string `json:"expect_to,omitempty"`
 }
@@ -76,21 +82,23 @@ type composeArgs struct {
 // errReplyTargetChanged refuses a reply whose recipient is no longer the one the member approved.
 var errReplyTargetChanged = errors.New("the conversation has a newer message since this reply was approved; ask again so the member can approve the new recipient")
 
-// replyTarget resolves who a reply in threadID goes to, its subject, and the message it answers.
-func (d Deps) replyTarget(ctx context.Context, inv Invocation, threadID string) (string, string, uuid.UUID, error) {
-	res, xerr := d.Unibox.GetByThread(ctx, inv.OrgID, uuid.Nil, threadID, "1", "")
-	if xerr != nil {
-		return "", "", uuid.Nil, fromErrx(xerr)
+// replyTarget resolves who a reply in threadID goes to, its subject (subject when set),
+// and the Message-ID it answers: the same target draft_reply stores.
+func (d Deps) replyTarget(ctx context.Context, inv Invocation, threadID, subject string) (string, string, string, error) {
+	if d.ReplyDrafts == nil {
+		return "", "", "", errReplyNoRecipient
 	}
-	if len(res.Data) == 0 {
-		return "", "", uuid.Nil, ErrInvalidArgs
+	t, err := d.ReplyDrafts.ReplyTargetForThread(ctx, inv.OrgID, threadID)
+	if errors.Is(err, repository.ErrDraftThreadNotFound) {
+		return "", "", "", errReplyNoRecipient
 	}
-	latest := res.Data[0]
-	to := firstNonEmpty(latest.FromAddr)
-	if to == "" {
-		return "", "", uuid.Nil, ErrInvalidArgs
+	if err != nil {
+		return "", "", "", err
 	}
-	return to, mailhdr.ReplySubject(latest.Subject), latest.ID, nil
+	if subject == "" {
+		subject = t.Subject
+	}
+	return t.To, subject, t.InReplyTo, nil
 }
 
 // previewSendReply resolves the reply's recipient and sender, and pins both in the args the member approves.
@@ -105,7 +113,10 @@ func (d Deps) previewSendReply(ctx context.Context, inv Invocation, args json.Ra
 	if strings.TrimSpace(in.ThreadID) == "" {
 		return nil, nil, ErrInvalidArgs
 	}
-	to, subject, _, err := d.replyTarget(ctx, inv, in.ThreadID)
+	if in.Subject, err = replySubjectArg(in.Subject); err != nil {
+		return nil, nil, err
+	}
+	to, subject, _, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -157,9 +168,11 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 	if strings.TrimSpace(in.ThreadID) == "" || strings.TrimSpace(in.Body) == "" {
 		return "", ErrInvalidArgs
 	}
+	if in.Subject, err = replySubjectArg(in.Subject); err != nil {
+		return "", err
+	}
 
-	// Resolve the reply target from the thread's latest message.
-	to, subject, latestID, err := d.replyTarget(ctx, inv, in.ThreadID)
+	to, subject, inReplyTo, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
 	if err != nil {
 		return "", err
 	}
@@ -183,10 +196,8 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 		ThreadID:  in.ThreadID,
 		SendMode:  "instant",
 	}
-	// Best-effort: pull the original Message-ID so the reply threads via
-	// In-Reply-To. The thread preview does not carry it, so fetch the message.
-	if full, ferr := d.Unibox.GetByID(ctx, inv.OrgID, latestID); ferr == nil && full != nil && mailhdr.ValidMessageID(full.MessageID) {
-		sendReq.InReplyTo = []string{full.MessageID}
+	if mailhdr.ValidMessageID(inReplyTo) {
+		sendReq.InReplyTo = []string{inReplyTo}
 	}
 	resp, xerr := d.EmailSend.SendEmail(ctx, inv.UserID, inv.OrgID, accountID, sendReq)
 	if xerr != nil {
@@ -303,16 +314,4 @@ func bareEmail(s string) string {
 		}
 	}
 	return strings.ToLower(strings.TrimSpace(s))
-}
-
-// firstNonEmpty returns the first non-empty address across the given lists.
-func firstNonEmpty(lists ...[]string) string {
-	for _, l := range lists {
-		for _, v := range l {
-			if strings.TrimSpace(v) != "" {
-				return v
-			}
-		}
-	}
-	return ""
 }

@@ -3,13 +3,14 @@ package aitools
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/url"
 	"strings"
-
-	"github.com/google/uuid"
+	"unicode/utf8"
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
-	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 func (d Deps) registerUniboxTools(r *Registry) {
@@ -44,18 +45,39 @@ func (d Deps) registerUniboxTools(r *Registry) {
 		Handler:         d.getThread,
 	})
 
+	if d.ReplyDrafts == nil {
+		return
+	}
 	r.Register(Tool{
-		Name:        "draft_reply",
-		Description: "Compose a reply DRAFT for a thread. This does NOT send anything: it returns a draft the user reviews and sends themselves. Resolves the recipient and subject from the thread.",
+		Name: "draft_reply",
+		Description: "Save a reply DRAFT on a thread for a person to review, edit and send from the Unibox's agent drafts. This never sends anything. " +
+			"The reply answers the thread's newest message: it goes to that message's sender, or to its outside recipient when one of your mailboxes sent it, from the mailbox in the conversation. " +
+			"The subject is the thread's, taken from the newest message that is not an auto-reply such as an out-of-office; pass subject to set your own. " +
+			"Drafting again on the same thread replaces its pending draft. Returns the draft id, recipient, subject and a link to the thread.",
 		InputSchema: objectSchema(map[string]any{
 			"thread_id": strProp("The thread id to reply within."),
-			"body":      strProp("The drafted reply body text."),
+			"body":      strLenProp("The reply body, plain text.", 1, replyDraftBodyMax),
+			"subject":   strLenProp("Optional subject for the reply. Omit to reply on the thread's subject.", 0, replyDraftSubjectMax),
 		}, "thread_id", "body"),
-		Risk:            generation.RiskRead,
+		Risk:            generation.RiskWrite,
 		RequiredOrgPerm: models.PermAccessUnibox,
-		RequiredAPIPerm: models.APIPermReadUnibox,
+		RequiredAPIPerm: models.APIPermWriteUnibox,
 		Handler:         d.draftReply,
 	})
+}
+
+const (
+	replyDraftBodyMax    = 8000
+	replyDraftSubjectMax = 998
+)
+
+// replySubjectArg validates an optional subject override: one header line.
+func replySubjectArg(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if !utf8.ValidString(s) || strings.ContainsAny(s, "\r\n\x00") || utf8.RuneCountInString(s) > replyDraftSubjectMax {
+		return "", ErrInvalidArgs
+	}
+	return s, nil
 }
 
 // requireUnibox applies the same subscription entitlement gate the HTTP unibox
@@ -193,36 +215,60 @@ func (d Deps) draftReply(ctx context.Context, inv Invocation, args json.RawMessa
 	in, err := decodeArgs[struct {
 		ThreadID string `json:"thread_id"`
 		Body     string `json:"body"`
+		Subject  string `json:"subject"`
 	}](args)
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(in.ThreadID) == "" || strings.TrimSpace(in.Body) == "" {
+	thread := strings.TrimSpace(in.ThreadID)
+	body := strings.TrimSpace(in.Body)
+	if thread == "" || body == "" || !utf8.ValidString(body) || strings.ContainsRune(body, 0) || utf8.RuneCountInString(body) > replyDraftBodyMax {
 		return "", ErrInvalidArgs
 	}
+	subject, err := replySubjectArg(in.Subject)
+	if err != nil {
+		return "", err
+	}
+	source := "assistant"
+	if inv.IsAPIKey {
+		source = "mcp"
+	}
 
-	// Resolve the reply target (recipient + subject) from the thread's latest
-	// message. This never sends: the result is a draft the human sends.
-	res, xerr := d.Unibox.GetByThread(ctx, inv.OrgID, uuid.Nil, in.ThreadID, "1", "")
-	if xerr != nil {
-		return "", fromErrx(xerr)
+	// The draft waits in the Unibox for a person to approve; nothing here sends.
+	draft, _, derr := d.ReplyDrafts.UpsertPendingDraftForThread(ctx, inv.OrgID, repository.UpsertDraftParams{
+		ThreadID: thread, Body: body, Subject: subject, Model: source, AnswerNewest: true,
+	})
+	switch {
+	case errors.Is(derr, repository.ErrDraftThreadNotFound):
+		return "", errReplyNoRecipient
+	case errors.Is(derr, repository.ErrDraftAlreadySent):
+		return "", errReplyDraftSent
+	case errors.Is(derr, repository.ErrDraftDiscarded):
+		return "", errReplyDraftDiscarded
+	case derr != nil:
+		return "", derr
 	}
-	to := ""
-	subject := ""
-	if len(res.Data) > 0 {
-		latest := res.Data[0]
-		if len(latest.FromAddr) > 0 {
-			to = latest.FromAddr[0]
-		}
-		subject = mailhdr.ReplySubject(latest.Subject)
+
+	emailID := ""
+	if draft.SourceMessageID != nil {
+		emailID = draft.SourceMessageID.String()
 	}
+	if d.DraftReady != nil {
+		d.DraftReady(ctx, inv.OrgID, inv.UserID, draft.ThreadID, draft.ID.String(), emailID)
+	}
+	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityUnibox, &draft.EmailAccountID, map[string]string{
+		"source": source, "action": "upsert_draft", "thread_id": draft.ThreadID,
+	})
 	return jsonResult(map[string]any{
 		"draft": map[string]any{
-			"thread_id": in.ThreadID,
-			"to":        to,
-			"subject":   subject,
-			"body":      in.Body,
+			"id":         draft.ID.String(),
+			"thread_id":  draft.ThreadID,
+			"to":         draft.ToAddr,
+			"subject":    draft.Subject,
+			"account_id": draft.EmailAccountID.String(),
+			"status":     draft.Status,
 		},
-		"note": "This is a draft only. It has not been sent; the user must review and send it.",
+		"open_url": d.link("/app/unibox/all/" + url.PathEscape(draft.ThreadID)),
+		"note":     "Saved as a draft for review. Nothing was sent: a person approves and sends it from the Unibox.",
 	})
 }

@@ -33,6 +33,7 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/pkg/webread"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // Deps are the SERVICE-LAYER dependencies the tool handlers close over. Every
@@ -91,6 +92,11 @@ type Deps struct {
 	Suppressions SuppressionManager
 	// Skills backs the load_skill tool (org playbooks). Optional.
 	Skills SkillLookup
+	// ReplyDrafts stores reply drafts for review in the Unibox and resolves who a
+	// reply on a thread goes to. Optional; without it draft_reply is unavailable.
+	ReplyDrafts ReplyDraftStore
+	// DraftReady announces a stored reply draft to the workspace's open dashboards. Optional.
+	DraftReady func(ctx context.Context, orgID, actorID uuid.UUID, threadID, draftID, emailID string)
 	// Advisor backs the read-only recommendation tools, so the assistant can
 	// ground an answer in what the Advisor has already diagnosed rather than
 	// re-deriving it from raw stats. Optional.
@@ -127,6 +133,14 @@ type SuppressionManager interface {
 // load_skill tool). *skills.service satisfies it.
 type SkillLookup interface {
 	GetByName(ctx context.Context, orgID uuid.UUID, name string) (*models.AISkill, error)
+	List(ctx context.Context, orgID uuid.UUID) ([]models.AISkill, *errx.Error)
+}
+
+// ReplyDraftStore writes a thread's pending reply draft and resolves a reply's
+// target. repository.AIDraftRepository satisfies it.
+type ReplyDraftStore interface {
+	UpsertPendingDraftForThread(ctx context.Context, orgID uuid.UUID, p repository.UpsertDraftParams) (*models.AIThreadDraft, bool, error)
+	ReplyTargetForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*repository.ReplyTarget, error)
 }
 
 // BuildRegistry constructs the registry with every initial tool registered.
