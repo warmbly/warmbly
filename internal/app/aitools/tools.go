@@ -49,7 +49,9 @@ type Deps struct {
 	Unibox      unibox.UniboxService
 	Automations integration.Service
 	Audit       audit.AuditService
-	Search      generation.SearchClient
+	// AdvisorRefresh re-evaluates an organization's findings after a write that can change them; nil skips it.
+	AdvisorRefresh func(orgID uuid.UUID)
+	Search         generation.SearchClient
 	// WorkspaceSearch is a workspace's own web search (an MCP tool it picked,
 	// its Jina key), what search_web uses when the instance has none.
 	WorkspaceSearch func(ctx context.Context, orgID uuid.UUID) generation.SearchClient
@@ -183,6 +185,13 @@ func BuildRegistry(d Deps) *Registry {
 func (d Deps) logAudit(ctx context.Context, inv Invocation, action models.AuditAction, entity models.AuditEntityType, entityID *uuid.UUID, meta map[string]string) {
 	if d.Audit != nil {
 		d.Audit.LogAction(ctx, inv.OrgID, inv.UserID, action, entity, entityID, inv.IP, inv.UserAgent, nil, agencyKeyMeta(inv.AgencyKeyID, inv.AgencyKeyName, meta))
+	}
+	// The same entities whose REST edits refresh the Advisor refresh it here too.
+	switch entity {
+	case models.AuditEntityEmailAccount, models.AuditEntityCampaign, models.AuditEntitySequence:
+		if d.AdvisorRefresh != nil {
+			d.AdvisorRefresh(inv.OrgID)
+		}
 	}
 }
 

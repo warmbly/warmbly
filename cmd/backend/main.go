@@ -1853,6 +1853,11 @@ func main() {
 		// service instances the HTTP handlers use.
 		aiToolRegistry = aitools.BuildRegistry(aitools.Deps{
 			MailboxLock: &aiMailboxLock,
+			AdvisorRefresh: func(orgID uuid.UUID) {
+				if advisorService != nil {
+					advisor.RefreshNow(advisorService, orgID, "change")
+				}
+			},
 			Contacts:    contactService,
 			CRM:         crmService,
 			Campaigns:   campaignService,
