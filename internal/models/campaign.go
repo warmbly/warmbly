@@ -87,6 +87,27 @@ func (w *ScheduleWindows) Scan(src any) error {
 	return nil
 }
 
+// EffectiveScheduleWindows is the schedule the campaign sends on: its
+// ScheduleWindows when set, else one window a day derived from the legacy
+// Monday-first Days bitmask and StartTime/EndTime. Empty means unconstrained.
+func (c *Campaign) EffectiveScheduleWindows() ScheduleWindows {
+	if !c.ScheduleWindows.IsEmpty() {
+		return c.ScheduleWindows
+	}
+	start := ClockMinutes(c.StartTime, 0)
+	end := ClockMinutes(c.EndTime, 0)
+	if end <= start {
+		return ScheduleWindows{}
+	}
+	var sw ScheduleWindows
+	for bit := 0; bit < 7; bit++ {
+		if c.Days == 0 || c.Days&(1<<uint(bit)) != 0 {
+			sw[(bit+1)%7] = []TimeInterval{{Start: start, End: end}}
+		}
+	}
+	return sw
+}
+
 type Campaign struct {
 	ID             uuid.UUID  `json:"id"`
 	UserID         string     `json:"user_id"`

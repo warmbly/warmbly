@@ -74,23 +74,7 @@ func ensureTimeWindow(t time.Time, startTime, endTime string, tz *time.Location)
 // (Sun=0) via (bit+1)%7 — which also corrects the historical off-by-one in the
 // legacy day check.
 func effectiveWindows(c *models.Campaign) models.ScheduleWindows {
-	if !c.ScheduleWindows.IsEmpty() {
-		return c.ScheduleWindows
-	}
-	start := parseTimeOfDay(c.StartTime)
-	end := parseTimeOfDay(c.EndTime)
-	if end <= start {
-		// No usable legacy window → unconstrained (any time allowed).
-		return models.ScheduleWindows{}
-	}
-	var sw models.ScheduleWindows
-	for bit := 0; bit < 7; bit++ {
-		if c.Days == 0 || c.Days&(1<<uint(bit)) != 0 {
-			wd := (bit + 1) % 7 // Monday-indexed bit → time.Weekday
-			sw[wd] = []models.TimeInterval{{Start: start, End: end}}
-		}
-	}
-	return sw
+	return c.EffectiveScheduleWindows()
 }
 
 // nextScheduleSlot returns the earliest time >= from that falls inside one of
