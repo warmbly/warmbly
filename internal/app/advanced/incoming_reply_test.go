@@ -223,7 +223,7 @@ func (r *incomingReplyProgressRepo) LeadForCopiedReply(context.Context, uuid.UUI
 	return r.copiedLead, nil
 }
 
-func (r *incomingReplyProgressRepo) CompanyReplyLeads(context.Context, uuid.UUID, string, uuid.UUID, time.Time) ([]repository.CopiedLeadRef, error) {
+func (r *incomingReplyProgressRepo) CompanyReplyLeads(context.Context, uuid.UUID, string, uuid.UUID, time.Time, repository.CopiedLeadRef) ([]repository.CopiedLeadRef, error) {
 	return nil, nil
 }
 

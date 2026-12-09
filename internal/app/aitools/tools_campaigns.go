@@ -73,7 +73,7 @@ func (d Deps) registerCampaignTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "remove_campaign_lead",
-		Description: "Remove one contact from one campaign: no further steps are sent to them there. The contact itself is kept, and a segment linked to the campaign does not enrol them again. To pause instead, use set_lead_hold.",
+		Description: "Remove one contact from one campaign: no further steps are sent to them there. The contact itself is kept, and a segment linked to the campaign does not enrol them afterwards, including a member not enrolled yet. To pause instead, use set_lead_hold.",
 		InputSchema: objectSchema(map[string]any{
 			"campaign_id": strProp("The campaign's UUID."),
 			"contact_id":  strProp("The contact's UUID."),
@@ -284,6 +284,8 @@ func (d Deps) removeCampaignLead(ctx context.Context, inv Invocation, args json.
 	if _, xerr := d.Contacts.BulkUpdate(ctx, inv.UserID.String(), inv.OrgID, &models.BulkEditContactsData{
 		ContactSelection: models.ContactSelection{Contacts: []string{contactID.String()}},
 		RemoveCampaigns:  []string{cid.String()},
+		// A linked-segment member not enrolled yet stays out too.
+		HoldOutListed: true,
 	}); xerr != nil {
 		return "", fromErrx(xerr)
 	}

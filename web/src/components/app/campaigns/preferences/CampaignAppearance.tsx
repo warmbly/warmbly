@@ -157,7 +157,7 @@ export function DeliverabilitySection({
             />
             <SettingRow
                 title="Stop when anyone at the company replies"
-                description="Stop follow-ups for a contact when someone else on their company domain writes to the mailbox that emailed them. Personal addresses like gmail.com never count."
+                description="Stop follow-ups for a contact when someone else on their company domain sends a new email to the mailbox that emailed them. A reply in a campaign thread stops only that thread's contact. Personal addresses like gmail.com never count."
                 control={
                     <Toggle
                         id="campaign-pref-stop-on-company-reply"

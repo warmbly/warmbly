@@ -430,9 +430,10 @@ A campaign setting under **Settings**, off by default. When on, a new email from
 
 - the sender's address has to be on the same email domain as the lead, so `sam@acme.com` stops `dana@acme.com`, but not a lead at `eu.acme.com`
 - personal mail domains (gmail.com, outlook.com, yahoo.com, icloud.com and the like) never count, so one Gmail user cannot stop every Gmail lead
-- the email has to reach a mailbox that sent the lead an email in that campaign, or that its reply-to named, after that email went out
+- the email has to reach a mailbox that sent the lead an email in that campaign, or that the sent email's reply-to named, and arrive after that email went out
 - only a human email counts. An out-of-office or other automatic reply from the company stops nobody
-- it stops every lead on that domain in each campaign with the setting on, and counts as a reply for each of them in the campaign's reply totals
+- it stops every lead on that domain in each campaign with the setting on, and counts as a reply for each of them in the campaign's reply totals, including when the sender is a lead too
+- it applies to a new email only. A reply inside a campaign thread counts for that thread's contact alone, as described under [stop on reply](#stop-on-reply)
 
 The setting is `stop_on_company_reply` in the [campaigns API](/api/reference/campaigns/).
 

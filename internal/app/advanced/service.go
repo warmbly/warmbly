@@ -1122,58 +1122,37 @@ func cleanMessageID(mid string) string {
 	return strings.TrimSpace(strings.Trim(mid, "<>"))
 }
 
-type companyReplyOutcome int
-
-const (
-	companyReplyNone companyReplyOutcome = iota
-	companyReplyStopped
-	companyReplyClaimLost
-)
-
-// stopOnCompanyReply stamps a human message from domain as the reply of every
-// lead on that domain whose campaign stops on a company reply, so their
-// follow-ups end. It classifies into verdict when nothing has yet.
-func (s *service) stopOnCompanyReply(ctx context.Context, account *models.Email, emailAccountID uuid.UUID, msg *models.EmailMessageStoreData, sender, domain string, settings *models.AdvancedOutreachSettings, verdict *replyclassify.Result) (companyReplyOutcome, *errx.Error) {
-	leads, err := s.campaignProgressRepo.CompanyReplyLeads(ctx, *account.OrganizationID, domain, emailAccountID, msg.InternalDate)
-	if err != nil {
-		return companyReplyNone, toErrx(err)
-	}
-	if len(leads) == 0 {
-		return companyReplyNone, nil
-	}
-	if verdict.Class == "" {
-		*verdict = replyclassify.ClassifyKnown(ctx, replyclassify.Input{
-			Headers:        buildReplyHeaders(msg),
-			Subject:        msg.Subject,
-			BodyText:       firstNonEmpty(msg.BodyText, msg.Snippet),
-			OrganizationID: *account.OrganizationID,
-			MessageID:      msg.MessageID,
-			Languages:      settings.InboxTagging.Languages,
-		})
-	}
-	if replyclassify.IsAutomated(verdict.Class) {
-		return companyReplyNone, nil
-	}
-	claimToken, err := s.campaignProgressRepo.ClaimIncomingReply(ctx, emailAccountID, msg.ID)
-	if err != nil {
-		return companyReplyNone, toErrx(err)
-	}
-	if claimToken == uuid.Nil {
-		return companyReplyClaimLost, nil
-	}
-	for _, lead := range leads {
-		accepted, err := s.campaignProgressRepo.RecordEmailReplied(ctx, lead.CampaignID, lead.ContactID, lead.SequenceID, emailAccountID, msg.ID)
+// stopCompanyLeads stamps a human message from domain as the reply of every
+// lead on that domain whose campaign stops on a company reply, except skip,
+// so their follow-ups end. The caller holds the message's claim.
+func (s *service) stopCompanyLeads(ctx context.Context, account *models.Email, emailAccountID uuid.UUID, msg *models.EmailMessageStoreData, sender, domain string, skip *repository.CopiedLeadRef) error {
+	var after repository.CopiedLeadRef
+	for {
+		leads, err := s.campaignProgressRepo.CompanyReplyLeads(ctx, *account.OrganizationID, domain, emailAccountID, msg.InternalDate, after)
 		if err != nil {
-			return companyReplyNone, toErrx(err)
+			return err
 		}
-		if accepted && s.realtime != nil {
-			s.realtime.PublishEmailReplied(ctx, account.OrganizationID.String(), account.UserID, lead.CampaignID.String(), lead.ContactID.String(), sender, lead.SequenceID.String())
+		for _, lead := range leads {
+			after = lead
+			if skip != nil && lead.CampaignID == skip.CampaignID && lead.ContactID == skip.ContactID {
+				continue
+			}
+			accepted, err := s.campaignProgressRepo.RecordEmailReplied(ctx, lead.CampaignID, lead.ContactID, lead.SequenceID, emailAccountID, msg.ID)
+			if err != nil {
+				return err
+			}
+			// The message stopped being inbound, so it stops nobody.
+			if !accepted {
+				return nil
+			}
+			if s.realtime != nil {
+				s.realtime.PublishEmailReplied(ctx, account.OrganizationID.String(), account.UserID, lead.CampaignID.String(), lead.ContactID.String(), sender, lead.SequenceID.String())
+			}
+		}
+		if len(leads) < repository.CompanyReplyLeadsBatch {
+			return nil
 		}
 	}
-	if err := s.campaignProgressRepo.CompleteIncomingReply(ctx, emailAccountID, msg.ID, claimToken); err != nil {
-		return companyReplyNone, toErrx(err)
-	}
-	return companyReplyStopped, nil
 }
 
 // maxThreadParents bounds how many ancestors of one reply are looked up.
@@ -1615,19 +1594,43 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	}
 
 	// A fresh message from someone at a lead's company stops that lead where
-	// the campaign asks for it. A consumer mail domain names no company.
-	if campaignID == nil && !referencesCampaignThread && len(parents) == 0 {
-		if domain := freemail.CompanyDomain(sender); domain != "" {
-			stopped, xerr := s.stopOnCompanyReply(ctx, account, emailAccountID, msg, sender, domain, settings, &verdict)
-			if xerr != nil {
-				return xerr
+	// the campaign asks for it, alongside the sender's own campaign. A
+	// consumer mail domain names no company.
+	var companyDomain string
+	if !referencesCampaignThread && len(parents) == 0 {
+		companyDomain = freemail.CompanyDomain(sender)
+	}
+	if campaignID == nil && companyDomain != "" {
+		leads, err := s.campaignProgressRepo.CompanyReplyLeads(ctx, *account.OrganizationID, companyDomain, emailAccountID, msg.InternalDate, repository.CopiedLeadRef{})
+		if err != nil {
+			return toErrx(err)
+		}
+		if len(leads) > 0 && verdict.Class == "" {
+			verdict = replyclassify.ClassifyKnown(ctx, replyclassify.Input{
+				Headers:        buildReplyHeaders(msg),
+				Subject:        msg.Subject,
+				BodyText:       firstNonEmpty(msg.BodyText, msg.Snippet),
+				OrganizationID: *account.OrganizationID,
+				MessageID:      msg.MessageID,
+				Languages:      settings.InboxTagging.Languages,
+			})
+		}
+		if len(leads) > 0 && !replyclassify.IsAutomated(verdict.Class) {
+			claimToken, err := s.campaignProgressRepo.ClaimIncomingReply(ctx, emailAccountID, msg.ID)
+			if err != nil {
+				return toErrx(err)
 			}
-			switch stopped {
-			case companyReplyClaimLost:
+			if claimToken == uuid.Nil {
 				return nil
-			case companyReplyStopped:
-				replyClaimCompleted = true
 			}
+			if err := s.stopCompanyLeads(ctx, account, emailAccountID, msg, sender, companyDomain, nil); err != nil {
+				return toErrx(err)
+			}
+			if err := s.campaignProgressRepo.CompleteIncomingReply(ctx, emailAccountID, msg.ID, claimToken); err != nil {
+				return toErrx(err)
+			}
+			replyClaimToken = claimToken
+			replyClaimCompleted = true
 		}
 	}
 
@@ -1710,6 +1713,12 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 					return toErrx(err)
 				}
 				heldOthers = held
+			}
+			if companyDomain != "" {
+				own := repository.CopiedLeadRef{CampaignID: cID, ContactID: ctID}
+				if err := s.stopCompanyLeads(ctx, account, emailAccountID, msg, sender, companyDomain, &own); err != nil {
+					return toErrx(err)
+				}
 			}
 		}
 		if s.evidence != nil {
