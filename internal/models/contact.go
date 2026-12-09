@@ -967,6 +967,10 @@ type BulkEditContactsData struct {
 	// handler for a filter-shaped selection, which can name far more contacts
 	// than are worth serializing back. Never part of the request body.
 	SkipRows bool `json:"-"`
+
+	// HoldOutListed records remove_campaigns for every listed contact, enrolled
+	// or not, so a linked segment does not enrol one later. Never part of the request body.
+	HoldOutListed bool `json:"-"`
 }
 
 // ContactLookupMatch says how a unibox sender resolved to a contact.

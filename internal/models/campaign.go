@@ -117,8 +117,12 @@ type Campaign struct {
 	Description string `json:"description"`
 	Status      string `json:"status"`
 
-	StopOnReply       bool `json:"stop_on_reply"`
-	StopOnMeeting     bool `json:"stop_on_meeting"`
+	StopOnReply   bool `json:"stop_on_reply"`
+	StopOnMeeting bool `json:"stop_on_meeting"`
+
+	// StopOnCompanyReply stops a lead when anyone on its company domain replies.
+	StopOnCompanyReply bool `json:"stop_on_company_reply"`
+
 	OpenTracking      bool `json:"open_tracking"`
 	LinkTracking      bool `json:"link_tracking"`
 	TextOnly          bool `json:"text_only"`
@@ -462,8 +466,11 @@ type UpdateCampaign struct {
 	Description *string `json:"description"`
 	Status      *string `json:"status,omitempty"`
 
-	StopOnReply       *bool   `json:"stop_on_reply"`
-	StopOnMeeting     *bool   `json:"stop_on_meeting"`
+	StopOnReply   *bool `json:"stop_on_reply"`
+	StopOnMeeting *bool `json:"stop_on_meeting"`
+
+	StopOnCompanyReply *bool `json:"stop_on_company_reply"`
+
 	OpenTracking      *bool   `json:"open_tracking"`
 	LinkTracking      *bool   `json:"link_tracking"`
 	TextOnly          *bool   `json:"text_only"`
@@ -554,8 +561,11 @@ type CreateCampaign struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// Sending rules / tracking
-	StopOnReply       *bool   `json:"stop_on_reply,omitempty"`
-	StopOnMeeting     *bool   `json:"stop_on_meeting,omitempty"`
+	StopOnReply   *bool `json:"stop_on_reply,omitempty"`
+	StopOnMeeting *bool `json:"stop_on_meeting,omitempty"`
+
+	StopOnCompanyReply *bool `json:"stop_on_company_reply,omitempty"`
+
 	OpenTracking      *bool   `json:"open_tracking,omitempty"`
 	LinkTracking      *bool   `json:"link_tracking,omitempty"`
 	TextOnly          *bool   `json:"text_only,omitempty"`
