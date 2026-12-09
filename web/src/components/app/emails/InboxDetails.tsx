@@ -1,7 +1,8 @@
 import { DashboardImage } from "@/components/ui/dashboard-image";
 
-// Mailbox detail — a themed right slide-over with six tabs:
+// Mailbox detail — a themed right slide-over with six tabs, seven for a mailbox bought through Warmbly:
 //   Overview   read-only at-a-glance: health, today's usage, warmup status, identity
+//   Sign-in    purchased only: connection, sign-in with the live 2-Step Verification code, servers, billing
 //   Deliverability  where warmup mail landed: inbox rate, daily history, providers
 //   Analytics  warmup volume series + summary metrics
 //   Warmup     editable warmup ramp config + live status
@@ -27,6 +28,7 @@ import {
     BarChart3Icon,
     FlameIcon,
     Settings2Icon,
+    KeyRoundIcon,
     ClockFadingIcon,
     CheckCircle2Icon,
     AlertTriangleIcon,
@@ -107,6 +109,7 @@ import SyncStatusCard from "./SyncStatusCard";
 import SendPauseNotice from "./SendPauseNotice";
 import ServerCertificatesCard from "./ServerCertificatesCard";
 import SubscriptionCard from "@/components/app/store/SubscriptionCard";
+import SignInTab from "@/components/app/store/SignInTab";
 import { useCancelAtPeriodEnd, usePurchasedMailbox, useStorePausedStatus } from "@/components/app/store/usePurchasedMailbox";
 import { PURCHASED_LOCKED, purchaseState, shortDate } from "@/lib/buy/purchased";
 import CloudWarmupCard from "./CloudWarmupCard";
@@ -362,6 +365,8 @@ const TABS: { key: MailboxTab; label: string; icon: LucideIcon }[] = [
     { key: "sending", label: "Sending", icon: ClockFadingIcon },
     { key: "settings", label: "Settings", icon: Settings2Icon },
 ];
+// A mailbox bought through Warmbly also has its sign-in, right after Overview.
+const PURCHASED_TABS: typeof TABS = [TABS[0]!, { key: "signin", label: "Sign-in", icon: KeyRoundIcon }, ...TABS.slice(1)];
 
 /* ═══════════════════════════════════════════
    Drawer shell
@@ -428,8 +433,10 @@ const EDITABLE: (keyof Inbox)[] = [
 const LOCAL_PARTICIPATION: (keyof Inbox)[] = ["test_mode", "test_send_enabled", "test_receive_enabled", "shared_daily_limit", "rolling_recipient_limit"];
 
 function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsumed, canWarmup = true }: { mailbox: Inbox; onClose: () => void; initialTab?: MailboxTab; tabIntentKey?: number; onTabIntentConsumed?: () => void; canWarmup?: boolean }) {
-    const [tab, setTab] = useBrowseState<MailboxTab>(`emails.mailbox.${mailbox.id}.tab`, "overview", mailboxTab,
+    const [savedTab, setTab] = useBrowseState<MailboxTab>(`emails.mailbox.${mailbox.id}.tab`, "overview", mailboxTab,
         initialTab === undefined ? undefined : { initialOverride: initialTab });
+    const tabs = mailbox.purchased ? PURCHASED_TABS : TABS;
+    const tab: MailboxTab = tabs.some((t) => t.key === savedTab) ? savedTab : "overview";
     React.useEffect(() => {
         if (initialTab !== undefined) {
             setTab(initialTab);
@@ -576,7 +583,7 @@ function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsume
 
             {/* Tabs */}
             <ScrollStrip activeKey={tab} className="shrink-0 border-b border-slate-200" innerClassName="px-3 gap-1">
-                {TABS.map((t) => {
+                {tabs.map((t) => {
                     const active = tab === t.key;
                     return (
                         <button
@@ -609,6 +616,7 @@ function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsume
                 {tab === "analytics" && <AnalyticsTab warmup={warmup.data} replyTarget={warmupReplyTarget(mailbox.warmup_reply_rate)} loading={warmup.isPending} failed={warmup.isError} retry={() => void warmup.refetch()} />}
                 {tab === "warmup" && <WarmupTab form={form} update={update} status={status.data} mailbox={mailbox} canWarmup={canWarmup} warmup={effectiveWarmup} />}
                 {tab === "sending" && <SendingBehaviorTab mailboxId={mailbox.id} />}
+                {tab === "signin" && <SignInTab emailAccountId={mailbox.id} />}
                 {tab === "settings" && <SettingsTab form={form} update={update} mailbox={mailbox} onDisconnected={onClose} />}
             </div>
 

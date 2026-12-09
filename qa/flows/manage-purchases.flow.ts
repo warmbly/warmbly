@@ -42,6 +42,12 @@ test("manage purchased domains, mailboxes and orders", async ({ page, proof }) =
   await proof.dwell();
   await proof.shot("mailbox-subscription", { caption: "The mailbox drawer: $3 a month, paid through date, cancel at the end of the month or resume" });
 
+  await page.getByRole("button", { name: "Sign-in", exact: true }).click();
+  await expect(page.getByTestId("totp-code")).toBeVisible({ timeout: 15_000 });
+  await proof.chapter("Sign-in", "Every bought mailbox shows how to sign in to it");
+  await proof.dwell();
+  await proof.shot("mailbox-sign-in", { caption: "The Sign-in tab: connection, password, the live 2-Step Verification code, authenticator key, servers and billing" });
+
   // Needs an agency with this workspace as a client (fixtures/admin-agencies.sql); skipped otherwise.
   if (process.env.QA_ADMIN_AGENCY_FIXTURES === "1") {
     await page.goto("/app/agency/store");

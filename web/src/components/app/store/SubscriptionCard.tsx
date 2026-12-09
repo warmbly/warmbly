@@ -1,22 +1,19 @@
 // The mailbox drawer's Subscription card, for a mailbox bought through Warmbly: price, paid-through, cancel or resume.
 import React from "react";
 import toast from "react-hot-toast/headless";
-import { AnimatePresence } from "framer-motion";
 import { Link } from "@tanstack/react-router";
-import { CalendarClockIcon, CalendarXIcon, CameraIcon, KeyRoundIcon, Loader2Icon, PauseCircleIcon, RotateCcwIcon, ShieldCheckIcon } from "lucide-react";
+import { CalendarClockIcon, CalendarXIcon, CameraIcon, Loader2Icon, PauseCircleIcon, RotateCcwIcon, ShieldCheckIcon } from "lucide-react";
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
 import { useConfirm } from "@/hooks/context/confirm";
 import { usePermission } from "@/hooks/usePermission";
-import { signInStoreMailbox } from "@/lib/api/client/app/store/store";
 import { useResumeStoreMailbox, useSetStoreMailboxPhoto, useStoreStatus } from "@/lib/api/hooks/app/store/useStore";
-import type { MailboxSignIn, StoreMailbox } from "@/lib/api/models/app/store/Store";
+import type { StoreMailbox } from "@/lib/api/models/app/store/Store";
 import { PROVIDER_NAMES } from "@/lib/buy/cart";
 import { fmtMonthly } from "@/lib/buy/money";
 import { storeErrorMessage } from "@/lib/buy/errors";
 import { shortDate as day, storeMailboxEnded } from "@/lib/buy/purchased";
 import PhotoPicker from "./PhotoPicker";
 import { PressButton } from "./Press";
-import SignInDialog from "./SignInDialog";
 import StorePaused from "./StorePaused";
 import { useCancelAtPeriodEnd, usePurchasedMailbox, useStorePausedStatus } from "./usePurchasedMailbox";
 import { OrdersLink, StoreChargesLink } from "./StoreLinks";
@@ -44,20 +41,6 @@ function Card({ m }: { m: StoreMailbox }) {
     // While GraphKit is disconnected nothing here can reach the provider, so only the notice and the history links stay.
     const paused = useStorePausedStatus();
     const live = !ended && !paused;
-    // A fresh sign-in each time, held only while its dialog is open; never in the query cache.
-    const [signIn, setSignIn] = React.useState<MailboxSignIn | null>(null);
-    const [signingIn, setSigningIn] = React.useState(false);
-    const openSignIn = async () => {
-        if (signingIn) return;
-        setSigningIn(true);
-        try {
-            setSignIn(await signInStoreMailbox(m.id));
-        } catch (e) {
-            toast.error(storeErrorMessage(e));
-        } finally {
-            setSigningIn(false);
-        }
-    };
 
     const askResume = () =>
         confirm.show(
@@ -111,16 +94,7 @@ function Card({ m }: { m: StoreMailbox }) {
                 </div>
             )}
             {paused && !ended && <StorePaused status={paused} compact />}
-            {m.is_admin && live && (
-                <div className="flex flex-wrap items-center gap-2">
-                    <PressButton tone="secondary" disabled={signingIn} onClick={() => void openSignIn()}>
-                        {signingIn ? <Loader2Icon className="w-3 h-3 animate-spin" /> : <KeyRoundIcon className="w-3 h-3" />} Admin sign-in
-                    </PressButton>
-                    <span className="text-[11px] text-slate-400">For the {PROVIDER_NAMES[m.provider] ?? "mail"} admin console of this domain.</span>
-                </div>
-            )}
             {status?.photos && live && <PhotoRow m={m} />}
-            <AnimatePresence>{signIn && <SignInDialog signIn={signIn} admin={m.is_admin} onClose={() => setSignIn(null)} />}</AnimatePresence>
             {ended ? (
                 <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 flex items-start gap-2">
                     <CalendarXIcon className="w-3.5 h-3.5 text-slate-500 mt-0.5 shrink-0" />

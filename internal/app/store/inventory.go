@@ -398,7 +398,19 @@ func (s *Service) SignIn(ctx context.Context, orgID, id uuid.UUID) (*SignIn, err
 	if gerr != nil {
 		return nil, s.upstream(ctx, "mailbox.signin", gerr)
 	}
-	out := &SignIn{Email: c.Email, Username: c.Username, Password: c.Password, LoginURL: c.LoginURL}
+	out := &SignIn{Email: c.Email, Username: c.Username, Password: c.Password, LoginURL: c.LoginURL, AppPassword: c.AppPassword,
+		TOTPSecret: c.TOTPSecret, TOTPCode: c.TOTPCode, TOTPExpiresAt: c.TOTPExpiresAt}
+	if out.AppPassword == out.Password {
+		out.AppPassword = ""
+	}
+	if c.IMAP.Host != "" {
+		imap := c.IMAP
+		out.IMAP = &imap
+	}
+	if c.SMTP.Host != "" {
+		smtp := c.SMTP
+		out.SMTP = &smtp
+	}
 	if out.Username == "" {
 		out.Username = m.Email
 	}

@@ -3,10 +3,12 @@ package graphkit
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -166,7 +168,7 @@ func (f *Fake) MailboxCredentials(_ context.Context, mailboxID string) (*Credent
 	if err != nil {
 		return nil, err
 	}
-	if (m.m.Connection.Method != ConnectPassword && !m.m.IsAdmin) || (m.m.Status != MailboxActive && m.m.Status != MailboxCancelling) {
+	if m.m.Status != MailboxActive && m.m.Status != MailboxCancelling {
 		return nil, fakeErr(http.StatusConflict, CodeCredentialsUnavailable, "no credentials for this mailbox")
 	}
 	c := &Credentials{Email: m.m.Email, Username: m.m.Email, Password: m.password, AppPassword: m.password,
@@ -177,6 +179,9 @@ func (f *Fake) MailboxCredentials(_ context.Context, mailboxID string) (*Credent
 		c.SMTP = Server{Host: "smtp.office365.com", Port: 587, Security: "starttls"}
 		c.LoginURL = "https://outlook.office.com"
 	}
+	// A sandbox authenticator key, so the sign-in shows a live code.
+	totp := strings.TrimRight(base32.StdEncoding.EncodeToString([]byte(m.m.ID)), "=")
+	c.TOTPSecret = &totp
 	if m.m.IsAdmin {
 		c.AdminConsoleURL = "https://admin.google.com"
 		if m.m.Provider == ProviderMicrosoft {

@@ -583,6 +583,10 @@ type Credentials struct {
 	SMTP            Server `json:"smtp"`
 	LoginURL        string `json:"login_url"`
 	AdminConsoleURL string `json:"admin_console_url,omitempty"`
+	// TOTPSecret is the authenticator key of the mailbox's 2-Step Verification and TOTPCode its code until TOTPExpiresAt; nil when none is enrolled.
+	TOTPSecret    *string    `json:"totp_secret,omitempty"`
+	TOTPCode      *string    `json:"totp_code,omitempty"`
+	TOTPExpiresAt *time.Time `json:"totp_expires_at,omitempty"`
 }
 
 // GoogleDelegation is the service account authorized for domain-wide

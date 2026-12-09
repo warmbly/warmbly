@@ -354,6 +354,20 @@ export interface MailboxSignIn {
     password: string;
     login_url: string;
     admin_console_url: string | null;
+    /** What IMAP and SMTP accept for a Google mailbox; empty when they take the password. */
+    app_password?: string;
+    imap?: MailServer | null;
+    smtp?: MailServer | null;
+    /** The 2-Step Verification key; any authenticator app gives the same codes from it. */
+    totp_secret?: string | null;
+    totp_code?: string | null;
+    totp_expires_at?: Date | string | null;
+}
+
+export interface MailServer {
+    host: string;
+    port: number;
+    security: string;
 }
 
 export interface Order {
