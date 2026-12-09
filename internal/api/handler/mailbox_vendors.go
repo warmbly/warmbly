@@ -174,12 +174,12 @@ func (h *Handler) ImportMailboxVendorMailboxes(c *gin.Context) {
 		return
 	}
 	var req vendorconn.ImportInput
-	var doc any
-	if json.Unmarshal(raw, &req) != nil || json.Unmarshal(raw, &doc) != nil {
+	if json.Unmarshal(raw, &req) != nil {
 		errx.Handle(c, errx.ErrInvalid)
 		return
 	}
-	if middleware.GetAuthType(c) != middleware.AuthTypeJWT && apicatalog.NamesSecret(doc) {
+	// The decoded field is checked as well as every raw key, so no spelling or repeated key binds a password unseen.
+	if middleware.GetAuthType(c) != middleware.AuthTypeJWT && (req.Options.SharedPassword != "" || apicatalog.NamesSecret(raw)) {
 		errx.Handle(c, errVendorImportCredential)
 		return
 	}

@@ -249,8 +249,7 @@ func callAPI(kind apicatalog.Kind) Handler {
 				return "", errors.New("a GET takes no body; pass filters in query")
 			}
 			body = in.Body
-			var parsed any
-			if op.RefusesCredentials() && json.Unmarshal(body, &parsed) == nil && apicatalog.NamesSecret(parsed) {
+			if op.RefusesCredentials() && apicatalog.NamesSecret(body) {
 				return "", fmt.Errorf("%s takes no credential from the assistant; leave out shared_password and any other password, key or token", op.Key())
 			}
 		}

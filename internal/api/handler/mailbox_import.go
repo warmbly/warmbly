@@ -200,6 +200,12 @@ func (h *Handler) ListMailboxImportRows(c *gin.Context) {
 		errx.Handle(c, xerr)
 		return
 	}
+	// A row's uploaded fields stay with dashboard sessions: a file import can carry a password in any column.
+	if middleware.GetAuthType(c) != middleware.AuthTypeJWT {
+		for i := range rows {
+			rows[i].Fields = nil
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"data": rows, "pagination": gin.H{"next_cursor": next, "has_more": next != ""}})
 }
 
