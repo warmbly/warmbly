@@ -39,6 +39,33 @@ var credentialOperations = map[string]bool{
 
 const credentialReason = "takes a credential; enter it in the dashboard, where it is sealed rather than kept in a conversation"
 
+// sessionCredentialOperations take a credential-shaped field only from a dashboard session, so an agent calls them without one.
+var sessionCredentialOperations = map[string]bool{
+	"POST /emails/vendors/{id}/import": true,
+}
+
+// RefusesCredentials reports whether an agent must call this operation with no credential-shaped field in its body.
+func (o *Operation) RefusesCredentials() bool { return sessionCredentialOperations[o.Key()] }
+
+// NamesSecret reports whether a decoded JSON value has a credential-shaped key anywhere within it.
+func NamesSecret(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if SecretField(k) || NamesSecret(e) {
+				return true
+			}
+		}
+	case []any:
+		for _, e := range x {
+			if NamesSecret(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // readPosts take their filters in a body but change nothing, so they run without approval.
 var readPosts = map[string]bool{
 	"POST /contacts/search":                             true,
@@ -86,7 +113,7 @@ func (c *Catalog) classify(o *Operation) (Kind, string) {
 		if _, json := content["application/json"]; !json && len(content) > 0 {
 			return kind, "takes a file upload; upload it in the dashboard"
 		}
-		if credentialOperations[o.Key()] || c.takesSecret(jsonSchema(body), 5, nil) {
+		if credentialOperations[o.Key()] || (!o.RefusesCredentials() && c.takesSecret(jsonSchema(body), 5, nil)) {
 			return kind, credentialReason
 		}
 	}

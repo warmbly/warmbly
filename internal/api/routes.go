@@ -652,6 +652,13 @@ func Run(
 				emails.GET("/client-links", m.RequireOrganization(), m.RequireAccess(models.PermManageEmails, models.APIPermReadEmails), h.ListConnectLinks)
 				emails.GET("/client-links/:id/uses", m.RequireOrganization(), m.RequireAccess(models.PermManageEmails, models.APIPermReadEmails), h.ListConnectLinkUses)
 				emails.POST("/client-links/:id/revoke", m.RequireOrganization(), m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), h.RevokeConnectLink)
+				// Importing from a saved inbox vendor connection takes no credential: each password is read from the vendor.
+				vendorImports := []gin.HandlerFunc{m.RequireOrganization(), m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), h.RefuseMailboxLimitedKey()}
+				emails.GET("/vendors", append(vendorImports, h.ListMailboxVendors)...)
+				emails.GET("/vendors/:id/mailboxes", append(vendorImports, h.ListMailboxVendorMailboxes)...)
+				emails.POST("/vendors/:id/import", append(vendorImports, h.ImportMailboxVendorMailboxes)...)
+				emails.GET("/imports", append(vendorImports, h.ListMailboxImports)...)
+				emails.GET("/imports/:id/rows", append(vendorImports, h.ListMailboxImportRows)...)
 				emails.GET("/:id/track", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadEmails), middleware.RequireEmailAccountParam("id"), h.GetEmailTrackingDomain)
 				emails.PATCH("/:id/track", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.UpdateEmailTrackingDomain)
 				emails.PATCH("/:id/direct-tracking", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.UpdateEmailDirectTracking)
@@ -728,9 +735,7 @@ func Run(
 			{
 				mailboxImports.POST("/preview", h.PreviewMailboxImport)
 				mailboxImports.POST("", h.CreateMailboxImport)
-				mailboxImports.GET("", h.ListMailboxImports)
 				mailboxImports.GET("/:id", h.GetMailboxImport)
-				mailboxImports.GET("/:id/rows", h.ListMailboxImportRows)
 				mailboxImports.PATCH("/:id/rows/:line", h.FixMailboxImportRow)
 				mailboxImports.POST("/:id/retry", h.RetryMailboxImport)
 				mailboxImports.POST("/:id/cancel", h.CancelMailboxImport)
@@ -908,12 +913,9 @@ func Run(
 			mailboxVendors.Use(m.RequireOrganization(), m.RequirePermission(models.PermManageEmails), m.RateLimitMiddleware(models.RateLimitWrite))
 			{
 				mailboxVendors.GET("/catalog", h.ListMailboxVendorCatalog)
-				mailboxVendors.GET("", h.ListMailboxVendors)
 				mailboxVendors.POST("", h.CreateMailboxVendor)
 				mailboxVendors.PATCH("/:id", h.UpdateMailboxVendor)
 				mailboxVendors.DELETE("/:id", h.DeleteMailboxVendor)
-				mailboxVendors.GET("/:id/mailboxes", h.ListMailboxVendorMailboxes)
-				mailboxVendors.POST("/:id/import", h.ImportMailboxVendorMailboxes)
 				mailboxVendors.POST("/:id/reconnect", h.ReconnectMailboxVendorMailboxes)
 				mailboxVendors.GET("/:id/reconnect", h.MailboxVendorReconnectStatus)
 			}

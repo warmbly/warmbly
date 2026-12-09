@@ -80,6 +80,20 @@ These checks use existing grants on hosted and self-hosted instances and need no
 | DELETE | `/emails/:id` | `WRITE_EMAILS` |
 | POST | `/emails/:id/send` | `SEND_CAMPAIGNS` |
 
+### Inbox vendor imports
+
+These routes import mailboxes from an [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) connection the workspace already holds, and follow the import to the end. They take no credential: the vendor key stays sealed on the connection, and each mailbox's password is read from the vendor as its row is worked. Making, changing and removing the connection stays in the dashboard (see [JWT only](#jwt-only)). For session callers the matching organization permission is **Manage mailboxes**. A key limited to some mailboxes is refused with `403` `api_key_mailbox_limited`, because an import reaches the whole workspace.
+
+| Method | Path | API Permission |
+|--------|------|----------------|
+| GET | `/emails/vendors` | `WRITE_EMAILS` |
+| GET | `/emails/vendors/:id/mailboxes` | `WRITE_EMAILS` |
+| POST | `/emails/vendors/:id/import` | `WRITE_EMAILS` |
+| GET | `/emails/imports` | `WRITE_EMAILS` |
+| GET | `/emails/imports/:id/rows` | `WRITE_EMAILS` |
+
+`POST /emails/vendors/:id/import` takes `mailbox_ids` or `all`, plus `options` (`on_existing`, `settings`, `tracking_domains`, `redirects`). An API key or OAuth token that sends `options.shared_password`, or any other password, key or token field, is refused with `403` `mailbox_vendor_import_credential_requires_session` and nothing is imported. Send an `Idempotency-Key` to replay the first answer; without one, a repeat creates a second import whose rows find the first run's mailboxes connected and update (or skip) them, so nothing is connected twice. `GET /emails/imports/:id/rows` takes `status` (comma-separated) and `cause` to follow the rows still running or the ones that failed.
+
 ### Mailbox connect (Partnership)
 
 These routes connect mailboxes from the API and are part of the [Partnership plan](/guides/partnership/): any other workspace gets `403` `partnership_plan_required`, except that `GET /emails/oauth-apps` takes no plan check and `PUT` and `DELETE /emails/oauth-apps/:provider` also admit a workspace that already has an app saved for that provider, so its mailboxes keep refreshing. They take mailbox credentials, so they need `CONNECT_EMAILS`, which the Full access preset leaves out and no OAuth app can hold. For session callers the matching organization permission is **Manage mailboxes**.
@@ -957,7 +971,7 @@ Alongside them, `api_url` is this API's own public base (for a copyable example 
 - `POST /auth/me/password/link` (emails the signed-in user a single-use link to set a password, on the same budget as `/auth/reset-password`. No `Idempotency-Key`: a repeat mails another link and spends the budget, which is the cap on retries)
 - `POST /emails/onboarding/oauth/start`, `POST /emails/onboarding/oauth/finish`, `POST /emails/onboarding/smtp-imap`. `oauth/start` accepts an optional `login_hint` (an email address) that preselects that mailbox in the provider's sign-in, which is how an import's **Sign in** rows open. For Google and Microsoft dashboard flows (`return: "web"`), the browser's `Origin` is validated against exact configured dashboard origins and bound to the OAuth state; an untrusted origin answers `400` `mailbox_oauth_return_origin`. Requests without an `Origin` retain primary-dashboard routing while their state is live
 - `POST /emails/onboarding/smtp-imap/bulk` (up to `50` SMTP/IMAP rows in `accounts`, answered `200` with a per-row `status` of `connected`, `skipped` or `failed` and a `code`; rows past the workspace's [mailbox allowance](/guides/mailboxes/#mailbox-allowance) fail with `mailbox_allowance_reached` before any credential is dialled. Naturally retry-safe: an already connected mailbox is `skipped`, so it takes no `Idempotency-Key`)
-- The [mailbox import](/guides/mailbox-import/) routes under `/emails/imports`, all with JWT permission `MANAGE_EMAILS`. They carry passwords, so like onboarding they never accept an API key:
+- The [mailbox import](/guides/mailbox-import/) routes under `/emails/imports`, all with JWT permission `MANAGE_EMAILS`. They carry passwords, so like onboarding they never accept an API key. The two lists, `GET /emails/imports` and `GET /emails/imports/:id/rows`, also accept an API key (see [inbox vendor imports](#inbox-vendor-imports)):
   - `POST /emails/imports/preview`: what an import of this input would do, row by row and domain by domain, without doing any of it
   - `POST /emails/imports`: store the rows and connect them in the background; answers `201` with the import
   - `GET /emails/imports`: the workspace's imports, newest first
@@ -970,14 +984,14 @@ Alongside them, `api_url` is this API's own public base (for a copyable example 
   - `GET /emails/imports/:id/failed.csv`: every row that did not connect, as uploaded minus passwords, with `status`, `problem` and `how_to_fix`
 
   Preview and create take `multipart/form-data`: `file` (CSV, TSV or XLSX up to 10 MB) or `text` (a pasted list), `mapping` (a JSON object of column index to field, such as `{"0":"email","1":"password"}`; omit it to use the automatic mapping) and `options` (JSON: `has_header`, `shared_password`, `on_existing` of `update` or `skip`, `save_mapping`, and `settings` applied to every mailbox). One import takes up to 5,000 rows. The two lists answer `data` plus `pagination` with `next_cursor` and `has_more`; `limit` is at most `100` for imports and `200` for rows, and a cursor that is not one this API issued returns `400` with `invalid_cursor`. None of these takes an `Idempotency-Key`. Repeating a create makes a second import, whose rows find the first one's mailboxes already connected and update (or skip) them, so nothing is connected twice. A retry only requeues rows that failed, and a fix is refused for a row that neither failed nor waits for sign-in (a row its inbox vendor is still authorizing included), so repeating either connects nothing twice. Cancelling an import twice is a no-op. Progress is published as the realtime event `MAILBOX_IMPORT_PROGRESS`; see [realtime](/api/realtime/). Error codes are under [mailbox import refusals](/api/error-codes/#mailbox-import-refusals)
-- [Inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) connections under `/emails/vendors`, JWT permission `MANAGE_EMAILS`. The key is sealed on the server and no response ever returns it:
+- [Inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) connections under `/emails/vendors`, JWT permission `MANAGE_EMAILS`. The key is sealed on the server and no response ever returns it. Listing connections and their mailboxes and importing from one also accept an API key, without a credential in the body (see [inbox vendor imports](#inbox-vendor-imports)):
   - `GET /emails/vendors/catalog`: the supported vendors, with each one's `fields` (key, label, secret, required, help) and `key_help_url`
   - `GET /emails/vendors`: the workspace's vendor connections with `status`, `last_error` and mailbox count
   - `POST /emails/vendors`: `vendor`, `label` and `fields`; the key is checked with the vendor first, answers `201`. Repeating it makes a second connection
   - `PATCH /emails/vendors/:id`: rename, or replace `fields` after checking the new key with the vendor. Safe to repeat
   - `DELETE /emails/vendors/:id`: forget the key; the mailboxes it brought in stay connected. A repeat is a `404`
   - `GET /emails/vendors/:id/mailboxes`: the vendor account's mailboxes, each marked `connected` when already in the workspace
-  - `POST /emails/vendors/:id/import`: `mailbox_ids` or `all`, plus the same `options` as a file import; answers `201` with the import. Each call creates a new import; a repeat finds the first run's mailboxes connected and updates (or skips) them
+  - `POST /emails/vendors/:id/import`: `mailbox_ids` or `all`, plus the same `options` as a file import; answers `201` with the import. Each call creates a new import; a repeat finds the first run's mailboxes connected and updates (or skips) them, and a repeat with the same `Idempotency-Key` replays the first answer
   - `GET /emails/vendors/catalog` entries also carry `signs_in`, `true` for a vendor that can reconnect its Google mailboxes in place
   - `POST /emails/vendors/:id/reconnect`: optional `email_account_id`, or `email_account_ids` (up to `1000`, not both); has the vendor sign in again as those Google mailboxes, or every Google mailbox imported from the connection, renewing or converting each in place. Answers `202` with `data`, one `{email_account_id, email, status, message}` per mailbox, `status` one of `queued`, `trusting`, `signing_in`, `connected`, `failed`. Safe to repeat: a mailbox whose sign-in is still open at the vendor is never asked again
   - `GET /emails/vendors/:id/reconnect`: the same `data` for the connection's last reconnect, empty when there is none
