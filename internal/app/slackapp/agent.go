@@ -111,6 +111,12 @@ func (s *Service) getDraft(ctx context.Context, orgID uuid.UUID, threadID string
 	return body
 }
 
+// strictThread reports a Slack turn whose writes must ask even when the workspace always allows them.
+// A channel is readable by other people, and a quote brings in text they wrote.
+func strictThread(dm, quotesOthers bool) bool {
+	return !dm || quotesOthers
+}
+
 // runTurn answers one message in a thread, one run per thread at a time.
 func (s *Service) runTurn(ctx context.Context, t agentTurn) {
 	if s.agent == nil {
@@ -137,7 +143,7 @@ func (s *Service) runTurn(ctx context.Context, t agentTurn) {
 	}
 	s.react(ctx, t.token, t.channel, t.ackTS, reactWorking, true)
 	// Anyone can post in a channel, so there every change asks.
-	if !t.dm || t.quotesOthers {
+	if strictThread(t.dm, t.quotesOthers) {
 		ctx = aiagent.WithStrictApproval(ctx)
 	}
 	r := s.newRenderer(t.token, t.channel, t.threadTS, row.SessionID, t.dm)
@@ -604,6 +610,15 @@ func (r *renderer) takeDrafts() map[string]string {
 	return d
 }
 
+// settleReply decides the empty-run sentence. skip is computed before that sentence is filled in.
+func settleReply(done []string, cur string, steps int, errMsg string, hasApproval, tsEmpty bool) (string, bool) {
+	empty := len(done) == 0 && strings.TrimSpace(cur) == "" && steps == 0 && errMsg == ""
+	if empty && !hasApproval {
+		errMsg = "I don't have an answer for that. Try asking another way."
+	}
+	return errMsg, empty && hasApproval && tsEmpty
+}
+
 // finish stops the ticker and writes the final state.
 func (r *renderer) finish(ctx context.Context, xerr *errx.Error) {
 	close(r.stop)
@@ -617,12 +632,9 @@ func (r *renderer) finish(ctx context.Context, xerr *errx.Error) {
 			r.errMsg = xerr.Message
 		}
 	}
-	empty := len(r.done) == 0 && strings.TrimSpace(r.cur) == "" && len(r.steps) == 0 && r.errMsg == ""
-	if empty && r.appr == nil {
-		r.errMsg = "I don't have an answer for that. Try asking another way."
-	}
+	errMsg, skip := settleReply(r.done, r.cur, len(r.steps), r.errMsg, r.appr != nil, r.ts == "")
+	r.errMsg = errMsg
 	r.dirty = true
-	skip := empty && r.appr != nil && r.ts == ""
 	r.mu.Unlock()
 	if skip {
 		if r.useStatus {
