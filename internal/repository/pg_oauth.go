@@ -60,6 +60,8 @@ type OAuthRepository interface {
 	// ListWorkspaceAuthorizations lists every member's live app authorizations in orgID.
 	ListWorkspaceAuthorizations(ctx context.Context, orgID uuid.UUID) ([]models.OAuthMemberAuthorization, error)
 	RevokeAuthorization(ctx context.Context, orgID, userID, appID uuid.UUID) error
+	// DropAuthorizationScopes clears scopes from userID's live grants of appID in orgID and returns how many changed.
+	DropAuthorizationScopes(ctx context.Context, orgID, userID, appID uuid.UUID, scopes uint64) (int64, error)
 	RevokeMemberGrants(ctx context.Context, orgID, userID uuid.UUID) ([]uuid.UUID, error)
 	// RevokeUserGrants ends every live grant and unused authorization code userID holds in any workspace.
 	RevokeUserGrants(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
@@ -518,6 +520,7 @@ func (r *oauthRepository) ListAuthorizedApps(ctx context.Context, orgID, userID 
 			return nil, err
 		}
 		ap.Scopes = uint64(scopes)
+		ap.LaunchCampaigns = ap.Scopes&models.APIPermSendCampaigns != 0
 		out = append(out, ap)
 	}
 	return out, rows.Err()
@@ -549,6 +552,7 @@ func (r *oauthRepository) ListWorkspaceAuthorizations(ctx context.Context, orgID
 		}
 		ap.UserEmail = models.VisibleEmail(ap.UserEmail, contact)
 		ap.Scopes = uint64(scopes)
+		ap.LaunchCampaigns = ap.Scopes&models.APIPermSendCampaigns != 0
 		out = append(out, ap)
 	}
 	return out, rows.Err()
@@ -609,6 +613,17 @@ func (r *oauthRepository) RevokeAuthorization(ctx context.Context, orgID, userID
 		UPDATE oauth_access_grants SET revoked_at=now()
 		WHERE organization_id=$1 AND user_id=$2 AND application_id=$3 AND revoked_at IS NULL`, orgID, userID, appID)
 	return err
+}
+
+func (r *oauthRepository) DropAuthorizationScopes(ctx context.Context, orgID, userID, appID uuid.UUID, scopes uint64) (int64, error) {
+	tag, err := r.db.Exec(ctx, `
+		UPDATE oauth_access_grants SET scopes = scopes & ~$4::bigint
+		WHERE organization_id=$1 AND user_id=$2 AND application_id=$3 AND revoked_at IS NULL AND scopes & $4::bigint <> 0`,
+		orgID, userID, appID, int64(scopes))
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 func (r *oauthRepository) DeveloperBlock(ctx context.Context, orgID, userID uuid.UUID) (*models.OAuthDeveloperBlock, error) {

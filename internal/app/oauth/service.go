@@ -434,6 +434,18 @@ func (s *Service) RevokeAuthorization(ctx context.Context, orgID, userID, appID 
 	return nil
 }
 
+// RevokeLaunch withdraws the launch scope from a member's authorization of an app, leaving the rest of it.
+func (s *Service) RevokeLaunch(ctx context.Context, orgID, userID, appID uuid.UUID) (bool, error) {
+	n, err := s.repo.DropAuthorizationScopes(ctx, orgID, userID, appID, LaunchScope)
+	if err != nil {
+		return false, err
+	}
+	if n > 0 {
+		s.ReconcileAppEndpoints(ctx, appID)
+	}
+	return n > 0, nil
+}
+
 // RevokeMemberGrants ends every app authorization a member holds in a workspace they left.
 func (s *Service) RevokeMemberGrants(ctx context.Context, orgID, userID uuid.UUID) error {
 	apps, err := s.repo.RevokeMemberGrants(ctx, orgID, userID)

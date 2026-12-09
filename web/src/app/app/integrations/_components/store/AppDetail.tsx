@@ -14,7 +14,7 @@ import { httpUrl } from "@/lib/safeUrl";
 import HelpLink from "@/components/shared/HelpLink";
 import { helpLink } from "@/lib/helpLink";
 import { useCommunityApp } from "@/lib/api/hooks/app/integrations/useCommunityApps";
-import { useAuthorizedApps, useRevokeAuthorizedApp } from "@/lib/api/hooks/app/oauth/useAuthorizedApps";
+import { useAuthorizedApps, useRevokeAuthorizedApp, useRevokeAuthorizedAppLaunch } from "@/lib/api/hooks/app/oauth/useAuthorizedApps";
 import { communityAppPath, type CommunityApp } from "@/lib/api/models/app/integrations/Community";
 import { EVENT_LABELS, type IntegrationCatalogEntry, type IntegrationConnection } from "@/lib/api/models/app/integrations/Integration";
 
@@ -321,6 +321,7 @@ export function CommunityDetail({
     const app = query.data ?? preview;
     const authorized = useAuthorizedApps();
     const revoke = useRevokeAuthorizedApp();
+    const revokeLaunch = useRevokeAuthorizedAppLaunch();
     const confirm = useConfirm();
     const qc = useQueryClient();
 
@@ -341,7 +342,8 @@ export function CommunityDetail({
     }
 
     const item = communityItem(app);
-    const mine = (authorized.data?.authorized_apps ?? []).some((a) => a.application_id === app.application_id);
+    const myAuth = (authorized.data?.authorized_apps ?? []).find((a) => a.application_id === app.application_id);
+    const mine = !!myAuth;
     const permissions = [...app.permissions.filter((p) => p.category !== "read"), ...app.permissions.filter((p) => p.category === "read")];
 
     function install() {
@@ -383,6 +385,20 @@ export function CommunityDetail({
                     <button type="button" onClick={copyLink} aria-label="Copy link" title="Copy link" className={secondaryBtn}>
                         <LinkIcon className="w-3.5 h-3.5" />
                     </button>
+                    {myAuth?.launch_campaigns ? (
+                        <button
+                            type="button"
+                            onClick={() =>
+                                confirm.show(`Stop ${app.name} from launching and pausing campaigns? It stays connected with its other access.`, async () => {
+                                    await revokeLaunch.mutateAsync(app.application_id);
+                                    toast.success("Launch access removed");
+                                })
+                            }
+                            className={secondaryBtn}
+                        >
+                            Stop launching
+                        </button>
+                    ) : null}
                     {mine ? (
                         <button
                             type="button"

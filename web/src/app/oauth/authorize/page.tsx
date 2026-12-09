@@ -9,6 +9,8 @@ import { DashboardImage } from "@/components/ui/dashboard-image";
 import React from "react";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import { CheckIcon, ExternalLinkIcon, MinusIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { cn } from "@/lib/utils";
 
 import getAuthorizeDetails from "@/lib/api/client/app/oauth/getAuthorizeDetails";
 import authorizeConsent from "@/lib/api/client/app/oauth/authorizeConsent";
@@ -62,6 +64,8 @@ export default function OAuthConsentPage() {
     const [error, setError] = React.useState<string | null>(null);
     const [loading, setLoading] = React.useState(true);
     const [submitting, setSubmitting] = React.useState(false);
+    // Launching sends real mail, so the member opts in here; it starts unticked.
+    const [launch, setLaunch] = React.useState(false);
 
     React.useEffect(() => {
         let cancelled = false;
@@ -95,6 +99,7 @@ export default function OAuthConsentPage() {
                 state: params.state ?? "",
                 code_challenge: params.code_challenge ?? "",
                 code_challenge_method: params.code_challenge_method ?? "",
+                ...(info.launch_campaigns?.allowed && launch ? { launch_campaigns: true } : {}),
             });
             if (!isSafeRedirect(redirect_url)) {
                 setError("This app's redirect URL is not allowed.");
@@ -205,6 +210,32 @@ export default function OAuthConsentPage() {
                         </li>
                     ))}
                 </ul>
+                {info.launch_campaigns && (
+                    <label
+                        className={cn(
+                            "mt-4 flex items-start gap-2.5 rounded-lg border border-slate-200 px-3 py-2.5",
+                            info.launch_campaigns.allowed ? "cursor-pointer hover:bg-slate-50" : "cursor-not-allowed",
+                        )}
+                    >
+                        <Checkbox
+                            tone="slate"
+                            className="mt-0.5"
+                            checked={launch && info.launch_campaigns.allowed}
+                            disabled={!info.launch_campaigns.allowed || submitting}
+                            onChange={(e) => setLaunch(e.target.checked)}
+                        />
+                        <span className="min-w-0">
+                            <span className={cn("block text-[12.5px] font-medium", info.launch_campaigns.allowed ? "text-slate-800" : "text-slate-400")}>
+                                Launch and pause campaigns
+                            </span>
+                            <span className="block text-[11.5px] leading-relaxed text-slate-500">
+                                {info.launch_campaigns.allowed
+                                    ? "Lets it start campaigns, which sends real email to your leads, and pause them. Leave this off to keep launching in your hands. You can withdraw it later."
+                                    : "Your role in this workspace cannot launch campaigns, so this app cannot either."}
+                            </span>
+                        </span>
+                    </label>
+                )}
                 {info.withheld_scopes.length > 0 && (
                     <div className="mt-4">
                         <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 mb-2">Not included</div>

@@ -44,7 +44,7 @@ Add the server with just its URL, and the client runs the OAuth flow on first us
 ```
 
 <Callout type="info" title="What you are approving">
-The consent screen marks a self-registered client as **Not affiliated with Warmbly**, names where approving sends access, and shows exactly which scopes the client will get: the ones it asks for that your role in the workspace covers, so a connected client never does more than you could yourself. Sending real mail is never one of them: `SEND_CAMPAIGNS` and API-key management are excluded from OAuth-connected MCP clients by design, and the assistant only ever drafts. You can revoke a connected client at any time from your dashboard under connected apps.
+The consent screen marks a self-registered client as **Not affiliated with Warmbly**, names where approving sends access, and shows exactly which scopes the client will get: the ones it asks for that your role in the workspace covers, so a connected client never does more than you could yourself. API-key management is never one of them. Launching campaigns is not included by default either: the screen has a separate **Launch and pause campaigns** option, unticked, and only when you tick it does the client get `SEND_CAMPAIGNS`, which lets `set_campaign_status` start and pause campaigns. Nothing else changes with it: replies and new emails are still only drafted. The option is greyed out when your role cannot launch campaigns. You can withdraw launch access later without disconnecting the client, or revoke the client entirely, from **Settings > OAuth apps > Authorized apps** in your dashboard.
 </Callout>
 
 ## Connect with an API key
@@ -215,7 +215,7 @@ Six tools give a client the same understanding of the product a person gets from
 
 Two form surfaces are deliberately absent: brand-asset uploads (logo, cover, background) are multipart images with dimension and MIME limits that a tool call cannot express, and the custom forms domain is workspace-wide branding behind a DNS check, so it lives in settings rather than in a tool.
 
-Rate limits apply to MCP calls exactly as they do to the rest of the API (per-key for API keys, per-user for OAuth tokens). `SEND_CAMPAIGNS` appears in the table because `set_campaign_status` and the placement tools need it. A self-registered MCP client is never granted it, so only an API key or app that holds the scope can start or stop a campaign over MCP. Tools that send a message to a recipient (`send_reply`, `compose_email`) are never exposed over the MCP transport regardless of scope.
+Rate limits apply to MCP calls exactly as they do to the rest of the API (per-key for API keys, per-user for OAuth tokens). `SEND_CAMPAIGNS` appears in the table because `set_campaign_status` and the placement tools need it. A self-registered MCP client holds it only when the approving member ticked **Launch and pause campaigns** on the consent screen; otherwise only an API key or app that holds the scope can start or stop a campaign over MCP. The placement tools are send-class, so they stay off the MCP transport whatever the credential holds. Tools that send a message to a recipient (`send_reply`, `compose_email`) are never exposed over the MCP transport regardless of scope.
 
 Tools that return a secret (`create_webhook` and `rotate_webhook_secret`) return it to the MCP client that called them, which is the caller asking for it. The in-product assistant never sees these values.
 

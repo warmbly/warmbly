@@ -22,6 +22,17 @@ type AuthorizeRequest struct {
 	State               string
 	CodeChallenge       string
 	CodeChallengeMethod string
+	// LaunchCampaigns is the member ticking the launch opt-in on the consent screen.
+	LaunchCampaigns bool
+}
+
+// LaunchScope is granted only when the approving member ticks it, never by a request alone.
+const LaunchScope = models.APIPermSendCampaigns
+
+// LaunchOption is the consent screen's opt-in to let the client start and pause campaigns.
+type LaunchOption struct {
+	// Allowed is false when the member's role cannot launch campaigns, so the app cannot either.
+	Allowed bool `json:"allowed"`
 }
 
 // ConsentInfo is what the dashboard consent screen renders: who is asking, for
@@ -44,6 +55,8 @@ type ConsentInfo struct {
 	Verified bool `json:"verified"`
 	// SelfRegistered is a client that registered itself (RFC 7591), so nobody vouches for its name.
 	SelfRegistered bool `json:"self_registered"`
+	// LaunchCampaigns is offered unticked; nil when this client cannot be offered it.
+	LaunchCampaigns *LaunchOption `json:"launch_campaigns,omitempty"`
 }
 
 // TokenResponse is the /token success body (RFC 6749 §5.1).
@@ -66,10 +79,20 @@ type AccessClaims struct {
 	Member *models.OrganizationMember
 }
 
-// grantableScopes narrows a request to what an app may hold and the member's role covers.
-func grantableScopes(requested, roleCap uint64) (granted, withheld uint64) {
-	granted = requested & roleCap & models.AppGrantableScopes
-	return granted, requested &^ granted
+// launchOffered reports whether consent may offer the launch opt-in: a self-registered client, or an app that asked for it.
+func launchOffered(app *models.OAuthApplication, requested uint64) bool {
+	return app.DynamicallyRegistered || requested&LaunchScope != 0
+}
+
+// grantableScopes narrows a request to what an app may hold and the member's role covers, adding launch only when ticked.
+func grantableScopes(app *models.OAuthApplication, requested, roleCap uint64, launch bool) (granted, withheld uint64) {
+	base := requested &^ LaunchScope
+	granted = base & roleCap & models.AppGrantableScopes
+	withheld = base &^ granted
+	if launch && launchOffered(app, requested) && roleCap&LaunchScope != 0 {
+		granted |= LaunchScope
+	}
+	return granted, withheld
 }
 
 // AuthorizeDetails validates the authorize request and returns consent info for
@@ -79,8 +102,12 @@ func (s *Service) AuthorizeDetails(ctx context.Context, roleCap uint64, req Auth
 	if err != nil {
 		return nil, err
 	}
-	granted, withheld := grantableScopes(requested, roleCap)
-	if granted == 0 {
+	granted, withheld := grantableScopes(app, requested, roleCap, false)
+	var launch *LaunchOption
+	if launchOffered(app, requested) {
+		launch = &LaunchOption{Allowed: roleCap&LaunchScope != 0}
+	}
+	if granted == 0 && (launch == nil || !launch.Allowed) {
 		return nil, errNothingGrantable()
 	}
 	// Rows written before the website rule existed are re-checked on the way out.
@@ -98,17 +125,18 @@ func (s *Service) AuthorizeDetails(ctx context.Context, roleCap uint64, req Auth
 		verified = featured
 	}
 	return &ConsentInfo{
-		ClientID:       app.ClientID,
-		Name:           name,
-		Description:    app.Description,
-		LogoURL:        app.LogoURL,
-		WebsiteURL:     website,
-		RedirectURI:    req.RedirectURI,
-		Scopes:         ScopeList(granted),
-		WithheldScopes: ScopeList(withheld),
-		State:          req.State,
-		Verified:       verified,
-		SelfRegistered: app.DynamicallyRegistered,
+		ClientID:        app.ClientID,
+		Name:            name,
+		Description:     app.Description,
+		LogoURL:         app.LogoURL,
+		WebsiteURL:      website,
+		RedirectURI:     req.RedirectURI,
+		Scopes:          ScopeList(granted),
+		WithheldScopes:  ScopeList(withheld),
+		State:           req.State,
+		Verified:        verified,
+		SelfRegistered:  app.DynamicallyRegistered,
+		LaunchCampaigns: launch,
 	}, nil
 }
 
@@ -120,7 +148,7 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	if err != nil {
 		return "", err
 	}
-	scopes, _ := grantableScopes(requested, roleCap)
+	scopes, _ := grantableScopes(app, requested, roleCap, req.LaunchCampaigns)
 	if scopes == 0 {
 		return "", errNothingGrantable()
 	}

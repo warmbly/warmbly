@@ -85,8 +85,11 @@ func TestConsentGrantsOnlyWhatTheMembersRoleCovers(t *testing.T) {
 	if len(info.Scopes) != 1 || info.Scopes[0] != "read_contacts" {
 		t.Errorf("scopes = %v, want [read_contacts]", info.Scopes)
 	}
-	if len(info.WithheldScopes) != 3 {
-		t.Errorf("withheld = %v, want write_contacts, send_campaigns and api_keys", info.WithheldScopes)
+	if len(info.WithheldScopes) != 2 {
+		t.Errorf("withheld = %v, want write_contacts and api_keys", info.WithheldScopes)
+	}
+	if info.LaunchCampaigns == nil || info.LaunchCampaigns.Allowed {
+		t.Errorf("launch = %+v, want offered and not allowed", info.LaunchCampaigns)
 	}
 	if info.WebsiteURL != "" {
 		t.Errorf("website %q was not re-validated", info.WebsiteURL)

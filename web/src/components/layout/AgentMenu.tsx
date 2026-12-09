@@ -191,6 +191,14 @@ function Connected({ apps, copied, flash, onCopy, onNavigate }: { apps: OAuthAut
                         >
                             <AppMark name={a.name} logoUrl={a.logo_url} size={28} />
                             <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-slate-900">{a.name}</span>
+                            {a.launch_campaigns && (
+                                <span
+                                    title="Can launch and pause campaigns"
+                                    className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-700 ring-1 ring-amber-200"
+                                >
+                                    Launches
+                                </span>
+                            )}
                             <span className="shrink-0 text-[11.5px] text-slate-400">
                                 {a.last_used_at ? `Used ${timeAgo(a.last_used_at)}` : "Not used yet"}
                             </span>
