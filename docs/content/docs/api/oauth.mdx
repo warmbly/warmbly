@@ -161,7 +161,11 @@ curl "https://api.warmbly.com/v1/campaigns" \
 
 ### 5. Refresh when it expires
 
-Access tokens last one hour. Exchange the refresh token for a new pair before or after expiry. Refresh tokens **rotate**: the old one stops working the moment a new pair is issued, so always store the latest one. Presenting a refresh token that was already exchanged (two workers refreshing in parallel, a retry with the old token, or a replay) **revokes the grant**, so the user has to authorize again ([RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). Serialize refreshes per grant.
+Access tokens last one hour. Exchange the refresh token for a new pair before or after expiry. Refresh tokens **rotate**: each exchange issues a new pair, so always store the latest one.
+
+For 30 seconds after a refresh token is exchanged, presenting it again from the same client returns the same pair that exchange issued: the identical access and refresh tokens, not another new pair, and the grant stays live. Two sessions or workers that refresh the same token at once, or a retry after a lost response, therefore end up holding one shared pair. `expires_in` on a repeated answer counts down from the original exchange.
+
+Outside that window, presenting a refresh token that was already exchanged **revokes the grant**, so the user has to authorize again ([RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). Only the token the latest exchange replaced gets the window; an older one is refused with `invalid_grant`. Keep refreshes for one grant close together or serialized, and share the newest refresh token between sessions.
 
 ```bash
 curl -X POST "https://api.warmbly.com/v1/oauth/token" \
@@ -173,7 +177,7 @@ curl -X POST "https://api.warmbly.com/v1/oauth/token" \
 
 ### Revoke
 
-Revoke an access or refresh token (and the grant behind it) when the user disconnects:
+Revoke an access or refresh token (and the grant behind it) when the user disconnects. Send the current refresh token or access token. The refresh token the latest exchange replaced also revokes the grant for 30 seconds after that exchange, since it can still return the new pair; an older one does not:
 
 ```bash
 curl -X POST "https://api.warmbly.com/v1/oauth/revoke" \
@@ -183,6 +187,8 @@ curl -X POST "https://api.warmbly.com/v1/oauth/revoke" \
 ```
 
 Users can also revoke your app themselves, and members who manage the workspace's credentials (`manage_api_keys` or `manage_settings`) can revoke any member's authorization under **Settings -> OAuth apps -> Authorized apps**. Either invalidates every token that member's authorization issued. A user who is removed from a workspace loses every authorization they granted in it the same way, so expect `invalid_grant` on the next refresh.
+
+A revocation by the member, by a credentials manager, by the app itself or for refresh-token reuse is recorded in the workspace audit log as an `oauth_authorization` entry with action `revoke`, the app as its entity, and `user_id` and `reason` in its metadata. No token is written to the log. `reason` is `member_revoked` (the member revoked the app), `workspace_revoked` (a credentials manager revoked it for a member), `client_revoked` (the app called the revoke endpoint) or `refresh_token_reuse` (a replaced refresh token was presented after the 30-second window). A reuse or client revocation has no acting member, so the log shows it as System. Grants ended because the member left the workspace (`member_removed`), changed their password (`password_changed`) or by an instance operator (`operator_revoked`) record that reason on the grant but are not written to the workspace audit log; an operator's revocation is in the instance's admin audit log.
 
 The signed-in member's own authorizations in the workspace are at `GET /oauth/authorized-apps` (session only), which returns `{"authorized_apps": [...]}` with `application_id`, `name`, `logo_url`, `website_url`, `scopes`, `authorized_at`, `last_used_at`, `self_registered` and `launch_campaigns` (true when the member let the app launch campaigns). `self_registered` is true for a client that registered itself, which is how MCP agents connect, and the dashboard header lists those as the member's agents.
 
@@ -200,7 +206,7 @@ Session-only endpoints for the people who manage a workspace's credentials. Both
 | --- | --- | --- |
 | Authorization code | 10 minutes | Single use, PKCE-bound |
 | Access token | 1 hour | Bearer, carries the granted scopes, capped by the member's current role |
-| Refresh token | 90 days | Rotates on every use; a reused one revokes the grant |
+| Refresh token | 90 days | Rotates on every use; the token the latest rotation replaced returns the same pair within 30 seconds and revokes the grant after that; any older token is refused with `invalid_grant` |
 
 A grant whose refresh token has expired no longer counts as an install: it does not receive app webhooks and is not counted in directory installs or listed among authorized apps.
 

@@ -275,7 +275,8 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 }
 
 // RefreshToken handles grant_type=refresh_token with rotation: the presented
-// refresh token is consumed and a fresh access+refresh pair issued.
+// refresh token is consumed and a fresh access+refresh pair issued. Within
+// OAuthRefreshReuseGrace the replaced token answers with that same pair.
 func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refreshToken string) (*TokenResponse, error) {
 	app, err := s.authenticateClient(ctx, clientID, clientSecret)
 	if err != nil {
@@ -286,8 +287,12 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 		return nil, errServer("token lookup failed")
 	}
 	if g == nil {
-		// A refresh token the grant already rotated away from was replayed: end the grant (RFC 9700 4.14.2).
-		if revoked, rerr := s.repo.RevokeGrantByPreviousRefresh(ctx, app.ID, hashToken(refreshToken)); rerr == nil && revoked {
+		if resp, rerr := s.replayRotation(ctx, app.ID, refreshToken); resp != nil || rerr != nil {
+			return resp, rerr
+		}
+		// A refresh token the grant rotated away from was replayed after the grace: end the grant (RFC 9700 4.14.2).
+		if revoked, rerr := s.repo.RevokeGrantByPreviousRefresh(ctx, app.ID, hashToken(refreshToken)); rerr == nil && len(revoked) > 0 {
+			s.auditRevoked(ctx, revoked, models.OAuthRevokedRefreshReuse)
 			s.ReconcileAppEndpoints(ctx, app.ID)
 		}
 		return nil, errInvalidGrant("invalid refresh token")
@@ -312,13 +317,22 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 	}
 	accessExp := time.Now().UTC().Add(models.OAuthAccessTokenTTL)
 	refreshExp := time.Now().UTC().Add(models.OAuthRefreshTokenTTL)
-	rotated, err := s.repo.RotateGrantTokens(ctx, g.ID, g.RefreshTokenHash, hashToken(access), hashToken(refresh), accessExp, &refreshExp)
+	sealed, err := sealReplay(g.ID, refreshToken, replayPair{Access: access, Refresh: refresh})
+	if err != nil {
+		return nil, errServer("could not mint token")
+	}
+	rotated, err := s.repo.RotateGrantTokens(ctx, g.ID, g.RefreshTokenHash, hashToken(access), hashToken(refresh), sealed, accessExp, &refreshExp)
 	if err != nil {
 		return nil, errServer("could not rotate token")
 	}
 	if !rotated {
-		// A refresh token presented twice ends the grant (RFC 9700 4.14.2).
-		if rerr := s.repo.RevokeGrant(ctx, g.ID); rerr == nil {
+		// A concurrent refresh of the same token won the swap: answer with the pair it issued.
+		if resp, rerr := s.replayRotation(ctx, app.ID, refreshToken); resp != nil || rerr != nil {
+			return resp, rerr
+		}
+		// A refresh token presented twice outside the grace ends the grant (RFC 9700 4.14.2).
+		if revoked, rerr := s.repo.RevokeGrant(ctx, g.ID, models.OAuthRevokedRefreshReuse); rerr == nil && revoked != nil {
+			s.auditRevoked(ctx, []models.OAuthRevokedGrant{*revoked}, models.OAuthRevokedRefreshReuse)
 			s.ReconcileAppEndpoints(ctx, g.ApplicationID)
 		}
 		return nil, errInvalidGrant("invalid refresh token")
@@ -339,9 +353,11 @@ func (s *Service) RevokeToken(ctx context.Context, clientID, clientSecret, token
 	if err != nil {
 		return err
 	}
-	if err := s.repo.RevokeGrantByTokenHash(ctx, app.ID, hashToken(token)); err != nil {
+	revoked, err := s.repo.RevokeGrantByTokenHash(ctx, app.ID, hashToken(token))
+	if err != nil {
 		return err
 	}
+	s.auditRevoked(ctx, revoked, models.OAuthRevokedByClient)
 	// The org may have lost its last grant — reconcile removes its app endpoint.
 	s.ReconcileAppEndpoints(ctx, app.ID)
 	return nil

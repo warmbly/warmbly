@@ -90,6 +90,29 @@ type Service struct {
 	// cache backs the per-IP rate limit on the open Dynamic Client Registration
 	// endpoint. Optional: nil disables the limit (fails open).
 	cache *cache.Cache
+	audit GrantAuditor
+}
+
+// GrantAuditor records a revocation no member asked for in the workspace's activity log. Satisfied by audit.AuditService.
+type GrantAuditor interface {
+	LogAction(ctx context.Context, orgID, actorID uuid.UUID, action models.AuditAction, entityType models.AuditEntityType, entityID *uuid.UUID, ipAddress, userAgent string, changes, metadata map[string]string)
+}
+
+// WireAudit makes reuse and client revocations appear in the workspace's activity log.
+func (s *Service) WireAudit(a GrantAuditor) {
+	s.audit = a
+}
+
+// auditRevoked logs each revoked grant against its app, attributed to the member who authorized it, with no token material.
+func (s *Service) auditRevoked(ctx context.Context, revoked []models.OAuthRevokedGrant, reason models.OAuthGrantRevokeReason) {
+	if s.audit == nil {
+		return
+	}
+	for _, g := range revoked {
+		appID := g.ApplicationID
+		s.audit.LogAction(ctx, g.OrganizationID, uuid.Nil, models.AuditActionRevoke, models.AuditEntityOAuthAuthorization, &appID, "", "", nil,
+			map[string]string{"user_id": g.UserID.String(), "reason": string(reason)})
+	}
 }
 
 func NewService(repo repository.OAuthRepository, c *cache.Cache) *Service {
@@ -425,8 +448,8 @@ func (s *Service) ListWorkspaceAuthorizations(ctx context.Context, orgID uuid.UU
 	return s.repo.ListWorkspaceAuthorizations(ctx, orgID)
 }
 
-func (s *Service) RevokeAuthorization(ctx context.Context, orgID, userID, appID uuid.UUID) error {
-	if err := s.repo.RevokeAuthorization(ctx, orgID, userID, appID); err != nil {
+func (s *Service) RevokeAuthorization(ctx context.Context, orgID, userID, appID uuid.UUID, reason models.OAuthGrantRevokeReason) error {
+	if err := s.repo.RevokeAuthorization(ctx, orgID, userID, appID, reason); err != nil {
 		return err
 	}
 	// The org may have lost its last grant for this app — reconcile its endpoint.
