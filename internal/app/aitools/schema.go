@@ -16,6 +16,17 @@ func objectSchema(props map[string]any, required ...string) map[string]any {
 	return s
 }
 
+// mergeProps joins property maps; a later key replaces an earlier one.
+func mergeProps(parts ...map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, p := range parts {
+		for k, v := range p {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
 }

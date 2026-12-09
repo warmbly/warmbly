@@ -3,6 +3,8 @@ package aitools
 import (
 	"context"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -67,6 +69,20 @@ func (d Deps) registerInboxActionTools(r *Registry) {
 	})
 
 	r.Register(Tool{
+		Name: "move_threads",
+		Description: "File whole conversations into archive or trash, or back into the inbox, on Warmbly and in the mailboxes themselves. " +
+			"Up to 500 threads a call; thread ids come from list_threads.",
+		InputSchema: objectSchema(map[string]any{
+			"thread_ids": arrProp("The thread ids to move, at most 500.", strProp("Thread id.")),
+			"folder":     enumProp("Where the threads go.", models.FolderArchive, models.FolderTrash, models.FolderInbox),
+		}, "thread_ids", "folder"),
+		Risk:            generation.RiskWrite,
+		RequiredOrgPerm: models.PermAccessUnibox,
+		RequiredAPIPerm: models.APIPermWriteUnibox,
+		Handler:         d.moveThreads,
+	})
+
+	r.Register(Tool{
 		Name:            "list_scheduled_sends",
 		Description:     "List the workspace's queued (not-yet-sent) outbound messages, with their task ids.",
 		InputSchema:     objectSchema(map[string]any{}),
@@ -125,6 +141,40 @@ func (d Deps) markThreadSeen(ctx context.Context, inv Invocation, args json.RawM
 		return "", fromErrx(xerr)
 	}
 	return jsonResult(map[string]any{"ok": true, "updated": len(ids), "seen": seen})
+}
+
+// moveThreads files conversations the way PATCH /unibox/folder does, audited so teammates' lists follow.
+func (d Deps) moveThreads(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
+	if err := d.requireUnibox(ctx, inv); err != nil {
+		return "", err
+	}
+	in, err := decodeArgs[struct {
+		ThreadIDs []string `json:"thread_ids"`
+		Folder    string   `json:"folder"`
+	}](args)
+	if err != nil {
+		return "", err
+	}
+	ids := make([]string, 0, len(in.ThreadIDs))
+	for _, id := range in.ThreadIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return "", ErrInvalidArgs
+	}
+	data := &models.MoveFolder{ThreadIDs: ids, Folder: in.Folder}
+	if _, xerr := d.Unibox.MoveFolderBulk(ctx, inv.OrgID, data); xerr != nil {
+		return "", fromErrx(xerr)
+	}
+	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityUnibox, nil, map[string]string{
+		"action":   "move_folder",
+		"folder":   in.Folder,
+		"messages": "0",
+		"threads":  strconv.Itoa(len(ids)),
+	})
+	return jsonResult(map[string]any{"ok": true, "folder": in.Folder, "threads": len(ids)})
 }
 
 func (d Deps) setThreadLabels(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {

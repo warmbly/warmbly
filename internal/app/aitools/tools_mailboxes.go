@@ -3,6 +3,7 @@ package aitools
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/errx"
@@ -20,8 +21,9 @@ func (d Deps) registerMailboxTools(r *Registry) {
 	}
 
 	r.Register(Tool{
-		Name:        "get_mailbox",
-		Description: "Get one sender mailbox's full configuration (status, sending limits, warmup settings, signature).",
+		Name: "get_mailbox",
+		Description: "Get one sender mailbox's full configuration (status, sending limits, warmup settings, signature). " +
+			"signature_appended says whether its signature is added under every campaign and inbox email it sends.",
 		InputSchema: objectSchema(map[string]any{
 			"email_account_id": strProp("The mailbox UUID (from list_mailboxes)."),
 		}, "email_account_id"),
@@ -33,11 +35,15 @@ func (d Deps) registerMailboxTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "update_mailbox",
-		Description: "Update a mailbox's settings: display name, reply-to, cold-send cap (campaign_limit), minimum gap between sends, status, warmup parameters, and whether another service warms it. Only provided fields change.",
+		Description: "Update a mailbox's settings: display name, reply-to, signature, cold-send cap (campaign_limit), minimum gap between sends, status, warmup parameters, and whether another service warms it. Only provided fields change.",
 		InputSchema: objectSchema(map[string]any{
-			"email_account_id":      strProp("The mailbox UUID."),
-			"name":                  strProp("Display name."),
-			"reply_to":              strProp("Reply-to address."),
+			"email_account_id": strProp("The mailbox UUID."),
+			"name":             strProp("Display name."),
+			"reply_to":         strProp("Reply-to address."),
+			"signature_html":   strProp("Signature added under HTML email, as HTML such as <p>Best,<br>Ana</p>. An empty string removes it."),
+			"signature_plain":  strProp("Signature added under plain-text email, as plain text with \\n line breaks. An empty string removes it."),
+			"signature_sync": boolProp("Append the signature to every campaign and inbox email this mailbox sends. " +
+				"Set both signature_html and signature_plain when turning it on, since a campaign sends both parts."),
 			"status":                enumProp("Mailbox status. inactive switches the mailbox off entirely: no sending, warmup or sync. To stop only cold sending, use set_mailbox_send_hold.", "active", "inactive"),
 			"campaign_limit":        intProp("Cold-email safety ceiling across all campaigns, 0 to 5000, default 50. Separate from the configurable daily sending-plan target (new mailboxes: 28-32/day, about 30). The lower limit wins."),
 			"min_wait_time":         intProp("Minimum seconds between sends."),
@@ -152,7 +158,8 @@ func (d Deps) getMailbox(ctx context.Context, inv Invocation, args json.RawMessa
 	if xerr != nil {
 		return "", fromErrx(xerr)
 	}
-	return jsonResult(mb)
+	appended := mb.SignatureSync && (strings.TrimSpace(mb.SignatureHTML) != "" || strings.TrimSpace(mb.SignaturePlain) != "")
+	return withFields(mb, map[string]any{"signature_appended": appended})
 }
 
 func (d Deps) updateMailbox(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
@@ -160,6 +167,9 @@ func (d Deps) updateMailbox(ctx context.Context, inv Invocation, args json.RawMe
 		EmailAccountID  string  `json:"email_account_id"`
 		Name            *string `json:"name"`
 		ReplyTo         *string `json:"reply_to"`
+		SignatureHTML   *string `json:"signature_html"`
+		SignaturePlain  *string `json:"signature_plain"`
+		SignatureSync   *bool   `json:"signature_sync"`
 		Status          *string `json:"status"`
 		CampaignLimit   *int    `json:"campaign_limit"`
 		MinWaitTime     *int    `json:"min_wait_time"`
@@ -185,6 +195,9 @@ func (d Deps) updateMailbox(ctx context.Context, inv Invocation, args json.RawMe
 	upd := &models.UpdateEmail{
 		Name:                in.Name,
 		ReplyTo:             in.ReplyTo,
+		SignatureHTML:       in.SignatureHTML,
+		SignaturePlain:      in.SignaturePlain,
+		SignatureSync:       in.SignatureSync,
 		Status:              in.Status,
 		CampaignLimit:       in.CampaignLimit,
 		MinWaitTime:         in.MinWaitTime,

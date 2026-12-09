@@ -150,9 +150,11 @@ type ReplyDraftStore interface {
 func BuildRegistry(d Deps) *Registry {
 	r := NewRegistry()
 	d.registerContactTools(r)
+	d.registerBulkContactTools(r)
 	d.registerCRMTools(r)
 	d.registerCampaignTools(r)
 	d.registerSequenceTools(r)
+	d.registerCampaignPreviewTools(r)
 	d.registerSegmentTools(r)
 	d.registerFormTools(r)
 	d.registerSuppressionTools(r)
@@ -172,6 +174,7 @@ func BuildRegistry(d Deps) *Registry {
 	d.registerSkillTools(r)
 	d.registerIntegrationTools(r)
 	d.registerKnowledgeTools(r)
+	d.registerInstanceTools(r)
 	// Advisor tools are registered separately, after the advisor service is
 	// constructed against this registry (see aitools.RegisterAdvisorTools).
 	return r
@@ -214,6 +217,22 @@ func jsonResult(v any) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// withFields is v's JSON object with extra keys added beside its own.
+func withFields(v any, extra map[string]any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	out := map[string]any{}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return "", err
+	}
+	for k, x := range extra {
+		out[k] = x
+	}
+	return jsonResult(out)
 }
 
 // fromErrx converts a service *errx.Error into a plain error for the tool

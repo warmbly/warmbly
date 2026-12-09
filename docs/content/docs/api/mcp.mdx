@@ -115,6 +115,16 @@ The draft answers the thread's newest message. When someone else sent it, the re
 
 Campaign names are 3 to 50 bytes and descriptions at most 300, and the tool schemas carry both limits. Merge variables in a subject or body are Go template actions with a leading dot: `{{.FirstName}}`, `{{.LastName}}`, `{{.Email}}`, `{{.Company}}`, `{{.Phone}}`, the sending mailbox as `{{.Sender.FirstName}}`, and a contact custom field as `{{.key}}` with the key exactly as stored. Custom field keys are case-sensitive. See [Personalization](/guides/expressions/) for fallbacks, conditions and helpers. Segment conditions take the operator names `GET /segments/fields` lists, and also accept `eq`, `ne`, `ge` and `le`.
 
+### Schedules, signatures and previews
+
+`update_campaign` sets the schedule. `timezone` is an IANA zone such as `Europe/Paris`, and an empty string follows the workspace timezone. Sending days and hours are either `days` with `start_time` and `end_time`, which puts one window on each of those days, or `schedule_windows`, which takes each weekday's windows as `HH:MM` pairs (`24:00` ends at midnight) and replaces the whole week. `days` is a list of weekday names (`["monday", "friday"]`) or the stored bitmask, where bit 0 is Monday and bit 6 is Sunday, so `31` is Monday to Friday. `get_campaign` answers with `effective_timezone`, the zone in use, and `sending_schedule`, the windows the campaign sends on by weekday.
+
+`update_mailbox` takes `signature_html`, `signature_plain` and `signature_sync`, which adds the signature under every campaign and inbox email the mailbox sends. `get_mailbox` reports `signature_appended`, true when sync is on and a signature is set.
+
+`preview_campaign_step` renders a step for one of your contacts through the same preview the step editor uses: subject, HTML and plain body with merge variables filled in, then the sender's signature and the campaign's opt-out footer, plus `unresolved` for tokens that did not render and `errors` for template mistakes that block sending. It uses the campaign's first enabled sender unless you pass `account_id`, and sends nothing.
+
+`add_contacts` takes up to 500 contacts with their custom fields and runs them through the contact importer, so one bad row fails alone. Each row comes back `imported`, `updated`, `skipped` or `failed`, with its contact id or the reason. `on_existing` chooses whether an address the workspace already has is updated (the default) or skipped, and an empty field never clears a stored one.
+
 ### Tool discovery
 
 `tools/list` returns a core set of tools plus two discovery tools, so a client with a tool limit (Cursor, for example) never reaches it however many scopes you grant:
@@ -153,6 +163,7 @@ Six tools give a client the same understanding of the product a person gets from
 | `list_placement_batches` / `get_placement_batch` | Placement batches, their progress, and placement by sending domain, sending provider and recipient provider | `READ_ANALYTICS` |
 | `run_placement_batch` | Run the same placement test from a campaign's senders or the whole workspace, optionally sampled. Signed-in members only: an API key starts a batch with `POST /placement/batches`, which applies the key's mailbox limits | `SEND_CAMPAIGNS` |
 | `add_contact` / `delete_contact` | Create or delete a contact | `WRITE_CONTACTS` |
+| `add_contacts` | Create or update up to 500 contacts with custom fields, answering each row with its status and contact id | `WRITE_CONTACTS` |
 | `bulk_edit_contacts` | Label or subscribe many contacts at once | `BULK_CONTACTS` |
 | `get_contact_timeline` / `get_contact_sent_emails` | Read a contact's activity and sent mail | `READ_CONTACTS` |
 | `list_segments` / `get_segment` / `list_segment_fields` | Read saved audiences, and the fields a condition can name | `READ_CONTACTS` |
@@ -176,8 +187,9 @@ Six tools give a client the same understanding of the product a person gets from
 | `update_contact_note` / `delete_contact_note` | Edit or delete a note | `WRITE_CRM` |
 | `create_pipeline` / `update_pipeline` / `delete_pipeline` | Manage CRM pipelines | `WRITE_CRM` |
 | `create_pipeline_stage` / `update_pipeline_stage` / `delete_pipeline_stage` | Manage pipeline stages | `WRITE_CRM` |
-| `get_campaign` / `list_campaign_senders` / `get_campaign_logs` | Read a campaign's config, senders, and logs | `READ_CAMPAIGNS` |
-| `update_campaign` / `delete_campaign` | Edit or delete a campaign | `WRITE_CAMPAIGNS` |
+| `get_campaign` / `list_campaign_senders` / `get_campaign_logs` | Read a campaign's config (with its `effective_timezone` and weekly `sending_schedule`), senders, and logs | `READ_CAMPAIGNS` |
+| `preview_campaign_step` | Render a step for a real contact as it would be sent, with signature, opt-out footer and unresolved variables | `READ_CAMPAIGNS` and `READ_CONTACTS` |
+| `update_campaign` / `delete_campaign` | Edit a campaign, including its timezone, days, hours and weekly windows, or delete it | `WRITE_CAMPAIGNS` |
 | `set_campaign_senders` / `verify_campaign_tracking_domain` | Set senders, verify tracking domain | `WRITE_CAMPAIGNS` |
 | `list_campaign_steps` | Read a campaign's sequence steps | `READ_CAMPAIGNS` |
 | `add_campaign_step` / `update_campaign_step` / `delete_campaign_step` | Edit a campaign's sequence steps | `WRITE_CAMPAIGNS` |
@@ -186,8 +198,9 @@ Six tools give a client the same understanding of the product a person gets from
 | `list_scheduled_sends` | List queued outbound messages | `READ_UNIBOX` |
 | `mark_thread_seen` / `set_thread_labels` | Mark seen, set thread labels | `WRITE_UNIBOX` |
 | `snooze_thread` / `unsnooze_thread` / `cancel_scheduled_send` | Snooze a thread, cancel a queued send | `WRITE_UNIBOX` |
-| `get_mailbox` / `get_warmup_ban_status` | Read a mailbox's config and warmup standing | `READ_EMAILS` |
-| `update_mailbox` / `set_mailbox_warmup` / `set_mailbox_send_hold` / `set_mailbox_tracking_domain` | Edit mailbox settings, warmup, the campaign hold, tracking domain | `WRITE_EMAILS` |
+| `move_threads` | Archive or trash up to 500 threads, or move them back to the inbox | `WRITE_UNIBOX` |
+| `get_mailbox` / `get_warmup_ban_status` | Read a mailbox's config (with `signature_appended`) and warmup standing | `READ_EMAILS` |
+| `update_mailbox` / `set_mailbox_warmup` / `set_mailbox_send_hold` / `set_mailbox_tracking_domain` | Edit mailbox settings and signature, warmup, the campaign hold, tracking domain | `WRITE_EMAILS` |
 | `submit_warmup_appeal` / `disconnect_mailbox` | Appeal a warmup ban, disconnect a mailbox | `WRITE_EMAILS` |
 | `create_automation_draft` / `list_automations` / `get_automation` | Read automations, create a disabled draft | `INTEGRATIONS` |
 | `update_automation` / `set_automation_enabled` / `delete_automation` | Edit, enable, or delete an automation | `INTEGRATIONS` |
@@ -209,6 +222,7 @@ Six tools give a client the same understanding of the product a person gets from
 | `cancel_store_mailbox` / `resume_store_mailbox` | Cancel a purchased mailbox at the end of its paid month, or undo that | `MANAGE_STORE` |
 | `search_web` / `fetch_url` | Search and read public pages | `AI_AGENT` |
 | `load_skill` | Read one of your playbooks, or with no name list them | `AI_AGENT` |
+| `get_instance_info` | Whether the instance is self-hosted, and its version and commit when it is | none beyond MCP access |
 | `search_docs` / `read_doc` | Search and read the Warmbly docs | none beyond MCP access |
 | `find_api` / `describe_api` | Find an API endpoint and read its parameters and schemas | none beyond MCP access |
 | `api_read` / `api_write` | Call a documented endpoint as your credential | the endpoint's own scope |
