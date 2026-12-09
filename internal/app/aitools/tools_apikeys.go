@@ -126,8 +126,8 @@ func (d Deps) updateAPIKey(ctx context.Context, inv Invocation, args json.RawMes
 	if err != nil {
 		return "", err
 	}
-	// A session may rename a key. A key may rename one only when the result stays inside the key making the request, matching PATCH /api-keys/:id.
-	if inv.IsAPIKey {
+	// A key may edit another only within its own reach, matching PATCH /api-keys/:id. Sessions and OAuth tokens are bounded by the member's role.
+	if inv.IsAPIKey && !inv.ActsForMember {
 		if err := d.apiKeyEditWithinCaller(ctx, inv, kid); err != nil {
 			return "", err
 		}

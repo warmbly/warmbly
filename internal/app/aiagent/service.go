@@ -940,11 +940,6 @@ func strictApproval(ctx context.Context) bool {
 	return v
 }
 
-// StrictApproval reports whether WithStrictApproval marked this context.
-func StrictApproval(ctx context.Context) bool {
-	return strictApproval(ctx)
-}
-
 // PageSlack marks a session answered in Slack rather than the dashboard.
 const PageSlack = "slack"
 

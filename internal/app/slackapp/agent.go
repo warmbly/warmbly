@@ -173,11 +173,6 @@ func (s *Service) react(ctx context.Context, token, channel, ts, name string, ad
 	}
 }
 
-// resumeApprovalContext asks again for every write. A resumed turn may have read other people's text.
-func resumeApprovalContext(ctx context.Context) context.Context {
-	return aiagent.WithStrictApproval(ctx)
-}
-
 // resumeTurn continues a paused run after the owner's decision.
 func (s *Service) resumeTurn(ctx context.Context, token string, row *models.SlackAgentThread, inv aitools.Invocation, toolCallID, decision string) {
 	if s.agent == nil {
@@ -194,7 +189,7 @@ func (s *Service) resumeTurn(ctx context.Context, token string, row *models.Slac
 	}
 	defer release()
 	// What the run read before pausing is not known here, so later changes ask too.
-	ctx = resumeApprovalContext(ctx)
+	ctx = aiagent.WithStrictApproval(ctx)
 	r := s.newRenderer(token, row.ChannelID, row.ThreadTS, row.SessionID, strings.HasPrefix(row.ChannelID, "D"))
 	r.start(ctx)
 	xerr := s.agent.Resume(ctx, inv, row.SessionID, toolCallID, decision, r.emit)
