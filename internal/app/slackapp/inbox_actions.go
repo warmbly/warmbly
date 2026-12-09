@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,24 +59,30 @@ func (s *Service) resolveInbox(ctx context.Context, p *interaction, threadID str
 }
 
 // latestDraft is the newest draft for the conversation: one written in Slack,
-// else the inbox agent's pending draft.
-func (s *Service) latestDraft(ctx context.Context, orgID uuid.UUID, threadID string) string {
-	if d := s.getDraft(ctx, orgID, threadID); d != "" {
-		return d
-	}
-	if s.drafts == nil {
-		return ""
-	}
-	list, err := s.drafts.ListPendingDrafts(ctx, orgID, 100)
-	if err != nil {
-		return ""
-	}
-	for _, d := range list {
-		if d.ThreadID == threadID {
-			return d.Body
+// else the inbox agent's pending draft. files counts the pending draft's
+// attachments. The reply form sends text only, so a draft with files is not
+// offered there: sending its text would settle the draft without its files.
+// draft_reply keeps the pending draft's files, so this holds for a draft
+// written in Slack too.
+func (s *Service) latestDraft(ctx context.Context, orgID uuid.UUID, threadID string) (body string, files int) {
+	var pending string
+	if s.drafts != nil {
+		if list, err := s.drafts.ListPendingDrafts(ctx, orgID, 100); err == nil {
+			for _, d := range list {
+				if d.ThreadID == threadID {
+					pending, files = d.Body, len(d.AttachmentIDs)
+					break
+				}
+			}
 		}
 	}
-	return ""
+	if files > 0 {
+		return "", files
+	}
+	if d := s.getDraft(ctx, orgID, threadID); d != "" {
+		return d, 0
+	}
+	return pending, 0
 }
 
 // openReplyModal shows the reply form, prefilled with the latest draft.
@@ -92,19 +99,30 @@ func (s *Service) openReplyModal(ctx context.Context, p *interaction, threadID s
 	if res, err := s.threads.GetByThread(ctx, t.a.link.OrganizationID, uuid.Nil, threadID, 1, ""); err == nil && res != nil && len(res.Data) > 0 {
 		to, subject = senderAddress(res.Data[0].FromAddr), res.Data[0].Subject
 	}
-	draft := truncateRunes(s.latestDraft(ctx, t.a.link.OrganizationID, threadID), replyBodyMax)
-	if err := s.client.OpenView(ctx, t.a.token, p.TriggerID, replyModal(threadID, to, subject, draft)); err != nil {
+	body, files := s.latestDraft(ctx, t.a.link.OrganizationID, threadID)
+	draft := truncateRunes(body, replyBodyMax)
+	if err := s.client.OpenView(ctx, t.a.token, p.TriggerID, replyModal(threadID, to, subject, draft, files)); err != nil {
 		log.Warn().Err(err).Msg("slack: opening the reply modal failed")
 	}
 }
 
-func replyModal(threadID, to, subject, draft string) Block {
+// replyModal is the reply form. draftFiles > 0 means the pending draft carries
+// files Slack cannot send, so the form says so and points to the Unibox.
+func replyModal(threadID, to, subject, draft string, draftFiles int) Block {
 	meta, _ := json.Marshal(replyMeta{ThreadID: threadID})
 	input := Block{"type": "plain_text_input", "action_id": "body", "multiline": true, "max_length": replyBodyMax}
 	if draft != "" {
 		input["initial_value"] = draft
 	}
 	head := "*To:* " + escapeMrkdwn(orDash(to)) + "\n*Subject:* " + escapeMrkdwn(orDash(replySubject(subject)))
+	blocks := []Block{sectionBlock(head)}
+	if draftFiles > 0 {
+		blocks = append(blocks, sectionBlock(draftFilesNotice(threadID, draftFiles)))
+	}
+	blocks = append(blocks,
+		Block{"type": "input", "block_id": "body", "label": plainText("Message"), "element": input},
+		contextBlock("Sends as you, from the mailbox already in this conversation."),
+	)
 	return Block{
 		"type":             "modal",
 		"callback_id":      CallbackInboxReplyModal,
@@ -112,12 +130,21 @@ func replyModal(threadID, to, subject, draft string) Block {
 		"title":            plainText("Reply"),
 		"submit":           plainText("Send"),
 		"close":            plainText("Cancel"),
-		"blocks": []Block{
-			sectionBlock(head),
-			{"type": "input", "block_id": "body", "label": plainText("Message"), "element": input},
-			contextBlock("Sends as you, from the mailbox already in this conversation."),
-		},
+		"blocks":           blocks,
 	}
+}
+
+// draftFilesNotice explains why a draft with files is not prefilled.
+func draftFilesNotice(threadID string, files int) string {
+	what := "a file"
+	if files > 1 {
+		what = strconv.Itoa(files) + " files"
+	}
+	text := "The pending draft has " + what + ", which Slack can't send. Review and send it in the Unibox"
+	if u := uniboxThreadURL(threadID); u != "" {
+		text += ": <" + u + "|open the conversation>"
+	}
+	return text + ". A reply sent from here goes without the draft's files and discards the draft."
 }
 
 func orDash(s string) string {
