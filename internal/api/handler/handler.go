@@ -457,13 +457,15 @@ type Handler struct {
 	// Direct repositories used by handlers that don't yet have a
 	// service layer (avatars, etc.). Keep narrow and add a service
 	// only when business logic accumulates.
-	UserRepo           repository.UserRepository
-	OrgRepo            repository.OrganizationRepository
-	AttachmentRepo     repository.AttachmentRepository
-	EmailImageRepo     repository.EmailImageRepository
-	StorageBackendRepo repository.StorageBackendRepository
-	FleetNodeRepo      repository.FleetNodeRepository
-	FleetSettingsRepo  repository.FleetSettingsRepository
+	UserRepo       repository.UserRepository
+	OrgRepo        repository.OrganizationRepository
+	AttachmentRepo repository.AttachmentRepository
+	// UniboxAttachmentRepo stores files for unibox replies and agent drafts.
+	UniboxAttachmentRepo repository.UniboxAttachmentRepository
+	EmailImageRepo       repository.EmailImageRepository
+	StorageBackendRepo   repository.StorageBackendRepository
+	FleetNodeRepo        repository.FleetNodeRepository
+	FleetSettingsRepo    repository.FleetSettingsRepository
 
 	// Danger zone (delayed deletions for orgs & user accounts)
 	DangerZoneService dangerzone.Service

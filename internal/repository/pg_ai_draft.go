@@ -49,6 +49,20 @@ type UpsertDraftParams struct {
 	// AnswerNewest anchors the draft on the thread's newest message even when one of
 	// the workspace's mailboxes sent it, addressing that message's outside recipient.
 	AnswerNewest bool
+	// AttachmentIDs replaces the draft's files when set; nil keeps the pending draft's.
+	// The caller has already checked they are the organization's.
+	AttachmentIDs *[]uuid.UUID
+}
+
+// draftAttachments is what a write leaves on the draft: the new set when one is named, else current.
+func (p UpsertDraftParams) draftAttachments(current []uuid.UUID) []uuid.UUID {
+	if p.AttachmentIDs != nil {
+		current = *p.AttachmentIDs
+	}
+	if current == nil {
+		return []uuid.UUID{}
+	}
+	return current
 }
 
 // ReplyTarget is what a reply on a thread answers: the message, the mailbox holding
@@ -114,12 +128,12 @@ func NewAIDraftRepository(db *pgxpool.Pool) AIDraftRepository {
 
 const aiDraftCols = `id, organization_id, email_account_id, owner_user_id, thread_id, source_message_id,
 	contact_id, campaign_id, to_addr, subject, in_reply_to, body, intent_class, confidence, model, status,
-	created_at, updated_at`
+	created_at, updated_at, attachment_ids`
 
 func scanAIDraft(row pgx.Row, d *models.AIThreadDraft) error {
 	return row.Scan(&d.ID, &d.OrganizationID, &d.EmailAccountID, &d.OwnerUserID, &d.ThreadID, &d.SourceMessageID,
 		&d.ContactID, &d.CampaignID, &d.ToAddr, &d.Subject, &d.InReplyTo, &d.Body, &d.IntentClass, &d.Confidence,
-		&d.Model, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+		&d.Model, &d.Status, &d.CreatedAt, &d.UpdatedAt, &d.AttachmentIDs)
 }
 
 func (r *aiDraftRepository) CreateDraft(ctx context.Context, d *models.AIThreadDraft) error {
@@ -366,12 +380,13 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 			return nil, false, ErrDraftMailboxNotAllowed
 		}
 		var d models.AIThreadDraft
+		attachments := p.draftAttachments(cur.AttachmentIDs)
 		if !retarget {
 			if err := scanAIDraft(tx.QueryRow(ctx, `
 				UPDATE ai_thread_drafts
-				SET body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, updated_at = NOW()
+				SET body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, attachment_ids = $8, updated_at = NOW()
 				WHERE id = $1 AND organization_id = $6 AND status = 'pending'
-				RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence, orgID, subject), &d); err != nil {
+				RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence, orgID, subject, attachments), &d); err != nil {
 				return nil, false, err
 			}
 			return &d, false, tx.Commit(ctx)
@@ -387,10 +402,11 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 			UPDATE ai_thread_drafts
 			SET id = gen_random_uuid(), body = $2, model = $3, intent_class = $4, confidence = $5,
 			    source_message_id = $6, to_addr = $7, subject = $8, in_reply_to = $9,
-			    contact_id = $10, campaign_id = $11, email_account_id = $12, owner_user_id = $13, updated_at = NOW()
+			    contact_id = $10, campaign_id = $11, email_account_id = $12, owner_user_id = $13, attachment_ids = $15,
+			    updated_at = NOW()
 			WHERE id = $1 AND organization_id = $14 AND status = 'pending'
 			RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence,
-			in.id, in.party, subject, in.messageID, contactID, campaignID, in.emailID, in.ownerID, orgID), &d); err != nil {
+			in.id, in.party, subject, in.messageID, contactID, campaignID, in.emailID, in.ownerID, orgID, attachments), &d); err != nil {
 			return nil, false, err
 		}
 		return &d, false, tx.Commit(ctx)
@@ -411,6 +427,7 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		Confidence:      p.Confidence,
 		Model:           p.Model,
 		Status:          models.AIDraftPending,
+		AttachmentIDs:   p.draftAttachments(nil),
 	}
 	d.ContactID = contactForDraft(ctx, tx, orgID, in.party)
 	if d.ContactID != nil {
@@ -422,10 +439,11 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		INSERT INTO ai_thread_drafts
 			(id, organization_id, email_account_id, owner_user_id, thread_id, source_message_id,
 			 contact_id, campaign_id, to_addr, subject, in_reply_to, body, intent_class, confidence, model, status,
-			 created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17)`,
+			 created_at, updated_at, attachment_ids)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18)`,
 		d.ID, d.OrganizationID, d.EmailAccountID, d.OwnerUserID, d.ThreadID, d.SourceMessageID,
-		d.ContactID, d.CampaignID, d.ToAddr, d.Subject, d.InReplyTo, d.Body, d.IntentClass, d.Confidence, d.Model, d.Status, now)
+		d.ContactID, d.CampaignID, d.ToAddr, d.Subject, d.InReplyTo, d.Body, d.IntentClass, d.Confidence, d.Model, d.Status, now,
+		d.AttachmentIDs)
 	if isUniqueViolation(err) {
 		return nil, false, ErrDraftExists
 	}

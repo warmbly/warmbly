@@ -609,6 +609,8 @@ type UniboxReplyRequest struct {
 	// ForwardMessageID makes the send a forward of that stored message, which
 	// goes out under the body and signature.
 	ForwardMessageID string `json:"forward_message_id"`
+	// AttachmentIDs are files uploaded with POST /unibox/attachments.
+	AttachmentIDs []uuid.UUID `json:"attachment_ids"`
 }
 
 // UniboxReply schedules a reply or forward email from Unibox.
@@ -693,17 +695,18 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 	}
 
 	sendReq := &emailsend.SendEmailRequest{
-		To:          req.To,
-		CC:          req.CC,
-		BCC:         req.BCC,
-		Subject:     req.Subject,
-		BodyHTML:    req.BodyHTML,
-		BodyPlain:   req.BodyPlain,
-		InReplyTo:   inReplyTo,
-		ThreadID:    req.ThreadID,
-		SendMode:    req.SendMode,
-		ScheduledAt: req.ScheduledAt,
-		Forward:     forward,
+		To:            req.To,
+		CC:            req.CC,
+		BCC:           req.BCC,
+		Subject:       req.Subject,
+		BodyHTML:      req.BodyHTML,
+		BodyPlain:     req.BodyPlain,
+		InReplyTo:     inReplyTo,
+		ThreadID:      req.ThreadID,
+		SendMode:      req.SendMode,
+		ScheduledAt:   req.ScheduledAt,
+		Forward:       forward,
+		AttachmentIDs: req.AttachmentIDs,
 	}
 	if sendReq.SendMode == "" {
 		sendReq.SendMode = "instant"
@@ -721,6 +724,9 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 	}
 	if forward != nil {
 		audit["forwarded_message_id"] = req.ForwardMessageID
+	}
+	if len(req.AttachmentIDs) > 0 {
+		audit["attachments"] = strconv.Itoa(len(req.AttachmentIDs))
 	}
 	h.auditOrg(c, models.AuditActionSend, models.AuditEntityUnibox, &accountID, nil, audit)
 

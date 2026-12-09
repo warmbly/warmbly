@@ -895,6 +895,13 @@ var Tables = []Table{
 		Scope: scopeOrg,
 	},
 	{
+		Name: "unibox_attachments", Group: models.OrgDataGroupInbox,
+		Scope: scopeOrg,
+		Note: "Files uploaded for unibox replies and agent drafts. Bytes travel and are restored privately under this workspace's " +
+			"prefix; a reply or draft names them by id, so one imported without the inbox group refuses to send rather than going out without its files.",
+		Blobs: []BlobColumn{{Column: "s3_key", Kind: BlobKindKey}},
+	},
+	{
 		Name: "inbox_tag_results", Group: models.OrgDataGroupInbox,
 		Scope: scopeOrg + ` AND status = 'complete'`,
 		Owner: scopeOrg,

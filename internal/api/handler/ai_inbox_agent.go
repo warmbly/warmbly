@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -54,7 +55,39 @@ func (h *Handler) ListAgentDrafts(c *gin.Context) {
 		}
 		drafts = kept
 	}
+	if xerr := h.describeDraftAttachments(c, *orgID, drafts); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"data": drafts})
+}
+
+// describeDraftAttachments fills each draft's Attachments from its AttachmentIDs,
+// so a reviewer sees what an approval will send. One read covers every draft.
+func (h *Handler) describeDraftAttachments(c *gin.Context, orgID uuid.UUID, drafts []models.AIThreadDraft) *errx.Error {
+	var ids []uuid.UUID
+	for _, d := range drafts {
+		ids = append(ids, d.AttachmentIDs...)
+	}
+	if len(ids) == 0 || h.UniboxAttachmentRepo == nil {
+		return nil
+	}
+	atts, err := h.UniboxAttachmentRepo.ListByIDs(c.Request.Context(), orgID, ids)
+	if err != nil {
+		return errx.InternalError()
+	}
+	byID := make(map[uuid.UUID]models.UniboxAttachment, len(atts))
+	for _, a := range atts {
+		byID[a.ID] = a
+	}
+	for i := range drafts {
+		for _, id := range drafts[i].AttachmentIDs {
+			if a, ok := byID[id]; ok {
+				drafts[i].Attachments = append(drafts[i].Attachments, a)
+			}
+		}
+	}
+	return nil
 }
 
 // ApproveAgentDraft — POST /unibox/agent-drafts/:id/approve
@@ -112,6 +145,8 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 		BodyPlain: body,
 		ThreadID:  draft.ThreadID,
 		SendMode:  "instant",
+		// The files of the draft as claimed, which is what the reviewer saw.
+		AttachmentIDs: draft.AttachmentIDs,
 	}
 	if mailhdr.ValidMessageID(draft.InReplyTo) {
 		sendReq.InReplyTo = []string{draft.InReplyTo}
@@ -129,8 +164,9 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 	}
 
 	h.auditOrg(c, models.AuditActionSend, models.AuditEntityUnibox, &draft.EmailAccountID, nil, map[string]string{
-		"source":    "inbox_agent",
-		"thread_id": draft.ThreadID,
+		"source":      "inbox_agent",
+		"thread_id":   draft.ThreadID,
+		"attachments": strconv.Itoa(len(draft.AttachmentIDs)),
 	})
 
 	c.JSON(http.StatusOK, resp)
@@ -215,6 +251,9 @@ type upsertThreadDraftRequest struct {
 	Source      string   `json:"source"`
 	IntentClass string   `json:"intent_class"`
 	Confidence  *float64 `json:"confidence"`
+	// AttachmentIDs replaces the draft's files (from POST /unibox/attachments);
+	// omitted keeps a pending draft's, and [] clears them.
+	AttachmentIDs *[]uuid.UUID `json:"attachment_ids"`
 }
 
 // UpsertThreadDraft — PUT /unibox/ai-drafts/by-thread
@@ -245,6 +284,18 @@ func (h *Handler) UpsertThreadDraft(c *gin.Context) {
 	}
 	// A mailbox-limited caller reaches only drafts in its own mailboxes.
 	params.AllowedMailboxes = restrictedMailboxes(c)
+	if req.AttachmentIDs != nil {
+		atts, xerr := emailsend.ResolveAttachments(c.Request.Context(), h.UniboxAttachmentRepo, *orgID, *req.AttachmentIDs)
+		if xerr != nil {
+			errx.Handle(c, xerr)
+			return
+		}
+		ids := make([]uuid.UUID, 0, len(atts))
+		for _, a := range atts {
+			ids = append(ids, a.ID)
+		}
+		params.AttachmentIDs = &ids
+	}
 
 	draft, created, err := h.AIDraftRepo.UpsertPendingDraftForThread(c.Request.Context(), *orgID, params)
 	switch {
@@ -272,11 +323,12 @@ func (h *Handler) UpsertThreadDraft(c *gin.Context) {
 	}
 	h.StreamingPublisher.PublishAIDraftReady(c.Request.Context(), *orgID, uuid.Nil, draft.ThreadID, draft.ID.String(), emailID)
 	h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityUnibox, &draft.EmailAccountID, nil, map[string]string{
-		"source":    params.Model,
-		"action":    "upsert_draft",
-		"thread_id": draft.ThreadID,
+		"source":      params.Model,
+		"action":      "upsert_draft",
+		"thread_id":   draft.ThreadID,
+		"attachments": strconv.Itoa(len(draft.AttachmentIDs)),
 	})
-	c.JSON(http.StatusOK, gin.H{"id": draft.ID, "status": models.AIDraftPending, "created": created})
+	c.JSON(http.StatusOK, gin.H{"id": draft.ID, "status": models.AIDraftPending, "created": created, "attachment_ids": draft.AttachmentIDs})
 }
 
 // params validates the body and trims it into repository params.

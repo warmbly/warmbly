@@ -96,6 +96,7 @@ var scopeActionRoutes = map[string]ScopeAction{
 	"PATCH /v1/unibox/seen":                 {models.PermAccessUnibox, ScopeCheckMailbox},
 	"PATCH /v1/unibox/folder":               {models.PermAccessUnibox, ScopeCheckMailbox},
 	"POST /v1/unibox/reply":                 {models.PermAccessUnibox, ScopeCheckMailbox},
+	"POST /v1/unibox/attachments":           {models.PermAccessUnibox, ScopeCheckOwnRows},
 	"POST /v1/unibox/snooze":                {models.PermAccessUnibox, ScopeCheckMailbox},
 	"DELETE /v1/unibox/snooze":              {models.PermAccessUnibox, ScopeCheckOwnRows},
 	"DELETE /v1/unibox/scheduled/:task_id":  {models.PermAccessUnibox, ScopeCheckMailbox},

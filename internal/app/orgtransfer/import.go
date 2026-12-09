@@ -944,6 +944,8 @@ func (s *service) restoreBlobs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, 
 	// workspace, so the rows that name them have to be repointed or the bytes
 	// are orphaned at a path nothing reads.
 	var imageOldKeys, imageNewKeys, imageURLs []string
+	// Unibox attachments are private but org-scoped too, so their rows move with the key.
+	var uniboxOldKeys, uniboxNewKeys []string
 	type urlRewrite struct{ table, column, oldKey, newURL string }
 	var urlRewrites []urlRewrite
 
@@ -993,6 +995,10 @@ func (s *service) restoreBlobs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, 
 		} else {
 			// Preserve portable private files independently of the new-upload policy.
 			err = s.blobs.Put(ctx, destKey, rc, storage.DownloadType(""))
+			if err == nil && destKey != b.Key && strings.HasPrefix(destKey, models.UniboxAttachmentKeyPrefix) {
+				uniboxOldKeys = append(uniboxOldKeys, b.Key)
+				uniboxNewKeys = append(uniboxNewKeys, destKey)
+			}
 		}
 		_ = rc.Close()
 		if err != nil {
@@ -1016,6 +1022,18 @@ func (s *service) restoreBlobs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, 
 			WHERE email_images.organization_id = $1 AND email_images.storage_key = fresh.old_key
 		`, orgID, imageOldKeys, imageNewKeys, imageURLs); err != nil {
 			warnings = append(warnings, "Email images were restored but still name the instance they came from; re-upload them if that host goes away.")
+		}
+	}
+	if len(uniboxOldKeys) > 0 {
+		if _, err := tx.Exec(ctx, `
+			UPDATE unibox_attachments SET s3_key = fresh.new_key
+			FROM (
+				SELECT unnest($2::text[]) AS old_key,
+				       unnest($3::text[]) AS new_key
+			) AS fresh
+			WHERE unibox_attachments.organization_id = $1 AND unibox_attachments.s3_key = fresh.old_key
+		`, orgID, uniboxOldKeys, uniboxNewKeys); err != nil {
+			warnings = append(warnings, "Unibox attachments were restored but their records could not be repointed; attach those files again before sending.")
 		}
 	}
 

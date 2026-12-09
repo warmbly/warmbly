@@ -192,7 +192,7 @@ func (s *Service) DataKey(ctx context.Context, node uuid.UUID, sealed string) (b
 	})
 }
 
-// BlobKey reports whether a key that names a mailbox or campaign names one in node's scope; keys naming neither pass.
+// BlobKey reports whether a key that names a mailbox, campaign or organization names one in node's scope; keys naming none pass.
 func (s *Service) BlobKey(ctx context.Context, node uuid.UUID, key string) (bool, error) {
 	parts := strings.Split(key, "/")
 	switch parts[0] {
@@ -221,6 +221,16 @@ func (s *Service) BlobKey(ctx context.Context, node uuid.UUID, key string) (bool
 			return false, err
 		}
 		if !found {
+			return s.workerless(ctx, node)
+		}
+		return s.Organization(ctx, node, org)
+	case "unibox-attachments":
+		// unibox-attachments/<org>/<name>
+		if len(parts) < 3 {
+			return s.workerless(ctx, node)
+		}
+		org, err := uuid.Parse(parts[1])
+		if err != nil {
 			return s.workerless(ctx, node)
 		}
 		return s.Organization(ctx, node, org)

@@ -46,6 +46,8 @@ type SendEmailRequest struct {
 	// Forward is the stored message this send forwards, carried under the
 	// body and signature. The caller has already checked it is the org's.
 	Forward *models.ForwardedMessage `json:"-"`
+	// AttachmentIDs are the organization's unibox attachments the send carries.
+	AttachmentIDs []uuid.UUID `json:"-"`
 }
 
 type SendEmailResponse struct {
@@ -79,6 +81,24 @@ type emailSendService struct {
 	// suppression refuses a suppressed recipient before the send is queued.
 	// Optional: admission still refuses it at send time.
 	suppression SuppressionLookup
+	// attachments resolves the files a send names. Optional: without it a send
+	// that names any is refused.
+	attachments AttachmentLookup
+}
+
+// AttachmentLookup returns the organization's unibox attachments among ids.
+type AttachmentLookup interface {
+	ListByIDs(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]models.UniboxAttachment, error)
+}
+
+// WireAttachments attaches the unibox attachment store.
+func (s *emailSendService) WireAttachments(l AttachmentLookup) {
+	s.attachments = l
+}
+
+// AttachmentsAware is the optional capability the caller uses to attach it.
+type AttachmentsAware interface {
+	WireAttachments(l AttachmentLookup)
 }
 
 // SuppressionLookup returns the suppression entry a recipient matches, or nil.
@@ -228,6 +248,11 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 		return nil, xerr
 	}
 
+	attachmentIDs, xerr := s.checkAttachments(ctx, orgID, req.AttachmentIDs)
+	if xerr != nil {
+		return nil, xerr
+	}
+
 	// Determine send mode and schedule time
 	sendMode := req.SendMode
 	if sendMode == "" {
@@ -373,6 +398,7 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 		ForwardedHTML:   forwardedHTML,
 		ForwardedPlain:  forwardedPlain,
 		ForwardThreadID: forwardThreadID,
+		AttachmentIDs:   attachmentIDs,
 	}
 
 	if err := s.taskRepo.CreateEmailTaskFull(ctx, task, emailTask); err != nil {
