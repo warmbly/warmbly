@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -18,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/pkg/dsn"
 	"github.com/warmbly/warmbly/internal/pkg/emailverify"
+	"github.com/warmbly/warmbly/internal/pkg/freemail"
 	"github.com/warmbly/warmbly/internal/pkg/tmplvars"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
 	"github.com/warmbly/warmbly/internal/utils/validate"
@@ -1120,6 +1122,69 @@ func cleanMessageID(mid string) string {
 	return strings.TrimSpace(strings.Trim(mid, "<>"))
 }
 
+// stopCompanyLeads stamps a human message from domain as the reply of every
+// lead on that domain whose campaign stops on a company reply, except skip,
+// so their follow-ups end. The caller holds the message's claim.
+func (s *service) stopCompanyLeads(ctx context.Context, account *models.Email, emailAccountID uuid.UUID, msg *models.EmailMessageStoreData, sender, domain string, skip *repository.CopiedLeadRef) error {
+	var after repository.CopiedLeadRef
+	for {
+		leads, err := s.campaignProgressRepo.CompanyReplyLeads(ctx, *account.OrganizationID, domain, emailAccountID, msg.InternalDate, after)
+		if err != nil {
+			return err
+		}
+		for _, lead := range leads {
+			after = lead
+			if skip != nil && lead.CampaignID == skip.CampaignID && lead.ContactID == skip.ContactID {
+				continue
+			}
+			accepted, err := s.campaignProgressRepo.RecordEmailReplied(ctx, lead.CampaignID, lead.ContactID, lead.SequenceID, emailAccountID, msg.ID)
+			if err != nil {
+				return err
+			}
+			// The message stopped being inbound, so it stops nobody.
+			if !accepted {
+				return nil
+			}
+			if s.realtime != nil {
+				s.realtime.PublishEmailReplied(ctx, account.OrganizationID.String(), account.UserID, lead.CampaignID.String(), lead.ContactID.String(), sender, lead.SequenceID.String())
+			}
+		}
+		if len(leads) < repository.CompanyReplyLeadsBatch {
+			return nil
+		}
+	}
+}
+
+// maxThreadParents bounds how many ancestors of one reply are looked up.
+const maxThreadParents = 20
+
+// threadParentIDs is every Message-ID an inbound message answers: its
+// In-Reply-To, then its References from the newest back.
+func threadParentIDs(msg *models.EmailMessageStoreData) []string {
+	if msg == nil {
+		return nil
+	}
+	var refs []string
+	for _, v := range replyclassify.FlagHeaders(msg.Flags)["References"] {
+		refs = append(refs, strings.Fields(strings.ReplaceAll(v, ",", " "))...)
+	}
+	slices.Reverse(refs)
+	seen := map[string]bool{}
+	var out []string
+	for _, mid := range append(append([]string{}, msg.InReplyTo...), refs...) {
+		id := cleanMessageID(mid)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) == maxThreadParents {
+			break
+		}
+	}
+	return out
+}
+
 // buildReplyHeaders synthesizes the header map the reply classifier's Layer 1
 // (header) scan reads. EmailMessageStoreData does not carry the full raw header
 // block, but it does carry the structured fields the deterministic markers care
@@ -1418,12 +1483,10 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	// is about the copy, not the lead.
 	var senderIsCopy bool
 
-	// First, try exact message threading via In-Reply-To.
-	for _, mid := range msg.InReplyTo {
-		candidate := cleanMessageID(mid)
-		if candidate == "" {
-			continue
-		}
+	// First, try exact message threading via In-Reply-To, then References, so
+	// a colleague answering the lead's own reply still finds our send.
+	parents := threadParentIDs(msg)
+	for _, candidate := range parents {
 		task, err := s.taskRepo.GetTaskByMessageID(ctx, candidate)
 		if err != nil || task == nil || task.TaskType != "campaign" {
 			continue
@@ -1511,7 +1574,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	// lead, or the one its Reply-To named, is the evidence, and the reply is
 	// the lead's. A fresh message with
 	// no parent is not a reply to anything and credits nobody.
-	if campaignID == nil && contactID != nil && !referencesCampaignThread && len(msg.InReplyTo) > 0 {
+	if campaignID == nil && contactID != nil && !referencesCampaignThread && len(parents) > 0 {
 		ref, err := s.campaignProgressRepo.LeadForCopiedReply(ctx, *contactID, emailAccountID)
 		if err != nil {
 			return toErrx(err)
@@ -1527,6 +1590,47 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 				contactEmail = strings.TrimSpace(lead.Email)
 				senderIsCopy = true
 			}
+		}
+	}
+
+	// A fresh message from someone at a lead's company stops that lead where
+	// the campaign asks for it, alongside the sender's own campaign. A
+	// consumer mail domain names no company.
+	var companyDomain string
+	if !referencesCampaignThread && len(parents) == 0 {
+		companyDomain = freemail.CompanyDomain(sender)
+	}
+	if campaignID == nil && companyDomain != "" {
+		leads, err := s.campaignProgressRepo.CompanyReplyLeads(ctx, *account.OrganizationID, companyDomain, emailAccountID, msg.InternalDate, repository.CopiedLeadRef{})
+		if err != nil {
+			return toErrx(err)
+		}
+		if len(leads) > 0 && verdict.Class == "" {
+			verdict = replyclassify.ClassifyKnown(ctx, replyclassify.Input{
+				Headers:        buildReplyHeaders(msg),
+				Subject:        msg.Subject,
+				BodyText:       firstNonEmpty(msg.BodyText, msg.Snippet),
+				OrganizationID: *account.OrganizationID,
+				MessageID:      msg.MessageID,
+				Languages:      settings.InboxTagging.Languages,
+			})
+		}
+		if len(leads) > 0 && !replyclassify.IsAutomated(verdict.Class) {
+			claimToken, err := s.campaignProgressRepo.ClaimIncomingReply(ctx, emailAccountID, msg.ID)
+			if err != nil {
+				return toErrx(err)
+			}
+			if claimToken == uuid.Nil {
+				return nil
+			}
+			if err := s.stopCompanyLeads(ctx, account, emailAccountID, msg, sender, companyDomain, nil); err != nil {
+				return toErrx(err)
+			}
+			if err := s.campaignProgressRepo.CompleteIncomingReply(ctx, emailAccountID, msg.ID, claimToken); err != nil {
+				return toErrx(err)
+			}
+			replyClaimToken = claimToken
+			replyClaimCompleted = true
 		}
 	}
 
@@ -1609,6 +1713,12 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 					return toErrx(err)
 				}
 				heldOthers = held
+			}
+			if companyDomain != "" {
+				own := repository.CopiedLeadRef{CampaignID: cID, ContactID: ctID}
+				if err := s.stopCompanyLeads(ctx, account, emailAccountID, msg, sender, companyDomain, &own); err != nil {
+					return toErrx(err)
+				}
 			}
 		}
 		if s.evidence != nil {

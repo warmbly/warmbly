@@ -242,6 +242,9 @@ export default function CampaignPreferences() {
             ...(newData.daily_limit !== campaign.daily_limit && { daily_limit: newData.daily_limit }),
             ...(newData.stop_on_reply !== campaign.stop_on_reply && { stop_on_reply: newData.stop_on_reply }),
             ...(newData.stop_on_meeting !== campaign.stop_on_meeting && { stop_on_meeting: newData.stop_on_meeting }),
+            ...(newData.stop_on_company_reply !== campaign.stop_on_company_reply && {
+                stop_on_company_reply: newData.stop_on_company_reply,
+            }),
             ...(newData.text_only !== campaign.text_only && { text_only: newData.text_only }),
             ...(newData.open_tracking !== campaign.open_tracking && { open_tracking: newData.open_tracking }),
             ...(newData.link_tracking !== campaign.link_tracking && { link_tracking: newData.link_tracking }),
@@ -365,7 +368,11 @@ export default function CampaignPreferences() {
             await toast.promise(
                 (async () => {
                     if (Object.keys(data).length > 0) {
-                        await updateCampaign.mutateAsync(data);
+                        const saved = await updateCampaign.mutateAsync(data);
+                        // A backend from before this setting ignores it and omits it, so only a matching answer proves either value was stored.
+                        if (data.stop_on_company_reply !== undefined && saved?.stop_on_company_reply !== data.stop_on_company_reply) {
+                            throw new Error('The server did not store "Stop when anyone at the company replies". Try again in a few minutes.');
+                        }
                     }
                     if (writeSenders) {
                         await replaceSenders.mutateAsync(

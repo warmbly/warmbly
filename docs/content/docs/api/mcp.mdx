@@ -153,6 +153,7 @@ Six tools give a client the same understanding of the product a person gets from
 | `list_campaigns` | List campaigns | `READ_CAMPAIGNS` |
 | `get_campaign_stats` | Campaign stats, all time or for the emails sent from `from` to `to` | `READ_ANALYTICS` |
 | `list_campaign_leads` | A campaign's leads with derived status + totals | `READ_CONTACTS` |
+| `remove_campaign_lead` | Remove one contact from one campaign, keeping the contact; a linked segment does not enrol them afterwards, even if they were not enrolled yet | `WRITE_CONTACTS` |
 | `create_campaign_draft` | Create a draft campaign | `WRITE_CAMPAIGNS` |
 | `set_campaign_status` | Start or stop a campaign | `SEND_CAMPAIGNS` |
 | `set_lead_hold` | Hold or resume one contact's flow in one campaign, without unsubscribing them | `WRITE_CAMPAIGNS` |
