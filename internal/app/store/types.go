@@ -443,6 +443,13 @@ type SignIn struct {
 	Password        string  `json:"password"`
 	LoginURL        string  `json:"login_url"`
 	AdminConsoleURL *string `json:"admin_console_url"`
+	// AppPassword is what IMAP and SMTP accept for a Google mailbox; empty when the provider takes the password.
+	AppPassword   string           `json:"app_password"`
+	IMAP          *graphkit.Server `json:"imap"`
+	SMTP          *graphkit.Server `json:"smtp"`
+	TOTPSecret    *string          `json:"totp_secret"`
+	TOTPCode      *string          `json:"totp_code"`
+	TOTPExpiresAt *time.Time       `json:"totp_expires_at"`
 }
 
 // MailboxPatch is the body of PATCH /v1/store/mailboxes/:id.
