@@ -121,8 +121,9 @@ func (d Deps) registerCampaignTools(r *Registry) {
 	})
 
 	r.Register(Tool{
-		Name:        "get_campaign",
-		Description: "Get one campaign's full configuration (settings, schedule, tracking, ramp).",
+		Name: "get_campaign",
+		Description: "Get one campaign's full configuration (settings, schedule, tracking, ramp). effective_timezone is the zone the schedule is read in " +
+			"and sending_schedule the weekly windows it sends on, by weekday.",
 		InputSchema: objectSchema(map[string]any{
 			"campaign_id": strProp("The campaign's UUID."),
 		}, "campaign_id"),
@@ -133,9 +134,10 @@ func (d Deps) registerCampaignTools(r *Registry) {
 	})
 
 	r.Register(Tool{
-		Name:        "update_campaign",
-		Description: "Update a campaign's settings. Only provided fields change. Editing a draft is safe; changing an active campaign takes effect on the next sends.",
-		InputSchema: objectSchema(map[string]any{
+		Name: "update_campaign",
+		Description: "Update a campaign's settings. Only provided fields change. Editing a draft is safe; changing an active campaign takes effect on the next sends. " +
+			"The schedule is timezone plus either days with start_time and end_time (one window a day) or schedule_windows (per-day windows).",
+		InputSchema: objectSchema(mergeProps(map[string]any{
 			"campaign_id":        strProp("The campaign's UUID."),
 			"name":               campaignNameProp("New name."),
 			"description":        campaignDescriptionProp("New description."),
@@ -158,7 +160,7 @@ func (d Deps) registerCampaignTools(r *Registry) {
 			"warmup_graduation":  boolProp("Start mailboxes leaving warmup at 5 a day and raise them as campaign recipients reply. Off sends up to each mailbox's daily limit, or the ramp when it is on."),
 			"entry_delay_minutes": intProp(
 				"Minutes to wait before a contact's FIRST email, counted from when they entered the campaign. 0 sends it as soon as the schedule allows; max 129600 (90 days)."),
-		}, "campaign_id"),
+		}, scheduleProps()), "campaign_id"),
 		Risk:            generation.RiskWrite,
 		RequiredOrgPerm: models.PermManageCampaigns,
 		RequiredAPIPerm: models.APIPermWriteCampaigns,
@@ -247,7 +249,10 @@ func (d Deps) getCampaign(ctx context.Context, inv Invocation, args json.RawMess
 	if xerr != nil {
 		return "", fromErrx(xerr)
 	}
-	return jsonResult(camp)
+	return withFields(camp, map[string]any{
+		"sending_schedule": scheduleSummary(camp),
+		"days_help":        "days is a bitmask with bit 0 Monday to bit 6 Sunday; sending_schedule is what the campaign sends on, in effective_timezone.",
+	})
 }
 
 func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
@@ -273,6 +278,7 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		RampCeiling       *int    `json:"ramp_ceiling"`
 		WarmupGraduation  *bool   `json:"warmup_graduation"`
 		EntryDelayMinutes *int    `json:"entry_delay_minutes"`
+		scheduleArgs
 	}](args)
 	if err != nil {
 		return "", err
@@ -303,12 +309,18 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		WarmupGraduation:  in.WarmupGraduation,
 		EntryDelayMinutes: in.EntryDelayMinutes,
 	}
+	if err := in.scheduleArgs.apply(ctx, d, inv.OrgID.String(), in.CampaignID, upd); err != nil {
+		return "", err
+	}
 	camp, xerr := d.Campaigns.Update(ctx, inv.OrgID.String(), in.CampaignID, upd)
 	if xerr != nil {
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCampaign, &cid, nil)
-	return jsonResult(camp)
+	if camp == nil {
+		return jsonResult(camp)
+	}
+	return withFields(camp, map[string]any{"sending_schedule": scheduleSummary(camp)})
 }
 
 func (d Deps) deleteCampaign(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
