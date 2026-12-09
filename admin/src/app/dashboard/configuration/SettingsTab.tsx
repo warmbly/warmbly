@@ -841,7 +841,10 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
                 full_check_min_minutes: Number(form.sync.fullCheckMin),
                 full_check_max_minutes: Number(form.sync.fullCheckMax),
             },
-            campaigns: { daily_new_per_org: Number(form.campaignsPerDay) },
+            // Sent only when edited, so a save never writes back the fallback an older backend showed.
+            ...(server && form.campaignsPerDay !== String(server.campaigns?.daily_new_per_org ?? CAMPAIGNS_PER_DAY_DEFAULT)
+                ? { campaigns: { daily_new_per_org: Number(form.campaignsPerDay) } }
+                : {}),
             retention: {
                 engagement_event_days: Number(form.retention.engagementDays),
                 form_event_days: Number(form.retention.formDays),
