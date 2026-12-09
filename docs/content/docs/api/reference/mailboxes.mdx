@@ -64,12 +64,16 @@ A `data` array of mailbox objects plus a `pagination` envelope.
       "auth_failing_since": null,
       "warmup": "2026-05-20T00:00:00Z",
       "warmup_paused_at": null,
+      "warmup_volume_mode": "auto",
       "warmup_base": 10,
       "warmup_max": 40,
       "warmup_increase": 1,
       "warmup_reply_rate": 30,
       "warmup_tag": "",
       "warmup_pool_type": "premium",
+      "warmup_tier": "premium",
+      "premium_pool_preference": "auto",
+      "premium_pool_admitted_at": "2026-06-08T14:15:00Z",
       "warmup_start_time": "09:00",
       "warmup_end_time": "17:00",
       "warmup_days": 31,
@@ -87,7 +91,7 @@ A `data` array of mailbox objects plus a `pagination` envelope.
 }
 ```
 
-`provider` is one of `gmail`, `outlook`, or `smtp_imap`, and says how Warmbly talks to the mailbox. `mail_host` says who hosts it, whatever the transport: one of `google_workspace`, `gmail`, `microsoft365`, `outlook`, `zoho`, `yahoo`, `aol`, `icloud`, `fastmail`, `godaddy`, `namecheap`, `ionos`, `hostinger`, `ovh`, `migadu`, `purelymail`, `rackspace`, `yandex`, `gmx`, `proton`, or `other`. `auth_method` is how it signs in: `password`, `app_password`, `oauth`, or `delegated`. A Google Workspace mailbox on an app password is `provider` `smtp_imap`, `mail_host` `google_workspace`, `auth_method` `app_password`. Either may be an empty string until known; a mailbox whose host is not recorded yet is classified in the background from its domain's DNS. `avatar_url` is the mailbox's own profile photo, read when a Microsoft mailbox connects or reconnects, or through an administrator grant or from the inbox vendor it was imported from, which are re-checked weekly; it is an empty string when none can be read, which includes Google mailboxes signed in on their own and every SMTP mailbox. `status` is one of `active`, `inactive`, or `revoked`. `warmup` is the warmup anchor timestamp (null when warmup has never been enabled); a non-null `warmup_paused_at` means warmup is enabled but paused. `auth_state` is the sending domain's authentication state, one of `passing` (SPF and DMARC present), `failing` (SPF or DMARC missing), or `unknown` (not checked yet, the DNS lookup could not complete, or the domain is special-use and cannot resolve). It is refreshed by a background check. `auth_dkim` is positive-only and never gates: `true` means a DKIM key was found at a probed selector, `false` means none answered, which is unverified rather than missing because selectors are not discoverable from DNS. `auth_failing_since` is when the domain entered `failing` and is null otherwise; a domain that stays `failing` past the instance grace period stops cold sending and warmup from every mailbox on it, so this is the clock that decides. See [domain authentication](/guides/deliverability/#domain-authentication). `total` and `next_cursor` may be null when not applicable.
+`provider` is one of `gmail`, `outlook`, or `smtp_imap`, and says how Warmbly talks to the mailbox. `mail_host` says who hosts it, whatever the transport: one of `google_workspace`, `gmail`, `microsoft365`, `outlook`, `zoho`, `yahoo`, `aol`, `icloud`, `fastmail`, `godaddy`, `namecheap`, `ionos`, `hostinger`, `ovh`, `migadu`, `purelymail`, `rackspace`, `yandex`, `gmx`, `proton`, or `other`. `auth_method` is how it signs in: `password`, `app_password`, `oauth`, or `delegated`. A Google Workspace mailbox on an app password is `provider` `smtp_imap`, `mail_host` `google_workspace`, `auth_method` `app_password`. Either may be an empty string until known; a mailbox whose host is not recorded yet is classified in the background from its domain's DNS. `avatar_url` is the mailbox's own profile photo, read when a Microsoft mailbox connects or reconnects, or through an administrator grant or from the inbox vendor it was imported from, which are re-checked weekly; it is an empty string when none can be read, which includes Google mailboxes signed in on their own and every SMTP mailbox. `status` is one of `active`, `inactive`, or `revoked`. `warmup` is the warmup anchor timestamp (null when warmup has never been enabled); a non-null `warmup_paused_at` means warmup is enabled but paused. `warmup_pool_type` is the stored pool type, where `premium` is the Regular pool every paid plan includes; `warmup_tier` names the pool the mailbox warms in now, one of `free`, `regular` or `premium` (the [Premium pool](/guides/warmup/#the-premium-pool), when it holds a slot). `premium_pool_preference` is `auto`, `prefer` or `never`, and `premium_pool_admitted_at` is when it took its Premium pool slot, absent when it holds none. `auth_state` is the sending domain's authentication state, one of `passing` (SPF and DMARC present), `failing` (SPF or DMARC missing), or `unknown` (not checked yet, the DNS lookup could not complete, or the domain is special-use and cannot resolve). It is refreshed by a background check. `auth_dkim` is positive-only and never gates: `true` means a DKIM key was found at a probed selector, `false` means none answered, which is unverified rather than missing because selectors are not discoverable from DNS. `auth_failing_since` is when the domain entered `failing` and is null otherwise; a domain that stays `failing` past the instance grace period stops cold sending and warmup from every mailbox on it, so this is the clock that decides. See [domain authentication](/guides/deliverability/#domain-authentication). `total` and `next_cursor` may be null when not applicable.
 
 ## Get a mailbox
 
@@ -117,6 +121,9 @@ A bare mailbox object, same shape as one element of the list `data` array.
   "warmup": "2026-05-20T00:00:00Z",
   "warmup_paused_at": null,
   "warmup_pool_type": "premium",
+  "warmup_tier": "premium",
+  "premium_pool_preference": "auto",
+  "premium_pool_admitted_at": "2026-06-08T14:15:00Z",
   "tracking_domain": "t.acme.com",
   "tracking_domain_verified": true,
   "auth_state": "passing",
@@ -156,9 +163,10 @@ Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 | `reply_to` | string | no | Reply-to address. |
 | `timezone` | string | no | The mailbox's own IANA zone, such as `America/Denver`. Its warmup hours, sending behaviour and business-hours window are evaluated in this zone. Send an empty string to clear it: the mailbox then reads its hours in the workspace timezone (UTC when none is set) and, on campaigns, only the campaign's own window applies. |
 | `warmup` | boolean | no | Enable or disable warmup. |
-| `warmup_base` | integer | no | Warmup starting volume per day. |
-| `warmup_max` | integer | no | Warmup daily ceiling. |
-| `warmup_increase` | integer | no | Per-day warmup ramp increment. |
+| `warmup_volume_mode` | string | no | `auto` or `manual`. `auto` writes the recommended ramp and, while a live campaign uses the mailbox, gives the campaign the send slots it needs; `manual` applies `warmup_base`, `warmup_increase` and `warmup_max` as set. See [automatic and manual volume](/guides/warmup/#automatic-and-manual-volume). Anything else returns `400`. |
+| `warmup_base` | integer | no | Warmup starting volume per day. Changing it switches the mailbox to `manual` unless `warmup_volume_mode` is sent too. |
+| `warmup_max` | integer | no | Warmup daily ceiling. Changing it switches the mailbox to `manual` unless `warmup_volume_mode` is sent too. |
+| `warmup_increase` | integer | no | Per-day warmup ramp increment. Changing it switches the mailbox to `manual` unless `warmup_volume_mode` is sent too. |
 | `warmup_reply_rate` | integer | no | Target percentage of the mailbox's own warmup sends that are replies over its last seven UTC days. Eligible received mail and partner availability can limit the measured rate. `0` turns warmup replies off. |
 | `warmup_tag` | string | no | Tag applied to warmup threads. |
 | `warmup_start_time` | string | no | Daily warmup window start, `HH:MM`. |
@@ -637,6 +645,33 @@ Auth: `GET` **Scope** `READ_EMAILS` · `PUT`, `DELETE` **Scope** `WRITE_EMAILS` 
 ```json
 {
   "tag": "k7q2-mx94-ab3d"
+}
+```
+
+## Set the Premium pool preference
+
+`PATCH /emails/:id/premium-pool`
+
+Sets whether the mailbox should take one of the workspace's [Premium pool](/guides/warmup/#the-premium-pool) slots. `auto` takes a free slot once the mailbox qualifies, `prefer` ranks it ahead of the workspace's other qualifying mailboxes, and `never` keeps it in the Regular pool and gives up any slot it holds at once. No preference lowers the bar a mailbox has to meet; the next sweep, within 15 minutes, applies `auto` and `prefer`. The value is stored as sent, so a retry is safe without an `Idempotency-Key`. A mailbox outside the workspace answers `404`; an instance without the Premium pool answers `409 premium_pool_unavailable`.
+
+Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
+
+| Parameter | In | Type | Description |
+|-----------|----|------|-------------|
+| `id` | path | string (UUID) | The mailbox id. |
+
+### Request body
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `preference` | string | yes | `auto`, `prefer` or `never`. Anything else is refused with `400 invalid_premium_pool_preference`. |
+
+### Response
+
+```json
+{
+  "id": "0c0f1a2b-3c4d-5e6f-7a8b-9c0d1e2f3a4b",
+  "premium_pool_preference": "prefer"
 }
 ```
 

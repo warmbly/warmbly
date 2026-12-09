@@ -50,7 +50,7 @@ export async function generateMetadata(props: PageProps<'/[...slug]'>): Promise<
   return {
     title: page.data.title,
     description: page.data.description,
-    alternates: { canonical: url },
+    alternates: { canonical: url, types: { 'text/markdown': getPageMarkdown(page).url } },
     openGraph: {
       url,
       title: page.data.title,

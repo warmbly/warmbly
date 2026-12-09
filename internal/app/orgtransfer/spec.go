@@ -282,6 +282,7 @@ var Tables = []Table{
 		// previous_worker_id and worker_released_at name a worker on this instance.
 		// signin_switch_* is this instance's vendor reconnect attempt; the destination makes its own.
 		// activated_at restarts so the destination's unreachable sweep measures only its own connection attempts.
+		// warmup_top_admitted_at is a Premium pool slot on this instance; the destination grants its own.
 		ResetOnImport: []string{
 			"transport_generation", "activated_at",
 			"worker_id", "auth_checked_at", "auth_failing_since", "cold_ramp_started_at",
@@ -289,6 +290,7 @@ var Tables = []Table{
 			"avatar_checked_at", "tracking_domain_verified", "tracking_domain_verified_at",
 			"send_claimed_at", "previous_worker_id", "worker_released_at",
 			"signin_switch_state", "signin_switch_at", "signin_switch_message", "signin_switch_automatic",
+			"warmup_top_admitted_at",
 		},
 		Blobs: []BlobColumn{{Column: "avatar_url", Kind: BlobKindPublicURL}},
 	},
@@ -453,6 +455,16 @@ var Tables = []Table{
 		Note:  "People found at each lead's business, with the address found or worked out for them and the contact each became.",
 	},
 	{
+		Name: "linkedin_saved_searches", Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Named LinkedIn lead searches. A search runs on whichever LinkedIn account the destination connects.",
+	},
+	{
+		Name: "contact_social_identities", Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Each contact's handle on LinkedIn, Instagram, WhatsApp, Telegram and Facebook, with the consent basis outreach there rests on.",
+	},
+	{
 		Name: "contact_categories", Group: models.OrgDataGroupContacts,
 		Scope: `contact_id IN ` + orgContacts,
 	},
@@ -561,6 +573,10 @@ var Tables = []Table{
 		Scope: `form_id IN (SELECT id FROM forms WHERE organization_id = $1)`,
 	},
 	{
+		Name: "form_segments", Group: models.OrgDataGroupContacts,
+		Scope: `form_id IN (SELECT id FROM forms WHERE organization_id = $1)`,
+	},
+	{
 		Name: "form_submissions", Group: models.OrgDataGroupContacts,
 		Scope: scopeOrg,
 	},
@@ -642,6 +658,12 @@ var Tables = []Table{
 		Name: "campaign_lead_cc", Group: models.OrgDataGroupCampaigns,
 		Scope: `campaign_id IN ` + orgCampaigns,
 		Note:  "Must travel with the leads, or a copied contact held on their own lead is released into a second sequence.",
+	},
+	{
+		// Below campaign_leads and sequences, which it references.
+		Name: "campaign_lead_step_overrides", Group: models.OrgDataGroupCampaigns,
+		Scope: `campaign_id IN ` + orgCampaigns,
+		Note:  "Must travel, or a lead someone personalized an email for receives the step's shared copy instead.",
 	},
 	{
 		Name: "campaign_lead_removals", Group: models.OrgDataGroupCampaigns,
@@ -1143,7 +1165,28 @@ var Tables = []Table{
 // with the reason. Kept as data so the docs page and the coverage test both
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
+	"store_accounts":                   "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_quotes":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_graphkit_connection":        "The instance's own GraphKit connection, not workspace data; its secrets are sealed under this instance's key.",
+	"store_orders":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_domains":                    "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_mailboxes":                  "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_photos":                     "Photos uploaded for mailboxes bought through this instance's GraphKit partner account. They are already set as each mailbox's profile picture at its provider, and the connected mailboxes carry their own photo when they travel.",
+	"store_webhook_events":             "Which GraphKit webhook deliveries this instance already applied. Instance-local dedupe.",
+	"store_signin_links":               "Single-use sign-in links minted for mailboxes bought through this instance's GraphKit partner account; they name this instance and its purchases.",
+	"social_workspaces":                "The workspace's social mode at this instance's GraphKit partner account. The destination links or connects again through its own.",
+	"social_accounts":                  "Social accounts connected through this instance's GraphKit partner account and billed from this instance's ledger. A session cannot move with an archive; the destination connects the accounts again.",
+	"social_connect_sessions":          "Connect sessions at this instance's GraphKit partner account and the first-month charges they took on this instance's ledger.",
+	"social_conversations":             "Conversations synced from social accounts connected through this instance's GraphKit partner account; they sync again when the destination connects the accounts.",
+	"social_messages":                  "Messages synced from social accounts connected through this instance's GraphKit partner account; they sync again when the destination connects the accounts.",
+	"campaign_social_accounts":         "Which social accounts run a campaign's social steps. The accounts do not travel, so the destination picks them again after connecting its own.",
+	"social_actions":                   "Social actions queued at this instance's GraphKit partner account for campaign steps; the action ids mean nothing at another instance.",
+	"social_contact_state":             "Invitation, connection, reply and Open Profile state between campaign contacts and social accounts connected through this instance's GraphKit partner account; it rebuilds when the destination connects the accounts.",
+	"linkedin_imports":                 "Progress of background LinkedIn imports on this instance. The contacts they created travel with the contacts group.",
 	"organization_partner_referrals":   "The partner-program click and the Dub customer it became belong to this instance's Dub workspace, and commissions keep following the Stripe customer here. The destination has no partner program for it.",
+	"partner_organizations":            "The link to the reseller that manages and bills the workspace names a partner, its keys and its billing on the source instance. An imported workspace is an ordinary one; the reseller links a workspace again through its own API.",
+	"partner_mailboxes":                "Which mailboxes a reseller attached, what it enabled each for and the days it is billed for name a partner and its billing on the source instance. The mailboxes themselves travel; an imported workspace is unmanaged, so nothing holds them.",
+	"partner_connect_links":            "A reseller's single-use connect links name the partner and return to its hosts on the source instance, and open ones are live capabilities. The mailboxes they connected travel.",
 	"mailbox_connect_links":            "Single-use sign-in links whose URL points at the source instance and whose secret only the recipient holds. The mailboxes they connected travel; open links do not, so new ones are created on the destination.",
 	"agency_clients":                   "The link to an agency, its billing and its shared send pool belongs to the source instance. An imported workspace starts outside any agency; the agency attaches it again on the destination.",
 	"agency_vendor_connections":        "Inbox vendor accounts an agency holds for its clients, kept against the agency and sealed with the instance key. A client workspace's own connection to one travels without the agency's key.",

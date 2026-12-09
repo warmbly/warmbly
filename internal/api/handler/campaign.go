@@ -203,8 +203,12 @@ func (h *Handler) GetCampaign(c *gin.Context) {
 		errx.JSON(c, err)
 		return
 	}
+	// A failed read leaves the field out; the reorder itself still refuses.
+	if locked, lerr := h.SequenceService.OrderLocked(c.Request.Context(), orgID.String(), id); lerr == nil {
+		resp.StepOrderLocked = &locked
+	}
 
-	c.JSON(http.StatusOK, resp)
+	c.JSON(http.StatusOK, h.withSocial(c, *orgID, resp))
 }
 
 func (h *Handler) SearchCampaigns(c *gin.Context) {

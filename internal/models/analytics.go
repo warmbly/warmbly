@@ -83,6 +83,8 @@ type CampaignAnalytics struct {
 	// Engagement is where and on what people opened and clicked, from the
 	// per-event logs. Human events only.
 	Engagement *CampaignEngagementBreakdown `json:"engagement,omitempty"`
+	// Social is the campaign's social steps over all time; absent when it has run none.
+	Social *SocialCampaignStats `json:"social,omitempty"`
 }
 
 // EngagementBucket is one slice of a breakdown: how many distinct contacts
@@ -226,8 +228,6 @@ type EmailAccountStatus struct {
 	// week; also caps Health.Score. Nil when nothing was delivered in the window.
 	Placement *WarmupPlacementRate `json:"warmup_placement,omitempty"`
 	// InCampaign reports whether the mailbox currently backs a live campaign.
-	// When true a low-volume health-check warmup keeps running even if the
-	// user has warmup paused/off.
 	InCampaign bool `json:"in_campaign"`
 	// SendLifecycle is whether the mailbox is in cold rotation, present only
 	// when it is NOT: an active mailbox needs no explanation.

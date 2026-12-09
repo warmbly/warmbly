@@ -55,6 +55,7 @@
 # you want to change. See docs.warmbly.com/development/deployment-guide/.
 x-selfhost-env: &selfhost-env
   APP_ENV: ${APP_ENV:-dev}
+  LOG_LEVEL: ${LOG_LEVEL:-}
   AWS_CONFIG_ENABLED: ${AWS_CONFIG_ENABLED:-false}
   # Both are read by the published-default-secrets check. Without the
   # passthrough it could neither detect SECRET_KEY_BASE nor be overridden.
@@ -271,7 +272,6 @@ x-selfhost-env: &selfhost-env
   # Realtime mailbox sync. IMAP IDLE is on by default; Graph and Gmail push are
   # off until configured, and every mailbox keeps polling as the safety net.
   IMAP_IDLE: ${IMAP_IDLE:-}
-  SYNC_PUSH_FALLBACK_INTERVAL: ${SYNC_PUSH_FALLBACK_INTERVAL:-}
   GRAPH_PUSH: ${GRAPH_PUSH:-}
   GMAIL_PUSH_TOPIC: ${GMAIL_PUSH_TOPIC:-}
   GMAIL_PUSH_SERVICE_ACCOUNT: ${GMAIL_PUSH_SERVICE_ACCOUNT:-}
@@ -509,6 +509,7 @@ services:
       BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL:-http://backend:8080}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-local-dev-internal-token}
       APP_ENV: ${APP_ENV:-dev}
+      LOG_LEVEL: ${LOG_LEVEL:-}
       # Two audiences, two sets of credentials: the bare names are this Go
       # process, and the WARMBLY_ ones are stamped into the public form page
       # for the browser app. All unset means neither reports and no host is
@@ -638,6 +639,8 @@ services:
     build:
       context: ./tracking
       dockerfile: Dockerfile
+      args:
+        VERSION: ${WARMBLY_BUILD_VERSION:-}
     # 3000 is a very common default for other self-hosted tools. Remap the host
     # side with TRACKING_PORT when it is already taken; the container port and
     # everything derived from TRACKING_DOMAIN stay as they are.
@@ -687,6 +690,8 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/realtime.Dockerfile
+      args:
+        VERSION: ${WARMBLY_BUILD_VERSION:-}
     ports: ["4000:4000"]
     environment:
       PHX_HOST: ${PHX_HOST:-${PUBLIC_HOST:-localhost}}
@@ -736,6 +741,8 @@ services:
     build:
       context: ./web
       dockerfile: Dockerfile
+      args:
+        VERSION: ${WARMBLY_BUILD_VERSION:-}
     ports: ["5173:80"]
     environment:
       WARMBLY_API_URL: ${API_PUBLIC_URL:-http://${PUBLIC_HOST:-localhost}:8080}
@@ -766,6 +773,8 @@ services:
     build:
       context: ./admin
       dockerfile: Dockerfile
+      args:
+        VERSION: ${WARMBLY_BUILD_VERSION:-}
     ports: ["5174:80"]
     environment:
       WARMBLY_API_URL: ${API_PUBLIC_URL:-http://${PUBLIC_HOST:-localhost}:8080}

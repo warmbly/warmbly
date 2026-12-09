@@ -41,7 +41,8 @@ const (
 type Mailboxes interface {
 	OAuthAuthorizeURL(provider models.InboxProvider, state, verifier string) (string, *errx.Error)
 	OAuthCallbackOrigin(provider models.InboxProvider) (string, *errx.Error)
-	OAuthConnectWithCode(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, code, verifier string) (*models.Email, *errx.Error)
+	// OAuthConnectWithCodeAs refuses any account but address ("" accepts any).
+	OAuthConnectWithCodeAs(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, code, verifier, address string) (*models.Email, *errx.Error)
 	OnboardSMTPIMAP(ctx context.Context, userID string, orgID *uuid.UUID, data *models.NewSMTPIMAPAccount) (*models.Email, *errx.Error)
 	BulkUpdateTags(ctx context.Context, orgID string, emailIDs, addTags, removeTags []uuid.UUID) (int, *errx.Error)
 	SetWarmupLifecycle(ctx context.Context, orgID, emailAccountID, action string) (*models.Email, *errx.Error)
@@ -91,8 +92,9 @@ type Deps struct {
 func (s *Service) WireVendors(v Vendors) { s.d.Vendors = v }
 
 type Service struct {
-	d      Deps
-	states stateStore
+	d       Deps
+	states  stateStore
+	partner PartnerLinks
 }
 
 func New(d Deps) *Service {
@@ -427,6 +429,9 @@ func (s *Service) connect(ctx context.Context, link *models.ClientConnectLink, p
 		log.Warn().Str("link_id", link.ID.String()).Msg("connect link: mailbox connected but its use was not recorded")
 	}
 	s.applyDefaults(ctx, link, acc)
+	if s.partner != nil {
+		s.partner.Connected(ctx, link.ID, acc)
+	}
 	s.notifyCreator(ctx, link, actor, acc)
 	return &Result{Account: acc, Link: s.withStatus(link), ActorID: actor}, nil
 }

@@ -20,8 +20,7 @@ import (
 // gets bounce tracking: those sends succeed synchronously, so the only bounce
 // signal is the NDR that lands back in the mailbox.
 //
-// Runs on the worker because the full DSN body is in hand here (the consumer has
-// no S3 access). It only PARSES — resolution and suppression stay control-plane.
+// The worker parses the DSN. Resolution and suppression stay on the control plane.
 // Best-effort and permanent-only: a message that doesn't parse to a permanent
 // failure with a resolvable original id is silently ignored, so a transient
 // (4.x.x) bounce never suppresses a valid recipient.
@@ -29,18 +28,37 @@ import (
 // report's own body is the only place that id appears and the consumer cannot
 // read a body, but it is what decides whether the report is about a campaign
 // send the customer should see or a warmup send they never made.
-func (w *WMail) bounceReport(msg *models.EmailMessageData) *models.JobEventInboundBounce {
+func (w *WMail) bounceReport(ctx context.Context, msg *models.EmailMessageData) (*models.JobEventInboundBounce, error) {
 	from := strings.Join(msg.From, " ")
-	if !dsn.Detect(from, msg.Subject, headerFlagValue(msg.Flags, "Content-Type")) {
-		return nil
+	contentType := headerFlagValue(msg.Flags, "Content-Type")
+	if !dsn.Detect(from, msg.Subject, contentType) {
+		return nil, nil
 	}
 
 	body := msg.BodyPlain + "\n" + msg.BodyHTML
-	report := dsn.Parse(body).WithFailedRecipients(headerFlagValue(msg.Flags, "X-Failed-Recipients"), msg.Subject, body)
-	if !report.Permanent {
-		return nil
+	failedRecipients := headerFlagValue(msg.Flags, "X-Failed-Recipients")
+	report := dsn.Parse(body).WithFailedRecipients(failedRecipients, msg.Subject, body)
+	if (!report.Permanent || report.OriginalMessageID == "" && len(msg.InReplyTo) == 0) &&
+		(dsn.IsDeliveryReport(contentType) || dsn.IsBounceSender(from) || dsn.HasBounceSubject(msg.Subject)) {
+		raw, err := w.graphReportMIME(ctx, msg, dsn.MaxMIMEBytes)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) != 0 {
+			parsed := dsn.ParseMIME(raw)
+			clear(raw)
+			if parsed.Permanent {
+				if parsed.OriginalMessageID == "" {
+					parsed.OriginalMessageID = report.OriginalMessageID
+				}
+				report = parsed.WithFailedRecipients(failedRecipients, msg.Subject, body)
+			}
+		}
 	}
 
+	if !report.Permanent {
+		return nil, nil
+	}
 	// Resolve the original outbound Message-ID: the DSN body's returned headers
 	// are the reliable source; fall back to the envelope In-Reply-To.
 	originalID := report.OriginalMessageID
@@ -48,7 +66,7 @@ func (w *WMail) bounceReport(msg *models.EmailMessageData) *models.JobEventInbou
 		originalID = strings.Trim(msg.InReplyTo[len(msg.InReplyTo)-1], "<>")
 	}
 	if originalID == "" {
-		return nil // nothing to resolve the campaign send against
+		return nil, nil // nothing to resolve the campaign send against
 	}
 
 	return &models.JobEventInboundBounce{
@@ -57,7 +75,7 @@ func (w *WMail) bounceReport(msg *models.EmailMessageData) *models.JobEventInbou
 		OriginalMessageID: strings.Trim(originalID, "<>"),
 		FailedRecipient:   report.FailedRecipient,
 		Reason:            report.Reason(msg.Subject),
-	}
+	}, nil
 }
 
 // headerFlagValue reads a "Header:value" pseudo-flag out of the flag slice (the
@@ -89,10 +107,13 @@ func (w *WMail) complaintReport(ctx context.Context, msg *models.EmailMessageDat
 
 	report := arf.Parse(msg.BodyPlain + "\n" + msg.BodyHTML)
 	if !report.IsComplaint || report.OriginalMessageID == "" {
-		var err error
-		report, err = w.graphComplaintMIME(ctx, msg, report)
+		raw, err := w.graphReportMIME(ctx, msg, complaintMIMEBytes)
 		if err != nil {
 			return nil, err
+		}
+		if len(raw) != 0 {
+			report = arf.ParseMIME(raw)
+			clear(raw)
 		}
 	}
 	if !report.IsComplaint || report.OriginalMessageID == "" {
@@ -112,21 +133,19 @@ func (w *WMail) complaintReport(ctx context.Context, msg *models.EmailMessageDat
 const complaintMIMEBytes = 1 << 20
 
 // A temporary raw-fetch failure must hold admission so the provider re-offers the report.
-func (w *WMail) graphComplaintMIME(ctx context.Context, msg *models.EmailMessageData, fallback arf.Report) (arf.Report, error) {
+func (w *WMail) graphReportMIME(ctx context.Context, msg *models.EmailMessageData, maxBytes int) ([]byte, error) {
 	if w.EmailType != models.InboxProviderOutlook || w.GraphData == nil || w.GraphData.Client == nil || msg.GmailID == "" {
-		return fallback, nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	raw, err := w.GraphData.Client.DiagnosticRawMessage(ctx, msg.GmailID, complaintMIMEBytes)
+	raw, err := w.GraphData.Client.DiagnosticRawMessage(ctx, msg.GmailID, maxBytes)
 	if err != nil {
 		var mailErr *errx.MailError
 		if errors.Is(err, msgraph.ErrRawMessageTooLarge) || errors.As(err, &mailErr) && mailErr.Failure != nil && mailErr.Failure.Disposition == errx.SendPermanent {
-			return fallback, nil
+			return nil, nil
 		}
-		return arf.Report{}, err
+		return nil, err
 	}
-	report := arf.ParseMIME(raw)
-	clear(raw)
-	return report, nil
+	return raw, nil
 }

@@ -39,6 +39,9 @@ const AdmissionDeniedLogPrefix = "Send admission denied before worker execution"
 // DispatchFailedLogPrefix starts the stored log line for a campaign send the task could not hand to a worker.
 const DispatchFailedLogPrefix = "Could not dispatch "
 
+// ReleasedAfterSentNote ends the log line for a send walked back after the campaign task had already recorded it sent.
+const ReleasedAfterSentNote = "An earlier entry may show this email as sent; it was not sent."
+
 // AdmissionDeferredMessage is the campaign log line for a send held back before it left Warmbly; ok is false for a code that is not a postponement.
 func AdmissionDeferredMessage(recipient, code string) (msg string, ok bool) {
 	switch code {
@@ -48,6 +51,10 @@ func AdmissionDeferredMessage(recipient, code string) (msg string, ok bool) {
 		return fmt.Sprintf("Sending to %s was postponed because the campaign reached today's sending limit. Nothing was sent, and Warmbly sends it in a later slot.", recipient), true
 	case "MAILBOX_SENDING_PLAN_DENIED":
 		return fmt.Sprintf("Sending to %s was postponed because its mailbox reached its sending limit for now. Nothing was sent, and Warmbly sends it in a later slot.", recipient), true
+	case "SEND_NOT_STARTED":
+		return fmt.Sprintf("Sending to %s was postponed because the send could not start just then. Nothing was sent, and Warmbly retries it automatically.", recipient), true
+	case "SEND_NOT_DUE":
+		return fmt.Sprintf("Sending to %s was postponed to keep its mailbox inside its sending hours and spacing. Nothing was sent, and Warmbly sends it in a later slot.", recipient), true
 	}
 	return "", false
 }

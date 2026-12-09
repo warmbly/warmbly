@@ -383,7 +383,9 @@ func (r *poolLinkRepository) ListStanding(ctx context.Context, instanceID uuid.U
 		  FROM pool_link_mailboxes m
 		  LEFT JOIN LATERAL (
 		        SELECT st.* FROM (
-		            SELECT wpp.health_state::text AS health_state, wp.pool_type::text AS pool_type,
+		            SELECT wpp.health_state::text AS health_state,
+		                   -- Linked instances know free and premium; a Premium pool slot reads as premium.
+		                   CASE WHEN wp.pool_type = 'top' THEN 'premium' ELSE wp.pool_type::text END AS pool_type,
 		                   wpp.last_health_reason, wpp.last_health_score, wpp.blocked_until,
 		                   wpp.last_health_evaluated_at
 		              FROM warmup_pool_participants wpp

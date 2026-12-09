@@ -55,6 +55,9 @@ func (s *Service) StartOAuth(ctx context.Context, link *models.ClientConnectLink
 	if xerr != nil {
 		return nil, xerr
 	}
+	if s.partner != nil {
+		authURL = withLoginHint(authURL, s.partner.LoginHint(ctx, link.ID))
+	}
 	raw, err := json.Marshal(models.ClientConnectLinkOAuthState{
 		LinkID: link.ID, OrganizationID: link.OrganizationID, Provider: string(provider), CodeVerifier: verifier,
 		ReturnURL: returnURL, RemoteIPHash: ipHash(link.ID, remoteIP), ExpiresAt: s.d.Now().Add(oauthStateTTL),
@@ -100,6 +103,10 @@ func (s *Service) FinishOAuth(ctx context.Context, callbackProvider, code, state
 	}
 	res, xerr := s.finishOAuth(ctx, sess, callbackProvider, code, providerErr)
 	s.leaveResult(ctx, sess, res, xerr)
+	// A partner's link returns the person to the partner, with the outcome in the query.
+	if back := s.partnerReturn(ctx, sess.LinkID, res, xerr); back != "" {
+		return res, back, xerr
+	}
 	return res, sess.ReturnURL, xerr
 }
 
@@ -131,8 +138,17 @@ func (s *Service) finishOAuth(ctx context.Context, sess *models.ClientConnectLin
 		return nil, ErrProviderUnavailable
 	}
 	orgID := link.OrganizationID
+	address := ""
+	if s.partner != nil {
+		a, err := s.partner.RequiredAddress(ctx, link.ID)
+		if err != nil {
+			errs.CaptureException(err)
+			return nil, errx.InternalError()
+		}
+		address = a
+	}
 	return s.connect(ctx, link, provider, sess.RemoteIPHash, func(userID string) (*models.Email, *errx.Error) {
-		return s.d.Mailboxes.OAuthConnectWithCode(ctx, userID, &orgID, provider, code, sess.CodeVerifier)
+		return s.d.Mailboxes.OAuthConnectWithCodeAs(ctx, userID, &orgID, provider, code, sess.CodeVerifier, address)
 	})
 }
 

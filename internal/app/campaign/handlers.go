@@ -2,6 +2,7 @@ package campaign
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/rs/zerolog/log"
@@ -557,6 +558,26 @@ func (s *campaignService) StartCampaign(ctx context.Context, orgID uuid.UUID, ca
 			))
 		}
 	}
+	socialChannels := map[string]bool{}
+	for i, seq := range seqs {
+		if seq.Kind != "action" {
+			continue
+		}
+		var cfg models.ActionConfig
+		_ = json.Unmarshal(seq.Action, &cfg)
+		if cfg.Type != models.ActionSocial {
+			continue
+		}
+		if cfg.Social == nil || !models.IsSocialChannel(cfg.Social.Channel) {
+			return errx.NewWithIdentifier(errx.BadRequest, "social_step_incomplete", fmt.Sprintf(
+				"Step %d is a social step with no channel or action picked. Set it up before starting.", i+1))
+		}
+		socialChannels[cfg.Social.Channel] = true
+		if why := cfg.Social.Incomplete(); why != "" {
+			return errx.NewWithIdentifier(errx.BadRequest, "social_step_incomplete", fmt.Sprintf(
+				"Step %d, a %s step, %s. Finish it before starting.", i+1, models.SocialChannelLabel(cfg.Social.Channel), why))
+		}
+	}
 
 	// Refuse a launch whose list is known to be largely undeliverable. Only
 	// KNOWN-invalid addresses count: a list nobody has verified is not evidence
@@ -584,8 +605,12 @@ func (s *campaignService) StartCampaign(ctx context.Context, orgID uuid.UUID, ca
 	if err != nil {
 		return errx.InternalError()
 	}
-	if activeCampaigns >= config.HardCapCampaignsActive {
-		return errx.New(errx.Forbidden, "You have 50 active campaigns. Contact us if you need to run more.")
+	maxActive, xerr := s.maxActiveCampaigns(ctx, orgID)
+	if xerr != nil {
+		return xerr
+	}
+	if activeCampaigns >= maxActive {
+		return errx.New(errx.Forbidden, fmt.Sprintf("You have %d active campaigns, the most this workspace can run at once. Contact us if you need to run more.", maxActive))
 	}
 
 	// Set status to active
@@ -608,6 +633,21 @@ func (s *campaignService) StartCampaign(ctx context.Context, orgID uuid.UUID, ca
 			EventType:  "started",
 			Message:    "Campaign started",
 		})
+	}
+	// A warning, not a refusal: a lead with no handle on a channel passes over (or stops at) that channel's steps.
+	if len(socialChannels) > 0 && s.campaignLogRepo != nil {
+		if counts, cerr := s.campaignRepository.CountLeadsWithoutSocial(ctx, cID); cerr == nil {
+			for _, ch := range models.SocialChannels {
+				if n := counts[ch]; socialChannels[ch] && n > 0 {
+					s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
+						CampaignID: cID,
+						EventType:  "social_missing_handles",
+						Message:    fmt.Sprintf("%d lead(s) have no %s handle, so their %s steps will not reach them", n, models.SocialChannelLabel(ch), models.SocialChannelLabel(ch)),
+						Metadata:   map[string]interface{}{"count": n, "channel": ch},
+					})
+				}
+			}
+		}
 	}
 
 	// Publish realtime event
@@ -1121,7 +1161,8 @@ func estimateRampUp(draft, saved *models.Campaign, in *models.CampaignEstimate) 
 	if saved != nil {
 		draft.WarmupGraduation, draft.RampEnabled = saved.WarmupGraduation, saved.RampEnabled
 		draft.RampStart, draft.RampIncrement, draft.RampCeiling = saved.RampStart, saved.RampIncrement, saved.RampCeiling
-		draft.RampLevel, draft.RampLevelDate = saved.RampLevel, saved.RampLevelDate
+		// The saved id lets the projection read which days the campaign sent.
+		draft.ID, draft.RampLevel, draft.RampLevelDate = saved.ID, saved.RampLevel, saved.RampLevelDate
 	}
 	if in.WarmupGraduation != nil {
 		draft.WarmupGraduation = *in.WarmupGraduation
@@ -1146,7 +1187,7 @@ func estimateRampUp(draft, saved *models.Campaign, in *models.CampaignEstimate) 
 	}
 	// A ramp edited in the wizard is drawn from its first day.
 	if edited || saved == nil || !saved.RampEnabled {
-		draft.RampLevel, draft.RampLevelDate = 0, nil
+		draft.ID, draft.RampLevel, draft.RampLevelDate = uuid.Nil, 0, nil
 	}
 	return nil
 }
@@ -1281,9 +1322,9 @@ func (s *campaignService) Estimate(ctx context.Context, orgID uuid.UUID, in *mod
 	// send path will honour rather than the caps added up.
 	if planner, ok := s.planner(); ok {
 		capacity, err := planner.PoolCapacityToday(ctx, &models.Campaign{
-			OrganizationID: &orgID, DailyLimit: dailyLimit, WarmupGraduation: draft.WarmupGraduation,
+			ID: draft.ID, OrganizationID: &orgID, DailyLimit: dailyLimit, WarmupGraduation: draft.WarmupGraduation,
 			RampEnabled: draft.RampEnabled, RampStart: draft.RampStart, RampIncrement: draft.RampIncrement,
-			RampCeiling: draft.RampCeiling, RampLevel: draft.RampLevel,
+			RampCeiling: draft.RampCeiling, RampLevel: draft.RampLevel, RampLevelDate: draft.RampLevelDate,
 		}, accounts)
 		if err != nil {
 			errs.CaptureException(err)
@@ -1657,4 +1698,19 @@ func (s *campaignService) LeadTimezones(ctx context.Context, orgID uuid.UUID, ca
 	out.TimezoneMode = campaign.TimezoneMode
 	out.Timezone = campaign.ClockTimezone()
 	return out, nil
+}
+
+// maxActiveCampaigns is the organization's effective active-campaign limit, the hard cap when none resolves.
+func (s *campaignService) maxActiveCampaigns(ctx context.Context, orgID uuid.UUID) (int, *errx.Error) {
+	if s.limits == nil {
+		return config.HardCapCampaignsActive, nil
+	}
+	limits, xerr := s.limits.GetEffectiveLimits(ctx, orgID)
+	if xerr != nil {
+		return 0, xerr
+	}
+	if limits == nil || limits.MaxActiveCampaigns == nil {
+		return config.HardCapCampaignsActive, nil
+	}
+	return *limits.MaxActiveCampaigns, nil
 }

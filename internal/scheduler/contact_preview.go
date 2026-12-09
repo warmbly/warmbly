@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -107,7 +108,7 @@ func (s *schedulerService) PreviewContactSend(ctx context.Context, campaignID, c
 		return pv, nil
 	}
 
-	projectRampLevel(campaign, time.Now())
+	projectRampLevel(campaign, time.Now(), s.rampUsage(ctx, campaign))
 
 	accounts, meta, err := s.campaignSenders(ctx, campaign)
 	if err != nil {
@@ -209,19 +210,33 @@ func (s *schedulerService) deferralConstraint(ctx context.Context, campaign *mod
 	return ConstraintCapacity, ""
 }
 
-// projectRampLevel applies today's ramp advance in memory, mirroring
+// projectRampLevel applies today's ramp settle in memory, mirroring
 // campaignRepo.AdvanceRampLevel, so a preview on a new UTC day budgets with
 // the level the next real pass will persist instead of yesterday's.
-func projectRampLevel(c *models.Campaign, now time.Time) {
+func projectRampLevel(c *models.Campaign, now time.Time, u repository.CampaignRampUsage) {
 	if !c.RampEnabled {
 		return
 	}
 	today := now.UTC().Truncate(24 * time.Hour)
-	if c.RampLevelDate != nil && !c.RampLevelDate.UTC().Truncate(24*time.Hour).Before(today) {
+	stale := c.RampLevelDate == nil || c.RampLevelDate.UTC().Truncate(24*time.Hour).Before(today)
+	if !stale && c.RampLevel <= c.RampStart+c.RampIncrement*u.SentDays {
 		return
 	}
-	c.RampLevel = nextRampLevel(c.RampLevel, c.RampStart, c.RampIncrement, c.RampCeiling)
+	c.RampLevel = settleRampLevel(c.RampLevel, c.RampStart, c.RampIncrement, c.RampCeiling, stale, u)
 	c.RampLevelDate = &today
+}
+
+// rampUsage reads what spends a campaign's ramp level. A draft with no row has
+// sent nothing; a failed read assumes the level was spent and bounds nothing.
+func (s *schedulerService) rampUsage(ctx context.Context, c *models.Campaign) repository.CampaignRampUsage {
+	if !c.RampEnabled || c.ID == uuid.Nil {
+		return repository.CampaignRampUsage{}
+	}
+	u, err := s.campaignRepo.RampUsage(ctx, c.ID)
+	if err != nil {
+		return repository.CampaignRampUsage{SentDays: math.MaxInt32, SentSinceLevel: true}
+	}
+	return u
 }
 
 // campaignWakeup is when the campaign's chain next runs: the earliest pending

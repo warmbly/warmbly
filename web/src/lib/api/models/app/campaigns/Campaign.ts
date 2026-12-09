@@ -76,6 +76,9 @@ export default interface Campaign {
     ramp_level_date?: Date | null;
     // Mailboxes leaving warmup earn volume from replies. Absent from an older backend, which means on.
     warmup_graduation?: boolean;
+    // Each new lead waits for a member to approve its first email. Changed through
+    // the Review tab (PUT /campaigns/:id/review). Absent from an older backend, which means off.
+    review_leads?: boolean;
 
     // Match the sending mailbox provider to the recipient's provider.
     esp_match_mode: 'off' | 'prefer' | 'strict';
@@ -87,6 +90,13 @@ export default interface Campaign {
     // Delay before a contact's FIRST email, in minutes, counted from when they
     // entered the campaign. 0 sends it as soon as the schedule allows.
     entry_delay_minutes: number;
+
+    // Social accounts (any channel) that run the campaign's social steps.
+    social_account_ids?: string[];
+    // Leads with no handle on a channel the campaign's social steps use, who skip or leave at those steps.
+    social_missing_handle_count?: number;
+    /** Set on a single-campaign read: true once a step has been sent, when steps can no longer be reordered. */
+    step_order_locked?: boolean;
 
     // Keep running for new leads: out of leads, the campaign waits (idle_since
     // set) instead of finishing. Linking a segment turns it on.

@@ -29,6 +29,20 @@ const (
 
 const mcpProtocolVersion = "2025-03-26"
 
+// mcpTitle is the name an MCP client shows for this server, read from the
+// protected-resource metadata before sign-in and from serverInfo after.
+const mcpTitle = "Warmbly"
+
+// mcpServerInfo answers initialize. name stays the stable identifier; title,
+// icons and websiteUrl are what a client shows its user.
+var mcpServerInfo = gin.H{
+	"name":       "warmbly",
+	"title":      mcpTitle,
+	"version":    "1.0",
+	"websiteUrl": "https://warmbly.com",
+	"icons":      []gin.H{{"src": "https://warmbly.com/web-app-manifest-512x512.png", "mimeType": "image/png", "sizes": []string{"512x512"}}},
+}
+
 type jsonRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -97,7 +111,7 @@ func mcpCommon(c *gin.Context, req jsonRPCRequest, instructions string) {
 		c.JSON(http.StatusOK, rpcResult(req.ID, gin.H{
 			"protocolVersion": mcpProtocolVersion,
 			"capabilities":    gin.H{"tools": gin.H{}},
-			"serverInfo":      gin.H{"name": "warmbly", "version": "1.0"},
+			"serverInfo":      mcpServerInfo,
 			"instructions":    aitools.ProductPrimer + instructions,
 		}))
 	case "ping":
@@ -265,9 +279,17 @@ func (h *Handler) mcpRunTool(c *gin.Context, inv aitools.Invocation, req jsonRPC
 		fallthrough
 	default:
 		// Send-class tools are never exposed or callable over MCP.
-		if t, ok := h.AITools.Get(params.Name); ok && t.Risk == generation.RiskSend {
+		t, ok := h.AITools.Get(params.Name)
+		if ok && t.Risk == generation.RiskSend {
 			c.JSON(http.StatusOK, rpcError(req.ID, -32601, "tool not available"))
 			return
+		}
+		// A workspace its partner paused is read-only here as on every other write route.
+		if ok && t.Risk != generation.RiskRead {
+			if xerr := h.partnerWriteRefusal(c, inv.OrgID); xerr != nil {
+				c.JSON(http.StatusOK, rpcError(req.ID, -32000, xerr.Message))
+				return
+			}
 		}
 		out, err = h.AITools.Call(c.Request.Context(), inv, params.Name, params.Arguments)
 	}

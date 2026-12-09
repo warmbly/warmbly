@@ -236,7 +236,7 @@ export default function ProductTour() {
               title: `You're on ${planName}.`,
               body: productPaid
                   ? "Everything in this tour is already on for your workspace. Need more sending or AI usage? Change plan any time, and the difference is prorated."
-                  : "Your mailboxes warm in the premium pool. Choose a plan to start sending and to turn on the inbox, the CRM, automations and Remie.",
+                  : "Your mailboxes warm in the Regular pool. Choose a plan to start sending and to turn on the inbox, the CRM, automations and Remie.",
           };
     const choosePlan = async (id: PlanID) => {
         if (preview) {
@@ -415,10 +415,10 @@ export default function ProductTour() {
                                                     access.paid
                                                         ? undefined
                                                         : access.trial
-                                                        ? "Your trial warms up to 2 mailboxes in the free pool and sends 20 a day. Every paid plan warms them in the premium pool."
+                                                        ? "Your trial warms up to 2 mailboxes in the free pool and sends 20 a day. Every paid plan warms them in the Regular pool."
                                                         : access.keptFreeWarmup
-                                                        ? "Only warming for now? Your free plan keeps up to 10 mailboxes warming. Every paid plan puts them in the premium pool."
-                                                        : "Mailboxes and warmup start with a plan. Every paid plan warms them in the premium pool."
+                                                        ? "Only warming for now? Your free plan keeps up to 10 mailboxes warming. Every paid plan puts them in the Regular pool."
+                                                        : "Mailboxes and warmup start with a plan. Every paid plan warms them in the Regular pool."
                                                 }
                                             />
                                         )

@@ -527,7 +527,8 @@ func (r *workerRepository) ClearEmailAccountWorker(ctx context.Context, emailAcc
 	return err
 }
 
-// UpdateEmailAccountWarmupPoolType writes the tier and moves eligible participation atomically.
+// UpdateEmailAccountWarmupPoolType writes the tier and moves eligible participation atomically;
+// a mailbox holding a Premium pool slot stays in the Premium pool when its tier is premium.
 func (r *workerRepository) UpdateEmailAccountWarmupPoolType(ctx context.Context, emailAccountID uuid.UUID, poolType models.WarmupPoolType) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -545,10 +546,12 @@ func (r *workerRepository) UpdateEmailAccountWarmupPoolType(ctx context.Context,
 		UPDATE warmup_pool_participants wpp
 		SET pool_id = wp.id
 		FROM warmup_pools wp
-		WHERE wp.pool_type = $1::warmup_pool_type
+		JOIN email_accounts acct ON acct.id = $2::uuid
+		WHERE wp.pool_type::text = CASE WHEN $1::text = 'premium' AND acct.warmup_top_admitted_at IS NOT NULL
+		                                THEN 'top' ELSE $1::text END
 		  AND wpp.email_account_id = $2::uuid
 		  AND wpp.pool_id <> wp.id
-		  AND ($1::text <> 'premium' OR NOT EXISTS (
+		  AND ($1::text = 'free' OR NOT EXISTS (
 		        SELECT 1
 		        FROM email_accounts ea
 		        JOIN organizations o ON o.id = ea.organization_id

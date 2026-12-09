@@ -172,7 +172,9 @@ func (s *tasksService) HandleUserEmailTask(task *proto.ProcessTask) *errx.Error 
 	}
 
 	// STEP 6: Add signature if SignatureSync, then any forwarded message under it
-	bodyHTML, bodyPlain := userEmailBodies(emailTask, account)
+	signed := *account
+	signed.SignatureHTML = s.trackedSignature(ctx, taskID, emailTask, account)
+	bodyHTML, bodyPlain := userEmailBodies(emailTask, &signed)
 
 	// STEP 7: Generate Message-ID, on the domain the message is From.
 	messageID := generateMessageID(account.SendFrom())
@@ -255,6 +257,29 @@ func (s *tasksService) HandleUserEmailTask(task *proto.ProcessTask) *errx.Error 
 
 	executionStatus = "completed"
 	return nil
+}
+
+// trackedSignature is the mailbox's HTML signature with its links wrapped when
+// the note was tracked at queue time, so signature clicks count like the note's.
+// Any failure leaves the signature as written.
+func (s *tasksService) trackedSignature(ctx context.Context, taskID uuid.UUID, emailTask *repository.EmailTask, account *models.Email) string {
+	signature := account.SignatureHTML
+	if !emailTask.Tracked || !account.SignatureSync || signature == "" || s.trackedLinkRepo == nil {
+		return signature
+	}
+	host := MailboxTrackingHost(account)
+	if host == "" {
+		return signature
+	}
+	wrapped, links := TrackLinks(signature, LinkTracking{TaskID: taskID, TrackingDomain: host, Wrap: true})
+	if len(links) == 0 {
+		return signature
+	}
+	if err := s.trackedLinkRepo.CreateBatch(ctx, links); err != nil {
+		log.Warn().Err(err).Str("task_id", taskID.String()).Msg("failed to store signature link tickets; sending the signature untracked")
+		return signature
+	}
+	return wrapped
 }
 
 // userEmailBodies assembles what a unibox send puts on the wire: the body, the

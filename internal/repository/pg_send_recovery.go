@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -118,8 +119,16 @@ type SendAdmission struct {
 	RetryAt      *time.Time
 	RecoveryHold bool
 	HoldReason   string
+	// HeldSince is when the send behind an in-flight ('unknown') hold was reserved.
+	HeldSince *time.Time
 	// PauseReason is why RetryAt was set, empty when an earlier release wrote it.
 	PauseReason string
+	// ColdHold is why a managing partner keeps campaigns off the mailbox (ColdHoldPartner*), empty when none.
+	ColdHold string
+	// ColdRoom is what the partner's daily cap leaves today, nil when no partner caps the mailbox.
+	ColdRoom *int
+	// ColdReopensAt is when a capped mailbox's UTC day turns over.
+	ColdReopensAt *time.Time
 }
 
 type SendRecoveryHold struct {
@@ -197,12 +206,17 @@ func (r *taskRepository) GetSendAdmission(ctx context.Context, orgID, mailboxID 
 	a := &SendAdmission{MailboxID: mailboxID, Provider: provider, Scope: "mailbox"}
 	var active bool
 	var current string
-	err := r.db.QueryRow(ctx, `SELECT status = 'active', provider::text, send_cooldown_until, send_recovery_hold, COALESCE(send_recovery_reason, ''), COALESCE(send_cooldown_reason, '')
-		FROM email_accounts WHERE id = $1 AND organization_id = $2`, mailboxID, orgID).Scan(&active, &current, &a.RetryAt, &a.RecoveryHold, &a.HoldReason, &a.PauseReason)
+	err := r.db.QueryRow(ctx, `SELECT ea.status = 'active', ea.provider::text, ea.send_cooldown_until, ea.send_recovery_hold, COALESCE(ea.send_recovery_reason, ''), COALESCE(ea.send_cooldown_reason, ''),
+		CASE WHEN ea.send_recovery_hold THEN COALESCE(t.send_reserved_at, t.completed_at) END
+		FROM email_accounts ea LEFT JOIN tasks t ON t.id = ea.send_recovery_task_id AND t.email_account_id = ea.id
+		WHERE ea.id = $1 AND ea.organization_id = $2`, mailboxID, orgID).Scan(&active, &current, &a.RetryAt, &a.RecoveryHold, &a.HoldReason, &a.PauseReason, &a.HeldSince)
 	if err != nil {
 		return nil, err
 	}
 	a.Allowed = active && current == string(provider) && !a.RecoveryHold && (a.RetryAt == nil || !a.RetryAt.After(now))
+	if err := r.partnerColdHold(ctx, a, orgID, mailboxID, now); err != nil {
+		return nil, err
+	}
 	return a, nil
 }
 
@@ -231,6 +245,14 @@ func resultState(result models.SendEmailResult) string {
 	return "unknown"
 }
 
+// isPreparationFailure reports a failure raised before any executor began the send.
+func isPreparationFailure(result models.SendEmailResult) bool {
+	if result.Success || result.Error == nil || result.Error.Failure == nil {
+		return false
+	}
+	return result.Error.Failure.Protocol == "internal" && result.Error.Failure.Stage == "prepare"
+}
+
 const SendResultMailboxLockNamespace int64 = 269
 
 // ApplySendResult commits reconciliation and its terminal marker together.
@@ -250,9 +272,13 @@ func (r *taskRepository) ApplySendResult(ctx context.Context, result models.Send
 	var applied *time.Time
 	var mailboxID uuid.UUID
 	var status string
-	var isolated bool
-	err = tx.QueryRow(ctx, `SELECT send_result_state, send_result_applied_at, email_account_id, status::text,campaign_send_isolated_at IS NOT NULL
-	 FROM tasks WHERE id = $1`, result.TaskID).Scan(&previous, &applied, &mailboxID, &status, &isolated)
+	var isolated, executing bool
+	// executing: an executor began this send and no operator has since confirmed it never left.
+	err = tx.QueryRow(ctx, `SELECT send_result_state, send_result_applied_at, email_account_id, status::text,campaign_send_isolated_at IS NOT NULL,
+	 (send_executor_started_at IS NOT NULL OR EXISTS(SELECT 1 FROM warmup_tasks w WHERE w.task_id=tasks.id AND w.dispatch_started_at IS NOT NULL))
+	 AND NOT EXISTS(SELECT 1 FROM send_recovery_resolutions r WHERE r.recovery_task_id=tasks.id AND r.previous_reason='unknown' AND r.evidence_type='operator_confirmed_not_sent'
+	  AND r.confirmed_result IS NOT NULL AND r.recorded_locally_at IS NOT NULL)
+	 FROM tasks WHERE id = $1`, result.TaskID).Scan(&previous, &applied, &mailboxID, &status, &isolated, &executing)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -261,6 +287,11 @@ func (r *taskRepository) ApplySendResult(ctx context.Context, result models.Send
 	}
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, $2))`, mailboxID.String(), SendResultMailboxLockNamespace); err != nil {
 		return err
+	}
+	// A failure reported before execution began never answers for the execution that followed it.
+	if executing && isPreparationFailure(result) {
+		log.Info().Str("task_id", result.TaskID.String()).Msg("send result: preparation failure superseded by a started execution")
+		return nil
 	}
 	state := resultState(result)
 	// Receipt stamping is idempotent; an already-applied failure cannot be refunded again.
