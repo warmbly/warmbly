@@ -90,6 +90,8 @@ type AIDraftRepository interface {
 	DeleteDraft(ctx context.Context, id uuid.UUID) error
 	// GetDraft returns one draft scoped to the org, or nil when absent.
 	GetDraft(ctx context.Context, orgID, id uuid.UUID) (*models.AIThreadDraft, error)
+	// PendingDraftForThread returns the thread's pending draft (at most one), or nil when none.
+	PendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*models.AIThreadDraft, error)
 	// ListPendingDrafts returns the org's pending drafts, newest first.
 	ListPendingDrafts(ctx context.Context, orgID uuid.UUID, limit int) ([]models.AIThreadDraft, error)
 	// CountPendingDrafts returns the org's pending-draft count (the unibox badge).
@@ -180,6 +182,19 @@ func (r *aiDraftRepository) DeleteDraft(ctx context.Context, id uuid.UUID) error
 func (r *aiDraftRepository) GetDraft(ctx context.Context, orgID, id uuid.UUID) (*models.AIThreadDraft, error) {
 	var d models.AIThreadDraft
 	row := r.db.QueryRow(ctx, `SELECT `+aiDraftCols+` FROM ai_thread_drafts WHERE id = $1 AND organization_id = $2`, id, orgID)
+	if err := scanAIDraft(row, &d); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &d, nil
+}
+
+func (r *aiDraftRepository) PendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*models.AIThreadDraft, error) {
+	var d models.AIThreadDraft
+	row := r.db.QueryRow(ctx, `SELECT `+aiDraftCols+` FROM ai_thread_drafts
+		WHERE organization_id = $1 AND thread_id = $2 AND status = 'pending'`, orgID, threadID)
 	if err := scanAIDraft(row, &d); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil

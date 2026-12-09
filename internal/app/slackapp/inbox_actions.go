@@ -63,26 +63,26 @@ func (s *Service) resolveInbox(ctx context.Context, p *interaction, threadID str
 // attachments. The reply form sends text only, so a draft with files is not
 // offered there: sending its text would settle the draft without its files.
 // draft_reply keeps the pending draft's files, so this holds for a draft
-// written in Slack too.
-func (s *Service) latestDraft(ctx context.Context, orgID uuid.UUID, threadID string) (body string, files int) {
+// written in Slack too. An error means the pending draft could not be read,
+// so whether it has files is unknown and nothing may be prefilled.
+func (s *Service) latestDraft(ctx context.Context, orgID uuid.UUID, threadID string) (body string, files int, err error) {
 	var pending string
 	if s.drafts != nil {
-		if list, err := s.drafts.ListPendingDrafts(ctx, orgID, 100); err == nil {
-			for _, d := range list {
-				if d.ThreadID == threadID {
-					pending, files = d.Body, len(d.AttachmentIDs)
-					break
-				}
+		d, err := s.drafts.PendingDraftForThread(ctx, orgID, threadID)
+		if err != nil {
+			return "", 0, err
+		}
+		if d != nil {
+			if len(d.AttachmentIDs) > 0 {
+				return "", len(d.AttachmentIDs), nil
 			}
+			pending = d.Body
 		}
 	}
-	if files > 0 {
-		return "", files
+	if cached := s.getDraft(ctx, orgID, threadID); cached != "" {
+		return cached, 0, nil
 	}
-	if d := s.getDraft(ctx, orgID, threadID); d != "" {
-		return d, 0
-	}
-	return pending, 0
+	return pending, 0, nil
 }
 
 // openReplyModal shows the reply form, prefilled with the latest draft.
@@ -99,7 +99,12 @@ func (s *Service) openReplyModal(ctx context.Context, p *interaction, threadID s
 	if res, err := s.threads.GetByThread(ctx, t.a.link.OrganizationID, uuid.Nil, threadID, 1, ""); err == nil && res != nil && len(res.Data) > 0 {
 		to, subject = senderAddress(res.Data[0].FromAddr), res.Data[0].Subject
 	}
-	body, files := s.latestDraft(ctx, t.a.link.OrganizationID, threadID)
+	body, files, err := s.latestDraft(ctx, t.a.link.OrganizationID, threadID)
+	if err != nil {
+		log.Warn().Err(err).Msg("slack: reading the conversation's pending draft failed")
+		s.whisper(ctx, t.a.token, p, "Couldn't check this conversation's draft. Try again in a moment.")
+		return
+	}
 	draft := truncateRunes(body, replyBodyMax)
 	if err := s.client.OpenView(ctx, t.a.token, p.TriggerID, replyModal(threadID, to, subject, draft, files)); err != nil {
 		log.Warn().Err(err).Msg("slack: opening the reply modal failed")
