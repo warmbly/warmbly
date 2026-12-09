@@ -177,7 +177,7 @@ curl -X POST "https://api.warmbly.com/v1/oauth/token" \
 
 ### Revoke
 
-Revoke an access or refresh token (and the grant behind it) when the user disconnects. A refresh token replaced in the last 30 seconds still revokes its grant, since it can still return the new pair:
+Revoke an access or refresh token (and the grant behind it) when the user disconnects. Send the current refresh token or access token. The refresh token the latest exchange replaced also revokes the grant for 30 seconds after that exchange, since it can still return the new pair; an older one does not:
 
 ```bash
 curl -X POST "https://api.warmbly.com/v1/oauth/revoke" \
