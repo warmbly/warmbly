@@ -65047,6 +65047,10 @@
             "type": "boolean",
             "description": "Whether filing a conversation with PATCH /unibox/folder also moves it in the mailbox: Archive, Delete (to the mailbox's trash) and Move to inbox. Defaults to true."
           },
+          "external_warmup": {
+            "type": "boolean",
+            "description": "Whether another service warms the mailbox. When true the Advisor does not flag it for sending cold mail with warmup off or offer to turn warmup on; nothing else changes. Defaults to false."
+          },
           "tracking_domain": {
             "type": "string"
           },
@@ -65318,6 +65322,10 @@
           "relay_folder_moves": {
             "type": "boolean",
             "description": "Whether filing a conversation with PATCH /unibox/folder also moves it in the mailbox: Archive, Delete (to the mailbox's trash) and Move to inbox. Defaults to true."
+          },
+          "external_warmup": {
+            "type": "boolean",
+            "description": "Whether another service warms the mailbox. When true the Advisor does not flag it for sending cold mail with warmup off or offer to turn warmup on; nothing else changes. Defaults to false."
           },
           "warmup": {
             "type": "boolean",

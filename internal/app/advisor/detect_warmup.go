@@ -15,7 +15,7 @@ func warmupDetectors() []Detector {
 		{
 			Key:      "warmup_off_while_sending",
 			Category: models.AdvisorCategoryWarmup,
-			About:    "A mailbox running cold campaigns with warmup switched off. Warmup is what generates the positive engagement that offsets cold traffic; without it a mailbox's only signal to providers is unsolicited mail from strangers. On a self-hosted instance warmup runs only among the instance's own mailboxes, which works but is not effective, so there it is only a suggestion.",
+			About:    "A mailbox running cold campaigns with warmup switched off, unless its owner marked it as warmed by another service. Warmup is what generates the positive engagement that offsets cold traffic; without it a mailbox's only signal to providers is unsolicited mail from strangers. On a self-hosted instance warmup runs only among the instance's own mailboxes, which works but is not effective, so there it is only a suggestion.",
 			Run:      detectWarmupOffWhileSending,
 		},
 		{
@@ -93,7 +93,7 @@ func detectWarmupMailNotArriving(s *repository.AdvisorSnapshot) []Finding {
 func detectWarmupOffWhileSending(s *repository.AdvisorSnapshot) []Finding {
 	out := []Finding{}
 	for _, m := range s.Mailboxes {
-		if !m.SendingCold() || m.ColdSent7d == 0 || m.WarmupActive || m.WarmupPaused || m.CloudOwnsWarmup || s.WarmupUnavailable {
+		if !m.SendingCold() || m.ColdSent7d == 0 || m.WarmupActive || m.WarmupPaused || m.CloudOwnsWarmup || m.ExternalWarmup || s.WarmupUnavailable {
 			continue
 		}
 
