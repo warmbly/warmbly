@@ -899,6 +899,14 @@ const (
 	SearchContactsFilterTypeNotContains SearchContactsFilterType = "not_contains"
 )
 
+// SearchContactsFilterTypes is every custom-field filter type this release
+// evaluates. The dashboard offers a type only when the backend lists it.
+var SearchContactsFilterTypes = []SearchContactsFilterType{
+	SearchContactsFilterTypeEqual, SearchContactsFilterTypeNotEqual,
+	SearchContactsFilterTypeContains, SearchContactsFilterTypeNotContains,
+	SearchContactsFilterTypeStartsWith, SearchContactsFilterTypeEndsWith,
+}
+
 type SearchContactsFilter struct {
 	Name  string                   `json:"name"`
 	Value string                   `json:"value"`

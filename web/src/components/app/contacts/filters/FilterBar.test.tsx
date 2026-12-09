@@ -8,6 +8,7 @@ import FilterBar from "./FilterBar";
 
 vi.mock("@/lib/api/hooks/app/campaigns/useCampaigns", () => ({ default: () => ({ campaigns: [], data: { pages: [] } }) }));
 vi.mock("@/lib/api/hooks/app/contacts/useCustomFieldKeys", () => ({ default: () => ({ data: [] }) }));
+vi.mock("@/lib/api/hooks/app/contacts/useContactFilterTypes", () => ({ default: () => ({ data: undefined }) }));
 vi.mock("@/lib/api/hooks/app/segments", () => ({ useSegments: () => ({ data: [] }) }));
 
 function Owner({ children }: { children: ReactNode }) {
