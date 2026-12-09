@@ -1,6 +1,8 @@
 -- Scavio joins the lead finder's place sources.
 -- Expand only; the previous release never writes 'scavio'.
 -- NOT VALID skips the scan: every existing row already passed the narrower CHECK.
+SET LOCAL lock_timeout = '10s';
+LOCK TABLE lead_searches, leads IN ACCESS EXCLUSIVE MODE;
 
 -- Drop the provider CHECKs by what they say rather than by an assumed name.
 DO $$
