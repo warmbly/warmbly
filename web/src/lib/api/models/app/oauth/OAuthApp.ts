@@ -73,8 +73,8 @@ export interface OAuthConsentInfo {
     verified: boolean;
     // Registered itself (RFC 7591), so nobody vouches for its name.
     self_registered: boolean;
-    // The unticked launch opt-in; absent when not offered or from an older backend.
-    launch_campaigns?: { allowed: boolean };
+    // The launch option and its starting state; absent when not offered or from an older backend.
+    launch_campaigns?: { allowed: boolean; default?: boolean };
 }
 
 // An app the current user has authorized (GET /oauth/authorized-apps).

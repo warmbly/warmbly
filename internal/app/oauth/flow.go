@@ -22,17 +22,24 @@ type AuthorizeRequest struct {
 	State               string
 	CodeChallenge       string
 	CodeChallengeMethod string
-	// LaunchCampaigns is the member ticking the launch opt-in on the consent screen.
-	LaunchCampaigns bool
+	// LaunchCampaigns is the member's launch choice on the consent screen; nil takes the option's default.
+	LaunchCampaigns *bool
 }
 
-// LaunchScope is granted only when the approving member ticks it, never by a request alone.
+// LaunchScope is granted only through the consent screen's launch option, never by a self-registered client's request alone.
 const LaunchScope = models.APIPermSendCampaigns
 
 // LaunchOption is the consent screen's opt-in to let the client start and pause campaigns.
 type LaunchOption struct {
 	// Allowed is false when the member's role cannot launch campaigns, so the app cannot either.
 	Allowed bool `json:"allowed"`
+	// Default is the option's starting state: ticked for a registered app that asked for launch, unticked for a self-registered client.
+	Default bool `json:"default"`
+}
+
+// launchDefault is ticked for a registered app that asked for launch, whose request the consent screen lists.
+func launchDefault(app *models.OAuthApplication, requested uint64) bool {
+	return !app.DynamicallyRegistered && requested&LaunchScope != 0
 }
 
 // ConsentInfo is what the dashboard consent screen renders: who is asking, for
@@ -55,7 +62,7 @@ type ConsentInfo struct {
 	Verified bool `json:"verified"`
 	// SelfRegistered is a client that registered itself (RFC 7591), so nobody vouches for its name.
 	SelfRegistered bool `json:"self_registered"`
-	// LaunchCampaigns is offered unticked; nil when this client cannot be offered it.
+	// LaunchCampaigns is the launch option and its default; nil when this client cannot be offered it.
 	LaunchCampaigns *LaunchOption `json:"launch_campaigns,omitempty"`
 }
 
@@ -84,7 +91,7 @@ func launchOffered(app *models.OAuthApplication, requested uint64) bool {
 	return app.DynamicallyRegistered || requested&LaunchScope != 0
 }
 
-// grantableScopes narrows a request to what an app may hold and the member's role covers, adding launch only when ticked.
+// grantableScopes narrows a request to what an app may hold and the member's role covers, adding launch only when chosen.
 func grantableScopes(app *models.OAuthApplication, requested, roleCap uint64, launch bool) (granted, withheld uint64) {
 	base := requested &^ LaunchScope
 	granted = base & roleCap & models.AppGrantableScopes
@@ -105,7 +112,7 @@ func (s *Service) AuthorizeDetails(ctx context.Context, roleCap uint64, req Auth
 	granted, withheld := grantableScopes(app, requested, roleCap, false)
 	var launch *LaunchOption
 	if launchOffered(app, requested) {
-		launch = &LaunchOption{Allowed: roleCap&LaunchScope != 0}
+		launch = &LaunchOption{Allowed: roleCap&LaunchScope != 0, Default: launchDefault(app, requested)}
 	}
 	if granted == 0 && (launch == nil || !launch.Allowed) {
 		return nil, errNothingGrantable()
@@ -148,7 +155,11 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	if err != nil {
 		return "", err
 	}
-	scopes, _ := grantableScopes(app, requested, roleCap, req.LaunchCampaigns)
+	launch := launchDefault(app, requested)
+	if req.LaunchCampaigns != nil {
+		launch = *req.LaunchCampaigns
+	}
+	scopes, _ := grantableScopes(app, requested, roleCap, launch)
 	if scopes == 0 {
 		return "", errNothingGrantable()
 	}

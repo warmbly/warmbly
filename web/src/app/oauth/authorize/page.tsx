@@ -64,7 +64,7 @@ export default function OAuthConsentPage() {
     const [error, setError] = React.useState<string | null>(null);
     const [loading, setLoading] = React.useState(true);
     const [submitting, setSubmitting] = React.useState(false);
-    // Launching sends real mail, so the member opts in here; it starts unticked.
+    // Launching sends real mail: unticked for a self-registered agent, ticked when a registered app asked for it.
     const [launch, setLaunch] = React.useState(false);
 
     React.useEffect(() => {
@@ -73,6 +73,7 @@ export default function OAuthConsentPage() {
             .then((i) => {
                 if (!cancelled) {
                     setInfo(i);
+                    setLaunch(i.launch_campaigns?.default ?? false);
                     setLoading(false);
                 }
             })
@@ -99,7 +100,7 @@ export default function OAuthConsentPage() {
                 state: params.state ?? "",
                 code_challenge: params.code_challenge ?? "",
                 code_challenge_method: params.code_challenge_method ?? "",
-                ...(info.launch_campaigns?.allowed && launch ? { launch_campaigns: true } : {}),
+                ...(info.launch_campaigns ? { launch_campaigns: info.launch_campaigns.allowed && launch } : {}),
             });
             if (!isSafeRedirect(redirect_url)) {
                 setError("This app's redirect URL is not allowed.");

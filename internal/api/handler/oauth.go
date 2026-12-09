@@ -409,8 +409,8 @@ func (h *Handler) OAuthAuthorize(c *gin.Context) {
 		State               string `json:"state"`
 		CodeChallenge       string `json:"code_challenge"`
 		CodeChallengeMethod string `json:"code_challenge_method"`
-		// LaunchCampaigns is the consent screen's opt-in; a dashboard without it never sends it.
-		LaunchCampaigns bool `json:"launch_campaigns"`
+		// LaunchCampaigns is the consent screen's launch choice; absent from an older dashboard, which takes the default.
+		LaunchCampaigns *bool `json:"launch_campaigns"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		errx.JSON(c, errx.InvalidBody(err))
