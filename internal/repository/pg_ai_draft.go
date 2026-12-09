@@ -99,6 +99,9 @@ type AIDraftRepository interface {
 	// ReplyTargetForThread resolves who a reply on the thread goes to: the sender of
 	// its newest message, or that message's outside recipient when the workspace sent it.
 	ReplyTargetForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*ReplyTarget, error)
+	// SettlePendingDraftForThread resolves the thread's pending draft once a reply on the thread is
+	// queued: approved when the reply carries the draft's text, discarded otherwise. nil when none is pending.
+	SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string) (*models.AIThreadDraft, error)
 }
 
 type aiDraftRepository struct {
@@ -230,6 +233,44 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 		return nil, err
 	}
 	return &d, nil
+}
+
+func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string) (*models.AIThreadDraft, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var cur models.AIThreadDraft
+	err = scanAIDraft(tx.QueryRow(ctx, `SELECT `+aiDraftCols+`
+		FROM ai_thread_drafts
+		WHERE organization_id = $1 AND thread_id = $2 AND status = 'pending'
+		FOR UPDATE`, orgID, threadID), &cur)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	status := models.AIDraftDiscarded
+	if sameReplyText(cur.Body, sentBody) {
+		status = models.AIDraftApproved
+	}
+	var d models.AIThreadDraft
+	if err := scanAIDraft(tx.QueryRow(ctx, `
+		UPDATE ai_thread_drafts SET status = $3, updated_at = NOW()
+		WHERE id = $1 AND organization_id = $2 AND status = 'pending'
+		RETURNING `+aiDraftCols, cur.ID, orgID, status), &d); err != nil {
+		return nil, err
+	}
+	return &d, tx.Commit(ctx)
+}
+
+// sameReplyText compares two reply bodies ignoring line endings and surrounding whitespace.
+func sameReplyText(a, b string) bool {
+	norm := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
+	return norm(a) == norm(b)
 }
 
 func (r *aiDraftRepository) RevertApprovedToPending(ctx context.Context, orgID, id uuid.UUID) (bool, error) {
