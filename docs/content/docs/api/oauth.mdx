@@ -79,9 +79,9 @@ OAuth scopes are the same permissions as API keys, lowercased (for example `read
 
 - the scopes the app was registered with,
 - the scopes the authorize request asked for (all of the app's scopes when `scope` is empty),
-- the scopes the approving member's role covers, per the [role mapping](/api/permissions/#what-a-role-can-delegate). `api_keys` is never granted to an app.
+- the scopes the approving member's role covers, per the [role mapping](/api/permissions/#what-a-role-can-delegate). `api_keys` and `connect_emails` are never granted to an app, and the consent screen does not list them.
 
-So an app asking a Viewer for `write_contacts` gets only the read scopes that Viewer holds. The consent screen lists what will be granted and, separately, what was asked for but is outside the member's role. The `scope` in the token response is the granted set, which may be narrower than what you asked for ([RFC 6749 section 3.3](https://www.rfc-editor.org/rfc/rfc6749#section-3.3)). When the member's role covers none of the requested scopes, the consent screen refuses with `access_denied`.
+So an app asking a Viewer for `write_contacts` gets only the read scopes that Viewer holds. The consent screen groups what will be granted by area (campaigns, contacts, inbox and so on) and lists separately what was asked for but is outside the member's role. The `scope` in the token response is the granted set, which may be narrower than what you asked for ([RFC 6749 section 3.3](https://www.rfc-editor.org/rfc/rfc6749#section-3.3)). When the member's role covers none of the requested scopes, the consent screen refuses with `access_denied`.
 
 ### Launching campaigns
 
