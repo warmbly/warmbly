@@ -41,6 +41,13 @@ type CampaignContactProgress struct {
 	// this step (agreed, wants_pricing, not_now, ...; "" when tagging is off or
 	// the classifier was not sure). Read by the reply_intent branch condition.
 	ReplyIntent string
+	// Social signals for the contact in this campaign, read by the social_* branch conditions:
+	// LinkedIn connection and pending invite with the campaign's accounts, replies by channel
+	// since entering, and Open Profile (nil until the background lookup answers).
+	SocialConnectedAt   *time.Time
+	SocialInvitePending bool
+	SocialReplied       map[string]time.Time
+	SocialOpenProfile   *bool
 }
 
 // CampaignProgress represents overall campaign progress
@@ -129,13 +136,24 @@ type ThreadParent struct {
 	References []string
 }
 
+// ThreadParentState is what a lead's earlier email steps say about sending a
+// step that replies in their thread.
+type ThreadParentState struct {
+	// PendingSince is set while an earlier step is handed off with no outcome
+	// and no Message-ID yet: the oldest such hand-off. The reply waits.
+	PendingSince *time.Time
+	// WalkedBack counts latest steps whose recorded outcome is that nothing
+	// was sent, given back so routing offers them again before the reply.
+	WalkedBack int
+}
+
 // CampaignProgressRepository defines methods for campaign progress tracking
 type CampaignProgressRepository interface {
 	// ReserveSend claims (campaign, contact, step) for one send BEFORE the
 	// command goes on the bus, which is what lets a later tick tell "dispatched,
 	// outcome unknown" apart from "never attempted". It also refuses a lead
-	// whose flow is held, under a row lock, so a pause cannot be raced by a send
-	// already on its way. It stamps dispatched_at and
+	// whose flow is held, or whose campaign is no longer active, under a row lock,
+	// so a pause cannot be raced by a send already on its way. It stamps dispatched_at and
 	// counts the send against the day's counters in one transaction, and reports
 	// false when the step is already in flight or already sent — in which case
 	// the caller must NOT dispatch. Resolve every reservation exactly once:
@@ -158,6 +176,12 @@ type CampaignProgressRepository interface {
 	ReleaseSend(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, newLead bool) error
 	// Record email status
 	RecordEmailSent(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) error
+	// StampReservedSend stamps a step sent only while taskID still holds its
+	// reservation; false means the reservation was walked back first.
+	StampReservedSend(ctx context.Context, campaignID, contactID, sequenceID, taskID uuid.UUID) (bool, error)
+	// ResolveThreadParent reports whether the lead's earlier email steps have
+	// settled, so a step replying in their thread can go out.
+	ResolveThreadParent(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) (*ThreadParentState, error)
 	// StampDispatchedSend is the repair path for a send whose reservation was
 	// written but whose sent_at stamp was lost (the control plane died, or its
 	// write failed, between the dispatch and the stamp). The worker's own
@@ -218,6 +242,14 @@ type CampaignProgressRepository interface {
 	CompleteIncomingReply(ctx context.Context, emailAccountID, messageID, claimToken uuid.UUID) error
 	// RecordEmailReplied stamps a human reply while its source is still inbound.
 	RecordEmailReplied(ctx context.Context, campaignID, contactID, sequenceID, emailAccountID, messageID uuid.UUID) (bool, error)
+	// RecordSocialReplied stamps a human social reply on the step it answers; false when the step was never reached.
+	RecordSocialReplied(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) (bool, error)
+	// RecordStepSkipped marks a step passed without sending, so routing moves on; reason names why.
+	RecordStepSkipped(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, reason string) error
+	// RecordStepStopped takes the contact out of the campaign at this step, dropped as a step out of attempts is.
+	RecordStepStopped(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, reason string) error
+	// DeferStep holds one step back for one contact until at; routing passes the contact over meanwhile.
+	DeferStep(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, at time.Time) error
 	RecordEmailBounced(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) error
 	RecordEmailComplained(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) error
 
@@ -452,6 +484,18 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 		return false, nil
 	}
 
+	// Refuse a campaign that stopped running after the task read it; Reorder locks this row and needs it stopped.
+	var active bool
+	err = tx.QueryRow(ctx, `SELECT status = 'active' FROM campaigns WHERE id = $1 FOR KEY SHARE`, campaignID).Scan(&active)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !active:
+		return false, nil
+	}
+
 	// Bind the lead to the mailbox this send leaves from. Written with the
 	// claim, so the binding exists for every send that was ever dispatched and
 	// for none that was not. Re-stated on every step, so it always names the
@@ -488,26 +532,42 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 // Guarded on sent_at IS NULL so a reservation that was stamped in the meantime
 // (the worker answered first) is never released.
 func (r *campaignProgressRepository) ReleaseSend(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, newLead bool) error {
+	_, err := r.releaseSend(ctx, campaignID, contactID, sequenceID, newLead, false)
+	return err
+}
+
+// releaseUnstartedSend is ReleaseSend for a send whose executor provably never
+// started: the control plane's own sent stamp is cleared with the reservation.
+// It needs the send's task in ctx, and only touches the step that task reserved.
+func (r *campaignProgressRepository) releaseUnstartedSend(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, newLead bool) (bool, error) {
+	if resultTaskID(ctx) == nil {
+		return false, errors.New("releasing an unstarted send needs its task")
+	}
+	return r.releaseSend(ctx, campaignID, contactID, sequenceID, newLead, true)
+}
+
+func (r *campaignProgressRepository) releaseSend(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, newLead, unstarted bool) (bool, error) {
 	tx, err := beginResultTx(ctx, r.db)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var released bool
 	err = tx.QueryRow(ctx, `
 		UPDATE campaign_contact_progress
-		SET dispatched_at = NULL, dispatch_task_id = NULL
+		SET sent_at = NULL, dispatched_at = NULL, dispatch_task_id = NULL
 		WHERE campaign_id = $1 AND contact_id = $2 AND sequence_id = $3
-		  AND sent_at IS NULL AND dispatched_at IS NOT NULL
-		  AND ($4::uuid IS NULL OR dispatch_task_id = $4 OR dispatch_task_id IS NULL)
+		  AND ((NOT $5 AND sent_at IS NULL AND dispatched_at IS NOT NULL
+		        AND ($4::uuid IS NULL OR dispatch_task_id = $4 OR dispatch_task_id IS NULL))
+		    OR ($5 AND dispatch_task_id = $4 AND (sent_at IS NOT NULL OR dispatched_at IS NOT NULL)))
 		RETURNING true
-	`, campaignID, contactID, sequenceID, resultTaskID(ctx)).Scan(&released)
+	`, campaignID, contactID, sequenceID, resultTaskID(ctx), unstarted).Scan(&released)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 
 	// The mailbox never wrote to this contact, so it must not keep their
@@ -524,7 +584,7 @@ func (r *campaignProgressRepository) ReleaseSend(ctx context.Context, campaignID
 		    WHERE p.campaign_id = $1 AND p.contact_id = $2 AND p.sent_at IS NOT NULL
 		  )
 	`, campaignID, contactID); err != nil {
-		return err
+		return false, err
 	}
 
 	newLeadDec := 0
@@ -537,9 +597,9 @@ func (r *campaignProgressRepository) ReleaseSend(ctx context.Context, campaignID
 		    new_leads_started = GREATEST(new_leads_started - $2, 0)
 		WHERE campaign_id = $1 AND send_date = CURRENT_DATE
 	`, campaignID, newLeadDec); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit(ctx)
+	return true, tx.Commit(ctx)
 }
 
 // RecordEmailSent stamps a step as handed to the worker. A retry after a
@@ -577,6 +637,89 @@ func (r *campaignProgressRepository) StampDispatchedSend(ctx context.Context, ca
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// StampReservedSend stamps the step the task reserved. A stamp the worker's
+// result already wrote is kept; a reservation walked back stays walked back.
+func (r *campaignProgressRepository) StampReservedSend(ctx context.Context, campaignID, contactID, sequenceID, taskID uuid.UUID) (bool, error) {
+	tag, err := resultDB(ctx, r.db).Exec(ctx, `
+		UPDATE campaign_contact_progress
+		SET sent_at = COALESCE(sent_at, NOW()), failed_at = NULL, failure_reason = ''
+		WHERE campaign_id = $1 AND contact_id = $2 AND sequence_id = $3
+		  AND dispatch_task_id = $4 AND dispatched_at IS NOT NULL
+	`, campaignID, contactID, sequenceID, taskID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ResolveThreadParent settles the lead's earlier email steps before one is
+// replied to. The latest step, if its send has a recorded outcome of failed
+// with no Message-ID, was never delivered and is given back, so routing offers
+// it again before the reply. An older undelivered step stays as it is: the
+// reply threads onto the latest delivered email. A step handed off and still
+// unanswered leaves the reply waiting. Sends from before outcomes were
+// recorded (no executor nonce) never block.
+func (r *campaignProgressRepository) ResolveThreadParent(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) (*ThreadParentState, error) {
+	tx, err := beginResultTx(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	state := &ThreadParentState{}
+	err = tx.QueryRow(ctx, `
+		WITH walked AS (
+			UPDATE campaign_contact_progress p
+			SET sent_at = NULL, dispatched_at = NULL, dispatch_task_id = NULL
+			FROM tasks t, sequences s
+			WHERE p.campaign_id = $1 AND p.contact_id = $2 AND p.sequence_id <> $3
+			  AND s.id = p.sequence_id AND s.kind = 'email'
+			  AND t.id = p.dispatch_task_id
+			  AND (p.sent_at IS NOT NULL OR p.dispatched_at IS NOT NULL)
+			  AND t.message_id = '' AND t.send_result_state = 'failed' AND t.send_result_applied_at IS NOT NULL
+			  -- Routing continues from the latest sent step only, so an older one given back would never be offered again.
+			  AND COALESCE(p.sent_at, p.dispatched_at) >= COALESCE((
+			    SELECT MAX(l.sent_at) FROM campaign_contact_progress l
+			    WHERE l.campaign_id = $1 AND l.contact_id = $2 AND l.sequence_id <> $3 AND l.sent_at IS NOT NULL
+			  ), '-infinity'::timestamptz)
+			RETURNING p.sequence_id
+		)
+		SELECT COUNT(*) FROM walked
+	`, campaignID, contactID, sequenceID).Scan(&state.WalkedBack)
+	if err != nil {
+		return nil, err
+	}
+	if state.WalkedBack > 0 {
+		// As ReleaseSend: a mailbox that delivered the lead nothing does not keep it.
+		if _, err = tx.Exec(ctx, `
+			UPDATE campaign_leads cl
+			SET email_account_id = NULL, sender_assigned_at = NULL
+			WHERE cl.campaign_id = $1 AND cl.contact_id = $2
+			  AND cl.email_account_id IS NOT NULL
+			  AND NOT EXISTS (
+			    SELECT 1 FROM campaign_contact_progress p
+			    WHERE p.campaign_id = $1 AND p.contact_id = $2 AND p.sent_at IS NOT NULL
+			  )
+		`, campaignID, contactID); err != nil {
+			return nil, err
+		}
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT MIN(COALESCE(p.dispatched_at, p.sent_at))
+		FROM campaign_contact_progress p
+		JOIN sequences s ON s.id = p.sequence_id AND s.kind = 'email'
+		JOIN tasks t ON t.id = p.dispatch_task_id
+		WHERE p.campaign_id = $1 AND p.contact_id = $2 AND p.sequence_id <> $3
+		  AND (p.sent_at IS NOT NULL OR p.dispatched_at IS NOT NULL)
+		  AND t.message_id = '' AND t.send_result_applied_at IS NULL
+		  AND t.send_executor_nonce IS NOT NULL
+	`, campaignID, contactID, sequenceID).Scan(&state.PendingSince)
+	if err != nil {
+		return nil, err
+	}
+	return state, tx.Commit(ctx)
 }
 
 // ListStuckDispatches returns reservations no worker result ever resolved,
@@ -999,6 +1142,56 @@ func (r *campaignProgressRepository) RecordEmailReplied(ctx context.Context, cam
 		return false, err
 	}
 	return result.RowsAffected() == 1, nil
+}
+
+// RecordSocialReplied implements the interface comment on CampaignProgressRepository.
+func (r *campaignProgressRepository) RecordSocialReplied(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) (bool, error) {
+	tag, err := resultDB(ctx, r.db).Exec(ctx, `
+		UPDATE campaign_contact_progress SET replied_at = COALESCE(replied_at, NOW())
+		WHERE campaign_id = $1 AND contact_id = $2 AND sequence_id = $3 AND sent_at IS NOT NULL
+	`, campaignID, contactID, sequenceID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// RecordStepSkipped implements the interface comment on CampaignProgressRepository.
+func (r *campaignProgressRepository) RecordStepSkipped(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, reason string) error {
+	_, err := resultDB(ctx, r.db).Exec(ctx, `
+		INSERT INTO campaign_contact_progress (campaign_id, contact_id, sequence_id, sent_at, dispatched_at, failure_reason)
+		VALUES ($1, $2, $3, NOW(), NOW(), $4)
+		ON CONFLICT (campaign_id, contact_id, sequence_id)
+		DO UPDATE SET sent_at = COALESCE(campaign_contact_progress.sent_at, NOW()),
+		              dispatched_at = COALESCE(campaign_contact_progress.dispatched_at, NOW()),
+		              failure_reason = EXCLUDED.failure_reason
+	`, campaignID, contactID, sequenceID, reason)
+	return err
+}
+
+// RecordStepStopped implements the interface comment on CampaignProgressRepository.
+func (r *campaignProgressRepository) RecordStepStopped(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, reason string) error {
+	_, err := resultDB(ctx, r.db).Exec(ctx, `
+		INSERT INTO campaign_contact_progress (campaign_id, contact_id, sequence_id, failed_at, send_attempts, failure_reason)
+		VALUES ($1, $2, $3, NOW(), $4, $5)
+		ON CONFLICT (campaign_id, contact_id, sequence_id)
+		DO UPDATE SET failed_at = NOW(),
+		              send_attempts = GREATEST(campaign_contact_progress.send_attempts, EXCLUDED.send_attempts),
+		              failure_reason = EXCLUDED.failure_reason, retry_at = NULL
+		WHERE campaign_contact_progress.sent_at IS NULL AND campaign_contact_progress.dispatched_at IS NULL
+	`, campaignID, contactID, sequenceID, config.CampaignSendMaxAttempts, reason)
+	return err
+}
+
+func (r *campaignProgressRepository) DeferStep(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, at time.Time) error {
+	_, err := resultDB(ctx, r.db).Exec(ctx, `
+		INSERT INTO campaign_contact_progress (campaign_id, contact_id, sequence_id, retry_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (campaign_id, contact_id, sequence_id)
+		DO UPDATE SET retry_at = EXCLUDED.retry_at
+		WHERE campaign_contact_progress.sent_at IS NULL AND campaign_contact_progress.dispatched_at IS NULL
+	`, campaignID, contactID, sequenceID, at)
+	return err
 }
 
 // RecordEmailBounced records that an email bounced
@@ -1732,7 +1925,7 @@ func (r *campaignProgressRepository) hydrateRoutedLeads(ctx context.Context, que
 		var in routeInput
 		var contactID uuid.UUID
 		if serr := rows.Scan(&contactID, &in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked,
-			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource); serr != nil {
+			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil); serr != nil {
 			return nil, serr
 		}
 		out[contactID] = in
@@ -1811,9 +2004,10 @@ func (r *campaignProgressRepository) RouteContact(ctx context.Context, campaignI
 		       ) AS failed,
 		       (recipient_suppressed((SELECT organization_id FROM campaigns WHERE id = $1), c.email)
 		        OR c.subscribed IS FALSE) AS suppressed,
-		       ` + undeliverableClause("$1") + ` AS undeliverable
+		       ` + undeliverableClause("$1") + ` AS undeliverable,
+		       ` + routeSignalColumns + `
 		FROM campaign_leads cl
-		JOIN contacts c ON c.id = cl.contact_id
+		JOIN contacts c ON c.id = cl.contact_id` + routeSignalJoin + `
 		LEFT JOIN LATERAL (
 			SELECT sequence_id, sent_at,
 			       CASE WHEN p.opened_machine THEN NULL ELSE p.opened_at END AS opened_at,
@@ -1836,6 +2030,7 @@ func (r *campaignProgressRepository) RouteContact(ctx context.Context, campaignI
 		&in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs,
 		&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource,
 		&in.hasReplied, &in.hasBooked, &bounced, &failed, &suppressed, &undeliverable,
+		&in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &ContactRoute{Excluded: "not_a_lead"}, nil
@@ -1882,7 +2077,62 @@ type routeInput struct {
 	// means it has no end and only a person lifts it.
 	pausedAt, pausedUntil    *time.Time
 	pauseReason, pauseSource string
+	// Social signals (routeSignalColumns): LinkedIn connected and invite pending, replies by channel since entering, Open Profile.
+	socialConnectedAt   *time.Time
+	socialInvitePending bool
+	socialReplyChannels []string
+	socialReplyAts      []time.Time
+	socialOpenProfile   *bool
+	// deferredSteps[i] is not offered to this contact before deferredUntil[i] (DeferStep).
+	deferredSteps []uuid.UUID
+	deferredUntil []time.Time
 }
+
+// stepDeferredUntil is when a step deferred for this contact is offered again, nil when it is not deferred.
+func (in routeInput) stepDeferredUntil(step uuid.UUID) *time.Time {
+	for i, id := range in.deferredSteps {
+		if id == step && i < len(in.deferredUntil) {
+			at := in.deferredUntil[i]
+			return &at
+		}
+	}
+	return nil
+}
+
+// socialReplied is the contact's reply time by channel.
+func (in routeInput) socialReplied() map[string]time.Time {
+	out := make(map[string]time.Time, len(in.socialReplyChannels))
+	for i, ch := range in.socialReplyChannels {
+		if i < len(in.socialReplyAts) {
+			out[ch] = in.socialReplyAts[i]
+		}
+	}
+	return out
+}
+
+// routeSignalColumns and routeSignalJoin are the social facts and step deferrals every routing query selects, last, in this order.
+// Connection and pending invites count the campaign's rows and any row with one of its accounts; replies and Open Profile only its own.
+const routeSignalColumns = `so.connected_at, COALESCE(so.invite_pending, false), COALESCE(so.reply_channels, '{}'), COALESCE(so.reply_ats, '{}'), so.open_profile,
+		COALESCE(dr.steps, '{}'), COALESCE(dr.retry_until, '{}')`
+
+const routeSignalJoin = `
+		LEFT JOIN LATERAL (
+			SELECT min(s.connected_at) AS connected_at,
+			       bool_or(s.invite_pending AND s.connected_at IS NULL) AS invite_pending,
+			       array_agg(s.channel) FILTER (WHERE s.campaign_id = $1 AND s.replied_at >= COALESCE(cl.added_at, '-infinity'::timestamptz)) AS reply_channels,
+			       array_agg(s.replied_at) FILTER (WHERE s.campaign_id = $1 AND s.replied_at >= COALESCE(cl.added_at, '-infinity'::timestamptz)) AS reply_ats,
+			       bool_or(s.open_profile) FILTER (WHERE s.campaign_id = $1 AND s.channel = 'linkedin' AND s.open_profile_checked_at IS NOT NULL) AS open_profile
+			FROM social_contact_state s
+			WHERE s.contact_id = cl.contact_id
+			  AND s.organization_id = (SELECT organization_id FROM campaigns WHERE id = $1)
+			  AND (s.campaign_id = $1 OR s.social_account_id IN (SELECT csa.social_account_id FROM campaign_social_accounts csa WHERE csa.campaign_id = $1))
+		) so ON true
+		LEFT JOIN LATERAL (
+			SELECT array_agg(d.sequence_id) AS steps, array_agg(d.retry_at) AS retry_until
+			FROM campaign_contact_progress d
+			WHERE d.campaign_id = $1 AND d.contact_id = cl.contact_id
+			  AND d.retry_at > NOW() AND d.sent_at IS NULL AND d.dispatched_at IS NULL
+		) dr ON true`
 
 // leadHoldColumns is the hold projection the routing queries select, in the
 // order their scans read it. One list, so the batch finder and the
@@ -2202,6 +2452,8 @@ func (cr *campaignRouter) route(campaignID, contactID uuid.UUID, in routeInput) 
 			CampaignID: campaignID, ContactID: contactID, SequenceID: *in.lastSeq,
 			SentAt: in.sentAt, OpenedAt: in.openedAt, ClickedAt: in.clickedAt, RepliedAt: in.repliedAt,
 			ReplyClass: in.replyClass, AILabel: in.aiLabel, ReplyIntent: in.replyIntent,
+			SocialConnectedAt: in.socialConnectedAt, SocialInvitePending: in.socialInvitePending, SocialOpenProfile: in.socialOpenProfile,
+			SocialReplied: in.socialReplied(),
 		}
 		sa := time.Time{}
 		if in.sentAt != nil {
@@ -2273,6 +2525,11 @@ func (cr *campaignRouter) route(campaignID, contactID uuid.UUID, in routeInput) 
 		out.DueAt = &due
 	}
 	cr.applyHold(&out, in)
+	// A step deferred for this contact is not due before its retry; the contacts behind it still route.
+	if at := in.stepDeferredUntil(*out.Target); at != nil && (out.Hold == nil || out.Hold.Until != nil) &&
+		(out.DueAt == nil || out.DueAt.Before(*at)) {
+		out.DueAt = at
+	}
 	return out
 }
 
@@ -2427,7 +2684,7 @@ func (cr *campaignRouter) enteredAt(addedAt *time.Time) time.Time {
 func branchHasPositiveReplyCondition(b *models.Branch) bool {
 	for i := range b.Conditions {
 		switch b.Conditions[i].Field {
-		case "replied", "reply_positive", "reply_negative", "reply_neutral", "reply_automated":
+		case "replied", "reply_positive", "reply_negative", "reply_neutral", "reply_automated", "social_replied":
 			return true
 		}
 	}
@@ -2456,9 +2713,10 @@ func (r *campaignProgressRepository) CountUndeliverableLeads(ctx context.Context
 		         SELECT 1 FROM campaign_contact_progress rp
 		         WHERE rp.campaign_id = $1 AND rp.contact_id = cl.contact_id AND rp.replied_at IS NOT NULL
 		       ) AS has_replied,
-		       ` + hasBookedColumn + `
+		       ` + hasBookedColumn + `,
+		       ` + routeSignalColumns + `
 		FROM campaign_leads cl
-		JOIN contacts c ON c.id = cl.contact_id
+		JOIN contacts c ON c.id = cl.contact_id` + routeSignalJoin + `
 		LEFT JOIN LATERAL (
 			SELECT sequence_id, sent_at,
 			       CASE WHEN p.opened_machine THEN NULL ELSE p.opened_at END AS opened_at,
@@ -2500,7 +2758,8 @@ func (r *campaignProgressRepository) CountUndeliverableLeads(ctx context.Context
 	for rows.Next() {
 		var in routeInput
 		var contactID uuid.UUID
-		if serr := rows.Scan(&contactID, &in.addedAt, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked); serr != nil {
+		if serr := rows.Scan(&contactID, &in.addedAt, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked,
+			&in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil); serr != nil {
 			return 0, serr
 		}
 		res := router.route(campaignID, contactID, in)
@@ -2664,20 +2923,26 @@ func (r *campaignProgressRepository) HoldLeadElsewhere(ctx context.Context, cont
 // on its own. Reports whether a hold was actually lifted, and
 // ErrLeadNotInCampaign when the contact is not a lead of the campaign, so a
 // resume that changed nothing is not mistaken for one that did.
+//
+// It never approves a lead waiting for review: that is its own column, and the
+// slot goes back to the 'review' hold older releases read.
 func (r *campaignProgressRepository) ResumeLead(ctx context.Context, campaignID, contactID uuid.UUID) (bool, error) {
 	// RETURNING sees the row AFTER the update, so whether there was a hold to
 	// lift is read from the pre-update snapshot the CTE holds.
 	var held bool
 	err := resultDB(ctx, r.db).QueryRow(ctx, `
 		WITH prev AS (
-			SELECT paused_at FROM campaign_leads WHERE campaign_id = $1 AND contact_id = $2
+			SELECT paused_at, pause_source FROM campaign_leads WHERE campaign_id = $1 AND contact_id = $2
 		), lifted AS (
 			UPDATE campaign_leads
-			SET paused_at = NULL, paused_until = NULL, pause_reason = NULL, pause_source = NULL
+			SET paused_at = CASE WHEN pause_source = 'review' THEN paused_at WHEN review_pending_at IS NOT NULL THEN NOW() END,
+			    paused_until = CASE WHEN pause_source = 'review' THEN paused_until END,
+			    pause_reason = CASE WHEN pause_source = 'review' THEN pause_reason END,
+			    pause_source = CASE WHEN pause_source = 'review' OR review_pending_at IS NOT NULL THEN 'review' END
 			WHERE campaign_id = $1 AND contact_id = $2
 			RETURNING 1
 		)
-		SELECT (SELECT paused_at IS NOT NULL FROM prev) FROM lifted
+		SELECT (SELECT paused_at IS NOT NULL AND pause_source IS DISTINCT FROM 'review' FROM prev) FROM lifted
 	`, campaignID, contactID).Scan(&held)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrLeadNotInCampaign
@@ -2692,8 +2957,13 @@ func (r *campaignProgressRepository) ResumeLead(ctx context.Context, campaignID,
 // so the caller can answer 404 rather than 200 for a contact that was never in
 // the campaign.
 func (r *campaignProgressRepository) GetLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error) {
-	hold, err := scanHold(resultDB(ctx, r.db).QueryRow(ctx,
-		`SELECT `+holdColumns+` FROM campaign_leads WHERE campaign_id = $1 AND contact_id = $2`,
+	// Waiting for review reads as the lead's hold, ahead of whatever is in the slot.
+	hold, err := scanHold(resultDB(ctx, r.db).QueryRow(ctx, `
+		SELECT CASE WHEN `+reviewPendingSQL("cl")+` THEN cl.review_pending_at ELSE cl.paused_at END,
+		       CASE WHEN `+reviewPendingSQL("cl")+` THEN NULL::timestamptz ELSE cl.paused_until END,
+		       CASE WHEN `+reviewPendingSQL("cl")+` THEN '' ELSE COALESCE(cl.pause_reason, '') END,
+		       CASE WHEN `+reviewPendingSQL("cl")+` THEN 'review' ELSE COALESCE(cl.pause_source, '') END
+		FROM campaign_leads cl WHERE cl.campaign_id = $1 AND cl.contact_id = $2`,
 		campaignID, contactID), time.Now())
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrLeadNotInCampaign
@@ -2709,7 +2979,7 @@ func (r *campaignProgressRepository) CountHeldLeads(ctx context.Context, campaig
 	var n int
 	err := resultDB(ctx, r.db).QueryRow(ctx, `
 		SELECT COUNT(*) FROM campaign_leads cl
-		WHERE cl.campaign_id = $1 AND (`+recoveryPausedLeadSQL("cl")+` OR (`+liveHold("cl")+`
+		WHERE cl.campaign_id = $1 AND (`+recoveryPausedLeadSQL("cl")+` OR ((`+reviewPendingSQL("cl")+` OR `+liveHold("cl")+`)
 		  -- Reached in another lead's thread: nothing is left to wait for.
 		  AND cl.pause_source IS DISTINCT FROM 'cc'))`,
 		campaignID).Scan(&n)
@@ -2733,9 +3003,10 @@ func routedLeadsQuery(order, extraWhere string) string {
 		         WHERE rp.campaign_id = $1 AND rp.contact_id = cl.contact_id AND rp.replied_at IS NOT NULL
 		       ) AS has_replied,
 		       ` + hasBookedColumn + `,
-		       ` + leadHoldColumns + `
+		       ` + leadHoldColumns + `,
+		       ` + routeSignalColumns + `
 		FROM campaign_leads cl
-		JOIN contacts c ON c.id = cl.contact_id
+		JOIN contacts c ON c.id = cl.contact_id` + routeSignalJoin + `
 		LEFT JOIN LATERAL (
 			SELECT sequence_id, sent_at,
 			       CASE WHEN p.opened_machine THEN NULL ELSE p.opened_at END AS opened_at,
@@ -2832,7 +3103,7 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 		var in routeInput
 		var contactID uuid.UUID
 		if serr := rows.Scan(&contactID, &in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked,
-			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource); serr != nil {
+			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil); serr != nil {
 			return nil, serr
 		}
 		res := router.route(campaignID, contactID, in)

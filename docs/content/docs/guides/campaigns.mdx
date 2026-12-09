@@ -50,6 +50,7 @@ On **Review**, check the finish date, then choose **Launch** or **Save as draft*
 - A lead's follow-ups normally go out from the mailbox that sent their first email. They wait for that mailbox through a provider pause that ends within 45 minutes, and move to another one only when it is held, paused for longer, or gone.
 - Launch checks your list first and refuses one that is known to be largely undeliverable.
 - Nothing sends until the campaign launches. Closing the flow with anything filled in saves a draft.
+- Each email step has a **Review** tab that shows that email exactly as each lead gets it and lets you edit one lead's copy. Every lead's AI copy is written ahead once the campaign runs, and leads can be held until you approve their first email. See [Review before sending](#review-before-sending).
 
 <Fold>
 
@@ -71,7 +72,7 @@ You need at least one active mailbox and a contact list. Warm new mailboxes befo
 
 ## Shared workspace access
 
-Campaigns belong to the workspace. Members with **View campaigns** can read campaign details, steps and activity logs regardless of who created them. **Manage campaigns** allows members to edit settings, create or edit steps and delete steps. Campaign overview metrics require **View analytics**. See [Team and roles](/guides/team-roles/) for permission details. A campaign's activity log keeps its entries unless the instance sets a window (`retention.campaign_log_days` on a self-hosted instance); its stats and sent mail are kept separately and are unaffected.
+Campaigns belong to the workspace. Members with **View campaigns** can read campaign details, steps and activity logs regardless of who created them. **Manage campaigns** allows members to edit settings, create, edit, [reorder](/guides/sequences/) and delete steps. Campaign overview metrics require **View analytics**. See [Team and roles](/guides/team-roles/) for permission details. A campaign's activity log keeps its entries unless the instance sets a window (`retention.campaign_log_days` on a self-hosted instance); its stats and sent mail are kept separately and are unaffected.
 
 Select the workspace that owns the campaign before opening it. Creating a campaign does not grant access to it from a different workspace.
 
@@ -116,17 +117,76 @@ The estimate simulates the campaign day by day against the mailboxes that would 
 - sending behaviour profiles
 - the sending window, with the spacing between sends
 
-Warmup keeps running on every warming mailbox, reduced to 5 emails a day while it backs a live campaign, and those emails use the same spacing clock as campaign sends. The estimate counts them, so a narrow window with a long gap between sends finishes later than the caps alone suggest. Mailboxes that already send for other campaigns keep that share of their cap, judged from their last seven days.
+Warmup keeps running on every warming mailbox, and those emails use the same spacing clock as campaign sends. A mailbox on [Automatic warmup volume](/guides/warmup/#automatic-and-manual-volume) gives the campaign the slots it needs; one on Manual keeps its own ramp. The estimate counts them, so a narrow window with a long gap between sends finishes later than the caps alone suggest. Mailboxes that already send for other campaigns keep that share of their cap, judged from their last seven days.
 
 The headline shows the arithmetic behind the date (the emails, about how many go out a day, and how many sending days that takes) with a label for what sets the pace, such as **Paced by replies**. Under **To finish sooner**, the estimate runs the same simulation again with one change at a time and lists each change that would beat the date, with its own finish: 3% of leads replying, twice the mailboxes, or sending on every day of the week when the schedule skips some. When raising the daily limit would not move the date, it says so.
 
-The chart draws one bar per day for campaigns up to about three months long and one bar per week beyond that; the corner of the chart says which. Hovering a bar shows its first emails, follow-ups and warmup, the total sent and, on a daily chart, about how many that is per mailbox. Below it, a table compares what one mailbox sends on a sending day with no campaign and while this one runs, and explains what happens to its warmup: it drops to five a day, pool partners [reply to more of it](/guides/warmup/#recovery-engagement), and it returns to its own schedule once no campaign uses the mailbox.
+The chart draws one bar per day for campaigns up to about three months long and one bar per week beyond that; the corner of the chart says which. Hovering a bar shows its first emails, follow-ups and warmup, the total sent and, on a daily chart, about how many that is per mailbox. Below it, a table compares what one mailbox sends on a sending day with no campaign and while this one runs, and explains what happens to its warmup: on Automatic it steps down to the slots the campaign leaves, on Manual it keeps its ramp, and pool partners [reply to more of it](/guides/warmup/#recovery-engagement).
 
 Follow-ups that are due go out before new leads start, and the total assumes nobody replies or unsubscribes, so real sequences usually finish sooner. Replies, bounces, new contacts joining a linked segment and changes to a mailbox's health all move the real finish.
 
 An unresolved send from one mailbox does not stop other healthy mailboxes from sending. A follow-up normally uses the address its lead first heard from: it waits out a short provider pause on that address (45 minutes or less) and moves to another eligible mailbox when the address is held or paused for longer. A provider's rate limit, daily limit or restriction on a mailbox never costs a lead one of its send attempts; see [when a provider pauses sending](/guides/mailboxes/#when-a-provider-pauses-sending). The launch plan and day plan show the hold or cooldown separately from the normal daily limit.
 
 After ten minutes Warmbly isolates an authorized campaign send whose outcome is still unknown. The mailbox can send to other contacts again. Only the affected contact waits for confirmation, independently of any manual pause. No customer action is needed, and the uncertain email is never retried. A late confirmed result updates the contact automatically. A timeout or missing Sent copy never counts as proof of failure. A send the worker never started is handed back after 30 minutes and the step is sent fresh, because it provably never left. Legacy sends without durable execution authorization still require [provider-confirmed resolution](/development/send-safety/#resolving-an-unknown-send).
+
+</Fold>
+
+<Fold>
+
+## Review before sending
+
+Every email step has a **Review** tab next to its **Email** tab: open the step on the campaign's **Steps** tab and switch to it. It shows that email exactly as each lead gets it and says whether the campaign is ready to send. It can also hold each lead until someone approves their first email. Only email steps have one, since other steps send nothing. A link to a campaign's old Review page opens the first email's Review tab. If no step sends an email while leads wait for approval, the Steps tab shows how many wait, and **Review** opens them in a panel of their own.
+
+### The layout
+
+The step's panel widens to fit it: a line of checks on top, the leads on the left and the open lead's copy of the email on the right. The open lead's position (`3 of 40`) shows above their email, the arrows next to it move to the previous and next lead, and `J` and `K` do the same from the keyboard.
+
+The first chip on the top line says whether the campaign is ready to send. Click it to see what to fix first:
+
+- **Blank merge fields.** A field an email prints with nothing to fall back on (`{{.FirstName}}` outside an `{{if}}` and without `default`), counted over the leads not yet emailed. **Show them** lists those leads, so you can fill the field in or edit their email.
+- **Steps that will not render** as written, with a link to fix them.
+- **Unsubscribed leads**, which sending skips, and **addresses that failed verification**, which the [launch check](#the-launch-check-on-your-list) counts against the list.
+
+When the first email has [AI blocks](/guides/ai-variables/), a second chip shows how many leads not yet emailed have theirs written. Click it for the details and, before launch, **Write all now** with about what it costs.
+
+The menu next to the search picks which leads the list shows, with a count for each:
+
+| State | Meaning |
+|-------|---------|
+| Waiting | Held until someone approves their first email. Listed when approval is on, or someone still waits |
+| Ready | Not emailed yet; their first email goes out on schedule |
+| Paused | Not emailed yet, and paused for another reason, such as an away message. Listed when someone is |
+| Started | Already emailed, or an email to them is on its way |
+
+### Each lead's emails
+
+Pick a lead to read every email step as it will be sent to them: their fields filled in, the A/B variant they get, spintax resolved, the AI copy written so far, the signature of the mailbox already writing to them and the opt-out footer. A follow-up that replies in the thread shows the first email's subject, which is what the lead sees. Spintax picks the same option for one lead and step every time, so what you read is what goes out, and a retried send carries the same wording. Different leads can still get different options.
+
+Once the campaign is running, Warmbly works through the first email's [AI blocks](/guides/ai-variables/) on its own for every lead not yet emailed, and for each lead added later, so you never have to start it. It aims to have each lead's copy ready before it goes out, but a lead whose email is due before it gets to them has theirs written when it sends. A lead with their own copy of the first email is left out: their AI blocks are written when you open them or when the email sends. The AI chip at the top of the tab shows how far it has got. Before launch, a lead's AI blocks are written the moment you open them: a shimmering line holds their place in the email while Remie writes, then the text fades in. AI-written text keeps a soft highlight in the preview, so you can see what AI wrote; the recipient gets plain text. While you read one lead, the next two in the list have their first email written in the background, so moving on shows theirs already written. **Rewrite** asks for another version.
+
+Writing ahead is charged to the balance exactly as writing at send time is, and the send reuses what was written, so nothing is charged twice. A rewrite is a new generation and is charged again. Before launch, **Write all now** under the AI chip writes every lead not yet emailed, or the leads you selected, a few at a time; it stops when the balance runs out or you press **Stop**, and keeps what it wrote. Writing on its own pauses while the balance is too low and resumes when it is topped up. A lead removed or unsubscribed before their first email keeps the charge for copy already written for them. Follow-ups' AI blocks are written when they send, or when you open the lead. A member without the **Use AI** permission sees a marked slot instead, written when the email sends, and so does everyone when the balance is too low or the instance has no AI provider.
+
+### Editing one lead's email
+
+**Edit for this lead** opens the step's editor with this lead's copy. Saving keeps a copy for this lead only. It replaces the step's copy, and any A/B variant, for them. Merge fields, spintax and AI blocks in it still fill in when it sends. A follow-up that replies in the thread keeps the conversation's subject. Later edits to the step do not change a personalized copy; the email says when the step changed since, and **Use the step's copy** goes back to it. Once the lead has received an email, that email can no longer change.
+
+Personalized emails are marked with a pencil in the list and on the step's tab.
+
+### Approving leads first
+
+By default leads start on schedule without anyone approving them. To approve each lead first, turn on **Approve before sending** at the top right of any email step's Review tab. From then on, every lead not yet emailed waits for approval. So does every lead added later, whichever way they arrive: a linked list, an import, the API, a form or an automation. Follow-ups after the first email go out on their own.
+
+- Approve the lead you are reading, several from the selection bar, or **Approve all**. On the Review tab, `A` approves the open lead and `J` and `K` move between leads.
+- An approved lead starts under the campaign's schedule, daily limits, spacing and every other sending rule, exactly as without review.
+- **Back to review** holds a lead who has not been emailed yet again.
+- A waiting lead shows **Waiting for review** in the Leads list and in the contact's Activity, where **Approve** releases them.
+- A lead that was also paused for another reason, such as an away message or a pause you set, waits for both: approving it leaves that pause in place until it lifts.
+- Approving needs the **Send campaigns** permission, like starting a campaign. Turning review off approves everyone waiting, so it needs the same permission and asks first.
+- Only an approval, or turning review off, releases a waiting lead. Resuming a pause, an away message ending, a CRM rule or removing a CC copy never does.
+- While leads wait, every other tab of the campaign shows how many, with a link here.
+- A campaign's estimate counts every lead, as if you approve them all.
+
+Changes on the tab reach teammates live, and approvals appear in the activity log.
 
 </Fold>
 
@@ -196,7 +256,7 @@ The contact's **Activity** tab names the mailbox that sent each step.
 
 Several campaigns can send from the same mailboxes, for example by sharing a tag. What they share is each mailbox's minimum gap and daily cap. A campaign that is outside its sending window, or has nothing due, waits without holding any mailbox, so a campaign that is sending gets the pool's full pace in the meantime.
 
-Two campaigns never send from one mailbox inside its minimum gap. When both reach for the same mailbox at the same moment, one sends and the other looks again a few seconds later, taking another mailbox whose gap has passed or waiting for this one. Rotation also breaks ties differently for each campaign, so campaigns sharing a pool tend to start on different mailboxes rather than queueing for the same one.
+Two campaigns never send from one mailbox inside its minimum gap. When both reach for the same mailbox at the same moment, one sends and the other looks again a few seconds later, taking another mailbox whose gap has passed or waiting for this one. The mailbox's worker checks the gap and the sending window once more just before it sends. An email held back there was never sent. It is not counted as sent and goes out in a later slot without using one of the lead's send attempts. The activity log shows it as postponed, and because that check comes just after Warmbly hands the email off, the log usually already shows it as sent; the postponed entry says so. A [`campaign.email_sent` webhook](/api/reference/webhooks/) or CRM activity for it may also have fired, and fires again when it goes out. Rotation also breaks ties differently for each campaign, so campaigns sharing a pool tend to start on different mailboxes rather than queueing for the same one.
 
 Because the daily cap belongs to the mailbox, the campaign whose window opens first can use most of a shared pool's day, which matters when the campaigns send in different timezones. To keep part of the pool for a later campaign, lower the earlier campaign's [daily limit per mailbox](#sending-limits), which caps what it takes from each mailbox. To split the pool outright, give each campaign its own tag.
 
@@ -273,14 +333,14 @@ Anything above `50`/day per cold mailbox needs positive reputation signals and a
 | Option | What each mailbox sends |
 | --- | --- |
 | **As replies come in** (the default) | A mailbox whose warmup is running or paused starts at `5` a day and gains one a day for each lead who replied to it in the last seven days, at most `5` more per clean day (see [easing out of warmup](#easing-out-of-warmup)). A mailbox that never warmed, or whose warmup is stopped, sends at its own limit. With a typical cold reply rate this stays close to `5` a day |
-| **On a schedule** | Starts at the **start** volume (default `10`) on the first sending day and adds the **increase** (default `5`) every sending day until the **ceiling** (default `50`), whatever the replies |
+| **On a schedule** | Starts at the **start** volume (default `10`) on the first sending day and adds the **increase** (default `5`) after every day it sends until the **ceiling** (default `50`), whatever the replies. A campaign started before its start date holds at the start volume until it sends, and days it sends nothing (paused, or outside its sending window) do not count |
 | **Full volume** | Up to its daily limit from the first day |
 
 Every option applies as another minimum against the mailbox's own daily cap, the campaign's daily limit and the minimum gap between sends, so none of them raises a mailbox above its cap. The schedule does not pause on a bounce or a spam placement, and full volume does not climb at all, so watch the campaign's health while volume rises. Warmup keeps running alongside in all three. The launch plan and the estimate in the wizard follow the option you pick.
 
 Changing the option on an active campaign takes effect from its next send. Setting the schedule's numbers again keeps the level it has reached; it never goes back below the start.
 
-**Lead flow** throttles new contacts with **Max new leads per day** (`0` for unlimited, up to `1000`). At the cap, follow-ups to in-flight contacts continue and new leads resume tomorrow. You can prioritize new leads over follow-ups, and choose whether to attempt addresses verification flagged risky.
+**Lead flow** throttles new contacts with **Max new leads per day** (`0` for unlimited, up to `10000`). At the cap, follow-ups to in-flight contacts continue and new leads resume tomorrow. You can prioritize new leads over follow-ups, and choose whether to attempt addresses verification flagged risky.
 
 **Keep running for new leads** turns a campaign into an ongoing one: when it runs out of leads it stays **active** and shows **waiting for leads** instead of finishing, then sends the sequence to each lead as they arrive from a linked segment, a form, the API, Zapier, Make, n8n or an automation. Linking a segment, pointing a form at the campaign, or saving an automation that enrols leads in it turns it on, and so does pressing play on a finished campaign whose every lead is done; turn it off in the campaign's preferences to have the campaign finish once every lead is done. A campaign with this on can be started with no leads yet. An end date still ends it.
 
@@ -377,7 +437,7 @@ When a step's branches are still undecided (`if they open within 3 days`), the p
 
 One lead that cannot be sent right now never holds up the campaign. Each pass walks the queue in order and sends the first lead it can place, so a contact waiting for a same-provider mailbox, for the mailbox their conversation belongs to, or for their own working hours is skipped for that pass while the leads behind them go out. A pass tries up to 200 due leads this way. The campaign only waits when every lead it looked at is waiting, says so once a day in the activity log, and comes back and looks again within fifteen minutes.
 
-A step counts as sent only once the sending worker has handed it to the mailbox provider. If a mailbox is still reconnecting after a worker restart or upgrade, the unsent step goes back to the queue automatically. This is an informational delay in the recent log, costs no failed-send attempt, and does not appear in **Needs attention**. Historical reconnect retries receive the same presentation only when stored task evidence confirms an internal preparation retry; unverified historical failures remain unchanged. Provider refusals and other send failures keep their reasons in **Needs attention**, and retryable failures return to the queue. A mailbox that no running sending worker holds is passed over rather than picked, and a pass that fails for any reason is followed by another about a minute later, so a failure never leaves a campaign's leads queued until it is restarted. After five counted send failures the lead is marked **Failed** and dropped from the campaign, so a mailbox that can never send does not loop forever. A recipient the mail server refuses outright is not retried: it is recorded as a **Bounced** lead straight away and goes through the same bounce handling (suppression, guardrails, webhooks) as a bounce notice. A campaign that finished while a send was still in flight reopens to retry it.
+A step counts as sent only once the sending worker has handed it to the mailbox provider. If a mailbox is still reconnecting after a worker restart or upgrade, the unsent step goes back to the queue automatically. This is an informational delay in the recent log, costs no failed-send attempt, and does not appear in **Needs attention**. Historical reconnect retries receive the same presentation only when stored task evidence confirms an internal preparation retry; unverified historical failures remain unchanged. A send the mail provider could not take just then (no answer, a dropped connection, or a request to slow down) is retried automatically and shows in the recent log as a delay, not in **Needs attention**; it still counts as a failed attempt. A send held back before it leaves Warmbly, because its mailbox is paused or held, at its sending limit, or the campaign reached today's limit, is postponed without spending an attempt and also shows as a delay in the recent log. Provider refusals, and a send that has used all its attempts, keep their reasons in **Needs attention**. A mailbox that no running sending worker holds is passed over rather than picked, and a pass that fails for any reason is followed by another about a minute later, so a failure never leaves a campaign's leads queued until it is restarted. After five counted send failures the lead is marked **Failed** and dropped from the campaign, so a mailbox that can never send does not loop forever. A recipient the mail server refuses outright is not retried: it is recorded as a **Bounced** lead straight away and goes through the same bounce handling (suppression, guardrails, webhooks) as a bounce notice. A campaign that finished while a send was still in flight reopens to retry it.
 
 Every sent count counts emails only: the contact's **Sent** total, a lead's sent steps, the campaign's progress and the rates its guardrails judge. Wait, condition and action steps move a lead through the flow but send nothing, so a lead is **Done** once every email step has gone out, however many other steps sit between them.
 
@@ -389,9 +449,9 @@ No contact is emailed the same step twice. Each step is recorded as attempted be
 
 ## Link tracking and UTM parameters
 
-With **Link tracking** on, every link in the email body becomes its own tracked link, so Warmbly records which link was clicked, not only that one was. Open a contact's **Activity** tab and a click reads **Clicked Pricing**, with the campaign, step and sending mailbox on the row and, expanded, the link's text, its full URL, every UTM parameter it carried, the browser, and whether a person or a scanner followed it. The campaign's live feed names the link the same way, and the `campaign.email_clicked` webhook carries the URL and the link text.
+With **Link tracking** on, every link in the email, the mailbox signature included, becomes its own tracked link, so Warmbly records which link was clicked, not only that one was. Open a contact's **Activity** tab and a click reads **Clicked Pricing**, with the campaign, step and sending mailbox on the row and, expanded, the link's text, its full URL, every UTM parameter it carried, the browser, and whether a person or a scanner followed it. The campaign's live feed names the link the same way, and the `campaign.email_clicked` webhook carries the URL and the link text.
 
-**UTM parameters** (on by default for campaigns created in the dashboard, off for campaigns created through the API unless you send `utm_tracking`) tag every link when the email is sent, so nobody has to add them by hand and clicks show up attributed in your web analytics:
+**UTM parameters** (on by default for campaigns created in the dashboard, off for campaigns created through the API unless you send `utm_tracking`) tag every link when the email is sent, signature links included, so nobody has to add them by hand and clicks show up attributed in your web analytics:
 
 | Parameter | Value |
 |-----------|-------|
@@ -527,7 +587,7 @@ A paused campaign shows the reason and the numbers behind it on the **Auto-pause
 
 ## Live activity
 
-The detail view streams sends, opens, clicks, replies, bounces, and skips as they happen, for every teammate at once. The **Sending** card appears only while an email is actually being handed to a worker, and always names the contact; between sends the panel shows the campaign's progress and the log, not a send in flight. A **Needs attention** panel above it surfaces failures such as a step that could not be scheduled, a send the worker could not complete, or a mailbox whose sending worker is offline; retryable failures return to the queue automatically. Routine mailbox reconnect delays stay in the informational recent log while Warmbly retries, rather than asking the user to intervene.
+The detail view streams sends, opens, clicks, replies, bounces, and skips as they happen, for every teammate at once. The **Sending** card appears only while an email is actually being handed to a worker, and always names the contact; between sends the panel shows the campaign's progress and the log, not a send in flight. A **Needs attention** panel above it surfaces failures such as a step that could not be scheduled, a send the worker could not complete, or a mailbox whose sending worker is offline; retryable failures return to the queue automatically. Routine mailbox reconnect delays, sends postponed before they leave Warmbly, and temporary provider failures stay in the informational recent log while Warmbly retries, rather than asking the user to intervene. In the live feed a postponed send reads **Postponed sending to**, never **Failed to send to**, because nothing was sent. The progress bar counts emails sent out of the campaign's total; how long the rest will take is in the [estimate](#how-the-estimate-works), which knows the sending hours and limits.
 
 If scheduling stalls on a transient infrastructure hiccup, Warmbly re-seeds within a few minutes. Pausing and resuming forces a fresh start.
 
@@ -648,7 +708,7 @@ Defaults are deliberately conservative, aiming at a low complaint rate rather th
 Choose configured caps using provider policy, recipient permission and observed campaign outcomes. A configured cap is a maximum, not evidence that the volume is safe or that the mailbox is ready for it.
 
 <Callout type="warn" title="Diagnostics are optional">
-When enabled, Warmbly limits a campaign mailbox to at most five diagnostic warmup messages per day, so campaign traffic stays primary. Diagnostic participation is not a proven reputation benefit and cannot compensate for a repetitive template sent to a poorly targeted list: personalize, test meaningful A/B variants, and honor suppression and unsubscribe signals.
+When enabled, warmup on Automatic volume leaves a campaign mailbox the send slots its campaign needs, so campaign traffic stays primary; a mailbox on Manual keeps its own ramp. Diagnostic participation is not a proven reputation benefit and cannot compensate for a repetitive template sent to a poorly targeted list: personalize, test meaningful A/B variants, and honor suppression and unsubscribe signals.
 </Callout>
 
 </Fold>

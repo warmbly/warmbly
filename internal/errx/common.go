@@ -220,6 +220,7 @@ var (
 	ErrEmailWarmupBase             = New(BadRequest, "Warmup base must be between 0 and 100.")
 	ErrEmailWarmupMax              = New(BadRequest, "Warmup max amount must be between 0 and 100.")
 	ErrEmailWarmupIncrease         = New(BadRequest, "Warmup increase amount must be between 0 and 100.")
+	ErrEmailWarmupVolumeMode       = New(BadRequest, "Warmup volume mode must be auto or manual.")
 	ErrEmailReplyRate              = New(BadRequest, "Warmup reply rate must be between 0 and 100.")
 	ErrEmailWarmupPlacement        = New(BadRequest, "Warmup filing must be one of: folder, inbox, archive.")
 	ErrEmailWarmupFolder           = New(BadRequest, fmt.Sprintf("Warmup folder must be at most %d characters and contain no folder separators or control characters.", config.WarmupFolderMaxLen))
@@ -265,6 +266,16 @@ var (
 	ErrSequenceKind      = New(BadRequest, "Step kind must be email, action, or wait.")
 	ErrSequenceAction    = New(BadRequest, "Invalid action configuration for this step.")
 	ErrSequenceWaitAfter = New(BadRequest, fmt.Sprintf("Step wait must be between 0 and %d days.", config.SequenceWaitAfterMax))
+	ErrSequenceOrder     = NewWithIdentifier(BadRequest, "invalid_step_order",
+		"The step order must include every step in the campaign exactly once.")
+	ErrSequenceOrderBranched = NewWithIdentifier(Conflict, "step_order_branched",
+		"Steps can only be moved in a sequence that runs straight through, with no conditions and every step connected in order.")
+	ErrSequenceOrderStarted = NewWithIdentifier(Conflict, "step_order_started",
+		"This campaign has already sent, so moving steps would change what contacts partway through receive next. Duplicate the campaign to send them in another order.")
+	ErrSequenceOrderActive = NewWithIdentifier(Conflict, "step_order_campaign_active",
+		"This campaign is running, so a send may already be on its way to the current first step. Pause the campaign to reorder its steps, then resume it.")
+	ErrSequenceOrderSubject = NewWithIdentifier(BadRequest, "step_order_no_subject",
+		"The first email needs a subject of its own. Give that step a subject before moving it to the front.")
 
 	// Contact
 	ErrContactSerialize = New(BadRequest, "Failed to serialize contact.")
@@ -337,6 +348,16 @@ func MailboxAllowanceReached(used, allowance int, paid bool) *Error {
 	}
 	return NewWithIdentifier(Forbidden, "mailbox_allowance_reached",
 		fmt.Sprintf("This workspace holds %d of its %d mailboxes. Request an increase, or move to a plan with more daily sends.", used, allowance))
+}
+
+// ContactLimitReachedCode identifies ContactLimitReached.
+const ContactLimitReachedCode = "contact_limit_reached"
+
+// ContactLimitReached refuses new contacts that would take the workspace past its contact limit.
+func ContactLimitReached(have, limit, adding int) *Error {
+	return NewWithIdentifier(Forbidden, ContactLimitReachedCode,
+		fmt.Sprintf("Adding %d contacts would take this workspace past its limit of %d (it has %d). Remove contacts, request an increase, or upgrade your plan.",
+			adding, limit, have))
 }
 
 // StorageLimitReached is the refusal for an upload or copy (an attachment, or

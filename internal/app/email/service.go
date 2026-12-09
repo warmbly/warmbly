@@ -186,6 +186,9 @@ type EmailService interface {
 	OAuthCallbackOrigin(provider models.InboxProvider) (string, *errx.Error)
 	OAuthConnectWithCode(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, code, verifier string) (*models.Email, *errx.Error)
 	OAuthConnectWithCodeForAccount(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, code, verifier string, accountID uuid.UUID) (*models.Email, *errx.Error)
+	// OAuthConnectWithCodeAs is OAuthConnectWithCode for one mailbox only: a sign-in as any other
+	// account is refused before anything is stored ("" accepts any account).
+	OAuthConnectWithCodeAs(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, code, verifier, address string) (*models.Email, *errx.Error)
 	// OAuthAccessToken is a live access token for an OAuth mailbox, refreshed when near expiry.
 	OAuthAccessToken(ctx context.Context, accountID uuid.UUID) (*oauth2.Token, *errx.Error)
 	// LoadAccountOntoWorker assigns a worker if needed and ships the mailbox
@@ -231,6 +234,7 @@ type emailService struct {
 	syncState          repository.EmailSyncStateRepository
 	mailboxes          repository.MailboxRepository
 	syncBudget         SyncBudgetSource
+	fullCheck          fullCheckAllowances
 	seedScope          SeedScopeSource
 	// poolLink marks linked warmup-only mailboxes, which sync with no history.
 	poolLink repository.PoolLinkRepository
@@ -473,7 +477,7 @@ func (s *emailService) GetSyncState(ctx context.Context, orgID, emailID string) 
 	if xerr != nil {
 		return nil, models.SyncPolicy{}, nil, xerr
 	}
-	data, err := s.syncDataFor(ctx, acc.ID, true)
+	data, err := s.syncDataFor(ctx, acc.ID, acc.OrganizationID, true)
 	if err != nil {
 		log.Error().Err(err).Str("email_id", acc.ID.String()).Msg("sync state: policy lookup failed")
 		return nil, models.SyncPolicy{}, nil, errx.InternalError()

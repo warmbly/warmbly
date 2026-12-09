@@ -180,11 +180,11 @@ type WarmupRepository interface {
 	// StampColdRampStart records a mailbox's first cold send. Idempotent: a
 	// mailbox that already has an anchor keeps it.
 	StampColdRampStart(ctx context.Context, accountID uuid.UUID) error
-	// SpamPlacementsSince lists when this sender's warmup mail was found in the
-	// junk folder of a Google, Microsoft or Yahoo recipient; another host's
-	// junk folder is never held against a sender. The ramp subtracts a freeze
-	// window per placement, so it needs all of them, not just the newest.
-	SpamPlacementsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error)
+	// RampHoldsSince lists the big-three spam landings that hold this sender's
+	// ramp: each one inside a run of them over the pool's background rate (see
+	// config.WarmupRampHold*); another host's junk folder never counts. The
+	// ramp subtracts a freeze window per hold, so it needs all of them.
+	RampHoldsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error)
 	SumWarmupSentSince(ctx context.Context, accountID uuid.UUID, since time.Time) (int, error)
 
 	// Health sweep
@@ -204,7 +204,7 @@ type WarmupRepository interface {
 	ListMailboxLoadingIncidents(ctx context.Context, now time.Time) ([]MailboxLoadingIncident, error)
 	GetWarmupStatistics(ctx context.Context, accountID uuid.UUID, from, to time.Time) ([]WarmupStatistic, error)
 	GetWarmupSummaries(ctx context.Context, accountIDs []uuid.UUID, from, to time.Time) (map[uuid.UUID]WarmupSummary, error)
-	GetOrCreateDailyStats(ctx context.Context, accountID uuid.UUID, date time.Time, targetVolume int) (*WarmupStatistic, error)
+	RecordDailyTarget(ctx context.Context, accountID uuid.UUID, localDay time.Time, targetVolume int) error
 
 	// Pool-wide placement analytics (admin overview)
 	PoolSpamPlacementRate(ctx context.Context, since time.Time) (float64, error)
@@ -253,7 +253,7 @@ type WarmupRepository interface {
 	// Batched per-mailbox reads for a status page; see pg_warmup_status_batch.go.
 	GetPartnerDiversityForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID]WarmupPartnerDiversity, error)
 	GetCloudStandings(ctx context.Context, accountIDs []uuid.UUID) (map[uuid.UUID]*models.WarmupHealthInfo, error)
-	SpamPlacementsSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID][]time.Time, error)
+	RampHoldsSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID][]time.Time, error)
 	SumWarmupSentSinceForAccounts(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID]int, error)
 	LastWarmupSendFailures(ctx context.Context, accountIDs []uuid.UUID, since time.Time) (map[uuid.UUID]*models.WarmupSendFailure, error)
 	GetRecentPartnerDomainCounts(ctx context.Context, accountID uuid.UUID, since time.Time) (map[string]int, error)
@@ -328,14 +328,29 @@ type warmupRepository struct {
 	receiptSlots chan struct{}
 	// sessionLocks is set behind a transaction pooler; see UseSessionLocks.
 	sessionLocks *pgxpool.Pool
-	// partnerWeeks7d is nil in tests that build the struct directly, which
-	// then read every candidate's counts exactly.
-	partnerWeeks7d *partnerWeekCache
+	// Pool-wide snapshots the partner draw shares across senders.
+	partnerWeeks7d *poolSnapshot[map[uuid.UUID]partnerWeek]
+	partnerDay     *poolSnapshot[partnerDay]
+	partnerCohorts map[string]*poolSnapshot[[]poolMember]
+	// The pool's big-three placement by hour, which a ramp hold is measured against.
+	poolPlacement *poolSnapshot[poolPlacementHours]
 }
 
 // NewWarmupRepository creates a new warmup repository
 func NewWarmupRepository(db *pgxpool.Pool) WarmupRepository {
-	return &warmupRepository{db: db, partnerWeeks7d: newPartnerWeekCache(partnerWeekTTL)}
+	r := &warmupRepository{
+		db:             db,
+		partnerWeeks7d: newPoolSnapshot(db, partnerWeekTTL, loadPartnerWeeks),
+		partnerDay:     newPoolSnapshot(db, partnerDayTTL, loadPartnerDay),
+		partnerCohorts: make(map[string]*poolSnapshot[[]poolMember]),
+		poolPlacement:  newPoolSnapshot(db, poolPlacementTTL, loadPoolPlacement),
+	}
+	for _, pool := range []models.WarmupPoolType{models.WarmupPoolFree, models.WarmupPoolPremium, models.WarmupPoolTop} {
+		r.partnerCohorts[string(pool)] = newPoolSnapshot(db, partnerDayTTL, func(ctx context.Context, q sendResultDB) ([]poolMember, error) {
+			return loadPoolCohort(ctx, q, string(pool))
+		})
+	}
+	return r
 }
 
 // GetPoolParticipants retrieves all participant account IDs from a pool
@@ -959,7 +974,8 @@ type ColdRampState struct {
 	// WarmupStoppedAt is set only in the Stop state (test_mode off); a pause,
 	// even of a stopped mailbox, or a status-only stamp does not count.
 	WarmupStoppedAt *time.Time
-	Placements      []time.Time
+	// Placements are the ramp holds (RampHoldsSince), not every spam landing.
+	Placements []time.Time
 }
 
 // CeilingApplies is the one gate every reader of the cold ceiling asks: a
@@ -1006,33 +1022,16 @@ func (r *warmupRepository) ColdRampStateForAccounts(ctx context.Context, account
 		return nil, err
 	}
 
-	placementRows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT reported_account_id, created_at
-		FROM warmup_spam_reports sr
-		WHERE reported_account_id = ANY($1::uuid[])
-		  AND report_type = 'spam_placement'
-		  AND created_at >= $2
-		  AND `+majorRecipientSQL+`
-		ORDER BY created_at
-	`, accountIDs, since)
+	holds, err := r.RampHoldsSinceForAccounts(ctx, accountIDs, since)
 	if err != nil {
 		return nil, err
 	}
-	defer placementRows.Close()
-	for placementRows.Next() {
-		var id uuid.UUID
-		var at time.Time
-		if err := placementRows.Scan(&id, &at); err != nil {
-			return nil, err
+	for id, at := range holds {
+		if state, ok := out[id]; ok {
+			state.Placements = at
+			out[id] = state
 		}
-		state := out[id]
-		state.Placements = append(state.Placements, at)
-		out[id] = state
 	}
-	if err := placementRows.Err(); err != nil {
-		return nil, err
-	}
-	placementRows.Close()
 	feedback, err := resultDB(ctx, r.db).Query(ctx, `SELECT t.email_account_id,COUNT(DISTINCT p.contact_id) FILTER(WHERE p.replied_at>NOW()-INTERVAL '7 days' AND p.bounced_at IS NULL AND p.complained_at IS NULL),
 	 MAX(p.bounced_at),MAX(p.complained_at)
 	 FROM campaign_contact_progress p JOIN tasks t ON t.id=p.dispatch_task_id
@@ -1072,30 +1071,12 @@ func (r *warmupRepository) StampColdRampStart(ctx context.Context, accountID uui
 	return err
 }
 
-func (r *warmupRepository) SpamPlacementsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error) {
-	rows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT created_at
-		FROM warmup_spam_reports sr
-		WHERE reported_account_id = $1
-		  AND report_type = 'spam_placement'
-		  AND created_at >= $2
-		  AND `+majorRecipientSQL+`
-		ORDER BY created_at
-	`, accountID, since)
+func (r *warmupRepository) RampHoldsSince(ctx context.Context, accountID uuid.UUID, since time.Time) ([]time.Time, error) {
+	holds, err := r.RampHoldsSinceForAccounts(ctx, []uuid.UUID{accountID}, since)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var out []time.Time
-	for rows.Next() {
-		var at time.Time
-		if err := rows.Scan(&at); err != nil {
-			return nil, err
-		}
-		out = append(out, at)
-	}
-	return out, rows.Err()
+	return holds[accountID], nil
 }
 
 func (r *warmupRepository) SumWarmupSentSince(ctx context.Context, accountID uuid.UUID, since time.Time) (int, error) {
@@ -1389,33 +1370,27 @@ func (r *warmupRepository) WarmupPartnerCandidates(ctx context.Context, poolType
 	}
 	recipientSQL := partnerEligibleSQL
 
-	cands, err := r.partnerCohort(ctx, partnerCandidateColumns+`
-		FROM warmup_pool_participants wpp
-		JOIN warmup_pools wp ON wpp.pool_id = wp.id
-		JOIN email_accounts ea ON ea.id = wpp.email_account_id
-		WHERE wp.pool_type = $1
-		  AND wpp.email_account_id <> $2
-		  AND `+recipientSQL,
-		poolType, models.WarmupPartnerOwnTier, poolType, senderID)
+	own, err := r.poolCohort(ctx, poolType)
 	if err != nil {
 		return nil, err
 	}
+	cands := make([]models.WarmupPartnerCandidate, 0, len(own))
+	for _, m := range own {
+		if m.ID != senderID {
+			cands = append(cands, m.as(models.WarmupPartnerOwnTier))
+		}
+	}
 
 	if borrowFrom, ok := models.WarmupPoolBorrowsFrom(poolType); ok {
-		borrowed, err := r.partnerCohort(ctx, partnerCandidateColumns+`
-			FROM warmup_pool_participants wpp
-			JOIN warmup_pools wp ON wpp.pool_id = wp.id
-			JOIN email_accounts ea ON ea.id = wpp.email_account_id
-			JOIN organizations o ON o.id = ea.organization_id
-			WHERE wp.pool_type = $1
-			  AND ea.organization_id IS DISTINCT FROM $3
-			  AND `+recipientSQL+`
-			  AND `+partnerProvenSQL,
-			borrowFrom, models.WarmupPartnerBorrowed, borrowFrom, config.WarmupPoolFallbackMinAgeDays, senderOrg)
+		members, err := r.poolCohort(ctx, borrowFrom)
 		if err != nil {
 			return nil, err
 		}
-		cands = append(cands, borrowed...)
+		for _, m := range members {
+			if m.proven && orgDistinct(m.OrganizationID, senderOrg) {
+				cands = append(cands, m.as(models.WarmupPartnerBorrowed))
+			}
+		}
 	}
 
 	if returnTo, ok := models.WarmupPoolReturnsTo(poolType); ok {
@@ -1456,7 +1431,17 @@ func (r *warmupRepository) WarmupPartnerCandidates(ctx context.Context, poolType
 		return nil, err
 	}
 	// An address that bounced this workspace's warmup is not mailed by it again.
-	return slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool { return c.BouncedFrom(senderOrg) }), nil
+	cands = slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool { return c.BouncedFrom(senderOrg) })
+	ownForeign := 0
+	for _, c := range cands {
+		if c.Origin == models.WarmupPartnerOwnTier && orgDistinct(c.OrganizationID, senderOrg) {
+			ownForeign++
+		}
+	}
+	if !models.WarmupBorrowNeeded(poolType, ownForeign) {
+		cands = slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool { return c.Origin == models.WarmupPartnerBorrowed })
+	}
+	return cands, nil
 }
 
 type warmupExecutionExclusion struct{}
@@ -1464,6 +1449,59 @@ type warmupExecutionExclusion struct{}
 // A reserved send must not consume its own recipient capacity during revalidation.
 func (r *warmupRepository) WarmupExecutionCandidates(ctx context.Context, pool string, sender, task uuid.UUID) ([]models.WarmupPartnerCandidate, error) {
 	return r.WarmupPartnerCandidates(context.WithValue(ctx, warmupExecutionExclusion{}, task), pool, sender)
+}
+
+// poolMember is a recipient the draw may reach in one pool, and whether it is
+// proven enough to be borrowed across tiers.
+type poolMember struct {
+	models.WarmupPartnerCandidate
+	proven bool
+}
+
+func (m poolMember) as(origin models.WarmupPartnerOrigin) models.WarmupPartnerCandidate {
+	c := m.WarmupPartnerCandidate
+	c.Origin = origin
+	return c
+}
+
+// orgDistinct is SQL's a IS DISTINCT FROM b.
+func orgDistinct(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return (a == nil) != (b == nil)
+	}
+	return *a != *b
+}
+
+// poolCohort is every recipient the draw may reach in pool, from the shared
+// snapshot; each sender leaves itself and its own workspace out.
+func (r *warmupRepository) poolCohort(ctx context.Context, pool string) ([]poolMember, error) {
+	if c := r.partnerCohorts[pool]; c != nil {
+		return c.get(ctx, resultDB(ctx, r.db))
+	}
+	return loadPoolCohort(ctx, resultDB(ctx, r.db), pool)
+}
+
+func loadPoolCohort(ctx context.Context, db sendResultDB, pool string) ([]poolMember, error) {
+	rows, err := db.Query(ctx, partnerCandidateColumns+`, (`+partnerProvenSQL+`)
+		FROM warmup_pool_participants wpp
+		JOIN warmup_pools wp ON wpp.pool_id = wp.id
+		JOIN email_accounts ea ON ea.id = wpp.email_account_id
+		JOIN organizations o ON o.id = ea.organization_id
+		WHERE wp.pool_type = $1 AND `+partnerEligibleSQL,
+		pool, config.WarmupPoolFallbackMinAgeDays)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []poolMember
+	for rows.Next() {
+		m := poolMember{WarmupPartnerCandidate: models.WarmupPartnerCandidate{PoolType: pool}}
+		if err := rows.Scan(&m.ID, &m.Email, &m.OrganizationID, &m.Provider, &m.MailHost, &m.proven); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 // partnerCohort reads one cohort's members, uncapped; capPartnerCandidates
@@ -1557,26 +1595,16 @@ func (r *warmupRepository) GetWarmupStatistics(ctx context.Context, accountID uu
 	return stats, rows.Err()
 }
 
-// GetOrCreateDailyStats retrieves or creates daily warmup statistics
-func (r *warmupRepository) GetOrCreateDailyStats(ctx context.Context, accountID uuid.UUID, date time.Time, targetVolume int) (*WarmupStatistic, error) {
-	query := `
+// RecordDailyTarget stores a mailbox's local day's planned warmup volume on the row with that calendar date,
+// so each date carries exactly one day's plan however the local day straddles UTC midnight.
+func (r *warmupRepository) RecordDailyTarget(ctx context.Context, accountID uuid.UUID, localDay time.Time, targetVolume int) error {
+	_, err := resultDB(ctx, r.db).Exec(ctx, `
 		INSERT INTO warmup_statistics (email_account_id, date, emails_sent, emails_replied, target_volume)
-		VALUES ($1, DATE($2), 0, 0, $3)
+		VALUES ($1, $2::date, 0, 0, $3)
 		ON CONFLICT (email_account_id, date)
 		DO UPDATE SET target_volume = EXCLUDED.target_volume
-		RETURNING email_account_id, date, emails_sent, emails_replied, target_volume
-	`
-
-	stat := &WarmupStatistic{}
-	err := resultDB(ctx, r.db).QueryRow(ctx, query, accountID, date, targetVolume).Scan(
-		&stat.EmailAccountID,
-		&stat.Date,
-		&stat.EmailsSent,
-		&stat.EmailsReplied,
-		&stat.TargetVolume,
-	)
-
-	return stat, err
+		WHERE warmup_statistics.target_volume IS DISTINCT FROM EXCLUDED.target_volume`, accountID, localDay.Format(time.DateOnly), targetVolume)
+	return err
 }
 
 // CreateWarmupToken creates a warmup verification token
@@ -2566,13 +2594,15 @@ type WarmupParticipantMembership struct {
 	Status         string
 	OrganizationID *uuid.UUID
 	WarmupPoolType string
-	PoolTypes      []string
+	// WarmupTopAdmittedAt is set while the mailbox holds a Premium pool slot.
+	WarmupTopAdmittedAt *time.Time
+	PoolTypes           []string
 }
 
 // ListParticipantMemberships reads every participant with its mailbox in one query.
 func (r *warmupRepository) ListParticipantMemberships(ctx context.Context) ([]WarmupParticipantMembership, error) {
 	rows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT p.email_account_id, ea.status::text, ea.organization_id, COALESCE(ea.warmup_pool_type, ''),
+		SELECT p.email_account_id, ea.status::text, ea.organization_id, COALESCE(ea.warmup_pool_type, ''), ea.warmup_top_admitted_at,
 		       array_agg(DISTINCT wp.pool_type::text)
 		  FROM warmup_pool_participants p
 		  JOIN warmup_pools wp ON wp.id = p.pool_id
@@ -2586,7 +2616,7 @@ func (r *warmupRepository) ListParticipantMemberships(ctx context.Context) ([]Wa
 	var out []WarmupParticipantMembership
 	for rows.Next() {
 		var m WarmupParticipantMembership
-		if err := rows.Scan(&m.EmailAccountID, &m.Status, &m.OrganizationID, &m.WarmupPoolType, &m.PoolTypes); err != nil {
+		if err := rows.Scan(&m.EmailAccountID, &m.Status, &m.OrganizationID, &m.WarmupPoolType, &m.WarmupTopAdmittedAt, &m.PoolTypes); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

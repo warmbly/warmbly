@@ -68,6 +68,9 @@ func (r *billingSubRepo) Update(_ context.Context, sub *models.Subscription) err
 	r.sub, r.updated = sub, true
 	return nil
 }
+func (r *billingSubRepo) LockPremiumPool(_ context.Context, _ uuid.UUID, fn func(func(int, *string) error) error) error {
+	return fn(func(int, *string) error { return nil })
+}
 
 type billingPlanRepo struct {
 	repository.PlanRepository

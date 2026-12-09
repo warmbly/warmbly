@@ -80,6 +80,7 @@ type AdminRepository interface {
 	// so the admin table can answer "whose mailbox is this and where
 	// does it live" without N+1 fetches.
 	SearchMailboxesForAdmin(ctx context.Context, search *models.AdminMailboxSearch) (*models.AdminMailboxesResult, error)
+	MailboxesOnDomains(ctx context.Context, domains []string, skip []uuid.UUID, limit int) ([]models.AdminMailboxTarget, int, error)
 }
 
 type adminRepository struct {
@@ -2016,7 +2017,13 @@ func (r *adminRepository) SearchMailboxesForAdmin(ctx context.Context, search *m
 		args = append(args, search.RiskBand)
 		argNum++
 	}
-	if search.WarmupPoolType != "" {
+	switch search.WarmupPoolType {
+	case "":
+	case string(models.WarmupPoolTop):
+		where += " AND ea.warmup_top_admitted_at IS NOT NULL"
+	case string(models.WarmupPoolPremium):
+		where += " AND ea.warmup_pool_type = 'premium' AND ea.warmup_top_admitted_at IS NULL"
+	default:
 		where += " AND ea.warmup_pool_type = $" + itoa(argNum)
 		args = append(args, search.WarmupPoolType)
 		argNum++
@@ -2096,7 +2103,7 @@ func (r *adminRepository) SearchMailboxesForAdmin(ctx context.Context, search *m
 			ea.organization_id, o.name,
 			ea.worker_id,
 			(ea.warmup IS NOT NULL) AS warmup_enabled,
-			ea.risk_band::text, ea.warmup_pool_type,
+			ea.risk_band::text, CASE WHEN ea.warmup_top_admitted_at IS NOT NULL AND ea.warmup_pool_type::text = 'premium' THEN 'top' ELSE ea.warmup_pool_type::text END,
 			ea.campaign_limit, ea.last_synced_at, ea.created_at
 		FROM email_accounts ea
 		JOIN users u ON u.id = ea.user_id
@@ -2165,4 +2172,29 @@ func (r *adminRepository) CountSuperAdmins(ctx context.Context) (int, error) {
 		`SELECT count(*) FROM users WHERE (admin_permissions & $1) = $1`,
 		uint32(models.LiveAdminPermissions)).Scan(&n)
 	return n, err
+}
+
+// MailboxesOnDomains returns up to limit workspace mailboxes whose address is on one of domains (lowercase), outside skip, and how many match in all.
+func (r *adminRepository) MailboxesOnDomains(ctx context.Context, domains []string, skip []uuid.UUID, limit int) ([]models.AdminMailboxTarget, int, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id, email, organization_id, status::text, count(*) OVER ()
+		FROM email_accounts
+		WHERE lower(split_part(email, '@', 2)) = ANY($1) AND organization_id IS NOT NULL
+			AND NOT (id = ANY($2::uuid[]))
+		ORDER BY organization_id, email
+		LIMIT $3`, domains, skip, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []models.AdminMailboxTarget
+	total := 0
+	for rows.Next() {
+		var t models.AdminMailboxTarget
+		if err := rows.Scan(&t.ID, &t.Email, &t.OrganizationID, &t.Status, &total); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, t)
+	}
+	return out, total, rows.Err()
 }

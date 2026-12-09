@@ -47,7 +47,7 @@ const (
 	CampaignRampStartDefault     = 10
 	CampaignRampIncrementDefault = 5
 	CampaignRampCeilingDefault   = 50
-	CampaignMaxNewLeadsMax       = 1000
+	CampaignMaxNewLeadsMax       = 10000
 
 	MaxContactSize = 10240
 	// MaxEmailBodySize bounds a single stored message body. 200 KB cut real
@@ -108,6 +108,10 @@ const (
 	SyncBackfillPerMinute           = 240   // backfill pacing per mailbox
 	SyncFloodPerHour                = 5_000 // new live messages observed in one hour that mark a mailbox as flooding
 	SyncThrottleEscalationDays      = 3     // throttled UTC days out of the last 7 that deactivate a mailbox
+	SyncFullCheckMinMinutesDefault  = 15    // full check interval for a workspace with room left under its plan
+	SyncFullCheckMaxMinutesDefault  = 60    // full check interval for a workspace at its plan's mailbox allowance
+	SyncFullCheckMinutesFloor       = 5     // shortest full check interval an operator may set
+	SyncFullCheckMinutesCeiling     = 180   // longest full check interval an operator may set
 	SyncSkipFoldersMax              = 50    // folders one mailbox may exclude from sync
 	SyncSkipFolderNameMax           = 255   // characters in one excluded folder name
 
@@ -269,6 +273,20 @@ const (
 	// only ever fires when the worker died mid-send or the result was lost, and
 	// it must stay well clear of a slow provider handshake.
 	CampaignSendReclaimAfterMinutes = 30
+
+	// CampaignThreadParentRecheckSeconds is how soon a step replying in a thread
+	// looks again while the email it answers has no confirmed outcome.
+	CampaignThreadParentRecheckSeconds = 120
+
+	// CampaignThreadParentWarnAfterMinutes is how old an earlier email's
+	// unconfirmed hand-off may be (now minus its dispatch) before a step held
+	// behind it is logged as a warning.
+	CampaignThreadParentWarnAfterMinutes = CampaignSendReclaimAfterMinutes
+
+	// CampaignCompletionSettleSeconds is how long after one of its sends is
+	// walked back a campaign is not closed as finished, so a pass that read
+	// that step as sent before the walk-back cannot close it.
+	CampaignCompletionSettleSeconds = 300
 
 	// MailboxUnreachableSwitchOffHours is how long a custom-server mailbox may go without one successful sync or send,
 	// while its server keeps refusing the connection, before Warmbly switches it off instead of retrying forever.
@@ -644,9 +662,37 @@ const (
 	WarmupInboundDailyFloor    = 10
 	WarmupInboundDailyCeiling  = 60
 	WarmupInboundDailyMultiple = 2
-	// A free sender stops at this share of an inbox's daily cap, so the rest
-	// of every inbox's day is left for premium senders.
-	WarmupFreeInboundSharePercent = 75
+	// A sender stops at its tier's share of an inbox's daily cap, so the rest of
+	// every inbox's day is left for the tiers above it: free 75%, the Regular
+	// pool 85%, the Premium pool all of it.
+	WarmupFreeInboundSharePercent    = 75
+	WarmupRegularInboundSharePercent = 85
+	// A Premium pool sender borrows proven Regular pool mailboxes only while
+	// fewer than this many Premium recipients outside its workspace can take mail today.
+	WarmupTopBorrowFloor = 40
+	// The Premium pool's bar: a Google or Microsoft mailbox, a pool member this
+	// long, healthy, with this inbox rate at the big three over at least
+	// WarmupPlacementMinSample verified deliveries in WarmupPlacementWindowDays.
+	// A member keeps its slot down to the exit rate, so a mailbox near the bar is not flipped.
+	WarmupTopMinMemberDays  = 30
+	WarmupTopEnterInboxRate = 90.0
+	WarmupTopExitInboxRate  = 85.0
+	// No workspace holds more than this share of the Premium pool, except up to the floor.
+	WarmupTopMaxSharePercent = 15
+	WarmupTopShareFloor      = 250
+	// A big-three spam landing holds the warmup ramp only as part of a pattern:
+	// at least this many in the trailing window, making up at least the watch
+	// line's share of the big-three deliveries in it. A lone landing is the
+	// pool's background rate, not evidence about the mailbox.
+	WarmupRampHoldMinPlacements = 2
+	WarmupRampHoldRatePercent   = 10
+	WarmupRampHoldWindowHours   = 72
+	// A hold also needs the landings to be unlikely as chance at the pool's
+	// own big-three rate in the window (one-sided binomial below this), so
+	// bad luck or a provider-wide shift does not freeze an average mailbox.
+	// Below the delivery floor the pool has no rate and the watch line is used.
+	WarmupRampHoldSignificance      = 0.05
+	WarmupRampHoldPoolMinDeliveries = 200
 	// A recipient is unreachable when this many handed-off warmup sends from at
 	// least this many sender workspaces over seven days never verifiably
 	// arrived. Sends younger than the grace are left out, so a slow sync is
@@ -732,3 +778,7 @@ var InboundClassificationHeaders = []string{
 	"List-Unsubscribe",
 	"List-Id",
 }
+
+// ContactsWithoutEmail lets a contact be created with a social handle and no email. It stays off until every
+// release on the instance drops the full (user_id, lower(email)) unique index; see the stage 2 notes.
+const ContactsWithoutEmail = false

@@ -68,7 +68,7 @@ Seeding ends by running one evaluation and printing what it found, so `make sand
 Real mail servers stand in for the internet's mail infrastructure:
 
 - **Mailpit** is the SMTP sink. Every mailbox's outbound server points at it, so all sends (campaign and warmup) are captured and visible in its UI.
-- **Dovecot** hosts the mailboxes' inboxes. It accepts any username with the password `sandbox` and auto-creates the maildir on first use. The worker's real IMAP sync polls it every minute.
+- **Dovecot** hosts the mailboxes' inboxes. It accepts any username with the password `sandbox` and auto-creates the maildir on first use. The worker's real IMAP sync holds INBOX in `IDLE`, so new mail appears within seconds; other folders wait for the full check.
 
 The simulator bridges the two and plays every human. It also plays the spam filter for the seed inboxes: a placement copy the content check scores below 70 goes to Junk, and a fixed share of the rest does too, more on the Microsoft and Yahoo seeds and more again for tracked copy, so a test and its tracking comparison both show a spread:
 
@@ -120,6 +120,10 @@ Connect either vendor from **Add account > Inbox vendor** with any API key. The 
 The mock keeps its state in memory, so a restart puts every domain back the way it started.
 
 The first InboxKit mailbox on each domain is listed as its admin, and the mock answers InboxKit's trusted-app and mailbox sign-in requests: a trusted-app request completes after about 5 seconds, and a sign-in request fails after about 20, because nothing in the sandbox can sign in to Google. The `.test` domains are not hosted by Google, so an import never takes that path on its own; it is there for exercising the vendor client against the mock.
+
+### Smartlead for tool migrations
+
+The same mock also plays Smartlead's API at `/smartlead`, so [Migrate from another tool](/guides/migrate-from-another-tool/) runs end to end with no Smartlead account. With `MAILVENDOR_SANDBOX_URL` set, the backend reads Smartlead from the mock, and any API key works. The account is an agency with two clients, "Northwind Studio" (two campaigns, 28 leads, three mailboxes) and "Brightline Legal" (one campaign, 18 leads, two mailboxes), plus one campaign of 12 leads and one mailbox assigned to no client. The campaigns carry A/B variants, merge tokens with fallbacks, spintax, a condition and sender placeholders; the leads span every status the import maps; and the block list has two entries that apply to every client and two of each client's own. The mailboxes are Google and Microsoft, so they come over as mailboxes to sign in again.
 
 ## Demo script
 

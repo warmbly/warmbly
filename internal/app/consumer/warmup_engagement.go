@@ -51,8 +51,7 @@ func (s *JobsService) getGenerationSettings(ctx context.Context) models.WarmupGe
 const (
 	recoveryReplyRate     = warmupramp.BoostedReplyRate
 	recoveryImportantRate = 60
-	// Below 100 so the persona bias still varies it: no mailbox rescues every message.
-	recoveryRescueRate = 95
+	recoveryRescueRate    = 100
 )
 
 // senderGetsRecoveryEngagement reports whether the sender's mail gets recovery engagement:
@@ -82,6 +81,7 @@ func recoveryEngagement(e models.WarmupEngagementSettings) models.WarmupEngageme
 
 // recoveryReplyChance is the arrival chance of a reply, raised for a recovering sender unless the owner turned replies off.
 func recoveryReplyChance(rate int, recovering bool) int {
+	rate = warmupramp.ReplyTarget(rate)
 	if recovering && rate > 0 {
 		return max(rate, recoveryReplyRate)
 	}

@@ -21,28 +21,25 @@ func (r *warmupRepository) WarmupPartnerCounts(ctx context.Context, poolType str
 	if err != nil || len(orgs) == 0 {
 		return out, err
 	}
-	cands, err := r.partnerCohort(ctx, partnerCandidateColumns+`
-		FROM warmup_pool_participants wpp
-		JOIN warmup_pools wp ON wpp.pool_id = wp.id
-		JOIN email_accounts ea ON ea.id = wpp.email_account_id
-		WHERE wp.pool_type = $1 AND `+partnerEligibleSQL,
-		poolType, models.WarmupPartnerOwnTier, poolType)
+	members, err := r.poolCohort(ctx, poolType)
 	if err != nil {
 		return nil, err
 	}
+	cands := make([]models.WarmupPartnerCandidate, 0, len(members))
+	for _, m := range members {
+		cands = append(cands, m.as(models.WarmupPartnerOwnTier))
+	}
 	borrowFrom, borrows := models.WarmupPoolBorrowsFrom(poolType)
 	if borrows {
-		borrowed, err := r.partnerCohort(ctx, partnerCandidateColumns+`
-			FROM warmup_pool_participants wpp
-			JOIN warmup_pools wp ON wpp.pool_id = wp.id
-			JOIN email_accounts ea ON ea.id = wpp.email_account_id
-			JOIN organizations o ON o.id = ea.organization_id
-			WHERE wp.pool_type = $1 AND `+partnerEligibleSQL+` AND `+partnerProvenSQL,
-			borrowFrom, models.WarmupPartnerBorrowed, borrowFrom, config.WarmupPoolFallbackMinAgeDays)
+		lenders, err := r.poolCohort(ctx, borrowFrom)
 		if err != nil {
 			return nil, err
 		}
-		cands = append(cands, borrowed...)
+		for _, m := range lenders {
+			if m.proven {
+				cands = append(cands, m.as(models.WarmupPartnerBorrowed))
+			}
+		}
 	}
 	returnTo, returnsTo := models.WarmupPoolReturnsTo(poolType)
 	if returnsTo {
@@ -72,6 +69,7 @@ func (r *warmupRepository) WarmupPartnerCounts(ctx context.Context, poolType str
 	// Bounces are rare, so each sender walks only the bounced few.
 	var bounced []models.WarmupPartnerCandidate
 	borrowedByOrg := make(map[uuid.UUID]int)
+	ownByOrg := make(map[uuid.UUID]int)
 	own, borrowed := 0, 0
 	for _, c := range cands {
 		if len(c.BouncedBy) > 0 {
@@ -81,6 +79,9 @@ func (r *warmupRepository) WarmupPartnerCounts(ctx context.Context, poolType str
 		case models.WarmupPartnerOwnTier:
 			own++
 			ownIDs[c.ID] = true
+			if c.OrganizationID != nil {
+				ownByOrg[*c.OrganizationID]++
+			}
 		case models.WarmupPartnerBorrowed:
 			borrowed++
 			if c.OrganizationID != nil {
@@ -91,23 +92,31 @@ func (r *warmupRepository) WarmupPartnerCounts(ctx context.Context, poolType str
 		}
 	}
 	for id, org := range orgs {
-		out[id] = own
+		ownCount, foreign, lent := own, own-ownByOrg[org], 0
 		if ownIDs[id] {
-			out[id]--
+			ownCount--
 		}
 		if borrows {
-			out[id] += borrowed - borrowedByOrg[org]
+			lent = borrowed - borrowedByOrg[org]
 		}
 		for _, c := range bounced {
 			if !c.BouncedFrom(&org) {
 				continue
 			}
+			otherOrg := c.OrganizationID == nil || *c.OrganizationID != org
 			switch {
 			case c.Origin == models.WarmupPartnerOwnTier && c.ID != id:
-				out[id]--
-			case c.Origin == models.WarmupPartnerBorrowed && borrows && (c.OrganizationID == nil || *c.OrganizationID != org):
-				out[id]--
+				ownCount--
+				if otherOrg {
+					foreign--
+				}
+			case c.Origin == models.WarmupPartnerBorrowed && borrows && otherOrg:
+				lent--
 			}
+		}
+		out[id] = ownCount
+		if borrows && models.WarmupBorrowNeeded(poolType, foreign) {
+			out[id] += lent
 		}
 	}
 	if returnsTo {

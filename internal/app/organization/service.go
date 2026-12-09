@@ -566,6 +566,9 @@ func (s *organizationService) Delete(ctx context.Context, orgID uuid.UUID) *errx
 		if errors.Is(err, repository.ErrOrganizationCloudLinked) {
 			return errx.NewWithIdentifier(errx.Conflict, "organization_cloud_connected", "Disconnect this workspace from Warmbly Cloud before deleting it.")
 		}
+		if errors.Is(err, repository.ErrStorePurchasesActive) {
+			return errx.NewWithIdentifier(errx.Conflict, "store_purchases_active", "Cancel this workspace's purchased mailboxes and turn off renewal on its purchased domains before deleting it.")
+		}
 		errs.CaptureException(err)
 		return errx.New(errx.Internal, "failed to delete organization")
 	}
@@ -675,6 +678,10 @@ func (s *organizationService) GetMembers(ctx context.Context, orgID uuid.UUID) (
 		errs.CaptureException(err)
 	}
 	s.attachMemberAccess(ctx, orgID, members)
+	// Every caller renders the list to people, so the joined users carry their visible address.
+	for i := range members {
+		members[i].User.ForDisplay()
+	}
 	return members, nil
 }
 
@@ -986,7 +993,11 @@ func (s *organizationService) acceptResolved(ctx context.Context, inv *models.Or
 	// Verify email matches. Name both addresses: the usual cause is a browser
 	// already signed in as someone else, and a bare "does not match" hides it.
 	if !strings.EqualFold(email, inv.Email) {
-		return nil, errx.New(errx.Forbidden, "this invitation is for "+inv.Email+", but you are signed in as "+email+"; sign out and use the invited address")
+		as := email
+		if models.InternalAddress(email) {
+			as = "an account the service managing your workspace signs in"
+		}
+		return nil, errx.New(errx.Forbidden, "this invitation is for "+inv.Email+", but you are signed in as "+as+"; sign out and use the invited address")
 	}
 
 	// An expired invitation stays listed so the team page can send it again.
@@ -1629,9 +1640,9 @@ func (s *organizationService) SetLimitOverrides(ctx context.Context, orgID uuid.
 //  2. plan != nil   → use plan column
 //  3. otherwise     → fall back to the product-level hard cap
 //
-// Every field but mailboxes and daily sends is never nil: an "unlimited" plan
+// Every field but mailboxes, daily sends and contacts is never nil: an "unlimited" plan
 // is bounded by the product hard caps in config/constants.go. Mailboxes follow
-// MailboxAllowance and daily sends follow the sender's gate, where nil really
+// MailboxAllowance, daily sends and contacts follow the gate, where nil really
 // means unlimited. Admins can raise individual caps per-org by writing an override.
 func (s *organizationService) GetEffectiveLimits(ctx context.Context, orgID uuid.UUID) (*models.OrganizationLimits, *errx.Error) {
 	plan, err := s.GetOrganizationLimits(ctx, orgID)
@@ -1676,15 +1687,35 @@ func (s *organizationService) GetEffectiveLimits(ctx context.Context, orgID uuid
 	if err != nil {
 		return nil, err
 	}
+	contacts, err := s.contactLimit(ctx, orgID, ovMaxContacts)
+	if err != nil {
+		return nil, err
+	}
 
 	return &models.OrganizationLimits{
 		MaxCampaigns:       resolve(ovMaxCampaigns, planLimits.MaxCampaigns, config.HardCapCampaignsTotal),
 		MaxActiveCampaigns: resolve(ovMaxActive, planLimits.MaxActiveCampaigns, config.HardCapCampaignsActive),
 		MaxTeamMembers:     resolve(ovMaxMembers, planLimits.MaxTeamMembers, config.HardCapTeamMembers),
 		MaxEmailAccounts:   mailboxes.Allowance,
-		MaxContacts:        resolve(ovMaxContacts, planLimits.MaxContacts, config.HardCapContacts),
+		MaxContacts:        contacts,
 		DailyCampaignLimit: daily,
 	}, nil
+}
+
+// contactLimit is the ceiling the contact writes enforce, nil when there is none.
+func (s *organizationService) contactLimit(ctx context.Context, orgID uuid.UUID, override int) (*int, *errx.Error) {
+	if s.gate == nil {
+		v := override
+		if v <= 0 {
+			v = config.HardCapContacts
+		}
+		return &v, nil
+	}
+	n, xerr := s.gate.ContactLimit(ctx, orgID)
+	if xerr != nil || n <= 0 {
+		return nil, xerr
+	}
+	return &n, nil
 }
 
 // dailySendLimit is the cap the sender enforces (feature.GetDailyEmailLimit), nil when it is unlimited.

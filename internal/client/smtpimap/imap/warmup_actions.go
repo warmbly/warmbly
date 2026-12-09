@@ -290,6 +290,10 @@ func (c *Client) MoveToFolder(ctx context.Context, sourceMailbox, dstFolder stri
 	if strings.EqualFold(c.qualifyMailboxLocked(sourceMailbox), dst) {
 		return false, nil
 	}
+	// Refused before the folder is created, since nothing could be filed into it.
+	if caps := c.client.Caps(); !caps.Has(imap.CapMove) && !caps.Has(imap.CapUIDPlus) {
+		return false, ErrNoSingleMessageDelete
+	}
 	if err := c.ensureMailboxExists(dst); err != nil {
 		return false, err
 	}
@@ -369,14 +373,21 @@ func (c *Client) moveUIDLocked(src, dst string, uid uint32) error {
 	}
 
 	set := imap.UIDSetNum(imap.UID(uid))
-	if c.client.Caps().Has(imap.CapMove) {
+	caps := c.client.Caps()
+	if !caps.Has(imap.CapMove) && !caps.Has(imap.CapUIDPlus) {
+		// The MOVE fallback ends in an expunge, and without UIDPLUS that
+		// expunge is folder-wide: it would remove every \Deleted message
+		// another client flagged in the folder, not just ours.
+		return ErrNoSingleMessageDelete
+	}
+	if caps.Has(imap.CapMove) {
 		if _, err := c.client.Move(set, dst).Wait(); err != nil {
 			return fmt.Errorf("move uid %d %q→%q: %w", uid, src, dst, err)
 		}
 		return nil
 	}
-
-	// MOVE not supported — emulate via COPY + STORE \Deleted + EXPUNGE.
+	// One step at a time: go-imap's own fallback pipelines the delete behind
+	// the COPY, so a refused COPY would still remove the only copy.
 	if _, err := c.client.Copy(set, dst).Wait(); err != nil {
 		return fmt.Errorf("copy uid %d %q→%q: %w", uid, src, dst, err)
 	}
@@ -388,8 +399,8 @@ func (c *Client) moveUIDLocked(src, dst string, uid uint32) error {
 	if err := storeCmd.Close(); err != nil {
 		return fmt.Errorf("store \\Deleted on uid %d: %w", uid, err)
 	}
-	if err := c.client.Expunge().Close(); err != nil {
-		return fmt.Errorf("expunge %q: %w", src, err)
+	if err := c.client.UIDExpunge(set).Close(); err != nil {
+		return fmt.Errorf("uid expunge %d in %q: %w", uid, src, err)
 	}
 	return nil
 }

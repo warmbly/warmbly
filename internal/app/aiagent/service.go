@@ -518,7 +518,9 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 
 	var (
 		stopReason string
-		balance    *models.Micro // nil on the free path or when unread
+		// creditErr is the refusal behind "out_of_credits", which says why.
+		creditErr error
+		balance   *models.Micro // nil on the free path or when unread
 	)
 	creditMeta := models.CreditMeta{ActorID: inv.UserID, Context: models.CreditContext{SessionID: sess.ID.String()}}
 	readBalance := func(ctx context.Context) {
@@ -573,7 +575,7 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 			if cerr := s.credits.Reserve(mctx, inv.OrgID, credits.EstimateAgentIteration); cerr != nil {
 				switch {
 				case errors.Is(cerr, credits.ErrInsufficientCredits):
-					stopReason = "out_of_credits"
+					stopReason, creditErr = "out_of_credits", cerr
 					return errOutOfCredits
 				case errors.Is(cerr, credits.ErrCapExceeded):
 					stopReason = "usage_cap"
@@ -653,7 +655,7 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 		_ = s.repo.UpdateSessionContext(ctx, sess.OrgID, sess.UserID, sess.ID, sess.Context)
 		emit(withBalance(StreamEvent{Type: evDone, Message: "awaiting_approval"}))
 	case "stopped":
-		emit(withBalance(stopEvent(stopReason)))
+		emit(withBalance(stopEvent(stopReason, creditErr)))
 	default: // "stop" or "max_iterations"
 		sess.Context.Pending = nil
 		_ = s.repo.UpdateSessionContext(ctx, sess.OrgID, sess.UserID, sess.ID, sess.Context)
@@ -662,9 +664,12 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 	return nil
 }
 
-func stopEvent(reason string) StreamEvent {
+func stopEvent(reason string, creditErr error) StreamEvent {
 	switch reason {
 	case "out_of_credits":
+		if code, msg := credits.PaymentRefusal(creditErr); code != "insufficient_credits" {
+			return StreamEvent{Type: evError, Code: code, Message: msg}
+		}
 		return StreamEvent{Type: evError, Code: "insufficient_credits", Message: "The workspace balance is too low. Add funds to keep using Remie."}
 	case "usage_cap":
 		return StreamEvent{Type: evError, Code: "usage_cap_exceeded", Message: "AI usage limit reached, please try again later."}
@@ -872,7 +877,7 @@ func (s *service) persist(ctx context.Context, orgID, userID, sessionID uuid.UUI
 
 func (s *service) systemPrompt(sess *models.AgentSession, voiceBlock, skillsBlock string) string {
 	var b strings.Builder
-	b.WriteString(`You are Remie, Warmbly's in-product AI assistant. You help the user manage their cold email outreach: contacts, campaigns, the unified inbox, CRM, and automations. Use the available tools to look things up and take actions. Be concise and specific.
+	b.WriteString(`You are Remie, Warmbly's in-product AI assistant. You help the user manage their cold email outreach: mailboxes, warmup, contacts, campaigns, the unified inbox, CRM, and automations. Use the available tools to look things up and take actions; anything the user can do in Warmbly, you can reach through a dedicated tool or the API tools. Be concise and specific.
 
 Rules:
 - Read tools run automatically. Write actions (creating or changing data) require the user's approval, which the product handles for you; just call the tool and it will be gated.
@@ -881,6 +886,8 @@ Rules:
 - If a tool returns an error, explain it plainly and suggest a next step.
 - Ask before you guess: when the user asks you to write or draft something (an email, campaign copy, a reply) and the purpose, audience, or key detail is genuinely unclear from the conversation and the tools, ask ONE short clarifying question first instead of inventing a generic draft. Look things up with your tools before asking; only ask what you cannot find out yourself. Once you have the answer, write without further back-and-forth.
 - Format answers in simple Markdown: short paragraphs, "-" lists, **bold** for key names and numbers, and fenced code blocks only for actual code or raw data. No tables and no headings.`)
+	b.WriteString("\n\n")
+	b.WriteString(aitools.ProductPrimer)
 	if strings.TrimSpace(voiceBlock) != "" {
 		b.WriteString("\n\n")
 		b.WriteString(voiceBlock)

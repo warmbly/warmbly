@@ -56,7 +56,7 @@ export default function SubscriptionLockedScreen({ feature }: { feature: string 
                     </h1>
                     <p className="mt-3 text-[14px] text-slate-500 leading-relaxed max-w-xl mx-auto">
                         {warmupOnly
-                            ? `Your ${warmupLabel} plan covers warming your mailboxes. Sending needs a plan that includes it, and every one of those keeps the premium pool.`
+                            ? `Your ${warmupLabel} plan covers warming your mailboxes. Sending needs a plan that includes it, and every one of those keeps the Regular pool.`
                             : keptFree
                             ? "Your workspace keeps its free plan for warming mailboxes. Pick a plan when you are ready to send from it."
                             : access.trialEnded
@@ -70,10 +70,10 @@ export default function SubscriptionLockedScreen({ feature }: { feature: string 
                         <Path
                             icon={InboxIcon}
                             eyebrow="Included"
-                            title={warmupOnly ? "Every mailbox in the premium pool" : "Warm up to 10 mailboxes"}
+                            title={warmupOnly ? "Every mailbox in the Regular pool" : "Warm up to 10 mailboxes"}
                             body={
                                 warmupOnly
-                                    ? "Connect as many mailboxes as you like and they warm in the premium pool, with replies and spam rescue handled for you."
+                                    ? "Connect as many mailboxes as you like and they warm in the Regular pool, with replies and spam rescue handled for you."
                                     : "Your mailboxes keep warming in the free pool at no cost, with replies and spam rescue handled for you."
                             }
                             cta="Go to mailboxes"
@@ -84,7 +84,7 @@ export default function SubscriptionLockedScreen({ feature }: { feature: string 
                         icon={CloudIcon}
                         eyebrow={starter.priceMonthly != null ? `From $${starter.priceMonthly}/mo` : "Plans"}
                         title="Send from Warmbly Cloud"
-                        body="Campaigns, the unified inbox, contacts, CRM, automations and integrations on our infrastructure, with every mailbox warming in the premium pool."
+                        body="Campaigns, the unified inbox, contacts, CRM, automations and integrations on our infrastructure, with every mailbox warming in the Regular pool."
                         bullets={starter.bullets}
                         cta={isOwner ? "Choose a plan" : "See plans"}
                         onClick={openPlans}

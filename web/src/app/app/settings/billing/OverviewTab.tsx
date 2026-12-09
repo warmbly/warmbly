@@ -44,6 +44,7 @@ import { AnimatedNumber, DitherMeter, type DitherTone } from "@/components/ui/di
 import { PLAN_ACCENT_CLASSES, getPlan } from "@/lib/plans";
 import type OrganizationLimits from "@/lib/api/models/app/organizations/OrganizationLimits";
 import { Section } from "../_components/SectionShell";
+import PremiumPoolCard from "./PremiumPoolCard";
 
 export default function OverviewTab({ onChangePlan }: { onChangePlan: () => void }) {
     const access = useFeatureAccess();
@@ -201,7 +202,7 @@ export default function OverviewTab({ onChangePlan }: { onChangePlan: () => void
                                     <Stat
                                         label="Mailboxes"
                                         value={mailboxes?.allowance != null ? mailboxes.allowance.toLocaleString() : "Unlimited"}
-                                        sub="in the premium pool"
+                                        sub="in the Regular pool"
                                     />
                                 ) : (
                                     <Stat
@@ -313,7 +314,7 @@ export default function OverviewTab({ onChangePlan }: { onChangePlan: () => void
                                 </span>
                                 <span className="block text-[12px] text-slate-500 leading-relaxed">
                                     {o.warmup_only
-                                        ? "The premium warmup pool and no mailbox cap, for mailboxes connected here or on a linked instance."
+                                        ? "The Regular warmup pool and no mailbox cap, for mailboxes connected here or on a linked instance."
                                         : "A plan Warmbly has made available to this workspace."}
                                     {o.available ? "" : " Not purchasable yet."}
                                 </span>
@@ -322,6 +323,8 @@ export default function OverviewTab({ onChangePlan }: { onChangePlan: () => void
                         </button>
                     ))}
             </Section>
+
+            <PremiumPoolCard />
 
             {/* ── Usage against real limits ────────────────────────────── */}
             <Section
@@ -518,7 +521,7 @@ function mailboxHint(a: OrganizationLimits["mailboxes"] | undefined, trial: bool
 }
 
 // Yearly when Stripe charges the plan's yearly price, else by period length (a rotated price or a granted plan).
-function isYearly(sub: Subscription | undefined, periodEnd: Date | null): boolean {
+function isYearly(sub: Subscription | null | undefined, periodEnd: Date | null): boolean {
     const yearlyId = sub?.plan?.stripe_price_id_yearly;
     if (yearlyId && sub?.stripe_price_id === yearlyId) return true;
     const start = sub?.current_period_start ? new Date(sub.current_period_start as unknown as string) : null;

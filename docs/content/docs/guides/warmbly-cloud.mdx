@@ -29,7 +29,7 @@ A self-hosted Warmbly instance on its own warms mailboxes only against the other
 Only warmup moves to the cloud. Campaigns, contacts, the unibox, tracking and every stored message stay on your server exactly as before. Linked instances also get Google and Microsoft sign-in through Warmbly's own OAuth apps, so there is no client to register: see [Google and Microsoft mailboxes](#google-and-microsoft-mailboxes-sign-in-through-warmbly-cloud). They can also have Cloud serve a sending domain's [root redirect](#root-redirects-served-by-warmbly-cloud), so the domain answers visitors without any proxy setup on your server.
 
 <Callout type="info" title="Pricing">
-  A linked instance's mailboxes warm in the premium pool, with reputation protection and no mailbox cap, while its Cloud workspace is on a paid Warmbly Cloud plan, including the retired Warmup plan; see [billing](/guides/billing/). A free workspace [linked earlier](#free-workspaces-linked-earlier) keeps what it already enrolled. Self-hosting itself stays free and fully functional without Cloud.
+  A linked instance's mailboxes warm in the Regular pool, with reputation protection and no mailbox cap, while its Cloud workspace is on a paid Warmbly Cloud plan, including the retired Warmup plan; see [billing](/guides/billing/). A free workspace [linked earlier](#free-workspaces-linked-earlier) keeps what it already enrolled. Self-hosting itself stays free and fully functional without Cloud.
 </Callout>
 
 </Fold>
@@ -214,18 +214,18 @@ The count can also hold below the target when the pool has fewer partners free f
 
 <Fold>
 
-## Free and Premium
+## Free and paid workspaces
 
 | Tier | Mailboxes | Partners |
 |------|-----------|----------|
-| Free | Only the mailboxes a [free workspace linked earlier](#free-workspaces-linked-earlier) already enrolled; it adds no new ones | The pool's free tier, plus the paid mailboxes that wrote to it in the last 14 days, which a proven free mailbox writes back to |
-| Premium (any paid Warmbly Cloud plan) | Unlimited | The premium tier first; when a mailbox has too few partners in other workspaces (fewer than 25, or its warmup ceiling if higher), that many of the best proven free mailboxes fill in, and those mailboxes write back |
+| Free | Only the mailboxes a [free workspace linked earlier](#free-workspaces-linked-earlier) already enrolled; it adds no new ones | The free pool, plus the Regular pool mailboxes that wrote to it in the last 14 days, which a proven free mailbox writes back to |
+| Paid (any paid Warmbly Cloud plan) | Unlimited | The Regular pool first; when a mailbox has too few partners in other workspaces (fewer than 25, or its warmup ceiling if higher), that many of the best proven free mailboxes fill in, and those mailboxes write back |
 
-Premium workspaces are always served first. Borrowed partners are limited to mailboxes that have been healthy pool members for at least three days in a workspace in good standing, and only those may write back, so nothing unproven and nothing unsolicited ever reaches a paying mailbox. Every draw favours the inbox that has received the least for what it sent, so a paying mailbox in a thin tier is written to first rather than last. See [pools](/guides/warmup/#pools) for the full rule.
+Paid workspaces are always served first. Borrowed partners are limited to mailboxes that have been healthy pool members for at least three days in a workspace in good standing, and only those may write back, so nothing unproven and nothing unsolicited ever reaches a paying mailbox. Every draw favours the inbox that has received the least for what it sent, so a paying mailbox in a thin tier is written to first rather than last. A linked mailbox that qualifies can also take one of the workspace's [Premium pool](/guides/warmup/#the-premium-pool) slots, on the same terms as a mailbox connected on the cloud. See [pools](/guides/warmup/#pools) for the full rule.
 
-Your instance shows which tier it is on in two places: the plan badge in the header reads **Cloud · Free** or **Cloud · Premium** once the link is live, and **Settings > Warmbly Cloud** has a **Plan** section with how many mailboxes a free workspace keeps and what Premium adds: better deliverability, reputation protection, priority matching and no mailbox cap. On a free workspace its button opens the plan chooser on Warmbly Cloud's billing page for the workspace the instance is linked to; the instance itself bills nothing. On Premium the same section links to that billing page to manage or cancel. On a free workspace the **Mailboxes** page says so only when the instance has mailboxes that are not in Cloud, which warm locally until the workspace subscribes.
+Your instance shows which tier it is on in two places: the plan badge in the header reads **Cloud · Free** or, on a paid workspace, **Cloud · Regular** once the link is live, and **Settings > Warmbly Cloud** has a **Plan** section with how many mailboxes a free workspace keeps and what a paid plan adds: better deliverability, reputation protection, priority matching and no mailbox cap. On a free workspace its button opens the plan chooser on Warmbly Cloud's billing page for the workspace the instance is linked to; the instance itself bills nothing. On a paid workspace the same section links to that billing page to manage or cancel. On a free workspace the **Mailboxes** page says so only when the instance has mailboxes that are not in Cloud, which warm locally until the workspace subscribes.
 
-Premium is the workspace's regular hosted plan, not a separate purchase: a workspace on Starter or above needs nothing extra, and its mailboxes can be connected on the cloud, through linked instances, or both. The Warmup plan is no longer sold; a workspace already on it keeps it, and counts as Premium, for as long as it stays subscribed. See [billing](/guides/billing/#the-warmup-plan).
+The paid tier is the workspace's regular hosted plan, not a separate purchase: a workspace on Starter or above needs nothing extra, and its mailboxes can be connected on the cloud, through linked instances, or both. The Warmup plan is no longer sold; a workspace already on it keeps it, and counts as paid, for as long as it stays subscribed. See [billing](/guides/billing/#the-warmup-plan).
 
 </Fold>
 
@@ -253,7 +253,7 @@ The Advisor reports an unavailable Cloud status separately from a real pool quar
 
 An active quarantine or block remains in force even when the cloud cannot be reached. A bounded hold still ends on its own date; an unbounded block needs review. Removing a mailbox from the cloud does not lift an active hold. Restrictive cloud evidence is retained by workspace and address in the local reputation ledger, so leaving or changing pools, reconnecting, or [exporting and importing the workspace](/guides/workspace-export-import/) does not reset it. The cloud link itself is instance-local and does not travel with the archive. Fresh positive observations from a new link do not erase an unexpired restriction from the previous link. Appeals go through the mailbox on Warmbly Cloud, where the verdict was reached.
 
-Local and cloud warmup use the same active-mailbox, participant-role, workspace-standing and health checks. A recipient-only participant cannot originate diagnostic messages. Restricted or suspended workspaces cannot contribute candidates, and paying for Premium does not waive these rules. Spam placement slows participation; it is not by itself a reason to quarantine a mailbox.
+Local and cloud warmup use the same active-mailbox, participant-role, workspace-standing and health checks. A recipient-only participant cannot originate diagnostic messages. Restricted or suspended workspaces cannot contribute candidates, and paying for a plan or for Premium pool slots does not waive these rules. Spam placement slows participation; it is not by itself a reason to quarantine a mailbox.
 
 These checks apply before new commands are admitted. Updating the control plane cannot revoke a command an older worker has already accepted; cached provider credentials and already-running work keep their existing expiry and execution behavior.
 

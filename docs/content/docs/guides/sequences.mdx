@@ -65,7 +65,8 @@ A campaign sends a sequence of steps to each contact: the first email, then foll
 
 The canvas lays itself out from where a contact enters, top to bottom, and fills the window. Scroll with two fingers or drag empty space to move around; pinch, or hold `Ctrl`/`Cmd` and scroll, to zoom. `Shift+1` fits the whole flow. The **Start** card, `Contact enters the campaign`, sits at the top and carries how long their first email waits after they entered (the same setting as the campaign's **Settings** > **First email**; see [the campaign guide](/guides/campaigns/#delay-before-the-first-email)). Below it comes the first email, then whatever follows it. You never draw lines or arrange cards.
 
-- Hover a line and press its **+** to insert a step there, or press the **+** at the end of a path to add one after it. The picker is searchable and works from the keyboard. The first email is the first step created, so nothing can be inserted above it.
+- Hover a line and press its **+** to insert a step there, or press the **+** at the end of a path to add one after it. The picker is searchable and works from the keyboard. Nothing can be inserted above the first email.
+- In a sequence that runs straight through, with no conditions, a step's menu has **Move up** and **Move down**. The waits stay where they are: moving an email changes which email goes out at each point, not when. Moving is available until the campaign sends its first email, and not while it is running: pause it, move the steps, then resume it. Once it has sent, the two items stay in the menu, turned off, and you duplicate the campaign to change the order. If you have unsaved changes to a path, a move asks before discarding them. The first email needs a subject of its own, so a follow-up that replies in the thread cannot be moved to the front until you give it one.
 - The line into each step shows its wait (`3 days`) when it has one. Click it to change it, or set it in the step's path panel.
 - A step with conditions splits into one column per condition plus **Otherwise**. A Switch splits into one column per case. Click a column's label to edit that path.
 - **Go to a step** (at the end of a path) continues the path at a step already in the flow, shown as a chip. A path that ends with nothing under it ends the sequence; a conditional path routed nowhere shows `End`.
@@ -217,6 +218,51 @@ A step can perform an action instead of sending: add or remove a label, label th
 **Label conversation** is reply-only. It labels the conversation the contact replied on, so place it on a reply branch; anywhere else it is a no-op because there is no thread to label.
 </Callout>
 
+### Social steps
+
+With [social accounts](/guides/social/) connected, a **Social** step acts on LinkedIn, Instagram, WhatsApp, Telegram or Facebook instead of sending email. In the step picker, choose **Social** (typing a channel or an action, such as `whatsapp` or `invite`, finds it and picks them for you), then pick the channel, then the action, then fill in its fields. Each step runs from one of the campaign's social accounts on its channel: pick them in the campaign's **Social accounts** setting, or with `PUT /campaigns/:id/social-accounts`. A campaign with steps on a channel it has no account for does not start, and says which channel is missing.
+
+| Action | Channels | What it does | Copy |
+| --- | --- | --- | --- |
+| **Invite** | LinkedIn | Sends a connection invitation | An optional note, at most the channel's invite note limit once rendered (300 characters on LinkedIn) |
+| **Message** | Every channel | Sends a direct message (on LinkedIn, to a 1st-degree connection) | A body, up to the channel's message limit (8,000 characters on LinkedIn, 4,096 on WhatsApp) |
+| **InMail** | LinkedIn | Sends an InMail, which needs a licence that includes it | A subject (up to 200 characters) and a body |
+| **Voice note** | The channels that offer it | Sends a voice message | A recording you upload, up to the channel's longest voice note, or a written script read in the account's own voice when the account has one |
+| **Visit profile**, **Follow** | The channels that offer them | Visits or follows the person's profile | None |
+| **Like a post** | The channels that offer it | Reacts to the person's latest post, within a post age you set | On LinkedIn, the reaction (like, celebrate, support, love, insightful or funny) |
+| **Comment on a post** | The channels that offer it | Comments on the person's latest post, within a post age you set | Up to 10 comments, one picked per contact, each up to the channel's comment limit |
+| **Endorse** | LinkedIn | Endorses 1 to 3 of the person's skills | None |
+| **Withdraw invite** | LinkedIn | Withdraws a pending invitation | None |
+
+The step editor lists every action and greys out those its channel does not offer, naming the channels that do. The copy takes the same [variables](/guides/expressions/) and spintax as an email, with `.Sender` being the social account's name, and each text field has a fallback used when a variable in it has no value for the contact. The editor counts characters after rendering, against the channel's limit. Invites, messages and InMails can carry up to 4 variants with their own copy and shares of the contacts; pick a winner to send only that one.
+
+WhatsApp, Telegram and Facebook need a consent basis for the contact on that channel before anything is sent to them (opt-in, an existing conversation, imported with consent, or on Facebook a friend). Record it on the contact's **Social** tab or in a CSV import. **If missing** decides what happens to a contact with no handle on the step's channel, or no consent basis on a channel that needs one: **Skip** passes over the step and the contact goes on, **Stop** takes the contact out of the campaign.
+
+Each contact stays on one account per channel for the whole campaign: once an invite, message, InMail or voice note reached them, the same account runs every later step on that channel. A new contact goes to the account with the most room left today. GraphKit runs the action inside the account's own limits and working hours, so a queued step can take a while; the next step waits for its own wait as usual. Every step is queued once, whatever happens to the campaign's ticks or a restart.
+
+A step is skipped, and the contact goes on to the next one, when none of the campaign's accounts on that channel can be used, or GraphKit skips it (already connected, an invitation already pending, not a connection, no InMail credits, no recent post, no skills to endorse, a recipient it cannot reach, or no consent basis). A step GraphKit refuses outright is marked failed. One it turns away for now (a rate limit, say) is tried again up to 5 times, and one it cannot be reached for is tried again, waiting longer each time up to an hour, for 3 days. Only that contact waits; the campaign goes on with everyone else meanwhile. A contact whose account needs reconnecting waits the same way. Skipped and failed steps are written to the campaign's activity.
+
+A queued step GraphKit has not run yet is cancelled, and written to the campaign's activity, when the contact replies with **Stop on reply** on, unsubscribes, is added to the suppression list or is removed from the campaign, or when the campaign is paused or deleted. Resuming the campaign does not queue a cancelled step again. A step GraphKit could not run within 3 days expires unsent. Starting a campaign warns, without refusing, when some leads have no handle on a channel the campaign uses.
+
+A campaign of only social steps needs no sending mailboxes, but the workspace still needs one mailbox, which it is scheduled through; nothing is sent from it. Its steps follow the campaign's start and end dates and sending windows. An email step reached by a contact with no email address is skipped and the contact goes on, written once to the campaign's activity.
+
+Branch on social activity with these conditions:
+
+| Condition | Meaning |
+| --- | --- |
+| `social_replied` / `not_social_replied` | The contact replied on a social channel since entering the campaign. Set `channel` to check one channel; leave it out for any |
+| `social_connected` / `not_social_connected` | The contact accepted a LinkedIn invitation from, or is connected to, one of the workspace's accounts |
+| `social_invite_pending` | A LinkedIn invitation to the contact is waiting for an answer |
+| `social_open_profile` / `not_social_open_profile` | The contact has a LinkedIn Open Profile, so an InMail reaches them without using a credit |
+
+The pending invite and Open Profile conditions are checked when the contact reaches them and take no time window. The step picker also offers **Invite, then message or email**: a LinkedIn invite, then a message if they accept within 7 days, else an email.
+
+A social reply on any channel counts as a reply everywhere a reply counts: `if replied`, reply intent, reply branches and **Stop on reply**, and it stops the contact's steps on every channel. Like a wait or a Switch, a social step reached by an instant reply branch runs at the next boundary.
+
+<Callout type="info">
+Social steps need every backend on the release that added them or a later one. Upgrade every backend before adding them: an older backend reads them as no-op actions and moves the contact past them, and so does any backend after a rollback past that release. From this release on, a backend that meets a step type it does not know holds the contact on it and offers it again later instead of moving past it, so step types a later release adds wait for the upgrade.
+</Callout>
+
 ### Switch steps
 
 A Switch step routes each contact down one of several named cases (`interested`, `not_now`, `wrong_person`). Every case is its own column under the step; add the steps that case leads to under it. **Otherwise** is the fallback for contacts no case matched. Renaming a case keeps the steps under it. Side effects stay as ordinary action steps on a path, so the decision and its consequences remain separately visible.
@@ -266,8 +312,8 @@ Each email step has a **Reply in thread** switch, on by default. Turn it off for
 - The subject is repeated as it was sent, with no `Re:` added: the contact has not replied, so the follow-up does not claim they did.
 - When the campaign [rotates follow-ups](/guides/campaigns/#follow-ups-from-other-mailboxes), a follow-up from another mailbox carries the same headers and subject. Most mail apps use those to keep it in the conversation, but how a thread is grouped is up to the recipient's app. The Gmail thread in your own Sent folder is only joined when the same mailbox sent the previous email.
 
-<Callout type="info" title="The reply headers need the first email to have been confirmed sent">
-They point at the message id the sending provider put on the wire, which Warmbly learns when the worker reports the send. If that confirmation never arrives the follow-up still sends, carrying the conversation's subject, but as its own conversation.
+<Callout type="info" title="A follow-up waits for the email it replies to">
+The reply headers point at the message id the sending provider put on the wire, which Warmbly learns when the worker reports the send. Until every earlier email to the contact is confirmed, a step that replies in the thread waits and looks again every couple of minutes, so it never arrives as a new conversation ahead of the email it follows. Action and wait steps wait the same way, so an email that turns out never to have been sent is not skipped past. If an earlier email is still unconfirmed 30 minutes after it was handed off, the campaign's activity log says so. When the email just before it turns out never to have been sent, that email is offered again first and the follow-up comes after it on its usual schedule. When an older email was never sent, the follow-up goes out and replies to the latest email the contact did receive. Emails sent before Warmbly recorded send outcomes never hold a follow-up; when one of them has no confirmed message id, the follow-up goes out as its own conversation.
 </Callout>
 
 </Fold>

@@ -27,7 +27,7 @@ func (coldRampRepositoryStub) GetCloudStandings(context.Context, []uuid.UUID) (m
 	return nil, nil
 }
 
-func (coldRampRepositoryStub) SpamPlacementsSinceForAccounts(context.Context, []uuid.UUID, time.Time) (map[uuid.UUID][]time.Time, error) {
+func (coldRampRepositoryStub) RampHoldsSinceForAccounts(context.Context, []uuid.UUID, time.Time) (map[uuid.UUID][]time.Time, error) {
 	return nil, nil
 }
 

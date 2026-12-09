@@ -66,6 +66,8 @@ type CampaignRepository interface {
 	StartCampaign(ctx context.Context, campaignID uuid.UUID) error
 	StopCampaign(ctx context.Context, campaignID uuid.UUID) error
 	ValidateCampaignReady(ctx context.Context, campaignID uuid.UUID) error
+	// CountLeadsWithoutSocial is how many of the campaign's leads have no handle, by channel.
+	CountLeadsWithoutSocial(ctx context.Context, campaignID uuid.UUID) (map[string]int, error)
 	GetPendingCampaignTasks(ctx context.Context, campaignID uuid.UUID) ([]Task, error)
 	// IsPacedSuccessor reports whether a pending wakeup was parked by a tick
 	// that sent, so it is send spacing rather than a deferral recheck.
@@ -91,14 +93,17 @@ type CampaignRepository interface {
 	AccountHasActiveCampaign(ctx context.Context, accountID uuid.UUID) (bool, error)
 	// CountActiveCampaignsForAccount returns how many active campaigns send
 	// from the given mailbox (matched through the campaign's email tags OR an
-	// explicit campaign_senders row). Used by the warmup scheduler to keep a
-	// low-volume health-check warmup running whenever a mailbox is in use by a
-	// live campaign.
+	// explicit campaign_senders row). Automatic warmup yields to a mailbox's
+	// campaign sending only while this is non-zero.
 	CountActiveCampaignsForAccount(ctx context.Context, accountID uuid.UUID) (int, error)
 	// CountActiveCampaignsForAccounts is the batched form, keyed by account id,
 	// so a status list resolves campaign membership for the whole page in one
 	// query. An account backing no active campaign maps to 0.
 	CountActiveCampaignsForAccounts(ctx context.Context, accountIDs []uuid.UUID) (map[uuid.UUID]int, error)
+	// CampaignSendLoadForAccounts is each mailbox's campaign emails per sending
+	// day: today's count, or the average over the days it sent in the last
+	// `days`, whichever is higher. A mailbox with no campaign sends is absent.
+	CampaignSendLoadForAccounts(ctx context.Context, accountIDs []uuid.UUID, days int) (map[uuid.UUID]int, error)
 
 	// ── Explicit sender pool (feature 1) ────────────────────────────────
 	// GetCampaignSenders returns the campaign's explicit sender rows.
@@ -114,9 +119,12 @@ type CampaignRepository interface {
 	AdvanceCampaignSender(ctx context.Context, campaignID, accountID uuid.UUID) error
 
 	// ── Per-campaign ramp + daily counters (features 2 & 4) ─────────────
-	// AdvanceRampLevel advances the persisted ramp level once per UTC day.
-	// Idempotent and a no-op when ramp is disabled or already advanced today.
+	// AdvanceRampLevel settles today's ramp level once per UTC day: it rises
+	// only after a day the campaign sent. Idempotent; a no-op when ramp is off.
 	AdvanceRampLevel(ctx context.Context, campaignID uuid.UUID) error
+	// RampUsage reports which days the campaign sent on, relative to its ramp
+	// level, for projections that mirror AdvanceRampLevel.
+	RampUsage(ctx context.Context, campaignID uuid.UUID) (CampaignRampUsage, error)
 	// CountNewLeadsStartedToday returns new_leads_started for the current UTC
 	// day (0 when no row exists yet).
 	CountNewLeadsStartedToday(ctx context.Context, campaignID uuid.UUID) (int, error)
@@ -181,7 +189,7 @@ const CAMPAIGN_SELECT = `id, name, description, status,
 		  utm_tracking, utm_source, utm_medium, utm_campaign,
 		  unsubscribe_mode,
 		  continuous, idle_since, stop_on_meeting,
-		  follow_up_sender, timezone_mode, warmup_graduation`
+		  follow_up_sender, timezone_mode, warmup_graduation, review_leads`
 
 func getCampaign(rows db.Scannable, campaign *models.Campaign, extra ...any) error {
 	var dest []any = []any{
@@ -203,7 +211,7 @@ func getCampaign(rows db.Scannable, campaign *models.Campaign, extra ...any) err
 		&campaign.UTMTracking, &campaign.UTMSource, &campaign.UTMMedium, &campaign.UTMCampaign,
 		&campaign.UnsubscribeMode,
 		&campaign.Continuous, &campaign.IdleSince, &campaign.StopOnMeeting,
-		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation,
+		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation, &campaign.ReviewLeads,
 	}
 	dest = append(dest, extra...)
 	return rows.Scan(
@@ -230,7 +238,7 @@ const CAMPAIGN_SELECT_FULL = `
 	c.utm_tracking, c.utm_source, c.utm_medium, c.utm_campaign,
 	c.unsubscribe_mode,
 	c.continuous, c.idle_since, c.stop_on_meeting,
-	c.follow_up_sender, c.timezone_mode, c.warmup_graduation,
+	c.follow_up_sender, c.timezone_mode, c.warmup_graduation, c.review_leads,
 	COALESCE(array_agg(cet.tag_id) FILTER (WHERE cet.tag_id IS NOT NULL), '{}') AS email_tag_ids,
 	COALESCE(array_agg(cec.folder_id) FILTER (WHERE cec.folder_id IS NOT NULL), '{}') AS email_folder_ids
 `
@@ -692,18 +700,35 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 			if seq.ThreadReply != nil {
 				threadReply = *seq.ThreadReply
 			}
+			kind, action := "email", []byte("{}")
+			if seq.Kind != "" && seq.Kind != "email" {
+				if seq.Kind != "action" && seq.Kind != "wait" {
+					return nil, errx.ErrSequenceKind
+				}
+				if verr := validateActionConfig(seq.Action); verr != nil {
+					return nil, verr
+				}
+				kind = seq.Kind
+				if seq.Action != nil {
+					raw, merr := json.Marshal(seq.Action)
+					if merr != nil {
+						return nil, errx.InternalError()
+					}
+					action = raw
+				}
+			}
 			seqInsert := `
 				INSERT INTO sequences (
 					campaign_id, organization_id, name, subject,
 					body_plain, body_html, body_sync, body_code,
-					wait_after, position, thread_reply
-				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+					wait_after, position, thread_reply, kind, action
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 				RETURNING id
 			`
 			seqParams := []any{
 				campaign.ID, orgID, seq.Name, seq.Subject,
 				seq.BodyPlain, bodyHTML, bodySync, bodyCode,
-				waitAfter, i + 1, threadReply,
+				waitAfter, i + 1, threadReply, kind, action,
 			}
 			var stepID uuid.UUID
 			if err := tx.QueryRow(ctx, seqInsert, seqParams...).Scan(&stepID); err != nil {
@@ -1520,7 +1545,7 @@ func (r *campaignRepository) GetByID(ctx context.Context, campaignID uuid.UUID) 
 		&campaign.UTMTracking, &campaign.UTMSource, &campaign.UTMMedium, &campaign.UTMCampaign,
 		&campaign.UnsubscribeMode,
 		&campaign.Continuous, &campaign.IdleSince, &campaign.StopOnMeeting,
-		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation,
+		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation, &campaign.ReviewLeads,
 		&campaign.EmailTags, &campaign.Folders,
 	)
 	if err != nil {
@@ -1659,15 +1684,46 @@ func (r *campaignRepository) UpdateStatus(ctx context.Context, campaignID uuid.U
 	return err
 }
 
+// ErrCampaignSendsSettling refuses to close a campaign one of whose sends was
+// walked back within config.CampaignCompletionSettleSeconds.
+var ErrCampaignSendsSettling = errors.New("a campaign send was walked back moments ago; the campaign is not finished yet")
+
 // MarkCompleted is the compare-and-swap form of active -> completed, so
-// concurrent completers can tell which one closed the campaign.
+// concurrent completers can tell which one closed the campaign. It takes the
+// campaign row lock a release takes before reopening, then refuses while a
+// recent walk-back may have given a step back after the caller read it as sent.
 func (r *campaignRepository) MarkCompleted(ctx context.Context, campaignID uuid.UUID) (bool, error) {
-	query := `UPDATE campaigns SET status = 'completed', idle_since = NULL, updated_at = NOW() WHERE id = $1 AND status = 'active'`
-	tag, err := resultDB(ctx, r.DB).Exec(ctx, query, campaignID)
+	tx, err := beginResultTx(ctx, r.DB)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	defer func() { _ = tx.Rollback(ctx) }()
+	var active bool
+	if err = tx.QueryRow(ctx, `SELECT status = 'active' FROM campaigns WHERE id = $1 FOR NO KEY UPDATE`, campaignID).Scan(&active); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !active {
+		return false, nil
+	}
+	var settling bool
+	if err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM campaign_tasks ct JOIN tasks t ON t.id = ct.task_id
+		  WHERE ct.campaign_id = $1 AND ct.contact_id IS NOT NULL
+		    AND t.send_released_at > NOW() - make_interval(secs => $2)
+		)`, campaignID, config.CampaignCompletionSettleSeconds).Scan(&settling); err != nil {
+		return false, err
+	}
+	if settling {
+		return false, ErrCampaignSendsSettling
+	}
+	if _, err = tx.Exec(ctx, `UPDATE campaigns SET status = 'completed', idle_since = NULL, updated_at = NOW() WHERE id = $1`, campaignID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
 }
 
 // StartCampaign sets campaign status to active and updates last_status_change_at.
@@ -1728,6 +1784,44 @@ func (r *campaignRepository) ValidateCampaignReady(ctx context.Context, campaign
 			"campaign has no leads yet; add contacts, or turn on Keep running for new leads to start it empty and send as they arrive")
 	}
 
+	// Social steps need a campaign social account on their channel; a campaign of only social steps needs no sender pool.
+	var socialSteps, emailSteps, orgMailboxes int
+	var missing []string
+	if err := resultDB(ctx, r.DB).QueryRow(ctx, `
+		SELECT COUNT(*) FILTER (WHERE kind = 'action' AND action->>'type' = 'social'),
+		       COUNT(*) FILTER (WHERE kind = 'email'),
+		       (SELECT COUNT(*) FROM email_accounts WHERE organization_id = (SELECT organization_id FROM campaigns WHERE id = $1)),
+		       COALESCE((SELECT array_agg(DISTINCT s.action->'social'->>'channel') FROM sequences s
+		         WHERE s.campaign_id = $1 AND s.kind = 'action' AND s.action->>'type' = 'social' AND s.action->'social'->>'channel' IS NOT NULL
+		           AND NOT EXISTS (SELECT 1 FROM campaign_social_accounts csa
+		             JOIN social_accounts a ON a.id = csa.social_account_id
+		             JOIN campaigns ca ON ca.id = csa.campaign_id
+		             WHERE csa.campaign_id = $1 AND a.organization_id = ca.organization_id AND a.removed_at IS NULL
+		               AND a.channel = s.action->'social'->>'channel')), '{}')
+		FROM sequences WHERE campaign_id = $1`, campaignID).Scan(&socialSteps, &emailSteps, &orgMailboxes, &missing); err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		names := make([]string, 0, len(missing))
+		for _, ch := range models.SocialChannels {
+			for _, m := range missing {
+				if m == ch {
+					names = append(names, models.SocialChannelLabel(ch))
+				}
+			}
+		}
+		list := strings.Join(names, " and ")
+		return errx.NewWithIdentifier(errx.BadRequest, "social_accounts_required",
+			"this campaign has "+list+" steps but no "+list+" account to run them; add one to its social senders first")
+	}
+	if socialSteps > 0 && emailSteps == 0 {
+		if orgMailboxes == 0 {
+			return errx.NewWithIdentifier(errx.BadRequest, "social_needs_mailbox",
+				"connect one mailbox to this workspace first; campaigns are scheduled through a mailbox even when they send no email")
+		}
+		return nil
+	}
+
 	// Sender pool (unified): valid if it has any enabled explicit sender OR any
 	// email tag OR — when neither is selected ("all") — at least one active
 	// mailbox in the campaign's organization to fall back to.
@@ -1766,6 +1860,30 @@ func (r *campaignRepository) ValidateCampaignReady(ctx context.Context, campaign
 		return errx.New(errx.BadRequest, "campaign must have at least one active sending mailbox")
 	}
 	return nil
+}
+
+// CountLeadsWithoutSocial implements the interface comment on CampaignRepository.
+func (r *campaignRepository) CountLeadsWithoutSocial(ctx context.Context, campaignID uuid.UUID) (map[string]int, error) {
+	out := map[string]int{}
+	rows, err := resultDB(ctx, r.DB).Query(ctx, `SELECT ch.channel, count(*) FROM campaign_leads cl
+		JOIN campaigns ca ON ca.id = cl.campaign_id
+		CROSS JOIN unnest($2::text[]) AS ch(channel)
+		WHERE cl.campaign_id = $1 AND NOT EXISTS (SELECT 1 FROM contact_social_identities i
+			WHERE i.contact_id = cl.contact_id AND i.channel = ch.channel AND i.organization_id = ca.organization_id)
+		GROUP BY ch.channel`, campaignID, models.SocialChannels)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ch string
+		var n int
+		if err := rows.Scan(&ch, &n); err != nil {
+			return nil, err
+		}
+		out[ch] = n
+	}
+	return out, rows.Err()
 }
 
 // IsPacedSuccessor implements the interface comment on CampaignRepository. A
@@ -2118,6 +2236,44 @@ func (r *campaignRepository) CountActiveCampaignsForAccounts(ctx context.Context
 	return out, rows.Err()
 }
 
+func (r *campaignRepository) CampaignSendLoadForAccounts(ctx context.Context, accountIDs []uuid.UUID, days int) (map[uuid.UUID]int, error) {
+	out := make(map[uuid.UUID]int, len(accountIDs))
+	if len(accountIDs) == 0 || days <= 0 {
+		return out, nil
+	}
+	query := `
+		WITH today AS (SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date::timestamp AT TIME ZONE 'UTC' AS starts_at)
+		SELECT t.email_account_id,
+		       COUNT(*) FILTER (WHERE t.completed_at >= today.starts_at),
+		       COUNT(*) FILTER (WHERE t.completed_at < today.starts_at),
+		       COUNT(DISTINCT (t.completed_at AT TIME ZONE 'UTC')::date) FILTER (WHERE t.completed_at < today.starts_at)
+		FROM tasks t CROSS JOIN today
+		WHERE t.email_account_id = ANY($1)
+		  AND t.task_type = 'campaign'
+		  AND t.status = 'completed'
+		  AND t.completed_at >= today.starts_at - make_interval(days => $2)
+		  AND ` + taskDispatchedEmail + `
+		GROUP BY t.email_account_id`
+	rows, err := resultDB(ctx, r.DB).Query(ctx, query, accountIDs, days)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var today, past, sendingDays int
+		if err := rows.Scan(&id, &today, &past, &sendingDays); err != nil {
+			return nil, err
+		}
+		load := today
+		if sendingDays > 0 {
+			load = max(load, (past+sendingDays-1)/sendingDays)
+		}
+		out[id] = load
+	}
+	return out, rows.Err()
+}
+
 // syncCampaignSendersTx replaces the explicit sender pool inside an existing tx.
 // It deletes the current rows and multi-inserts the new set, validating that
 // every account is reachable in the campaign's context — by the campaign's
@@ -2315,19 +2471,63 @@ func (r *campaignRepository) AdvanceCampaignSender(ctx context.Context, campaign
 	return err
 }
 
-// AdvanceRampLevel advances the persisted ramp level once per UTC day. It is a
-// no-op when ramp is off or already advanced today. Applied via min() in the
-// scheduler so it can only LOWER the effective per-mailbox cap.
+// CampaignRampUsage is what the ramp reads off campaign_daily_sends.
+type CampaignRampUsage struct {
+	// SentDays counts the days before today the campaign sent on. Today's level
+	// is never above ramp_start plus that many increments.
+	SentDays int
+	// SentSinceLevel is a send between ramp_level_date and yesterday, which is
+	// what spends the current level.
+	SentSinceLevel bool
+	SentToday      bool
+}
+
+// rampSentSQL selects campaign c's sending days matching a send_date filter.
+const rampSentSQL = `SELECT 1 FROM campaign_daily_sends d WHERE d.campaign_id = c.id AND d.emails_sent > 0 AND %s`
+
+var (
+	rampSentDaysSQL       = "(SELECT count(*) FROM (" + fmt.Sprintf(rampSentSQL, "d.send_date < CURRENT_DATE") + ") s)"
+	rampSentSinceLevelSQL = "EXISTS (" + fmt.Sprintf(rampSentSQL, "d.send_date >= COALESCE(c.ramp_level_date, '-infinity'::date) AND d.send_date < CURRENT_DATE") + ")"
+	rampSentTodaySQL      = "EXISTS (" + fmt.Sprintf(rampSentSQL, "d.send_date = CURRENT_DATE") + ")"
+	// rampEarnedSQL is the most today's level can be: one increment per day sent.
+	rampEarnedSQL = "(c.ramp_start + c.ramp_increment * " + rampSentDaysSQL + ")"
+)
+
+// AdvanceRampLevel settles the persisted ramp level once per UTC day. The
+// level counts sending days, not calendar days: it holds at ramp_start until
+// the first send (a campaign scheduled to start later does not ramp while it
+// waits) and rises by one increment only after a day it sent on, so paused,
+// out-of-window and scheduled days do not count. It is never above ramp_start
+// plus one increment per sending day, which also pulls a level raised on idle
+// days back down the same day. Mirrored by settleRampLevel in the scheduler.
+// Applied via min() so it can only LOWER the cap.
 func (r *campaignRepository) AdvanceRampLevel(ctx context.Context, campaignID uuid.UUID) error {
 	_, err := resultDB(ctx, r.DB).Exec(ctx, `
-		UPDATE campaigns
-		SET ramp_level = LEAST(ramp_ceiling, CASE WHEN ramp_level < ramp_start THEN ramp_start ELSE ramp_level + ramp_increment END),
+		UPDATE campaigns c
+		SET ramp_level = LEAST(c.ramp_ceiling, `+rampEarnedSQL+`, CASE
+		        WHEN c.ramp_level < c.ramp_start THEN c.ramp_start
+		        WHEN (c.ramp_level_date IS NULL OR c.ramp_level_date < CURRENT_DATE) AND `+rampSentSinceLevelSQL+` THEN c.ramp_level + c.ramp_increment
+		        ELSE c.ramp_level
+		    END),
 		    ramp_level_date = CURRENT_DATE
-		WHERE id = $1
-		  AND ramp_enabled
-		  AND (ramp_level_date IS NULL OR ramp_level_date < CURRENT_DATE)
+		WHERE c.id = $1
+		  AND c.ramp_enabled
+		  AND (c.ramp_level_date IS NULL OR c.ramp_level_date < CURRENT_DATE OR c.ramp_level > `+rampEarnedSQL+`)
 	`, campaignID)
 	return err
+}
+
+// RampUsage implements CampaignRepository.
+func (r *campaignRepository) RampUsage(ctx context.Context, campaignID uuid.UUID) (CampaignRampUsage, error) {
+	var u CampaignRampUsage
+	err := resultDB(ctx, r.DB).QueryRow(ctx, `
+		SELECT `+rampSentDaysSQL+`, `+rampSentSinceLevelSQL+`, `+rampSentTodaySQL+`
+		FROM campaigns c WHERE c.id = $1
+	`, campaignID).Scan(&u.SentDays, &u.SentSinceLevel, &u.SentToday)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CampaignRampUsage{}, nil
+	}
+	return u, err
 }
 
 // DecrementCampaignDailySend reverses the count ReserveSend took for a send
@@ -2350,7 +2550,12 @@ func (r *campaignRepository) DecrementCampaignDailySend(ctx context.Context, cam
 // completed state is touched: a paused campaign stays paused and picks the
 // retry up when it is resumed.
 func (r *campaignRepository) ReopenAfterSendFailure(ctx context.Context, campaignID uuid.UUID) (bool, error) {
-	tag, err := resultDB(ctx, r.DB).Exec(ctx, `
+	db := resultDB(ctx, r.DB)
+	// Held to the failure's commit, so a MarkCompleted waiting on it sees the walk-back and one that won is reopened.
+	if _, err := db.Exec(ctx, `SELECT 1 FROM campaigns WHERE id = $1 FOR NO KEY UPDATE`, campaignID); err != nil {
+		return false, err
+	}
+	tag, err := db.Exec(ctx, `
 		UPDATE campaigns
 		SET status = 'active', last_status_change_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND status = 'completed'

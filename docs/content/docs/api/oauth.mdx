@@ -176,6 +176,8 @@ curl -X POST "https://api.warmbly.com/v1/oauth/revoke" \
 
 Users can also revoke your app themselves, and members who manage the workspace's credentials (`manage_api_keys` or `manage_settings`) can revoke any member's authorization under **Settings -> OAuth apps -> Authorized apps**. Either invalidates every token that member's authorization issued. A user who is removed from a workspace loses every authorization they granted in it the same way, so expect `invalid_grant` on the next refresh.
 
+The signed-in member's own authorizations in the workspace are at `GET /oauth/authorized-apps` (session only), which returns `{"authorized_apps": [...]}` with `application_id`, `name`, `logo_url`, `website_url`, `scopes`, `authorized_at`, `last_used_at` and `self_registered`. `self_registered` is true for a client that registered itself, which is how MCP agents connect, and the dashboard header lists those as the member's agents.
+
 #### Workspace authorizations
 
 Session-only endpoints for the people who manage a workspace's credentials. Both need **org permission** `manage_api_keys` or `manage_settings`.

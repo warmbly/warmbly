@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -27,9 +26,9 @@ func (s *schedulerService) ClaimSend(ctx context.Context, account *models.Email)
 	return claimer.ClaimMailboxSend(ctx, account.ID, sendClaimWindow(gap))
 }
 
-// sendClaimWindow is how long one claim holds a mailbox: its gap less the
-// grace a due pass may send early by, never under half the gap.
+// sendClaimWindow is how long one claim holds a mailbox: its whole gap, the
+// spacing OutboundExecutionNotBefore holds the send's start to. A pass that is
+// due early waits out the claim before reserving anything.
 func sendClaimWindow(gapSeconds int) time.Duration {
-	window := max(gapSeconds-config.CampaignNotDueGraceSeconds, gapSeconds/2)
-	return time.Duration(window) * time.Second
+	return time.Duration(max(gapSeconds, 0)) * time.Second
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/app/behavior"
 	"github.com/warmbly/warmbly/internal/app/warmupramp"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
@@ -68,6 +69,8 @@ type analyticsService struct {
 	// placementRepo reads warmup placement history. Optional/nil-safe.
 	placementRepo repository.WarmupPlacementRepository
 	cloudReports  CloudWarmupReports
+	// behaviorSvc reads sending plans for the warmup slot count. Optional/nil-safe.
+	behaviorSvc behavior.Service
 }
 
 func NewService(
@@ -107,12 +110,16 @@ func (s *analyticsService) GetWarmupAnalytics(ctx context.Context, orgID uuid.UU
 	}
 
 	// Calculate summary
-	var totalSent, totalReplied, totalReceived, totalTarget, daysActive int
+	var totalSent, totalReplied, totalReceived, totalTarget, plannedSent, daysActive int
 	for _, day := range dailyStats {
 		totalSent += day.EmailsSent
 		totalReplied += day.EmailsReplied
 		totalReceived += day.EmailsReceived
 		totalTarget += day.TargetVolume
+		// A day with no recorded plan says nothing about meeting one.
+		if day.TargetVolume > 0 {
+			plannedSent += day.EmailsSent
+		}
 		if day.Active {
 			daysActive++
 		}
@@ -125,7 +132,7 @@ func (s *analyticsService) GetWarmupAnalytics(ctx context.Context, orgID uuid.UU
 		replyRate = float64(totalReplied) / float64(totalSent) * 100
 	}
 	if totalTarget > 0 {
-		targetProgress = float64(totalSent) / float64(totalTarget) * 100
+		targetProgress = float64(plannedSent) / float64(totalTarget) * 100
 	}
 
 	analytics := &models.WarmupAnalytics{
@@ -903,9 +910,9 @@ func (s *analyticsService) warmupTargetAndHold(ctx context.Context, email *model
 		Base:            email.WarmupBase,
 		Increase:        email.WarmupIncrease,
 		Max:             email.WarmupMax,
-		InCampaign:      inCampaign,
 		Health:          health,
 		Now:             reads.now,
+		Load:            reads.campaignLoadFor(email, inCampaign),
 	})
 	if plan.FrozenUntil == nil {
 		return plan.Target, nil

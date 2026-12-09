@@ -378,7 +378,20 @@ Connecting a mailbox does two things: it imports the mailbox's recent history, a
 
 **Live sync** follows the provider's supported folders, including junk (so placement problems are visible) and sent mail (so a conversation shows both sides). Outlook follows Inbox, Sent, Junk, Drafts and Archive where Archive is available; it does not follow every custom Graph folder. Read state, flags, deletions and moves are mirrored too.
 
-New mail usually appears within seconds when the provider tells Warmbly about it: an IMAP server that supports `IDLE` does this for the inbox, and Gmail and Outlook do it on instances whose operator has turned on [push notifications](/development/mailbox-push/). Mail is also picked up by a regular check: about once a minute for a mailbox without one of those signals, every 3 minutes for the other folders of an IMAP mailbox whose inbox is held in `IDLE`, and every 10 minutes (the default) for a Gmail or Outlook mailbox with push on. Providers do not promise when they announce a change, so neither does Warmbly; the regular check always runs as well.
+New mail usually appears within seconds when the provider tells Warmbly about it: an IMAP server that supports `IDLE` does this for the inbox, and Gmail and Outlook do it on instances whose operator has turned on [push notifications](/development/mailbox-push/). Each announcement triggers a quick check of what it can be about: the inbox and junk folders (the whole mailbox's change history on Gmail). Checks of one mailbox start at least 30 seconds apart, so a burst of changes is picked up together.
+
+Every mailbox also gets a full check of every followed folder on a timer. How often depends on how many mailboxes your workspace has connected against what your plan allows:
+
+| Mailboxes connected | Full check |
+|---|---|
+| A quarter of the allowance or fewer | every 15 minutes |
+| Half of the allowance | every 30 minutes |
+| The whole allowance or more | every 60 minutes |
+| A plan without a mailbox limit | every 15 minutes |
+
+In between, the interval grows in proportion. These are the defaults; a self-hosted instance can change both ends under Instance settings. Placement-test seed mailboxes and pool-linked warmup mailboxes are checked every minute. Each mailbox's timer carries a little random spread so they do not all check at once.
+
+The full check is the one that covers sent mail, drafts, archive and your own folders. A mailbox without a change signal (an IMAP server without `IDLE`, or a Gmail or Outlook mailbox on an instance without push) gets the quick inbox and junk check every 5 minutes instead, so its new mail appears within about 5 minutes. A mailbox whose signal drops moves to the 5-minute check at once and back when the signal returns. A Gmail or Outlook mailbox with push still gets the quick check every 15 minutes, in case notifications stop arriving. While the history import is running, the full check runs about once a minute so the import finishes at its usual pace. Providers do not promise when they announce a change, so neither does Warmbly; the full check always runs as well.
 
 The Sync card distinguishes a completed history import from a recent successful live check. An unfinished pass, provider failure, recovery scan or budget hold does not refresh the last successful check or erase the last observed deferred count. That count is an observation from sync, not a measurement of all mail still on the provider. A worker heartbeat alone is not evidence that a mailbox is current. Repeated connection failures refresh the warning's observation time without generating a new notification each pass; no later successful check means recovery is unverified.
 
@@ -560,7 +573,7 @@ Verification proves DNS, not HTTPS, and the two are separate steps. That matters
 
 Campaign mail carries an open pixel and tracked links. Mail you write by hand in the [unified inbox](/guides/unified-inbox/) does not, unless you ask for it.
 
-Turn on **Track opens and clicks on direct mail** in the mailbox's Settings tab to opt that mailbox in. From then on, HTML replies and new messages you send from that mailbox get the same open pixel and tracked links as campaign sends. Plain-text-only messages remain untracked. The results appear under [Direct mail](/guides/analytics/#direct-mail) in Analytics.
+Turn on **Track opens and clicks on direct mail** in the mailbox's Settings tab to opt that mailbox in. From then on, HTML replies and new messages you send from that mailbox get the same open pixel and tracked links as campaign sends, including the links in the mailbox signature. Plain-text-only messages remain untracked. The results appear under [Direct mail](/guides/analytics/#direct-mail) in Analytics.
 
 It is off by default on purpose. A pixel in a one-to-one reply is a different proposition from one in a cold sequence: it costs a little deliverability, and it tracks mail to colleagues and customers who are not campaign contacts. Leave it off for a mailbox you use as a personal inbox.
 
@@ -599,8 +612,20 @@ Keep warmup running after campaigns begin rather than switching it off once a ma
 A mailbox marked as a [placement seed inbox](/guides/placement-tests/#your-own-seed-inboxes) is the exception: it never warms up (starting warmup on it is refused until it is unmarked) and never sends campaign mail, because a test inbox has to stay a stranger to your senders.
 
 <Callout type="info" title="Warmup is a paid feature">
-  On Warmbly Cloud every paid plan warms in the premium pool. Without one, a workspace warms in the free pool during its 14-day free trial (up to `2` mailboxes), or if it had the free plan before it closed to new workspaces (up to `10`).
+  On Warmbly Cloud every paid plan warms in the Regular pool, and established Google and Microsoft mailboxes can take one of the workspace's [Premium pool](#premium-pool-slot) slots. Without a paid plan, a workspace warms in the free pool during its 14-day free trial (up to `2` mailboxes), or if it had the free plan before it closed to new workspaces (up to `10`).
 </Callout>
+
+### Premium pool slot
+
+When the workspace holds [Premium pool](/guides/warmup/#the-premium-pool) slots, each paid mailbox's warmup settings show a **Premium pool slot** control with three choices:
+
+| Choice | API value | What it does |
+| --- | --- | --- |
+| **Auto** | `auto` | The default. Takes a free slot once the mailbox qualifies. |
+| **Prefer** | `prefer` | Gets a slot ahead of the workspace's other qualifying mailboxes. |
+| **Never** | `never` | Stays in the Regular pool, and leaves any slot it holds at once. |
+
+**Prefer** does not lower the bar: a mailbox still has to be a Google or Microsoft mailbox, a pool member for at least 30 days, healthy, and landing in the inbox at least 90% of the time at Google, Microsoft and Yahoo. The control also says whether the mailbox holds a slot now and since when. Over the API it is `PATCH /emails/{id}/premium-pool` with `{"preference": "prefer"}`, and a mailbox object carries `warmup_tier` (`free`, `regular` or `premium`, the pool it warms in now), `premium_pool_preference` and `premium_pool_admitted_at` (when it took its slot, absent when it holds none).
 
 </Fold>
 
@@ -621,6 +646,8 @@ Leads mid-sequence on that mailbox move to another one in their campaign as they
 It keeps its worker assignment while off, so switching it back on puts it back on the same machine, sending from the same IP, and it resumes syncing from where it stopped instead of re-importing.
 
 **Disconnecting** removes the mailbox for good. It is on the mailbox's own **More** menu in the list, as **Disconnect mailbox**, and at the bottom of its **Settings** tab under Danger zone. To remove several at once, tick their rows and use the selection bar. The machine syncing it is told to drop it before the record is removed, because afterwards there is nothing left to tell. If that instruction cannot be delivered, the disconnect fails with a `503` and nothing is removed, so retry it in a moment rather than assuming it worked.
+
+A mailbox [bought through Warmbly](/guides/buy-mailboxes/#cancelling-and-resuming) has no **Disconnect** while you still pay for it, because removing it would not stop its billing: cancel it from its **Subscription** card, or switch it off to pause it. Once its subscription ends it is switched off, keeps its history, and can be disconnected like any other mailbox. A mailbox a partner attached is removed through the partner.
 
 A mailbox belongs to the workspace, not to the member who connected it. Anyone with the **Manage mailboxes** permission can switch any of the workspace's mailboxes off, change its warmup, or disconnect it, including ones a teammate added and ones whose owner has since left. That is the same permission the list itself is behind, so a mailbox you can see is a mailbox you can act on.
 
@@ -760,7 +787,7 @@ For an authorized warmup send whose outcome remains unknown after ten minutes, W
 
 The **Inbox** column is the share of the mailbox's warmup mail that reached partners' inboxes at Google, Microsoft and Yahoo over the last seven days (smaller mail hosts run their own filters and are never counted), and the score is capped at it, so a mailbox landing some mail in spam no longer reads `100`. Click it, or open the drawer's **Deliverability** tab, for the day-by-day history and the split per provider. See [seeing where warmup lands](/guides/warmup/#seeing-where-warmup-lands).
 
-The detail drawer runs a live `SPF`, `DKIM`, and `DMARC` check on your sending domain. Confirm it is green before sending; major providers require alignment for bulk and cold mail. A domain that stays Failing eventually stops cold sending and warmup from every mailbox on it, so fix the records and press **Check** to clear it straight away; for anyone who can manage mailboxes, the check records its verdict. A lookup DNS did not answer shows the records as Not verified and is never held against the domain. DKIM reads **Not verified** rather than Missing when no key answers, because its selector is not something DNS can be asked for; that never gates sending. See [Deliverability](/guides/deliverability/) for the grace period and exactly what is stopped.
+The detail drawer runs a live `SPF`, `DKIM`, and `DMARC` check on your sending domain. Confirm it is green before sending; major providers require alignment for bulk and cold mail. A domain that stays Failing eventually stops cold sending and warmup from every mailbox on it, so fix the records and press **Check** to clear it straight away; for anyone who can manage mailboxes, the check records its verdict. A lookup DNS did not answer shows the records as Not verified and is never held against the domain. DKIM reads **Not verified** rather than Missing when no key answers and no recent warmup mail from the domain carried a verified signature, because its selector is not something DNS can be asked for; that never gates sending. See [Deliverability](/guides/deliverability/) for the grace period and exactly what is stopped.
 
 Underneath, health moves through `healthy`, `watch`, `throttled`, `quarantined`, and `blocked`. These feed warmup pool selection, which only picks healthy mailboxes as partners, so an unhealthy one can be lowered in volume, removed from the pool, or blocked entirely. A blocked mailbox shows the reason and any appeal option on the Warmup tab, and must requalify on a fresh probation sample rather than waiting out the clock.
 
@@ -771,6 +798,16 @@ Health is judged only on what happened while the mailbox was in the pool: signal
 </Callout>
 
 </Fold>
+
+## In a workspace a reseller manages
+
+When a reseller (a [partner](/development/partners/)) runs and bills the workspace, it decides what each mailbox may do, and **Mailboxes** shows it on every mailbox, read-only:
+
+- **Sending & warmup**: campaigns send from it and it warms up.
+- **Warmup only**: it warms up, and campaigns skip it and use the workspace's other mailboxes.
+- **Off**: no campaigns and no warmup. It stays connected and keeps its history.
+
+New mailboxes come through the reseller: the workspace has no store, so there is nothing to buy here. A mailbox you connect here starts **Off**; turn it on in the reseller's product. While the reseller has the workspace paused it is read-only, so connecting is held until it resumes. The reseller may also cap how many campaign emails each mailbox sends per UTC day, below the mailbox's own limit. A mailbox the reseller added is removed or reconnected there, not here: those actions answer that it is managed by the reseller.
 
 ## Related guides
 

@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/warmbly/warmbly/internal/app/warmupramp"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -116,17 +115,17 @@ func TestProjectSenderDayWarmupTakesSpacingSlots(t *testing.T) {
 	p := &projectedSender{
 		acct: models.Email{
 			CampaignLimit: 100, MinWaitTime: 1200, Warmup: &began,
-			WarmupBase: 10, WarmupIncrease: 1, WarmupMax: 40,
+			WarmupBase: 10, WarmupIncrease: 1, WarmupMax: 12,
 			WarmupStartTime: "08:00", WarmupEndTime: "18:00",
 		},
 		cap: 100, loc: loc,
 	}
 	mid, spans := workday(loc, day)
 	d := projectSenderDay(p, spans, mid, day, false, -1)
-	// Ten hours at a 20 minute gap is 31 slots; the 5 warmup emails a
-	// mailbox in a live campaign keeps sending take 5 of them.
-	if d.warmup != warmupramp.ActiveCampaignCap || d.sends != 31-warmupramp.ActiveCampaignCap {
-		t.Fatalf("got %+v, want %d warmup and %d sends", d, warmupramp.ActiveCampaignCap, 31-warmupramp.ActiveCampaignCap)
+	// Ten hours at a 20 minute gap is 31 slots; the mailbox's own warmup
+	// ceiling of 12 keeps running beside the campaign and takes 12 of them.
+	if d.warmup != 12 || d.sends != 31-12 {
+		t.Fatalf("got %+v, want 12 warmup and %d sends", d, 31-12)
 	}
 }
 

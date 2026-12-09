@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 )
@@ -41,9 +42,10 @@ func (d Deps) registerMailboxTools(r *Registry) {
 			"campaign_limit":        intProp("Cold-email safety ceiling across all campaigns, 0 to 5000, default 50. Separate from the configurable daily sending-plan target (new mailboxes: 28-32/day, about 30). The lower limit wins."),
 			"min_wait_time":         intProp("Minimum seconds between sends."),
 			"warmup":                boolProp("Enable or disable warmup."),
-			"warmup_base":           intProp("Warmup starting emails/day."),
-			"warmup_max":            intProp("Warmup ceiling emails/day."),
-			"warmup_increase":       intProp("Warmup daily ramp increment."),
+			"warmup_volume_mode":    enumProp("auto lets Warmbly run the recommended ramp and give live campaigns the send slots they need; manual follows warmup_base, warmup_increase and warmup_max exactly. Setting any of those three switches to manual.", "auto", "manual"),
+			"warmup_base":           intProp("Warmup starting emails/day. Switches the mailbox to manual."),
+			"warmup_max":            intProp("Warmup ceiling emails/day. Switches the mailbox to manual."),
+			"warmup_increase":       intProp("Warmup daily ramp increment. Switches the mailbox to manual."),
 			"warmup_reply_rate":     intProp("Warmup reply rate percent."),
 			"warmup_days":           intProp("Warmup active days bitmask."),
 			"warmup_placement":      enumProp("Where warmup mail is filed in the mailbox itself.", "folder", "inbox", "archive"),
@@ -161,6 +163,7 @@ func (d Deps) updateMailbox(ctx context.Context, inv Invocation, args json.RawMe
 		CampaignLimit   *int    `json:"campaign_limit"`
 		MinWaitTime     *int    `json:"min_wait_time"`
 		Warmup          *bool   `json:"warmup"`
+		WarmupMode      *string `json:"warmup_volume_mode"`
 		WarmupBase      *int    `json:"warmup_base"`
 		WarmupMax       *int    `json:"warmup_max"`
 		WarmupIncrease  *int    `json:"warmup_increase"`
@@ -192,6 +195,13 @@ func (d Deps) updateMailbox(ctx context.Context, inv Invocation, args json.RawMe
 		WarmupPlacement:     in.WarmupPlacement,
 		WarmupFolder:        in.WarmupFolder,
 		WarmupRetentionDays: in.WarmupRetention,
+	}
+	if in.WarmupMode != nil {
+		mode := models.WarmupVolumeMode(*in.WarmupMode)
+		if !mode.Valid() {
+			return "", fromErrx(errx.ErrEmailWarmupVolumeMode)
+		}
+		upd.WarmupVolumeMode = &mode
 	}
 	mb, xerr := d.Emails.Update(ctx, inv.OrgID.String(), inv.UserID.String(), in.EmailAccountID, upd)
 	if xerr != nil {
@@ -354,6 +364,11 @@ func (d Deps) disconnectMailbox(ctx context.Context, inv Invocation, args json.R
 	aid, err := parseUUIDArg(in.EmailAccountID)
 	if err != nil {
 		return "", err
+	}
+	if d.MailboxLock != nil && *d.MailboxLock != nil {
+		if xerr := (*d.MailboxLock)(ctx, inv.OrgID, aid); xerr != nil {
+			return "", fromErrx(xerr)
+		}
 	}
 	if xerr := d.Emails.Delete(ctx, inv.OrgID.String(), in.EmailAccountID); xerr != nil {
 		return "", fromErrx(xerr)

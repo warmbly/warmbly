@@ -17,7 +17,7 @@ import (
 // order. With `SELECT *`, the trailing NULL free-trial timestamps land in the
 // non-nullable created_at/updated_at scan slots and pgx fails with
 // "cannot scan NULL into *time.Time", 500-ing every subscription read.
-const subscriptionColumns = `id, user_id, organization_id, plan_id, stripe_customer_id, stripe_subscription_id, stripe_price_id, status, current_period_start, current_period_end, cancel_at_period_end, canceled_at, trial_start, trial_end, free_trial_started_at, free_trial_ends_at, is_enterprise, created_at, updated_at, managed_at, managed_by, managed_reason, managed_until, managed_plan_id, keeps_free_warmup, managed_by_agency_id`
+const subscriptionColumns = `id, user_id, organization_id, plan_id, stripe_customer_id, stripe_subscription_id, stripe_price_id, status, current_period_start, current_period_end, cancel_at_period_end, canceled_at, trial_start, trial_end, free_trial_started_at, free_trial_ends_at, is_enterprise, created_at, updated_at, managed_at, managed_by, managed_reason, managed_until, managed_plan_id, keeps_free_warmup, managed_by_agency_id, premium_pool_size, premium_pool_stripe_item_id`
 
 type SubscriptionRepository interface {
 	Create(ctx context.Context, sub *models.Subscription) error
@@ -34,6 +34,10 @@ type SubscriptionRepository interface {
 	// off Update so a Stripe webhook cannot clear a grant as a side effect.
 	SetManagedPlan(ctx context.Context, orgID, planID, adminID uuid.UUID, reason string, until *time.Time) error
 	ClearManagedPlan(ctx context.Context, orgID uuid.UUID) error
+
+	// LockPremiumPool runs fn holding the workspace's Premium pool lock, which plan
+	// changes and Premium pool changes and records all take; record writes the size inside it.
+	LockPremiumPool(ctx context.Context, orgID uuid.UUID, fn func(record func(size int, itemID *string) error) error) error
 
 	// With limits - for realtime
 	GetWithLimits(ctx context.Context, orgID uuid.UUID) (*models.SubscriptionWithLimits, error)
@@ -165,7 +169,7 @@ func (r *subscriptionRepository) scanSubscription(ctx context.Context, query str
 		&sub.FreeTrialStartedAt, &sub.FreeTrialEndsAt,
 		&sub.IsEnterprise, &sub.CreatedAt, &sub.UpdatedAt,
 		&sub.ManagedAt, &sub.ManagedBy, &sub.ManagedReason, &sub.ManagedUntil, &sub.ManagedPlanID,
-		&sub.KeepsFreeWarmup, &sub.ManagedByAgencyID,
+		&sub.KeepsFreeWarmup, &sub.ManagedByAgencyID, &sub.PremiumPoolSize, &sub.PremiumPoolStripeItemID,
 	)
 	if err == pgx.ErrNoRows {
 		return nil, nil
@@ -282,4 +286,24 @@ func (r *subscriptionRepository) ClearManagedPlan(ctx context.Context, orgID uui
 		    updated_at      = NOW()
 		WHERE organization_id = $1`, orgID)
 	return err
+}
+
+func (r *subscriptionRepository) LockPremiumPool(ctx context.Context, orgID uuid.UUID, fn func(record func(size int, itemID *string) error) error) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('premium_pool:' || $1::text, 0))`, orgID); err != nil {
+		return err
+	}
+	err = fn(func(size int, itemID *string) error {
+		_, err := tx.Exec(ctx, `UPDATE subscriptions SET premium_pool_size = $2, premium_pool_stripe_item_id = $3, updated_at = NOW()
+			WHERE organization_id = $1`, orgID, size, itemID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

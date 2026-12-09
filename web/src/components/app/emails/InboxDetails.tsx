@@ -50,6 +50,7 @@ import {
     PowerIcon,
     PowerOffIcon,
     CloudIcon,
+    CalendarXIcon,
     type LucideIcon,
 } from "lucide-react";
 import { relativeTime } from "@/lib/unibox/messageDetails";
@@ -91,6 +92,7 @@ import MailboxGrantDialog from "./import/grants/MailboxGrantDialog";
 import MailboxSigninSection, { SigninPrompt } from "./migration/MailboxSigninSection";
 import ProviderLogo from "./ProviderLogo";
 import MailboxSourceChip from "./MailboxSourceChip";
+import { PartnerEnablementNote } from "./PartnerEnablement";
 import { mailboxSource } from "@/lib/mailboxSource";
 import UpdateCredentialsDialog from "./UpdateCredentialsDialog";
 import MailboxPlacementTab from "@/components/app/placement/MailboxPlacementTab";
@@ -104,11 +106,15 @@ import { utcDay, utcToday } from "@/lib/campaignPeriod";
 import SyncStatusCard from "./SyncStatusCard";
 import SendPauseNotice from "./SendPauseNotice";
 import ServerCertificatesCard from "./ServerCertificatesCard";
+import SubscriptionCard from "@/components/app/store/SubscriptionCard";
+import { useCancelAtPeriodEnd, usePurchasedMailbox, useStorePausedStatus } from "@/components/app/store/usePurchasedMailbox";
+import { PURCHASED_LOCKED, purchaseState, shortDate } from "@/lib/buy/purchased";
 import CloudWarmupCard from "./CloudWarmupCard";
 import WarmupFilterTagField from "./WarmupFilterTagField";
 import WarmupPartnerDiversity from "./WarmupPartnerDiversity";
 import useCloudPool from "@/hooks/useCloudPool";
-import { resolveMailboxWarmup, warmupActivityLabel, warmupUnknown, type MailboxWarmup } from "@/lib/mailboxWarmup";
+import { resolveMailboxWarmup, warmupActivityLabel, warmupPoolLabel, warmupReplyTarget, warmupUnknown, type MailboxWarmup } from "@/lib/mailboxWarmup";
+import PremiumPoolPreferenceField from "./PremiumPoolPreferenceField";
 import { cloudOwnedWarmupFields } from "@/lib/cloudWarmup";
 import useAuthConfig from "@/lib/api/hooks/auth/useAuthConfig";
 import { Toggle } from "@/components/app/campaigns/preferences/components/CampaignPreferenceBoolBox";
@@ -311,7 +317,7 @@ function FieldShell({ label, hint, children }: { label: string; hint?: string; c
     );
 }
 
-function NumField({ value, onChange, suffix, min = 0, max }: { value: number; onChange: (v: number) => void; suffix?: string; min?: number; max?: number }) {
+function NumField({ value, onChange, suffix, min = 0, max, disabled }: { value: number; onChange: (v: number) => void; suffix?: string; min?: number; max?: number; disabled?: boolean }) {
     // Themed number field with our own steppers, no native spinner.
     return (
         <NumberInput
@@ -320,6 +326,7 @@ function NumField({ value, onChange, suffix, min = 0, max }: { value: number; on
             suffix={suffix}
             min={min}
             max={max}
+            disabled={disabled}
             align="right"
             className="w-full h-9"
         />
@@ -412,7 +419,7 @@ const EDITABLE: (keyof Inbox)[] = [
     "name", "signature_html", "signature_plain", "signature_sync", "signature_code",
     "send_as_email",
     "tags", "campaign_limit", "min_wait_time", "reply_to", "save_to_sent", "relay_folder_moves", "timezone",
-    "warmup_base", "warmup_max", "warmup_increase", "warmup_reply_rate",
+    "warmup_volume_mode", "warmup_base", "warmup_max", "warmup_increase", "warmup_reply_rate",
     "warmup_tag", "warmup_start_time", "warmup_end_time", "warmup_days",
     "warmup_placement", "warmup_folder", "warmup_retention_days",
     "test_mode", "test_send_enabled", "test_receive_enabled", "shared_daily_limit", "rolling_recipient_limit",
@@ -542,14 +549,30 @@ function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsume
                         {mailboxSource(mailbox).kind !== "host" && <MailboxSourceChip box={mailbox} labelClassName="inline" />}
                     </div>
                 </div>
-                <span className={cn("h-5 px-2 rounded-full border text-[10px] font-semibold uppercase tracking-wide inline-flex items-center shrink-0", statusTone(mailbox.status))}>
-                    {mailbox.status === "inactive" ? "Off" : mailbox.status}
-                </span>
+                {(() => {
+                    const purchase = purchaseState(mailbox);
+                    if (purchase.kind === "cancelled") {
+                        return (
+                            <span
+                                title={purchase.on ? `Subscription ended ${purchase.on}` : "Subscription ended"}
+                                className="h-5 px-2 rounded-full border text-[10px] font-semibold uppercase tracking-wide inline-flex items-center shrink-0 bg-slate-100 text-slate-600 border-slate-200"
+                            >
+                                Cancelled{purchase.on ? ` · ${purchase.on}` : ""}
+                            </span>
+                        );
+                    }
+                    return (
+                        <span className={cn("h-5 px-2 rounded-full border text-[10px] font-semibold uppercase tracking-wide inline-flex items-center shrink-0", statusTone(mailbox.status))}>
+                            {mailbox.status === "inactive" ? "Off" : mailbox.status}
+                        </span>
+                    );
+                })()}
                 <ResourceViewers resource={mailbox.id ? `mailbox:${mailbox.id}` : null} className="shrink-0" />
                 <button onClick={onClose} aria-label="Close" className="w-7 h-7 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors shrink-0">
                     <XIcon className="w-4 h-4" />
                 </button>
             </div>
+            {mailbox.id && <PartnerEnablementNote emailAccountId={mailbox.id} />}
 
             {/* Tabs */}
             <ScrollStrip activeKey={tab} className="shrink-0 border-b border-slate-200" innerClassName="px-3 gap-1">
@@ -583,7 +606,7 @@ function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsume
             <div className="flex-1 min-h-0 overflow-y-auto">
                 {tab === "overview" && <OverviewTab status={status.data} loading={status.isPending} mailbox={mailbox} warmup={warmup.data} warmupState={effectiveWarmup} onOpenSignin={() => setTab("settings")} />}
                 {tab === "deliverability" && <MailboxPlacementTab mailboxId={mailbox.id} poolHealth={status.data?.warmup_health} />}
-                {tab === "analytics" && <AnalyticsTab warmup={warmup.data} replyTarget={mailbox.warmup_reply_rate} loading={warmup.isPending} failed={warmup.isError} retry={() => void warmup.refetch()} />}
+                {tab === "analytics" && <AnalyticsTab warmup={warmup.data} replyTarget={warmupReplyTarget(mailbox.warmup_reply_rate)} loading={warmup.isPending} failed={warmup.isError} retry={() => void warmup.refetch()} />}
                 {tab === "warmup" && <WarmupTab form={form} update={update} status={status.data} mailbox={mailbox} canWarmup={canWarmup} warmup={effectiveWarmup} />}
                 {tab === "sending" && <SendingBehaviorTab mailboxId={mailbox.id} />}
                 {tab === "settings" && <SettingsTab form={form} update={update} mailbox={mailbox} onDisconnected={onClose} />}
@@ -842,7 +865,7 @@ function OverviewTab({ status, loading, mailbox, warmup, warmupState, onOpenSign
                     }
                 />
                 <StatCard label="Warmup today" value={warmupState.sentToday ?? "—"} sub={warmupUnknown(warmupState) ? warmupActivityLabel[warmupState.activity] : `${warmupState.source === "cloud" ? "Warmbly Cloud · " : ""}${ws ? `target ${ws.target_volume}` : warmupActivityLabel[warmupState.activity]}`} accent />
-                <StatCard label="Reply target" value={ws ? `${ws.reply_rate}%` : "—"} sub={replyShare === null ? "configured warmup share" : `${replyShare}% over the last 7 days`} />
+                <StatCard label="Reply target" value={ws ? `${warmupReplyTarget(ws.reply_rate)}%` : "—"} sub={replyShare === null ? "warmup share aimed for" : `${replyShare}% over the last 7 days`} />
                 <StatCard label="Days warming" value={ws ? ws.days_active : "—"} sub={ws ? `max ${ws.max_volume}/day` : undefined} />
             </div>
 
@@ -981,7 +1004,7 @@ function AnalyticsTab({ warmup, replyTarget, loading, failed, retry }: { warmup?
     const chartData = warmup.daily_stats.map((d) => ({
         key: d.date,
         value: d.emails_sent,
-        hint: `${d.date}: ${d.emails_sent} sent / ${d.target_volume} target · ${d.emails_received ?? 0} received · ${d.emails_replied} replies`,
+        hint: `${d.date}: ${d.emails_sent} sent${d.target_volume > 0 ? ` / ${d.target_volume} target` : ""} · ${d.emails_received ?? 0} received · ${d.emails_replied} replies`,
     }));
     const received = s.total_received ?? 0;
     const exchange = s.total_sent > 0 ? `${Math.round((received / s.total_sent) * 100)}% of what it sent` : "from the pool";
@@ -994,7 +1017,7 @@ function AnalyticsTab({ warmup, replyTarget, loading, failed, retry }: { warmup?
                 <StatCard label="Total sent" value={s.total_sent} sub={`${s.average_daily.toFixed(1)}/active day`} />
                 <StatCard label="Received" value={received} sub={exchange} accent />
                 <StatCard label="Replies" value={s.total_replied} sub={replySub} />
-                <StatCard label="Target met" value={`${Math.round(s.target_progress)}%`} sub="of planned volume" />
+                <StatCard label="Target met" value={targets.some((t) => t > 0) ? `${Math.round(s.target_progress)}%` : "—"} sub="of planned volume" />
                 <div className="col-span-2">
                     <StatCard label="Days active" value={s.days_active} sub={`${utcDay(warmup.date_range.from)} → ${utcDay(warmup.date_range.to)}`} />
                 </div>
@@ -1025,7 +1048,7 @@ function AnalyticsTab({ warmup, replyTarget, loading, failed, retry }: { warmup?
                     if (!d) return null;
                     return (
                         <p className="mt-2 text-[11px] text-slate-500 font-mono tabular-nums">
-                            {d.date}: {d.emails_sent} sent / {d.target_volume} target · {d.emails_received ?? 0} received · {d.emails_replied} replies
+                            {d.date}: {d.emails_sent} sent{d.target_volume > 0 ? ` / ${d.target_volume} target` : ""} · {d.emails_received ?? 0} received · {d.emails_replied} replies
                         </p>
                     );
                 })()}
@@ -1370,6 +1393,9 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
     const cloudRow = inCloud ? pool.rowFor(mailbox.id) : undefined;
     // Warmbly Cloud skips a 0 sent from an instance, so the form does not offer one.
     const cloudMin = inCloud ? 1 : 0;
+    // Warmbly Cloud keeps its own ramp, so the mode only applies to warmup sent from here.
+    const autoVolume = !inCloud && form.warmup_volume_mode !== "manual";
+    const rampLocked = autoVolume;
     const startMinute = clockToMinutes(form.warmup_start_time || "08:00");
     const endMinute = clockToMinutes(form.warmup_end_time || "20:00");
     const noOverlap = !inCloud && persona?.enabled && startMinute !== null && endMinute !== null &&
@@ -1542,7 +1568,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                             <Eyebrow>Warmup reputation</Eyebrow>
                             {(wh.pool_type || wh.source === "cloud") && (
                                 <span className="text-[10.5px] text-slate-400">
-                                    {[wh.source === "cloud" ? "Warmbly Cloud" : "", wh.pool_type ? (wh.pool_type === "premium" ? "Premium pool" : "Free pool") : ""].filter(Boolean).join(" · ")}
+                                    {[wh.source === "cloud" ? "Warmbly Cloud" : "", wh.pool_type ? warmupPoolLabel(wh.source === "cloud" ? undefined : mailbox.warmup_tier, wh.pool_type) : ""].filter(Boolean).join(" · ")}
                                 </span>
                             )}
                         </div>
@@ -1573,18 +1599,21 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                 </div>
             )}
 
+            {/* Premium pool slot preference; Warmbly Cloud places the mailboxes it warms itself. */}
+            {!inCloud && <PremiumPoolPreferenceField mailbox={mailbox} />}
+
             {/* Domain authentication (live SPF/DKIM/DMARC check) */}
             <AuthCheckPanel mailbox={mailbox} />
 
-            {/* In-campaign health-check explainer */}
-            {inCampaign && (
+            {/* How warmup shares the day with a live campaign */}
+            {inCampaign && active && !inCloud && (
                 <div className="px-5 py-4">
                     <div className="rounded-md border border-sky-100 bg-sky-50/70 px-3 py-2.5 flex gap-2.5">
                         <ShieldCheckIcon className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
                         <p className="text-[11.5px] text-sky-900/90 leading-relaxed">
-                            This mailbox is active in a campaign. Warmbly keeps a low volume of
-                            {" "}<b>health-check warmup (~5/day)</b> flowing{active ? "" : " even while warmup is off"} so we can
-                            continuously watch deliverability while it sends cold outreach.
+                            {autoVolume
+                                ? "This mailbox is in a live campaign. Automatic warmup gives the campaign the send slots it needs each day and keeps at least three warmup emails a day going."
+                                : "This mailbox is in a live campaign. Manual warmup keeps your ramp, and warmup and campaign emails share the minimum gap, so a high maximum leaves fewer slots for the campaign."}
                         </p>
                     </div>
                 </div>
@@ -1594,19 +1623,47 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
             <div className="px-5 py-5 space-y-5">
                 <Eyebrow>Ramp configuration</Eyebrow>
                 {inCloud && <CloudSettingsNote syncedAt={cloudRow?.settings_observed_at} unavailable={pool.unavailable} />}
+                {!inCloud && (
+                    <FieldShell label="Volume" hint="Who decides how much warmup this mailbox sends each day.">
+                        <OptionSelect<"auto" | "manual">
+                            aria-label="Warmup volume"
+                            value={autoVolume ? "auto" : "manual"}
+                            onChange={(v) => update({ warmup_volume_mode: v })}
+                            options={[
+                                {
+                                    value: "auto",
+                                    label: "Automatic",
+                                    hint: "Recommended. Warmbly runs the recommended ramp and, while a campaign uses this mailbox, gives the campaign the send slots it needs.",
+                                },
+                                {
+                                    value: "manual",
+                                    label: "Manual",
+                                    hint: "Your starting volume, daily increase and maximum apply exactly, campaign or not.",
+                                },
+                            ]}
+                        />
+                    </FieldShell>
+                )}
+                {autoVolume && !inCloud && (
+                    <p className="text-[11px] text-slate-500 -mt-3 leading-relaxed">
+                        {mailbox.warmup_volume_mode === "auto"
+                            ? "The ramp below is set by Warmbly. Choose Manual to change it."
+                            : "Save to switch to the recommended ramp. Choose Manual to keep setting it yourself."}
+                    </p>
+                )}
                 <FieldShell label="Starting volume" hint="Emails per day when warmup begins.">
-                    <NumField value={form.warmup_base} onChange={(v) => update({ warmup_base: v })} suffix="emails / day" min={cloudMin} />
+                    <NumField value={form.warmup_base} onChange={(v) => update({ warmup_base: v })} suffix="emails / day" min={cloudMin} disabled={rampLocked} />
                 </FieldShell>
                 <FieldShell label="Daily increase" hint="How many more emails to send each day as reputation builds.">
-                    <NumField value={form.warmup_increase} onChange={(v) => update({ warmup_increase: v })} suffix="+ / day" min={cloudMin} />
+                    <NumField value={form.warmup_increase} onChange={(v) => update({ warmup_increase: v })} suffix="+ / day" min={cloudMin} disabled={rampLocked} />
                 </FieldShell>
                 <FieldShell label="Maximum volume" hint="Ceiling the ramp grows toward. Keep conservative for new mailboxes (≈40/day).">
-                    <NumField value={form.warmup_max} onChange={(v) => update({ warmup_max: v })} suffix="emails / day" min={cloudMin} />
+                    <NumField value={form.warmup_max} onChange={(v) => update({ warmup_max: v })} suffix="emails / day" min={cloudMin} disabled={rampLocked} />
                 </FieldShell>
                 {baseOverMax && (
                     <p className="text-[11px] text-rose-600 -mt-3">Starting volume can't exceed the maximum.</p>
                 )}
-                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies over the last 7 UTC days, when eligible mail is available. 0% turns replies off.">
+                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies over the last 7 UTC days, when eligible mail is available. Anything below 50% aims at 50%, because providers junk a reply less often than a new thread. 0% turns replies off.">
                     <NumField value={form.warmup_reply_rate} onChange={(v) => update({ warmup_reply_rate: v })} suffix="%" min={cloudMin} />
                 </FieldShell>
                 {/* Warmbly Cloud writes its own content, so the segment only applies to warmup sent from here. */}
@@ -2278,6 +2335,8 @@ function SwitchedOffNotice({ mailbox }: { mailbox: Inbox }) {
 function MailboxPowerCard({ mailbox }: { mailbox: Inbox }) {
     const power = useMailboxSwitch(mailbox.id, mailbox.email);
     if (mailbox.status !== "active" && mailbox.status !== "inactive") return null;
+    // A purchase that ended has no mailbox left to switch back on.
+    if (purchaseState(mailbox).kind === "cancelled") return null;
     const on = mailbox.status === "active";
     return (
         <div className="px-5 py-5 space-y-3">
@@ -2302,6 +2361,47 @@ function MailboxPowerCard({ mailbox }: { mailbox: Inbox }) {
     );
 }
 
+// A purchased mailbox the workspace still pays for is cancelled, not disconnected: removing it would not stop its billing.
+function PurchasedDangerCard({ mailbox }: { mailbox: Inbox }) {
+    const m = usePurchasedMailbox(mailbox.id);
+    const cancel = useCancelAtPeriodEnd();
+    const canBill = usePermission("MANAGE_BILLING");
+    const ending = shortDate(m?.cancels_at);
+    // Cancelling needs GraphKit, so it is not offered while the instance is disconnected from it.
+    const paused = useStorePausedStatus() !== null;
+    return (
+        <div className="px-5 py-5 space-y-3">
+            <Eyebrow>Danger zone</Eyebrow>
+            <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 sm:items-center border-l-2 border-red-200 pl-3">
+                <div className="min-w-0 flex-1">
+                    <div className="text-[12.5px] font-medium text-red-700 leading-tight flex items-center gap-1.5">
+                        <CalendarXIcon className="w-3 h-3" />
+                        Cancel this mailbox
+                    </div>
+                    <div className="text-[11.5px] text-red-700/70 leading-tight mt-0.5">
+                        {ending
+                            ? `Cancelled. It keeps working until ${ending}, then it is deleted, stops being billed and is switched off here. Its history stays until you disconnect it.`
+                            : paused
+                              ? "Cancelling is paused until a GraphKit API key is added to this instance again."
+                              : PURCHASED_LOCKED}
+                        {!canBill && !ending && !paused && " Cancelling needs the Manage billing permission."}
+                    </div>
+                </div>
+                {!ending && !paused && (
+                    <button
+                        type="button"
+                        onClick={() => m && cancel.ask(m)}
+                        disabled={!m || !canBill || cancel.pending}
+                        className="self-start sm:ml-auto h-7 px-2.5 rounded-md border border-red-300 hover:border-red-400 text-red-700 hover:text-red-800 hover:bg-red-100/60 text-[12px] font-medium transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        {cancel.pending ? "Cancelling…" : "Cancel subscription…"}
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+}
+
 function DisconnectCard({ mailbox, onDisconnected }: { mailbox: Inbox; onDisconnected: () => void }) {
     const confirm = useConfirm();
     const remove = useRemoveEmail(mailbox.id);
@@ -2309,9 +2409,12 @@ function DisconnectCard({ mailbox, onDisconnected }: { mailbox: Inbox; onDisconn
     const authConfig = useAuthConfig();
     const cloudUnknown = authConfig.isLoading || authConfig.isError || pool.loading || pool.refreshing || pool.unavailable;
     const cloudManaged = pool.rowFor(mailbox.id)?.managed === true;
+    // A purchase that ended was deleted with its sign-in, so there is no access left to revoke.
+    const ended = purchaseState(mailbox).kind === "cancelled";
 
-    const revocation =
-        cloudManaged
+    const revocation = ended
+        ? "The mailbox itself was already deleted when its subscription ended."
+        : cloudManaged
             ? "Cloud warmup sending and receiving stop. Its mailbox, sign-in and history stay in your Warmbly Cloud workspace."
             : mailbox.provider === "gmail"
             ? "Warmbly's access to your Google account is revoked, so it disappears from your third-party access list."
@@ -2324,7 +2427,9 @@ function DisconnectCard({ mailbox, onDisconnected }: { mailbox: Inbox; onDisconn
         confirm.show(
             cloudManaged
                 ? `Disconnect ${mailbox.email} from this instance and stop its Cloud warmup sending and receiving? Imported mail and history on this instance are deleted. Its mailbox, sign-in and history stay in your Warmbly Cloud workspace.`
-                : `Disconnect ${mailbox.email}? This deletes its imported mail, warmup history and credentials, and cannot be undone. Switch the mailbox off instead if you only want it to stop.`,
+                : ended
+                  ? `Disconnect ${mailbox.email}? This deletes its imported mail and warmup history here, and cannot be undone.`
+                  : `Disconnect ${mailbox.email}? This deletes its imported mail, warmup history and credentials, and cannot be undone. Switch the mailbox off instead if you only want it to stop.`,
             async () => {
                 try {
                     await remove.mutateAsync();
@@ -2580,7 +2685,13 @@ function SettingsTab({ form, update, mailbox, onDisconnected }: { form: Inbox; u
 
             <MailboxPowerCard mailbox={mailbox} />
 
-            <DisconnectCard mailbox={mailbox} onDisconnected={onDisconnected} />
+            {mailbox.purchased && <SubscriptionCard emailAccountId={mailbox.id} />}
+
+            {purchaseState(mailbox).kind === "live" ? (
+                <PurchasedDangerCard mailbox={mailbox} />
+            ) : (
+                <DisconnectCard mailbox={mailbox} onDisconnected={onDisconnected} />
+            )}
 
             <div className="flex flex-wrap items-center gap-1.5 px-5 py-3 text-[11px] text-slate-400">
                 <SendIcon className="w-3 h-3" /> Changes apply to new sends. <ReplyIcon className="w-3 h-3 ml-1" /> Signature applies to replies too.

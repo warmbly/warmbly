@@ -33,6 +33,8 @@ These codes appear in campaign activity and task failure metadata, not as HTTP r
 | `MANUAL_SEND_LIMIT_REACHED` | A unibox send (reply, forward or compose, including `POST /unibox/*` and `POST /emails/:id/send`) would exceed the mailbox's fair-use allowance: recipients on one email, in an hour, in 24 hours, in new conversations over 24 hours, or, across all the workspace's mailboxes, the 24-hour allowance its plan gives. The failure message names which. Unibox sends never count toward campaign or warmup limits. See [sending controls](/guides/unibox/#sending-controls). |
 | `RECIPIENT_SUPPRESSED` | A recipient is on the workspace suppression list, directly or through its domain. The failure message names the address. A unibox forward is never refused for this. |
 | `SEND_ADMISSION_DENIED` | Another current send-authority, recipient or mailbox capacity check denied admission. |
+| `SEND_NOT_DUE` | The worker's start check held a campaign send back because it fell outside its mailbox's sending hours or inside its minimum gap. Nothing was sent; the step is retried without using one of the lead's attempts. |
+| `SEND_NOT_STARTED` | A campaign send was released before it started for a reason other than an admission rule, for example because its campaign or mailbox stopped being able to send, or because it never started within 30 minutes. Nothing was sent; the step is retried without using one of the lead's attempts. |
 
 Admission denial before dispatch releases the send reservation without spending a failed-send attempt. A refused unibox send ends with status `failed`, is not retried, and is reported to the mailbox owner. See [campaigns](/guides/campaigns/) and [sending behavior](/guides/sending-behavior/) for the separate configurable ceilings and daily targets.
 
@@ -42,12 +44,13 @@ Admission denial before dispatch releases the send reservation without spending 
 |------|-------|-------------|
 | 400 | Bad Request | Invalid request syntax or parameters, or a quota that would be passed (`storage_limit_reached`) |
 | 401 | Unauthorized | Missing or invalid authentication |
-| 402 | Payment Required | The workspace balance is too low (`insufficient_credits`), a card was not charged when adding money (`card_declined`, `authentication_required`, `payment_failed`), or no free placement tests left this month (`placement_quota_exceeded`, `placement_not_entitled`) |
-| 403 | Forbidden | Authenticated but lacks permission, or the workspace's mailbox allowance is full (`mailbox_allowance_reached`) |
+| 402 | Payment Required | The workspace balance is too low (`insufficient_credits`), the plan's included AI usage is used up and the workspace keeps its balance for other charges (`ai_allowance_used`) or AI reached the workspace's monthly limit on using the balance (`ai_overage_limit_reached`), a card was not charged when adding money (`card_declined`, `authentication_required`, `payment_failed`), or no free placement tests left this month (`placement_quota_exceeded`, `placement_not_entitled`) |
+| 403 | Forbidden | Authenticated but lacks permission, the workspace's mailbox allowance is full (`mailbox_allowance_reached`), or new contacts would pass its contact limit (`contact_limit_reached`) |
 | 404 | Not Found | Resource doesn't exist |
 | 409 | Conflict | Resource already exists |
 | 422 | Unprocessable | Validation failed |
 | 429 | Too Many Requests | Rate limit or AI usage cap exceeded (`rate_limit_exceeded`, `usage_cap_exceeded`), or too many placement tests or batches running at once (`placement_too_many_running`, `placement_too_many_batches`) |
+| 499 | Client Closed Request | The caller disconnected before the request finished and the work it started was cut short, so it is answered with this status instead of a `500`. It has no body and no `code`, and it is recorded as the caller's doing, not a server error. The caller has already gone, so it shows up in access logs rather than in a client. Whether a write took effect is unknown, so the same `Idempotency-Key` then answers `409 idempotency_outcome_unknown`, as after a `5xx` |
 
 ### Server errors (5xx)
 
@@ -145,7 +148,9 @@ Resource IDs on email, campaign and contact routes must be UUIDs. Email `tags` a
 | `no_contacts` | `POST /contacts/verification` selected no contacts: neither `contacts` nor a `campaign_id` with refused leads |
 | `list_bounce_risk` | `POST /campaigns/:id/start` refused the launch on the list's projected bounce rate. Clean or verify the list, or repeat the request with `acknowledge_list_risk: true` |
 | `leads_undeliverable` | `POST /campaigns/:id/start` found nothing to send because address verification refused every remaining lead; the campaign is parked at `paused_undeliverable` until they are re-verified or marked deliverable |
-| `empty_step_body` | `POST /campaigns/:id/start` found an email step with nothing in either body, so it would send a blank message to every lead it reached. Write the step's body and start again |
+| `empty_step_body` | `POST /campaigns/:id/start` found an email step with nothing in either body, or a social message or InMail step with no message (a comment step with no comment, a voice note with no recording or script), so it would send a blank message to every lead it reached. Write the step's body and start again |
+| `social_accounts_required` | `POST /campaigns/:id/start` on a campaign with social steps on a channel it has no account for among its social senders. The `message` names the channels. Add them with `PUT /campaigns/:id/social-accounts` |
+| `social_needs_mailbox` | `POST /campaigns/:id/start` on a campaign of only social steps in a workspace with no mailbox. Campaigns are scheduled through a mailbox even when they send no email, so connect one first |
 | `invalid_template` | A step, A/B variant or new campaign was written (or a campaign started) with a subject, HTML body or plain-text body that would not render as written: an `{{if}}` with no `{{end}}`, an unknown function, an unknown `.Sender` field, or a bare name such as `{{frist_name}}` that is not a built-in field. The `message` names the field, the line and the problem. Fix the copy and send it again; see [personalization](/guides/expressions/) |
 | `no_leads` | `POST /campaigns/:id/start` on a campaign that has never had a lead, with `continuous` off. Add contacts, or set `continuous` so it starts empty and waits for them. A campaign whose leads have all finished is a different case: it starts and waits |
 | `no_remaining_leads` | A platform-initiated restart of a campaign with nothing left to send and `continuous` off found nothing to do; the campaign is `completed` again. A start you request never answers this: it turns `continuous` on and waits |
@@ -169,6 +174,18 @@ Resource IDs on email, campaign and contact routes must be UUIDs. Email `tags` a
 | `thread_not_found` | `PUT /unibox/ai-drafts/by-thread` named a thread with no inbound message in this workspace |
 | `already_sent` | `PUT /unibox/ai-drafts/by-thread` found an approved draft that already answers the newest inbound message on the thread. Nothing was changed |
 | `draft_discarded` | `PUT /unibox/ai-drafts/by-thread` found a discarded draft that already covers the newest inbound message on the thread. Nothing was changed |
+
+#### Campaign step refusals
+
+`PATCH /v1/campaigns/:id/steps/reorder` answers these codes when it cannot apply an order. No step moves when one comes back.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `invalid_step_order` | 400 | `step_ids` is not a complete list of the campaign's steps: a step is missing or repeated, or an id is not one of them. Send every step exactly once, in the order you want |
+| `step_order_branched` | 409 | The sequence does not run straight through: a step has a condition, a path that skips ahead, or no connection to the step after it. Arrange it by its paths instead |
+| `step_order_campaign_active` | 409 | The campaign is running, so a send may already be on its way to the current first step. Pause the campaign, reorder, then resume it |
+| `step_order_started` | 409 | The campaign has already sent a step, so a new order would change what contacts partway through receive next. Duplicate the campaign and reorder the copy |
+| `step_order_no_subject` | 400 | The order would put an email that replies in the thread, with no subject of its own, first. Give it a subject first |
 
 #### Image upload refusals
 
@@ -461,7 +478,7 @@ The [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) routes (
 | `google_delegation_unauthorized` | 400 | Google refused the domain-wide delegation, or accepted it and refused the call: the client ID or a scope is missing from the Admin console entry, an OAuth client ID was entered instead of the service account's numeric one, or the admin address is not a super administrator. Admin console changes can take a few minutes to apply. See [when Google refuses](/development/whole-domain-connect/#when-google-refuses) |
 | `microsoft_consent_missing` | 400 | The Microsoft 365 organization has not granted admin consent, does not exist, or the consent lacks `Mail.ReadWrite`, `Mail.Send` or `User.Read.All`; or the consent sign-in did not complete or name the organization. A Global Administrator connects it again, and again after the app's permissions change. See [when Microsoft refuses](/development/whole-domain-connect/#when-microsoft-refuses) |
 | `mailbox_grant_state_invalid` | 400 | The Google sign-in or Microsoft consent `state` expired (15 minutes), was already used, or was started by another member or workspace, or Google did not accept the sign-in. Start again |
-| `mailbox_grant_proof_missing` | 400 | The workspace has not proved it controls the Google Workspace domain: the `_warmbly.<domain>` `TXT` record does not hold this workspace's `warmbly-verify=` value yet, or the Google sign-in was not the admin address entered on that domain. Also returned when the directory does not list the admin address as a super administrator, and for a Microsoft 365 consent signed in by someone without the Global Administrator or Privileged Role Administrator role. Publish the record (DNS can take a while to appear) or sign in as that administrator, then finish again |
+| `mailbox_grant_proof_missing` | 400 | The workspace has not proved it controls the Google Workspace domain: the `_warmbly.<domain>` `TXT` record does not hold this workspace's `warmbly-verify=` value yet, or the Google sign-in was not the admin address entered on that domain. Also returned when the directory does not list the admin address as a super administrator, and, with status `403`, for a Microsoft 365 consent signed in by someone without the Global Administrator or Privileged Role Administrator role. Publish the record (DNS can take a while to appear) or sign in as that administrator, then finish again |
 | `mailbox_grant_unavailable` | 503 | Google, Microsoft or the DNS lookup for the proof did not answer. Nothing was recorded or changed, and a grant's status is left as it was. Try again in a minute |
 | `mailbox_grant_domain_mismatch` | 400 | The admin address is not on the domain entered, or the mailbox is on a domain the grant does not cover |
 | `mailbox_grant_mailbox_unreachable` | 400 | Google or Microsoft has no mailbox for the account: it does not exist, is suspended or disabled, or has no Exchange Online license |
@@ -657,6 +674,7 @@ A search through a source the instance pays for, or a person's email found on re
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
+| `bad_request` | 400 | `organization_ids` named no workspace, or `POST /templates/copy-to` named no template in `template_ids`, once repeats and nil ids are dropped |
 | `copy_destinations_limit` | 400 | `organization_ids` named more than 10 workspaces |
 | `copy_templates_limit` | 400 | `template_ids` named more than 50 templates |
 | `cross_workspace_copy_requires_session` | 403 | An API key or OAuth token asked to copy into a workspace other than its own. Copy from the dashboard, signed in as a member of both |
@@ -773,11 +791,154 @@ A session signed in on an agency's [portal domain](/guides/white-label/#where-cl
 | `portal_handoff_origin` | 403 | `POST /auth/portal/handoff` from anywhere but the main dashboard address, or from a session signed in on a portal |
 | `portal_not_found` | 404 | `POST /auth/portal/handoff` for a host that is not a verified portal whose agency signs its clients in on the main address |
 
+#### Fleet cap refusals
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `fleet_max_out_of_range` | 400 | `PATCH /admin/fleet/scale` asked for a cap below the running fleet or the group's minimum, or above its `warmbly:max-ceiling` tag. The message names the allowed range |
+
 #### Automation refusals
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
 | `action_provider_mismatch` | 400 | `POST /automations`, `PATCH /automations/:id` or `POST /integrations/connections/:id/events` paired an action with a connection whose provider does not run it, such as a Slack message on a HubSpot connection. Each action runs only on the integration it belongs to; the provider's actions are listed under `capability.actions` in `GET /integrations/catalog` |
+
+#### Premium pool refusals
+
+The [Premium pool](/guides/billing/#premium-pool) routes answer these. A refused size change charges nothing and leaves the size as it was.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `premium_pool_invalid_size` | 400 | `GET /subscription/premium-pool/preview` or `PUT /subscription/premium-pool` named a size that is not for sale: use `0`, a listed size, or a multiple of 10,000 above 50,000 up to 1,000,000 |
+| `invalid_premium_pool_preference` | 400 | `PATCH /emails/:id/premium-pool` sent a `preference` other than `auto`, `prefer` or `never` |
+| `premium_pool_change_in_progress` | 409 | Another change to this workspace's Premium pool size was in flight, or its plan changed after the size was priced, so this one was not applied. Reload the billing page and try again |
+| `premium_pool_payment_failed` | 402 | The card on file declined the prorated charge for a larger size, so the size was not changed. Update the card under **Settings > Billing** and try again |
+| `premium_pool_unavailable` | 409 | The Premium pool is not offered on this instance (turned off, or billing is not Stripe), or this workspace cannot buy a size: it has no active paid plan, uses its agency's slots, or is on a plan an operator granted. The `message` says which |
+
+#### Domain and mailbox store refusals
+
+The [Buy mailboxes](/guides/buy-mailboxes/) routes (`/store/*`, see [domains and mailboxes](/api/endpoints/#domains-and-mailboxes)) answer these codes, in the usual `{error, message, code, request_id}` shape. Nothing is charged when one of them comes back from `POST /store/quotes` or `POST /store/orders`, except where a row says so, and nothing changes when one comes back from any other store route.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `contact_invalid` | 400 | The registrant is incomplete or a field is malformed: `phone` must be `+CC.NUMBER` and `country` an ISO 3166-1 alpha-2 code. `details.fields` names the refused fields |
+| `store_items_invalid` | 400 | The quote's `items` are empty, too many, or malformed: an unknown `type` or `provider`, a domain name that is not one, mailbox names that cannot be used, more than one `admin` mailbox on a line, `admin` on a domain that already has an admin, or a mailbox `signature` with an unknown `template`, a phone or website that cannot be used, or an address the quote does not buy. `POST /store/domains/connect` answers it for a `domain` that is not a domain name. The `message` says which |
+| `invalid_query` | 400 | `GET /store/domains/search` with a `q` that is not a word or a domain name |
+| `invalid_cursor` | 400 | A store list route was sent a `cursor` it did not issue |
+| `invalid_limit` | 400 | A store list route was sent a `limit` outside 1 to 100 |
+| `forwarding_url_invalid` | 400 | `forwarding_url` is not a full `https://` address |
+| `local_part_invalid` | 400 | A mailbox address (the part before `@`) is empty, too long, or uses characters an address cannot hold. Use letters, digits, dots, dashes or underscores |
+| `invalid_name` | 400 | A mailbox's first or last name broke the naming rules, or one of them is empty: every mailbox needs both. See [name refusals](#name-refusals) |
+| `dns_record_invalid` | 400 | `POST /store/domains/:id/dns` or `PATCH .../dns/:record_id` with a record that cannot be published: check its `type`, `name`, `content`, `ttl` and, for MX and SRV, `priority` |
+| `payment_method_required` | 402 | `POST /store/orders` when the balance does not cover the order and the workspace has no saved card. The body carries `setup_url`, a card-setup page that returns to the dashboard's buy page (an empty string when one could not be made); order again from a fresh quote afterwards |
+| `card_declined` | 402 | The saved card was refused while covering the order's shortfall. Nothing is charged |
+| `authentication_required` | 402 | The card's bank asked to confirm the payment, which cannot happen on a saved card. Nothing is charged |
+| `payment_failed` | 402 | The saved card could not be charged for another reason. Nothing is charged |
+| `insufficient_balance` | 402 | The balance cannot cover the order or a renewal and no card could cover the rest |
+| `plan_required` | 402 | `POST /store/quotes`, `POST /store/orders` or `POST /store/domains/connect` from a workspace without an active paid plan, which buying needs. `GET /store/status` shows it in advance as `plan_active: false`. Choose a plan under **Settings > Billing** and try again. An instance that does not bill its users, the self-host default, never answers it |
+| `reauth_required` | 403 | The change needs a recent confirmation: paying, renewing, transferring out, cancelling or resuming a mailbox, showing a mailbox's sign-in, or changing a domain's `auto_renew`. Confirm with `POST /auth/reauth` and retry. Only a dashboard session gets it; an API key or OAuth token passes this check |
+| `store_managed_by_partner` | 403 | A write to the store from a workspace a partner manages. Its domains and mailboxes are bought through the partner, and `GET /store/status` answers `enabled: false` |
+| `store_sales_paused` | 503 | `POST /store/quotes`, `POST /store/orders` for a quote that has not made an order yet, or `POST /store/domains/connect` while the instance operator has [paused new purchases](/development/configuration/#pausing-new-purchases). Nothing is charged. `GET /store/status` shows it in advance as `sales_paused: true`, and everything already bought keeps working. Try again once buying is back |
+| `store_disabled` | 404 | The instance has no GraphKit API key configured, so nothing can be bought or changed. The message says an instance admin adds the key under **Setup and health > Integrations** in the admin panel. `GET /store/status` answers `enabled: false` with `reason: not_configured` instead, and the list reads keep answering |
+| `store_configured_by_environment` | 409 | `PUT`, `DELETE /admin/store/connection` or `POST /admin/store/connection/test` while `GRAPHKIT_API_KEY` (or `GRAPHKIT_API_URL=fake`) is set. The environment takes precedence; change it there |
+| `store_unmetered` | 409 | `POST /admin/store/orders/:id/refund` on an instance that charges nothing for the store, so there is nothing to refund |
+| `refund_exceeds_charge` | 422 | `POST /admin/store/orders/:id/refund` with an `amount_micros` above what is left to refund on the order. The `message` says how much is left |
+| `invalid_line` | 400 | `POST /admin/store/orders/:id/refund` with a `line` the order has no charged line for |
+| `idempotency_key_required` | 400 | `POST /admin/store/orders/:id/refund` with an `amount_micros` and no `Idempotency-Key` header. A refund of a `line` needs none |
+| `invalid_body` | 400 | `POST /admin/store/orders/:id/refund` naming neither a `line` nor a positive `amount_micros`, or `PATCH /admin/store/domains/:id` without `auto_renew` as `true` or `false` |
+| `store_sealing_unavailable` | 409 | `PUT /admin/store/connection` on an instance without `CREDENTIALS_ENCRYPTION_KEY`. The GraphKit API key is stored sealed under it, so set it first |
+| `graphkit_url_invalid` | 400 | The GraphKit API URL given to `/admin/store/connection` is not an `https` address |
+| `graphkit_key_required` | 400 | `PUT` or `POST /admin/store/connection/test` with no API key, and none stored |
+| `graphkit_key_reentry_required` | 400 | `PUT` or `POST /admin/store/connection/test` with a different API URL from the stored one and no API key. The stored key is only sent to the URL it was saved with; enter it again |
+| `graphkit_key_rejected` | 400 | GraphKit refused the API key when it was tested or saved. Nothing was stored |
+| `graphkit_unreachable` | 503 | GraphKit could not be reached at the API URL when the key was tested or saved. Nothing was stored |
+| `quote_not_found` | 404 | `POST /store/orders` with a `quote_id` this workspace does not hold: never issued to it, or expired long enough ago to be cleared. Request a new quote |
+| `price_changed` | 409 | `POST /store/orders` when the total, priced again for an expired quote, differs from `expected_due_now_micros`. Nothing is charged. `details.quote` is a fresh quote at the current prices: show its total and, once the person confirms, order again with its `id` |
+| `payment_processing` | 409 | The card payment for the shortfall has not settled yet. Nothing was ordered; try again in a minute |
+| `charge_in_progress` | 409 | Another payment for this workspace is still going through, or `POST /store/mailboxes/:id/resume` while the mailbox's own monthly payment is. Try again in a minute |
+| `store_purchases_active` | 409 | Deleting a workspace, or an account that owns one, while it still has purchased mailboxes that are not cancelled, purchased domains set to renew, or an order in progress. Cancel them first |
+| `domain_unavailable` | 409 | The domain was registered by someone else after the search, or cannot be registered. Pick another. From `POST /store/domains/connect`, the body carries a top-level `reason` when one is known: `already_added` (the domain is already in this workspace), `registered` (another workspace bought it here) or `connected_elsewhere` (another workspace is connecting it) |
+| `domain_registered_elsewhere` | 409 | Renewing, transferring out or changing `auto_renew` on a domain the workspace connected. It is registered elsewhere, so renew or transfer it at its registrar |
+| `domain_registered_here` | 409 | `DELETE /store/domains/:id` on a domain bought here. A purchased domain leaves by `POST /store/domains/:id/transfer-out` |
+| `domain_in_use` | 409 | `DELETE /store/domains/:id` on a connected domain that still has mailboxes. Cancel them first |
+| `dns_record_conflict` | 409 | From a DNS write: the record clashes with one Warmbly keeps for mail, so change its name or type. From a quote or order: the domain has records in the way of mail, listed in its `dns_conflicts`; remove them first |
+| `dns_record_managed` | 409 | Editing or deleting a `managed` DNS record, which Warmbly keeps for mail delivery and forwarding |
+| `dns_not_hosted` | 409 | A DNS write on a domain connected with `method` `manual`. Its DNS provider holds the records, so change them there |
+| `cloudflare_token_invalid` | 400 or 422 | `POST /store/cloudflare-accounts` without a token (400), or with one Cloudflare refused (422). Create one from the Edit zone DNS template with Zone: Read and DNS: Edit |
+| `cloudflare_zone_missing` | 400 or 422 | Connecting a domain through a Cloudflare account that does not hold it or whose token cannot edit it (422), or naming a `cloudflare_account_id` that is no longer connected (400) |
+| `cloudflare_sign_in_unavailable` | 409 | `POST /store/cloudflare-accounts/sign-in` where signing in with Cloudflare is not available. Connect with an API token instead |
+| `cloudflare_in_use` | 409 | `DELETE /store/cloudflare-accounts/:id` while a domain is connected through that account. Remove the domain first |
+| `cloudflare_connect_required` | 422 | `POST /store/domains/connect` with `method` `manual` for a domain whose DNS is in Cloudflare. Connect it with `method` `cloudflare` instead |
+| `connection_unchangeable` | 409 | `POST /store/domains/:id/connection` with a move the domain's connection does not allow, such as an active `nameservers` domain to `cloudflare` |
+| `sign_in_unavailable` | 409 | `POST /store/mailboxes/:id/sign-in` for a mailbox that has no sign-in to show |
+| `mailbox_grant_not_configured` | 400 or 422 | `POST /store/domains/:id/microsoft-consent` on an instance without a Microsoft app for admin grants. The same route answers `mailbox_grant_domain_mismatch` (400) for a name that is not a domain and `mailbox_grant_unavailable` (503) when Microsoft did not answer; see [mailbox source refusals](#mailbox-source-refusals) |
+| `photo_invalid` | 400 | `POST /store/photos`: the upload is not a PNG or JPG photo the store can use (up to 2 MB and 2048 px on each side) |
+| `photo_not_found` | 400 | A quote's `photo_id`, or `PUT /store/mailboxes/:id/photo`, names a photo this workspace does not have, or one deleted because nothing used it for 24 hours. Upload it again |
+| `profile_photo_missing` | 404 | `POST /store/photos` with `{"from": "profile"}` when the caller has no uploaded profile photo |
+| `photo_limit_reached` | 429 | More than 200 photos uploaded in a day |
+| `photo_storage_unavailable` | 503 | The instance has no file storage, so it cannot keep photos |
+| `invalid_body` | 400 | `POST /store/orders` without a `quote_id`, `POST /store/photos` with a JSON body other than `{"from": "profile"}`, or `PUT /store/mailboxes/:id/photo` without a `photo_id`. The `message` says what to send |
+| `store_state_conflict` | 409 | The domain or mailbox is not in a state that allows the change right now. Refresh it and try again |
+| `mailbox_exists` | 409 | An address in the order already exists on that domain |
+| `domain_not_ready` | 409 | Mailboxes were added to a purchased domain that is still being set up, or to a connected domain whose `connection.status` is not `active` yet, or a change was asked of a domain in a state that does not allow it. Try again once it is active |
+| `domain_not_renewable` | 409 | `POST /store/domains/:id/renew` for a domain in a state that cannot be renewed, such as one transferred out |
+| `renewal_in_progress` | 409 | The domain is already being renewed |
+| `transfer_locked` | 409 | The domain cannot be transferred out yet, typically because it was registered or transferred within the last 60 days |
+| `mailbox_not_cancellable` | 409 | `DELETE /store/mailboxes/:id` for a mailbox that cannot be cancelled now, or `POST .../resume` for one that is not set to cancel |
+| `purchased_mailbox` | 403 | Removing a mailbox bought in the store (`DELETE /emails/:id`, a row of `POST /emails/bulk/delete`) or signing it in again (`/emails/onboarding/oauth/reauth/:id`, `/emails/onboarding/smtp-imap/:id`, `/emails/onboarding/app-password/:id`) while it is still live. Removing it would not stop its billing: cancel it with `DELETE /store/mailboxes/:id`, which ends it at the end of the paid month, or switch it off to pause it. Once it is cancelled it can be removed. While the instance has no GraphKit API key it cannot be cancelled either, and the message says so |
+| `registrant_required` | 422 | `POST /store/quotes` with a domain in it before a registrant is saved. Save one with `PUT /store/registrant` |
+| `domain_premium` | 422 | The domain is a premium name, priced by its registry above the standard rate. Premium names are not sold |
+| `tld_unsupported` | 422 | The store does not sell that domain extension |
+| `provider_mixed` | 422 | A domain's mailboxes must all use one provider, Google or Microsoft |
+| `mailbox_orders_paused` | 503 | `POST /store/quotes` or `POST /store/orders` with mailboxes while new mailbox orders of every provider are paused for a while (one provider paused on its own is `provider_unavailable`). Nothing is charged. `GET /store/status` shows it in advance as `mailbox_orders_paused: true`. Domains without mailboxes can still be bought, and everything already bought keeps working. Try again later |
+| `provider_unavailable` | 422 | Mailboxes from a provider that is not offered right now, for example while its ordering is paused. Only the providers `GET /store/status` lists in `providers` can be ordered. Nothing is charged |
+| `mailbox_limit` | 422 | The order would put more mailboxes on one domain than `limits.mailboxes_per_domain_max` |
+| `renewal_not_due` | 422 | `POST /store/domains/:id/renew` before the domain's renewal window opens |
+| `renewal_window_closed` | 422 | The domain can no longer be renewed. Any charge for the attempt was refunded to the balance |
+| `rate_limited` | 429 | The store is taking too many requests. Wait for `Retry-After` and try again |
+| `store_unavailable` | 503 | The store could not complete the request right now. Nothing changed; retry in a few minutes, with the same `Idempotency-Key` where the route takes one |
+
+`payment_method_required` from the store is a `402`, while the same code from `POST /subscription/balance/top-up` is a `409` (see [409 Conflict](#409-conflict)). Both mean save a card first.
+
+Store charges and refunds also appear on the balance ledger, and `GET /subscription/credits/transactions?category=store` lists only those. A `category` other than `store` answers `400` `invalid_category`.
+
+A key or OAuth token whose member lacks `manage_billing` gets `403` `forbidden` on the routes that charge, the same answer the member gets in the dashboard.
+
+#### Social refusals
+
+The [social accounts](/guides/social/) routes (`/social/*`, see [social](/api/endpoints/#social)) answer these codes. Payment refusals on a connection (`payment_method_required`, `insufficient_balance`, a card decline) are the store's, above, and nothing is charged when one comes back; the AI search builder answers the usual AI balance refusals.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `social_invalid_request` | 400 | A value is malformed or out of range: a `query` that is not a JSON object, a time zone that is not one, an empty sign-in, or a limit above its ceiling (`details.fields` names those). The `message` says which |
+| `social_acknowledgement_required` | 400 | `POST /social/connections` without `acknowledged: true` |
+| `invalid_account_id`, `invalid_contact_id` | 400 | An `account_id` or `contact_id` query parameter on a social route is not a UUID |
+| `invalid_channel` | 400 | `GET /social/conversations` was given a `channel` other than `linkedin`, `instagram`, `whatsapp`, `telegram` or `facebook` |
+| `invalid_limit` | 400 | A social list route was sent a `limit` outside 1 to 100 |
+| `invalid_social_handle` | 400 | A handle in a contact's `social` map does not fit its channel, or names a consent basis the channel does not take. Send a LinkedIn profile address or public id; an Instagram username, profile address or numeric id; a WhatsApp phone number in international format (`+` and the country code); a Telegram `@username`, `t.me` link or numeric id (not a phone number); or a Facebook numeric id, `profile.php?id=` address or `/people/…/<id>` address (not a vanity name). Also answered by contact create, update and import |
+| `social_plan_required` | 402 | Connecting an account Warmbly bills needs a Warmbly plan. Choose a plan, or link a GraphKit workspace |
+| `social_checkout_required` | 402 | The linked GraphKit workspace's plan has no free seat. `details.url` is GraphKit's billing page |
+| `social_unpaid` | 402 | `POST /social/accounts/:id/resume` on an account paused because its month went unpaid. Paying the month resumes it |
+| `store_managed_by_partner` | 403 | The workspace's seats are bought through its partner |
+| `social_mode_conflict` | 409 | Linking a GraphKit workspace while accounts Warmbly bills are connected. Remove them first |
+| `social_accept_required` | 409 | The connection is charged and `accept` was not `true`. `details.quote` is what it costs: `{"monthly_micros", "currency", "billed_by"}`, `billed_by` being `warmbly` or `linked_workspace` |
+| `social_session_expired` | 409 | The connection expired or was never paid for. Start a new one |
+| `social_state_conflict` | 409 | The connection or account changed while the request was in flight. Read it again and retry |
+| `capability_unavailable` | 409 | The account cannot do that action on its channel (the provider has it switched off for the account, or a written voice note on an account with no voice). The `message` says why |
+| `licence_required` | 409 | The search needs an account with a Sales Navigator or Recruiter licence |
+| `search_limit_reached` | 409 | The account used its searches for the day; `usage.resets_at` says when they return |
+| `stale_cursor` | 409 | The query changed since the cursor was issued. Search again from the first page |
+| `account_unavailable` | 409 | The account cannot be used now (restricted, reconnect required, removed), or the workspace has no account and no linked workspace to search with |
+| `social_sign_in_failed` | 422 | The network refused the sign-in. The session takes at most 5 attempts |
+| `recipient_invalid` | 422 | The profile does not exist or cannot be reached |
+| `consent_required` | 422 | A WhatsApp, Telegram or Facebook message without a consent basis for the contact on that channel. Record one on the contact first |
+| `social_too_many_sign_ins` | 429 | Too many refused sign-ins for the account today. Wait for `Retry-After` |
+| `linkedin_email_finder_unavailable` | 503 | `POST /social/search/import` with `find_emails: true` on an instance without the lead finder. Import without it |
+| `social_unavailable` | 503 | The instance has no GraphKit connection, or social accounts are unavailable right now. Retry after `Retry-After` when it is sent |
+| `search_busy` | 503 | LinkedIn search is busy. Wait for `Retry-After` and try again |
+| `ai_unavailable` | 503 | The AI search builder is unavailable. Nothing was charged |
+
+A social step that GraphKit passes over is not an error: the action ends `skipped` with a `skip_reason` (see `GET /social/contacts/:contact_id/activity`). The reasons are `no_recent_post`, `not_connected`, `no_skills`, `recipient_unavailable`, `consent_missing` and `already_commented`, alongside LinkedIn's `already_connected`, `invite_pending` and `no_inmail_credits`. A failed one carries `error_code`, which can be `capability_unavailable` or `consent_required` with GraphKit's message.
 
 #### `google_personal_app_password`
 
@@ -850,9 +1011,29 @@ Returned when an AI action, or a placement test paid from the balance, is reques
 - Add money to the balance, turn on automatic reload, or wait for the monthly allowance to reset (see [Balance and usage](/guides/ai-credits/))
 - Related: a `429` with code `usage_cap_exceeded` means a spend limit or a short-term AI usage cap was hit; retry when the window rolls over
 
+Two more `402` codes come from the workspace's own choice about AI spending money it added, not from an empty balance. Nothing is charged for either.
+
+| Code | Meaning | How to fix |
+|------|---------|------------|
+| `ai_allowance_used` | This month's included AI usage is spent and **Let AI use my balance** is off, so AI does not touch money the workspace added | Turn **Let AI use my balance** on under **Settings > Billing > Balance** (`PATCH /subscription/credits/settings` with `ai_overage_enabled: true`), or wait for the allowance to reset |
+| `ai_overage_limit_reached` | AI took the workspace's monthly limit from money it added (`ai_overage_monthly_limit_usd`) | Raise or remove the limit, or wait for the next calendar month (UTC) |
+
+```json
+{
+  "error": "Payment Required",
+  "message": "This month's included AI usage is used up. To keep using AI, let it use your balance under Settings > Billing > Balance.",
+  "code": "ai_allowance_used",
+  "request_id": "req_..."
+}
+```
+
+The same two codes reach Remie's stream as an `error` event and MCP tool calls as an `isError` result carrying the message.
+
 `POST /subscription/balance/top-up` answers `402` when the saved card was not charged: `card_declined` (the card was refused), `authentication_required` (the bank asked to confirm the payment) or `payment_failed`. Nothing was added. Offer Stripe Checkout instead with `POST /subscription/balance/checkout`. See [balance and usage](/api/endpoints/#balance-and-usage).
 
 Placement tests answer `402` too, with `placement_not_entitled` or `placement_quota_exceeded`; see [placement test refusals](#placement-test-refusals). A paid placement test past the balance answers `insufficient_credits`, and one past a spend limit answers `429` with `usage_cap_exceeded`; neither charges anything.
+
+Writing a lead's AI copy ahead ([write one lead's AI copy now](/api/reference/campaigns/#write-one-leads-ai-copy-now)) checks the balance before each AI block, so its `insufficient_credits` can follow blocks of the same email already written and charged. Those stay saved, and a retry after a top-up writes only the rest.
 
 ### 403 Forbidden
 
@@ -864,6 +1045,7 @@ Returned when authenticated but lacking necessary permissions.
 - Email account not in allowlist
 - Organization access restricted
 - The member is restricted to selected resources (`member_access_restricted`)
+- The workspace would pass its contact limit (`contact_limit_reached`)
 
 **Example:**
 
@@ -946,6 +1128,19 @@ Signup and invitation refusals carry their own `code`, so a client can branch on
 ```
 
 **How to fix:** on a self-hosted deployment these are configuration, not faults. See [accounts and access](/development/accounts-and-access/#registration-modes).
+
+#### Workspaces a partner manages
+
+A workspace a [partner](/development/partners/) manages and bills has its own refusals. They answer dashboard sessions and API keys alike.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `organization_suspended` | 403 | The partner paused the workspace. It is read-only until the partner resumes it: reads work, changes and sending wait |
+| `organization_cancelled` | 403 | The partner cancelled the workspace. It is read-only and is deleted after 30 days unless the partner restores it |
+| `partner_managed` | 403 | A billing change (checkout, plan change, cancellation, top-up) in a workspace the partner bills. It is made with the partner |
+| `partner_account` | 403 | An account the partner signs in tried to set a password or add a passkey or second factor. It signs in only through the partner |
+| `partner_login_invalid` | 400 | `POST /auth/partner/exchange` with a sign-in link that expired, was already used, or is not one. Open it again from the partner |
+| `partner_managed_mailbox` | 403 | Removing a mailbox (`DELETE /emails/:id`, `POST /emails/bulk/delete`) or signing it in again (`/emails/onboarding/oauth/reauth/:id`, `/emails/onboarding/smtp-imap/:id`, `/emails/onboarding/app-password/:id`) while the partner holds it. It is removed or reconnected through the partner |
 
 #### Account and workspace standing
 
@@ -1121,14 +1316,16 @@ A few conflicts carry their own `code`. The mailbox import's are under [mailbox 
 | `contact_email_taken` | 409 | The address given to [update a contact](/api/reference/contacts/#update-a-contact) already belongs to another contact |
 | `lead_cc_lead_is_copied` | 409 | [Set a lead's CC](/api/reference/campaigns/#set-a-leads-cc) on a lead that is itself copied on another lead in the campaign, so it sends nothing of its own to copy anyone on |
 | `lead_cc_has_copies` | 409 | [Set a lead's CC](/api/reference/campaigns/#set-a-leads-cc) names a contact that has copies of their own in the campaign |
+| `lead_step_sent` | 409 | [Personalize](/api/reference/campaigns/#personalize-one-email-for-one-lead), [reset](/api/reference/campaigns/#reset-one-leads-email) or [rewrite the AI copy of](/api/reference/campaigns/#write-one-leads-ai-copy-now) one lead's email after the lead already received it. Nothing changed |
 | `mailbox_is_seed` | 409 | Warmup was started or resumed on a placement seed inbox. See [placement test refusals](#placement-test-refusals) |
 | `mailbox_not_google_signin` | 409 | `POST /emails/onboarding/app-password/:id` on a mailbox that is not a Google mailbox on its own sign-in or an admin grant. See [app password switch refusals](#app-password-switch-refusals) |
 | `scheduled_send_not_pending` | 409 | [Cancel a scheduled send](/api/reference/unibox/#cancel-a-scheduled-send) named a send that is no longer pending: it has started sending, was sent, failed, or was already cancelled. Nothing changed |
 | `approval_not_pending` | 409 | `POST /ai/sessions/:id/approve` named a tool call the conversation is not waiting on: it was already decided, in another tab or in Slack, or a newer message replaced it |
 | `payment_method_required` | 409 | `POST /subscription/balance/top-up`, or turning on automatic reload with `PATCH /subscription/balance/auto-reload`, with no saved card. Save one with `POST /subscription/balance/payment-method`, or pay through `POST /subscription/balance/checkout` |
 | `charge_in_progress` | 409 | `POST /subscription/balance/top-up` while another payment for the workspace is still going through. Try again in a minute |
-| `idempotency_outcome_unknown` | 409 | The request that first used this `Idempotency-Key` ended in a server error or never finished, so whether it took effect is unknown and it is not run again while the key is kept (24 hours). Retry with a new key only once you have established that the change did not happen. See [retry safety](/api/endpoints/#retry-safety) |
+| `idempotency_outcome_unknown` | 409 | The request that first used this `Idempotency-Key` ended in a server error, was abandoned by its caller (`499`) or never finished, so whether it took effect is unknown and it is not run again while the key is kept (24 hours). Retry with a new key only once you have established that the change did not happen. See [retry safety](/api/endpoints/#retry-safety) |
 | `mailbox_cloud_unenroll_failed` | 409 | The mailbox is linked to [Warmbly Cloud](/guides/warmbly-cloud/) and its link could not be released, so `DELETE /emails/{id}` would leave Warmbly Cloud holding its credential or its claim on it. The mailbox record remains, and restoration onto its worker is attempted |
+| `fleet_max_ceiling_missing` | 409 | `PATCH /admin/fleet/scale` on a worker Auto Scaling Group without a `warmbly:max-ceiling` tag. Apply the workers Terraform root, which sets it |
 
 `mailbox_cloud_unenroll_failed` is a self-hosted instance losing contact with Warmbly Cloud mid-delete. Deleting an enrolled mailbox has to revoke its enrollment before the record goes, because the pool holds the mailbox's own SMTP/IMAP credentials and that record is the only thing that knows the enrollment exists. The same call releases a cloud-managed mirror before the record goes, so the mailbox returns to the cloud workspace and can be adopted again instead of staying claimed by an instance that no longer keeps it. The mailbox record remains. Warmbly attempts to restore it onto its worker immediately, and the worker reconciler may restore it later if that attempt fails. Retry the delete once the instance can reach the cloud again. Unenrolling under **Settings > Warmbly Cloud** first does not help: it makes the same call.
 
@@ -1209,6 +1406,8 @@ Every endpoint that checks a password, an emailed or two-factor code, or a sign-
 }
 ```
 
+Writing one lead's AI copy ahead ([write one lead's AI copy now](/api/reference/campaigns/#write-one-leads-ai-copy-now)) answers `ai_unavailable` on an instance with no AI provider, which charges nothing, and `ai_generation_failed` when the provider did not answer. A step's blocks are written one at a time, so after `ai_generation_failed` the blocks written before the failure stay written and charged, as can a web lookup the failed block already made. A retry writes only the blocks still missing.
+
 Other temporary failures answer the generic form:
 
 **Example:**
@@ -1243,6 +1442,10 @@ A `503` whose `code` is `mailbox_provider_not_configured` is not transient and r
 - Set `BOX_GOOGLE_CLIENT_ID` and `BOX_GOOGLE_CLIENT_SECRET`, or `BOX_OUTLOOK_CLIENT_ID` and `BOX_OUTLOOK_CLIENT_SECRET`, in the `.env` at your install root, then restart
 - Or connect the mailbox over SMTP and IMAP instead, which needs no configuration
 - Full walkthrough: [connect mailboxes](/development/deployment-guide/#connect-mailboxes)
+
+#### `fleet_autoscaling_not_configured`
+
+`/admin/fleet/scale` on an instance whose backend does not set `FLEET_AUTOSCALING_GROUP`. Only an instance running the [AWS worker fleet](/development/aws-workers/#change-the-fleet-cap) sets it.
 
 #### `ai_not_configured`
 
@@ -1298,6 +1501,24 @@ A `403` whose `code` is `mailbox_allowance_reached` comes from every path that c
 - Without a paid plan, choose one: every paid plan connects mailboxes
 - Submit a limit-increase request for `max_email_accounts` via `POST /organization/:orgId/limit-requests`, or move to a plan with more daily sends. An approved request raises the allowance immediately; retry the connect then
 - Reconnecting an existing mailbox never returns this code
+
+#### `contact_limit_reached`
+
+A `403` whose `code` is `contact_limit_reached` comes from `POST /contacts` and from starting a contact import. A Google Sheets sync refused this way records the same message as its last error, and a Salesforce import fails with it. It is not a permission problem: the new contacts would take the workspace past its contact limit. The limit and the count are the workspace's, whichever member adds the contacts, and an address the workspace already holds is an update, not a new contact. The limit is the plan's (`100` on the free trial), unless an approved limit increase raised it. The import preview reports the same refusal in `problem` before anything is uploaded. A form submission over the limit is still stored, without becoming a contact. Nothing was added.
+
+```json
+{
+  "error": "Forbidden",
+  "message": "Adding 20 contacts would take this workspace past its limit of 100 (it has 90). Remove contacts, request an increase, or upgrade your plan.",
+  "code": "contact_limit_reached",
+  "request_id": "4bbbd1b2-8f86-47dd-8a7f-9476501ad20e"
+}
+```
+
+**How to fix:**
+- Read `limits.max_contacts` and `counts.total_contacts` from `GET /organization/current/limits` to see how much room is left
+- Submit a limit-increase request for `max_contacts` via `POST /organization/:orgId/limit-requests`, or move to a plan with more contacts. An approved request raises the limit immediately
+- Import fewer new contacts, or remove contacts you no longer need, then retry
 
 #### `invalid_attachment`
 
@@ -1558,7 +1779,7 @@ async function requestWithRetry(url, options, maxRetries = 3) {
 }
 ```
 
-A retry of a write that carries an `Idempotency-Key` answers with whatever the first attempt recorded. A `429` leaves the key as it was, so the same key runs the request unless an earlier attempt already recorded an outcome. A `5xx` from a request that reached the operation makes the same key answer `409 idempotency_outcome_unknown` instead of running it again; a `5xx` from a gateway the request never got past leaves the key unused, so the retry runs it for the first time. On `idempotency_outcome_unknown`, stop retrying and use a new key only once you have established that the change did not happen. See [retry safety](/api/endpoints/#retry-safety).
+A retry of a write that carries an `Idempotency-Key` answers with whatever the first attempt recorded. A `429` leaves the key as it was, so the same key runs the request unless an earlier attempt already recorded an outcome. A `5xx` from a request that reached the operation, or a `499` because the caller disconnected before it finished, makes the same key answer `409 idempotency_outcome_unknown` instead of running it again; a `5xx` from a gateway the request never got past leaves the key unused, so the retry runs it for the first time. On `idempotency_outcome_unknown`, stop retrying and use a new key only once you have established that the change did not happen. See [retry safety](/api/endpoints/#retry-safety).
 
 ### Parse error responses
 
@@ -1651,6 +1872,32 @@ The client's connect page shows these, each in its own words:
 | `client_link_rate_limited` | 429 | Too many attempts through this link in the last hour |
 
 A workspace at its mailbox allowance refuses the connect with the usual `mailbox_allowance_reached`, which the page words for the client.
+
+## Tool migration refusals
+
+The [migration](/guides/migrate-from-another-tool/) routes (`/migrations` and `/agency/:agencyId/migrations`) answer these. Problems inside a running migration are not HTTP errors: the migration or the source workspace carries them in `error`, and what did not carry over is listed in each target's `followup.notes`.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `tool_migration_provider_unknown` | 400 | `provider` is not one of the tools `GET /migrations/providers` lists |
+| `tool_migration_key_rejected` | 422 | The other tool refused a key, or the key lacks the access the migration needs. The `message` is the tool's reason, and names which key (`Key 2: ...`) when there are several. Nothing is stored |
+| `tool_migration_provider_unavailable` | 503 | The other tool did not answer in time or could not be read. Try again in a few minutes |
+| `tool_migration_limit` | 409 | 5 migrations are already scanning or running in this workspace or agency. Wait for one to finish, or cancel one |
+| `tool_migration_not_ready` | 409 | `POST /migrations/:id/start` on a migration whose scan has not finished, failed, or that already finished or was canceled. Wait for `ready`, or start a new migration |
+| `tool_migration_running` | 409 | `DELETE /migrations/:id` on a migration that is still running. Cancel it first |
+| `tool_migration_target_invalid` | 400 | A `targets` entry names a source workspace the scan did not find, names one twice, names one that could not be read, maps to a workspace that is not one of the agency's clients, or gives both or neither of `organization_id` and `create_name`. A workspace's own migration accepts only `skip` |
+| `tool_migration_in_flight_unsupported` | 400 | `in_flight` is `continue`, which is not available. Choose `skip` or `restart` |
+| `tool_migration_permission` | 403 | The caller lacks a permission the migration needs: `manage_contacts`, plus `manage_campaigns` for campaigns and `manage_emails` for mailboxes, in the workspace or in each client it writes to. Also answered to a member restricted to selected resources, to agency staff who are not the owner or an admin, and to staff without an accepted membership in a client |
+| `tool_migration_not_found` | 404 | No migration with that id in this workspace or agency |
+
+```json
+{
+  "error": "Unprocessable",
+  "message": "Key 2: the API key was not accepted.",
+  "code": "tool_migration_key_rejected",
+  "request_id": "4bbbd1b2-8f86-47dd-8a7f-9476501ad20e"
+}
+```
 
 ## Admin send hold errors
 

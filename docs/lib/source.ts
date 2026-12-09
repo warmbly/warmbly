@@ -30,7 +30,11 @@ export function getPageMarkdown(page: InferPageType<typeof source>) {
 export async function getLLMText(page: InferPageType<typeof source>) {
   const processed = await page.data.getText('processed');
 
+  const url = `https://docs.warmbly.com${page.url.endsWith('/') ? page.url : `${page.url}/`}`;
+
   return `# ${page.data.title}
+
+Source: ${url}
 
 ${processed}`;
 }

@@ -31,12 +31,16 @@ import {
 import { agencyInboxQuery, agencyOverviewQuery, emptyInboxFilters } from "./lib/api/hooks/app/agency/useAgencyHome";
 import { agencyMailboxesQuery, agencyVendorsQuery, emptyMailboxFilters } from "./lib/api/hooks/app/agency/useAgencyMailboxes";
 import { agencyAPIKeysQuery } from "./lib/api/hooks/app/agency/useAgencyAPIKeys";
+import { agencyStoreQuery } from "./lib/api/hooks/app/agency/useAgencyStore";
 import { authConfigQuery } from "./lib/api/hooks/auth/useAuthConfig";
 import { emailsListQuery } from "./lib/api/hooks/app/emails/useEmails";
 import { sendingDomainsQuery } from "./lib/api/hooks/app/emails/useSendingDomains";
 import { signinMigrationQuery } from "./lib/api/hooks/app/emails/useMailboxGrants";
 import { featureStatusQuery } from "./lib/api/hooks/app/subscription/useFeatureStatus";
-import { balanceQuery } from "./lib/api/hooks/app/subscription/useBalance";
+import { premiumPoolQuery } from "./lib/api/hooks/app/subscription/usePremiumPool";
+import { balanceBurnQuery, balanceQuery } from "./lib/api/hooks/app/subscription/useBalance";
+import { orderQuery, storeDomainsQuery, storeOrdersQuery, storeStatusQuery } from "./lib/api/hooks/app/store/useStore";
+import { socialAccountsQuery, socialChannelsQuery, socialConversationsQuery, socialStatusQuery } from "./lib/api/hooks/app/social/useSocial";
 import { creditUsageQuery } from "./lib/api/hooks/app/subscription/useCreditUsage";
 import { creditSettingsQuery } from "./lib/api/hooks/app/subscription/useCreditSettings";
 import { advisorFindingsQuery, advisorSurfaceQuery } from "./lib/api/hooks/app/advisor/useAdvisor";
@@ -100,6 +104,7 @@ import { webhookDropsQuery, webhooksListQuery } from "./lib/api/hooks/app/webhoo
 import { mailboxOAuthAppsQuery } from "./lib/api/hooks/app/emails/useMailboxOAuthApps";
 import { appliedDiscountsQuery } from "./lib/api/hooks/app/subscription/useAppliedDiscounts";
 import { planOffersQuery } from "./lib/api/hooks/app/subscription/usePlanOffers";
+import { toolMigrationProvidersQuery, toolMigrationsQuery } from "./lib/api/hooks/app/toolmigrate/useToolMigrations";
 
 // Declaring `params` here would become every route's inferred params; the router passes it anyway.
 export interface PageLoaderContext {
@@ -169,6 +174,7 @@ export const emailsLoader = pageLoader((qc) => {
     return [
         can("MANAGE_EMAILS") && qc.prefetchInfiniteQuery(emailsListQuery({ query: "", tag: "" })),
         can("MANAGE_EMAILS") && qc.prefetchQuery(signinMigrationQuery),
+        can("MANAGE_EMAILS") && qc.prefetchQuery(storeStatusQuery),
         qc.prefetchQuery(advisorSurfaceQuery("emails")),
         qc.prefetchQuery(featureStatusQuery),
         can("VIEW_ANALYTICS") && qc.prefetchQuery(dashboardQuery("30d")),
@@ -176,7 +182,23 @@ export const emailsLoader = pageLoader((qc) => {
     ];
 });
 
-export const domainsLoader = pageLoader((qc) => [can("MANAGE_EMAILS") && qc.prefetchQuery(sendingDomainsQuery)]);
+export const domainsLoader = pageLoader((qc) => [
+    can("MANAGE_EMAILS") && qc.prefetchQuery(sendingDomainsQuery),
+    can("MANAGE_EMAILS") && qc.prefetchQuery(storeStatusQuery),
+    can("MANAGE_EMAILS") && qc.prefetchQuery(storeDomainsQuery),
+]);
+
+export const socialAccountsLoader = pageLoader((qc) => [
+    can("MANAGE_EMAILS") && qc.prefetchQuery(socialStatusQuery),
+    can("MANAGE_EMAILS") && qc.prefetchQuery(socialAccountsQuery),
+    can("MANAGE_EMAILS") && qc.prefetchQuery(socialChannelsQuery),
+]);
+
+export const buyLoader = pageLoader((qc) => [can("MANAGE_EMAILS") && qc.prefetchQuery(storeStatusQuery)]);
+
+export const buyOrderLoader = pageLoader((qc, { params }) => [can("MANAGE_EMAILS") && !!params.id && qc.prefetchQuery(orderQuery(params.id))]);
+
+export const buyOrdersLoader = pageLoader((qc) => [can("MANAGE_EMAILS") && qc.prefetchInfiniteQuery(storeOrdersQuery)]);
 
 export const contactsLoader = pageLoader((qc, { search }) =>
     can("VIEW_CONTACTS")
@@ -361,6 +383,7 @@ export const clayLoader = pageLoader((qc, { params }) => [!!params.id && qc.pref
 export const leadsLoader = pageLoader((qc) => [
     can("VIEW_CONTACTS") && qc.prefetchQuery(leadFinderConfigQuery),
     can("VIEW_CONTACTS") && qc.prefetchQuery(leadSearchesQuery),
+    can("VIEW_CONTACTS") && qc.prefetchQuery(socialStatusQuery),
 ]);
 
 export const auditLoader = pageLoader((qc) => [canManageTeam() && qc.prefetchQuery(auditLogsQuery({ limit: 50 }))]);
@@ -406,10 +429,12 @@ function allMail(base: UniboxSearchParams): [UniboxSearchParams, string] {
 // Cold cache only: opening a thread is a new match, and a stale refetch here would reload every loaded page (#396).
 export const uniboxLoader = pageLoader((qc, { params, search }) => {
     if (!can("ACCESS_UNIBOX")) return [];
-    const first = uniboxFirstSearch(params.scope ?? "inbox", search.ref || undefined);
+    const social = params.scope === "social";
+    const first = social ? null : uniboxFirstSearch(params.scope ?? "inbox", search.ref || undefined);
     const list = first ? uniboxSearchQuery(...first) : null;
     return [
         qc.getQueryData(uniboxOverviewQuery.queryKey) === undefined && qc.prefetchQuery(uniboxOverviewQuery),
+        social && qc.getQueryData(socialConversationsQuery().queryKey) === undefined && qc.prefetchInfiniteQuery(socialConversationsQuery()),
         !!list && qc.getQueryData(list.queryKey) === undefined && qc.prefetchInfiniteQuery(list),
     ];
 });
@@ -433,6 +458,12 @@ export const webhooksLoader = pageLoader((qc) =>
     can("MANAGE_SETTINGS") ? [qc.prefetchQuery(webhooksListQuery), qc.prefetchQuery(webhookDropsQuery)] : [],
 );
 
+export const migrateLoader = pageLoader((qc) =>
+    can("MANAGE_CONTACTS")
+        ? [qc.prefetchQuery(toolMigrationProvidersQuery({ kind: "workspace" })), qc.prefetchQuery(toolMigrationsQuery({ kind: "workspace" }))]
+        : [],
+);
+
 export const mailboxSignInLoader = pageLoader((qc) => (can("MANAGE_EMAILS") ? [qc.prefetchQuery(mailboxOAuthAppsQuery)] : []));
 
 // The overview tab for the owner, and the balance tab for anyone who manages billing, on a deployment that bills.
@@ -442,6 +473,7 @@ export const billingLoader = pageLoader((qc, { params }) => {
         if (!can("MANAGE_BILLING")) return [];
         return [
             qc.prefetchQuery(balanceQuery),
+            qc.prefetchQuery(balanceBurnQuery),
             qc.prefetchQuery(creditUsageQuery(30)),
             qc.prefetchQuery(creditSettingsQuery),
         ];
@@ -453,6 +485,7 @@ export const billingLoader = pageLoader((qc, { params }) => {
         qc.prefetchQuery(usageOverviewQuery("month")),
         qc.prefetchQuery(appliedDiscountsQuery()),
         qc.prefetchQuery(planOffersQuery),
+        can("MANAGE_BILLING") && qc.prefetchQuery(premiumPoolQuery),
         can("MANAGE_API_KEYS") && qc.prefetchQuery(apiKeyUsageSummaryQuery),
     ];
 });
@@ -486,9 +519,15 @@ export const agencyMailboxesLoader = agencyPage((qc, id) => [
     qc.prefetchQuery(agencyVendorsQuery(id)),
     qc.prefetchQuery(agencyOverviewQuery(id)),
 ]);
+export const agencyStoreLoader = agencyPage((qc, id) => [qc.prefetchQuery(agencyStoreQuery(id))]);
 export const agencyStaffLoader = agencyPage((qc, id) => [qc.prefetchQuery(agencyStaffQuery(id))]);
 export const agencyUsageLoader = agencyPage((qc, id) => [qc.prefetchQuery(agencyUsageQuery(id)), qc.prefetchQuery(agencyAIBalanceQuery(id))]);
 export const agencyBrandingLoader = agencyPage((qc, id) => [qc.prefetchQuery(agencyBrandQuery(id))]);
+export const agencyMigrateLoader = agencyPage((qc, id) => [
+    qc.prefetchQuery(toolMigrationProvidersQuery({ kind: "agency", agencyId: id })),
+    qc.prefetchQuery(toolMigrationsQuery({ kind: "agency", agencyId: id })),
+    qc.prefetchQuery(agencyClientsQuery(id)),
+]);
 // Only owners and admins can list the keys, so nobody else prefetches them.
 export const agencyAPIKeysLoader = pageLoader((qc) => [
     qc.fetchQuery(agenciesQuery).then((res) => {

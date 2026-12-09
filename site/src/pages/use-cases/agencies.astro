@@ -26,6 +26,8 @@ const billing = [
   { k: 'Per client', v: '$0', d: 'Unlimited clients, no per-client fee.' },
   { k: 'Sends', v: 'Shared', d: 'One monthly pool across clients, so quiet weeks are not wasted.' },
   { k: 'AI', v: 'Shared', d: '$10 a month on Agency and $30 on Agency Pro, for every client to draw on.' },
+  { k: 'Mailboxes', v: 'From $2.50', d: 'Bought in the app at $2.80 each a month on Agency and $2.50 on Agency Pro.' },
+  { k: 'Social accounts', v: 'From $19', d: 'LinkedIn and other channels at $32 an account a month on Agency and $19 on Agency Pro.' },
   { k: 'Top-ups', v: '50,000', d: 'More sends for the period, from $60 a pack.' },
   { k: 'Your margin', v: 'Yours', d: 'Bill clients however you like.' },
 ];
@@ -57,8 +59,8 @@ const faq: [string, string][] = [
 const perClientAtTen = (agencyPricing[0].annual / 10).toFixed(2);
 ---
 <Layout
-  title="Cold Email for Agencies: Run Every Client From One Account | Warmbly"
-  description="Run cold outreach for many clients from one account: a workspace per client with its own contacts, suppression, analytics and integrations, one agency plan with no per-client fees, a shared monthly send pool and AI balance, and no seat charges."
+  title="Cold Email for Agencies: Every Client, One Plan | Warmbly"
+  description="Cold email for agencies: a workspace per client, one plan with no per-client fees, a shared monthly send pool, white-label client pages and no seat charges."
 >
   <!-- HERO: the whole dashboard, switcher open over one client's numbers. -->
   <section class="container-page pt-14 md:pt-24">

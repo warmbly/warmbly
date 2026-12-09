@@ -57,6 +57,10 @@ curl -X GET "https://api.warmbly.com/v1/api-keys" \
 
 For mutation retries, include an `Idempotency-Key` header with a unique value per logical operation. Warmbly stores completed mutation responses for 24 hours per organization and key, then replays matching retries instead of performing the operation again. A key belongs to the credential and the exact request that first used it, resource ids included; see [retry safety](/api/endpoints/#retry-safety) for how refusals and server errors are handled.
 
+### Recent confirmation
+
+Some changes ask a dashboard session to have confirmed the account holder in the last five minutes; see [actions that need a recent confirmation](/api/endpoints/#actions-that-need-a-recent-confirmation). An API key or an OAuth access token presents its credential on every call, so it passes that check. It still needs the route's scope, and the member it acts for still needs the matching role permission. For example, a key with `MANAGE_STORE` can [pay for a store order](/api/endpoints/#domains-and-mailboxes), renew a domain or cancel a mailbox without a confirmation step, but only while the member behind it holds `manage_billing`, which is checked on every request.
+
 ## Verifying a credential
 
 To check that a credential is valid and see who it belongs to, call `GET /v1/me`. It works with an API key, an OAuth access token, or a dashboard session, requires no specific permission, and returns the caller's identity:
@@ -95,7 +99,7 @@ An [agency](/guides/agencies/) is a workspace that holds other workspaces as cli
 - **Which workspace.** A request to a workspace endpoint names one client workspace in the `Warmbly-Organization` header. Before anything else runs, Warmbly checks that this workspace is a client of the key's agency at that moment, then treats the request exactly like a workspace key in that workspace. A missing or malformed header answers `400` `agency_key_organization_required`; a workspace that is not a client (or no longer is: detaching a client cuts the key off on its next request) answers `403` `agency_key_not_client`.
 - **Agency endpoints.** `/v1/agency/:agencyId/...` takes no header. The key reaches its own agency only (any other answers `404` `agency_not_found`), through the [agency bits](/api/permissions/#agency). See [which agency endpoints accept a key](/api/endpoints/#agencies).
 - **Limits.** An agency key carries an IP allowlist and its own per-minute rate limit (60 by default) with the same `X-RateLimit-*` headers as a workspace key. `Idempotency-Key` works on both kinds of endpoint; on agency endpoints it is scoped to the agency.
-- **What it cannot do.** It cannot manage workspace API keys or OAuth apps, open the realtime websocket, call the MCP server, or reach a session-only route; those answer `403` `agency_key_not_allowed`. Agency checkout, top-ups and the billing portal open a browser page, so they stay with a session. There are no OAuth apps for agencies yet.
+- **What it cannot do.** It cannot manage workspace API keys or OAuth apps, open the realtime websocket, or reach a session-only route; those answer `403` `agency_key_not_allowed`. It can call the [MCP server](/api/mcp/#agencies), across clients or in the one its `Warmbly-Organization` header names. Agency checkout, top-ups and the billing portal open a browser page, so they stay with a session. There are no OAuth apps for agencies yet.
 
 Audit entries for changes made with an agency key name the staff member it acts for, and carry `actor_type` `agency_api_key` with the key's id and name in their metadata. `GET /v1/me` with an agency key returns the client workspace and an `agency_id`.
 

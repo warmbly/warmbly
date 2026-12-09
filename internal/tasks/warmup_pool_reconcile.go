@@ -9,7 +9,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
+	"github.com/warmbly/warmbly/internal/app/feature"
 	"github.com/warmbly/warmbly/internal/jobrun"
+	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -119,6 +121,13 @@ func (s *tasksService) ReconcileWarmupPoolMembership(ctx context.Context) (moved
 				ok = canWarmup
 				entitled[org] = ok
 			}
+			if ok {
+				held, xerr := feature.MailboxWarmupHeld(ctx, s.featureGate, org, m.EmailAccountID)
+				if xerr != nil {
+					continue
+				}
+				ok = !held
+			}
 			if !ok {
 				if xerr := s.warmupHealth.RemoveFromAllPools(ctx, m.EmailAccountID); xerr != nil {
 					fail(m, "leave", xerr)
@@ -132,8 +141,8 @@ func (s *tasksService) ReconcileWarmupPoolMembership(ctx context.Context) (moved
 			}
 		}
 
-		poolType := warmupPoolTypeFor(m.OrganizationID, m.WarmupPoolType,
-			func(uuid.UUID) bool { return restricted[org] }, hasPremium)
+		poolType := models.WarmupPoolWithAdmission(warmupPoolTypeFor(m.OrganizationID, m.WarmupPoolType,
+			func(uuid.UUID) bool { return restricted[org] }, hasPremium), m.WarmupTopAdmittedAt)
 		if !slices.ContainsFunc(m.PoolTypes, func(p string) bool { return p != poolType }) {
 			continue
 		}

@@ -3,7 +3,7 @@
 // Plan ladder lifted from warmbly-web/src/pages/pricing.astro:
 //
 //   free       → no active subscription
-//   warmup     → $15/mo, premium pool and no mailbox cap; no sending
+//   warmup     → $15/mo, Regular pool and no mailbox cap; no sending
 //   starter    → $29/mo, 150 sends/day
 //   grow       → $89/mo, 3k sends/day
 //   business   → $329/mo, 15k sends/day + isolated sending   (featured)
@@ -28,6 +28,7 @@ import { PERMISSION_BITS, hasPermission } from "@/lib/permissions";
 import {
     WARMUP_PLAN_ID,
     PARTNERSHIP_PLAN_ID,
+    MANAGED_PLAN_ID,
     TEST_PLAN_ID,
     AGENCY_PLAN_TIERS,
     getPlan,
@@ -51,7 +52,7 @@ export interface FeatureAccess {
     billing: boolean;
     /** Active subscription on any paid tier, the Warmup plan included. */
     paid: boolean;
-    /** On a warming-only plan (Warmup, Partnership): the premium pool and no mailbox cap, nothing else.
+    /** On a warming-only plan (Warmup, Partnership): the Regular pool and no mailbox cap, nothing else.
      *  Every surface a free workspace cannot use stays locked. */
     warmupOnly: boolean;
     /** On the Partnership plan: warming only, plus the API, placement tests and its own OAuth apps. */
@@ -133,8 +134,12 @@ export default function useFeatureAccess(): FeatureAccess {
     }
 
     const testGrant = sub.data?.managed === true && sub.data.plan?.id === TEST_PLAN_ID;
+    // A reseller's workspace has every feature; what it pays is between the reseller and its customer.
+    const resold = sub.data?.managed === true && sub.data.plan?.id === MANAGED_PLAN_ID;
     const agencyPlan = sub.data?.plan?.id ? AGENCY_PLAN_TIERS[sub.data.plan.id] : undefined;
-    const planId = testGrant
+    const planId = resold
+        ? "enterprise"
+        : testGrant
         ? "business"
         : agencyPlan
         ? agencyPlan.tier
@@ -172,7 +177,7 @@ export default function useFeatureAccess(): FeatureAccess {
         loading: sub.isPending || authConfig.isLoading,
         status,
         plan,
-        planLabel: agencyPlan?.label,
+        planLabel: resold ? "Managed" : agencyPlan?.label,
         managed,
         billing: true,
         paid: isPaid,
