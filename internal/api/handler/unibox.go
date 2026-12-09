@@ -657,6 +657,13 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 		}
 	}
 
+	// Naming a file needs UNIBOX_ATTACHMENTS; the send service itself resolves
+	// files on every backend, so approving a draft that already holds them works.
+	if len(req.AttachmentIDs) > 0 && h.uniboxAttachmentLookup() == nil {
+		errx.Handle(c, emailsend.ErrAttachmentsUnavailable())
+		return
+	}
+
 	var forward *models.ForwardedMessage
 	if req.ForwardMessageID != "" {
 		// Forwarding discloses the message, so it needs read access as well as write.

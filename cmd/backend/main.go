@@ -2125,14 +2125,13 @@ func main() {
 		tasksService.SetUnsubscribeLinks(unsubSigner, unsubscribeLinkRepository)
 		// Files a unibox reply or approved agent draft names: checked when the
 		// send is queued and resolved again when the worker sends it. Every
-		// backend of this release reads them; accepting new ones waits for
-		// UNIBOX_ATTACHMENTS=true, set once no previous-release backend remains,
-		// because that release would send such a reply without its files.
+		// backend of this release sends the files a draft already holds, so an
+		// operator can approve them before a rollback; the handlers accept new
+		// ones only with UNIBOX_ATTACHMENTS=true, set once no previous-release
+		// backend remains, because that release would send them without the files.
 		tasksService.SetUniboxAttachments(uniboxAttachmentRepoForHandler)
-		if uniboxAttachmentsEnabled() {
-			if aware, ok := emailSendService.(emailsend.AttachmentsAware); ok {
-				aware.WireAttachments(uniboxAttachmentRepoForHandler)
-			}
+		if aware, ok := emailSendService.(emailsend.AttachmentsAware); ok {
+			aware.WireAttachments(uniboxAttachmentRepoForHandler)
 		}
 		mailboxConnectService = mailboxconnect.New(repository.NewMailboxConnectLinkRepository(primaryDB.Pool), emailService, tasksService,
 			organizationService, connectDescriber{orgs: organizationService, apps: mailboxOAuthAppService}, cache, oauthPublicBaseURL(apiCfg.Hostname))

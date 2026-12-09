@@ -285,6 +285,12 @@ func (h *Handler) UpsertThreadDraft(c *gin.Context) {
 	// A mailbox-limited caller reaches only drafts in its own mailboxes.
 	params.AllowedMailboxes = restrictedMailboxes(c)
 	if req.AttachmentIDs != nil {
+		// With UNIBOX_ATTACHMENTS off any list, [] included, answers 503 and
+		// nothing is written; leaving the field out keeps working.
+		if h.uniboxAttachmentLookup() == nil {
+			errx.Handle(c, emailsend.ErrAttachmentsUnavailable())
+			return
+		}
 		atts, xerr := emailsend.ResolveAttachments(c.Request.Context(), h.uniboxAttachmentLookup(), *orgID, *req.AttachmentIDs)
 		if xerr != nil {
 			errx.Handle(c, xerr)
