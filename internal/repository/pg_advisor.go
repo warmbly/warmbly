@@ -51,6 +51,8 @@ type AdvisorMailbox struct {
 	WarmupPoolType  string
 	// CloudOwnsWarmup is true while the mailbox is enrolled in Warmbly Cloud, whose warmup may still be paused or held there; the local warmup columns say nothing about it.
 	CloudOwnsWarmup bool
+	// ExternalWarmup is the owner's word that another service warms this mailbox.
+	ExternalWarmup bool
 
 	RiskBand string
 

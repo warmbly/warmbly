@@ -165,6 +165,9 @@ type Email struct {
 	// move the message in the mailbox too. On by default.
 	RelayFolderMoves bool `json:"relay_folder_moves"`
 
+	// ExternalWarmup is the owner saying another service warms this mailbox; only the Advisor reads it.
+	ExternalWarmup bool `json:"external_warmup"`
+
 	Tags []string `json:"tags"`
 
 	CreatedAt time.Time `json:"created_at"`
@@ -947,6 +950,9 @@ type UpdateEmail struct {
 
 	// RelayFolderMoves turns the unibox's filing relay to the mailbox on or off.
 	RelayFolderMoves *bool `json:"relay_folder_moves"`
+
+	// ExternalWarmup marks the mailbox as warmed by another service.
+	ExternalWarmup *bool `json:"external_warmup"`
 
 	Tags []string `json:"tags"`
 }

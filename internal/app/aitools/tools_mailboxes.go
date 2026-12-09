@@ -33,7 +33,7 @@ func (d Deps) registerMailboxTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "update_mailbox",
-		Description: "Update a mailbox's settings: display name, reply-to, cold-send cap (campaign_limit), minimum gap between sends, status, and warmup parameters. Only provided fields change.",
+		Description: "Update a mailbox's settings: display name, reply-to, cold-send cap (campaign_limit), minimum gap between sends, status, warmup parameters, and whether another service warms it. Only provided fields change.",
 		InputSchema: objectSchema(map[string]any{
 			"email_account_id":      strProp("The mailbox UUID."),
 			"name":                  strProp("Display name."),
@@ -51,6 +51,7 @@ func (d Deps) registerMailboxTools(r *Registry) {
 			"warmup_placement":      enumProp("Where warmup mail is filed in the mailbox itself.", "folder", "inbox", "archive"),
 			"warmup_folder":         strProp("Folder (Gmail label) for warmup mail when warmup_placement is folder. Empty string means the instance default, Warmbly."),
 			"warmup_retention_days": intProp("Days warmup mail stays in the mailbox before Warmbly deletes it, wherever warmup_placement keeps it: 3 to 3650, or 0 to follow the instance setting."),
+			"external_warmup":       boolProp("true marks the mailbox as warmed by another service, so the Advisor stops flagging it for cold sending with Warmbly warmup off. Changes nothing else."),
 		}, "email_account_id"),
 		Risk:            generation.RiskWrite,
 		RequiredOrgPerm: models.PermManageEmails,
@@ -172,6 +173,7 @@ func (d Deps) updateMailbox(ctx context.Context, inv Invocation, args json.RawMe
 		WarmupPlacement *string `json:"warmup_placement"`
 		WarmupFolder    *string `json:"warmup_folder"`
 		WarmupRetention *int    `json:"warmup_retention_days"`
+		ExternalWarmup  *bool   `json:"external_warmup"`
 	}](args)
 	if err != nil {
 		return "", err
@@ -195,6 +197,7 @@ func (d Deps) updateMailbox(ctx context.Context, inv Invocation, args json.RawMe
 		WarmupPlacement:     in.WarmupPlacement,
 		WarmupFolder:        in.WarmupFolder,
 		WarmupRetentionDays: in.WarmupRetention,
+		ExternalWarmup:      in.ExternalWarmup,
 	}
 	if in.WarmupMode != nil {
 		mode := models.WarmupVolumeMode(*in.WarmupMode)

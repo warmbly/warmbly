@@ -45,6 +45,8 @@ export default interface Inbox {
     save_to_sent: boolean;
     /** Archive, Delete and Move to inbox in the unibox move the message in the mailbox too. */
     relay_folder_moves?: boolean;
+    /** Another service warms this mailbox, so the Advisor skips its no-warmup check. */
+    external_warmup?: boolean;
     tracking_domain: string;
     tracking_domain_verified: boolean;
     tracking_domain_verified_at?: Date | null;

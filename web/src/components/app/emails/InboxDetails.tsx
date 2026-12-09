@@ -423,7 +423,7 @@ export default function InboxDetails({
 const EDITABLE: (keyof Inbox)[] = [
     "name", "signature_html", "signature_plain", "signature_sync", "signature_code",
     "send_as_email",
-    "tags", "campaign_limit", "min_wait_time", "reply_to", "save_to_sent", "relay_folder_moves", "timezone",
+    "tags", "campaign_limit", "min_wait_time", "reply_to", "save_to_sent", "relay_folder_moves", "external_warmup", "timezone",
     "warmup_volume_mode", "warmup_base", "warmup_max", "warmup_increase", "warmup_reply_rate",
     "warmup_tag", "warmup_start_time", "warmup_end_time", "warmup_days",
     "warmup_placement", "warmup_folder", "warmup_retention_days",
@@ -1497,6 +1497,23 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                     )}
                 </div>
             </div>
+            )}
+
+            {!inCloud && (
+                <div className="px-5 py-4 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                        <div className="text-[12.5px] font-medium text-slate-900">Warmed by another service</div>
+                        <div className="text-[11px] text-slate-400">
+                            Turn on if another warmup provider warms this mailbox. The Advisor then stops
+                            flagging it for sending cold mail without warmup. Nothing else changes.
+                        </div>
+                    </div>
+                    <Toggle
+                        value={form.external_warmup ?? false}
+                        onChange={(v) => update({ external_warmup: v })}
+                        ariaLabel="Warmed by another service"
+                    />
+                </div>
             )}
 
             {/* Upsell when warmup isn't available on the plan */}
