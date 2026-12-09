@@ -38,6 +38,7 @@ const labelMap: Record<string, string> = {
     hubspot: "HubSpot",
     pipedrive: "Pipedrive",
     salesforce: "Salesforce",
+    companyenrich: "CompanyEnrich",
 };
 
 const crumbTargets: Record<string, string> = {
