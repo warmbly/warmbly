@@ -73,6 +73,8 @@ export interface OAuthConsentInfo {
     verified: boolean;
     // Registered itself (RFC 7591), so nobody vouches for its name.
     self_registered: boolean;
+    // The launch option and its starting state; absent when not offered or from an older backend.
+    launch_campaigns?: { allowed: boolean; default?: boolean };
 }
 
 // An app the current user has authorized (GET /oauth/authorized-apps).
@@ -86,6 +88,8 @@ export interface OAuthAuthorizedApp {
     last_used_at?: Date;
     // Registered itself (RFC 7591), which is how MCP agents connect. Absent from older backends.
     self_registered?: boolean;
+    // The member let the app launch and pause campaigns. Absent from older backends.
+    launch_campaigns?: boolean;
 }
 
 export interface OAuthAuthorizedAppsResult {

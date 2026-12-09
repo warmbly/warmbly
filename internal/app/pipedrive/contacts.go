@@ -10,6 +10,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/freemail"
 )
 
 // contactName is the person name for a Warmbly contact.
@@ -473,20 +474,5 @@ func splitIDs(v string) []string {
 }
 
 func emailDomain(email string) string {
-	at := strings.LastIndex(email, "@")
-	if at < 0 {
-		return ""
-	}
-	d := strings.ToLower(strings.TrimSpace(email[at+1:]))
-	if freeMailDomains[d] {
-		return ""
-	}
-	return d
-}
-
-// freeMailDomains never become organizations.
-var freeMailDomains = map[string]bool{
-	"gmail.com": true, "googlemail.com": true, "yahoo.com": true, "outlook.com": true, "hotmail.com": true,
-	"live.com": true, "icloud.com": true, "me.com": true, "aol.com": true, "proton.me": true, "protonmail.com": true,
-	"gmx.com": true, "gmx.de": true, "mail.com": true, "yandex.com": true, "zoho.com": true, "msn.com": true,
+	return freemail.CompanyDomain(email)
 }

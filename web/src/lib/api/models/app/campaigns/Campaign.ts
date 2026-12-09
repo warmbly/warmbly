@@ -19,6 +19,7 @@ export default interface Campaign {
 
     stop_on_reply: boolean;
     stop_on_meeting: boolean;
+    stop_on_company_reply: boolean;
     open_tracking: boolean;
     link_tracking: boolean;
     text_only: boolean;
