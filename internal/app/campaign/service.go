@@ -160,7 +160,17 @@ type campaignService struct {
 	variants VariantLister
 	// limits resolves the organization's active-campaign ceiling; nil falls back to the hard cap.
 	limits LimitResolver
+	// creationCeiling is the instance-wide daily new-campaign ceiling; nil keeps the compiled default.
+	creationCeiling dailythrottle.CampaignCeiling
 }
+
+// CreationCeilingAware lets main attach the instance's daily new-campaign ceiling.
+type CreationCeilingAware interface {
+	WireCreationCeiling(c dailythrottle.CampaignCeiling)
+}
+
+// WireCreationCeiling makes create and duplicate read the operator's ceiling.
+func (s *campaignService) WireCreationCeiling(c dailythrottle.CampaignCeiling) { s.creationCeiling = c }
 
 // LimitResolver reads the limits the runtime enforces for an organization.
 type LimitResolver interface {

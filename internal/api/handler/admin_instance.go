@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/warmbly/warmbly/internal/api/middleware"
+	"github.com/warmbly/warmbly/internal/app/dailythrottle"
 	"github.com/warmbly/warmbly/internal/app/instancecheck"
 	"github.com/warmbly/warmbly/internal/app/instanceconfig"
 	"github.com/warmbly/warmbly/internal/app/instancesettings"
@@ -27,10 +28,16 @@ func (h *Handler) AdminInstanceConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"entries": instanceconfig.Entries(h.InstanceRuntime)})
 }
 
-// AdminInstanceLimits returns the effective product limits. Every value is a
-// compiled constant, so this exists for visibility, not for editing.
+// AdminInstanceLimits returns the effective product limits. Every value but
+// the daily campaign ceiling is a compiled constant, so this exists for
+// visibility, not for editing.
 func (h *Handler) AdminInstanceLimits(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"groups": instanceconfig.Limits()})
+	var ceiling dailythrottle.CampaignCeiling
+	if h.InstanceSettings != nil {
+		ceiling = h.InstanceSettings
+	}
+	perDay := dailythrottle.NewCampaignsPerDay(c.Request.Context(), ceiling)
+	c.JSON(http.StatusOK, gin.H{"groups": instanceconfig.Limits(perDay)})
 }
 
 // AdminInstanceHealth runs the setup and health checks and returns only the
@@ -159,6 +166,7 @@ func instanceSettingsAuditDetails(doc instancesettings.Document) map[string]any 
 		"sync_backfill_messages":             doc.Sync.BackfillMessages,
 		"sync_daily_messages_mailbox":        doc.Sync.DailyMessagesPerMailbox,
 		"sync_daily_messages_org":            doc.Sync.DailyMessagesPerOrg,
+		"campaigns_daily_new_per_org":        doc.Campaigns.DailyNewPerOrg,
 		"retention_engagement_event_days":    doc.Retention.EngagementEventDays,
 		"retention_form_event_days":          doc.Retention.FormEventDays,
 		"retention_audit_log_days":           doc.Retention.AuditLogDays,

@@ -22,10 +22,11 @@ type LimitGroup struct {
 	Entries []LimitEntry `json:"entries"`
 }
 
-// Limits is the effective-limits document. Every value is a compiled constant
-// from internal/config/constants.go, so this page is read-only by construction:
-// per-organization variance goes through the admin override flow instead.
-func Limits() []LimitGroup {
+// Limits is the effective-limits document. Every value but newCampaignsPerDay
+// (the instance setting, resolved by the caller) is a compiled constant, so this
+// page is read-only by construction: per-organization variance goes through the
+// admin override flow instead.
+func Limits(newCampaignsPerDay int) []LimitGroup {
 	return []LimitGroup{
 		{
 			Title: "Sending",
@@ -71,7 +72,7 @@ func Limits() []LimitGroup {
 		{
 			Title: "Daily creation throttles",
 			Entries: []LimitEntry{
-				{"New campaigns", n(config.DailyThrottleNewCampaigns), "per organization/day", "Resets at UTC midnight. Not raisable per organization."},
+				{"New campaigns", n(newCampaignsPerDay), "per organization/day", "Resets at UTC midnight. Duplicates and copies count. Editable on Instance settings for the whole instance, not raisable per organization."},
 				{"New workspaces", n(config.DailyThrottleNewOrgs), "per owner/day", "Resets at UTC midnight."},
 			},
 		},

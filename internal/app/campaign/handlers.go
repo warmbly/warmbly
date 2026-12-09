@@ -53,11 +53,11 @@ func (s *campaignService) Create(ctx context.Context, userID string, orgID *uuid
 	}
 	canonicalizeCreateCopy(data)
 
-	// Daily creation throttle (config.DailyThrottleNewCampaigns). Caps
-	// per-day new-campaign rate per org so an unlimited plan can't be
+	// Daily creation throttle (instance setting, default config.DailyThrottleNewCampaigns).
+	// Caps per-day new-campaign rate per org so an unlimited plan can't be
 	// abused to ramp instantly. A tool migration is held to its own cap instead.
 	if s.throttle != nil && !migrationCreate(ctx) {
-		if xerr := s.throttle.CheckAndIncrement(ctx, *orgID, dailythrottle.ResourceCampaign, config.DailyThrottleNewCampaigns); xerr != nil {
+		if xerr := s.throttle.CheckAndIncrement(ctx, *orgID, dailythrottle.ResourceCampaign, dailythrottle.NewCampaignsPerDay(ctx, s.creationCeiling)); xerr != nil {
 			return nil, xerr
 		}
 	}
@@ -272,7 +272,7 @@ func (s *campaignService) Duplicate(ctx context.Context, orgID, userID uuid.UUID
 
 	// A copy is a new campaign, so it spends the same daily creation budget.
 	if s.throttle != nil {
-		if xerr := s.throttle.CheckAndIncrement(ctx, orgID, dailythrottle.ResourceCampaign, config.DailyThrottleNewCampaigns); xerr != nil {
+		if xerr := s.throttle.CheckAndIncrement(ctx, orgID, dailythrottle.ResourceCampaign, dailythrottle.NewCampaignsPerDay(ctx, s.creationCeiling)); xerr != nil {
 			return nil, xerr
 		}
 	}

@@ -32,6 +32,11 @@ const STORE_PRICING_KEY = ["admin", "store", "pricing"];
 const TTL_MIN_HOURS = 1;
 const TTL_MAX_HOURS = 48;
 
+// Daily new-campaign ceiling, mirroring internal/config/constants.go.
+const CAMPAIGNS_PER_DAY_DEFAULT = 20;
+const CAMPAIGNS_PER_DAY_MIN = 1;
+const CAMPAIGNS_PER_DAY_MAX = 100000;
+
 // Sending-domain authentication grace, mirroring internal/app/instancesettings.
 const AUTH_GRACE_MIN_HOURS = 1;
 const AUTH_GRACE_MAX_HOURS = 720;
@@ -572,6 +577,7 @@ interface FormState {
     ttlHours: string;
     allowInvitedSignup: boolean;
     sync: Record<SyncFieldKey, string>;
+    campaignsPerDay: string;
     retention: Record<RetentionFieldKey, string>;
     tracking: Record<TrackingFieldKey, string>;
     placement: Record<PlacementFieldKey, string>;
@@ -597,6 +603,7 @@ function toForm(s: InstanceSettings): FormState {
             fullCheckMin: String(syncSetting(s.sync, "full_check_min_minutes")),
             fullCheckMax: String(syncSetting(s.sync, "full_check_max_minutes")),
         },
+        campaignsPerDay: String(s.campaigns?.daily_new_per_org ?? CAMPAIGNS_PER_DAY_DEFAULT),
         retention: {
             engagementDays: String(s.retention.engagement_event_days),
             formDays: String(s.retention.form_event_days),
@@ -707,6 +714,8 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
             form.authGraceHours !== String(server.deliverability.auth_grace_hours) ||
             form.autoVendorReconnect !== (server.mailbox_signin?.auto_vendor_reconnect ?? true) ||
             form.premiumPoolEnabled !== (server.warmup?.premium_pool_enabled ?? true) ||
+            form.campaignsPerDay !==
+                String(server.campaigns?.daily_new_per_org ?? CAMPAIGNS_PER_DAY_DEFAULT) ||
             retentionDirty ||
             trackingDirty ||
             placementDirty ||
@@ -724,6 +733,8 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
         form !== null &&
         SYNC_FIELDS.every((f) => syncFieldValid(form.sync[f.key], f.min, f.max)) &&
         fullCheckOrdered;
+    const campaignsPerDayValid =
+        form !== null && syncFieldValid(form.campaignsPerDay, CAMPAIGNS_PER_DAY_MIN, CAMPAIGNS_PER_DAY_MAX);
     const retentionValid =
         form !== null &&
         RETENTION_FIELDS.every((f) => syncFieldValid(form.retention[f.key], f.min, RETENTION_MAX_DAYS));
@@ -779,6 +790,12 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
             );
             return;
         }
+        if (!campaignsPerDayValid) {
+            toast.error(
+                `New campaigns per day must be a whole number between ${CAMPAIGNS_PER_DAY_MIN} and ${CAMPAIGNS_PER_DAY_MAX.toLocaleString()}`,
+            );
+            return;
+        }
         if (!retentionValid) {
             toast.error(
                 `Every retention window must be a whole number of days up to ${RETENTION_MAX_DAYS.toLocaleString()}, and not below the floor shown under it`,
@@ -824,6 +841,7 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
                 full_check_min_minutes: Number(form.sync.fullCheckMin),
                 full_check_max_minutes: Number(form.sync.fullCheckMax),
             },
+            campaigns: { daily_new_per_org: Number(form.campaignsPerDay) },
             retention: {
                 engagement_event_days: Number(form.retention.engagementDays),
                 form_event_days: Number(form.retention.formDays),
@@ -1007,6 +1025,22 @@ export function SettingsTab({ onDirtyChange, onSwitchTab }: SettingsTabProps) {
                                 }
                             />
                         ))}
+                    </SettingsGroup>
+
+                    <SettingsGroup
+                        title="Campaigns"
+                        description="How fast a workspace may create campaigns. The ceiling applies to every organization on this instance alike; no organization override raises it. Sending is still bounded by each mailbox's daily limit, warmup and the organization's daily send cap, so this only decides how finely the same volume can be split."
+                    >
+                        <NumberRow
+                            id="campaigns-per-day"
+                            label="New campaigns per organization per day"
+                            help="Counted per UTC day, including duplicates and copies from another workspace. An import from another tool has its own cap and does not count."
+                            range={`Between ${CAMPAIGNS_PER_DAY_MIN} and ${CAMPAIGNS_PER_DAY_MAX.toLocaleString()}. Default ${CAMPAIGNS_PER_DAY_DEFAULT}.`}
+                            value={form.campaignsPerDay}
+                            onChange={(v) => setForm({ ...form, campaignsPerDay: v })}
+                            valid={campaignsPerDayValid}
+                            error={`Enter a whole number between ${CAMPAIGNS_PER_DAY_MIN} and ${CAMPAIGNS_PER_DAY_MAX.toLocaleString()}.`}
+                        />
                     </SettingsGroup>
 
                     <SettingsGroup

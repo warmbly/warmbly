@@ -40,6 +40,8 @@ type Service interface {
 	AllowInvitedSignup(ctx context.Context) bool
 	// SyncBudget is the mailbox sync fair-use section, already normalized.
 	SyncBudget(ctx context.Context) Sync
+	// NewCampaignsPerDay is the instance-wide daily campaign creation ceiling per organization.
+	NewCampaignsPerDay(ctx context.Context) int
 	// RetentionWindows is the event-log retention section, already normalized.
 	// The retention sweeps read it on every pass, so an edit takes effect on
 	// the next one rather than at the next restart.
@@ -152,6 +154,12 @@ func (s *service) SyncBudget(ctx context.Context) Sync {
 	sync := s.Get(ctx).Sync
 	sync.Normalize()
 	return sync
+}
+
+func (s *service) NewCampaignsPerDay(ctx context.Context) int {
+	c := s.Get(ctx).Campaigns
+	c.Normalize()
+	return c.DailyNewPerOrg
 }
 
 func (s *service) RetentionWindows(ctx context.Context) Retention {

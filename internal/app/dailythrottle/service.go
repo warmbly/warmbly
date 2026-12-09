@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/observability/errs"
@@ -32,6 +33,24 @@ const (
 	ResourceOrg           Resource = "org"
 	ResourceScheduledSend Resource = "scheduled_send"
 )
+
+// CampaignCeiling reads the operator's instance-wide daily campaign ceiling;
+// instancesettings.Service satisfies it.
+type CampaignCeiling interface {
+	NewCampaignsPerDay(ctx context.Context) int
+}
+
+// NewCampaignsPerDay is the ceiling every campaign creation path enforces:
+// the instance setting when wired, the compiled default otherwise.
+func NewCampaignsPerDay(ctx context.Context, c CampaignCeiling) int {
+	if c == nil {
+		return config.DailyThrottleNewCampaigns
+	}
+	if v := c.NewCampaignsPerDay(ctx); v > 0 {
+		return v
+	}
+	return config.DailyThrottleNewCampaigns
+}
 
 type Service interface {
 	// CheckAndIncrement bumps the counter for (scope, resource, today)
