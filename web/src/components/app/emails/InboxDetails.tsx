@@ -516,6 +516,11 @@ function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsume
                 }
                 return next as unknown as Inbox;
             });
+            // A server from before the flag ignores it and answers without the field.
+            if ("external_warmup" in patch && !("external_warmup" in saved)) {
+                toast.error("Saved, but \"Warmed by another service\" is not available on this server yet. Try again in a few minutes.");
+                return;
+            }
             toast.success("Mailbox updated");
         } catch (e) {
             toast.error(buildError(e as AppError));
