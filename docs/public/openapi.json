@@ -25361,7 +25361,7 @@
       "get": {
         "operationId": "mailbox_imports_list",
         "summary": "List mailbox imports",
-        "description": "The workspace's imports, newest first. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The workspace's imports, newest first. Scope WRITE_EMAILS, org permission manage_emails.",
         "tags": [
           "mailboxes"
         ],
@@ -25436,7 +25436,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid session token.",
+            "description": "Missing or invalid session token, API key or OAuth token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25446,7 +25446,7 @@
             }
           },
           "403": {
-            "description": "Missing manage_emails permission, or called with an API key.",
+            "description": "Missing the WRITE_EMAILS scope or the manage_emails permission, or api_key_mailbox_limited (an API key limited to some mailboxes).",
             "content": {
               "application/json": {
                 "schema": {
@@ -25636,7 +25636,7 @@
       "get": {
         "operationId": "mailbox_imports_rows",
         "summary": "List an import's rows",
-        "description": "An import's rows by line, filtered by status (comma-separated) and cause. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "An import's rows by line, filtered by status (comma-separated) and cause. Scope WRITE_EMAILS, org permission manage_emails.",
         "tags": [
           "mailboxes"
         ],
@@ -25735,7 +25735,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid session token.",
+            "description": "Missing or invalid session token, API key or OAuth token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25745,7 +25745,7 @@
             }
           },
           "403": {
-            "description": "Missing manage_emails permission, or called with an API key.",
+            "description": "Missing the WRITE_EMAILS scope or the manage_emails permission, or api_key_mailbox_limited (an API key limited to some mailboxes).",
             "content": {
               "application/json": {
                 "schema": {
@@ -26243,7 +26243,7 @@
       "get": {
         "operationId": "mailbox_vendors_list",
         "summary": "List inbox vendor connections",
-        "description": "The workspace's vendor connections with status, last error and mailbox count. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The workspace's vendor connections with status, last error and mailbox count. Scope WRITE_EMAILS, org permission manage_emails.",
         "tags": [
           "mailboxes"
         ],
@@ -26285,7 +26285,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid session token.",
+            "description": "Missing or invalid session token, API key or OAuth token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26295,7 +26295,7 @@
             }
           },
           "403": {
-            "description": "Missing manage_emails permission, or called with an API key.",
+            "description": "Missing the WRITE_EMAILS scope or the manage_emails permission, or api_key_mailbox_limited (an API key limited to some mailboxes).",
             "content": {
               "application/json": {
                 "schema": {
@@ -26585,7 +26585,7 @@
       "get": {
         "operationId": "mailbox_vendors_mailboxes",
         "summary": "List a vendor account's mailboxes",
-        "description": "Each mailbox is marked connected when already in the workspace. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Each mailbox is marked connected when already in the workspace. Scope WRITE_EMAILS, org permission manage_emails.",
         "tags": [
           "mailboxes"
         ],
@@ -26639,7 +26639,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid session token.",
+            "description": "Missing or invalid session token, API key or OAuth token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26649,7 +26649,7 @@
             }
           },
           "403": {
-            "description": "Missing manage_emails permission, or called with an API key, or agency_vendor_staff_only (a connection from an agency vendor account, and the caller is not on that agency's staff).",
+            "description": "Missing the WRITE_EMAILS scope or the manage_emails permission, or agency_vendor_staff_only (a connection from an agency vendor account, and the caller is not on that agency's staff), or api_key_mailbox_limited (an API key limited to some mailboxes).",
             "content": {
               "application/json": {
                 "schema": {
@@ -26685,7 +26685,7 @@
       "post": {
         "operationId": "mailbox_vendors_import",
         "summary": "Import a vendor account's mailboxes",
-        "description": "mailbox_ids or all, plus import options. Each call creates a new import; a repeat finds the first run's mailboxes connected and updates (or skips) them. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "mailbox_ids or all, plus import options. A repeat with the same Idempotency-Key returns the first import for 24 hours. Without one, a repeat naming mailbox_ids creates a new import that finds the first run's mailboxes connected and updates (or skips) them; all selects only mailboxes not yet connected, so once every one is connected a repeat answers 400 `mailbox_import_empty`. Each mailbox's password is read from the vendor, so the body carries none: an API key or OAuth token that sends `options.shared_password`, or any other credential-named field (such as `password`, `api_key` or a name ending in `_password`, `_token` or `_secret`), is refused with `mailbox_vendor_import_credential_requires_session`. Scope WRITE_EMAILS, org permission manage_emails.",
         "tags": [
           "mailboxes"
         ],
@@ -26704,6 +26704,9 @@
               "format": "uuid"
             },
             "description": "Connection id."
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
@@ -26738,7 +26741,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid session token.",
+            "description": "Missing or invalid session token, API key or OAuth token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26748,7 +26751,7 @@
             }
           },
           "403": {
-            "description": "Missing manage_emails permission, or called with an API key, or agency_vendor_staff_only (a connection from an agency vendor account, and the caller is not on that agency's staff).",
+            "description": "Missing the WRITE_EMAILS scope or the manage_emails permission, or agency_vendor_staff_only (a connection from an agency vendor account, and the caller is not on that agency's staff), or mailbox_vendor_import_credential_requires_session (an API key or OAuth token sent shared_password or another credential), or api_key_mailbox_limited (an API key limited to some mailboxes).",
             "content": {
               "application/json": {
                 "schema": {

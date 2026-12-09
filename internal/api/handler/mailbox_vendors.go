@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/warmbly/warmbly/internal/api/middleware"
+	"github.com/warmbly/warmbly/internal/app/apicatalog"
 	"github.com/warmbly/warmbly/internal/app/vendorconn"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -139,6 +142,25 @@ func (h *Handler) ListMailboxVendorMailboxes(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": boxes})
 }
 
+var errVendorImportMailboxLimited = errx.NewWithIdentifier(errx.Forbidden, apiKeyMailboxLimited,
+	"This API key is limited to some mailboxes, and inbox vendor imports reach the whole workspace. Use a key without mailbox limits.")
+
+// RefuseMailboxLimitedKey keeps a key held to some mailboxes off the workspace-wide vendor import routes.
+func (h *Handler) RefuseMailboxLimitedKey() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if keyMailboxLimited(c) {
+			errx.JSON(c, errVendorImportMailboxLimited)
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// errVendorImportCredential refuses a credential-shaped field in a vendor import from anything but a dashboard session.
+var errVendorImportCredential = errx.NewWithIdentifier(errx.Forbidden, "mailbox_vendor_import_credential_requires_session",
+	"an API key or OAuth token imports vendor mailboxes without shared_password or any other credential; each password is read from the vendor")
+
 // ImportMailboxVendorMailboxes is POST /emails/vendors/:id/import: a background
 // import of the picked mailboxes. Repeating it updates what the first connected.
 func (h *Handler) ImportMailboxVendorMailboxes(c *gin.Context) {
@@ -146,9 +168,19 @@ func (h *Handler) ImportMailboxVendorMailboxes(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req vendorconn.ImportInput
-	if err := c.ShouldBindJSON(&req); err != nil {
+	raw, err := io.ReadAll(c.Request.Body)
+	if err != nil {
 		errx.Handle(c, errx.ErrInvalid)
+		return
+	}
+	var req vendorconn.ImportInput
+	if json.Unmarshal(raw, &req) != nil {
+		errx.Handle(c, errx.ErrInvalid)
+		return
+	}
+	// The decoded field is checked as well as every raw key, so no spelling or repeated key binds a password unseen.
+	if middleware.GetAuthType(c) != middleware.AuthTypeJWT && (req.Options.SharedPassword != "" || apicatalog.NamesSecret(raw)) {
+		errx.Handle(c, errVendorImportCredential)
 		return
 	}
 	imp, xerr := h.VendorConnService.Import(c.Request.Context(), orgID, userID, id, req)

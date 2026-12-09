@@ -63,6 +63,10 @@ A provider API key is separate from a Warmbly credential. For [CompanyEnrich](/g
 
 Some changes ask a dashboard session to have confirmed the account holder in the last five minutes; see [actions that need a recent confirmation](/api/endpoints/#actions-that-need-a-recent-confirmation). An API key or an OAuth access token presents its credential on every call, so it passes that check. It still needs the route's scope, and the member it acts for still needs the matching role permission. For example, a key with `MANAGE_STORE` can [pay for a store order](/api/endpoints/#domains-and-mailboxes), renew a domain or cancel a mailbox without a confirmation step, but only while the member behind it holds `manage_billing`, which is checked on every request.
 
+### Routes that take a credential
+
+Routes that take a mailbox password or an inbox vendor key answer only a dashboard session, so the secret is entered and sealed in the dashboard rather than held by a script or an agent. The [Partnership connect routes](/api/endpoints/#mailbox-connect-partnership), under `CONNECT_EMAILS`, are the exception. Once an inbox vendor connection exists, importing from it takes no credential, so an API key or OAuth token with `WRITE_EMAILS` can list the connections and their mailboxes, import them and follow the import. A body that carries `options.shared_password` or another credential is refused with `403` `mailbox_vendor_import_credential_requires_session`. See [inbox vendor imports](/api/endpoints/#inbox-vendor-imports).
+
 ## Verifying a credential
 
 To check that a credential is valid and see who it belongs to, call `GET /v1/me`. It works with an API key, an OAuth access token, or a dashboard session, requires no specific permission, and returns the caller's identity:
@@ -278,6 +282,7 @@ A restricted key only reaches those mailboxes and their mail, and naming any oth
 - **Campaigns and analytics.** A sender pool (`senders` on `POST /campaigns`, `PUT /campaigns/:id/senders`) may only name listed mailboxes, `GET /analytics/accounts` lists only them, and `GET /analytics/accounts/:id` refuses any other. The key's campaigns use an explicit sender list (`sender_strategy` `explicit`): a pool resolved from mailbox tags, setting `email_tag_ids` or `email_tags`, or starting a campaign whose pool is not an explicit list of the key's mailboxes answers `403` with code `api_key_mailbox_limited`.
 - **Advisor.** Applying or undoing a fix is refused when the fix changes another mailbox.
 - **AI tools.** `/ai/tools` and `/mcp` act across the whole workspace, so a restricted key is refused there with code `api_key_mailbox_limited`. Use the REST endpoints, which apply the limit.
+- **Inbox vendor imports.** Importing from an inbox vendor connection and listing imports reach the whole workspace, so a restricted key is refused on [those routes](/api/endpoints/#inbox-vendor-imports) with code `api_key_mailbox_limited`.
 
 ## Key expiration
 

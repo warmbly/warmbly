@@ -201,6 +201,7 @@ One vendor account lists up to 10,000 mailboxes.
 - **A refused key marks the connection.** A key the vendor accepts but that reaches no workspace is refused with `mailbox_vendor_no_workspace`, since there is nothing to list. When the vendor stops accepting the key, the connection shows as invalid with the vendor's reason, and rows that needed it fail as `vendor_unauthorized` until the key is updated.
 - **Deleting the connection keeps the mailboxes.** They stay connected and keep sending; they are no longer reconnected automatically when the vendor rotates a password.
 - **An agency can hold the account for its clients.** A connection tagged **Agency** was made from an account [the agency holds](/guides/agencies/#vendor-accounts-held-by-the-agency). Only the agency's staff list or import its mailboxes, and its key is changed at the agency, not here.
+- **A script or agent can import once the connection exists.** Connect the vendor account in the dashboard once. After that, an API key or OAuth token with `WRITE_EMAILS` can list the connection's mailboxes, import them with `settings` such as `daily_limit`, `min_wait` and `warmup`, and follow the import, with no password in the request. A body that carries `shared_password` or any other credential is refused. See [inbox vendor imports](/api/endpoints/#inbox-vendor-imports).
 
 </Fold>
 
@@ -442,7 +443,7 @@ The saved column mappings and vendor connections travel with a [workspace export
 
 ## API
 
-The import is available to a signed-in session under `/emails/imports`, never to an API key, because it carries passwords. Vendor connections (`/emails/vendors`), admin grants (`/emails/grants`) and sending domains (`/emails/domains`) are session-only for the same reason. See [endpoints](/api/endpoints/#jwt-only) for the routes. `POST /emails/onboarding/smtp-imap/bulk` remains for connecting up to 50 SMTP and IMAP mailboxes in one synchronous call.
+The import is available to a signed-in session under `/emails/imports`, never to an API key, because it carries passwords. Making and changing vendor connections (`/emails/vendors`), admin grants (`/emails/grants`) and sending domains (`/emails/domains`) are session-only for the same reason. See [endpoints](/api/endpoints/#jwt-only) for the routes. Importing from a vendor connection the workspace already holds takes no password, so an API key or OAuth token with `WRITE_EMAILS` can list the connections and their mailboxes, start the import and read the import list and its rows; see [inbox vendor imports](/api/endpoints/#inbox-vendor-imports). `POST /emails/onboarding/smtp-imap/bulk` remains for connecting up to 50 SMTP and IMAP mailboxes in one synchronous call.
 
 </Fold>
 

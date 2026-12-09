@@ -947,3 +947,5 @@ Four more route families connect and set up mailboxes in bulk. Like onboarding t
 | `/emails/domains` | Set a tracking host and a root redirect per [sending domain](/guides/sending-domains/), directly or through the inbox vendor that holds the domain |
 
 Every route, with its body and retry behavior, is listed under [JWT only](/api/endpoints/#jwt-only).
+
+Importing from an inbox vendor connection the workspace already holds takes no credential, so an API key or OAuth token with `WRITE_EMAILS` can do it: `GET /emails/vendors`, `GET /emails/vendors/:id/mailboxes`, `POST /emails/vendors/:id/import`, then `GET /emails/imports` and `GET /emails/imports/:id/rows` to follow it. The import body names `mailbox_ids` or `all` and `options` such as `settings`; each mailbox's password is read from the vendor. A body from a key or token that carries `options.shared_password`, or any other credential, is refused with `403` `mailbox_vendor_import_credential_requires_session`. Making the connection itself stays in the dashboard. See [inbox vendor imports](/api/endpoints/#inbox-vendor-imports).

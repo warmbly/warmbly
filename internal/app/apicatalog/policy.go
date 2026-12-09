@@ -1,6 +1,11 @@
 package apicatalog
 
-import "strings"
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"unicode"
+)
 
 // blockedAreas are API areas an agent never calls through the bridge. Each has
 // a dashboard flow or a dedicated tool that keeps its secrets out of the conversation.
@@ -38,6 +43,50 @@ var credentialOperations = map[string]bool{
 }
 
 const credentialReason = "takes a credential; enter it in the dashboard, where it is sealed rather than kept in a conversation"
+
+// sessionCredentialOperations take a credential-shaped field only from a dashboard session, so an agent calls them without one.
+var sessionCredentialOperations = map[string]bool{
+	"POST /emails/vendors/{id}/import": true,
+}
+
+// RefusesCredentials reports whether an agent must call this operation with no credential-shaped field in its body.
+func (o *Operation) RefusesCredentials() bool { return sessionCredentialOperations[o.Key()] }
+
+// NamesSecret reports whether a JSON body has a credential-shaped key anywhere within it.
+// It reads the raw token stream, so a key repeated later in the same object cannot hide an earlier one.
+func NamesSecret(raw []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var inObject []bool
+	expectKey := false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			switch t {
+			case '{':
+				inObject = append(inObject, true)
+				expectKey = true
+				continue
+			case '[':
+				inObject = append(inObject, false)
+			case '}', ']':
+				inObject = inObject[:len(inObject)-1]
+			}
+		case string:
+			if expectKey {
+				if SecretField(t) {
+					return true
+				}
+				expectKey = false
+				continue
+			}
+		}
+		expectKey = len(inObject) > 0 && inObject[len(inObject)-1]
+	}
+}
 
 // readPosts take their filters in a body but change nothing, so they run without approval.
 var readPosts = map[string]bool{
@@ -86,7 +135,7 @@ func (c *Catalog) classify(o *Operation) (Kind, string) {
 		if _, json := content["application/json"]; !json && len(content) > 0 {
 			return kind, "takes a file upload; upload it in the dashboard"
 		}
-		if credentialOperations[o.Key()] || c.takesSecret(jsonSchema(body), 5, nil) {
+		if credentialOperations[o.Key()] || (!o.RefusesCredentials() && c.takesSecret(jsonSchema(body), 5, nil)) {
 			return kind, credentialReason
 		}
 	}
@@ -128,9 +177,20 @@ func (c *Catalog) takesSecret(v any, depth int, stack []string) bool {
 	return false
 }
 
+// foldKeyRune folds a rune the way encoding/json matches object keys to struct fields, so "ſ" or "K" read as "s" or "k".
+func foldKeyRune(r rune) rune {
+	m := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		if f < m {
+			m = f
+		}
+	}
+	return unicode.ToLower(m)
+}
+
 // SecretField reports whether a JSON field name holds a credential.
 func SecretField(name string) bool {
-	k := strings.ToLower(name)
+	k := strings.Map(foldKeyRune, name)
 	switch k {
 	case "secret", "password", "token", "api_key", "apikey", "key_value", "raw_key", "credentials", "private_key", "inbound_url", "signing_key":
 		return true
