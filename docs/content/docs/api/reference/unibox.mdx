@@ -334,6 +334,7 @@ Sends or schedules a reply or a forward from any mailbox in the organization. Th
 | `send_mode` | string | No | `instant` (default), `smart` (next mailbox gap), or `scheduled` (use `scheduled_at`). |
 | `scheduled_at` | string | No | RFC 3339 timestamp. Required when `send_mode` is `scheduled`; must be in the future. |
 | `forward_message_id` | string | No | UUID of a stored message (the `id` from `GET /unibox/:id`) to forward. See [Forwarding a message](#forwarding-a-message). |
+| `attachment_ids` | string[] | No | Up to 5 files from [`POST /unibox/attachments`](#upload-an-attachment), sent with the reply in the order named. Together they may total at most 15 MB. |
 
 ```json
 {
@@ -358,6 +359,8 @@ Sends or schedules a reply or a forward from any mailbox in the organization. Th
 ```
 
 Instant sends are held for the sender's undo window (5 to 120 seconds, default 30) before they actually leave, so `scheduled_at` is that far in the future. Within the window the send can still be cancelled with `DELETE /unibox/scheduled/:task_id`.
+
+Every id in `attachment_ids` is checked before anything is queued: an id the workspace does not own answers `404` with `code: "attachment_not_found"`, more than 5 files `400` `too_many_attachments`, and more than 15 MB together `400` `attachments_too_large`. The files are read again when the send goes out. If one has been removed by then, the send is refused and fails with a notice instead of going out without it.
 
 A reply to an address on the workspace [suppression list](/guides/unsubscribe/#the-suppression-list), directly or through its domain, answers `400` with `code: "recipient_suppressed"` and a `message` naming the address, and nothing is queued. A forward is not checked against the list.
 
@@ -391,6 +394,30 @@ Forwarding discloses the message, so it takes `READ_UNIBOX` as well as `WRITE_UN
   "subject": "Fwd: Following up on pricing",
   "body_plain": "Can you take a look at this?",
   "forward_message_id": "7f8e9d0c-1b2a-4c3d-9e8f-0a1b2c3d4e5f"
+}
+```
+
+## Upload an attachment
+
+`POST /unibox/attachments`
+
+Stores one file for the workspace, to send with a reply (`attachment_ids` on [`POST /unibox/reply`](#reply-from-the-inbox)) or with an [inbox agent](/guides/inbox-agent/) draft (`attachment_ids` on `PUT /unibox/ai-drafts/by-thread`). Send it as multipart form data in a `file` field. Requires an active organization. Auth: **Scope** `WRITE_UNIBOX` · **Org permission** `access_unibox`.
+
+The file must be one of the [campaign attachment formats](/guides/campaigns/#campaign-attachments), with content that matches its name: PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP or ZIP, up to 15 MB. Anything else answers `400` `invalid_attachment` and nothing is stored. The file counts toward the workspace's storage quota, like campaign attachments and email images; a file that would pass the quota answers `400` `storage_limit_reached`.
+
+The file belongs to the workspace, not to a conversation, and nothing is sent until a reply or an approved draft names its `id`. The same file can go with more than one reply. Uploading does not attach it to anything, and a file no reply uses keeps counting toward the quota.
+
+### Response
+
+`201 Created`
+
+```json
+{
+  "id": "0c9b8a7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d",
+  "filename": "mockup.pdf",
+  "size": 482113,
+  "mime_type": "application/pdf",
+  "created_at": "2026-12-09T20:40:00Z"
 }
 ```
 
