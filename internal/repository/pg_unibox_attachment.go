@@ -16,7 +16,8 @@ type UniboxAttachmentRepository interface {
 	// stays within the limit, under the same lock as every other quota writer.
 	CreateWithinQuota(ctx context.Context, att *models.UniboxAttachment, limitFn StorageLimitFunc) (created bool, used, limit int64, err error)
 	// ListByIDs returns the organization's files among ids, in the order named.
-	// Ids that are not the organization's are absent from the result.
+	// Ids that are not the organization's, or whose object key is outside its
+	// unibox-attachments/<org>/ prefix, are absent from the result.
 	ListByIDs(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]models.UniboxAttachment, error)
 }
 
@@ -83,6 +84,11 @@ func (r *uniboxAttachmentRepository) ListByIDs(ctx context.Context, orgID uuid.U
 		var a models.UniboxAttachment
 		if err := scanUniboxAttachment(rows, &a); err != nil {
 			return nil, err
+		}
+		// A row whose key leaves the organization's own prefix (an imported row
+		// can carry any key) is treated as absent, so its object is never sent.
+		if !a.OwnedBy(orgID) {
+			continue
 		}
 		byID[a.ID] = a
 	}

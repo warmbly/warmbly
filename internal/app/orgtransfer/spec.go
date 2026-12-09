@@ -1,6 +1,8 @@
 package orgtransfer
 
 import (
+	"strings"
+
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -47,6 +49,20 @@ const (
 type BlobColumn struct {
 	Column string
 	Kind   BlobKind
+	// OrgPrefix, when set, is the object prefix the key must sit under,
+	// followed by the row's own organization_id: <OrgPrefix><org>/<name>. A key
+	// anywhere else is left out of the archive, since the row's organization
+	// scope alone does not prove the object is that organization's.
+	OrgPrefix string
+}
+
+// ownsKey reports whether key may travel for a row of orgID.
+func (bc BlobColumn) ownsKey(key, orgID string) bool {
+	if bc.OrgPrefix == "" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(key, bc.OrgPrefix+orgID+"/")
+	return ok && orgID != "" && rest != "" && !strings.Contains(rest, "/") && !strings.Contains(rest, "..")
 }
 
 // SecretColumn is one encrypted-at-rest column.
@@ -899,7 +915,7 @@ var Tables = []Table{
 		Scope: scopeOrg,
 		Note: "Files uploaded for unibox replies and agent drafts. Bytes travel and are restored privately under this workspace's " +
 			"prefix; a reply or draft names them by id, so one imported without the inbox group refuses to send rather than going out without its files.",
-		Blobs: []BlobColumn{{Column: "s3_key", Kind: BlobKindKey}},
+		Blobs: []BlobColumn{{Column: "s3_key", Kind: BlobKindKey, OrgPrefix: models.UniboxAttachmentKeyPrefix}},
 	},
 	{
 		Name: "inbox_tag_results", Group: models.OrgDataGroupInbox,

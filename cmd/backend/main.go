@@ -2124,10 +2124,15 @@ func main() {
 		)
 		tasksService.SetUnsubscribeLinks(unsubSigner, unsubscribeLinkRepository)
 		// Files a unibox reply or approved agent draft names: checked when the
-		// send is queued and resolved again when the worker sends it.
+		// send is queued and resolved again when the worker sends it. Every
+		// backend of this release reads them; accepting new ones waits for
+		// UNIBOX_ATTACHMENTS=true, set once no previous-release backend remains,
+		// because that release would send such a reply without its files.
 		tasksService.SetUniboxAttachments(uniboxAttachmentRepoForHandler)
-		if aware, ok := emailSendService.(emailsend.AttachmentsAware); ok {
-			aware.WireAttachments(uniboxAttachmentRepoForHandler)
+		if uniboxAttachmentsEnabled() {
+			if aware, ok := emailSendService.(emailsend.AttachmentsAware); ok {
+				aware.WireAttachments(uniboxAttachmentRepoForHandler)
+			}
 		}
 		mailboxConnectService = mailboxconnect.New(repository.NewMailboxConnectLinkRepository(primaryDB.Pool), emailService, tasksService,
 			organizationService, connectDescriber{orgs: organizationService, apps: mailboxOAuthAppService}, cache, oauthPublicBaseURL(apiCfg.Hostname))
@@ -3189,13 +3194,15 @@ func main() {
 		OrgRepo:                organizationRepoForHandler,
 		AttachmentRepo:         attachmentRepoForHandler,
 		UniboxAttachmentRepo:   uniboxAttachmentRepoForHandler,
-		EmailImageRepo:         emailImageRepoForHandler,
-		StorageBackendRepo:     storageBackendRepo,
-		FleetNodeRepo:          fleetNodeRepo,
-		FleetSettingsRepo:      fleetSettingsRepo,
-		FleetNodes:             fleetNodeService,
-		NodeScope:              nodeScopeService,
-		KeyStatusDB:            keyStatusDB,
+		// Uploads and attachment_ids are refused until UNIBOX_ATTACHMENTS=true.
+		UniboxAttachmentsEnabled: uniboxAttachmentsEnabled(),
+		EmailImageRepo:           emailImageRepoForHandler,
+		StorageBackendRepo:       storageBackendRepo,
+		FleetNodeRepo:            fleetNodeRepo,
+		FleetSettingsRepo:        fleetSettingsRepo,
+		FleetNodes:               fleetNodeService,
+		NodeScope:                nodeScopeService,
+		KeyStatusDB:              keyStatusDB,
 
 		// Danger zone
 		DangerZoneService:  dangerZoneService,

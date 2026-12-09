@@ -16,6 +16,13 @@ import (
 // ceilings once base64 is counted, so a reply never grows past a single file.
 const MaxAttachmentTotalBytes int64 = attachmenttype.MaxBytes
 
+// ErrAttachmentsUnavailable refuses files on a server that does not accept
+// them yet (UNIBOX_ATTACHMENTS is off), before anything is stored or queued.
+func ErrAttachmentsUnavailable() *errx.Error {
+	return errx.NewWithIdentifier(errx.ServiceUnavailable, "attachments_unavailable",
+		"attachments on unibox replies are not enabled on this server")
+}
+
 // ResolveAttachments checks that ids name at most MaxUniboxAttachments distinct
 // files of the organization, totalling at most MaxAttachmentTotalBytes, and
 // returns them in the order named. Any id the organization does not own is
@@ -27,7 +34,12 @@ func ResolveAttachments(ctx context.Context, lookup AttachmentLookup, orgID uuid
 	seen := make(map[uuid.UUID]bool, len(ids))
 	unique := make([]uuid.UUID, 0, len(ids))
 	for _, id := range ids {
-		if id == uuid.Nil || seen[id] {
+		// The zero id names no file; refusing it, like any unknown id, keeps a
+		// reply from going out without the file the caller meant.
+		if id == uuid.Nil {
+			return nil, errx.NewWithIdentifier(errx.NotFound, "attachment_not_found", "attachment not found")
+		}
+		if seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -38,7 +50,7 @@ func ResolveAttachments(ctx context.Context, lookup AttachmentLookup, orgID uuid
 			fmt.Sprintf("a reply can carry at most %d attachments", models.MaxUniboxAttachments))
 	}
 	if lookup == nil {
-		return nil, errx.New(errx.ServiceUnavailable, "attachments are not available")
+		return nil, ErrAttachmentsUnavailable()
 	}
 	atts, err := lookup.ListByIDs(ctx, orgID, unique)
 	if err != nil {

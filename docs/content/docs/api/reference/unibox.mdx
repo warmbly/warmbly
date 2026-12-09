@@ -405,6 +405,8 @@ Stores one file for the workspace, to send with a reply (`attachment_ids` on [`P
 
 The file must be one of the [campaign attachment formats](/guides/campaigns/#campaign-attachments), with content that matches its name: PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP or ZIP, up to 15 MB. Anything else answers `400` `invalid_attachment` and nothing is stored. The file counts toward the workspace's storage quota, like campaign attachments and email images; a file that would pass the quota answers `400` `storage_limit_reached`.
 
+A self-hosted server accepts files only once its operator sets [`UNIBOX_ATTACHMENTS`](/development/configuration/#storage). Until then this endpoint, and `attachment_ids` anywhere, answer `503` `attachments_unavailable` and nothing is stored or queued.
+
 The file belongs to the workspace, not to a conversation, and nothing is sent until a reply or an approved draft names its `id`. The same file can go with more than one reply. Uploading does not attach it to anything, and a file no reply uses keeps counting toward the quota.
 
 ### Response

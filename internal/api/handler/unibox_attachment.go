@@ -17,11 +17,21 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/warmbly/warmbly/internal/api/middleware"
+	"github.com/warmbly/warmbly/internal/app/emailsend"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/storage"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/attachmenttype"
 )
+
+// uniboxAttachmentLookup is the store new files are checked against, or nil
+// while this server does not accept them (UNIBOX_ATTACHMENTS off).
+func (h *Handler) uniboxAttachmentLookup() emailsend.AttachmentLookup {
+	if !h.UniboxAttachmentsEnabled || h.UniboxAttachmentRepo == nil {
+		return nil
+	}
+	return h.UniboxAttachmentRepo
+}
 
 // UploadUniboxAttachment — POST /unibox/attachments (multipart "file")
 func (h *Handler) UploadUniboxAttachment(c *gin.Context) {
@@ -37,8 +47,8 @@ func (h *Handler) UploadUniboxAttachment(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.ServiceUnavailable, "object storage not configured"))
 		return
 	}
-	if h.UniboxAttachmentRepo == nil || h.AttachmentRepo == nil || h.FeatureGateService == nil {
-		errx.JSON(c, errx.New(errx.ServiceUnavailable, "attachments are not available"))
+	if h.uniboxAttachmentLookup() == nil || h.AttachmentRepo == nil || h.FeatureGateService == nil {
+		errx.JSON(c, emailsend.ErrAttachmentsUnavailable())
 		return
 	}
 	// API keys carry no user; the file then belongs to the workspace alone.
@@ -95,7 +105,7 @@ func (h *Handler) UploadUniboxAttachment(c *gin.Context) {
 		return
 	}
 
-	key := models.UniboxAttachmentObjectKey(*orgID, filename)
+	key := models.UniboxAttachmentObjectKey(*orgID)
 	if err := h.Storage.Put(c.Request.Context(), key, bytes.NewReader(body), storage.DownloadType(validated.MIME)); err != nil {
 		errx.JSON(c, errx.InternalError())
 		return

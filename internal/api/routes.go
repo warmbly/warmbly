@@ -14,6 +14,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/attachmenttype"
 )
 
 // splitCSV parses a comma-separated env list, dropping empty entries.
@@ -350,10 +351,11 @@ func Run(
 	r.Use(middleware.QueryValidation())
 
 	// Limit request body size to 10MB to prevent OOM. The contact file uploads
-	// apply their own, larger cap in the handler before reading.
+	// apply their own, larger cap in the handler before reading; an attachment
+	// upload gets room for one file at the attachment cap plus its form framing.
 	r.Use(func(c *gin.Context) {
-		if !largeUploadRoute(c.Request) {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
+		if limit := requestBodyLimit(c.Request); limit > 0 {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		}
 		c.Next()
 	})
@@ -2606,6 +2608,18 @@ func Run(
 
 	h.Router = r
 	return r
+}
+
+// requestBodyLimit is the byte cap the global middleware puts on a request
+// body before any other reader sees it; 0 leaves the cap to the handler.
+func requestBodyLimit(r *http.Request) int64 {
+	switch {
+	case largeUploadRoute(r):
+		return 0
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/unibox/attachments":
+		return attachmenttype.MaxBytes + 1<<20
+	}
+	return 10 << 20
 }
 
 // largeUploadRoute reports the routes whose handlers cap the body themselves

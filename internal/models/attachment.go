@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,9 +48,28 @@ const MaxUniboxAttachments = 5
 // campaign-scoped attachments/<campaignID>/ prefix so each prefix names one owner.
 const UniboxAttachmentKeyPrefix = "unibox-attachments/"
 
-// UniboxAttachmentObjectKey is where a unibox attachment's bytes live.
-func UniboxAttachmentObjectKey(orgID uuid.UUID, filename string) string {
-	return UniboxAttachmentKeyPrefix + orgID.String() + "/" + uuid.NewString() + "-" + filename
+// UniboxAttachmentObjectKey is where a unibox attachment's bytes live. The
+// name is opaque: the filename stays on the row, so no character a person
+// gives a file (such as "..") ever reaches the key the broker checks.
+func UniboxAttachmentObjectKey(orgID uuid.UUID) string {
+	return uniboxAttachmentOrgPrefix(orgID) + uuid.NewString()
+}
+
+func uniboxAttachmentOrgPrefix(orgID uuid.UUID) string {
+	return UniboxAttachmentKeyPrefix + orgID.String() + "/"
+}
+
+// UniboxAttachmentKeyOwnedBy reports whether key names an object under
+// orgID's own unibox attachment prefix. A row's key is data (an import can
+// carry any string), so a send or an export reads the object only when this holds.
+func UniboxAttachmentKeyOwnedBy(key string, orgID uuid.UUID) bool {
+	rest, ok := strings.CutPrefix(key, uniboxAttachmentOrgPrefix(orgID))
+	return ok && rest != "" && !strings.Contains(rest, "/") && !strings.Contains(rest, "..")
+}
+
+// OwnedBy reports whether the row's object sits under orgID's own prefix.
+func (a UniboxAttachment) OwnedBy(orgID uuid.UUID) bool {
+	return a.OrganizationID == orgID && UniboxAttachmentKeyOwnedBy(a.S3Key, orgID)
 }
 
 // Ref is the reference the send pipeline carries for this file.

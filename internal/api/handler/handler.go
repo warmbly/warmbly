@@ -462,10 +462,14 @@ type Handler struct {
 	AttachmentRepo repository.AttachmentRepository
 	// UniboxAttachmentRepo stores files for unibox replies and agent drafts.
 	UniboxAttachmentRepo repository.UniboxAttachmentRepository
-	EmailImageRepo       repository.EmailImageRepository
-	StorageBackendRepo   repository.StorageBackendRepository
-	FleetNodeRepo        repository.FleetNodeRepository
-	FleetSettingsRepo    repository.FleetSettingsRepository
+	// UniboxAttachmentsEnabled admits new uploads and attachment_ids
+	// (UNIBOX_ATTACHMENTS=true). Off, both answer 503 and nothing is stored;
+	// drafts already holding files still list them.
+	UniboxAttachmentsEnabled bool
+	EmailImageRepo           repository.EmailImageRepository
+	StorageBackendRepo       repository.StorageBackendRepository
+	FleetNodeRepo            repository.FleetNodeRepository
+	FleetSettingsRepo        repository.FleetSettingsRepository
 
 	// Danger zone (delayed deletions for orgs & user accounts)
 	DangerZoneService dangerzone.Service

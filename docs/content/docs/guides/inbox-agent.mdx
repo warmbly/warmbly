@@ -46,7 +46,7 @@ Each thread holds at most one pending draft at a time, and once you approve or d
 
 ### Drafts with attached files
 
-A tool of your own can put files on a draft through the API: upload each with [`POST /unibox/attachments`](/api/reference/unibox/#upload-an-attachment), then name them in `attachment_ids` on `PUT /unibox/ai-drafts/by-thread`. A one-off mock-up or quote PDF for that prospect, for example. The draft box lists each file's name and size under **Sent with this reply**, and **Approve and send** sends them with the reply, in the same thread, with the usual tracking and reply detection. A draft holds up to 5 files, 15 MB together. If a file has been removed since, the draft box says so and the send is refused rather than going out without it. You cannot add files from the draft box itself yet.
+A tool of your own can put files on a draft through the API: upload each with [`POST /unibox/attachments`](/api/reference/unibox/#upload-an-attachment), then name them in `attachment_ids` on `PUT /unibox/ai-drafts/by-thread`. A one-off mock-up or quote PDF for that prospect, for example. The draft box lists each file's name and size under **Sent with this reply**, and **Approve and send** sends them with the reply, in the same thread, with the usual tracking and reply detection. A draft holds up to 5 files, 15 MB together. If a file has been removed since, the draft box says so and **Approve and send** is turned off, so the reply never goes out without it. If your tool changes the draft's files while you are looking at it, approving the version you saw sends nothing; reopen the draft to see the new files. You cannot add files from the draft box itself yet.
 
 ## What the draft is grounded in
 

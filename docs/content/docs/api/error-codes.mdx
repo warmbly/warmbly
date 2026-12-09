@@ -170,6 +170,8 @@ Resource IDs on email, campaign and contact routes must be UUIDs. Email `tags` a
 | `invalid_recipient` | `POST /emails/:id/send`, `POST /unibox/reply` or `POST /unibox/compose` was given a `to`, `cc` or `bcc` entry that is not exactly one email address (`ana@example.com` or `Ana <ana@example.com>`), or no `to` address at all. Put each address in its own entry |
 | `recipient_suppressed` | `POST /emails/:id/send`, `POST /unibox/reply` or `POST /unibox/compose` named a `to`, `cc` or `bcc` address on the workspace [suppression list](/guides/unsubscribe/#the-suppression-list), directly or through its domain. The `message` names the address and the entry. Nothing was queued. A forward (`POST /unibox/reply` with `forward_message_id`) is not checked against the list |
 | `invalid_message_id` | `POST /emails/:id/send` or `POST /unibox/reply` was given an `in_reply_to` entry that is not one Message-ID: printable characters with no spaces or line breaks, with or without the surrounding `<` and `>` |
+| `too_many_attachments` | `POST /unibox/reply` or `PUT /unibox/ai-drafts/by-thread` named more than 5 distinct files in `attachment_ids`. Nothing was stored or queued |
+| `attachments_too_large` | The files named in `attachment_ids` on `POST /unibox/reply` or `PUT /unibox/ai-drafts/by-thread` total more than 15 MB together. Nothing was stored or queued |
 | `invalid_draft` | `PUT /unibox/ai-drafts/by-thread` was given a missing or oversized `thread_id`, a `body` that is empty or longer than 8000 characters, a `source` that is empty, longer than 40 characters or not letters, digits, dots, dashes and underscores, an `intent_class` longer than 40 characters, or a `confidence` outside 0 to 1 |
 | `thread_not_found` | `PUT /unibox/ai-drafts/by-thread` named a thread with no inbound message in this workspace |
 | `already_sent` | `PUT /unibox/ai-drafts/by-thread` found an approved draft that already answers the newest inbound message on the thread. Nothing was changed |
@@ -1292,6 +1294,8 @@ Returned when the requested resource doesn't exist.
 }
 ```
 
+`attachment_not_found` means an id in `attachment_ids` on `POST /unibox/reply` or `PUT /unibox/ai-drafts/by-thread` names no file the workspace uploaded with `POST /unibox/attachments`, including the all-zero id and a file belonging to another workspace. Nothing was stored or queued.
+
 **How to fix:**
 - Verify the resource ID is correct
 - Check that the resource hasn't been deleted
@@ -1430,6 +1434,8 @@ Every endpoint that checks a password, an emailed or two-factor code, or a sign-
 }
 ```
 
+`attachments_unavailable` comes from `POST /unibox/attachments`, and from `POST /unibox/reply`, `PUT /unibox/ai-drafts/by-thread` or an agent-draft approval that names files, when the server does not accept files on unibox replies yet (its operator has not set [`UNIBOX_ATTACHMENTS`](/development/configuration/#storage)). Nothing was stored or queued. Send the reply without files, or ask the operator to enable it.
+
 Writing one lead's AI copy ahead ([write one lead's AI copy now](/api/reference/campaigns/#write-one-leads-ai-copy-now)) answers `ai_unavailable` on an instance with no AI provider, which charges nothing, and `ai_generation_failed` when the provider did not answer. A step's blocks are written one at a time, so after `ai_generation_failed` the blocks written before the failure stay written and charged, as can a web lookup the failed block already made. A retry writes only the blocks still missing.
 
 Other temporary failures answer the generic form:
@@ -1546,11 +1552,11 @@ A `403` whose `code` is `contact_limit_reached` comes from `POST /contacts` and 
 
 #### `invalid_attachment`
 
-A `400` from `POST /campaigns/:id/attachments` means the new file is unsupported, malformed, outside the [documented format limits](/guides/campaigns/#campaign-attachments), or does not match its final filename extension. Supported extensions are PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP and ZIP. New CSV/TSV attachments allow at most 4096 fields per logical record, including a trailing empty field; quoted separators and newlines stay within their field. Export the file in a supported profile with its matching extension and try again. Changing the client MIME header does not change the detected type. This refusal stores no object and reserves no storage quota. Existing stored files and portable archive restoration keep their compatibility policy.
+A `400` from `POST /campaigns/:id/attachments` or `POST /unibox/attachments` means the new file is unsupported, malformed, outside the [documented format limits](/guides/campaigns/#campaign-attachments), or does not match its final filename extension. Supported extensions are PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP and ZIP. New CSV/TSV attachments allow at most 4096 fields per logical record, including a trailing empty field; quoted separators and newlines stay within their field. Export the file in a supported profile with its matching extension and try again. Changing the client MIME header does not change the detected type. This refusal stores no object and reserves no storage quota. Existing stored files and portable archive restoration keep their compatibility policy.
 
 #### `storage_limit_reached`
 
-A `400` whose `code` is `storage_limit_reached` comes from `POST /campaigns/:id/attachments`, from `POST /email-images`, and from a campaign duplicate that would copy attachments. A copy to another workspace reports it per workspace, inside its `200` answer. The workspace's stored bytes, its attachments across every campaign plus its email image library, would pass the quota. The check and the write happen together under one per-workspace lock shared by both, so two uploads racing for the last of the quota cannot both get in. Nothing was stored.
+A `400` whose `code` is `storage_limit_reached` comes from `POST /campaigns/:id/attachments`, from `POST /unibox/attachments`, from `POST /email-images`, and from a campaign duplicate that would copy attachments. A copy to another workspace reports it per workspace, inside its `200` answer. The workspace's stored bytes, its attachments across every campaign, the files uploaded for unibox replies and agent drafts, and its email image library, would pass the quota. The check and the write happen together under one per-workspace lock shared by all three, so two uploads racing for the last of the quota cannot both get in. Nothing was stored.
 
 ```json
 {

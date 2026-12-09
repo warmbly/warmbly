@@ -382,9 +382,13 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		var d models.AIThreadDraft
 		attachments := p.draftAttachments(cur.AttachmentIDs)
 		if !retarget {
+			// A changed file set takes a new id too: an approval names the id the
+			// reviewer saw, so it then finds nothing rather than sending files
+			// the reviewer never saw. A body change keeps the id, as before.
 			if err := scanAIDraft(tx.QueryRow(ctx, `
 				UPDATE ai_thread_drafts
-				SET body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, attachment_ids = $8, updated_at = NOW()
+				SET id = CASE WHEN attachment_ids IS DISTINCT FROM $8::uuid[] THEN gen_random_uuid() ELSE id END,
+				    body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, attachment_ids = $8, updated_at = NOW()
 				WHERE id = $1 AND organization_id = $6 AND status = 'pending'
 				RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence, orgID, subject, attachments), &d); err != nil {
 				return nil, false, err

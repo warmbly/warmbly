@@ -119,7 +119,7 @@ export default function AgentDraftCard({ threadId }: { threadId: string }) {
                     </ul>
                     {missingFiles > 0 ? (
                         <p className="mt-1 text-[11px] text-rose-600">
-                            {missingFiles === 1 ? "1 attached file is" : `${missingFiles} attached files are`} no longer available, so sending will fail.
+                            {missingFiles === 1 ? "1 attached file is" : `${missingFiles} attached files are`} no longer available, so this draft cannot be sent until its files are replaced. Discard it to reply another way.
                         </p>
                     ) : null}
                 </div>
@@ -129,7 +129,7 @@ export default function AgentDraftCard({ threadId }: { threadId: string }) {
                 <button
                     type="button"
                     onClick={() => approve.mutate()}
-                    disabled={busy || body.trim() === ""}
+                    disabled={busy || body.trim() === "" || missingFiles > 0}
                     className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors"
                 >
                     {approve.isPending ? <Loader2Icon className="w-3 h-3 animate-spin" /> : <SendIcon className="w-3 h-3" />}
