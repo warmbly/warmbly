@@ -26685,7 +26685,7 @@
       "post": {
         "operationId": "mailbox_vendors_import",
         "summary": "Import a vendor account's mailboxes",
-        "description": "mailbox_ids or all, plus import options. A repeat with the same Idempotency-Key returns the first import for 24 hours. Without one, a repeat naming mailbox_ids creates a new import that finds the first run's mailboxes connected and updates (or skips) them; all selects only mailboxes not yet connected, so once every one is connected a repeat answers 400 `mailbox_import_empty`. Each mailbox's password is read from the vendor, so the body carries none: an API key or OAuth token that sends `options.shared_password`, or any other password, key or token field, is refused with `mailbox_vendor_import_credential_requires_session`. Scope WRITE_EMAILS, org permission manage_emails.",
+        "description": "mailbox_ids or all, plus import options. A repeat with the same Idempotency-Key returns the first import for 24 hours. Without one, a repeat naming mailbox_ids creates a new import that finds the first run's mailboxes connected and updates (or skips) them; all selects only mailboxes not yet connected, so once every one is connected a repeat answers 400 `mailbox_import_empty`. Each mailbox's password is read from the vendor, so the body carries none: an API key or OAuth token that sends `options.shared_password`, or any other credential-named field (such as `password`, `api_key` or a name ending in `_password`, `_token` or `_secret`), is refused with `mailbox_vendor_import_credential_requires_session`. Scope WRITE_EMAILS, org permission manage_emails.",
         "tags": [
           "mailboxes"
         ],
