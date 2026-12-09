@@ -265,7 +265,8 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 		return nil, errServer("could not store grant")
 	}
 	if now&LaunchScope == 0 {
-		if _, derr := s.repo.DropAuthorizationScopes(ctx, ac.OrganizationID, ac.UserID, app.ID, LaunchScope); derr != nil {
+		// Only this exchange's grant: a newer approval of the app keeps what the member chose then.
+		if derr := s.repo.DropGrantScopesByAccessHash(ctx, hashToken(resp.AccessToken), LaunchScope); derr != nil {
 			return nil, errServer("could not store grant")
 		}
 		resp.Scope = ScopeString(ac.Scopes &^ LaunchScope)

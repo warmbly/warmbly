@@ -62,6 +62,8 @@ type OAuthRepository interface {
 	RevokeAuthorization(ctx context.Context, orgID, userID, appID uuid.UUID) error
 	// DropAuthorizationScopes clears scopes from userID's codes and live grants of appID in orgID and returns how many grants changed.
 	DropAuthorizationScopes(ctx context.Context, orgID, userID, appID uuid.UUID, scopes uint64) (int64, error)
+	// DropGrantScopesByAccessHash clears scopes from the one grant holding that access token.
+	DropGrantScopesByAccessHash(ctx context.Context, accessHash string, scopes uint64) error
 	// AuthorizationCodeScopes reads a code's scopes as they stand now, after any withdrawal.
 	AuthorizationCodeScopes(ctx context.Context, codeID uuid.UUID) (uint64, error)
 	RevokeMemberGrants(ctx context.Context, orgID, userID uuid.UUID) ([]uuid.UUID, error)
@@ -633,6 +635,11 @@ func (r *oauthRepository) DropAuthorizationScopes(ctx context.Context, orgID, us
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+func (r *oauthRepository) DropGrantScopesByAccessHash(ctx context.Context, accessHash string, scopes uint64) error {
+	_, err := r.db.Exec(ctx, `UPDATE oauth_access_grants SET scopes = scopes & ~$2::bigint WHERE access_token_hash = $1`, accessHash, int64(scopes))
+	return err
 }
 
 func (r *oauthRepository) AuthorizationCodeScopes(ctx context.Context, codeID uuid.UUID) (uint64, error) {
