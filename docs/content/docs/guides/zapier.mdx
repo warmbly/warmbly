@@ -9,7 +9,7 @@ Wire Warmbly into thousands of apps without code: start a Zap when a reply lands
 
 In the Zapier editor, pick Warmbly, add any trigger or action, and click **Connect a new account**. You approve access on a Warmbly consent screen and return with the connection ready, labelled with your organization and email so multiple workspaces stay distinguishable. Nothing to copy or paste.
 
-It requests only the scopes the modules need (contacts, campaigns, mailboxes, inbox, CRM records, templates, plus read-only analytics). **It never requests billing or team-management access.** The campaign Start and Stop modules also need **Launch and pause campaigns**, a separate option on the consent screen that starts ticked for this app. Untick it and they are refused with `403` while everything else works; you can also withdraw it later with **Stop launching**.
+It requests only the scopes the modules need (contacts, campaigns, mailboxes, inbox, CRM records, templates, plus read-only analytics). **It never requests billing or team-management access.** The Send Email module and the campaign Start and Stop modules also need **Launch and pause campaigns**, a separate option on the consent screen that starts ticked for this app, because it is what lets an app send mail. Untick it and those three modules are refused with `403`; the rest keep working, and you can also withdraw it later with **Stop launching**.
 
 ## Triggers
 

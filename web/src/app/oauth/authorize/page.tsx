@@ -88,6 +88,10 @@ export default function OAuthConsentPage() {
         };
     }, [params]);
 
+    const launchDeclined = !!info?.launch_campaigns && !(info.launch_campaigns.allowed && launch);
+    // An app that asked only to launch gets nothing when launch is declined.
+    const nothingToGrant = launchDeclined && (info?.scopes.length ?? 0) === 0;
+
     const approve = async () => {
         if (!info) return;
         setSubmitting(true);
@@ -96,7 +100,8 @@ export default function OAuthConsentPage() {
                 response_type: params.response_type ?? "code",
                 client_id: params.client_id ?? "",
                 redirect_uri: params.redirect_uri ?? "",
-                scope: params.scope ?? "",
+                // Declining launch names the other scopes outright, so a server that predates the option cannot grant it.
+                scope: launchDeclined ? info.scopes.join(" ") : (params.scope ?? ""),
                 state: params.state ?? "",
                 code_challenge: params.code_challenge ?? "",
                 code_challenge_method: params.code_challenge_method ?? "",
@@ -231,7 +236,7 @@ export default function OAuthConsentPage() {
                             </span>
                             <span className="block text-[11.5px] leading-relaxed text-slate-500">
                                 {info.launch_campaigns.allowed
-                                    ? "Lets it start campaigns, which sends real email to your leads, and pause them. Leave this off to keep launching in your hands. You can withdraw it later."
+                                    ? "Lets it start and pause campaigns and send email from your mailboxes, which reaches real people. Leave this off to keep sending in your hands. You can withdraw it later."
                                     : "Your role in this workspace cannot launch campaigns, so this app cannot either."}
                             </span>
                         </span>
@@ -255,6 +260,9 @@ export default function OAuthConsentPage() {
                 )}
             </div>
 
+            {nothingToGrant && (
+                <p className="px-6 pb-1 text-[12px] text-slate-500">This app asked only to launch campaigns, so there is nothing to authorize without it.</p>
+            )}
             <div className="flex items-center gap-2 border-t border-slate-100 px-6 py-4">
                 <button
                     onClick={deny}
@@ -265,7 +273,7 @@ export default function OAuthConsentPage() {
                 </button>
                 <button
                     onClick={approve}
-                    disabled={submitting}
+                    disabled={submitting || nothingToGrant}
                     className="h-9 flex-1 rounded-lg bg-sky-600 text-[13px] font-medium text-white hover:bg-sky-700 disabled:opacity-60"
                 >
                     {submitting ? "Authorizing…" : "Authorize"}

@@ -254,7 +254,23 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 	if ac.CodeChallenge != "" && !verifyPKCE(codeVerifier, ac.CodeChallenge) {
 		return nil, errInvalidGrant("PKCE verification failed")
 	}
-	return s.issueGrant(ctx, app.ID, ac.OrganizationID, ac.UserID, ac.Scopes)
+	resp, err := s.issueGrant(ctx, app.ID, ac.OrganizationID, ac.UserID, ac.Scopes)
+	if err != nil || ac.Scopes&LaunchScope == 0 {
+		return resp, err
+	}
+	// A launch withdrawal clears codes before grants, so re-reading the code after storing the grant closes the race.
+	now, rerr := s.repo.AuthorizationCodeScopes(ctx, ac.ID)
+	if rerr != nil {
+		// The tokens are never handed out, so the stored grant is unusable.
+		return nil, errServer("could not store grant")
+	}
+	if now&LaunchScope == 0 {
+		if _, derr := s.repo.DropAuthorizationScopes(ctx, ac.OrganizationID, ac.UserID, app.ID, LaunchScope); derr != nil {
+			return nil, errServer("could not store grant")
+		}
+		resp.Scope = ScopeString(ac.Scopes &^ LaunchScope)
+	}
+	return resp, nil
 }
 
 // RefreshToken handles grant_type=refresh_token with rotation: the presented

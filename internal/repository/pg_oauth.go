@@ -60,8 +60,10 @@ type OAuthRepository interface {
 	// ListWorkspaceAuthorizations lists every member's live app authorizations in orgID.
 	ListWorkspaceAuthorizations(ctx context.Context, orgID uuid.UUID) ([]models.OAuthMemberAuthorization, error)
 	RevokeAuthorization(ctx context.Context, orgID, userID, appID uuid.UUID) error
-	// DropAuthorizationScopes clears scopes from userID's live grants of appID in orgID and returns how many changed.
+	// DropAuthorizationScopes clears scopes from userID's codes and live grants of appID in orgID and returns how many grants changed.
 	DropAuthorizationScopes(ctx context.Context, orgID, userID, appID uuid.UUID, scopes uint64) (int64, error)
+	// AuthorizationCodeScopes reads a code's scopes as they stand now, after any withdrawal.
+	AuthorizationCodeScopes(ctx context.Context, codeID uuid.UUID) (uint64, error)
 	RevokeMemberGrants(ctx context.Context, orgID, userID uuid.UUID) ([]uuid.UUID, error)
 	// RevokeUserGrants ends every live grant and unused authorization code userID holds in any workspace.
 	RevokeUserGrants(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
@@ -616,6 +618,13 @@ func (r *oauthRepository) RevokeAuthorization(ctx context.Context, orgID, userID
 }
 
 func (r *oauthRepository) DropAuthorizationScopes(ctx context.Context, orgID, userID, appID uuid.UUID, scopes uint64) (int64, error) {
+	// Codes first, used ones included: an exchange in flight re-reads its code after storing the grant.
+	if _, err := r.db.Exec(ctx, `
+		UPDATE oauth_authorization_codes SET scopes = scopes & ~$4::bigint
+		WHERE organization_id=$1 AND user_id=$2 AND application_id=$3 AND scopes & $4::bigint <> 0`,
+		orgID, userID, appID, int64(scopes)); err != nil {
+		return 0, err
+	}
 	tag, err := r.db.Exec(ctx, `
 		UPDATE oauth_access_grants SET scopes = scopes & ~$4::bigint
 		WHERE organization_id=$1 AND user_id=$2 AND application_id=$3 AND revoked_at IS NULL AND scopes & $4::bigint <> 0`,
@@ -624,6 +633,14 @@ func (r *oauthRepository) DropAuthorizationScopes(ctx context.Context, orgID, us
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+func (r *oauthRepository) AuthorizationCodeScopes(ctx context.Context, codeID uuid.UUID) (uint64, error) {
+	var scopes int64
+	if err := r.db.QueryRow(ctx, `SELECT scopes FROM oauth_authorization_codes WHERE id = $1`, codeID).Scan(&scopes); err != nil {
+		return 0, err
+	}
+	return uint64(scopes), nil
 }
 
 func (r *oauthRepository) DeveloperBlock(ctx context.Context, orgID, userID uuid.UUID) (*models.OAuthDeveloperBlock, error) {
