@@ -24,6 +24,7 @@ const posture = [
 ];
 
 const faq: [string, string][] = [
+  ['How do I check whether my email lands in the inbox or spam before launching?', 'Run an inbox placement test. Warmbly sends a copy of a campaign step or template from one of your real mailboxes to seed inboxes at the major providers, then shows where each copy landed: the primary inbox, a Gmail tab, spam or nowhere. Paid plans include 40 tests a month on the shared seed panel, and tests on your own seed inboxes are free.'],
   ['Is deliverability tracked per mailbox or per account?', 'Per mailbox. Each one has its own cap, gap and health, so one account can hold mailboxes in very different states at once, and a struggling mailbox never drags the others down.'],
   ['Why is the default cap 50 a day?', 'It is the top of the range most cold mailboxes can hold without drawing provider attention. You can raise it for a mailbox with clean numbers, up to 5,000, and the dashboard warns you past 100. More volume should come from more healthy mailboxes, not from pushing one harder.'],
   ['What happens when a mailbox starts landing in spam?', 'At 10% spam placement it is put on watch and warmup slows; at 20% warmup and cold sending both drop to half. It lifts on its own once placement recovers. Complaints and bounces are what take a mailbox out of the warmup pool.'],
@@ -43,7 +44,7 @@ const bands = [
 ---
 <Layout
   title="Email Deliverability Platform for Cold Email | Warmbly"
-  description="Per-mailbox sending limits, inbox placement tests at Gmail, Outlook and Yahoo, SPF and DMARC checks and workspace-wide suppression, so cold email keeps reaching the inbox."
+  description="Per-mailbox sending limits, inbox placement tests at Gmail, Outlook and Yahoo, SPF and DMARC checks and suppression, so cold email keeps reaching the inbox."
 >
   <!-- HERO: a centred statement over a finished placement test. -->
   <section class="container-page pt-14 md:pt-24">

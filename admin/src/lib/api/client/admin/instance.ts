@@ -176,6 +176,12 @@ export interface InstanceSettings {
     mailbox_signin?: {
         auto_vendor_reconnect: boolean;
     };
+    // Opens the Premium pool: the admission sweep runs and workspaces on
+    // Stripe billing may buy a size. Optional so an older backend that does
+    // not send the section reads as off, its default.
+    warmup?: {
+        premium_pool_enabled: boolean;
+    };
     // Inbox placement tests. The monthly allowances count tests on the
     // instance and cloud panels only, and a self-hosted instance does not
     // meter at all. Zero or negative on write resolves to the default. A test
@@ -215,8 +221,12 @@ export interface InstanceSettings {
 }
 
 export interface StoreSettings {
-    /** What a workspace pays per mailbox per month, any provider, in micro-USD. */
+    /** What a workspace pays per mailbox per month, any provider, on every plan but the agency ones, in micro-USD. */
     mailbox_monthly_micros: number;
+    /** The same price on the Agency plan and its client workspaces. Absent from an older backend. */
+    mailbox_agency_micros?: number;
+    /** The same price on the Agency Pro plan and its client workspaces. */
+    mailbox_agency_pro_micros?: number;
     /** Added to the wholesale domain price, as a whole percent. */
     domain_markup_percent: number;
     /** Added to every domain price after the percent, in micro-USD. */
@@ -231,6 +241,8 @@ export interface StoreSettings {
     social_seat_agency_micros?: number;
     /** The same price on the Agency Pro plan and its client workspaces. */
     social_seat_agency_pro_micros?: number;
+    /** New domain and mailbox purchases are refused; what is already bought keeps renewing. Absent from an older backend. */
+    sales_paused?: boolean;
 }
 
 export interface UsageSettings {

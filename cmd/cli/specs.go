@@ -2677,15 +2677,29 @@ An empty URL ("") turns forwarding off.`,
 						Table:   output.Table{Columns: []output.Column{col("TRANSFER CODE", "auth_code")}},
 					},
 					{
+						Name: "lookup", Short: "Show who hosts a domain's DNS and how to connect it",
+						Method: http.MethodGet, Path: "/store/domains/lookup",
+						Args:  []argSpec{{Name: "domain", Help: "The domain name, such as acme.com", Field: "domain"}},
+						Table: output.Table{Columns: []output.Column{col("DOMAIN", "domain"), col("DNS PROVIDER", "dns_provider.name"), col("RECOMMENDED", "recommended_method")}},
+					},
+					{
 						Name: "connect", Short: "Connect a domain registered elsewhere",
 						Long: `Connect a domain the workspace already owns at another registrar, so
-mailboxes can be bought on it. --method nameservers moves its DNS here;
---method manual lists records to add at its current DNS provider.`,
+mailboxes can be bought on it. --method cloudflare has Warmbly write the
+records in a connected Cloudflare account (--cloudflare-account-id);
+--method nameservers moves its DNS here; --method manual lists records to
+add at its current DNS provider.`,
 						Method: http.MethodPost, Path: "/store/domains/connect", Idempotent: true,
 						Args:    []argSpec{{Name: "domain", Help: "The domain name, such as acme.com", Field: "domain"}},
-						Flag:    []flagSpec{{Name: "method", Help: "nameservers or manual"}},
+						Flag:    []flagSpec{{Name: "method", Help: "cloudflare, nameservers or manual"}, {Name: "cloudflare-account-id", Help: "For cloudflare: the Cloudflare account to use"}},
 						Example: "  $ warmbly store domains connect acme.com --method nameservers",
 						Table:   output.Table{Columns: domainColumns},
+					},
+					{
+						Name: "change-connection", Short: "Move a connected domain to Cloudflare or to nameservers",
+						Method: http.MethodPost, Path: "/store/domains/{id}/connection", Args: idArg("domain"), Idempotent: true,
+						Flag:  []flagSpec{{Name: "method", Help: "cloudflare or nameservers"}, {Name: "cloudflare-account-id", Help: "For cloudflare: the Cloudflare account to use"}},
+						Table: output.Table{Columns: domainColumns},
 					},
 					{
 						Name: "check-connection", Short: "Check a connected domain's nameservers or records now",

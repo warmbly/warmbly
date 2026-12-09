@@ -13,20 +13,34 @@ import (
 // ReplyShareWindowDays is how many UTC days of warmup sends a mailbox's reply share is read over.
 const ReplyShareWindowDays = 7
 
+// ReplyShareFloor is the least share of warmup sends that answer received mail
+// while replies are on: providers junk a reply about half as often as a new thread.
+const ReplyShareFloor = 50
+
+// ReplyTarget is the reply share a mailbox aims for: its setting, raised to
+// ReplyShareFloor, and zero when the owner turned replies off.
+func ReplyTarget(setting int) int {
+	if setting <= 0 {
+		return 0
+	}
+	return min(max(setting, ReplyShareFloor), 100)
+}
+
 // ReplyDue reports whether a reply as the next send leaves the share no farther from target than a new thread.
-func ReplyDue(target, sent, replied int) bool {
+func ReplyDue(setting, sent, replied int) bool {
+	target := ReplyTarget(setting)
 	if target <= 0 {
 		return false
 	}
-	return float64(replied)+0.5 < float64(min(target, 100))/100*float64(sent+1)
+	return float64(replied)+0.5 < float64(target)/100*float64(sent+1)
 }
 
 // ReplyChance is the chance the next plain send answers owed mail: half again the target while a reply is due, else zero.
-func ReplyChance(target, sent, replied int) float64 {
-	if !ReplyDue(target, sent, replied) {
+func ReplyChance(setting, sent, replied int) float64 {
+	if !ReplyDue(setting, sent, replied) {
 		return 0
 	}
-	return min(1.5*float64(min(target, 100))/100, 1)
+	return min(1.5*float64(ReplyTarget(setting))/100, 1)
 }
 
 // RecoverySignals are the reads that decide whether a sender gets recovery

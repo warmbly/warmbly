@@ -192,7 +192,7 @@ export function useRealtimeEvents() {
           return
         }
         if (event === 'STORE_DOMAIN_UPDATED') {
-          invalidate([['store', 'domains', 'list'], ['store', 'orders'], ['sending-domains']])
+          invalidate([['store', 'domains', 'list'], ['store', 'orders'], ['sending-domains'], ['store', 'lookup']])
           if (id) invalidate([['store', 'domains', id]])
           return
         }

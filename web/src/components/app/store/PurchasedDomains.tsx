@@ -20,6 +20,7 @@ import ProviderLogo from "@/components/app/emails/ProviderLogo";
 import { Toggle } from "@/components/app/campaigns/preferences/components/CampaignPreferenceBoolBox";
 import { FieldError, TextInput } from "@/components/ui/field";
 import { PopoverMenu, PopoverMenuContent, PopoverMenuItem, PopoverMenuSeparator, PopoverMenuTrigger } from "@/components/ui/popover-menu";
+import { useSearchParams } from "@/hooks/useSearchParams";
 import { useConfirm } from "@/hooks/context/confirm";
 import { usePermission } from "@/hooks/usePermission";
 import {
@@ -164,7 +165,26 @@ export default function PurchasedDomains({ query }: { query: string }) {
     // Without GraphKit every domain action answers store_disabled, so only what is recorded here is shown.
     const paused = useStorePausedStatus();
     const [open, setOpen] = React.useState<string | null>(null);
+    const [connectCloudflare, setConnectCloudflare] = React.useState(false);
+    const [params, setParams] = useSearchParams();
     const [codes, setCodes] = React.useState<Record<string, string>>({});
+
+    // ?store_domain=<id>, where domain emails and Cloudflare's sign-in lead, opens that domain; &connect=cloudflare its Cloudflare step.
+    const linked = params.get("store_domain");
+    React.useEffect(() => {
+        if (!linked) return;
+        setOpen(linked);
+        setConnectCloudflare(params.get("connect") === "cloudflare");
+        setParams(
+            (prev) => {
+                const next = new URLSearchParams(prev);
+                next.delete("store_domain");
+                next.delete("connect");
+                return next;
+            },
+            { replace: true },
+        );
+    }, [linked, params, setParams]);
     const actions = useDomainActions((id, code) => {
         setCodes((c) => ({ ...c, [id]: code }));
         setOpen(id);
@@ -173,7 +193,10 @@ export default function PurchasedDomains({ query }: { query: string }) {
     const all = list.data?.data ?? [];
     const q = query.trim().toLowerCase();
     const shown = q ? all.filter((d) => d.name.includes(q)) : all;
-    const current = all.find((d) => d.id === open) ?? null;
+    // A linked domain past the first page of the list is read on its own.
+    const listed = all.find((d) => d.id === open) ?? null;
+    const unlisted = useStoreDomain(open && !listed && list.isSuccess && !paused ? open : null);
+    const current = listed ?? unlisted.data ?? null;
 
     if (list.isPending) {
         return (
@@ -335,7 +358,11 @@ export default function PurchasedDomains({ query }: { query: string }) {
                         canBill={canBill}
                         paused={paused}
                         actions={actions}
-                        onClose={() => setOpen(null)}
+                        connectCloudflare={connectCloudflare}
+                        onClose={() => {
+                            setOpen(null);
+                            setConnectCloudflare(false);
+                        }}
                     />
                 )}
             </AnimatePresence>
@@ -349,6 +376,7 @@ function DomainDrawer({
     canBill,
     paused,
     actions,
+    connectCloudflare,
     onClose,
 }: {
     domain: StoreDomain;
@@ -356,6 +384,7 @@ function DomainDrawer({
     canBill: boolean;
     paused: StoreStatus | null;
     actions: ReturnType<typeof useDomainActions>;
+    connectCloudflare?: boolean;
     onClose: () => void;
 }) {
     const reduced = useReducedMotion();
@@ -477,7 +506,7 @@ function DomainDrawer({
                     {connected && d.connection && (
                         <section className="px-5 py-4 space-y-2.5">
                             <Eyebrow>Connection</Eyebrow>
-                            <ConnectionGuide domain={d} canEdit={!paused} />
+                            <ConnectionGuide domain={d} canEdit={!paused} connectCloudflare={connectCloudflare} />
                         </section>
                     )}
 

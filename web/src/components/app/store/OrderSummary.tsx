@@ -1,4 +1,4 @@
-// The order summary: what is being bought, due today, how the months after are paid, and one Pay button.
+// The order summary: what is being bought, due today, the balance before and after, and one Pay button.
 // A sticky card beside the order on a wide screen; a bottom bar that opens into the same card on a phone.
 import React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
@@ -9,13 +9,13 @@ import { FieldError, TextInput } from "@/components/ui/field";
 import RollingNumber from "@/components/ui/RollingNumber";
 import type { QuoteLine, StoreStatus } from "@/lib/api/models/app/store/Store";
 import { domainMailboxes, effectiveProvider, mailboxCount, type Cart, type PriceBook } from "@/lib/buy/cart";
-import { autoReloadLine, balanceLine, monthlyLine, type PayStep } from "@/lib/buy/checkout";
+import { autoReloadLine, monthlyLine, shortfallLine, type PayStep } from "@/lib/buy/checkout";
 import { fmtMicros, fmtMonthly, fmtYearly } from "@/lib/buy/money";
 import { fmtUsd, fmtUsdTrim, topUpCharge } from "@/lib/money";
 import { EASE, PRESS_SPRING } from "@/lib/buy/motion";
-import { normalizePhone, REGISTRANT_LABELS, registrantProblems, type RegistrantField } from "@/lib/buy/registrant";
+import { checkPhone, PHONE_EXAMPLE, REGISTRANT_LABELS, registrantProblems, type RegistrantField } from "@/lib/buy/registrant";
 import { cn } from "@/lib/utils";
-import CardField from "./CardField";
+import CountryPicker from "./CountryPicker";
 import PlanUpsell from "./PlanUpsell";
 import type { Busy, CheckoutState } from "./useCheckout";
 
@@ -32,7 +32,7 @@ const REGISTRANT_AUTOCOMPLETE: Partial<Record<RegistrantField, string>> = {
     postal_code: "postal-code",
     country: "country",
 };
-const REGISTRANT_PLACEHOLDER: Partial<Record<RegistrantField, string>> = { phone: "+1.4155550100", country: "US" };
+const REGISTRANT_PLACEHOLDER: Partial<Record<RegistrantField, string>> = { phone: PHONE_EXAMPLE };
 const WIDE: RegistrantField[] = ["organization", "email", "address1", "address2"];
 
 interface Props {
@@ -101,7 +101,7 @@ export function SummarySheet(props: Props) {
                 )}
             </AnimatePresence>
             <section aria-label="Order summary" className="fixed inset-x-0 bottom-0 z-40 rounded-t-2xl border-t border-slate-200 bg-white shadow-[0_-12px_32px_-16px_rgba(15,23,42,0.3)]">
-                {/* Kept mounted while closed, so a card typed into the field is still there to pay with. */}
+                {/* Kept mounted while closed, so what was typed into the registrant fields stays. */}
                 <motion.div
                     id={detailsId}
                     initial={false}
@@ -150,10 +150,7 @@ export function SummarySheet(props: Props) {
 
 function SummaryBody({ cart, status, prices, checkout }: Props) {
     const reduced = useReducedMotion();
-    const plan = checkout.plan;
-    const payer = checkout.card.saved ?? (checkout.card.show || (plan && !plan.balanceCovers) ? "new_card" : "balance");
-    const monthly = monthlyLine(checkout.monthly, checkout.metered, payer);
-    const paidHow = plan ? balanceLine(plan, checkout.due) : null;
+    const monthly = monthlyLine(checkout.monthly, checkout.metered);
     return (
         <div>
             <AnimatePresence initial={false}>
@@ -215,7 +212,12 @@ function SummaryBody({ cart, status, prices, checkout }: Props) {
                         {checkout.metered ? (
                             <>
                                 {monthly && <p className="text-[12px] text-slate-700 leading-snug">{monthly}</p>}
-                                {paidHow && <p className="text-[11px] text-slate-500 leading-snug">{paidHow}</p>}
+                                {checkout.due !== null && <BalanceRow balance={checkout.balance} due={checkout.due} />}
+                                {checkout.short && checkout.canPay && (
+                                    <p className="rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-2 text-[11.5px] text-amber-900 leading-relaxed">
+                                        {shortfallLine(checkout.short, checkout.card)}
+                                    </p>
+                                )}
                                 {checkout.topUp.offer !== null && (
                                     <button
                                         type="button"
@@ -256,17 +258,6 @@ function SummaryBody({ cart, status, prices, checkout }: Props) {
             ) : (
                 <>
                     <RegistrantPrompt checkout={checkout} />
-                    {checkout.card.show && (
-                        <div className="px-4 pt-3.5">
-                            <div className="mb-2 flex items-center justify-between gap-2">
-                                <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Card</span>
-                                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                                    <LockIcon className="w-3 h-3" /> Saved for the monthly charges
-                                </span>
-                            </div>
-                            <CardField ref={checkout.card.ref} publishableKey={checkout.card.publishableKey} onState={checkout.card.onState} />
-                        </div>
-                    )}
                     <AnimatePresence initial={false}>
                         {checkout.error && (
                             <motion.p
@@ -366,6 +357,21 @@ function Lines({ cart, prices, checkout, monthlyMicros }: { cart: Cart; prices: 
     );
 }
 
+/** "Balance $27.00 → $12.00", or how short it falls. */
+function BalanceRow({ balance, due }: { balance: number; due: number }) {
+    const after = balance - due;
+    return (
+        <div className="flex items-baseline justify-between gap-3 text-[12px]">
+            <span className="text-slate-600">Balance</span>
+            <span className="flex items-center gap-1.5 tabular-nums">
+                <span className="text-slate-700">{fmtMicros(balance)}</span>
+                <ArrowRightIcon className="w-3 h-3 self-center text-slate-400" aria-label="after this order" />
+                <span className={after < 0 ? "font-medium text-amber-700" : "text-slate-500"}>{after < 0 ? `short ${fmtMicros(-after)}` : fmtMicros(after)}</span>
+            </span>
+        </div>
+    );
+}
+
 function Amount({ micros, pending }: { micros: number | null; pending: boolean }) {
     if (micros === null) return <span className="h-3.5 w-14 rounded skeleton-shimmer shrink-0" aria-label="Pricing" />;
     return (
@@ -405,22 +411,35 @@ function RegistrantPrompt({ checkout }: { checkout: CheckoutState }) {
                             {r.fields.map((f) => {
                                 const id = `registrant-${f}`;
                                 const err = (r.showErrors ? problems[f] : undefined) ?? (r.refused.includes(f) ? "Not accepted. Check this." : undefined);
+                                const phone = f === "phone" ? checkPhone(r.value.phone, r.value.country) : null;
                                 return (
                                     <div key={f} className={cn("min-w-0", (WIDE.includes(f) || r.fields.length === 1) && "col-span-2")}>
                                         <label htmlFor={id} className="block mb-1 text-[11px] text-slate-500">
                                             {REGISTRANT_LABELS[f]}
                                         </label>
-                                        <TextInput
-                                            id={id}
-                                            value={r.value[f]}
-                                            onChange={(v) => r.edit(f, f === "country" ? v.toUpperCase().slice(0, 2) : v)}
-                                            onBlur={f === "phone" ? () => r.edit("phone", normalizePhone(r.value.phone)) : undefined}
-                                            autoComplete={REGISTRANT_AUTOCOMPLETE[f]}
-                                            placeholder={REGISTRANT_PLACEHOLDER[f]}
-                                            invalid={!!err}
-                                            className="w-full"
-                                        />
-                                        <FieldError message={err} />
+                                        {f === "country" ? (
+                                            <CountryPicker id={id} value={r.value.country} onChange={(code) => r.edit("country", code)} invalid={!!err} />
+                                        ) : (
+                                            <TextInput
+                                                id={id}
+                                                type={f === "phone" ? "tel" : f === "email" ? "email" : "text"}
+                                                value={r.value[f]}
+                                                onChange={(v) => r.edit(f, v)}
+                                                autoComplete={REGISTRANT_AUTOCOMPLETE[f]}
+                                                placeholder={REGISTRANT_PLACEHOLDER[f]}
+                                                invalid={!!err}
+                                                className="w-full"
+                                            />
+                                        )}
+                                        {err ? (
+                                            <FieldError message={err} />
+                                        ) : (
+                                            phone && (
+                                                <p className="mt-1 text-[11px] text-slate-400 leading-snug">
+                                                    {phone.ok ? `Saved as ${phone.stored}` : `With the country code, like ${PHONE_EXAMPLE}`}
+                                                </p>
+                                            )
+                                        )}
                                     </div>
                                 );
                             })}
@@ -539,12 +558,12 @@ function busyLabel(busy: Busy, metered: boolean): string | null {
     switch (busy) {
         case "pricing":
             return "Checking the total…";
-        case "card":
-            return "Saving your card…";
+        case "adding":
+            return "Adding to your balance…";
         case "paying":
             return metered ? "Paying…" : "Placing order…";
         case "redirecting":
-            return "Opening card setup…";
+            return "Opening Stripe…";
         default:
             return null;
     }

@@ -1,27 +1,35 @@
-// The checkout's quiet second path: a domain registered elsewhere. Connect it (nameservers or DNS records), watch it
-// go live, then add it to the order for mailboxes only. Domains already in the store can take mailboxes too.
+// The checkout's quiet second path: a domain registered elsewhere. Connect it (its Cloudflare account, nameservers or
+// DNS records), watch it go live, then add it to the order for mailboxes only. Domains already in the store can take
+// mailboxes too.
 import React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, GlobeIcon, Loader2Icon, PlusIcon } from "lucide-react";
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
 import { FieldError, TextInput } from "@/components/ui/field";
+import useDebouncedValue from "@/hooks/useDebouncedValue";
+import { useSearchParams } from "@/hooks/useSearchParams";
 import type { AppError } from "@/lib/api/client/normalizeError";
-import { useConnectStoreDomain, useStoreDomain, useStoreDomains } from "@/lib/api/hooks/app/store/useStore";
-import type { ConnectMethod, StoreDomain } from "@/lib/api/models/app/store/Store";
-import { looksLikeDomain, normalizeDomainInput, readyForMailboxes } from "@/lib/buy/connection";
+import { useConnectStoreDomain, useStoreDomain, useStoreDomainLookup, useStoreDomains } from "@/lib/api/hooks/app/store/useStore";
+import type { ConnectMethod, DomainLookup, StoreDomain } from "@/lib/api/models/app/store/Store";
+import { cloudflareReturnPath, looksLikeDomain, normalizeDomainInput, OWN_DOMAIN_PARAM, readyForMailboxes } from "@/lib/buy/connection";
 import { connectErrorMessage, isPlanRequired, unavailableReason } from "@/lib/buy/errors";
 import { HOVER_LIFT, PRESS_SPRING } from "@/lib/buy/motion";
 import { cn } from "@/lib/utils";
+import CloudflareConnect from "./CloudflareConnect";
 import ConnectionGuide from "./ConnectionGuide";
 import PlanUpsell from "./PlanUpsell";
 import { PressButton } from "./Press";
 
-const METHODS: { key: ConnectMethod; title: string; note: string; recommended?: boolean }[] = [
+const METHODS: { key: ConnectMethod; title: string; note: string }[] = [
+    {
+        key: "cloudflare",
+        title: "Connect Cloudflare",
+        note: "Your DNS stays in Cloudflare. Warmbly adds and keeps the records there for you.",
+    },
     {
         key: "nameservers",
         title: "Change nameservers",
         note: "Two values at your registrar. Warmbly keeps every record right from then on.",
-        recommended: true,
     },
     {
         key: "manual",
@@ -45,8 +53,10 @@ export default function OwnDomainPanel({
     const reduced = useReducedMotion();
     const list = useStoreDomains();
     const connect = useConnectStoreDomain();
-    const [raw, setRaw] = React.useState("");
-    const [method, setMethod] = React.useState<ConnectMethod>("nameservers");
+    const [params] = useSearchParams();
+    const [raw, setRaw] = React.useState(() => params.get(OWN_DOMAIN_PARAM) ?? "");
+    const [picked, setPicked] = React.useState<ConnectMethod | null>(() => (params.get(OWN_DOMAIN_PARAM) ? "cloudflare" : null));
+    const [account, setAccount] = React.useState<string | null>(null);
     const [error, setError] = React.useState<string | null>(null);
     const [planNeeded, setPlanNeeded] = React.useState(false);
     const [openId, setOpenId] = React.useState<string | null>(null);
@@ -54,17 +64,31 @@ export default function OwnDomainPanel({
 
     const domain = normalizeDomainInput(raw);
     const shapeProblem = raw.trim() && !looksLikeDomain(domain) ? "Enter a domain name, like acme.com." : null;
+    const settled = useDebouncedValue(domain, 400);
+    const lookup = useStoreDomainLookup(settled && looksLikeDomain(settled) ? settled : "");
+    const found = lookup.data && lookup.data.domain === domain ? lookup.data : undefined;
+    const onCloudflare = found?.dns_provider?.connect === "cloudflare";
+    // DNS in Cloudflare: Warmbly writes the records there through the account, so adding them by hand is not offered.
+    const methods = METHODS.filter((m) => (m.key === "cloudflare" ? onCloudflare || picked === "cloudflare" : m.key !== "manual" || !onCloudflare));
+    const recommended: ConnectMethod = found?.recommended_method ?? "nameservers";
+    const method: ConnectMethod = picked && methods.some((m) => m.key === picked) ? picked : recommended;
     const yours = (list.data?.data ?? []).filter(
         (d) => d.status !== "removed" && d.status !== "transferred_out" && d.status !== "failed" && (d.source === "connected" || d.status === "active"),
     );
 
     const submit = async () => {
         if (!domain || shapeProblem || connect.isPending) return;
+        if (method === "cloudflare" && !account) return;
         setError(null);
-        const sig = `${domain}:${method}`;
+        const sig = `${domain}:${method}:${account ?? ""}`;
         if (attempt.current?.sig !== sig) attempt.current = { sig, key: crypto.randomUUID() };
         try {
-            const d = await connect.mutateAsync({ domain, method, idempotencyKey: attempt.current.key });
+            const d = await connect.mutateAsync({
+                domain,
+                method,
+                idempotencyKey: attempt.current.key,
+                cloudflareAccountId: method === "cloudflare" ? (account ?? undefined) : undefined,
+            });
             setRaw("");
             setOpenId(d.id);
         } catch (e) {
@@ -130,9 +154,22 @@ export default function OwnDomainPanel({
                                     className="mt-1.5 w-full h-8"
                                 />
                                 <FieldError message={shapeProblem ?? error} />
+                                {!shapeProblem && found && (
+                                    <DetectedHost
+                                        lookup={found}
+                                        onOpen={(id) => {
+                                            setRaw("");
+                                            setOpenId(id);
+                                        }}
+                                    />
+                                )}
                             </div>
-                            <div role="radiogroup" aria-label="How to connect it" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {METHODS.map((m) => {
+                            <div
+                                role="radiogroup"
+                                aria-label="How to connect it"
+                                className={cn("grid grid-cols-1 gap-2", methods.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2")}
+                            >
+                                {methods.map((m) => {
                                     const on = method === m.key;
                                     return (
                                         <motion.button
@@ -140,7 +177,7 @@ export default function OwnDomainPanel({
                                             type="button"
                                             role="radio"
                                             aria-checked={on}
-                                            onClick={() => setMethod(m.key)}
+                                            onClick={() => setPicked(m.key)}
                                             whileHover={reduced ? undefined : HOVER_LIFT}
                                             whileTap={reduced ? undefined : { scale: 0.98 }}
                                             transition={PRESS_SPRING}
@@ -160,7 +197,7 @@ export default function OwnDomainPanel({
                                             <span className="min-w-0">
                                                 <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-900">
                                                     {m.title}
-                                                    {m.recommended && (
+                                                    {m.key === recommended && (
                                                         <span className="h-[18px] px-1.5 rounded-full bg-emerald-50 border border-emerald-100 text-emerald-700 text-[10px] font-medium inline-flex items-center">
                                                             Recommended
                                                         </span>
@@ -172,8 +209,20 @@ export default function OwnDomainPanel({
                                     );
                                 })}
                             </div>
+                            {method === "cloudflare" && (
+                                <CloudflareConnect
+                                    domain={domain}
+                                    value={account}
+                                    onChange={setAccount}
+                                    returnTo={domain ? cloudflareReturnPath({ [OWN_DOMAIN_PARAM]: domain }) : undefined}
+                                />
+                            )}
                             <div className="flex flex-wrap items-center gap-2">
-                                <PressButton onClick={() => void submit()} disabled={!domain || !!shapeProblem || connect.isPending} className="h-8 px-3">
+                                <PressButton
+                                    onClick={() => void submit()}
+                                    disabled={!domain || !!shapeProblem || connect.isPending || (method === "cloudflare" && !account)}
+                                    className="h-8 px-3"
+                                >
                                     {connect.isPending ? <Loader2Icon className="w-3.5 h-3.5 animate-spin" /> : <ChevronRightIcon className="w-3.5 h-3.5" />}
                                     {connect.isPending ? "Connecting…" : "Connect domain"}
                                 </PressButton>
@@ -199,6 +248,30 @@ export default function OwnDomainPanel({
                 )}
             </AnimatePresence>
         </div>
+    );
+}
+
+/** The DNS host the domain's nameservers name, or that the workspace has the domain already. */
+function DetectedHost({ lookup, onOpen }: { lookup: DomainLookup; onOpen: (id: string) => void }) {
+    if (lookup.existing_id) {
+        const id = lookup.existing_id;
+        return (
+            <p className="mt-1.5 text-[11.5px] text-slate-600">
+                {lookup.domain} is already in this workspace.{" "}
+                <button type="button" onClick={() => onOpen(id)} className="text-sky-700 hover:underline">
+                    Open it
+                </button>
+            </p>
+        );
+    }
+    const p = lookup.dns_provider;
+    if (!p) return null;
+    return (
+        <p className="mt-1.5 text-[11.5px] text-slate-600">
+            {p.connect === "cloudflare"
+                ? `The DNS for ${lookup.domain} is in Cloudflare. Connect your Cloudflare account and Warmbly adds the records itself.`
+                : `The DNS for ${lookup.domain} is hosted at ${p.name}.`}
+        </p>
     );
 }
 

@@ -79,6 +79,8 @@ Campaign copy also accepts the snake_case, camelCase and lowercase spellings of 
 
 **Custom fields** work the same way with a dot: `{{.industry}}`, `{{.account_owner}}`. Names containing spaces or dashes also work as written (`{{if .job title}}...{{end}}`) and resolve everywhere, including inside conditions and helpers, because Warmbly rewrites them to an `index` lookup for you.
 
+A field that holds several lines, such as a block of paragraphs from a multiline spreadsheet cell, keeps its line breaks. In the HTML body each one becomes a line break, so blank lines between paragraphs stay blank; the plain-text part keeps them as they are. Placed inside a link or an attribute, the value is encoded for that place instead.
+
 ### Sender fields (emails)
 
 `Sender` is a structured mailbox object. Use Go template field access, such as `{{.Sender.Name}}`, in the subject, HTML body or plain-text body:

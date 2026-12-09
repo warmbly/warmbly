@@ -115,7 +115,7 @@ func (s *tasksService) ReconcileCampaignSchedules(ctx context.Context, limit int
 					continue
 				}
 			}
-			if err := s.completeCampaign(ctx, campaign, completionReason(cerr)); err != nil {
+			if err := s.completeCampaign(ctx, campaign, completionReason(cerr)); err != nil && !errors.Is(err, repository.ErrCampaignSendsSettling) {
 				log.Warn().Err(err).Str("campaign_id", id.String()).Msg("campaign reconcile: could not mark campaign completed")
 			}
 		default:

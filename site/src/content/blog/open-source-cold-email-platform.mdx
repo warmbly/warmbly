@@ -1,15 +1,16 @@
 ---
 title: 'An open source cold email and warmup platform: what self-hosting actually gives you'
-description: 'Warmbly is Apache 2.0 cold email plus warmup you can self-host. What running it yourself means for IPs, workers, and your data, and when cloud is the better call.'
+seoTitle: 'Open Source Cold Email Platform: What Self-Hosting Gives You'
+description: 'Warmbly is Apache 2.0 cold email plus warmup you can self-host with one command. What running it yourself means for servers, workers and your data, and when the hosted cloud is better.'
 pubDate: 2026-07-04
-cover: '/blog/open-source-cold-email-platform.webp'
+updatedDate: 2026-12-01
 tags: ['deliverability', 'sending', 'open-source']
 ---
 import Callout from '../../components/blog/Callout.astro';
 
-Self-hosting Warmbly gives you a full cold email and warmup stack you run on your own IPs, under Apache 2.0, with mailbox credentials and message content sealed with keys you control. What it can't give you is the shared warmup pool, because a pool needs many organizations' mailboxes talking to each other, and one instance is one organization.
+Self-hosting Warmbly gives you a full cold email and warmup stack you run on your own servers, under Apache 2.0, with mailbox credentials and message content sealed with keys you control. What it can't give you is the shared warmup pool on Warmbly Cloud. A pool needs mailboxes from many organizations talking to each other, and a self-hosted instance pairs only the mailboxes it runs, even when it hosts several organizations.
 
-That trade is the point of this post. Here's what you own, what you have to run yourself, and where the coming cloud does something a single self-hosted box can't.
+That trade is the point of this post. Here's what you own, what you have to run yourself, and where Warmbly Cloud does something a single self-hosted instance can't.
 
 ## Why an open source cold email tool is worth wanting
 
@@ -19,13 +20,13 @@ Three concrete things you get that a closed tool won't give you:
 
 - The sending logic is auditable. When a mailbox stops sending, you can read the guardrail that stopped it instead of filing a support ticket.
 - Your data stays on infrastructure you picked. No third party holds your mailbox OAuth tokens or the bodies of your replies.
-- No per-seat or per-mailbox billing on the software itself. You pay for servers and IPs, not a license.
+- No per-seat or per-mailbox billing on the software itself. You pay for servers, not a license.
 
-If your only goal is to send today with zero ops, that's a real reason to wait for hosted. If you care about controlling where credentials live and how sending behaves, running the code yourself is the way to get both.
+If your only goal is to send today with zero ops, that's a real reason to use the hosted cloud. If you care about controlling where credentials live and how sending behaves, running the code yourself is the way to get both.
 
 ## What you run when you self-host Warmbly
 
-Warmbly isn't one binary. It's six services, and self-hosting means operating all of them:
+Warmbly isn't one binary. It's six services, and the installer runs all of them for you with one command: `curl -fsSL https://warmbly.com/install.sh | sh`. It needs Docker and no cloud account.
 
 | Service | Language | Job |
 | --- | --- | --- |
@@ -36,44 +37,44 @@ Warmbly isn't one binary. It's six services, and self-hosting means operating al
 | Realtime | Elixir | websocket fanout to the dashboard |
 | Dashboard | React | the in-product UI |
 
-Behind those sit Postgres, Redis, and Kafka. The workers are the part that makes distribution work: each runs on its own machine with its own IP, and email accounts get assigned to specific workers. Planned volume for a worker equals the sum of its mailboxes' daily caps, so no single worker or IP becomes a concentration point for a large share of your traffic. That spread is a deliverability decision, and self-hosting means you decide how many machines to run.
+Behind those sit Postgres, Redis and NATS by default (Kafka is optional), with a local key for encryption and files on disk for attachments. Workers can run on more machines as you grow: each mailbox is assigned to one worker, and a worker's planned volume is the sum of its mailboxes' daily caps. Losing a machine pauses the mailboxes on it, so how much of your sending one failure can stop depends on how many machines you run and how you spread mailboxes across them. That sizing is yours to decide.
 
-The dashboard, tracking, and realtime services are the same code that will back the hosted product. Nothing is stubbed for the open source build.
+The dashboard, tracking and realtime services are the same code that runs the hosted product. Nothing is stubbed for the open source build.
 
-## The parts self-hosting makes you own: IPs, domains, and worker spread
+## The parts self-hosting makes you own: servers, domains and monitoring
 
-This is the honest part. Running the code is the easy 20%. The other 80% is the sending infrastructure the code assumes you have.
+This is the honest part. Running the code is the easy part. The rest is the infrastructure and the judgment around it.
 
-You own the IPs. Warmbly spreads sending across worker IPs to avoid concentration, but it can't manufacture reputation for an IP that's never sent mail. A fresh IP has no history, and mailbox providers treat it that way until it proves itself.
+You own the servers. A worker never talks to a recipient's mail server: it signs in to each mailbox's own provider (Google, Microsoft or your IMAP/SMTP host), and that provider delivers the mail from its own network. The recipient's server receives the mail from the provider, and the provider's reputation and your domain's carry most of the weight, though some providers record the submitting address in a Received header. What the provider does see is where the sign-in comes from, so keep each mailbox on the same machine; moving it can trigger a security check.
 
 You own the domains and their auth. SPF has a 10 DNS-lookup limit, and going over it breaks SPF. DMARC needs SPF or DKIM to align with the visible From domain, so both can pass authentication while DMARC alignment still fails. Google's bulk-sender guidance requires SPF, DKIM, and DMARC with alignment plus one-click unsubscribe for bulk mail. Getting that right is on you. Our [SPF, DKIM, DMARC guide](https://docs.warmbly.com/learn/spf-dkim-dmarc/) and the [alignment post](/blog/spf-dkim-dmarc-alignment-cold-email/) walk through the failure modes.
 
-You own deliverability monitoring. Warmbly runs its own [open and click tracking](/analytics/) and reports the signals, but you decide what to do when complaint rate climbs toward Amazon SES's 0.1% review line or Google's 0.10% reported-spam threshold. The product's defaults help: a 50 emails/mailbox/day cold cap (hard max 100), a minimum 600 seconds between sends from one mailbox, and warmup that starts at 10/day and ramps +1/day to a 40/day ceiling. A brand-new mailbox typically takes 3 to 6 weeks to reach a stable warmed state. Those numbers ship in the code. Whether your IPs and domains can sustain them is your call. See [how many mailboxes and domains you need](/blog/how-many-mailboxes-and-domains-cold-email/) and [budgets, not server settings](/blog/mailbox-budgets-not-server-settings/).
+You own deliverability monitoring. Warmbly runs its own [open and click tracking](/analytics/) and reports the signals, but you decide what to do when complaint rate climbs toward Amazon SES's 0.1% review line or Google's 0.10% reported-spam threshold. The product's defaults help: a 50 emails/mailbox/day cold cap (adjustable; the dashboard warns above 100), a minimum 600 seconds between sends from one mailbox, and warmup that starts at 10/day and ramps +1/day to a 40/day ceiling. A brand-new mailbox typically takes 3 to 6 weeks to reach a stable warmed state. Those numbers ship in the code. Whether your mailboxes and domains can sustain them is your call. See [how many mailboxes and domains you need](/blog/how-many-mailboxes-and-domains-cold-email/) and [budgets, not server settings](/blog/mailbox-budgets-not-server-settings/).
 
 <Callout title="The shared warmup pool lives on the cloud" variant="info">
-  A warmup pool works by pairing your mailboxes with other participants so providers see two-way conversation. A single self-hosted instance is one organization, so on its own its mailboxes can only talk to each other, which providers learn to recognize. The pool mechanics (partner selection, recent partners excluded, verification tokens, health-band quarantine) are in the code, but the network effect needs many organizations. So the pool runs on Warmbly Cloud, once it launches, for mailboxes connected to a hosted workspace. Self-hosted instances do not link to it. Warmup on a self-hosted instance still runs between its own mailboxes; it just is not effective.
+  A warmup pool works by pairing your mailboxes with other participants so providers see two-way conversation. A self-hosted instance pairs only the mailboxes it runs, even when it hosts several organizations. With few mailboxes the same small group repeats, which providers can learn to recognize; a larger instance rotates partners, but it still lacks the cross-organization network the cloud pool has. The pool mechanics (partner selection, recent partners excluded, verification tokens, health-band quarantine) are in the code, but the network effect needs many organizations. So the pool runs on Warmbly Cloud, for mailboxes connected to a hosted workspace. Self-hosted instances do not link to it. Warmup on a self-hosted instance still runs between its own mailboxes; it is just less effective than a pool that spans many organizations.
 </Callout>
 
 ## How the encryption model keeps credentials and message content private
 
 The design assumption is that mailbox passwords, OAuth tokens, and message content are secrets, and the storage layer should never see them in the clear.
 
-The chain works like this. AWS KMS is the root of trust. Each organization gets its own data encryption key (a DEK), generated by KMS. Sensitive fields are sealed with AES-256-GCM using that DEK, and only the encrypted DEK blob is stored. The plaintext DEK is cached with a TTL, then dropped. Keys are per-organization, never per-user, so offboarding one person never orphans a mailbox the whole org depends on.
+The chain works like this. A root key is the root of trust: a local master key by default on a self-host, or AWS KMS if you configure it. Each organization gets its own data encryption key (a DEK), wrapped by that root key. Sensitive fields are sealed with AES-256-GCM using that DEK, and only the encrypted DEK blob is stored. The plaintext DEK is cached with a TTL, then dropped. Keys are per-organization, never per-user, so offboarding one person never orphans a mailbox the whole org depends on.
 
-Two properties matter for self-hosting. First, workers never open a Postgres connection. When a worker needs a DEK to decrypt a mailbox credential, it fetches it over the backend's internal HTTP API, so the SQL blast radius stays on the control plane, not on the many disposable machines doing the sending. Second, because you hold the KMS key, no one outside your AWS account can decrypt a stored field. That's the concrete meaning of your credentials staying private: it's enforced by key custody, not a privacy policy. More on the model in [what we do with your data](/trust/).
+Two properties matter for self-hosting. First, workers never open a Postgres connection. When a worker needs a DEK to decrypt a mailbox credential, it fetches it over the backend's internal HTTP API, so the SQL blast radius stays on the control plane, not on the many disposable machines doing the sending. Second, because you hold the root key, no one without it can decrypt a stored field. That's the concrete meaning of your credentials staying private: it's enforced by key custody, not a privacy policy. More on the model in [what we do with your data](/trust/).
 
-## Self-host vs the coming cloud: an honest decision table
+## Self-host vs Warmbly Cloud: an honest decision table
 
-| Question | Self-host | Cloud (coming soon) |
+| Question | Self-host | Warmbly Cloud |
 | --- | --- | --- |
 | Who runs the six services? | You | Warmbly |
-| Who owns the IPs and domains? | You | You (mailboxes), Warmbly (sending infra) |
-| Who holds the KMS key? | You | Warmbly |
+| Who owns the mailboxes and domains? | You | You |
+| Who holds the root key? | You | Warmbly |
 | Shared warmup pool? | No. Warmup only pairs your own mailboxes, and a self-hosted instance does not link to the cloud pool | Yes, cross-org pool |
 | Deliverability monitoring? | You watch and react | Managed with the same thresholds |
-| Best fit | You want full data custody and control, and can run infra | You want to send without operating Kafka and IP pools |
+| Best fit | You want full data custody and control, and can run infra | You want to send without operating servers |
 
-Neither is strictly better. If you can run distributed infrastructure and you want your data and campaign credentials to stay on keys you hold, self-host: it is free and fully functional on its own, though its warmup only pairs your own mailboxes. Self-hosting suits experienced operators: Warmbly does not provide support for self-hosted instances, and help comes from the community on [Discord](https://dc.warmbly.com). The [cloud waitlist](https://app.warmbly.com) is open. If you want the shared warmup pool, or sending plus warmup without operating any of it, a hosted workspace on the [pricing page](/pricing/) starts free with 10 mailboxes and warmup, no credit card.
+Neither is strictly better. If you can run distributed infrastructure and you want your data and campaign credentials to stay on keys you hold, self-host: it is free and fully functional on its own, though its warmup only pairs your own mailboxes. Self-hosting suits experienced operators: Warmbly does not provide support for self-hosted instances, and help comes from the community on [Discord](https://dc.warmbly.com). If you want the shared warmup pool, or sending plus warmup without operating any of it, Warmbly Cloud starts at $29 a month with unlimited mailboxes and warmup, and a 14-day trial needs no card. See the [pricing page](/pricing/).
 
 ## Where the code lives and what Apache 2.0 lets you do
 

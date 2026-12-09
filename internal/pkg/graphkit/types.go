@@ -57,6 +57,8 @@ type MailboxPrice struct {
 	MonthlyMicros int64  `json:"monthly_micros"`
 	// Scheduled is the next announced price, applied from its effective date.
 	Scheduled *ScheduledPrice `json:"scheduled"`
+	// OrdersPaused is set while GraphKit takes no new mailboxes of this provider on live keys.
+	OrdersPaused bool `json:"orders_paused"`
 }
 
 // ScheduledPrice is an announced mailbox price and when it applies.
@@ -87,8 +89,22 @@ type Pricing struct {
 	Domains   []TLDPrice     `json:"domains"`
 	Mailboxes []MailboxPrice `json:"mailboxes"`
 	Limits    Limits         `json:"limits"`
-	Sending   *SendingPrices `json:"sending,omitempty"`
-	Social    *SocialPrices  `json:"social,omitempty"`
+	// MailboxOrdersPaused is set while GraphKit takes no new mailboxes of any provider on live keys.
+	MailboxOrdersPaused bool           `json:"mailbox_orders_paused"`
+	Sending             *SendingPrices `json:"sending,omitempty"`
+	Social              *SocialPrices  `json:"social,omitempty"`
+}
+
+// OrderableProviders are the mailbox providers GraphKit takes new orders for, in its order. A
+// pause of every provider leaves them all listed: MailboxOrdersPaused says that one.
+func (p *Pricing) OrderableProviders() []string {
+	var out []string
+	for _, m := range p.Mailboxes {
+		if p.MailboxOrdersPaused || !m.OrdersPaused {
+			out = append(out, m.Provider)
+		}
+	}
+	return out
 }
 
 // MinYears is the shortest registration a TLD takes, 1 when it is not listed.
@@ -343,6 +359,66 @@ type Domain struct {
 	DNSHost             string        `json:"dns_host"`
 	DNSConflicts        []DNSConflict `json:"dns_conflicts"`
 	DNSConnectionID     *string       `json:"dns_connection_id"`
+	// DNSProvider is who serves an existing domain's DNS, from its nameservers; nil when unknown or registered here.
+	DNSProvider *DNSProvider `json:"dns_provider"`
+	// RecordsCheck is the last public-DNS check of a manual domain's records; nil for any other connection.
+	RecordsCheck *RecordsCheck `json:"records_check"`
+}
+
+// DNSProvider is a DNS host GraphKit recognised. Connect is "cloudflare" when GraphKit can write the
+// records there through the customer's own account; HelpURL is the host's guide to adding a record.
+type DNSProvider struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Connect *string `json:"connect"`
+	HelpURL *string `json:"help_url"`
+}
+
+// CanConnectCloudflare reports DNS that lives in Cloudflare.
+func (p *DNSProvider) CanConnectCloudflare() bool {
+	return p != nil && p.Connect != nil && *p.Connect == ConnectionCloudflare
+}
+
+// RecordsCheck is ok or missing, with how many records public DNS lacks.
+type RecordsCheck struct {
+	Status    string     `json:"status"`
+	Missing   int        `json:"missing"`
+	CheckedAt *time.Time `json:"checked_at"`
+}
+
+// DomainLookup is a domain's DNS host before it is connected.
+type DomainLookup struct {
+	Domain            string       `json:"domain"`
+	Nameservers       []string     `json:"nameservers"`
+	DNSProvider       *DNSProvider `json:"dns_provider"`
+	RecommendedMethod string       `json:"recommended_method"`
+}
+
+// DomainRecords is the data of domain.records_needed and domain.records_complete: the records a
+// manual domain's owner adds at their DNS provider, each ok or missing.
+type DomainRecords struct {
+	Domain   Domain      `json:"domain"`
+	Records  []DNSRecord `json:"records"`
+	Missing  int         `json:"missing"`
+	Reminder int         `json:"reminder"`
+}
+
+// DNSConnection is a customer's Cloudflare account connected to their GraphKit account.
+type DNSConnection struct {
+	ID             string     `json:"id"`
+	Provider       string     `json:"provider"`
+	Kind           string     `json:"kind"`
+	AccountName    string     `json:"account_name"`
+	Status         string     `json:"status"`
+	LastVerifiedAt *time.Time `json:"last_verified_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+// OAuthStart is where to send the browser to grant a Cloudflare account.
+type OAuthStart struct {
+	AuthorizeURL string    `json:"authorize_url"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	AppName      string    `json:"app_name"`
 }
 
 // Registered reports a domain registered through GraphKit, which renewal and transfer-out apply to.
@@ -442,7 +518,7 @@ const (
 	ConnectToken      = "token"
 	ConnectDelegation = "delegation"
 	ConnectPassword   = "password"
-	// ConnectOAuth (Google, with GoogleDelegation.SignInClientID registered): the mail vendor's team
+	// ConnectOAuth (a SignInClientID registered for the provider): the mail vendor's team
 	// signs the mailbox in through a link the partner registers (PutMailboxSignInLink); the partner
 	// reports it connected (MailboxSignedIn) and it is ready.
 	ConnectOAuth = "oauth"
@@ -532,6 +608,8 @@ type AccessToken struct {
 type MicrosoftDelegation struct {
 	AppID       string   `json:"app_id"`
 	Permissions []string `json:"permissions"`
+	// SignInClientID is the Entra app the mail vendor signs Microsoft mailboxes in to (ConnectOAuth).
+	SignInClientID string `json:"sign_in_client_id,omitempty"`
 }
 
 // Delegation is a set of connection identities, the partner's or one account's.
@@ -597,6 +675,9 @@ const (
 	// EventDomainConnected and EventDomainDisconnected are an existing domain's delegation coming and going.
 	EventDomainConnected    = "domain.connected"
 	EventDomainDisconnected = "domain.disconnected"
+	// EventDomainRecordsNeeded and EventDomainRecordsComplete carry DomainRecords, not a Domain.
+	EventDomainRecordsNeeded   = "domain.records_needed"
+	EventDomainRecordsComplete = "domain.records_complete"
 	// EventSendingUpdated is GraphKit's own sending service, which the store does not use.
 	EventSendingUpdated = "sending.updated"
 	// Social accounts: the workspace mode, connect sessions, accounts, actions and conversations.

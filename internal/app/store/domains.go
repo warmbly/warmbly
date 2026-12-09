@@ -35,12 +35,12 @@ func detailsOf(d *graphkit.Domain) domainDetails {
 	}
 	if !d.Registered() {
 		method := d.Connection
-		if method != graphkit.ConnectionNameservers {
-			// The store connects by nameservers or by records; a customer's own DNS reads as records.
+		if method != graphkit.ConnectionNameservers && method != graphkit.ConnectionCloudflare {
 			method = graphkit.ConnectionManual
 		}
 		out.Connection = &DomainConnection{Method: method, Status: d.ConnectionStatus, ExpiresAt: d.ConnectionExpiresAt,
-			CheckedAt: d.ConnectionCheckedAt, CurrentNameservers: nonNil(d.CurrentNameservers)}
+			CheckedAt: d.ConnectionCheckedAt, CurrentNameservers: nonNil(d.CurrentNameservers),
+			DNSProvider: providerView(d.DNSProvider), RecordsCheck: recordsCheckView(d.RecordsCheck)}
 	}
 	if v := d.RegistrantVerification; v != nil {
 		out.OwnerVerification = &OwnerVerification{Status: v.Status, Email: v.Email, Deadline: v.Deadline}
@@ -307,24 +307,39 @@ func (s *Service) ConnectDomain(ctx context.Context, orgID uuid.UUID, in Connect
 	if err := s.requireBuyer(ctx, orgID); err != nil {
 		return nil, err
 	}
-	name := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(in.Domain, ".")))
-	name = strings.TrimPrefix(name, "www.")
-	if !domainRe.MatchString(name) {
-		return nil, itemsErr("Enter a domain name, like acme.com.")
+	name, err := cleanDomainName(in.Domain)
+	if err != nil {
+		return nil, err
 	}
 	method := in.Method
 	if method == "" {
 		method = graphkit.ConnectionNameservers
 	}
-	if method != graphkit.ConnectionNameservers && method != graphkit.ConnectionManual {
-		return nil, itemsErr("Connect by changing nameservers or by adding records.")
+	if method != graphkit.ConnectionNameservers && method != graphkit.ConnectionManual && method != graphkit.ConnectionCloudflare {
+		return nil, itemsErr("Connect through Cloudflare, by changing nameservers, or by adding records.")
+	}
+	if method == graphkit.ConnectionCloudflare && in.CloudflareAccountID == nil {
+		return nil, itemsErr("Pick the Cloudflare account that holds this domain.")
 	}
 	if err := s.ensureAccount(ctx, orgID); err != nil {
 		return nil, err
 	}
-	g, gerr := s.api().ConnectDomain(ctx, externalID(orgID), name, method, opKey("connect", orgID))
+	if method == graphkit.ConnectionManual {
+		// Only a lookup that names Cloudflare refuses; an unknown host keeps the manual way open.
+		if l, lerr := s.api().LookupDomain(ctx, externalID(orgID), name); lerr == nil && l.DNSProvider.CanConnectCloudflare() {
+			return nil, errx.NewWithIdentifier(errx.Unprocessable, CodeCloudflareConnectRequired,
+				"The DNS for "+name+" is in Cloudflare. Connect your Cloudflare account and Warmbly adds the records there for you.")
+		}
+	}
+	gid := ""
+	if method == graphkit.ConnectionCloudflare {
+		if gid, err = s.graphkitDNSConnection(ctx, orgID, *in.CloudflareAccountID); err != nil {
+			return nil, err
+		}
+	}
+	g, gerr := s.api().ConnectDomain(ctx, externalID(orgID), name, method, gid, opKey("connect", orgID))
 	if gerr != nil {
-		return nil, s.upstream(ctx, "domain.connect", gerr)
+		return nil, s.cloudflareErr(ctx, "domain.connect", name, gerr)
 	}
 	row, err := s.upsertDomain(ctx, orgID, nil, g)
 	if err != nil {

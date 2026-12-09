@@ -655,6 +655,7 @@ func Run(
 				emails.GET("/:id/track", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadEmails), middleware.RequireEmailAccountParam("id"), h.GetEmailTrackingDomain)
 				emails.PATCH("/:id/track", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.UpdateEmailTrackingDomain)
 				emails.PATCH("/:id/direct-tracking", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.UpdateEmailDirectTracking)
+				emails.PATCH("/:id/premium-pool", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.SetEmailPremiumPoolPreference)
 				// Write-scoped like the auth-check refresh: persisting the
 				// verdict is what routes real links through the custom host.
 				emails.POST("/:id/track/verify", m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails), middleware.RequireEmailAccountParam("id"), h.VerifyEmailTrackingDomain)
@@ -783,6 +784,13 @@ func Run(
 				storeRoutes.POST("/domains/:id/renew", manage, billing, middleware.RequireFreshAuth(), h.RenewStoreDomain)
 				// Domains registered elsewhere, and DNS records on any store domain. Nothing here is charged.
 				storeRoutes.POST("/domains/connect", manage, h.ConnectStoreDomain)
+				storeRoutes.GET("/domains/lookup", manage, h.LookupStoreDomain)
+				storeRoutes.POST("/domains/:id/connection", manage, h.ChangeStoreDomainConnection)
+				// The workspace's Cloudflare accounts, where Warmbly writes a connected domain's records itself.
+				storeRoutes.GET("/cloudflare-accounts", manage, h.ListStoreCloudflareAccounts)
+				storeRoutes.POST("/cloudflare-accounts", manage, h.ConnectStoreCloudflareAccount)
+				storeRoutes.POST("/cloudflare-accounts/sign-in", manage, h.StartStoreCloudflareSignIn)
+				storeRoutes.DELETE("/cloudflare-accounts/:id", manage, h.DisconnectStoreCloudflareAccount)
 				storeRoutes.POST("/domains/:id/connection/check", manage, h.CheckStoreDomainConnection)
 				storeRoutes.POST("/domains/:id/connection/regenerate", manage, h.RegenerateStoreDomainConnection)
 				storeRoutes.DELETE("/domains/:id", manage, h.RemoveStoreDomain)
@@ -1051,6 +1059,10 @@ func Run(
 				{
 					sequences.GET("", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.GetSequences)
 					sequences.POST("", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.CreateSequence)
+					// Static "reorder" sits beside the ":sid" param route; Gin routes
+					// the static segment first, so /:id/steps/reorder never collides
+					// with /:id/steps/:sid.
+					sequences.PATCH("/reorder", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.ReorderSteps)
 					sequences.PATCH("/:sid", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.UpdateSequence)
 					sequences.DELETE("/:sid", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.DeleteSequence)
 				}
@@ -2191,6 +2203,11 @@ func Run(
 				subscriptions.POST("/change-plan", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), middleware.RequireFreshAuth(), h.ChangePlan)
 				subscriptions.GET("/preview-change", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), h.PreviewPlanChange)
 
+				// Premium pool: the paid warmup tier sized per workspace.
+				subscriptions.GET("/premium-pool", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), h.GetPremiumPool)
+				subscriptions.GET("/premium-pool/preview", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), h.PreviewPremiumPool)
+				subscriptions.PUT("/premium-pool", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), middleware.RequireFreshAuth(), h.SetPremiumPool)
+
 				// Promo code redemption history for the current org (better
 				// promo visibility on the billing page).
 				subscriptions.GET("/discounts", m.RequireOrganization(), m.RequirePermission(models.PermManageBilling), h.ListAppliedDiscounts)
@@ -2385,6 +2402,7 @@ func Run(
 
 		// Warmup Management
 		adminRoutes.GET("/warmup/pools", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminListWarmupPools)
+		adminRoutes.GET("/warmup/tiers", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminWarmupTiers)
 		adminRoutes.GET("/warmup/health", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminGetWarmupHealthSummary)
 		adminRoutes.GET("/warmup/pools/:type/participants", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminGetPoolParticipants)
 		adminRoutes.GET("/warmup/blocked", middleware.RequireAdminPermission(models.AdminPermViewWarmupPool), h.AdminListBlockedAccounts)

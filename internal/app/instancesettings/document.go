@@ -204,6 +204,13 @@ type MailboxSignin struct {
 	AutoVendorReconnect bool `json:"auto_vendor_reconnect"`
 }
 
+// Warmup holds the warmup pool switches.
+type Warmup struct {
+	// PremiumPoolEnabled opens the Premium pool: its admission sweep runs and workspaces may buy a size.
+	// Off, every mailbox warms in its plan's pool and Premium pool members return to the Regular pool.
+	PremiumPoolEnabled bool `json:"premium_pool_enabled"`
+}
+
 // Placement holds the inbox placement test knobs.
 type Placement struct {
 	// TestsPerMonthTrial and TestsPerMonthPaid are how many tests one workspace
@@ -315,6 +322,7 @@ type Document struct {
 	Placement      Placement      `json:"placement"`
 	Notifications  Notifications  `json:"notifications"`
 	MailboxSignin  MailboxSignin  `json:"mailbox_signin"`
+	Warmup         Warmup         `json:"warmup"`
 	Usage          Usage          `json:"usage"`
 	Store          StoreRetail    `json:"store"`
 }
@@ -335,6 +343,7 @@ func Defaults() Document {
 		Deliverability: DefaultDeliverability(),
 		Placement:      DefaultPlacement(),
 		MailboxSignin:  MailboxSignin{AutoVendorReconnect: true},
+		Warmup:         Warmup{PremiumPoolEnabled: true},
 		Usage:          DefaultUsage(),
 		Store:          DefaultStoreRetail(),
 	}
@@ -559,6 +568,9 @@ type Patch struct {
 	MailboxSignin *struct {
 		AutoVendorReconnect *bool `json:"auto_vendor_reconnect"`
 	} `json:"mailbox_signin"`
+	Warmup *struct {
+		PremiumPoolEnabled *bool `json:"premium_pool_enabled"`
+	} `json:"warmup"`
 	// Models and Units replace the whole list or map when present.
 	Usage *struct {
 		MarkupPercent *int                `json:"markup_percent"`
@@ -566,11 +578,15 @@ type Patch struct {
 		Units         *map[string]float64 `json:"units"`
 	} `json:"usage"`
 	Store *struct {
-		MailboxMonthlyMicros    *int64 `json:"mailbox_monthly_micros"`
-		DomainMarkupPercent     *int   `json:"domain_markup_percent"`
-		DomainMarkupFixedMicros *int64 `json:"domain_markup_fixed_micros"`
-		MailboxBillLeadDays     *int   `json:"mailbox_bill_lead_days"`
-		MinCardChargeMicros     *int64 `json:"min_card_charge_micros"`
+		MailboxMonthlyMicros      *int64 `json:"mailbox_monthly_micros"`
+		DomainMarkupPercent       *int   `json:"domain_markup_percent"`
+		DomainMarkupFixedMicros   *int64 `json:"domain_markup_fixed_micros"`
+		MailboxBillLeadDays       *int   `json:"mailbox_bill_lead_days"`
+		MinCardChargeMicros       *int64 `json:"min_card_charge_micros"`
+		SalesPaused               *bool  `json:"sales_paused"`
+		SocialSeatMonthlyMicros   *int64 `json:"social_seat_monthly_micros"`
+		SocialSeatAgencyMicros    *int64 `json:"social_seat_agency_micros"`
+		SocialSeatAgencyProMicros *int64 `json:"social_seat_agency_pro_micros"`
 	} `json:"store"`
 }
 
@@ -698,6 +714,9 @@ func (p Patch) Apply(doc Document) Document {
 	if p.MailboxSignin != nil && p.MailboxSignin.AutoVendorReconnect != nil {
 		doc.MailboxSignin.AutoVendorReconnect = *p.MailboxSignin.AutoVendorReconnect
 	}
+	if p.Warmup != nil && p.Warmup.PremiumPoolEnabled != nil {
+		doc.Warmup.PremiumPoolEnabled = *p.Warmup.PremiumPoolEnabled
+	}
 	if p.Usage != nil {
 		if p.Usage.MarkupPercent != nil {
 			v := *p.Usage.MarkupPercent
@@ -733,6 +752,21 @@ func (p Patch) Apply(doc Document) Document {
 		if v := p.Store.MinCardChargeMicros; v != nil {
 			n := *v
 			doc.Store.MinCardChargeMicros = &n
+		}
+		if v := p.Store.SalesPaused; v != nil {
+			doc.Store.SalesPaused = *v
+		}
+		if v := p.Store.SocialSeatMonthlyMicros; v != nil {
+			n := *v
+			doc.Store.SocialSeatMonthlyMicros = &n
+		}
+		if v := p.Store.SocialSeatAgencyMicros; v != nil {
+			n := *v
+			doc.Store.SocialSeatAgencyMicros = &n
+		}
+		if v := p.Store.SocialSeatAgencyProMicros; v != nil {
+			n := *v
+			doc.Store.SocialSeatAgencyProMicros = &n
 		}
 	}
 	return doc

@@ -271,12 +271,15 @@ var warmupInboxRoomSQL = `SELECT GREATEST(
 	 <= LEAST(GREATEST((((SELECT COUNT(*) FROM warmup_tokens wt WHERE wt.sender_account_id=ea.id AND wt.sent_message_id<>'' AND wt.created_at>=NOW()-INTERVAL '7 days')+6)/7)*` + inboundDailyMultipleSQL + `,` + inboundDailyFloorSQL + `),` + inboundDailyCeilingSQL + `)*$2/100
 	 FROM email_accounts ea JOIN organizations o ON o.id=ea.organization_id WHERE ea.id=$1`
 
-// inboundSharePercent: a paying sender may fill all of an inbox's daily cap; a
-// free sender stops short, so the rest of every inbox's day stays open to the
-// premium tier.
+// inboundSharePercent: a Premium pool sender may fill all of an inbox's daily
+// cap; each tier below stops shorter, so the rest of every inbox's day stays
+// open to the tiers above it.
 func inboundSharePercent(poolType string) int {
-	if poolType == string(models.WarmupPoolPremium) {
+	switch poolType {
+	case string(models.WarmupPoolTop):
 		return 100
+	case string(models.WarmupPoolPremium):
+		return config.WarmupRegularInboundSharePercent
 	}
 	return config.WarmupFreeInboundSharePercent
 }

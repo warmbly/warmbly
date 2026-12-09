@@ -63,12 +63,30 @@ func (s *emailService) Update(ctx context.Context, orgID, userID, emailAccountID
 		}
 	}
 
+	// cloudKeepsRamp: Warmbly Cloud holds this mailbox's ramp, so a mode is not stored or turned into numbers here.
+	cloudKeepsRamp := false
+	if udata.WarmupVolumeMode != nil || udata.WarmupBase != nil || udata.WarmupIncrease != nil || udata.WarmupMax != nil {
+		current, xerr := s.emailRepository.Get(ctx, orgID, emailAccountID)
+		if xerr != nil {
+			return nil, xerr
+		}
+		owned, xerr := s.cloudOwned(ctx, current.ID)
+		if xerr != nil {
+			return nil, xerr
+		}
+		if cloudKeepsRamp = owned != nil; cloudKeepsRamp {
+			udata.WarmupVolumeMode = nil
+		} else {
+			udata.ApplyWarmupVolumeMode(current)
+		}
+	}
+
 	relayed, xerr := s.relayCloudWarmup(ctx, orgID, emailAccountID, udata)
 	if xerr != nil {
 		return nil, xerr
 	}
 	account, err := s.emailRepository.Update(ctx, orgID, emailAccountID, udata)
-	if relayed && err == errx.ErrNotEnough {
+	if (relayed || cloudKeepsRamp) && err == errx.ErrNotEnough {
 		// Everything in the patch was the cloud's; nothing is left to write here.
 		account, err = s.emailRepository.Get(ctx, orgID, emailAccountID)
 	}
@@ -388,6 +406,11 @@ func (s *emailService) resolveDomainAuth(ctx context.Context, orgID, emailAccoun
 	}
 
 	res := dnsauth.Check(ctx, domain, nil)
+	if !res.DKIMFound && domain != "" {
+		if selector, ok, _ := s.emailRepository.DKIMVerifiedOnDelivery(ctx, domain); ok {
+			res.ConfirmDKIMOnDelivery(selector)
+		}
+	}
 	return domain, &res, nil
 }
 
@@ -597,7 +620,7 @@ func (s *emailService) resolveWarmupPoolType(ctx context.Context, account *model
 		return "free"
 	}
 	if account.WarmupPoolType != "" {
-		return account.WarmupPoolType
+		return models.WarmupPoolWithAdmission(account.WarmupPoolType, account.WarmupTopAdmittedAt)
 	}
 	if s.featureGate != nil {
 		isPaid, err := s.featureGate.HasPremiumWarmup(ctx, *account.OrganizationID)
@@ -605,7 +628,7 @@ func (s *emailService) resolveWarmupPoolType(ctx context.Context, account *model
 			return "free"
 		}
 	}
-	return "premium"
+	return models.WarmupPoolWithAdmission("premium", account.WarmupTopAdmittedAt)
 }
 
 // UpdateTrackDirectMail switches open/click tracking on this mailbox's

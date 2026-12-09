@@ -188,11 +188,11 @@ func TestFakeExistingDomainLifecycle(t *testing.T) {
 	f, c := fakeAt(time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC))
 	ctx := context.Background()
 	setupAccount(t, f)
-	d, err := f.ConnectDomain(ctx, "org", "acme-hasmail.com", ConnectionNameservers, "c1")
+	d, err := f.ConnectDomain(ctx, "org", "acme-hasmail.com", ConnectionNameservers, "", "c1")
 	if err != nil || d.Status != DomainConnecting || d.ConnectionStatus != ConnectionPending || len(d.Nameservers) != 2 || len(d.DNSConflicts) != 3 {
 		t.Fatalf("connect = %+v, %v", d, err)
 	}
-	if _, err := f.ConnectDomain(ctx, "org", "acme-hasmail.com", ConnectionNameservers, "c2"); err == nil {
+	if _, err := f.ConnectDomain(ctx, "org", "acme-hasmail.com", ConnectionNameservers, "", "c2"); err == nil {
 		t.Fatal("connecting a name twice should fail")
 	} else if ge, _ := AsError(err); ge.Code != CodeDomainUnavailable || ge.DetailReason() != "already_added" {
 		t.Fatalf("second connect = %v", err)
@@ -232,7 +232,7 @@ func TestFakeExistingDomainExpiresAndRegenerates(t *testing.T) {
 	f, c := fakeAt(time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC))
 	ctx := context.Background()
 	setupAccount(t, f)
-	d, err := f.ConnectDomain(ctx, "org", "acme-nsstuck.com", ConnectionNameservers, "c1")
+	d, err := f.ConnectDomain(ctx, "org", "acme-nsstuck.com", ConnectionNameservers, "", "c1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestFakeManualConnectionAndRecords(t *testing.T) {
 	f, c := fakeAt(time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC))
 	ctx := context.Background()
 	setupAccount(t, f)
-	d, err := f.ConnectDomain(ctx, "org", "acme-records.com", ConnectionManual, "c1")
+	d, err := f.ConnectDomain(ctx, "org", "acme-records.com", ConnectionManual, "", "c1")
 	if err != nil || d.DNSHost != DNSHostCustomer {
 		t.Fatalf("manual connect = %+v, %v", d, err)
 	}

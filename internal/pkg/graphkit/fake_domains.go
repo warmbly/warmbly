@@ -291,10 +291,10 @@ func (f *Fake) advanceConnectionLocked(d *fakeDomain, now time.Time) []Event {
 var fakeDomainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$`)
 
 // ConnectDomain adds a domain registered elsewhere, connected by nameservers or by records.
-func (f *Fake) ConnectDomain(_ context.Context, externalID, domain, method, key string) (*Domain, error) {
+func (f *Fake) ConnectDomain(_ context.Context, externalID, domain, method, dnsConnectionID, key string) (*Domain, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return replay(f, key, "connect:"+externalID, map[string]string{"domain": domain, "method": method}, func() (*Domain, error) {
+	return replay(f, key, "connect:"+externalID, map[string]string{"domain": domain, "method": method, "dns_connection_id": dnsConnectionID}, func() (*Domain, error) {
 		if f.accounts[externalID] == nil {
 			return nil, fakeErr(http.StatusNotFound, CodeAccountNotFound, "no such account")
 		}
@@ -305,7 +305,12 @@ func (f *Fake) ConnectDomain(_ context.Context, externalID, domain, method, key 
 		switch method {
 		case ConnectionNameservers, ConnectionManual:
 		case ConnectionCloudflare:
-			return nil, fakeErr(http.StatusBadRequest, CodeInvalidRequest, "dns_connection_id is required for cloudflare")
+			if dnsConnectionID == "" {
+				return nil, fakeErr(http.StatusBadRequest, CodeInvalidRequest, "dns_connection_id is required for cloudflare")
+			}
+			if _, err := f.dnsConnLocked(externalID, dnsConnectionID); err != nil {
+				return nil, err
+			}
 		default:
 			return nil, fakeErr(http.StatusBadRequest, CodeInvalidRequest, "method is nameservers, cloudflare or manual")
 		}
@@ -323,6 +328,14 @@ func (f *Fake) ConnectDomain(_ context.Context, externalID, domain, method, key 
 		d := &fakeDomain{external: externalID, d: Domain{ID: f.id("dom"), AccountID: f.accounts[externalID].ID, Domain: name, DisplayName: name,
 			Status: DomainConnecting, DMARCPolicy: f.settings.DMARCPolicyDefault, ForwardingStatus: "none", CreatedAt: now,
 			Nameservers: []string{}, CurrentNameservers: []string{}, DNSConflicts: []DNSConflict{}, Connection: method, ConnectionCheckedAt: &now}}
+		if method == ConnectionCloudflare {
+			if err := f.moveToCloudflareLocked(d, dnsConnectionID, now); err != nil {
+				return nil, err
+			}
+			f.domains[d.d.ID] = d
+			f.emitLocked(EventDomainConnected, externalID, d.d)
+			return cloneJSON(d.d), nil
+		}
 		f.domains[d.d.ID] = d
 		f.startConnectionLocked(d, now)
 		f.emitLocked(EventDomainUpdated, externalID, d.d)
@@ -344,6 +357,7 @@ func (f *Fake) startConnectionLocked(d *fakeDomain, now time.Time) {
 	d.d.DNSConflicts = []DNSConflict{}
 	if d.d.Connection == ConnectionManual {
 		d.d.DNSHost, d.d.Nameservers = DNSHostCustomer, []string{}
+		d.d.DNSProvider = fakeLookupProvider(d.d.Domain)
 		token := hex.EncodeToString([]byte(f.id("own")))[:32]
 		f.dns[d.d.ID] = []DNSRecord{{ID: f.id("dns"), Type: "TXT", Name: "@", Content: "domain-verification=" + token, TTL: 3600, Managed: true, Purpose: "ownership", CreatedAt: &now}}
 		return

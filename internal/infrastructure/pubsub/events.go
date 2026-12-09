@@ -309,7 +309,7 @@ type TaskProgressEvent struct {
 	OrgID         string `json:"org_id,omitempty"`
 	CampaignID    string `json:"campaign_id"`
 	TaskID        string `json:"task_id"`
-	Status        string `json:"status"` // pending, active, completed, failed
+	Status        string `json:"status"` // scheduled, active, completed, failed, deferred (held back before it left; nothing sent)
 	ContactID     string `json:"contact_id"`
 	ContactEmail  string `json:"contact_email"`
 	ContactName   string `json:"contact_name"`

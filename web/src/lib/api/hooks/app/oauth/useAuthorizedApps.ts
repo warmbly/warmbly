@@ -5,11 +5,13 @@ import revokeAuthorizedApp from "@/lib/api/client/app/oauth/revokeAuthorizedApp"
 import listWorkspaceAuthorizations from "@/lib/api/client/app/oauth/listWorkspaceAuthorizations";
 import revokeWorkspaceAuthorization from "@/lib/api/client/app/oauth/revokeWorkspaceAuthorization";
 
-export function useAuthorizedApps() {
+// `poll` is for the few minutes after a setup prompt is copied: the agent's grant has no event.
+export function useAuthorizedApps({ poll = false }: { poll?: boolean } = {}) {
     return useQuery({
         queryKey: ["oauth-authorized-apps", "list"],
         queryFn: () => listAuthorizedApps(),
         staleTime: 5_000,
+        refetchInterval: poll ? 3_000 : false,
     });
 }
 

@@ -170,7 +170,7 @@ function SelfHostedCloud() {
 }
 
 // The pool plan as the cloud reports it. Free shows what is left of the
-// allowance and what Premium adds; Premium shows what it holds. Both act on
+// allowance and what the Regular pool adds; paid shows what it holds. Both act on
 // the cloud's own billing page, since the instance bills nothing itself.
 function PlanCard({ plan }: { plan: PoolLinkPlan }) {
     const premium = plan.tier === "paid";
@@ -185,7 +185,7 @@ function PlanCard({ plan }: { plan: PoolLinkPlan }) {
                 </span>
                 <div className="min-w-0 flex-1 basis-[220px]">
                     <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[14px] font-semibold text-slate-900">{premium ? "Premium" : "Free"}</span>
+                        <span className="text-[14px] font-semibold text-slate-900">{premium ? "Regular pool" : "Free pool"}</span>
                         <span className={`inline-flex items-center h-4 px-1.5 rounded text-[10px] uppercase tracking-[0.1em] font-medium border ${
                             premium ? "bg-sky-50 text-sky-700 border-sky-100" : atLimit ? "bg-amber-50 text-amber-700 border-amber-100" : "bg-slate-100 text-slate-500 border-slate-200"
                         }`}>
@@ -194,7 +194,7 @@ function PlanCard({ plan }: { plan: PoolLinkPlan }) {
                     </div>
                     <p className="text-[12px] text-slate-500 mt-1 leading-relaxed max-w-md">
                         {premium
-                            ? "Your mailboxes warm in the premium pool, built for inbox placement, with reputation protection and priority matching."
+                            ? "Your mailboxes warm in the Regular pool, with reputation protection and priority matching."
                             : closed
                               ? "Mailboxes already in Warmbly Cloud keep warming. New ones warm on this instance, which is not effective, unless the workspace moves to a paid plan. Self-hosted instances get no support from Warmbly."
                               : atLimit
@@ -204,7 +204,7 @@ function PlanCard({ plan }: { plan: PoolLinkPlan }) {
                     {/* Labelled, so a free workspace does not read these as already included. */}
                     {!premium && (
                         <div className="mt-2.5">
-                            <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Premium includes</div>
+                            <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">The Regular pool includes</div>
                             <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-700">
                                 {WARMUP_PLAN_BENEFITS.map((b) => (
                                     <li key={b.title} className="inline-flex items-center gap-1.5" title={b.body}>

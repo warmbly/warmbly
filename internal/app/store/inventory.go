@@ -100,7 +100,9 @@ func (s *Service) upsertMailbox(ctx context.Context, orgID uuid.UUID, orderID *u
 		}
 	}
 	if monthly <= 0 {
-		monthly = s.retail(ctx).MailboxMonthly()
+		if monthly, err = s.mailboxMonthly(ctx, orgID); err != nil {
+			return nil, err
+		}
 	}
 	created := m.CreatedAt
 	if created.IsZero() {

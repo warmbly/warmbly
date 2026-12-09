@@ -32,7 +32,16 @@ import { Google } from "@/components/svg";
 import { PasskeyCancelled, confirmWithPasskey, passkeySupported } from "@/lib/passkey";
 import { currentPortal, mainHost, signsInOnMain } from "@/lib/portal";
 import { acceptReauthReturn } from "@/lib/oauthReturn";
-import { POPUP_CLOSED, closePopup, navigatePopup, notifyPopupBlocked, reservePopup, waitForPopupMessage } from "@/lib/popup";
+import {
+    BLOCKED_WAIT_MS,
+    POPUP_ABORTED,
+    POPUP_CLOSED,
+    closePopup,
+    navigatePopup,
+    notifyPopupBlocked,
+    reservePopup,
+    waitForPopupMessage,
+} from "@/lib/popup";
 import { takeHeldReauth, type ReauthDetail } from "@/lib/reauthPrompt";
 
 
@@ -61,11 +70,15 @@ export default function ReauthModal() {
     const [error, setError] = React.useState("");
     // Which method is in flight: "form", "passkey" or a provider id.
     const [busy, setBusy] = React.useState<string | null>(null);
+    // A provider window this tab lost sight of but still listens for.
+    const [waitingOn, setWaitingOn] = React.useState<string | null>(null);
 
     const pendingRef = React.useRef<ReauthDetail[] | null>(null);
     // Bumped on every open and close, so a late answer from an abandoned attempt does nothing.
     const attempt = React.useRef(0);
     const popupRef = React.useRef<Window | null>(null);
+    // The provider window still being listened for; a new click or closing the prompt ends it.
+    const providerWait = React.useRef<AbortController | null>(null);
     const passkeyChallenge = React.useRef<Promise<ReauthPasskeyChallenge> | null>(null);
 
     // Fetched ahead of the click: Safari drops the gesture WebAuthn needs across a round trip.
@@ -91,6 +104,7 @@ export default function ReauthModal() {
             setCode("");
             setError("");
             setBusy(null);
+            setWaitingOn(null);
             setMethods(null);
             passkeyChallenge.current = null;
             pendingRef.current = [detail];
@@ -117,6 +131,8 @@ export default function ReauthModal() {
         const waiting = pendingRef.current;
         if (!waiting) return;
         attempt.current += 1;
+        providerWait.current?.abort();
+        providerWait.current = null;
         closePopup(popupRef.current);
         popupRef.current = null;
         pendingRef.current = null;
@@ -194,14 +210,20 @@ export default function ReauthModal() {
     async function confirmProvider(provider: string) {
         if (busy) return;
         const mine = attempt.current;
+        // An earlier window's answer would arrive with the wrong binding.
+        providerWait.current?.abort();
+        const wait = new AbortController();
+        providerWait.current = wait;
+        const current = () => attempt.current === mine && providerWait.current === wait;
         // Opened inside the click, or Safari blocks it.
         const reserved = reservePopup(POPUP_NAME);
         popupRef.current = reserved;
         setBusy(provider);
+        setWaitingOn(null);
         setError("");
         try {
             const { url, binding } = await beginSSOReauth(provider);
-            if (attempt.current !== mine) {
+            if (!current()) {
                 closePopup(reserved);
                 return;
             }
@@ -214,8 +236,18 @@ export default function ReauthModal() {
             popupRef.current = popup;
             if (!popup) notifyPopupBlocked();
 
-            const result = await waitForPopupMessage(popup, acceptReauthReturn);
-            if (attempt.current !== mine) return;
+            const result = await waitForPopupMessage(popup, acceptReauthReturn, {
+                signal: wait.signal,
+                // Google's sign-in page cuts the window off from this tab, so it reads as closed mid sign-in.
+                listenAfterClose: BLOCKED_WAIT_MS,
+                onClosed: () => {
+                    if (!current()) return;
+                    setBusy(null);
+                    setWaitingOn(provider);
+                },
+            });
+            if (!current()) return;
+            setWaitingOn(null);
             if (result.cancelled) {
                 setBusy(null);
                 return;
@@ -225,15 +257,21 @@ export default function ReauthModal() {
                 setBusy(null);
                 return;
             }
+            setBusy(provider);
             await finishSSOReauth(result.code, binding);
-            if (attempt.current === mine) close("resolve");
+            if (current()) close("resolve");
         } catch (err) {
+            if (!current()) return;
+            setWaitingOn(null);
             closePopup(popupRef.current);
-            if (attempt.current !== mine) return;
             const message = err instanceof Error ? err.message : "";
             // Closing the window is changing your mind, not a failure.
-            if (message !== POPUP_CLOSED) setError(errorOf(err).message ?? "That did not work. Try again.");
+            if (message !== POPUP_CLOSED && message !== POPUP_ABORTED) {
+                setError(errorOf(err).message ?? "That did not work. Try again.");
+            }
             setBusy(null);
+        } finally {
+            if (providerWait.current === wait) providerWait.current = null;
         }
     }
 
@@ -375,6 +413,11 @@ export default function ReauthModal() {
                                         {busy !== null && busy !== "form" && busy !== "passkey" && (
                                             <p className="text-center text-[12px] text-slate-500">
                                                 Finish in the window that opened.
+                                            </p>
+                                        )}
+                                        {busy === null && waitingOn && (
+                                            <p className="text-center text-[12px] text-slate-500">
+                                                Finish in the sign-in window and this continues on its own. Closed it? Pick an option again.
                                             </p>
                                         )}
                                     </div>

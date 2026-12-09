@@ -13,12 +13,13 @@ func TestReplyDue(t *testing.T) {
 		want                  bool
 	}{
 		{"replies off", 0, 40, 0, false},
-		{"a fresh mailbox's first send is a new thread", 30, 0, 0, false},
-		{"a reply that lands closer to target is due", 30, 1, 0, true},
-		{"behind", 30, 19, 2, true},
-		{"one more reply would overshoot by more than it closes", 30, 10, 3, false},
-		{"just under target", 30, 11, 3, true},
-		{"ahead", 30, 9, 6, false},
+		{"a fresh mailbox's first send is a new thread", 50, 0, 0, false},
+		{"a reply that lands closer to target is due", 50, 1, 0, true},
+		{"behind", 50, 19, 2, true},
+		{"one more reply would overshoot by more than it closes", 50, 10, 5, false},
+		{"just under target", 50, 11, 5, true},
+		{"ahead", 50, 9, 6, false},
+		{"a setting under the floor aims at the floor", 30, 10, 4, true},
 		{"a full target always replies", 100, 10, 10, true},
 		{"over 100 reads as 100", 150, 1, 1, true},
 	} {
@@ -38,10 +39,11 @@ func TestReplyChance(t *testing.T) {
 	}{
 		{"replies off", 0, 40, 0, 0},
 		{"a high target replies on a fresh mailbox", 80, 0, 0, 1},
-		{"due is repaid at half again the target", 30, 100, 0, 0.45},
-		{"just under target still repays at half again", 30, 11, 3, 0.45},
-		{"ahead does not reply", 30, 100, 31, 0},
-		{"one more reply would overshoot", 30, 10, 3, 0},
+		{"due is repaid at half again the target", 50, 100, 0, 0.75},
+		{"just under target still repays at half again", 50, 11, 5, 0.75},
+		{"ahead does not reply", 50, 100, 51, 0},
+		{"one more reply would overshoot", 50, 10, 5, 0},
+		{"a setting under the floor repays at the floor's rate", 30, 100, 0, 0.75},
 		{"never above certain", 80, 100, 0, 1},
 		{"a high target stops when ahead", 80, 100, 100, 0},
 		{"over 100 reads as 100", 150, 10, 10, 1},
@@ -55,7 +57,7 @@ func TestReplyChance(t *testing.T) {
 }
 
 // Over the same seven-day window the scheduler reads, the share settles on the
-// setting whether arrivals answer most of the owed mail or none of it, and
+// target whether arrivals answer most of the owed mail or none of it, and
 // whether a new thread always finds a recipient or mostly finds none (a pool
 // whose inboxes are at their daily caps refuses new threads but not replies).
 // A window with no replies in it is repaid without any day turning into a burst.
@@ -75,7 +77,7 @@ func TestReplyShareConvergesWithoutBursts(t *testing.T) {
 						for k := d - 6; k <= d; k++ {
 							s, r = s+sent[k], r+replied[k]
 						}
-						arrival := ReplyDue(target, s, r) && rng.Float64() < arrivalBinds*float64(target)/100
+						arrival := ReplyDue(target, s, r) && rng.Float64() < arrivalBinds*float64(ReplyTarget(target))/100
 						switch {
 						case arrival || rng.Float64() < ReplyChance(target, s, r):
 							replied[d]++
@@ -84,7 +86,7 @@ func TestReplyShareConvergesWithoutBursts(t *testing.T) {
 							sent[d]++
 						}
 					}
-					if day := float64(replied[d]) / attemptsPerDay * 100; target < 100 && day > min(2*float64(target)+12, 100) {
+					if day := float64(replied[d]) / attemptsPerDay * 100; target < 100 && day > min(2*float64(ReplyTarget(target))+12, 100) {
 						t.Errorf("target %d%%, arrival binds %.0f%%, reach %.0f%%: day %d replied on %.0f%% of its attempts", target, arrivalBinds*100, newThreadReach*100, d, day)
 					}
 				}
@@ -92,7 +94,7 @@ func TestReplyShareConvergesWithoutBursts(t *testing.T) {
 				for k := days; k < days+7; k++ {
 					s, r = s+sent[k], r+replied[k]
 				}
-				if share := float64(r) / float64(s) * 100; math.Abs(share-float64(target)) > 3 {
+				if share := float64(r) / float64(s) * 100; math.Abs(share-float64(ReplyTarget(target))) > 3 {
 					t.Errorf("target %d%%, arrival binds %.0f%%, reach %.0f%%: settled at %.1f%%", target, arrivalBinds*100, newThreadReach*100, share)
 				}
 			}

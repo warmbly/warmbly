@@ -135,8 +135,10 @@ type Deps struct {
 	Notifier  Notifier
 	Publisher Publisher
 	Plans     PlanGate
-	Managed   ManagedOrgs
-	Ops       OperatorAlerts
+	// Subscriptions resolves the plan a mailbox is priced at; nil prices every workspace at the standard rate.
+	Subscriptions Subscriptions
+	Managed       ManagedOrgs
+	Ops           OperatorAlerts
 	// Blobs keeps uploaded mailbox photos; nil turns photos off.
 	Blobs PhotoBlobs
 	// Websites is the workspace's own website, the default a new domain forwards to.
@@ -296,12 +298,28 @@ func (s *Service) requireBuyer(ctx context.Context, orgID uuid.UUID) error {
 	if s.managed(ctx, orgID) {
 		return errManaged
 	}
+	if s.retail(ctx).SalesPaused {
+		return errSalesPaused
+	}
 	ok, err := s.planActive(ctx, orgID)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return errx.NewWithIdentifier(errx.PaymentRequired, CodePlanRequired, "Buying domains and mailboxes needs a Warmbly plan. Choose a plan to continue.")
+	}
+	return nil
+}
+
+// requireManager refuses managing what the workspace already has (its Cloudflare accounts, a connected
+// domain's method) only where the store is off or a partner manages it. A sales pause or a lapsed plan
+// does not stop it.
+func (s *Service) requireManager(ctx context.Context, orgID uuid.UUID) error {
+	if !s.Enabled() {
+		return errDisabled
+	}
+	if s.managed(ctx, orgID) {
+		return errManaged
 	}
 	return nil
 }
@@ -352,7 +370,11 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		return off, nil
 	}
 	r := s.retail(ctx)
-	out := &Status{Enabled: true, Configured: true, Metered: s.metered(), Currency: "USD", MailboxMonthlyMicros: r.MailboxMonthly(),
+	monthly, err := s.mailboxMonthly(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	out := &Status{Enabled: true, Configured: true, SalesPaused: r.SalesPaused, Metered: s.metered(), Currency: "USD", MailboxMonthlyMicros: monthly,
 		DomainMarkup: "at_cost", Limits: defaultLimits, Providers: []string{graphkit.ProviderGoogle, graphkit.ProviderMicrosoft}}
 	if !atCost(r) {
 		out.DomainMarkup = "markup"
@@ -360,6 +382,10 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 	if p, err := s.livePricing(ctx); err == nil {
 		if p.Limits.MailboxesPerDomainMax > 0 {
 			out.Limits = p.Limits
+		}
+		out.MailboxOrdersPaused = p.MailboxOrdersPaused
+		if offered := p.OrderableProviders(); len(offered) > 0 {
+			out.Providers = offered
 		}
 	}
 	active, err := s.planActive(ctx, orgID)

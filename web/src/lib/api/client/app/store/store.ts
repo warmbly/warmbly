@@ -1,12 +1,14 @@
 // /v1/store: domains and mailboxes bought inside Warmbly. Writes that charge or change a charge
 // carry an Idempotency-Key; a reauth_required answer is retried by Request after the prompt.
 import type {
+    CloudflareAccount,
     ConnectMethod,
     CreateOrderRequest,
     DnsCheckResult,
     DnsRecord,
     DnsRecordInput,
     DnsRecordPatch,
+    DomainLookup,
     DomainSearchResponse,
     MailboxSignIn,
     MicrosoftConsentLink,
@@ -128,9 +130,44 @@ export async function resumeStoreMailbox(id: string): Promise<StoreMailbox> {
 
 const domainUrl = (id: string) => `/store/domains/${encodeURIComponent(id)}`;
 
-/** Adds a domain registered elsewhere; nameservers (recommended) or manual DNS records. */
-export async function connectStoreDomain(domain: string, method: ConnectMethod, idempotencyKey: string): Promise<StoreDomain> {
-    return await Request<StoreDomain>({ method: "POST", url: "/store/domains/connect", data: { domain, method }, headers: idem(idempotencyKey), authorization: true });
+/** Adds a domain registered elsewhere: through a Cloudflare account, by nameservers, or by DNS records added by hand. */
+export async function connectStoreDomain(domain: string, method: ConnectMethod, idempotencyKey: string, cloudflareAccountId?: string): Promise<StoreDomain> {
+    const data = cloudflareAccountId ? { domain, method, cloudflare_account_id: cloudflareAccountId } : { domain, method };
+    return await Request<StoreDomain>({ method: "POST", url: "/store/domains/connect", data, headers: idem(idempotencyKey), authorization: true });
+}
+
+/** Who hosts a domain's DNS and how to connect it; nothing is created. */
+export async function lookupStoreDomain(domain: string, signal?: AbortSignal): Promise<DomainLookup> {
+    return await Request<DomainLookup>({ method: "GET", url: "/store/domains/lookup", params: { domain }, signal, authorization: true });
+}
+
+/** Moves a connected domain to a Cloudflare account, or to nameservers. */
+export async function changeStoreDomainConnection(id: string, method: "cloudflare" | "nameservers", cloudflareAccountId?: string): Promise<StoreDomain> {
+    const data = cloudflareAccountId ? { method, cloudflare_account_id: cloudflareAccountId } : { method };
+    return await Request<StoreDomain>({ method: "POST", url: `${domainUrl(id)}/connection`, data, headers: idem(), authorization: true });
+}
+
+export async function listCloudflareAccounts(): Promise<List<CloudflareAccount>> {
+    return await Request<List<CloudflareAccount>>({ method: "GET", url: "/store/cloudflare-accounts", authorization: true });
+}
+
+export async function connectCloudflareAccount(apiToken: string): Promise<CloudflareAccount> {
+    return await Request<CloudflareAccount>({ method: "POST", url: "/store/cloudflare-accounts", data: { api_token: apiToken }, headers: idem(), authorization: true });
+}
+
+/** Cloudflare's consent page; Cloudflare sends the browser back to returnTo, a dashboard path. */
+export async function startCloudflareSignIn(returnTo: string): Promise<{ authorize_url: string }> {
+    return await Request<{ authorize_url: string }>({
+        method: "POST",
+        url: "/store/cloudflare-accounts/sign-in",
+        data: { return_to: returnTo },
+        headers: idem(),
+        authorization: true,
+    });
+}
+
+export async function disconnectCloudflareAccount(id: string): Promise<void> {
+    await Request<void>({ method: "DELETE", url: `/store/cloudflare-accounts/${encodeURIComponent(id)}`, headers: idem(), authorization: true });
 }
 
 export async function checkStoreDomainConnection(id: string): Promise<StoreDomain> {

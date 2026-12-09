@@ -52,12 +52,23 @@ type API interface {
 	CheckDNS(ctx context.Context, domainID, key string) (*DNSCheck, error)
 	RepairDNS(ctx context.Context, domainID, key string) (*DNSCheck, error)
 
-	// ConnectDomain adds a domain registered elsewhere; method is nameservers, cloudflare or manual.
-	ConnectDomain(ctx context.Context, externalID, domain, method, key string) (*Domain, error)
+	// LookupDomain names a domain's DNS host and the recommended way to connect it; nothing is created.
+	LookupDomain(ctx context.Context, externalID, domain string) (*DomainLookup, error)
+	// ConnectDomain adds a domain registered elsewhere; method is nameservers, cloudflare (with dnsConnectionID) or manual.
+	ConnectDomain(ctx context.Context, externalID, domain, method, dnsConnectionID, key string) (*Domain, error)
+	// ChangeConnection moves an existing domain to cloudflare (with dnsConnectionID) or nameservers.
+	ChangeConnection(ctx context.Context, domainID, method, dnsConnectionID, key string) (*Domain, error)
 	CheckConnection(ctx context.Context, domainID, key string) (*Domain, error)
 	RegenerateConnection(ctx context.Context, domainID, key string) (*Domain, error)
 	// RemoveDomain removes an existing domain; a registered one is refused.
 	RemoveDomain(ctx context.Context, domainID, key string) error
+
+	ListDNSConnections(ctx context.Context, externalID string) ([]DNSConnection, error)
+	// CreateDNSConnection connects a Cloudflare account by a scoped API token (Zone:Read, DNS:Edit).
+	CreateDNSConnection(ctx context.Context, externalID, apiToken, key string) (*DNSConnection, error)
+	// StartDNSOAuth returns Cloudflare's consent URL; GraphKit returns the browser to redirectURL.
+	StartDNSOAuth(ctx context.Context, externalID, redirectURL, key string) (*OAuthStart, error)
+	DeleteDNSConnection(ctx context.Context, externalID, connectionID, key string) error
 
 	ListMailboxes(ctx context.Context, externalID, domainID, cursor string, limit int) (*Page[Mailbox], error)
 	GetMailbox(ctx context.Context, mailboxID string) (*Mailbox, error)
@@ -522,10 +533,53 @@ func (c *Client) RepairDNS(ctx context.Context, domainID, key string) (*DNSCheck
 	return ret(&out, c.send(ctx, http.MethodPost, "/domains/"+esc(domainID)+"/dns/repair", map[string]any{}, key, &out))
 }
 
-func (c *Client) ConnectDomain(ctx context.Context, externalID, domain, method, key string) (*Domain, error) {
+func (c *Client) LookupDomain(ctx context.Context, externalID, domain string) (*DomainLookup, error) {
+	var out DomainLookup
+	return ret(&out, c.get(ctx, "/accounts/"+esc(externalID)+"/domains/lookup", url.Values{"domain": {domain}}, &out))
+}
+
+func (c *Client) ConnectDomain(ctx context.Context, externalID, domain, method, dnsConnectionID, key string) (*Domain, error) {
 	var out Domain
 	body := map[string]any{"domain": domain, "method": method}
+	if dnsConnectionID != "" {
+		body["dns_connection_id"] = dnsConnectionID
+	}
 	return ret(&out, c.send(ctx, http.MethodPost, "/accounts/"+esc(externalID)+"/domains/connect", body, key, &out))
+}
+
+func (c *Client) ChangeConnection(ctx context.Context, domainID, method, dnsConnectionID, key string) (*Domain, error) {
+	var out Domain
+	body := map[string]any{"method": method}
+	if dnsConnectionID != "" {
+		body["dns_connection_id"] = dnsConnectionID
+	}
+	return ret(&out, c.send(ctx, http.MethodPost, "/domains/"+esc(domainID)+"/connection", body, key, &out))
+}
+
+func (c *Client) ListDNSConnections(ctx context.Context, externalID string) ([]DNSConnection, error) {
+	var out struct {
+		Data []DNSConnection `json:"data"`
+	}
+	if err := c.get(ctx, "/accounts/"+esc(externalID)+"/dns-connections", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
+func (c *Client) CreateDNSConnection(ctx context.Context, externalID, apiToken, key string) (*DNSConnection, error) {
+	var out DNSConnection
+	body := map[string]any{"provider": "cloudflare", "api_token": apiToken}
+	return ret(&out, c.send(ctx, http.MethodPost, "/accounts/"+esc(externalID)+"/dns-connections", body, key, &out))
+}
+
+func (c *Client) StartDNSOAuth(ctx context.Context, externalID, redirectURL, key string) (*OAuthStart, error) {
+	var out OAuthStart
+	body := map[string]any{"redirect_url": redirectURL}
+	return ret(&out, c.send(ctx, http.MethodPost, "/accounts/"+esc(externalID)+"/dns-connections/oauth", body, key, &out))
+}
+
+func (c *Client) DeleteDNSConnection(ctx context.Context, externalID, connectionID, key string) error {
+	return c.send(ctx, http.MethodDelete, "/accounts/"+esc(externalID)+"/dns-connections/"+esc(connectionID), nil, key, nil)
 }
 
 func (c *Client) CheckConnection(ctx context.Context, domainID, key string) (*Domain, error) {

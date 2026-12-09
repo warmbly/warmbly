@@ -815,3 +815,108 @@ func (h *Handler) StartStoreMicrosoftConsent(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, link)
 }
+
+// LookupStoreDomain is GET /v1/store/domains/lookup?domain=: the DNS host of a domain about to be connected.
+func (h *Handler) LookupStoreDomain(c *gin.Context) {
+	orgID, _, ok := h.storeCaller(c)
+	if !ok {
+		return
+	}
+	l, err := h.StoreService.LookupDomain(c.Request.Context(), orgID, c.Query("domain"))
+	if err != nil {
+		storeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, l)
+}
+
+// ChangeStoreDomainConnection is POST /v1/store/domains/:id/connection: move to Cloudflare or to nameservers.
+func (h *Handler) ChangeStoreDomainConnection(c *gin.Context) {
+	orgID, id, ok := h.storeDomainCall(c)
+	if !ok {
+		return
+	}
+	var in store.ChangeConnectionRequest
+	if err := c.ShouldBindJSON(&in); err != nil {
+		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+	d, err := h.StoreService.ChangeConnection(c.Request.Context(), orgID, id, in)
+	if err != nil {
+		storeError(c, err)
+		return
+	}
+	h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityStoreDomain, &d.ID, nil, map[string]string{"domain": d.Name, "action": "connection", "method": in.Method})
+	c.JSON(http.StatusOK, d)
+}
+
+// ListStoreCloudflareAccounts is GET /v1/store/cloudflare-accounts.
+func (h *Handler) ListStoreCloudflareAccounts(c *gin.Context) {
+	orgID, _, ok := h.storeCaller(c)
+	if !ok {
+		return
+	}
+	list, err := h.StoreService.ListCloudflareAccounts(c.Request.Context(), orgID)
+	if err != nil {
+		storeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": list})
+}
+
+// ConnectStoreCloudflareAccount is POST /v1/store/cloudflare-accounts: connect one by a scoped API token.
+func (h *Handler) ConnectStoreCloudflareAccount(c *gin.Context) {
+	orgID, _, ok := h.storeCaller(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		APIToken string `json:"api_token"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+	a, err := h.StoreService.ConnectCloudflareToken(c.Request.Context(), orgID, in.APIToken)
+	if err != nil {
+		storeError(c, err)
+		return
+	}
+	h.auditOrg(c, models.AuditActionConnect, models.AuditEntityIntegration, &a.ID, nil, map[string]string{"cloudflare": a.AccountName, "kind": a.Kind})
+	c.JSON(http.StatusCreated, a)
+}
+
+// StartStoreCloudflareSignIn is POST /v1/store/cloudflare-accounts/sign-in: Cloudflare's consent page.
+func (h *Handler) StartStoreCloudflareSignIn(c *gin.Context) {
+	orgID, _, ok := h.storeCaller(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		ReturnTo string `json:"return_to"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+	s, err := h.StoreService.StartCloudflareSignIn(c.Request.Context(), orgID, in.ReturnTo)
+	if err != nil {
+		storeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, s)
+}
+
+// DisconnectStoreCloudflareAccount is DELETE /v1/store/cloudflare-accounts/:id.
+func (h *Handler) DisconnectStoreCloudflareAccount(c *gin.Context) {
+	orgID, id, ok := h.storeDomainCall(c)
+	if !ok {
+		return
+	}
+	if err := h.StoreService.DisconnectCloudflare(c.Request.Context(), orgID, id); err != nil {
+		storeError(c, err)
+		return
+	}
+	h.auditOrg(c, models.AuditActionDisconnect, models.AuditEntityIntegration, &id, nil, map[string]string{"cloudflare": id.String()})
+	c.Status(http.StatusNoContent)
+}

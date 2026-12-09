@@ -37,6 +37,7 @@ type Fake struct {
 	domains    map[string]*fakeDomain
 	mailboxes  map[string]*fakeMailbox
 	dns        map[string][]DNSRecord
+	dnsConns   map[string]*fakeDNSConn
 	events     []Event
 	idem       map[string]idemEntry
 	delegation *Delegation
@@ -142,6 +143,7 @@ func NewFake() *Fake {
 		domains:    map[string]*fakeDomain{},
 		mailboxes:  map[string]*fakeMailbox{},
 		dns:        map[string][]DNSRecord{},
+		dnsConns:   map[string]*fakeDNSConn{},
 		idem:       map[string]idemEntry{},
 		renewing:   map[string]bool{},
 		accountDel: map[string]*Delegation{},

@@ -7,6 +7,7 @@ import { REGISTRANT_FIELDS, type RegistrantField } from "./registrant";
 
 const COPY: Record<string, string> = {
     store_disabled: "Buying domains and mailboxes is not available on this workspace.",
+    store_sales_paused: "Buying new mailboxes is paused for now. It will be available again soon.",
     store_unavailable: "The store is taking a moment. Try again shortly.",
     rate_limited: "Too many requests at once. Wait a moment and try again.",
     registrant_required: "Add the domain registrant's details to see the total.",
@@ -29,6 +30,7 @@ const COPY: Record<string, string> = {
     domain_premium: "That domain is a premium name, which the store does not sell. Try a variation.",
     tld_unsupported: "That domain ending is not offered. Try another one.",
     provider_mixed: "A domain can use either Google or Microsoft, not both.",
+    mailbox_orders_paused: "New mailboxes can't be ordered for a short while. You can still buy the domains on their own.",
     provider_unavailable: "Mailboxes from that provider aren't available right now. Choose another provider.",
     mailbox_exists: "One of these addresses already exists. Change it and try again.",
     local_part_invalid: "One of the addresses cannot be used. Use letters, digits, dots, dashes or underscores.",
@@ -52,6 +54,12 @@ const COPY: Record<string, string> = {
     dns_record_conflict: "That record clashes with one mail needs. Remove or change the clashing record first.",
     dns_record_invalid: "That record is not valid. Check the name and the value.",
     dns_not_hosted: "Your DNS provider holds this domain's records. Change them there.",
+    cloudflare_token_invalid: "Cloudflare did not accept that token. Create one from the Edit zone DNS template, then paste it again.",
+    cloudflare_zone_missing: "That Cloudflare account does not hold this domain, or its token cannot edit it.",
+    cloudflare_sign_in_unavailable: "Signing in with Cloudflare is not available right now. Connect with an API token instead.",
+    cloudflare_in_use: "A domain is still connected through this Cloudflare account. Remove that domain first.",
+    connection_unchangeable: "This domain cannot switch that way now. Refresh to see where it stands.",
+    cloudflare_connect_required: "The DNS for this domain is in Cloudflare. Connect your Cloudflare account and Warmbly adds the records there for you.",
     sign_in_unavailable: "This mailbox has no sign-in to show.",
     store_managed_by_partner: "This workspace's domains and mailboxes are bought through its partner.",
     store_state_conflict: "That cannot be done right now. Refresh to see where it stands.",
@@ -89,6 +97,8 @@ export function isPlanRequired(err: unknown): boolean {
 /** Why a domain cannot be connected, from details.reason on domain_unavailable. */
 export function connectErrorMessage(err: unknown): string {
     const e = (err ?? {}) as Partial<AppError>;
+    // The server names the domain and the Cloudflare account in these.
+    if ((e.code === "cloudflare_zone_missing" || e.code === "domain_not_ready") && e.message) return e.message;
     if (e.code === "domain_unavailable") {
         const reason = unavailableReason(e);
         if (reason && UNAVAILABLE_REASON[reason]) return UNAVAILABLE_REASON[reason];

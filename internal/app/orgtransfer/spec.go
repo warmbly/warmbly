@@ -282,6 +282,7 @@ var Tables = []Table{
 		// previous_worker_id and worker_released_at name a worker on this instance.
 		// signin_switch_* is this instance's vendor reconnect attempt; the destination makes its own.
 		// activated_at restarts so the destination's unreachable sweep measures only its own connection attempts.
+		// warmup_top_admitted_at is a Premium pool slot on this instance; the destination grants its own.
 		ResetOnImport: []string{
 			"transport_generation", "activated_at",
 			"worker_id", "auth_checked_at", "auth_failing_since", "cold_ramp_started_at",
@@ -289,6 +290,7 @@ var Tables = []Table{
 			"avatar_checked_at", "tracking_domain_verified", "tracking_domain_verified_at",
 			"send_claimed_at", "previous_worker_id", "worker_released_at",
 			"signin_switch_state", "signin_switch_at", "signin_switch_message", "signin_switch_automatic",
+			"warmup_top_admitted_at",
 		},
 		Blobs: []BlobColumn{{Column: "avatar_url", Kind: BlobKindPublicURL}},
 	},

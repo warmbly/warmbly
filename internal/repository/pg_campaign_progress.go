@@ -136,13 +136,24 @@ type ThreadParent struct {
 	References []string
 }
 
+// ThreadParentState is what a lead's earlier email steps say about sending a
+// step that replies in their thread.
+type ThreadParentState struct {
+	// PendingSince is set while an earlier step is handed off with no outcome
+	// and no Message-ID yet: the oldest such hand-off. The reply waits.
+	PendingSince *time.Time
+	// WalkedBack counts latest steps whose recorded outcome is that nothing
+	// was sent, given back so routing offers them again before the reply.
+	WalkedBack int
+}
+
 // CampaignProgressRepository defines methods for campaign progress tracking
 type CampaignProgressRepository interface {
 	// ReserveSend claims (campaign, contact, step) for one send BEFORE the
 	// command goes on the bus, which is what lets a later tick tell "dispatched,
 	// outcome unknown" apart from "never attempted". It also refuses a lead
-	// whose flow is held, under a row lock, so a pause cannot be raced by a send
-	// already on its way. It stamps dispatched_at and
+	// whose flow is held, or whose campaign is no longer active, under a row lock,
+	// so a pause cannot be raced by a send already on its way. It stamps dispatched_at and
 	// counts the send against the day's counters in one transaction, and reports
 	// false when the step is already in flight or already sent — in which case
 	// the caller must NOT dispatch. Resolve every reservation exactly once:
@@ -165,6 +176,12 @@ type CampaignProgressRepository interface {
 	ReleaseSend(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, newLead bool) error
 	// Record email status
 	RecordEmailSent(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) error
+	// StampReservedSend stamps a step sent only while taskID still holds its
+	// reservation; false means the reservation was walked back first.
+	StampReservedSend(ctx context.Context, campaignID, contactID, sequenceID, taskID uuid.UUID) (bool, error)
+	// ResolveThreadParent reports whether the lead's earlier email steps have
+	// settled, so a step replying in their thread can go out.
+	ResolveThreadParent(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) (*ThreadParentState, error)
 	// StampDispatchedSend is the repair path for a send whose reservation was
 	// written but whose sent_at stamp was lost (the control plane died, or its
 	// write failed, between the dispatch and the stamp). The worker's own
@@ -467,6 +484,18 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 		return false, nil
 	}
 
+	// Refuse a campaign that stopped running after the task read it; Reorder locks this row and needs it stopped.
+	var active bool
+	err = tx.QueryRow(ctx, `SELECT status = 'active' FROM campaigns WHERE id = $1 FOR KEY SHARE`, campaignID).Scan(&active)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !active:
+		return false, nil
+	}
+
 	// Bind the lead to the mailbox this send leaves from. Written with the
 	// claim, so the binding exists for every send that was ever dispatched and
 	// for none that was not. Re-stated on every step, so it always names the
@@ -503,26 +532,42 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 // Guarded on sent_at IS NULL so a reservation that was stamped in the meantime
 // (the worker answered first) is never released.
 func (r *campaignProgressRepository) ReleaseSend(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, newLead bool) error {
+	_, err := r.releaseSend(ctx, campaignID, contactID, sequenceID, newLead, false)
+	return err
+}
+
+// releaseUnstartedSend is ReleaseSend for a send whose executor provably never
+// started: the control plane's own sent stamp is cleared with the reservation.
+// It needs the send's task in ctx, and only touches the step that task reserved.
+func (r *campaignProgressRepository) releaseUnstartedSend(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, newLead bool) (bool, error) {
+	if resultTaskID(ctx) == nil {
+		return false, errors.New("releasing an unstarted send needs its task")
+	}
+	return r.releaseSend(ctx, campaignID, contactID, sequenceID, newLead, true)
+}
+
+func (r *campaignProgressRepository) releaseSend(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID, newLead, unstarted bool) (bool, error) {
 	tx, err := beginResultTx(ctx, r.db)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var released bool
 	err = tx.QueryRow(ctx, `
 		UPDATE campaign_contact_progress
-		SET dispatched_at = NULL, dispatch_task_id = NULL
+		SET sent_at = NULL, dispatched_at = NULL, dispatch_task_id = NULL
 		WHERE campaign_id = $1 AND contact_id = $2 AND sequence_id = $3
-		  AND sent_at IS NULL AND dispatched_at IS NOT NULL
-		  AND ($4::uuid IS NULL OR dispatch_task_id = $4 OR dispatch_task_id IS NULL)
+		  AND ((NOT $5 AND sent_at IS NULL AND dispatched_at IS NOT NULL
+		        AND ($4::uuid IS NULL OR dispatch_task_id = $4 OR dispatch_task_id IS NULL))
+		    OR ($5 AND dispatch_task_id = $4 AND (sent_at IS NOT NULL OR dispatched_at IS NOT NULL)))
 		RETURNING true
-	`, campaignID, contactID, sequenceID, resultTaskID(ctx)).Scan(&released)
+	`, campaignID, contactID, sequenceID, resultTaskID(ctx), unstarted).Scan(&released)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 
 	// The mailbox never wrote to this contact, so it must not keep their
@@ -539,7 +584,7 @@ func (r *campaignProgressRepository) ReleaseSend(ctx context.Context, campaignID
 		    WHERE p.campaign_id = $1 AND p.contact_id = $2 AND p.sent_at IS NOT NULL
 		  )
 	`, campaignID, contactID); err != nil {
-		return err
+		return false, err
 	}
 
 	newLeadDec := 0
@@ -552,9 +597,9 @@ func (r *campaignProgressRepository) ReleaseSend(ctx context.Context, campaignID
 		    new_leads_started = GREATEST(new_leads_started - $2, 0)
 		WHERE campaign_id = $1 AND send_date = CURRENT_DATE
 	`, campaignID, newLeadDec); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit(ctx)
+	return true, tx.Commit(ctx)
 }
 
 // RecordEmailSent stamps a step as handed to the worker. A retry after a
@@ -592,6 +637,89 @@ func (r *campaignProgressRepository) StampDispatchedSend(ctx context.Context, ca
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// StampReservedSend stamps the step the task reserved. A stamp the worker's
+// result already wrote is kept; a reservation walked back stays walked back.
+func (r *campaignProgressRepository) StampReservedSend(ctx context.Context, campaignID, contactID, sequenceID, taskID uuid.UUID) (bool, error) {
+	tag, err := resultDB(ctx, r.db).Exec(ctx, `
+		UPDATE campaign_contact_progress
+		SET sent_at = COALESCE(sent_at, NOW()), failed_at = NULL, failure_reason = ''
+		WHERE campaign_id = $1 AND contact_id = $2 AND sequence_id = $3
+		  AND dispatch_task_id = $4 AND dispatched_at IS NOT NULL
+	`, campaignID, contactID, sequenceID, taskID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ResolveThreadParent settles the lead's earlier email steps before one is
+// replied to. The latest step, if its send has a recorded outcome of failed
+// with no Message-ID, was never delivered and is given back, so routing offers
+// it again before the reply. An older undelivered step stays as it is: the
+// reply threads onto the latest delivered email. A step handed off and still
+// unanswered leaves the reply waiting. Sends from before outcomes were
+// recorded (no executor nonce) never block.
+func (r *campaignProgressRepository) ResolveThreadParent(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) (*ThreadParentState, error) {
+	tx, err := beginResultTx(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	state := &ThreadParentState{}
+	err = tx.QueryRow(ctx, `
+		WITH walked AS (
+			UPDATE campaign_contact_progress p
+			SET sent_at = NULL, dispatched_at = NULL, dispatch_task_id = NULL
+			FROM tasks t, sequences s
+			WHERE p.campaign_id = $1 AND p.contact_id = $2 AND p.sequence_id <> $3
+			  AND s.id = p.sequence_id AND s.kind = 'email'
+			  AND t.id = p.dispatch_task_id
+			  AND (p.sent_at IS NOT NULL OR p.dispatched_at IS NOT NULL)
+			  AND t.message_id = '' AND t.send_result_state = 'failed' AND t.send_result_applied_at IS NOT NULL
+			  -- Routing continues from the latest sent step only, so an older one given back would never be offered again.
+			  AND COALESCE(p.sent_at, p.dispatched_at) >= COALESCE((
+			    SELECT MAX(l.sent_at) FROM campaign_contact_progress l
+			    WHERE l.campaign_id = $1 AND l.contact_id = $2 AND l.sequence_id <> $3 AND l.sent_at IS NOT NULL
+			  ), '-infinity'::timestamptz)
+			RETURNING p.sequence_id
+		)
+		SELECT COUNT(*) FROM walked
+	`, campaignID, contactID, sequenceID).Scan(&state.WalkedBack)
+	if err != nil {
+		return nil, err
+	}
+	if state.WalkedBack > 0 {
+		// As ReleaseSend: a mailbox that delivered the lead nothing does not keep it.
+		if _, err = tx.Exec(ctx, `
+			UPDATE campaign_leads cl
+			SET email_account_id = NULL, sender_assigned_at = NULL
+			WHERE cl.campaign_id = $1 AND cl.contact_id = $2
+			  AND cl.email_account_id IS NOT NULL
+			  AND NOT EXISTS (
+			    SELECT 1 FROM campaign_contact_progress p
+			    WHERE p.campaign_id = $1 AND p.contact_id = $2 AND p.sent_at IS NOT NULL
+			  )
+		`, campaignID, contactID); err != nil {
+			return nil, err
+		}
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT MIN(COALESCE(p.dispatched_at, p.sent_at))
+		FROM campaign_contact_progress p
+		JOIN sequences s ON s.id = p.sequence_id AND s.kind = 'email'
+		JOIN tasks t ON t.id = p.dispatch_task_id
+		WHERE p.campaign_id = $1 AND p.contact_id = $2 AND p.sequence_id <> $3
+		  AND (p.sent_at IS NOT NULL OR p.dispatched_at IS NOT NULL)
+		  AND t.message_id = '' AND t.send_result_applied_at IS NULL
+		  AND t.send_executor_nonce IS NOT NULL
+	`, campaignID, contactID, sequenceID).Scan(&state.PendingSince)
+	if err != nil {
+		return nil, err
+	}
+	return state, tx.Commit(ctx)
 }
 
 // ListStuckDispatches returns reservations no worker result ever resolved,

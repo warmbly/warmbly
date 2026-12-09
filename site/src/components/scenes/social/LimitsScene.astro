@@ -1,0 +1,104 @@
+---
+import ScaledStage from '../../ScaledStage.astro';
+import Ico from './Ico.astro';
+import Mark from './Mark.astro';
+import { WINDOW, FLOAT, EYEBROW, TAB } from '../../../lib/scene';
+
+/**
+ * A LinkedIn account's drawer on its Settings tab
+ * (web/src/components/app/social/AccountDrawer.tsx): a daily limit per action
+ * under the ceiling for the account's licence, working hours and the warm-up.
+ * The card is the Overview tab's health facts for the same account.
+ */
+const limits: [string, number, number][] = [
+  ['Invites per day', 20, 25],
+  ['Messages per day', 60, 80],
+  ['InMail per day', 10, 20],
+  ['Profile visits per day', 80, 100],
+];
+const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const health: [string, string][] = [
+  ['Status', 'Active'],
+  ['Invites waiting for an answer', '41'],
+  ['Invites accepted', '118'],
+  ['Warm-up', '40% of limits, full on Dec 29'],
+  ['Hours', 'Weekdays, 09:00 to 17:00'],
+];
+const field = 'h-8 rounded-md border border-slate-200 bg-white px-2.5 text-[12.5px] text-slate-900 inline-flex items-center tabular-nums';
+---
+<ScaledStage w={760} h={570} photo="paint-teal">
+  <div class={`${WINDOW} left-[40px] top-[40px] w-[560px] h-[560px]`}>
+    <div class="h-14 px-5 flex items-center gap-3 border-b border-slate-200">
+      <span class="relative inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[12.5px] font-medium text-slate-500 ring-1 ring-slate-200">DR<span class="absolute -bottom-0.5 -right-0.5 rounded-[5px] bg-white p-px"><Mark channel="linkedin" size={14} /></span></span>
+      <div class="min-w-0 flex-1">
+        <div class="text-[13.5px] font-semibold text-slate-900">Dana Reyes</div>
+        <div class="truncate text-[11.5px] text-slate-500">Head of Sales at Northwind</div>
+      </div>
+      <span class="inline-flex h-[18px] items-center rounded bg-sky-50 px-1.5 text-[10.5px] font-medium text-sky-700">Sales Navigator</span>
+      <span class="inline-flex items-center gap-1.5 h-5 px-1.5 rounded-full ring-1 text-[11px] font-medium bg-emerald-50 text-emerald-700 ring-emerald-200"><span class="size-1.5 rounded-full bg-emerald-500"></span>Active</span>
+    </div>
+    <div class="px-3 flex items-center gap-1 border-b border-slate-200">
+      {['Overview', 'Settings', 'Billing'].map((t) => (
+        <span class={`${TAB} ${t === 'Settings' ? 'font-medium text-slate-900' : 'text-slate-500'}`}>
+          {t}{t === 'Settings' && <span class="absolute left-1.5 right-1.5 -bottom-px h-0.5 rounded-full bg-sky-600"></span>}
+        </span>
+      ))}
+    </div>
+
+    <div class="px-5 pt-4">
+      <div class={EYEBROW}>Daily limits</div>
+      <p class="mt-1 text-[11.5px] text-slate-500">Each limit is capped at what is safe for this account’s licence.</p>
+      <div class="mt-3 grid grid-cols-2 gap-x-5 gap-y-2.5">
+        {limits.map(([label, value, ceiling]) => (
+          <div>
+            <div class="text-[11.5px] text-slate-600">{label}</div>
+            <div class="mt-1 flex items-center gap-2"><span class={`${field} w-[92px]`}>{value}</span><span class="text-[11.5px] text-slate-400">/ {ceiling}</span></div>
+          </div>
+        ))}
+      </div>
+
+      <div class={`${EYEBROW} mt-5`}>Working hours</div>
+      <div class="mt-2.5 flex gap-1.5">
+        {days.map((d, i) => (
+          <span class={`h-7 w-10 rounded-md border text-[12px] inline-flex items-center justify-center ${i < 5 ? 'border-sky-300 bg-sky-50 text-sky-800' : 'border-slate-200 bg-white text-slate-400'}`}>{d}</span>
+        ))}
+      </div>
+      <div class="mt-3 flex items-end gap-3">
+        <div><div class="text-[11.5px] text-slate-600">From</div><span class={`${field} mt-1 w-[84px]`}>09:00</span></div>
+        <div><div class="text-[11.5px] text-slate-600">Until</div><span class={`${field} mt-1 w-[84px]`}>17:00</span></div>
+        <div><div class="text-[11.5px] text-slate-600">Timezone</div><span class={`${field} mt-1 w-[168px] justify-between`}>Europe/London<Ico name="chevronDown" size={12} class="text-slate-400" /></span></div>
+      </div>
+
+      <div class={`${EYEBROW} mt-5`}>Warm-up</div>
+      <div class="mt-2.5 flex items-center gap-3">
+        <span class="relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full bg-sky-600"><span class="inline-block size-3.5 translate-x-[15px] rounded-full bg-white shadow-sm"></span></span>
+        <span class="text-[12.5px] text-slate-800">Start below the limits and ramp up</span>
+        <span class="ml-auto inline-flex items-center gap-2 text-[11.5px] text-slate-600">Weeks to full limits<span class={`${field} w-[48px]`}>3</span></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- The same account's health, from the Overview tab. -->
+  <div class={`${FLOAT} left-[468px] top-[196px] w-[264px] overflow-hidden`}>
+    <div class="px-4 pt-3 pb-2.5 border-b border-slate-200/70">
+      <div class={EYEBROW}>Health</div>
+    </div>
+    <dl class="divide-y divide-slate-100 px-4">
+      {health.map(([k, v]) => (
+        <div class="flex items-baseline justify-between gap-3 py-2">
+          <dt class="text-[11.5px] text-slate-500">{k}</dt>
+          <dd class="text-right text-[12px] text-slate-900">{v}</dd>
+        </div>
+      ))}
+    </dl>
+    <div class="border-t border-slate-200/70 px-4 py-3">
+      <div class="flex items-center justify-between text-[10.5px] text-slate-500"><span>Warm-up</span><span class="tabular-nums text-slate-700">40%</span></div>
+      <div class="mt-1.5 flex h-8 items-end gap-1">
+        {[20, 40, 60, 80, 100].map((v, i) => (
+          <span class={`enter-grow-y flex-1 rounded-t-[2px] ${i < 2 ? 'bg-sky-500' : 'bg-slate-200'}`} style={`height:${v}%; --d:${i * 80}ms`}></span>
+        ))}
+      </div>
+      <div class="mt-1 flex justify-between font-mono text-[10px] text-slate-400"><span>week 1</span><span>week 3</span></div>
+    </div>
+  </div>
+</ScaledStage>

@@ -77,6 +77,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/planoffer"
 	"github.com/warmbly/warmbly/internal/app/poollink"
 	"github.com/warmbly/warmbly/internal/app/portalhandoff"
+	"github.com/warmbly/warmbly/internal/app/premiumpool"
 	"github.com/warmbly/warmbly/internal/app/ratelimit"
 	"github.com/warmbly/warmbly/internal/app/research"
 	"github.com/warmbly/warmbly/internal/app/salesforce"
@@ -193,7 +194,9 @@ type Handler struct {
 	// Subscription & billing
 	SubscriptionService subscription.SubscriptionService
 	StripeService       stripe.StripeService
-	DiscountService     discount.DiscountService
+	// PremiumPoolService sells and fills the Premium pool. Nil-safe.
+	PremiumPoolService *premiumpool.Service
+	DiscountService    discount.DiscountService
 	// PlanOfferService holds private plan offers. Nil-safe.
 	PlanOfferService planoffer.Service
 	// AgencyService runs agencies, their clients and the shared send pool. Nil-safe.
