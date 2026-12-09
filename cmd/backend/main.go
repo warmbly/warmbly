@@ -1711,6 +1711,14 @@ func main() {
 		if aware, ok := campaignService.(campaign.CustomHostsAware); ok {
 			aware.WireCustomHosts(customHosts)
 		}
+		// Create and duplicate read the operator's daily new-campaign ceiling.
+		var campaignCeiling dailythrottle.CampaignCeiling
+		if instanceSettings != nil {
+			campaignCeiling = instanceSettings
+		}
+		if aware, ok := campaignService.(campaign.CreationCeilingAware); ok {
+			aware.WireCreationCeiling(campaignCeiling)
+		}
 		// Delete drops attachment objects and duplicate copies them, so the
 		// campaign service needs the store the attachment handler writes to.
 		if aware, ok := campaignService.(campaign.AttachmentAware); ok {
@@ -1730,6 +1738,7 @@ func main() {
 			Storage:     s3ForHandler,
 			Limits:      featureGateService,
 			Throttle:    dailyThrottleService,
+			Ceiling:     campaignCeiling,
 			Logs:        campaignLogRepository,
 		})
 		// Attaching a lead to a running campaign has to wake that campaign's

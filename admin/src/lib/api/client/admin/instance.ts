@@ -125,6 +125,12 @@ export interface InstanceSettings {
         full_check_min_minutes?: number;
         full_check_max_minutes?: number;
     };
+    // Campaigns one organization may create per UTC day, duplicates and copies
+    // included. Instance-wide, never per organization. Optional so an older
+    // backend that does not send the section reads as the compiled 20.
+    campaigns?: {
+        daily_new_per_org: number;
+    };
     // How long event-level history is kept. Every window bounds personal data:
     // opens and clicks carry a client, a device and a location, funnel events
     // carry a visitor's path, and the audit trail carries IP addresses, user

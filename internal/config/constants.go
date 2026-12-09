@@ -642,8 +642,11 @@ const (
 	// These are creation-rate ceilings, not total caps; raising them
 	// per-org is intentionally not exposed in the override editor
 	// because the per-day shape protects abuse posture rather than
-	// product utility.
-	DailyThrottleNewCampaigns = 20 // new campaigns per org per day
+	// product utility. The campaign ceiling is instance-wide and
+	// operator-editable (instance setting campaigns.daily_new_per_org);
+	// this is its default.
+	DailyThrottleNewCampaigns    = 20     // new campaigns per org per day
+	DailyThrottleNewCampaignsMax = 100000 // highest value the instance setting accepts
 
 	// Pool link: mailboxes a self-hosted instance may enroll in the hosted
 	// warmup pool without a paid pool plan, and the handshake lifetimes.

@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/app/dailythrottle"
-	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/storage"
 	"github.com/warmbly/warmbly/internal/models"
@@ -40,6 +39,7 @@ type Deps struct {
 	Storage     storage.Store
 	Limits      StorageLimits
 	Throttle    dailythrottle.Service
+	Ceiling     dailythrottle.CampaignCeiling // nil keeps the compiled daily ceiling
 	Logs        repository.CampaignLogRepository
 }
 
@@ -158,7 +158,7 @@ func (s *Service) loadSource(ctx context.Context, orgID uuid.UUID, campaignID *u
 // copyInto writes one destination's copy and records what happened in res.
 func (s *Service) copyInto(ctx context.Context, caller Caller, src *source, dest uuid.UUID, res *models.WorkspaceCopyResult) {
 	if src.campaign != nil && s.d.Throttle != nil {
-		if xerr := s.d.Throttle.CheckAndIncrement(ctx, dest, dailythrottle.ResourceCampaign, config.DailyThrottleNewCampaigns); xerr != nil {
+		if xerr := s.d.Throttle.CheckAndIncrement(ctx, dest, dailythrottle.ResourceCampaign, dailythrottle.NewCampaignsPerDay(ctx, s.d.Ceiling)); xerr != nil {
 			fail(res, xerr)
 			return
 		}
