@@ -156,6 +156,8 @@ type OAuthAuthorizedApp struct {
 	LastUsedAt    *time.Time `json:"last_used_at,omitempty"`
 	// SelfRegistered marks a client that registered itself (RFC 7591), which is how MCP agents connect.
 	SelfRegistered bool `json:"self_registered"`
+	// LaunchCampaigns is the member's consent to let the app start and pause campaigns.
+	LaunchCampaigns bool `json:"launch_campaigns"`
 }
 
 // OAuthMemberAuthorization is one member's live authorization of an app, as a workspace admin sees it.
@@ -170,6 +172,8 @@ type OAuthMemberAuthorization struct {
 	Scopes        uint64     `json:"scopes"`
 	AuthorizedAt  time.Time  `json:"authorized_at"`
 	LastUsedAt    *time.Time `json:"last_used_at,omitempty"`
+	// LaunchCampaigns is the member's consent to let the app start and pause campaigns.
+	LaunchCampaigns bool `json:"launch_campaigns"`
 }
 
 // OAuthDeveloperBlock stops a workspace or a person from registering or

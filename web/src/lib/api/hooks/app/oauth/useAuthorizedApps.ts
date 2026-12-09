@@ -4,6 +4,8 @@ import listAuthorizedApps from "@/lib/api/client/app/oauth/listAuthorizedApps";
 import revokeAuthorizedApp from "@/lib/api/client/app/oauth/revokeAuthorizedApp";
 import listWorkspaceAuthorizations from "@/lib/api/client/app/oauth/listWorkspaceAuthorizations";
 import revokeWorkspaceAuthorization from "@/lib/api/client/app/oauth/revokeWorkspaceAuthorization";
+import revokeAuthorizedAppLaunch from "@/lib/api/client/app/oauth/revokeAuthorizedAppLaunch";
+import revokeWorkspaceAuthorizationLaunch from "@/lib/api/client/app/oauth/revokeWorkspaceAuthorizationLaunch";
 
 // `poll` is for the few minutes after a setup prompt is copied: the agent's grant has no event.
 export function useAuthorizedApps({ poll = false }: { poll?: boolean } = {}) {
@@ -23,6 +25,14 @@ export function useRevokeAuthorizedApp() {
     });
 }
 
+export function useRevokeAuthorizedAppLaunch() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (applicationId: string) => revokeAuthorizedAppLaunch(applicationId),
+        onSuccess: () => void qc.invalidateQueries({ queryKey: ["oauth-authorized-apps"] }),
+    });
+}
+
 // Every member's app authorizations; the workspace's credential managers see and end them.
 export function useWorkspaceAuthorizations() {
     return useQuery({
@@ -37,6 +47,15 @@ export function useRevokeWorkspaceAuthorization() {
     return useMutation({
         mutationFn: ({ applicationId, userId }: { applicationId: string; userId: string }) =>
             revokeWorkspaceAuthorization(applicationId, userId),
+        onSuccess: () => void qc.invalidateQueries({ queryKey: ["oauth-authorized-apps"] }),
+    });
+}
+
+export function useRevokeWorkspaceAuthorizationLaunch() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ applicationId, userId }: { applicationId: string; userId: string }) =>
+            revokeWorkspaceAuthorizationLaunch(applicationId, userId),
         onSuccess: () => void qc.invalidateQueries({ queryKey: ["oauth-authorized-apps"] }),
     });
 }
