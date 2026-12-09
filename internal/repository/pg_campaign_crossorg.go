@@ -45,7 +45,7 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 	const copyCampaign = `
 		INSERT INTO campaigns (
 			id, user_id, organization_id, name, description, status, kind,
-			stop_on_reply, stop_on_meeting, open_tracking, link_tracking, text_only,
+			stop_on_reply, stop_on_meeting, stop_on_company_reply, open_tracking, link_tracking, text_only,
 			daily_limit, unsubscribe_header, unsubscribe_mode, risky_emails,
 			cc_addr, bcc_addr,
 			start_date, end_date, timezone, days, start_time, end_time, schedule_windows,
@@ -62,7 +62,7 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 		)
 		SELECT
 			$2, $3, $4, name, description, 'draft', kind,
-			stop_on_reply, stop_on_meeting, open_tracking, link_tracking, text_only,
+			stop_on_reply, stop_on_meeting, stop_on_company_reply, open_tracking, link_tracking, text_only,
 			daily_limit, unsubscribe_header, unsubscribe_mode, risky_emails,
 			cc_addr, bcc_addr,
 			CASE WHEN start_date > NOW() THEN start_date END,

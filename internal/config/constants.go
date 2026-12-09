@@ -780,6 +780,8 @@ var InboundClassificationHeaders = []string{
 	// List mail (newsletters, notifications): never a person answering us.
 	"List-Unsubscribe",
 	"List-Id",
+	// The thread's ancestry, so a reply further down the thread still finds our send.
+	"References",
 }
 
 // ContactsWithoutEmail lets a contact be created with a social handle and no email. It stays off until every

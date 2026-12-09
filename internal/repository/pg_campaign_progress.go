@@ -397,6 +397,10 @@ type CampaignProgressRepository interface {
 	// answering in: the latest email step sent to a lead that copies them
 	// from emailAccountID, or with its Reply-To naming it. Nil when there is none.
 	LeadForCopiedReply(ctx context.Context, ccContactID, emailAccountID uuid.UUID) (*CopiedLeadRef, error)
+	// CompanyReplyLeads lists the leads a reply from someone on domain stops:
+	// in organizationID's campaigns with stop_on_company_reply, mailed before
+	// receivedAt from emailAccountID or with its Reply-To naming it, and not yet replied.
+	CompanyReplyLeads(ctx context.Context, organizationID uuid.UUID, domain string, emailAccountID uuid.UUID, receivedAt time.Time) ([]CopiedLeadRef, error)
 	// SuggestLeadCC offers the lead's likely colleagues: same company name, or
 	// the same email domain when that domain is not a personal mail service.
 	SuggestLeadCC(ctx context.Context, orgID, campaignID, contactID uuid.UUID, limit int) ([]models.CampaignLeadCCSuggestion, error)

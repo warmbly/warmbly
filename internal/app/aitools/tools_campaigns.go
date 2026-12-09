@@ -72,6 +72,19 @@ func (d Deps) registerCampaignTools(r *Registry) {
 	})
 
 	r.Register(Tool{
+		Name:        "remove_campaign_lead",
+		Description: "Remove one contact from one campaign: no further steps are sent to them there. The contact itself is kept, and a segment linked to the campaign does not enrol them again. To pause instead, use set_lead_hold.",
+		InputSchema: objectSchema(map[string]any{
+			"campaign_id": strProp("The campaign's UUID."),
+			"contact_id":  strProp("The contact's UUID."),
+		}, "campaign_id", "contact_id"),
+		Risk:            generation.RiskWrite,
+		RequiredOrgPerm: models.PermManageContacts,
+		RequiredAPIPerm: models.APIPermWriteContacts,
+		Handler:         d.removeCampaignLead,
+	})
+
+	r.Register(Tool{
 		Name:        "set_campaign_status",
 		Description: "Start (activate) or stop (pause) a campaign. Starting resumes sending to remaining leads; stopping pauses all sending. Requires user approval.",
 		InputSchema: objectSchema(map[string]any{
@@ -158,6 +171,8 @@ func (d Deps) registerCampaignTools(r *Registry) {
 			"warmup_graduation":  boolProp("Start mailboxes leaving warmup at 5 a day and raise them as campaign recipients reply. Off sends up to each mailbox's daily limit, or the ramp when it is on."),
 			"entry_delay_minutes": intProp(
 				"Minutes to wait before a contact's FIRST email, counted from when they entered the campaign. 0 sends it as soon as the schedule allows; max 129600 (90 days)."),
+			"stop_on_company_reply": boolProp(
+				"Also stop a lead when someone else at its company (same email domain, never a free mail provider like gmail.com) writes a new email to the mailbox that emailed it. Off by default."),
 		}, "campaign_id"),
 		Risk:            generation.RiskWrite,
 		RequiredOrgPerm: models.PermManageCampaigns,
@@ -250,29 +265,56 @@ func (d Deps) getCampaign(ctx context.Context, inv Invocation, args json.RawMess
 	return jsonResult(camp)
 }
 
+func (d Deps) removeCampaignLead(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
+	in, err := decodeArgs[struct {
+		CampaignID string `json:"campaign_id"`
+		ContactID  string `json:"contact_id"`
+	}](args)
+	if err != nil {
+		return "", err
+	}
+	cid, err := parseUUIDArg(in.CampaignID)
+	if err != nil {
+		return "", err
+	}
+	contactID, err := parseUUIDArg(in.ContactID)
+	if err != nil {
+		return "", err
+	}
+	if _, xerr := d.Contacts.BulkUpdate(ctx, inv.UserID.String(), inv.OrgID, &models.BulkEditContactsData{
+		ContactSelection: models.ContactSelection{Contacts: []string{contactID.String()}},
+		RemoveCampaigns:  []string{cid.String()},
+	}); xerr != nil {
+		return "", fromErrx(xerr)
+	}
+	d.logAudit(ctx, inv, models.AuditActionRemove, models.AuditEntityCampaign, &cid, map[string]string{"contact_id": contactID.String()})
+	return jsonResult(map[string]any{"ok": true, "campaign_id": cid.String(), "contact_id": contactID.String()})
+}
+
 func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	in, err := decodeArgs[struct {
-		CampaignID        string  `json:"campaign_id"`
-		Name              *string `json:"name"`
-		Description       *string `json:"description"`
-		DailyLimit        *int    `json:"daily_limit"`
-		StopOnReply       *bool   `json:"stop_on_reply"`
-		StopOnMeeting     *bool   `json:"stop_on_meeting"`
-		OpenTracking      *bool   `json:"open_tracking"`
-		LinkTracking      *bool   `json:"link_tracking"`
-		UTMTracking       *bool   `json:"utm_tracking"`
-		UTMSource         *string `json:"utm_source"`
-		UTMMedium         *string `json:"utm_medium"`
-		UTMCampaign       *string `json:"utm_campaign"`
-		TextOnly          *bool   `json:"text_only"`
-		UnsubscribeHeader *bool   `json:"unsubscribe_header"`
-		UnsubscribeMode   *string `json:"unsubscribe_mode"`
-		RampEnabled       *bool   `json:"ramp_enabled"`
-		RampStart         *int    `json:"ramp_start"`
-		RampIncrement     *int    `json:"ramp_increment"`
-		RampCeiling       *int    `json:"ramp_ceiling"`
-		WarmupGraduation  *bool   `json:"warmup_graduation"`
-		EntryDelayMinutes *int    `json:"entry_delay_minutes"`
+		CampaignID         string  `json:"campaign_id"`
+		Name               *string `json:"name"`
+		Description        *string `json:"description"`
+		DailyLimit         *int    `json:"daily_limit"`
+		StopOnReply        *bool   `json:"stop_on_reply"`
+		StopOnMeeting      *bool   `json:"stop_on_meeting"`
+		StopOnCompanyReply *bool   `json:"stop_on_company_reply"`
+		OpenTracking       *bool   `json:"open_tracking"`
+		LinkTracking       *bool   `json:"link_tracking"`
+		UTMTracking        *bool   `json:"utm_tracking"`
+		UTMSource          *string `json:"utm_source"`
+		UTMMedium          *string `json:"utm_medium"`
+		UTMCampaign        *string `json:"utm_campaign"`
+		TextOnly           *bool   `json:"text_only"`
+		UnsubscribeHeader  *bool   `json:"unsubscribe_header"`
+		UnsubscribeMode    *string `json:"unsubscribe_mode"`
+		RampEnabled        *bool   `json:"ramp_enabled"`
+		RampStart          *int    `json:"ramp_start"`
+		RampIncrement      *int    `json:"ramp_increment"`
+		RampCeiling        *int    `json:"ramp_ceiling"`
+		WarmupGraduation   *bool   `json:"warmup_graduation"`
+		EntryDelayMinutes  *int    `json:"entry_delay_minutes"`
 	}](args)
 	if err != nil {
 		return "", err
@@ -282,26 +324,27 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		return "", err
 	}
 	upd := &models.UpdateCampaign{
-		Name:              in.Name,
-		Description:       in.Description,
-		DailyLimit:        in.DailyLimit,
-		StopOnReply:       in.StopOnReply,
-		StopOnMeeting:     in.StopOnMeeting,
-		OpenTracking:      in.OpenTracking,
-		LinkTracking:      in.LinkTracking,
-		UTMTracking:       in.UTMTracking,
-		UTMSource:         in.UTMSource,
-		UTMMedium:         in.UTMMedium,
-		UTMCampaign:       in.UTMCampaign,
-		TextOnly:          in.TextOnly,
-		UnsubscribeHeader: in.UnsubscribeHeader,
-		UnsubscribeMode:   in.UnsubscribeMode,
-		RampEnabled:       in.RampEnabled,
-		RampStart:         in.RampStart,
-		RampIncrement:     in.RampIncrement,
-		RampCeiling:       in.RampCeiling,
-		WarmupGraduation:  in.WarmupGraduation,
-		EntryDelayMinutes: in.EntryDelayMinutes,
+		Name:               in.Name,
+		Description:        in.Description,
+		DailyLimit:         in.DailyLimit,
+		StopOnReply:        in.StopOnReply,
+		StopOnMeeting:      in.StopOnMeeting,
+		StopOnCompanyReply: in.StopOnCompanyReply,
+		OpenTracking:       in.OpenTracking,
+		LinkTracking:       in.LinkTracking,
+		UTMTracking:        in.UTMTracking,
+		UTMSource:          in.UTMSource,
+		UTMMedium:          in.UTMMedium,
+		UTMCampaign:        in.UTMCampaign,
+		TextOnly:           in.TextOnly,
+		UnsubscribeHeader:  in.UnsubscribeHeader,
+		UnsubscribeMode:    in.UnsubscribeMode,
+		RampEnabled:        in.RampEnabled,
+		RampStart:          in.RampStart,
+		RampIncrement:      in.RampIncrement,
+		RampCeiling:        in.RampCeiling,
+		WarmupGraduation:   in.WarmupGraduation,
+		EntryDelayMinutes:  in.EntryDelayMinutes,
 	}
 	camp, xerr := d.Campaigns.Update(ctx, inv.OrgID.String(), in.CampaignID, upd)
 	if xerr != nil {

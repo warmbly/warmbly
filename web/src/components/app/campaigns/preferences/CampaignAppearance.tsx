@@ -156,6 +156,18 @@ export function DeliverabilitySection({
                 }
             />
             <SettingRow
+                title="Stop when anyone at the company replies"
+                description="Stop follow-ups for a contact when someone else on their company domain writes to the mailbox that emailed them. Personal addresses like gmail.com never count."
+                control={
+                    <Toggle
+                        id="campaign-pref-stop-on-company-reply"
+                        ariaLabel="Stop when anyone at the company replies"
+                        value={newCampaign.stop_on_company_reply ?? false}
+                        onChange={(v) => setNewCampaign((bef) => ({ ...bef, stop_on_company_reply: v }))}
+                    />
+                }
+            />
+            <SettingRow
                 title="Plain text only"
                 description="Send as simple text for the best deliverability (disables tracking)."
                 control={

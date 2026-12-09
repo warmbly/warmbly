@@ -14,6 +14,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/credits"
 	"github.com/warmbly/warmbly/internal/app/instancesettings"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/freemail"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 )
 
@@ -33,14 +34,6 @@ const (
 	seqAITimeout           = 20 * time.Second
 )
 
-// freeMailDomains never identify a company, so they are useless as a search
-// fallback.
-var freeMailDomains = map[string]bool{
-	"gmail.com": true, "googlemail.com": true, "outlook.com": true, "hotmail.com": true,
-	"live.com": true, "yahoo.com": true, "icloud.com": true, "me.com": true, "aol.com": true,
-	"proton.me": true, "protonmail.com": true, "gmx.com": true, "mail.com": true,
-}
-
 // switchSearchQuery derives the web-search query from the contact's own
 // fields: company plus name, falling back to a corporate email domain. Never
 // built from email content, so a hostile reply cannot steer the search.
@@ -52,7 +45,7 @@ func switchSearchQuery(contact *models.Contact) string {
 	}
 	if at := strings.LastIndex(contact.Email, "@"); at >= 0 {
 		domain := strings.ToLower(strings.TrimSpace(contact.Email[at+1:]))
-		if domain != "" && !freeMailDomains[domain] {
+		if domain != "" && !freemail.IsDomain(domain) {
 			return domain
 		}
 	}

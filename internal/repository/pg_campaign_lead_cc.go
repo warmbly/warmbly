@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -225,6 +226,67 @@ func (r *campaignProgressRepository) LeadForCopiedReply(ctx context.Context, ccC
 		return nil, err
 	}
 	return &ref, nil
+}
+
+// companyReplyLeadsLimit bounds how many leads one colleague's reply stops.
+const companyReplyLeadsLimit = 200
+
+func (r *campaignProgressRepository) CompanyReplyLeads(ctx context.Context, organizationID uuid.UUID, domain string, emailAccountID uuid.UUID, receivedAt time.Time) ([]CopiedLeadRef, error) {
+	var before *time.Time
+	if !receivedAt.IsZero() {
+		before = &receivedAt
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT DISTINCT ON (p.campaign_id, p.contact_id) p.campaign_id, p.contact_id, p.sequence_id
+		FROM campaigns cam
+		JOIN campaign_leads cl ON cl.campaign_id = cam.id
+		JOIN contacts c ON c.id = cl.contact_id AND c.organization_id = $1
+		JOIN campaign_contact_progress p ON p.campaign_id = cl.campaign_id AND p.contact_id = cl.contact_id
+		WHERE cam.organization_id = $1
+		  AND cam.stop_on_company_reply
+		  AND lower(split_part(c.email, '@', 2)) = $2
+		  AND p.sent_at IS NOT NULL
+		  AND ($4::timestamptz IS NULL OR p.sent_at <= $4)
+		  AND `+progressIsEmailStep("p")+`
+		  AND NOT EXISTS (
+		    SELECT 1 FROM campaign_contact_progress r
+		    WHERE r.campaign_id = p.campaign_id AND r.contact_id = p.contact_id AND r.replied_at IS NOT NULL
+		  )
+		  AND (
+		    cl.email_account_id = $3
+		    OR EXISTS (
+		      SELECT 1
+		      FROM campaign_tasks ct
+		      JOIN tasks t ON t.id = ct.task_id
+		      WHERE ct.campaign_id = cl.campaign_id AND ct.contact_id = cl.contact_id
+		        AND t.task_type = 'campaign' AND `+completedSendTaskSQL("t")+`
+		        AND t.email_account_id = $3
+		    )
+		    OR EXISTS (
+		      SELECT 1
+		      FROM campaign_tasks ct
+		      JOIN tasks t ON t.id = ct.task_id
+		      JOIN email_accounts here ON here.id = $3
+		      WHERE ct.campaign_id = cl.campaign_id AND ct.contact_id = cl.contact_id
+		        AND t.reply_to <> ''
+		        AND lower(t.reply_to) IN (lower(here.email), lower(COALESCE(NULLIF(here.send_as_email, ''), here.email)))
+		    )
+		  )
+		ORDER BY p.campaign_id, p.contact_id, p.sent_at DESC
+		LIMIT $5`, organizationID, strings.ToLower(domain), emailAccountID, before, companyReplyLeadsLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CopiedLeadRef
+	for rows.Next() {
+		var ref CopiedLeadRef
+		if err := rows.Scan(&ref.CampaignID, &ref.ContactID, &ref.SequenceID); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
 }
 
 func (r *campaignProgressRepository) SuggestLeadCC(ctx context.Context, orgID, campaignID, contactID uuid.UUID, limit int) ([]models.CampaignLeadCCSuggestion, error) {
