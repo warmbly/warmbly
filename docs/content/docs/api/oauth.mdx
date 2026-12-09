@@ -67,7 +67,7 @@ curl -X POST "https://api.warmbly.com/v1/oauth/register" \
 }
 ```
 
-The registration endpoint is open (unauthenticated) and rate-limited per source IP. Registering grants no access on its own: a human still signs in and approves scopes at the consent screen. Redirect URIs may be HTTPS, loopback (`http://127.0.0.1` or `localhost`, any port), or a private-use scheme (`myapp://`), matched exactly at authorize and token time. Self-registered clients can never request `SEND_CAMPAIGNS` or `API_KEYS`.
+The registration endpoint is open (unauthenticated) and rate-limited per source IP. Registering grants no access on its own: a human still signs in and approves scopes at the consent screen. Redirect URIs may be HTTPS, loopback (`http://127.0.0.1` or `localhost`, any port), or a private-use scheme (`myapp://`), matched exactly at authorize and token time. Self-registered clients can never request `SEND_CAMPAIGNS` or `API_KEYS`. The member can still give one `SEND_CAMPAIGNS` at consent (see [Launching campaigns](#launching-campaigns)).
 
 Nobody vouches for a self-registered client, so the consent screen shows only what Warmbly can stand behind. `client_uri` and `logo_uri` are ignored, so the screen shows no website or logo for it. Its `client_name` is cleaned rather than refused: a bracketed part that names Warmbly is dropped (`Claude Code (warmbly)` is shown as `Claude Code`), and a name that still names Warmbly, or breaks the naming rules, is shown as `MCP client`.
 
@@ -82,6 +82,14 @@ OAuth scopes are the same permissions as API keys, lowercased (for example `read
 - the scopes the approving member's role covers, per the [role mapping](/api/permissions/#what-a-role-can-delegate). `api_keys` is never granted to an app.
 
 So an app asking a Viewer for `write_contacts` gets only the read scopes that Viewer holds. The consent screen lists what will be granted and, separately, what was asked for but is outside the member's role. The `scope` in the token response is the granted set, which may be narrower than what you asked for ([RFC 6749 section 3.3](https://www.rfc-editor.org/rfc/rfc6749#section-3.3)). When the member's role covers none of the requested scopes, the consent screen refuses with `access_denied`.
+
+### Launching campaigns
+
+`send_campaigns` starts and pauses campaigns and sends email from the workspace's mailboxes (`POST /emails/:id/send`), so the consent screen shows it as a separate **Launch and pause campaigns** option, and the grant carries `send_campaigns` only when that option is ticked at approval. It is offered to a self-registered client, where it starts unticked, and to a registered app that may request it and asked for it (or sent an empty `scope`), where it starts ticked because the app's request is what the member is approving. Either way the member can change it before approving. The option is disabled when the member's role does not include `send_campaigns`, and approving without it grants exactly what it would have otherwise. A ticked option adds `send_campaigns` and nothing else.
+
+`GET /oauth/authorize/details` answers `launch_campaigns: {"allowed": bool, "default": bool}` when the option is offered and omits it otherwise. The dashboard sends the choice as `"launch_campaigns": true` or `false` in the `POST /oauth/authorize` body; a body without it takes the default. When the member declines it, the dashboard also leaves `send_campaigns` out of the `scope` it posts, and withdrawing launch access also removes it from any authorization code the app has not exchanged yet.
+
+The member can withdraw launch access later without disconnecting the app: `DELETE /oauth/authorized-apps/{application_id}/launch` (session only) removes `send_campaigns` from their grants for that app and returns `{"launch_campaigns": false}`. The next request with the app's token no longer holds it. It succeeds when there is nothing to remove.
 
 The cap follows the member, not just the moment of consent. Every request with the token is checked against the member's role as it is now: demote them and the token loses what the new role does not cover; a call that needs a permission they no longer hold answers `403`. A refresh whose member holds none of the granted scopes answers `invalid_grant`.
 
@@ -182,14 +190,15 @@ Users can also revoke your app themselves, and members who manage the workspace'
 
 A revocation by the member, by a credentials manager, by the app itself or for refresh-token reuse is recorded in the workspace audit log as an `oauth_authorization` entry with action `revoke`, the app as its entity, and `user_id` and `reason` in its metadata. No token is written to the log. `reason` is `member_revoked` (the member revoked the app), `workspace_revoked` (a credentials manager revoked it for a member), `client_revoked` (the app called the revoke endpoint) or `refresh_token_reuse` (a replaced refresh token was presented after the 30-second window). A reuse or client revocation has no acting member, so the log shows it as System. Grants ended because the member left the workspace (`member_removed`), changed their password (`password_changed`) or by an instance operator (`operator_revoked`) record that reason on the grant but are not written to the workspace audit log; an operator's revocation is in the instance's admin audit log.
 
-The signed-in member's own authorizations in the workspace are at `GET /oauth/authorized-apps` (session only), which returns `{"authorized_apps": [...]}` with `application_id`, `name`, `logo_url`, `website_url`, `scopes`, `authorized_at`, `last_used_at` and `self_registered`. `self_registered` is true for a client that registered itself, which is how MCP agents connect, and the dashboard header lists those as the member's agents.
+The signed-in member's own authorizations in the workspace are at `GET /oauth/authorized-apps` (session only), which returns `{"authorized_apps": [...]}` with `application_id`, `name`, `logo_url`, `website_url`, `scopes`, `authorized_at`, `last_used_at`, `self_registered` and `launch_campaigns` (true when the member let the app launch campaigns). `self_registered` is true for a client that registered itself, which is how MCP agents connect, and the dashboard header lists those as the member's agents.
 
 #### Workspace authorizations
 
 Session-only endpoints for the people who manage a workspace's credentials. Both need **org permission** `manage_api_keys` or `manage_settings`.
 
-- `GET /oauth/workspace-authorizations` returns `{"authorizations": [...]}`: one row per app and member, with `application_id`, `name`, `logo_url`, `website_url`, `user_id`, `user_email`, `user_name`, `scopes`, `authorized_at` and `last_used_at`. Only live grants are listed (not revoked, refresh token not expired).
+- `GET /oauth/workspace-authorizations` returns `{"authorizations": [...]}`: one row per app and member, with `application_id`, `name`, `logo_url`, `website_url`, `user_id`, `user_email`, `user_name`, `scopes`, `authorized_at`, `last_used_at` and `launch_campaigns`. Only live grants are listed (not revoked, refresh token not expired).
 - `DELETE /oauth/workspace-authorizations/{application_id}/members/{user_id}` revokes that member's grants for the app and returns `{"revoked": true}`. It succeeds when there is nothing to revoke, so it is safe to retry.
+- `DELETE /oauth/workspace-authorizations/{application_id}/members/{user_id}/launch` removes `send_campaigns` from that member's grants for the app, keeping the app connected, and returns `{"launch_campaigns": false}`. It succeeds when there is nothing to remove.
 
 ## Token lifetimes
 
@@ -439,7 +448,7 @@ Removes the listing and its link. Workspaces that installed the app keep their g
 - Always send and verify `state`.
 - PKCE is required for public clients and recommended for confidential apps; when used, only `S256` is accepted.
 - Keep your client secret server-side. Native, mobile, and CLI apps should register as public clients and use PKCE rather than embedding a secret.
-- Dynamic registration is open and per-IP rate-limited; a self-registered client is public, cannot request `SEND_CAMPAIGNS` or `API_KEYS`, and grants no access until a human approves scopes at consent.
+- Dynamic registration is open and per-IP rate-limited; a self-registered client is public, cannot request `SEND_CAMPAIGNS` or `API_KEYS`, and grants no access until a human approves scopes at consent. `SEND_CAMPAIGNS` reaches any app only through the member's explicit launch opt-in.
 - Set `allowed_webhook_domains` to the smallest set of domains your app needs. An overly broad list widens the surface for SSRF if a user tricks your app into registering an unexpected URL.
 - The app webhook secret is shared across all org installs. Rotate it if it is compromised, and update your receiver promptly: in-flight deliveries that were already signed continue to verify against the old secret until they settle.
 

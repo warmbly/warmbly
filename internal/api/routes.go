@@ -1686,10 +1686,12 @@ func Run(
 				oauthFlow.POST("/authorize", middleware.RequireFreshAuth(), h.OAuthAuthorize)
 				oauthFlow.GET("/authorized-apps", h.ListAuthorizedApps)
 				oauthFlow.DELETE("/authorized-apps/:id", h.RevokeAuthorizedApp)
+				oauthFlow.DELETE("/authorized-apps/:id/launch", h.RevokeAuthorizedAppLaunch)
 				// Every member's app authorizations, for the people who manage the workspace's credentials.
 				workspaceApps := m.RequireAnyAccess(models.APIPermAPIKeys, models.PermManageAPIKeys, models.PermManageSettings)
 				oauthFlow.GET("/workspace-authorizations", workspaceApps, h.ListWorkspaceAuthorizations)
 				oauthFlow.DELETE("/workspace-authorizations/:id/members/:userId", workspaceApps, h.RevokeWorkspaceAuthorization)
+				oauthFlow.DELETE("/workspace-authorizations/:id/members/:userId/launch", workspaceApps, h.RevokeWorkspaceAuthorizationLaunch)
 			}
 
 			// On-demand Google Sheets -> leads sync (org-scoped). A saved "sync
