@@ -44,6 +44,21 @@ type UpsertDraftParams struct {
 	Confidence  float64
 	// AllowedMailboxes limits the draft to these mailboxes; nil allows any.
 	AllowedMailboxes []uuid.UUID
+	// Subject replaces the reply subject resolved from the thread when set.
+	Subject string
+	// AnswerNewest anchors the draft on the thread's newest message even when one of
+	// the workspace's mailboxes sent it, addressing that message's outside recipient.
+	AnswerNewest bool
+}
+
+// ReplyTarget is what a reply on a thread answers: the message, the mailbox holding
+// it, the outside party it goes to, its subject and the Message-ID it names.
+type ReplyTarget struct {
+	MessageID uuid.UUID
+	MailboxID uuid.UUID
+	To        string
+	Subject   string
+	InReplyTo string
 }
 
 // AIDraftRepository stores the inbox agent's suggested replies awaiting human
@@ -81,6 +96,12 @@ type AIDraftRepository interface {
 	// inserts a pending one filled like the inbox agent's. Approved and discarded
 	// drafts are never touched. created reports an insert.
 	UpsertPendingDraftForThread(ctx context.Context, orgID uuid.UUID, p UpsertDraftParams) (d *models.AIThreadDraft, created bool, err error)
+	// ReplyTargetForThread resolves who a reply on the thread goes to: the sender of
+	// its newest message, or that message's outside recipient when the workspace sent it.
+	ReplyTargetForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*ReplyTarget, error)
+	// SettlePendingDraftForThread resolves the thread's pending draft once a reply on the thread is
+	// queued: approved when the reply carries the draft's text, discarded otherwise. nil when none is pending.
+	SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string) (*models.AIThreadDraft, error)
 }
 
 type aiDraftRepository struct {
@@ -214,6 +235,44 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 	return &d, nil
 }
 
+func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string) (*models.AIThreadDraft, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var cur models.AIThreadDraft
+	err = scanAIDraft(tx.QueryRow(ctx, `SELECT `+aiDraftCols+`
+		FROM ai_thread_drafts
+		WHERE organization_id = $1 AND thread_id = $2 AND status = 'pending'
+		FOR UPDATE`, orgID, threadID), &cur)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	status := models.AIDraftDiscarded
+	if sameReplyText(cur.Body, sentBody) {
+		status = models.AIDraftApproved
+	}
+	var d models.AIThreadDraft
+	if err := scanAIDraft(tx.QueryRow(ctx, `
+		UPDATE ai_thread_drafts SET status = $3, updated_at = NOW()
+		WHERE id = $1 AND organization_id = $2 AND status = 'pending'
+		RETURNING `+aiDraftCols, cur.ID, orgID, status), &d); err != nil {
+		return nil, err
+	}
+	return &d, tx.Commit(ctx)
+}
+
+// sameReplyText compares two reply bodies ignoring line endings and surrounding whitespace.
+func sameReplyText(a, b string) bool {
+	norm := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
+	return norm(a) == norm(b)
+}
+
 func (r *aiDraftRepository) RevertApprovedToPending(ctx context.Context, orgID, id uuid.UUID) (bool, error) {
 	tag, err := r.db.Exec(ctx, `
 		UPDATE ai_thread_drafts SET status = 'pending', updated_at = NOW()
@@ -224,12 +283,13 @@ func (r *aiDraftRepository) RevertApprovedToPending(ctx context.Context, orgID, 
 	return tag.RowsAffected() > 0, nil
 }
 
-// draftInbound is the inbound message a draft answers, with its mailbox owner.
+// draftInbound is the message a draft answers, with its mailbox owner, the outside
+// party the reply goes to and the reply subject.
 type draftInbound struct {
 	id        uuid.UUID
 	emailID   uuid.UUID
 	ownerID   uuid.UUID
-	sender    string
+	party     string
 	messageID string
 	subject   string
 	arrivedAt time.Time
@@ -268,9 +328,13 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	in, err := newestInboundForDraft(ctx, tx, orgID, p.ThreadID)
+	in, err := replyAnchor(ctx, tx, orgID, p.ThreadID, p.AnswerNewest)
 	if err != nil {
 		return nil, false, err
+	}
+	subject := in.subject
+	if p.Subject != "" {
+		subject = p.Subject
 	}
 	if !mailboxInList(p.AllowedMailboxes, in.emailID) {
 		return nil, false, ErrDraftMailboxNotAllowed
@@ -305,16 +369,16 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		if !retarget {
 			if err := scanAIDraft(tx.QueryRow(ctx, `
 				UPDATE ai_thread_drafts
-				SET body = $2, model = $3, intent_class = $4, confidence = $5, updated_at = NOW()
+				SET body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, updated_at = NOW()
 				WHERE id = $1 AND organization_id = $6 AND status = 'pending'
-				RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence, orgID), &d); err != nil {
+				RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence, orgID, subject), &d); err != nil {
 				return nil, false, err
 			}
 			return &d, false, tx.Commit(ctx)
 		}
 		// Re-point recipient, subject, threading, sender links and mailbox at the newest message,
 		// under a new id so an approval of the version a reviewer saw finds nothing to send.
-		contactID := contactForDraft(ctx, tx, orgID, in.sender)
+		contactID := contactForDraft(ctx, tx, orgID, in.party)
 		var campaignID *uuid.UUID
 		if contactID != nil {
 			campaignID = campaignForDraft(ctx, tx, orgID, *contactID)
@@ -326,7 +390,7 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 			    contact_id = $10, campaign_id = $11, email_account_id = $12, owner_user_id = $13, updated_at = NOW()
 			WHERE id = $1 AND organization_id = $14 AND status = 'pending'
 			RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence,
-			in.id, in.sender, mailhdr.ReplySubject(in.subject), in.messageID, contactID, campaignID, in.emailID, in.ownerID, orgID), &d); err != nil {
+			in.id, in.party, subject, in.messageID, contactID, campaignID, in.emailID, in.ownerID, orgID), &d); err != nil {
 			return nil, false, err
 		}
 		return &d, false, tx.Commit(ctx)
@@ -339,8 +403,8 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		OwnerUserID:     in.ownerID,
 		ThreadID:        p.ThreadID,
 		SourceMessageID: &in.id,
-		ToAddr:          in.sender,
-		Subject:         mailhdr.ReplySubject(in.subject),
+		ToAddr:          in.party,
+		Subject:         subject,
 		InReplyTo:       in.messageID,
 		Body:            p.Body,
 		IntentClass:     p.IntentClass,
@@ -348,7 +412,7 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		Model:           p.Model,
 		Status:          models.AIDraftPending,
 	}
-	d.ContactID = contactForDraft(ctx, tx, orgID, in.sender)
+	d.ContactID = contactForDraft(ctx, tx, orgID, in.party)
 	if d.ContactID != nil {
 		d.CampaignID = campaignForDraft(ctx, tx, orgID, *d.ContactID)
 	}
@@ -393,41 +457,140 @@ func resolvedDraftBlock(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, threadI
 	return err
 }
 
-// newestInboundForDraft is the org's newest message on the thread that came from
-// someone else: not in an outbound or junk folder and not from the mailbox itself.
-func newestInboundForDraft(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, threadID string) (*draftInbound, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT ue.id, ue.email_id, ea.user_id, ea.email, ue.from_addr, ue.message_id, ue.subject, ue.internal_date
+func (r *aiDraftRepository) ReplyTargetForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*ReplyTarget, error) {
+	in, err := replyAnchor(ctx, r.db, orgID, threadID, true)
+	if err != nil {
+		return nil, err
+	}
+	return &ReplyTarget{MessageID: in.id, MailboxID: in.emailID, To: in.party, Subject: in.subject, InReplyTo: in.messageID}, nil
+}
+
+// draftQuerier is a transaction or the pool.
+type draftQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// replyThreadScan bounds how many of a thread's newest messages resolve a reply.
+const replyThreadScan = 200
+
+// threadMessage is one message of a thread as replyAnchor reads it.
+type threadMessage struct {
+	draftInbound
+	outbound   bool
+	automated  bool
+	from       string
+	recipients []string
+	rawSubject string
+}
+
+// replyAnchor is the message a reply on the thread answers and the outside party it goes to.
+// By default that is the newest message from outside the workspace; with newest it is the
+// newest message, addressed to its first outside recipient when a workspace mailbox sent it.
+// The subject is the anchor's, or the newest human message's when the anchor is an auto-reply.
+func replyAnchor(ctx context.Context, q draftQuerier, orgID uuid.UUID, threadID string, newest bool) (*draftInbound, error) {
+	rows, err := q.Query(ctx, `
+		SELECT ue.id, ue.email_id, ea.user_id, ue.folder = 'sent', ue.from_addr, ue.to_addr || ue.cc,
+		       ue.message_id, ue.subject, ue.internal_date,
+		       EXISTS (SELECT 1 FROM reply_intents ri
+		               WHERE ri.organization_id = $1 AND ri.metadata->>'unibox_message_id' = ue.id::text
+		                 AND ri.intent IN ('out_of_office', 'automated'))
 		FROM unibox_emails ue
 		JOIN email_accounts ea ON ea.id = ue.email_id
 		WHERE ea.organization_id = $1
 		  AND COALESCE(NULLIF(ue.thread_id, ''), ue.id::text) = $2
-		  AND ue.folder NOT IN ('sent', 'drafts', 'spam', 'trash')
-		ORDER BY ue.internal_date DESC, ue.id DESC`, orgID, threadID)
+		  AND ue.folder NOT IN ('drafts', 'spam', 'trash')
+		ORDER BY ue.internal_date DESC, ue.id DESC
+		LIMIT $3`, orgID, threadID, replyThreadScan)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var msgs []threadMessage
+	var addrs []string
+	for rows.Next() {
+		var m threadMessage
+		var from, recipients []string
+		if err := rows.Scan(&m.id, &m.emailID, &m.ownerID, &m.outbound, &from, &recipients,
+			&m.messageID, &m.rawSubject, &m.arrivedAt, &m.automated); err != nil {
+			return nil, err
+		}
+		if len(from) > 0 {
+			m.from = bareAddress(from[0])
+		}
+		for _, a := range recipients {
+			if b := bareAddress(a); b != "" {
+				m.recipients = append(m.recipients, b)
+			}
+		}
+		addrs = append(append(addrs, m.from), m.recipients...)
+		msgs = append(msgs, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	own, err := workspaceAddresses(ctx, q, orgID, addrs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range msgs {
+		m := &msgs[i]
+		switch {
+		case !m.outbound && m.from != "" && !own[m.from]:
+			m.party = m.from
+		case newest && (m.outbound || own[m.from]):
+			for _, a := range m.recipients {
+				if !own[a] {
+					m.party = a
+					break
+				}
+			}
+		}
+		if m.party == "" {
+			continue
+		}
+		subject := m.rawSubject
+		if m.automated {
+			for _, h := range msgs {
+				if !h.automated && strings.TrimSpace(h.rawSubject) != "" {
+					subject = h.rawSubject
+					break
+				}
+			}
+		}
+		m.subject = mailhdr.ReplySubject(subject)
+		return &m.draftInbound, nil
+	}
+	return nil, ErrDraftThreadNotFound
+}
+
+// workspaceAddresses reports which of addrs belong to one of the org's mailboxes.
+func workspaceAddresses(ctx context.Context, q draftQuerier, orgID uuid.UUID, addrs []string) (map[string]bool, error) {
+	own := map[string]bool{}
+	if len(addrs) == 0 {
+		return own, nil
+	}
+	rows, err := q.Query(ctx, `
+		SELECT lower(email) FROM email_accounts WHERE organization_id = $1 AND lower(email) = ANY($2)
+		UNION
+		SELECT lower(send_as_email) FROM email_accounts
+		WHERE organization_id = $1 AND send_as_email <> '' AND lower(send_as_email) = ANY($2)`, orgID, addrs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var in draftInbound
-		var mailbox string
-		var from []string
-		if err := rows.Scan(&in.id, &in.emailID, &in.ownerID, &mailbox, &from, &in.messageID, &in.subject, &in.arrivedAt); err != nil {
+		var a string
+		if err := rows.Scan(&a); err != nil {
 			return nil, err
 		}
-		if len(from) == 0 {
-			continue
-		}
-		in.sender = strings.ToLower(strings.Trim(mailhdr.Bare(strings.TrimSpace(from[0])), "<>"))
-		if in.sender == "" || in.sender == strings.ToLower(strings.TrimSpace(mailbox)) {
-			continue
-		}
-		return &in, nil
+		own[a] = true
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return nil, ErrDraftThreadNotFound
+	return own, rows.Err()
+}
+
+// bareAddress is the lowercased address of a header entry.
+func bareAddress(s string) string {
+	return strings.ToLower(strings.Trim(mailhdr.Bare(strings.TrimSpace(s)), "<>"))
 }
 
 // contactForDraft is the org's contact for the sender, nil when there is none.

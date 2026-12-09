@@ -101,6 +101,27 @@ const (
 	SegOpLTE           = "lte"
 )
 
+// segmentOperatorAliases are the shorthand spellings accepted for an operator.
+var segmentOperatorAliases = map[string]string{
+	"eq": SegOpEquals, "ne": SegOpNotEquals, "neq": SegOpNotEquals, "ge": SegOpGTE, "le": SegOpLTE,
+}
+
+// CanonicalSegmentOperator is the operator op names, so eq reads and writes as equals.
+func CanonicalSegmentOperator(op string) string {
+	op = strings.TrimSpace(op)
+	if c, ok := segmentOperatorAliases[strings.ToLower(op)]; ok {
+		return c
+	}
+	return op
+}
+
+// CanonicalizeSegmentOperators rewrites every condition's operator to its canonical name in place.
+func CanonicalizeSegmentOperators(conds []SegmentCondition) {
+	for i := range conds {
+		conds[i].Operator = CanonicalSegmentOperator(conds[i].Operator)
+	}
+}
+
 // SegmentFieldSpec describes one filterable field for validation and for the
 // dashboard's condition builder (GET /segments/fields).
 type SegmentFieldSpec struct {
@@ -374,7 +395,7 @@ func ValidateSegmentConditions(conds []SegmentCondition, selfID *uuid.UUID) *err
 	for i := range conds {
 		c := &conds[i]
 		c.Field = strings.TrimSpace(c.Field)
-		c.Operator = strings.TrimSpace(c.Operator)
+		c.Operator = CanonicalSegmentOperator(c.Operator)
 		spec, ok := SegmentFieldSpecFor(c.Field)
 		if !ok {
 			return errx.New(errx.BadRequest, fmt.Sprintf("condition %d: unknown field %q", i+1, c.Field))

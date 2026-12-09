@@ -70,6 +70,7 @@ func loadSegmentGraph(ctx context.Context, q segmentQuerier, orgID uuid.UUID, ro
 				rows.Close()
 				return nil, err
 			}
+			models.CanonicalizeSegmentOperators(d.Conditions)
 			graph[d.ID] = &d
 			next = append(next, models.SegmentReferences(d.Conditions)...)
 		}

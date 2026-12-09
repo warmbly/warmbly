@@ -1881,6 +1881,8 @@ func main() {
 			FeatureGate:    featureGateService,
 			ToolMigrations: toolMigrations,
 			Skills:         skillsService,
+			ReplyDrafts:    repository.NewAIDraftRepository(primaryDB.Pool),
+			DraftReady:     streamingPublisher.PublishAIDraftReady,
 			AppBaseURL:     cfg.GetStringOptional(ctx, "APP_BASE_URL", "app_base_url", ""),
 			// tasksService is built later in boot, so it is read at call time.
 			WarmupScheduler: func(ctx context.Context, accountID uuid.UUID) error {
@@ -2037,6 +2039,10 @@ func main() {
 			inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
 		}
 		advancedService.WireInboxAgent(inboxAgentService)
+		// A reply queued on a thread resolves its pending agent draft, whichever path sent it.
+		if aware, ok := emailSendService.(emailsend.ThreadDraftsAware); ok {
+			aware.WireThreadDrafts(&inboxagent.DraftSettler{Drafts: aiDraftRepo, Audit: auditService})
+		}
 		// Slack app: the assistant, the inbox mirror's actions and notifications.
 		// Built here because it needs the agent, the tool registry and the drafts.
 		var slackRedis *redis.Client

@@ -84,6 +84,7 @@ func scanSegment(row pgx.Row) (*models.Segment, error) {
 		if err := json.Unmarshal(raw, &s.Conditions); err != nil {
 			return nil, err
 		}
+		models.CanonicalizeSegmentOperators(s.Conditions)
 	}
 	return &s, nil
 }

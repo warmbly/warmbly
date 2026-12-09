@@ -40,7 +40,9 @@ From the draft box you can:
 - **Approve and send.** Sends the text as it stands (with your edits) through the normal reply path, from the same mailbox, threaded to their reply. A reply in a [shared reply inbox](/guides/mailboxes/#a-shared-reply-inbox) is answered from the mailbox that emailed them instead. This is the only action that sends.
 - **Discard.** Dismisses the draft without sending. Use it when the reply is better handled by hand.
 
-Each thread holds at most one pending draft at a time, and once you approve or discard it the draft is resolved.
+Each thread holds at most one pending draft at a time, and once you approve or discard it the draft is resolved. Sending or scheduling any other reply on the thread resolves it too, whether it goes from the unibox, Remie, Slack, an MCP client or the API: a reply that carries the draft's text marks it sent, and any other reply discards it. The thread then gets a new draft when the next reply arrives.
+
+[Remie](/guides/ai-assistant/) and a connected [MCP client](/api/mcp/) can write a draft too, with `draft_reply`. It lands in the same places, is reviewed the same way, and replaces the thread's pending draft if there is one. Such a draft answers the thread's newest message: a reply goes to its sender, and a follow-up after one of your own messages goes to the person that message was written to, never to your own mailbox. Its subject is the thread's, skipping an auto-reply such as an out-of-office, unless the draft sets its own.
 
 ## What the draft is grounded in
 
@@ -54,7 +56,7 @@ The agent writes with the same context as an [AI reply draft](/guides/unibox/#ai
 
 ## Turning it off
 
-Toggle **Draft replies for me** off under **Settings, Workspace**. New replies stop getting drafts immediately. Any drafts already waiting stay until you approve or discard them.
+Toggle **Draft replies for me** off under **Settings, Workspace**. New replies stop getting drafts immediately. Any drafts already waiting stay until you approve or discard them, or reply on the thread another way.
 
 ## See also
 

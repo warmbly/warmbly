@@ -20,6 +20,16 @@ func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
 }
 
+// strLenProp is a string the server refuses outside [minLen, maxLen] characters.
+func strLenProp(desc string, minLen, maxLen int) map[string]any {
+	p := strProp(desc)
+	if minLen > 0 {
+		p["minLength"] = minLen
+	}
+	p["maxLength"] = maxLen
+	return p
+}
+
 func enumProp(desc string, values ...string) map[string]any {
 	vals := make([]any, len(values))
 	for i, v := range values {

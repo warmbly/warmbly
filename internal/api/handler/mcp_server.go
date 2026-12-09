@@ -146,7 +146,7 @@ func mcpCallParams(c *gin.Context, req jsonRPCRequest) (mcpCallRequest, bool) {
 
 const mcpInstructions = `
 
-Using this server: tools/list shows the core tools. find_tools searches every other Warmbly tool you may use and returns its input schema; run one with call_tool. search_docs and read_doc answer how a feature works. find_api, describe_api, api_read and api_write reach every documented API endpoint your credential allows. Nothing here sends mail: draft with draft_reply and send from Warmbly.`
+Using this server: tools/list shows the core tools. find_tools searches every other Warmbly tool you may use and returns its input schema; run one with call_tool. search_docs and read_doc answer how a feature works. find_api, describe_api, api_read and api_write reach every documented API endpoint your credential allows. Nothing here sends mail: draft_reply saves a reply draft that a person approves and sends from the Unibox. load_skill with no name lists the workspace's playbooks.`
 
 // mcpListAll reports whether the client asked for every tool rather than the core set.
 func mcpListAll(c *gin.Context) bool {

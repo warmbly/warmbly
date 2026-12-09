@@ -1,0 +1,45 @@
+package inboxagent
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
+
+	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/repository"
+)
+
+// ActionLogger writes the audit entry whose AUDIT_CREATED event refreshes teammates' drafts lists.
+type ActionLogger interface {
+	LogAction(ctx context.Context, orgID, actorID uuid.UUID, action models.AuditAction, entityType models.AuditEntityType, entityID *uuid.UUID, ipAddress, userAgent string, changes, metadata map[string]string)
+}
+
+// DraftSettler resolves a thread's pending agent draft once a reply on the thread is queued
+// through any path: approved when the reply carries the draft's text, discarded otherwise.
+type DraftSettler struct {
+	Drafts repository.AIDraftRepository
+	Audit  ActionLogger
+}
+
+// SettleThreadDraft implements emailsend.ThreadDraftSettler. A failure is logged, never returned:
+// the reply is already queued.
+func (s *DraftSettler) SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string) {
+	if s == nil || s.Drafts == nil || orgID == uuid.Nil || threadID == "" {
+		return
+	}
+	d, err := s.Drafts.SettlePendingDraftForThread(ctx, orgID, threadID, bodyPlain)
+	if err != nil {
+		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("inbox agent: could not resolve the thread's pending draft after a reply")
+		return
+	}
+	if d == nil || s.Audit == nil {
+		return
+	}
+	s.Audit.LogAction(ctx, orgID, userID, models.AuditActionUpdate, models.AuditEntityUnibox, &d.EmailAccountID, "", "", nil, map[string]string{
+		"source":    "inbox_agent",
+		"action":    "resolve_draft",
+		"status":    d.Status,
+		"thread_id": threadID,
+	})
+}

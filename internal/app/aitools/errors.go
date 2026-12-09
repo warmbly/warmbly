@@ -26,6 +26,10 @@ var (
 	// errUniboxNotEntitled mirrors the HTTP unibox 403 when the org has no
 	// active trial/paid plan.
 	errUniboxNotEntitled = errors.New("the unified inbox requires an active trial or paid subscription")
+	// The refusals a reply draft can meet, worded for the model to relay.
+	errReplyNoRecipient    = errors.New("this thread has no message from or to anyone outside the workspace to reply to")
+	errReplyDraftSent      = errors.New("the newest message on this thread already has an approved reply; draft again once a newer message is on the thread")
+	errReplyDraftDiscarded = errors.New("a draft answering the newest message on this thread was discarded in the Unibox; draft again once a newer message is on the thread")
 )
 
 // errRecipientSuppressed reports a refused send to a suppressed recipient

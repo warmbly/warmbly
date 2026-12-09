@@ -40,7 +40,7 @@ func (d Deps) registerSequenceTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "update_campaign_step",
-		Description: "Update a campaign step's name, subject, body, wait time, or whether it replies in the contact's existing thread. Only provided fields change. Subject and body may contain {{merge}} variables.",
+		Description: "Update a campaign step's name, subject, body, wait time, or whether it replies in the contact's existing thread. Only provided fields change. Subject and body may contain merge variables. " + mergeVarsHelp,
 		InputSchema: objectSchema(map[string]any{
 			"campaign_id":  strProp("The campaign's UUID."),
 			"step_id":      strProp("The step (sequence) UUID."),
