@@ -10,5 +10,5 @@ export const customFieldKeysQuery = queryOptions({
 });
 
 export default function useCustomFieldKeys() {
-    return useQuery(customFieldKeysQuery);
+    return useQuery({ ...customFieldKeysQuery, select: (r) => r.keys });
 }

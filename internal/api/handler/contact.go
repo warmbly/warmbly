@@ -142,7 +142,7 @@ func (h *Handler) ListContactCustomFields(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": keys})
+	c.JSON(http.StatusOK, gin.H{"data": keys, "filter_types": models.OfferedFilterTypes})
 }
 
 func (h *Handler) UpdateContactBulk(c *gin.Context) {

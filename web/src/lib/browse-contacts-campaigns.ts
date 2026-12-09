@@ -13,7 +13,7 @@ const count = z.number().finite().int().nonnegative();
 export const contactFiltersSchema = z.object({
     query: browseText,
     custom_field_filters: z.array(z.object({
-        name: z.string(), value: z.string(), type: z.enum(["equal", "starts_with", "ends_with", "contains"]),
+        name: z.string(), value: z.string(), type: z.enum(["equal", "not_equal", "starts_with", "ends_with", "contains", "not_contains"]),
     })),
     campaign_ids: browseIds,
     segment_ids: browseIds.optional(),

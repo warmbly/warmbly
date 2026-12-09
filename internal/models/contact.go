@@ -894,7 +894,18 @@ const (
 	SearchContactsFilterTypeStartsWith SearchContactsFilterType = "starts_with"
 	SearchContactsFilterTypeEndsWith   SearchContactsFilterType = "ends_with"
 	SearchContactsFilterTypeContains   SearchContactsFilterType = "contains"
+	// The negations match a contact that lacks the field too.
+	SearchContactsFilterTypeNotEqual    SearchContactsFilterType = "not_equal"
+	SearchContactsFilterTypeNotContains SearchContactsFilterType = "not_contains"
 )
+
+// OfferedFilterTypes are the custom-field filter types the dashboard may offer.
+// A type is listed one release after the release that evaluates it, so every
+// backend a rolling deploy or a one-release rollback leaves serving reads it.
+var OfferedFilterTypes = []SearchContactsFilterType{
+	SearchContactsFilterTypeEqual, SearchContactsFilterTypeContains,
+	SearchContactsFilterTypeStartsWith, SearchContactsFilterTypeEndsWith,
+}
 
 type SearchContactsFilter struct {
 	Name  string                   `json:"name"`

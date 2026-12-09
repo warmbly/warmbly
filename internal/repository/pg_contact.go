@@ -1529,27 +1529,28 @@ func (r *contactRepository) buildContactFilter(ctx context.Context, orgID string
 		if name == "" || f.Value == "" || !utils.IsValidJSONKey(name) {
 			continue
 		}
+		field := fmt.Sprintf("c.custom_fields ->> $%d::text", argIndex)
 		var op, val string
 		switch f.Type {
 		case models.SearchContactsFilterTypeEqual:
-			op = "="
-			val = f.Value
+			op, val = "=", f.Value
+		case models.SearchContactsFilterTypeNotEqual:
+			// A contact without the field is not equal to the value either.
+			field = "COALESCE(" + field + ", '')"
+			op, val = "<>", f.Value
 		case models.SearchContactsFilterTypeStartsWith:
-			op = "ILIKE"
-			val = f.Value + "%"
+			op, val = "ILIKE", escapeLike(f.Value)+"%"
 		case models.SearchContactsFilterTypeEndsWith:
-			op = "ILIKE"
-			val = "%" + f.Value
-		case models.SearchContactsFilterTypeContains:
-			op = "ILIKE"
-			val = "%" + f.Value + "%"
+			op, val = "ILIKE", "%"+escapeLike(f.Value)
+		case models.SearchContactsFilterTypeNotContains:
+			field = "COALESCE(" + field + ", '')"
+			op, val = "NOT ILIKE", "%"+escapeLike(f.Value)+"%"
 		default:
-			op = "ILIKE"
-			val = "%" + f.Value + "%"
+			op, val = "ILIKE", "%"+escapeLike(f.Value)+"%"
 		}
 		// The key is a bound parameter, never interpolated: custom-field
 		// names are user data and now legitimately contain spaces.
-		whereClauses = append(whereClauses, fmt.Sprintf(`c.custom_fields ->> $%d::text %s $%d`, argIndex, op, argIndex+1))
+		whereClauses = append(whereClauses, fmt.Sprintf(`%s %s $%d`, field, op, argIndex+1))
 		args = append(args, name, val)
 		argIndex += 2
 	}
