@@ -29,9 +29,18 @@ func NewWorkspaceObjectErasureJob(repo repository.WorkspaceObjectErasureReposito
 	return &WorkspaceObjectErasureJob{repo: repo, blobs: blobs}
 }
 
-// objectErasureBatch is how many objects one pass claims. Each is one delete
-// call, so a batch finishes well inside erasureBatchBudget.
-const objectErasureBatch = 200
+const (
+	// objectErasureBatch is how many objects one pass claims. Each is one
+	// delete call, and the pass stops at erasureBatchBudget.
+	objectErasureBatch = 200
+	// objectDeleteTimeout bounds one delete. The S3 client sets no request
+	// timeout, so an endpoint that accepts the connection and never answers
+	// would otherwise hold the pass, which checks its budget only between
+	// objects, until shutdown. A single-key delete normally takes well under a
+	// second; this leaves room for a slow endpoint, and the budget plus one
+	// delete stays inside erasureLease.
+	objectDeleteTimeout = 30 * time.Second
+)
 
 // Run works one batch. A failed object is recorded against its row and does
 // not stop the others.
@@ -74,8 +83,17 @@ func (j *WorkspaceObjectErasureJob) Run(ctx context.Context) error {
 // erase deletes one object and clears its row, reporting whether it went.
 func (j *WorkspaceObjectErasureJob) erase(ctx context.Context, e *repository.WorkspaceObjectErasure) bool {
 	// Deleting a missing key is not an error, so a retry after a delete whose
-	// row could not be cleared is harmless.
-	if err := j.blobs.Delete(ctx, e.ObjectKey); err != nil {
+	// row could not be cleared is harmless. The batch context stays for Fail
+	// and Complete, so a delete that timed out is still recorded.
+	dctx, cancel := context.WithTimeout(ctx, objectDeleteTimeout)
+	err := j.blobs.Delete(dctx, e.ObjectKey)
+	cancel()
+	if err != nil {
+		// A cancelled context is a shutdown, not a failed erasure: the lease
+		// returns the row, without spending an attempt.
+		if ctx.Err() != nil {
+			return false
+		}
 		retryAt := time.Now().Add(retryDelay(e.Attempts))
 		log.Warn().Err(err).
 			Str("organization_id", e.OrganizationID.String()).

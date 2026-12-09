@@ -135,10 +135,23 @@ const workspaceObjectCandidates = `
 	  FROM email_images i
 	 WHERE i.organization_id = ANY($1)`
 
+// lockWorkspaceCampaigns takes the workspaces' campaigns FOR UPDATE, the one
+// row lock that conflicts with the FOR KEY SHARE an attachment insert takes on
+// its campaign. Committed uploads are then visible to the next statement, a
+// running one is waited for, and a later one waits for the delete and fails its
+// foreign key, so its handler removes the object it stored.
+const lockWorkspaceCampaigns = `
+	SELECT 1 FROM campaigns WHERE organization_id = ANY($1) ORDER BY id FOR UPDATE`
+
 // EnqueueWorkspaceObjectErasures records the objects owed deletion for the
 // workspaces in orgIDs, inside the caller's transaction, and returns how many
 // were recorded. It must run BEFORE the delete: the rows naming the objects
 // cascade away with the workspace.
+//
+// The caller must already hold the workspaces' organizations rows FOR UPDATE.
+// That blocks new campaigns and new email images, whose foreign keys name the
+// workspace; attachments name a campaign, so their campaigns are locked here
+// before the keys are read, and the locks last until the delete commits.
 //
 // A row's key is data (an archive import or a bug could leave any string in
 // it), so only a key under the workspace's own prefix is recorded:
@@ -148,6 +161,10 @@ const workspaceObjectCandidates = `
 func EnqueueWorkspaceObjectErasures(ctx context.Context, tx pgx.Tx, orgIDs []uuid.UUID) (int, error) {
 	if len(orgIDs) == 0 {
 		return 0, nil
+	}
+	if _, err := tx.Exec(ctx, lockWorkspaceCampaigns, orgIDs); err != nil {
+		db.CaptureError(err, lockWorkspaceCampaigns, []any{orgIDs}, "exec")
+		return 0, err
 	}
 	rows, err := tx.Query(ctx, workspaceObjectCandidates, orgIDs)
 	if err != nil {
