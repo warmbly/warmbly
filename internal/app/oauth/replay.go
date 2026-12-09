@@ -74,7 +74,11 @@ func openReplay(grantID uuid.UUID, oldRefresh, sealed string) (replayPair, bool)
 // replayRotation answers a just-replaced refresh token with the pair its rotation issued, or nil outside the grace.
 func (s *Service) replayRotation(ctx context.Context, appID uuid.UUID, refreshToken string) (*TokenResponse, error) {
 	g, err := s.repo.GetRotationReplay(ctx, appID, hashToken(refreshToken), models.OAuthRefreshReuseGrace)
-	if err != nil || g == nil {
+	if err != nil {
+		// A failed lookup must not read as reuse, or a legitimate retry would revoke the grant.
+		return nil, errServer("refresh lookup failed")
+	}
+	if g == nil {
 		return nil, nil
 	}
 	p, ok := openReplay(g.ID, refreshToken, g.ReplaySealed)
