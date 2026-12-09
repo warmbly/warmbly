@@ -50,16 +50,21 @@ type OAuthRepository interface {
 	GetGrantByAccessTokenHash(ctx context.Context, hash string) (*models.OAuthAccessGrant, error)
 	GetGrantByRefreshTokenHash(ctx context.Context, hash string) (*models.OAuthAccessGrant, error)
 	// RotateGrantTokens swaps the pair only while oldRefreshHash is still current; false means it was not.
-	RotateGrantTokens(ctx context.Context, id uuid.UUID, oldRefreshHash, accessHash, refreshHash string, accessExp time.Time, refreshExp *time.Time) (bool, error)
+	// replaySealed is the new pair sealed for the reuse grace; it is stored with the rotation time.
+	RotateGrantTokens(ctx context.Context, id uuid.UUID, oldRefreshHash, accessHash, refreshHash, replaySealed string, accessExp time.Time, refreshExp *time.Time) (bool, error)
+	// GetRotationReplay reads the app's usable grant that rotated away from this refresh token within the window.
+	GetRotationReplay(ctx context.Context, appID uuid.UUID, previousRefreshHash string, within time.Duration) (*models.OAuthAccessGrant, error)
 	TouchGrantLastUsed(ctx context.Context, id uuid.UUID) error
-	RevokeGrant(ctx context.Context, id uuid.UUID) error
-	// RevokeGrantByPreviousRefresh ends the app's grant whose rotated-away refresh token has this hash.
-	RevokeGrantByPreviousRefresh(ctx context.Context, appID uuid.UUID, refreshHash string) (bool, error)
-	RevokeGrantByTokenHash(ctx context.Context, appID uuid.UUID, hash string) error
+	// RevokeGrant ends one live grant for reason and returns it, or nil when it was not live.
+	RevokeGrant(ctx context.Context, id uuid.UUID, reason models.OAuthGrantRevokeReason) (*models.OAuthRevokedGrant, error)
+	// RevokeGrantByPreviousRefresh ends the app's grant whose rotated-away refresh token has this hash, as reuse.
+	RevokeGrantByPreviousRefresh(ctx context.Context, appID uuid.UUID, refreshHash string) ([]models.OAuthRevokedGrant, error)
+	// RevokeGrantByTokenHash ends the app's grant holding this access or refresh token, as revoked by the client.
+	RevokeGrantByTokenHash(ctx context.Context, appID uuid.UUID, hash string) ([]models.OAuthRevokedGrant, error)
 	ListAuthorizedApps(ctx context.Context, orgID, userID uuid.UUID) ([]models.OAuthAuthorizedApp, error)
 	// ListWorkspaceAuthorizations lists every member's live app authorizations in orgID.
 	ListWorkspaceAuthorizations(ctx context.Context, orgID uuid.UUID) ([]models.OAuthMemberAuthorization, error)
-	RevokeAuthorization(ctx context.Context, orgID, userID, appID uuid.UUID) error
+	RevokeAuthorization(ctx context.Context, orgID, userID, appID uuid.UUID, reason models.OAuthGrantRevokeReason) error
 	RevokeMemberGrants(ctx context.Context, orgID, userID uuid.UUID) ([]uuid.UUID, error)
 	// RevokeUserGrants ends every live grant and unused authorization code userID holds in any workspace.
 	RevokeUserGrants(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
@@ -427,14 +432,20 @@ const grantAppIsUsable = ` AND EXISTS (SELECT 1 FROM oauth_applications a
 
 // grantByTokenHash reads a usable grant by one of its token hashes, with its holder's current membership.
 func (r *oauthRepository) grantByTokenHash(ctx context.Context, column, hash string) (*models.OAuthAccessGrant, error) {
+	return r.usableGrant(ctx, column+` = $1`, hash)
+}
+
+// usableGrant reads one grant matching where whose holder, ban state and app still allow it to be used.
+func (r *oauthRepository) usableGrant(ctx context.Context, where string, args ...any) (*models.OAuthAccessGrant, error) {
 	var g models.OAuthAccessGrant
+	var replay *string
 	holder := &models.OrganizationMember{}
-	row := r.db.QueryRow(ctx, `SELECT `+oauthGrantCols+`, holder.role, holder.permissions, holder.access_scope
+	row := r.db.QueryRow(ctx, `SELECT `+oauthGrantCols+`, holder.role, holder.permissions, holder.access_scope, refresh_replay_sealed
 		FROM oauth_access_grants
 		CROSS JOIN LATERAL (SELECT m.role, m.permissions, m.access_scope FROM organization_members m
 			WHERE m.organization_id = oauth_access_grants.organization_id AND m.user_id = oauth_access_grants.user_id) holder
-		WHERE `+column+` = $1`+grantHolderIsMember+grantHolderNotBanned+grantAppIsUsable, hash)
-	if err := scanOAuthGrant(row, &g, &holder.Role, &holder.Permissions, &holder.AccessScope); err != nil {
+		WHERE `+where+grantHolderIsMember+grantHolderNotBanned+grantAppIsUsable, args...)
+	if err := scanOAuthGrant(row, &g, &holder.Role, &holder.Permissions, &holder.AccessScope, &replay); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -443,6 +454,9 @@ func (r *oauthRepository) grantByTokenHash(ctx context.Context, column, hash str
 	holder.OrganizationID = g.OrganizationID
 	holder.UserID = g.UserID
 	g.Holder = holder
+	if replay != nil {
+		g.ReplaySealed = *replay
+	}
 	return &g, nil
 }
 
@@ -454,29 +468,53 @@ func (r *oauthRepository) GetGrantByRefreshTokenHash(ctx context.Context, hash s
 	return r.grantByTokenHash(ctx, "refresh_token_hash", hash)
 }
 
-func (r *oauthRepository) RotateGrantTokens(ctx context.Context, id uuid.UUID, oldRefreshHash, accessHash, refreshHash string, accessExp time.Time, refreshExp *time.Time) (bool, error) {
-	var refresh *string
+func (r *oauthRepository) RotateGrantTokens(ctx context.Context, id uuid.UUID, oldRefreshHash, accessHash, refreshHash, replaySealed string, accessExp time.Time, refreshExp *time.Time) (bool, error) {
+	var refresh, replay *string
 	if refreshHash != "" {
 		refresh = &refreshHash
 	}
+	if replaySealed != "" {
+		replay = &replaySealed
+	}
 	tag, err := r.db.Exec(ctx, `
 		UPDATE oauth_access_grants SET previous_refresh_token_hash=refresh_token_hash, access_token_hash=$2, refresh_token_hash=$3,
-			access_expires_at=$4, refresh_expires_at=$5, last_used_at=now()
-		WHERE id=$1 AND refresh_token_hash=$6 AND revoked_at IS NULL`, id, accessHash, refresh, accessExp, refreshExp, oldRefreshHash)
+			access_expires_at=$4, refresh_expires_at=$5, last_used_at=now(), refresh_rotated_at=now(), refresh_replay_sealed=$7
+		WHERE id=$1 AND refresh_token_hash=$6 AND revoked_at IS NULL`, id, accessHash, refresh, accessExp, refreshExp, oldRefreshHash, replay)
 	if err != nil {
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
 }
 
-func (r *oauthRepository) RevokeGrantByPreviousRefresh(ctx context.Context, appID uuid.UUID, refreshHash string) (bool, error) {
-	tag, err := r.db.Exec(ctx, `
-		UPDATE oauth_access_grants SET revoked_at = now()
-		WHERE application_id = $1 AND previous_refresh_token_hash = $2 AND revoked_at IS NULL`, appID, refreshHash)
+func (r *oauthRepository) GetRotationReplay(ctx context.Context, appID uuid.UUID, previousRefreshHash string, within time.Duration) (*models.OAuthAccessGrant, error) {
+	return r.usableGrant(ctx, `previous_refresh_token_hash = $1 AND application_id = $2
+		AND refresh_rotated_at > now() - make_interval(secs => $3) AND refresh_replay_sealed IS NOT NULL AND `+grantIsLive,
+		previousRefreshHash, appID, within.Seconds())
+}
+
+// revokeGrantsWhere ends every live grant matching where for reason ($1) and returns them.
+func (r *oauthRepository) revokeGrantsWhere(ctx context.Context, reason models.OAuthGrantRevokeReason, where string, args ...any) ([]models.OAuthRevokedGrant, error) {
+	rows, err := r.db.Query(ctx, `
+		UPDATE oauth_access_grants SET revoked_at = now(), revoked_reason = $1
+		WHERE revoked_at IS NULL AND `+where+`
+		RETURNING id, application_id, organization_id, user_id`, append([]any{string(reason)}, args...)...)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return tag.RowsAffected() > 0, nil
+	defer rows.Close()
+	var out []models.OAuthRevokedGrant
+	for rows.Next() {
+		var g models.OAuthRevokedGrant
+		if err := rows.Scan(&g.ID, &g.ApplicationID, &g.OrganizationID, &g.UserID); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+func (r *oauthRepository) RevokeGrantByPreviousRefresh(ctx context.Context, appID uuid.UUID, refreshHash string) ([]models.OAuthRevokedGrant, error) {
+	return r.revokeGrantsWhere(ctx, models.OAuthRevokedRefreshReuse, `application_id = $2 AND previous_refresh_token_hash = $3`, appID, refreshHash)
 }
 
 func (r *oauthRepository) TouchGrantLastUsed(ctx context.Context, id uuid.UUID) error {
@@ -484,16 +522,16 @@ func (r *oauthRepository) TouchGrantLastUsed(ctx context.Context, id uuid.UUID) 
 	return err
 }
 
-func (r *oauthRepository) RevokeGrant(ctx context.Context, id uuid.UUID) error {
-	_, err := r.db.Exec(ctx, `UPDATE oauth_access_grants SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL`, id)
-	return err
+func (r *oauthRepository) RevokeGrant(ctx context.Context, id uuid.UUID, reason models.OAuthGrantRevokeReason) (*models.OAuthRevokedGrant, error) {
+	revoked, err := r.revokeGrantsWhere(ctx, reason, `id = $2`, id)
+	if err != nil || len(revoked) == 0 {
+		return nil, err
+	}
+	return &revoked[0], nil
 }
 
-func (r *oauthRepository) RevokeGrantByTokenHash(ctx context.Context, appID uuid.UUID, hash string) error {
-	_, err := r.db.Exec(ctx, `
-		UPDATE oauth_access_grants SET revoked_at=now()
-		WHERE application_id=$1 AND (access_token_hash=$2 OR refresh_token_hash=$2) AND revoked_at IS NULL`, appID, hash)
-	return err
+func (r *oauthRepository) RevokeGrantByTokenHash(ctx context.Context, appID uuid.UUID, hash string) ([]models.OAuthRevokedGrant, error) {
+	return r.revokeGrantsWhere(ctx, models.OAuthRevokedByClient, `application_id = $2 AND (access_token_hash = $3 OR refresh_token_hash = $3)`, appID, hash)
 }
 
 func (r *oauthRepository) ListAuthorizedApps(ctx context.Context, orgID, userID uuid.UUID) ([]models.OAuthAuthorizedApp, error) {
@@ -558,7 +596,7 @@ func (r *oauthRepository) ListWorkspaceAuthorizations(ctx context.Context, orgID
 func (r *oauthRepository) RevokeMemberGrants(ctx context.Context, orgID, userID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := r.db.Query(ctx, `
 		WITH revoked AS (
-			UPDATE oauth_access_grants SET revoked_at=now()
+			UPDATE oauth_access_grants SET revoked_at=now(), revoked_reason='member_removed'
 			WHERE organization_id=$1 AND user_id=$2 AND revoked_at IS NULL
 			RETURNING application_id
 		)
@@ -584,7 +622,7 @@ func (r *oauthRepository) RevokeUserGrants(ctx context.Context, userID uuid.UUID
 			UPDATE oauth_authorization_codes SET used_at=now()
 			WHERE user_id=$1 AND used_at IS NULL
 		), revoked AS (
-			UPDATE oauth_access_grants SET revoked_at=now()
+			UPDATE oauth_access_grants SET revoked_at=now(), revoked_reason='password_changed'
 			WHERE user_id=$1 AND revoked_at IS NULL
 			RETURNING application_id
 		)
@@ -604,10 +642,8 @@ func (r *oauthRepository) RevokeUserGrants(ctx context.Context, userID uuid.UUID
 	return apps, rows.Err()
 }
 
-func (r *oauthRepository) RevokeAuthorization(ctx context.Context, orgID, userID, appID uuid.UUID) error {
-	_, err := r.db.Exec(ctx, `
-		UPDATE oauth_access_grants SET revoked_at=now()
-		WHERE organization_id=$1 AND user_id=$2 AND application_id=$3 AND revoked_at IS NULL`, orgID, userID, appID)
+func (r *oauthRepository) RevokeAuthorization(ctx context.Context, orgID, userID, appID uuid.UUID, reason models.OAuthGrantRevokeReason) error {
+	_, err := r.revokeGrantsWhere(ctx, reason, `organization_id = $2 AND user_id = $3 AND application_id = $4`, orgID, userID, appID)
 	return err
 }
 

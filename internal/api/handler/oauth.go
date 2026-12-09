@@ -546,11 +546,11 @@ func (h *Handler) RevokeAuthorizedApp(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.BadRequest, "invalid id"))
 		return
 	}
-	if rerr := h.OAuthService.RevokeAuthorization(c.Request.Context(), *orgID, userID, appID); rerr != nil {
+	if rerr := h.OAuthService.RevokeAuthorization(c.Request.Context(), *orgID, userID, appID, models.OAuthRevokedByMember); rerr != nil {
 		errx.JSON(c, errx.New(errx.Internal, "revoke failed"))
 		return
 	}
-	h.auditOrg(c, models.AuditActionRevoke, models.AuditEntityOAuthAuthorization, &appID, nil, map[string]string{"user_id": userID.String()})
+	h.auditOrg(c, models.AuditActionRevoke, models.AuditEntityOAuthAuthorization, &appID, nil, map[string]string{"user_id": userID.String(), "reason": string(models.OAuthRevokedByMember)})
 	c.JSON(http.StatusOK, gin.H{"revoked": true})
 }
 
@@ -590,11 +590,11 @@ func (h *Handler) RevokeWorkspaceAuthorization(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.BadRequest, "invalid user id"))
 		return
 	}
-	if rerr := h.OAuthService.RevokeAuthorization(c.Request.Context(), *orgID, memberID, appID); rerr != nil {
+	if rerr := h.OAuthService.RevokeAuthorization(c.Request.Context(), *orgID, memberID, appID, models.OAuthRevokedByWorkspace); rerr != nil {
 		errx.JSON(c, errx.New(errx.Internal, rerr.Error()))
 		return
 	}
-	h.auditOrg(c, models.AuditActionRevoke, models.AuditEntityOAuthAuthorization, &appID, nil, map[string]string{"user_id": memberID.String()})
+	h.auditOrg(c, models.AuditActionRevoke, models.AuditEntityOAuthAuthorization, &appID, nil, map[string]string{"user_id": memberID.String(), "reason": string(models.OAuthRevokedByWorkspace)})
 	c.JSON(http.StatusOK, gin.H{"revoked": true})
 }
 

@@ -1060,6 +1060,10 @@ func main() {
 		// Bridge audited mutations to typed customer webhooks (campaign/contact/
 		// template/CRM/team/role/settings/subscription .created/.updated/.deleted).
 		auditService.WireWebhookDispatcher(webhookService)
+		// Grant revocations no member asked for (refresh reuse, the app itself) reach the activity log.
+		if oauthService != nil {
+			oauthService.WireAudit(auditService)
+		}
 
 		// Wire AI-credit grants into the Stripe webhook flow: monthly allowance
 		// reset on invoice.paid and top-up fulfillment on checkout.session.completed

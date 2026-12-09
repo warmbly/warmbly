@@ -42,17 +42,21 @@ func (r *capRepo) GetGrantByRefreshTokenHash(context.Context, string) (*models.O
 	return r.grant, nil
 }
 
-func (r *capRepo) RotateGrantTokens(context.Context, uuid.UUID, string, string, string, time.Time, *time.Time) (bool, error) {
+func (r *capRepo) RotateGrantTokens(context.Context, uuid.UUID, string, string, string, string, time.Time, *time.Time) (bool, error) {
 	return r.rotated, nil
 }
 
-func (r *capRepo) RevokeGrantByPreviousRefresh(context.Context, uuid.UUID, string) (bool, error) {
-	return false, nil
+func (r *capRepo) GetRotationReplay(context.Context, uuid.UUID, string, time.Duration) (*models.OAuthAccessGrant, error) {
+	return nil, nil
 }
 
-func (r *capRepo) RevokeGrant(context.Context, uuid.UUID) error {
+func (r *capRepo) RevokeGrantByPreviousRefresh(context.Context, uuid.UUID, string) ([]models.OAuthRevokedGrant, error) {
+	return nil, nil
+}
+
+func (r *capRepo) RevokeGrant(_ context.Context, id uuid.UUID, _ models.OAuthGrantRevokeReason) (*models.OAuthRevokedGrant, error) {
 	r.revoked = true
-	return nil
+	return &models.OAuthRevokedGrant{ID: id}, nil
 }
 
 const capRedirect = "https://app.example/callback"

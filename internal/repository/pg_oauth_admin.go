@@ -164,7 +164,7 @@ func (r *oauthAdminRepository) Unsuspend(ctx context.Context, id uuid.UUID) erro
 }
 
 func (r *oauthAdminRepository) RevokeAllGrants(ctx context.Context, id uuid.UUID) (int64, error) {
-	tag, err := r.db.Exec(ctx, `UPDATE oauth_access_grants SET revoked_at = now() WHERE application_id = $1 AND revoked_at IS NULL`, id)
+	tag, err := r.db.Exec(ctx, `UPDATE oauth_access_grants SET revoked_at = now(), revoked_reason = 'operator_revoked' WHERE application_id = $1 AND revoked_at IS NULL`, id)
 	if err != nil {
 		return 0, err
 	}

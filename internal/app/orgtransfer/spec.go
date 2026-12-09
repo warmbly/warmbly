@@ -382,7 +382,7 @@ var Tables = []Table{
 		Name: "oauth_access_grants", Group: models.OrgDataGroupCore,
 		PartnerRefs:   []string{"application_id"},
 		Scope:         scopeOrg,
-		ResetOnImport: []string{"last_used_at"},
+		ResetOnImport: []string{"last_used_at", "refresh_rotated_at", "refresh_replay_sealed"},
 	},
 	{
 		// Below oauth_applications: an endpoint owned by an OAuth app carries
