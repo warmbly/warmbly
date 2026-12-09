@@ -369,8 +369,8 @@ export default function CampaignPreferences() {
                 (async () => {
                     if (Object.keys(data).length > 0) {
                         const saved = await updateCampaign.mutateAsync(data);
-                        // A backend from before this setting ignores it, so the answer is the proof it was stored.
-                        if (data.stop_on_company_reply !== undefined && (saved?.stop_on_company_reply ?? false) !== data.stop_on_company_reply) {
+                        // A backend from before this setting ignores it and omits it, so only a matching answer proves either value was stored.
+                        if (data.stop_on_company_reply !== undefined && saved?.stop_on_company_reply !== data.stop_on_company_reply) {
                             throw new Error('The server did not store "Stop when anyone at the company replies". Try again in a few minutes.');
                         }
                     }
