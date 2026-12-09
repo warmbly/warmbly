@@ -536,8 +536,11 @@ func (r *oauthRepository) RevokeGrant(ctx context.Context, id uuid.UUID, reason 
 	return &revoked[0], nil
 }
 
+// RevokeGrantByTokenHash also matches a replaced refresh token while the grace still lets it replay.
 func (r *oauthRepository) RevokeGrantByTokenHash(ctx context.Context, appID uuid.UUID, hash string) ([]models.OAuthRevokedGrant, error) {
-	return r.revokeGrantsWhere(ctx, models.OAuthRevokedByClient, `application_id = $2 AND (access_token_hash = $3 OR refresh_token_hash = $3)`, appID, hash)
+	return r.revokeGrantsWhere(ctx, models.OAuthRevokedByClient, `application_id = $2 AND (access_token_hash = $3 OR refresh_token_hash = $3
+		OR (previous_refresh_token_hash = $3 AND refresh_rotated_at > now() - make_interval(secs => $4)))`,
+		appID, hash, models.OAuthRefreshReuseGrace.Seconds())
 }
 
 func (r *oauthRepository) ListAuthorizedApps(ctx context.Context, orgID, userID uuid.UUID) ([]models.OAuthAuthorizedApp, error) {
