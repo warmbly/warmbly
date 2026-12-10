@@ -52,6 +52,8 @@ export interface SourceImportWizardProps {
     onStartOver?: () => void;
     /** Changing it clears the picked mailboxes. */
     sourceKey: string | null;
+    /** Opens on the picker, for a source chosen before the wizard opened (a linked workspace returning). */
+    startOnPick?: boolean;
     /** The first step holds typed input nobody has submitted. */
     sourceDirty?: boolean;
     /** Above the picker, e.g. how Microsoft mailboxes sign in. */
@@ -84,6 +86,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
         renderSource,
         sourceIssue = null,
         sourceKey,
+        startOnPick,
         goRef,
         onStartOver,
         sourceDirty,
@@ -115,7 +118,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
     ];
     const firstKey = setup[0]?.key ?? "pick";
 
-    const [step, setStep] = React.useState<StepKey>(firstKey);
+    const [step, setStep] = React.useState<StepKey>(startOnPick && sourceKey ? "pick" : firstKey);
     const [direction, setDirection] = React.useState<1 | -1>(1);
     const [nudged, setNudged] = React.useState(false);
     const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
@@ -260,7 +263,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
 
     const pickable = (items ?? []).filter((i) => !i.disabledReason);
     // What "select all" means: every mailbox not here yet, and every one here that moves onto this source.
-    const toConnect = pickable.filter((i) => !i.connected || i.upgrade);
+    const toConnect = pickable.filter((i) => !i.skipByDefault && (!i.connected || i.upgrade));
     const selectionBar =
         current === "pick" && picked.length > 0 ? (
             <div className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white shadow-[0_6px_20px_-4px_rgba(15,23,42,0.12),0_2px_4px_rgba(15,23,42,0.04)] px-2 py-1.5 whitespace-nowrap">

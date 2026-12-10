@@ -370,6 +370,7 @@ func (f *Fake) advanceLocked() []Event {
 	}
 	out = append(out, f.advanceDomainsLocked(now)...)
 	out = append(out, f.advanceSocialLocked(now)...)
+	out = append(out, f.advanceLinkedLocked(now)...)
 	return out
 }
 

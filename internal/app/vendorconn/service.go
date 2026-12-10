@@ -56,6 +56,8 @@ type Grants interface {
 	AppIdentity(provider string) (clientID string, scopes, appRoles []string, ok bool)
 	GrantFor(ctx context.Context, orgID uuid.UUID, provider, domain string) (*models.DomainGrant, error)
 	GrantFromVendor(ctx context.Context, orgID, userID uuid.UUID, provider, domain, admin string, owned []string) (*models.DomainGrant, *errx.Error)
+	// BrokeredGrant records the grant a mailbox connects through once its vendor mints its tokens or consented the app.
+	BrokeredGrant(ctx context.Context, orgID, userID uuid.UUID, provider, address string) (*models.DomainGrant, *errx.Error)
 }
 
 // Importer starts a background import of picked mailboxes.
@@ -92,6 +94,9 @@ type Service struct {
 	agencies      Agencies
 	agencyClients AgencyClients
 	instance      *encrypt.Encrypter
+
+	// gk is the store's GraphKit connection a linked GraphKit workspace runs on; nil leaves it off.
+	gk GraphKit
 }
 
 type cachedClient struct {
@@ -147,6 +152,8 @@ type Vendor struct {
 	Fields     []VendorField `json:"fields"`
 	// SignsIn is a vendor that can sign in again as its Google mailboxes, so they reconnect in place.
 	SignsIn bool `json:"signs_in"`
+	// Link is a vendor connected by approving a link on its site, with no key.
+	Link bool `json:"link,omitempty"`
 }
 
 // Catalog lists every supported vendor and what connecting it asks for.
@@ -168,6 +175,10 @@ func (s *Service) Catalog() []Vendor {
 
 // vendorError turns a vendor client failure into what the person can do about it.
 func vendorError(label string, err error) *errx.Error {
+	if label == graphKitLabel && errors.Is(err, mailvendor.ErrUnauthorized) {
+		return errx.NewWithIdentifier(errx.BadRequest, mailboximport.ErrIDVendorUnauthorized,
+			"This GraphKit workspace is no longer linked to Warmbly. Link it again from Add mailboxes > From a vendor.")
+	}
 	switch {
 	case errors.Is(err, mailvendor.ErrUnauthorized):
 		return errx.NewWithIdentifier(errx.BadRequest, mailboximport.ErrIDVendorUnauthorized,
@@ -189,6 +200,9 @@ func vendorError(label string, err error) *errx.Error {
 }
 
 func labelOf(vendor string) string {
+	if vendor == mailvendor.VendorGraphKit {
+		return graphKitLabel
+	}
 	if d, ok := mailvendor.Lookup(vendor); ok {
 		return d.Label
 	}
@@ -204,6 +218,9 @@ type CreateInput struct {
 
 // Create verifies the key against the vendor, then stores it sealed with the workspace's key.
 func (s *Service) Create(ctx context.Context, orgID, userID uuid.UUID, in CreateInput) (*models.VendorConnection, *errx.Error) {
+	if in.Vendor == mailvendor.VendorGraphKit {
+		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDUnknownVendor, "Link a GraphKit workspace from Add mailboxes > From a vendor; it takes no API key.")
+	}
 	fields := trimFields(in.Fields)
 	client, err := s.newClient(in.Vendor, fields)
 	if err != nil {
@@ -231,6 +248,9 @@ func (s *Service) Update(ctx context.Context, orgID, id uuid.UUID, in CreateInpu
 		return nil, xerr
 	}
 	sealed := ""
+	if len(in.Fields) > 0 && c.Vendor == mailvendor.VendorGraphKit {
+		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDInvalidFields, "A linked GraphKit workspace takes no API key.")
+	}
 	if len(in.Fields) > 0 {
 		fields := trimFields(in.Fields)
 		client, err := s.newClient(c.Vendor, fields)
@@ -315,6 +335,13 @@ func (s *Service) List(ctx context.Context, orgID uuid.UUID) ([]models.VendorCon
 
 // Delete forgets the key. Mailboxes it brought in stay, without automatic reconnects.
 func (s *Service) Delete(ctx context.Context, orgID, id uuid.UUID) *errx.Error {
+	if c, xerr := s.get(ctx, orgID, id); xerr != nil {
+		return xerr
+	} else if c.Vendor == mailvendor.VendorGraphKit {
+		if xerr := s.unlinkGraphKit(ctx, orgID); xerr != nil {
+			return xerr
+		}
+	}
 	ok, err := s.repo.Delete(ctx, orgID, id)
 	if err != nil {
 		return errx.InternalError()
@@ -359,6 +386,12 @@ func (s *Service) keyOf(ctx context.Context, c *models.VendorConnection) (string
 
 // client is the connection's vendor client, reused for a while so one list serves many rows.
 func (s *Service) client(ctx context.Context, c *models.VendorConnection) (mailvendor.Client, *errx.Error) {
+	if c.Vendor == mailvendor.VendorGraphKit {
+		if !s.graphKitAvailable() {
+			return nil, errGraphKitUnavailable
+		}
+		return linkedClient{api: s.gk.API(), ext: graphKitExt(c.OrganizationID)}, nil
+	}
 	sealed, open, xerr := s.keyOf(ctx, c)
 	if xerr != nil {
 		return nil, xerr
@@ -435,7 +468,7 @@ func (s *Service) Mailboxes(ctx context.Context, orgID, id uuid.UUID) ([]models.
 		}
 		out = append(out, models.VendorMailbox{
 			ID: m.ID, Email: m.Email, Name: strings.TrimSpace(m.FirstName + " " + m.LastName),
-			Domain: m.Domain, Provider: m.Provider, Status: m.Status, Workspace: m.Workspace,
+			Domain: m.Domain, Provider: m.Provider, Status: m.Status, Workspace: m.Workspace, Admin: m.Admin, Authorizing: m.Authorizing,
 		})
 		emails = append(emails, m.Email)
 	}
@@ -529,6 +562,7 @@ func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID,
 		cid := c.ID
 		rows = append(rows, mailboximport.ListRow{
 			Email: m.Email, Name: m.Name, VendorConnectionID: &cid, VendorMailboxID: m.ID, VendorProvider: m.Provider,
+			VendorBrokered: c.Vendor == mailvendor.VendorGraphKit,
 		})
 	}
 	imp, xerr := s.importer.CreateFromList(ctx, mailboximport.ListInput{

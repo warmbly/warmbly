@@ -183,6 +183,23 @@ type Service struct {
 	signIns repository.StoreSignInLinkRepository
 	// social is the social add-on (social.go), wired after construction.
 	social Social
+	// linked receives a linked GraphKit workspace's mailbox webhooks, wired after construction.
+	linked LinkedMailboxes
+}
+
+// LinkedMailboxes is the vendor side of a linked GraphKit workspace: its mailbox_link.* and linked_mailbox.* webhooks.
+type LinkedMailboxes interface {
+	ApplyLinkedEvent(ctx context.Context, orgID uuid.UUID, ev graphkit.Event) error
+}
+
+// WireLinkedMailboxes attaches the vendor side of a linked GraphKit workspace, built after the store.
+func (s *Service) WireLinkedMailboxes(l LinkedMailboxes) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.linked = l
+	s.mu.Unlock()
 }
 
 // WireManaged attaches the partner core's check, built after the store.
@@ -685,6 +702,9 @@ func NewAPI(cfg config.GraphKit) (graphkit.API, *graphkit.Fake, error) {
 		f := graphkit.NewFake()
 		// The simulator's GraphKit link page is a stand-in the backend serves itself.
 		f.SetLinkPage(func(id string) string { return config.BackendPublicURL() + "/v1/social/sandbox/link/" + id })
+		f.SetMailboxLinkPage(func(id string) string {
+			return config.BackendPublicURL() + "/v1/emails/vendors/graphkit/sandbox/link/" + id
+		})
 		return f, f, nil
 	}
 	if cfg.APIKey == "" {

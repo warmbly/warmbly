@@ -206,7 +206,9 @@ func decideSignin(st models.MailboxSigninState, in signinInputs) models.MailboxS
 	case st.Provider == models.InboxProviderSMTPIMAP && mailhost.Host(st.MailHost).Google():
 		out.Method = models.SigninMethodAppPassword
 	}
-	if out.Method == models.SigninMethodOther || st.Managed {
+	// A linked GraphKit mailbox signs in with full Gmail access the link brokers, so there is nothing to switch to.
+	linked := st.Vendor != nil && st.Vendor.Vendor == mailvendor.VendorGraphKit && st.AuthMethod == models.MailAuthDelegated
+	if out.Method == models.SigninMethodOther || st.Managed || linked {
 		return out
 	}
 	full := out.FullMailAccess != nil && *out.FullMailAccess

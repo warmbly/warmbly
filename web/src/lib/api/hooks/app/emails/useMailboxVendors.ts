@@ -11,6 +11,9 @@ import {
     getVendorReconnect,
     listVendorMailboxes,
     reconnectVendorMailboxes,
+    completeGraphKitLink,
+    setVendorAutoAdd,
+    startGraphKitLink,
     updateVendorConnection,
 } from "@/lib/api/client/app/emails/imports/mailboxVendors";
 import type { MailboxImport } from "@/lib/api/models/app/emails/MailboxImport";
@@ -43,6 +46,8 @@ export function useVendorConnections(enabled = true) {
         queryFn: listVendorConnections,
         enabled,
         staleTime: 15_000,
+        // Mailbox counts move as an import connects rows, which no audit event announces.
+        refetchOnMount: "always",
     });
 }
 
@@ -148,5 +153,46 @@ export function useStartVendorReconnect() {
             qc.invalidateQueries({ queryKey: vendorReconnectKey(id) });
             qc.invalidateQueries({ queryKey: MAILBOX_SIGNIN_KEY });
         },
+    });
+}
+
+/** Sends the browser to GraphKit's consent page; it returns to /app/emails with the session. */
+export function useStartGraphKitLink() {
+    return useMutation({
+        mutationKey: sourceMutationKey("vendor-graphkit-link"),
+        mutationFn: startGraphKitLink,
+        onSuccess: ({ url }) => {
+            window.location.assign(url);
+        },
+    });
+}
+
+export function useCompleteGraphKitLink() {
+    const store = useStoreConnection();
+    return useMutation({
+        mutationKey: sourceMutationKey("vendor-graphkit-complete"),
+        mutationFn: (sessionId: string) => completeGraphKitLink(sessionId),
+        onSuccess: (conn) => store(conn),
+    });
+}
+
+/** Turning auto-add on or off is predictable, so the list flips first and rolls back on a refusal. */
+export function useSetVendorAutoAdd() {
+    const qc = useQueryClient();
+    const key = [...VENDORS_KEY, "list"];
+    return useMutation({
+        mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => setVendorAutoAdd(id, enabled),
+        onMutate: async ({ id, enabled }) => {
+            await qc.cancelQueries({ queryKey: key });
+            const prev = qc.getQueryData<ListResponse<VendorConnection>>(key);
+            qc.setQueryData<ListResponse<VendorConnection>>(key, (old) =>
+                old ? { data: old.data.map((c) => (c.id === id ? { ...c, auto_add: enabled } : c)) } : old,
+            );
+            return { prev };
+        },
+        onError: (_e, _v, ctx) => {
+            if (ctx?.prev) qc.setQueryData(key, ctx.prev);
+        },
+        onSettled: () => qc.invalidateQueries({ queryKey: key }),
     });
 }

@@ -57,7 +57,7 @@ func (h *Handler) ListMailboxVendorCatalog(c *gin.Context) {
 	if _, _, ok := h.vendorsReady(c); !ok {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": h.VendorConnService.Catalog()})
+	c.JSON(http.StatusOK, gin.H{"data": append(h.VendorConnService.LinkCatalog(), h.VendorConnService.Catalog()...)})
 }
 
 // ListMailboxVendors is GET /emails/vendors: the workspace's vendor accounts, never their keys.
