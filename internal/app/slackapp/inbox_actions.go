@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/app/aitools"
+	"github.com/warmbly/warmbly/internal/app/emailsend"
 	"github.com/warmbly/warmbly/internal/models"
 )
 
@@ -221,8 +222,9 @@ func (s *Service) submitReply(ctx context.Context, p *interaction) any {
 		return viewErrors("body", "This conversation belongs to another Warmbly workspace.")
 	}
 	// Files added to the draft after the form opened would go unsent and unseen.
-	// The send itself also leaves such a draft pending (SettlePendingDraftForThread),
-	// which covers a change landing between this check and the queueing.
+	// The send also carries the form's draft id to settlement, which under the
+	// draft's row lock leaves a draft that gained files since then pending, so a
+	// change landing between this check and the queueing is covered too.
 	if changed, err := s.draftGainedFiles(ctx, orgID, meta.ThreadID, meta.DraftID); err != nil {
 		log.Warn().Err(err).Msg("slack: rechecking the conversation's pending draft failed")
 		return viewErrors("body", "Couldn't check this conversation's draft. Try again in a moment.")
@@ -238,8 +240,11 @@ func (s *Service) submitReply(ctx context.Context, p *interaction) any {
 	args, _ := json.Marshal(map[string]string{"thread_id": meta.ThreadID, "body": body})
 	inv, token := invocation(a.member, a.link), a.token
 	userID, slackUser := a.link.UserID, a.userID
+	// No draft id, or an unreadable one, means no draft's files were shown.
+	reviewed, _ := uuid.Parse(meta.DraftID)
 	s.spawn("slack_reply_send", replySendTimeout, func(ctx context.Context) {
-		if _, err := s.registry.Call(withSlackSend(ctx), inv, "send_reply", args); err != nil {
+		ctx = emailsend.WithReviewedDraft(withSlackSend(ctx), reviewed)
+		if _, err := s.registry.Call(ctx, inv, "send_reply", args); err != nil {
 			m := plainMessage("Your reply was not sent. " + sendErrorText(err))
 			m.Channel, m.ThreadTS, m.User = mapping.ChannelID, mapping.ThreadTS, slackUser
 			if perr := s.client.PostEphemeral(ctx, token, m); perr != nil {

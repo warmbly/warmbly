@@ -118,8 +118,10 @@ type AIDraftRepository interface {
 	// SettlePendingDraftForThread resolves the thread's pending draft once a reply on the thread is
 	// queued: approved when the reply carries the draft's text and every file it lists, discarded when
 	// the text differs. A reply with the draft's text but without some of its files leaves the draft
-	// pending, so those files stay in front of a reviewer. nil when nothing was resolved.
-	SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string, sentAttachments []uuid.UUID) (*models.AIThreadDraft, error)
+	// pending, so those files stay in front of a reviewer. reviewed, when set, is the draft id the
+	// sender was shown (uuid.Nil for none); a draft that now lists files under another id is left
+	// pending too, since its files were never shown. nil when nothing was resolved.
+	SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string, sentAttachments []uuid.UUID, reviewed *uuid.UUID) (*models.AIThreadDraft, error)
 }
 
 type aiDraftRepository struct {
@@ -266,7 +268,7 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 	return &d, nil
 }
 
-func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string, sentAttachments []uuid.UUID) (*models.AIThreadDraft, error) {
+func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string, sentAttachments []uuid.UUID, reviewed *uuid.UUID) (*models.AIThreadDraft, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -283,6 +285,12 @@ func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, org
 	}
 	if err != nil {
 		return nil, err
+	}
+	// A change to a draft's files gives it a new id, so files under an id the
+	// sender was not shown were added after their form opened. Neither approve
+	// nor discard: the draft stays pending for someone to review its files.
+	if reviewed != nil && cur.ID != *reviewed && len(cur.AttachmentIDs) > 0 {
+		return nil, nil
 	}
 	status := models.AIDraftDiscarded
 	if sameReplyText(cur.Body, sentBody) {

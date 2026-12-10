@@ -134,9 +134,28 @@ func (s *emailSendService) WireReplyObserver(o ReplyObserver) {
 
 // ThreadDraftSettler resolves the pending agent draft on a thread once a reply on it is
 // queued, so no draft stays pending for a conversation already answered. It must not block.
-// attachmentIDs are the files the reply carries.
+// attachmentIDs are the files the reply carries. reviewed is the pending draft id the sender
+// was shown (uuid.Nil when none), or nil when the send path does not record one.
 type ThreadDraftSettler interface {
-	SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string, attachmentIDs []uuid.UUID)
+	SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string, attachmentIDs []uuid.UUID, reviewed *uuid.UUID)
+}
+
+type reviewedDraftKey struct{}
+
+// WithReviewedDraft records the thread's pending draft id that the sender's
+// form was opened against (uuid.Nil when none was pending). Settlement then
+// leaves a draft whose files were added after that alone, so files nobody
+// reviewed are neither approved away nor discarded.
+func WithReviewedDraft(ctx context.Context, draftID uuid.UUID) context.Context {
+	return context.WithValue(ctx, reviewedDraftKey{}, draftID)
+}
+
+// reviewedDraft returns the id WithReviewedDraft recorded, or nil.
+func reviewedDraft(ctx context.Context) *uuid.UUID {
+	if id, ok := ctx.Value(reviewedDraftKey{}).(uuid.UUID); ok {
+		return &id
+	}
+	return nil
 }
 
 // ThreadDraftsAware is the optional capability the caller uses to attach one.
@@ -424,7 +443,7 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 	}
 
 	if s.threadDrafts != nil && req.ThreadID != "" && req.Forward == nil {
-		s.threadDrafts.SettleThreadDraft(ctx, orgID, userID, req.ThreadID, bodyPlain, attachmentIDs)
+		s.threadDrafts.SettleThreadDraft(ctx, orgID, userID, req.ThreadID, bodyPlain, attachmentIDs, reviewedDraft(ctx))
 	}
 	if s.replyObserver != nil && req.ThreadID != "" && req.Forward == nil {
 		s.replyObserver.ReplyQueued(ctx, orgID, userID, req.ThreadID, bodyPlain, scheduledAt)
