@@ -3,7 +3,7 @@ title: Whole-domain mailbox connects
 description: "Set up the Google service account and the Microsoft app that let a workspace connect every mailbox on a Google Workspace domain or Microsoft 365 organization with one administrator's approval."
 ---
 
-A workspace can connect every mailbox on a Google Workspace domain or a Microsoft 365 organization through one administrator's approval, with no password and no sign-in per mailbox. In the dashboard these are **Add account > Microsoft > Whole organization**, the recommended way to connect Microsoft 365 mailboxes, and the legacy Google Workspace domain grant, which **Add account** no longer offers: new Google Workspace domains are not connected through delegation, and the Google half of this page keeps the grants a workspace already holds working. Those grants are reached from **View the grant** (**Check the grant** when the grant is invalid) in the drawer of a mailbox they connected; a grant with no mailbox left appears under **Add account > Google > Workspace domain grant** while the service account key is loaded. The customer side is in [connect a whole Google Workspace domain](/guides/mailbox-import/#connect-a-whole-google-workspace-domain) and [connect a whole Microsoft 365 organization](/guides/mailbox-import/#connect-a-whole-microsoft-365-organization).
+A workspace can connect every mailbox on a Google Workspace domain or a Microsoft 365 organization through one administrator's approval, with no password and no sign-in per mailbox. In the dashboard these are **Add account > Microsoft > Whole organization**, the recommended way to connect Microsoft 365 mailboxes, and **Add account > Google > Whole Workspace domain**, offered when the instance has a grant service account (`GOOGLE_WORKSPACE_GRANT_KEY`). A grant is also reached from **View the grant** (**Check the grant** when the grant is invalid) in the drawer of a mailbox it connected. Without a grant service account, new Google domains are refused, the grants a workspace already holds keep working, and one with no mailbox left appears under **Add account > Google > Workspace domain grant**. The customer side is in [connect a whole Google Workspace domain](/guides/mailbox-import/#connect-a-whole-google-workspace-domain) and [connect a whole Microsoft 365 organization](/guides/mailbox-import/#connect-a-whole-microsoft-365-organization).
 
 This page is the operator side: what the instance needs before either option works. Both are off until you set them up, and a self-hosted instance shows them switched off in the dashboard, naming the settings still unset. `GET /emails/grants/config` reports the same as `google_missing` and `microsoft_missing`.
 
@@ -11,10 +11,8 @@ Everything here is read by the backend only. It mints every token for these mail
 
 ## Google Workspace
 
-<Callout type="warn" title="Legacy: existing grants only">
-New Google domain-wide delegation grants are retired. A grant a workspace already holds keeps working (it can be checked, proved again, used to connect more mailboxes and removed), and a domain the workspace holds none for is refused with `google_delegation_retired`. New Workspace mailboxes sign in with Google once the domain's administrator marks the `BOX_GOOGLE_*` client Trusted, or connect with an app password; see [Google Workspace with Google sign-in](/guides/mailboxes/#google-workspace-with-google-sign-in).
-
-An instance that configured only this service account can no longer set up a new domain. Configure a Google OAuth client instead, as in [Gmail and Google Workspace](/development/deployment-guide/#gmail-and-google-workspace). A client with the **Internal** user type on your own Workspace organization is exempt from Google's 100-user cap for unverified apps ([Google's help](https://support.google.com/cloud/answer/13464323)); on any other domain, its administrator marks the client Trusted. Keep the service account key set while any grant is in use: it is what mints their tokens.
+<Callout type="info" title="Two keys: new grants and earlier ones">
+New grants are made with the service account in `GOOGLE_WORKSPACE_GRANT_KEY`, and every grant tries it first. `GOOGLE_WORKSPACE_DELEGATION_KEY` holds the service account that grants made before it authorized; a grant falls back to it only when Google refuses the grant key's client for that Workspace, so keep it set while any such grant is in use. Without `GOOGLE_WORKSPACE_GRANT_KEY`, a domain the workspace holds no grant for is refused with `google_delegation_retired`, and Workspace mailboxes sign in with Google once the domain's administrator marks the `BOX_GOOGLE_*` client Trusted, or connect with an app password; see [Google Workspace with Google sign-in](/guides/mailboxes/#google-workspace-with-google-sign-in).
 </Callout>
 
 A Google Workspace domain is connected through domain-wide delegation to a Google Cloud service account that belongs to your instance. You create the service account once and load its key into the backend. Each customer's Workspace super admin then authorizes that service account in their own Admin console, and nothing on your side changes per customer.
@@ -58,8 +56,10 @@ If Google answers that service account key creation is disabled, an organization
 <Step>
 **Load the key into the backend.** Either of these, on the backend only:
 
-- `GOOGLE_WORKSPACE_DELEGATION_KEY_FILE`: a path to the key file inside the backend's container. Recommended, since the key stays a file you can mount read only
-- `GOOGLE_WORKSPACE_DELEGATION_KEY`: the key's JSON itself. Wins over the file when both are set
+- `GOOGLE_WORKSPACE_GRANT_KEY_FILE`: a path to the key file inside the backend's container. Recommended, since the key stays a file you can mount read only
+- `GOOGLE_WORKSPACE_GRANT_KEY`: the key's JSON itself. Wins over the file when both are set
+
+An instance whose workspaces already hold grants through an earlier service account keeps that key in `GOOGLE_WORKSPACE_DELEGATION_KEY` (or `_FILE`): those grants fall back to it while their domains have not authorized the new client ID.
 
 With the [one-command install](/development/install/), keep the file next to the install and mount it into the backend with a `docker-compose.override.yml`, which the installer never rewrites:
 
@@ -72,14 +72,14 @@ services:
 
 ```bash
 # .env
-GOOGLE_WORKSPACE_DELEGATION_KEY_FILE=/run/secrets/google-workspace-delegation.json
+GOOGLE_WORKSPACE_GRANT_KEY_FILE=/run/secrets/google-workspace-delegation.json
 ```
 
 The backend runs as uid `1000`, so the file has to be readable by that user (`chown 1000 secrets/google-workspace-delegation.json && chmod 400 secrets/google-workspace-delegation.json`). To use the inline form in `.env` instead, put the JSON on one line (`jq -c . key.json`) and wrap it in single quotes.
 </Step>
 
 <Step>
-**Restart the backend** and check the result: `GET /emails/grants/config` answers `google_enabled: true` with the service account's `google_client_id`, which confirms only that the key is loaded. A grant works once its domain's administrator has authorized that client ID with the scopes below. To replace the service account, have every domain's administrator authorize the new client ID with the same scopes first, then switch the key and restart, then **Check again** on each grant; keep the old ID authorized until the old key can no longer come back in a rollback. A value that is not a service account key logs one line at boot and leaves the option off. The admin panel shows both settings under **Instance > Configuration > Environment**, as set or unset with a short fingerprint, never the value.
+**Restart the backend** and check the result: `GET /emails/grants/config` answers `google_enabled: true` and `google_new_grants: true` with the service account's `google_client_id`, which confirms only that the key is loaded. A grant works once its domain's administrator has authorized that client ID with the scopes below. To replace the service account, put the new key in `GOOGLE_WORKSPACE_GRANT_KEY` and the old one in `GOOGLE_WORKSPACE_DELEGATION_KEY`, then restart: new grants use the new client ID, and each existing grant moves to it once its domain's administrator authorizes it with the same scopes. Keep the old ID authorized until the old key can no longer come back in a rollback. A value that is not a service account key logs one line at boot and leaves the option off. The admin panel shows both settings under **Instance > Configuration > Environment**, as set or unset with a short fingerprint, never the value.
 </Step>
 
 </Steps>

@@ -6,7 +6,7 @@
 // triptych.
 //
 // Flow:
-//   provider picker ─► Google ─► Workspace: existing delegation grants only ─► /emails/grants (GrantImportWizard)
+//   provider picker ─► Google ─► Workspace: domain-wide delegation grants ─► /emails/grants (GrantImportWizard)
 //                    │         ├► personal Gmail: app password walkthrough ─► /emails/onboarding/smtp-imap
 //                    │         └► Workspace: Sign in with Google ─┐ (trusted app; when frontend and backend allow it)
 //                    ├► Microsoft ─► whole organization ─► /emails/grants (GrantImportWizard)
@@ -524,7 +524,7 @@ function Header({
         smtp_imap: "Any provider via SMTP / IMAP",
         bulk: "Import mailboxes",
         vendor: "Import from an inbox vendor",
-        grant_google: "Workspace domain grant",
+        grant_google: "Whole Workspace domain",
         grant_microsoft: "Whole Microsoft 365 organization",
     };
     return (
@@ -747,8 +747,17 @@ function MethodChooser({
                 section: WORKSPACE_SECTION,
             });
         }
-        // New delegation grants are retired; one left without a mailbox has no drawer to open it from.
-        if (grantConfig.data?.google_enabled && orphanedGoogleGrant) {
+        // With new grants taken, the whole domain connects through one admin grant. Otherwise only a grant left
+        // without a mailbox is offered here, since it has no drawer to open it from.
+        if (grantConfig.data?.google_enabled && grantConfig.data.google_new_grants) {
+            methods.push({
+                view: "grant_google",
+                icon: <Building2Icon className="w-4 h-4 text-slate-700" />,
+                title: "Whole Workspace domain",
+                sub: "Your Workspace admin authorizes Warmbly for domain-wide delegation once, then every mailbox on the domain connects without a sign-in.",
+                section: WORKSPACE_SECTION,
+            });
+        } else if (grantConfig.data?.google_enabled && orphanedGoogleGrant) {
             methods.push({
                 view: "grant_google",
                 icon: <Building2Icon className="w-4 h-4 text-slate-700" />,
