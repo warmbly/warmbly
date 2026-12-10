@@ -65,6 +65,8 @@ type Config struct {
 
 	// GoogleMailboxClientID is the per-mailbox sign-in client a Workspace admin marks Trusted; empty with none configured.
 	GoogleMailboxClientID string `json:"google_mailbox_client_id,omitempty"`
+	// GoogleNewGrants says new Google Workspace grants are taken: a grant service account is configured.
+	GoogleNewGrants bool `json:"google_new_grants"`
 }
 
 // Stable codes for refusals a client branches on.
@@ -125,11 +127,14 @@ type Service struct {
 	states    States
 	http      *http.Client
 
-	googleKey      []byte
-	googleClientID string
-	msClientID     string
-	msSecret       string
-	msRedirect     string
+	// googleKeys are the service accounts a Google grant mints with, in the order they are tried: the grant
+	// key new grants are made with, then the key the grants made before it use. googleClientID is the first's.
+	googleKeys      []googleKey
+	googleClientID  string
+	googleNewGrants bool
+	msClientID      string
+	msSecret        string
+	msRedirect      string
 	// googleSignin is the instance's Google sign-in client (openid email), for the admin's proof.
 	googleSignin *oauth2.Config
 	proof        *domainproof.Prover
@@ -164,8 +169,10 @@ type Deps struct {
 	Store     Store
 	Cache     *cache.Cache
 	// States overrides Cache for the consent round trip (tests).
-	States            States
-	GoogleKey         []byte
+	States    States
+	GoogleKey []byte
+	// GoogleGrantKey, when set, makes new Google grants and is tried first for every grant.
+	GoogleGrantKey    []byte
 	MicrosoftClientID string
 	MicrosoftSecret   string
 	MicrosoftRedirect string
@@ -182,7 +189,6 @@ func NewService(d Deps) *Service {
 	s := &Service{
 		repo: d.Repo, mailboxes: d.Mailboxes, store: d.Store, states: d.States,
 		http:       &http.Client{Timeout: 20 * time.Second},
-		googleKey:  d.GoogleKey,
 		msClientID: d.MicrosoftClientID, msSecret: d.MicrosoftSecret, msRedirect: d.MicrosoftRedirect,
 		googleSignin: d.GoogleSignin, proof: d.Prover, txt: d.TXT,
 		googleTokenURL: google.JWTTokenURL,
@@ -205,22 +211,41 @@ func NewService(d Deps) *Service {
 	if s.states == nil && d.Cache != nil {
 		s.states = redisStates{c: d.Cache}
 	}
-	if len(d.GoogleKey) > 0 {
-		var key struct {
-			ClientID string `json:"client_id"`
-			Type     string `json:"type"`
-		}
-		if err := json.Unmarshal(d.GoogleKey, &key); err != nil || key.Type != "service_account" || key.ClientID == "" {
-			log.Error().Msg("delegation: GOOGLE_WORKSPACE_DELEGATION_KEY is not a service account key; Google Workspace grants are off")
-			s.googleKey = nil
-		} else {
-			s.googleClientID = key.ClientID
-		}
+	if k, ok := parseGoogleKey(d.GoogleGrantKey, "GOOGLE_WORKSPACE_GRANT_KEY"); ok {
+		s.googleKeys = append(s.googleKeys, k)
+		s.googleNewGrants = true
+	}
+	if k, ok := parseGoogleKey(d.GoogleKey, "GOOGLE_WORKSPACE_DELEGATION_KEY"); ok && (len(s.googleKeys) == 0 || s.googleKeys[0].clientID != k.clientID) {
+		s.googleKeys = append(s.googleKeys, k)
+	}
+	if len(s.googleKeys) > 0 {
+		s.googleClientID = s.googleKeys[0].clientID
 	}
 	return s
 }
 
-func (s *Service) googleEnabled() bool    { return len(s.googleKey) > 0 }
+// googleKey is one service account Google Workspace grants mint tokens with.
+type googleKey struct {
+	json     []byte
+	clientID string
+}
+
+func parseGoogleKey(raw []byte, setting string) (googleKey, bool) {
+	if len(raw) == 0 {
+		return googleKey{}, false
+	}
+	var key struct {
+		ClientID string `json:"client_id"`
+		Type     string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &key); err != nil || key.Type != "service_account" || key.ClientID == "" {
+		log.Error().Str("setting", setting).Msg("delegation: the setting is not a service account key and is ignored")
+		return googleKey{}, false
+	}
+	return googleKey{json: raw, clientID: key.ClientID}, true
+}
+
+func (s *Service) googleEnabled() bool    { return len(s.googleKeys) > 0 }
 func (s *Service) microsoftEnabled() bool { return s.msClientID != "" && s.msSecret != "" }
 
 // Config says which grants this instance can take and what the Google administrator authorizes.
@@ -230,6 +255,7 @@ func (s *Service) Config() Config {
 		GoogleScopes: config.GoogleDelegationScopes, MicrosoftEnabled: s.microsoftEnabled(),
 		GoogleMissing: []string{}, MicrosoftMissing: []string{},
 		GoogleMailboxClientID: s.googleMailboxClientID,
+		GoogleNewGrants:       s.googleNewGrants,
 	}
 	if !c.GoogleEnabled {
 		c.GoogleMissing = append(c.GoogleMissing, "GOOGLE_WORKSPACE_DELEGATION_KEY")
@@ -245,21 +271,72 @@ func (s *Service) Config() Config {
 
 // ---- tokens -------------------------------------------------------------
 
-// googleSource mints tokens for subject under domain-wide delegation.
+// googleSource mints tokens for subject under domain-wide delegation, through the
+// first of the instance's service accounts the Workspace authorized.
 func (s *Service) googleSource(subject string, scopes ...string) (oauth2.TokenSource, error) {
 	key := "g\x00" + subject + "\x00" + strings.Join(scopes, " ")
 	if ts, ok := s.sources.Load(key); ok {
 		return ts.(oauth2.TokenSource), nil
 	}
-	cfg, err := google.JWTConfigFromJSON(s.googleKey, scopes...)
-	if err != nil {
-		return nil, err
+	srcs := make([]oauth2.TokenSource, 0, len(s.googleKeys))
+	for _, k := range s.googleKeys {
+		cfg, err := google.JWTConfigFromJSON(k.json, scopes...)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Subject = subject
+		cfg.TokenURL = s.googleTokenURL
+		srcs = append(srcs, cfg.TokenSource(s.tokenContext()))
 	}
-	cfg.Subject = subject
-	cfg.TokenURL = s.googleTokenURL
-	ts := oauth2.ReuseTokenSource(nil, cfg.TokenSource(s.tokenContext()))
+	if len(srcs) == 0 {
+		return nil, errors.New("delegation: no Google service account is configured")
+	}
+	ts := oauth2.ReuseTokenSource(nil, &delegatedSource{srcs: srcs})
 	s.sources.Store(key, ts)
 	return ts, nil
+}
+
+// delegatedSource mints through the first service account a Workspace accepts. Only Google's refusal of the
+// client moves it to the next one; any other failure is the answer. It remembers the account that worked.
+type delegatedSource struct {
+	srcs []oauth2.TokenSource
+	mu   sync.Mutex
+	at   int
+}
+
+func (d *delegatedSource) Token() (*oauth2.Token, error) {
+	d.mu.Lock()
+	at := d.at
+	d.mu.Unlock()
+	var first error
+	for i := range d.srcs {
+		k := (at + i) % len(d.srcs)
+		tok, err := d.srcs[k].Token()
+		if err == nil {
+			d.mu.Lock()
+			d.at = k
+			d.mu.Unlock()
+			return tok, nil
+		}
+		if first == nil {
+			first = err
+		}
+		if !clientRefused(err) {
+			return nil, err
+		}
+	}
+	return nil, first
+}
+
+// clientRefused is Google refusing the service account itself for the Workspace (not authorized there, or not
+// for these scopes), which another service account the Workspace authorized may still pass.
+func clientRefused(err error) bool {
+	var re *oauth2.RetrieveError
+	if !errors.As(err, &re) {
+		return false
+	}
+	// The JWT flow leaves ErrorCode empty and the reason only in the body.
+	return strings.Contains(re.ErrorCode+" "+re.ErrorDescription+" "+string(re.Body), "unauthorized_client")
 }
 
 // microsoftSource mints application tokens for a tenant.

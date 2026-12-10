@@ -170,8 +170,12 @@ func cleanDomainAdmin(domain, admin string) (string, string, *errx.Error) {
 	return domain, admin, nil
 }
 
-// googleRetired refuses a Google grant for a domain the workspace holds no grant for; an existing or imported one may be proved again.
+// googleRetired refuses a Google grant for a domain the workspace holds no grant for, unless the instance takes new
+// grants (GOOGLE_WORKSPACE_GRANT_KEY); an existing or imported one may be proved again either way.
 func (s *Service) googleRetired(ctx context.Context, orgID uuid.UUID, domain string) *errx.Error {
+	if s.googleNewGrants {
+		return nil
+	}
 	list, err := s.repo.List(ctx, orgID)
 	if err != nil {
 		return errx.InternalError()

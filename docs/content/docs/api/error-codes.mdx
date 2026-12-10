@@ -1106,7 +1106,7 @@ A `403` whose `code` is `mailbox_gmail_oauth_disabled` comes from `POST /emails/
 
 #### `google_delegation_retired`
 
-A `403` with `code: "google_delegation_retired"` comes from `POST /emails/grants/google/start` or `POST /emails/grants/google/finish` for a domain the workspace holds no Google grant for. New Google Workspace domain-wide delegation grants are no longer set up. A grant the workspace already holds keeps working: it can be proved again, checked, used to connect more mailboxes and removed. Microsoft whole-organization consent is unaffected.
+A `403` with `code: "google_delegation_retired"` comes from `POST /emails/grants/google/start` or `POST /emails/grants/google/finish` for a domain the workspace holds no Google grant for, on an instance that takes no new Google Workspace domain-wide delegation grants (no `GOOGLE_WORKSPACE_GRANT_KEY`). A grant the workspace already holds keeps working: it can be proved again, checked, used to connect more mailboxes and removed. Microsoft whole-organization consent is unaffected.
 
 **How to fix:**
 - Have a Workspace administrator mark Warmbly as a trusted app, then sign in each mailbox with Google. See [Google Workspace with Google sign-in](/guides/mailboxes/#google-workspace-with-google-sign-in)

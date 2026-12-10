@@ -2215,6 +2215,7 @@ func main() {
 			Store:             emailRepostory,
 			Cache:             cache,
 			GoogleKey:         config.GoogleDelegationKey(),
+			GoogleGrantKey:    config.GoogleGrantKey(),
 			MicrosoftClientID: outlookApp.ClientID,
 			MicrosoftSecret:   outlookApp.ClientSecret,
 			MicrosoftRedirect: outlookApp.RedirectURL,
