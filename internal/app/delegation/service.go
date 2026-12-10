@@ -296,26 +296,18 @@ func (s *Service) googleSource(subject string, scopes ...string) (oauth2.TokenSo
 	return ts, nil
 }
 
-// delegatedSource mints through the first service account a Workspace accepts. Only Google's refusal of the
-// client moves it to the next one; any other failure is the answer. It remembers the account that worked.
+// delegatedSource mints through the first service account a Workspace accepts, trying them in order on every
+// exchange, so a Workspace that later authorizes the grant key moves onto it at its next refresh. Only Google's
+// refusal of the client moves it to the next one; any other failure is the answer.
 type delegatedSource struct {
 	srcs []oauth2.TokenSource
-	mu   sync.Mutex
-	at   int
 }
 
 func (d *delegatedSource) Token() (*oauth2.Token, error) {
-	d.mu.Lock()
-	at := d.at
-	d.mu.Unlock()
 	var first error
-	for i := range d.srcs {
-		k := (at + i) % len(d.srcs)
-		tok, err := d.srcs[k].Token()
+	for _, src := range d.srcs {
+		tok, err := src.Token()
 		if err == nil {
-			d.mu.Lock()
-			d.at = k
-			d.mu.Unlock()
 			return tok, nil
 		}
 		if first == nil {

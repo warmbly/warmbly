@@ -742,7 +742,7 @@ A workspace can connect every mailbox on a [Microsoft 365 organization](/guides/
 
 | Variable | What it does | Default |
 |---|---|---|
-| `GOOGLE_WORKSPACE_GRANT_KEY` | The JSON key of the Google Cloud service account new Google Workspace grants are made with. Its `client_id` is the one the dashboard asks a Workspace super admin to authorize. Every grant tries it first, so a domain that authorized it moves to it by itself. Unset, no new Google grant is taken | unset |
+| `GOOGLE_WORKSPACE_GRANT_KEY` | The JSON key of the Google Cloud service account new Google Workspace grants are made with. Its `client_id` is the one the dashboard asks a Workspace super admin to authorize. Every grant tries it first, so a domain that authorized it moves to it by itself. A grant only this account is authorized for mints on releases that read this variable; an older release marks it invalid, and the hourly grant check makes it active again once a release that reads it runs. Unset, no new Google grant is taken | unset |
 | `GOOGLE_WORKSPACE_GRANT_KEY_FILE` | A path to the same key as a file, for a mounted secret. Read when `GOOGLE_WORKSPACE_GRANT_KEY` is empty | unset |
 | `GOOGLE_WORKSPACE_DELEGATION_KEY` | The JSON key of the service account the grants made before `GOOGLE_WORKSPACE_GRANT_KEY` authorized. A grant falls back to it only when Google refuses the grant key's client for that Workspace; keep it set while any such grant is in use. With neither key, Google Workspace grants are off. A value that is not a service account key logs one line at boot and is ignored | unset |
 | `GOOGLE_WORKSPACE_DELEGATION_KEY_FILE` | A path to the same key as a file, for a mounted secret. Read when `GOOGLE_WORKSPACE_DELEGATION_KEY` is empty | unset |

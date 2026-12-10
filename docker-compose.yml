@@ -444,6 +444,9 @@ services:
       # path (mount the file read-only). Unset hides that connect method.
       GOOGLE_WORKSPACE_DELEGATION_KEY: ${GOOGLE_WORKSPACE_DELEGATION_KEY:-}
       GOOGLE_WORKSPACE_DELEGATION_KEY_FILE: ${GOOGLE_WORKSPACE_DELEGATION_KEY_FILE:-}
+      # The service account new domain grants authorize; set, Add account offers new Google domains.
+      GOOGLE_WORKSPACE_GRANT_KEY: ${GOOGLE_WORKSPACE_GRANT_KEY:-}
+      GOOGLE_WORKSPACE_GRANT_KEY_FILE: ${GOOGLE_WORKSPACE_GRANT_KEY_FILE:-}
       MAILHOST_ISPDB: ${MAILHOST_ISPDB:-false}
       # Sign in with Google / Apple. Separate from the BOX_* mailbox clients
       # above; email+password and passkeys work without any of these.
