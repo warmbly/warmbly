@@ -21,6 +21,7 @@ import (
 	"github.com/warmbly/warmbly/internal/observability/errs"
 	"github.com/warmbly/warmbly/internal/pkg/mailcause"
 	"github.com/warmbly/warmbly/internal/pkg/mailhost"
+	"github.com/warmbly/warmbly/internal/pkg/mailvendor"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -622,7 +623,7 @@ func (s *Service) resolveVendorRow(ctx context.Context, w repository.ImportWorkR
 		fields[models.ImportFieldName] = p.Name
 	}
 	domain := domainOf(w.Email)
-	detections := s.detector.DetectMany(ctx, []string{domain})
+	detections := s.vendorDetections(ctx, domain, p.VendorProvider)
 	bc := buildContext{detections: detections, googleSignin: s.google(), grants: s.grantsFor(ctx, w.OrgID, detections)}
 	r := buildRow(bc, func(f models.MailboxImportField) string { return strings.TrimSpace(fields[f]) }, w.Line)
 	out := r.payload
@@ -639,6 +640,18 @@ func (s *Service) resolveVendorRow(ctx context.Context, w repository.ImportWorkR
 		return out, r.cause, "Waiting for someone to sign in as this mailbox."
 	}
 	return out, r.cause, r.problem
+}
+
+// vendorDetections is where a vendor row's mail lives. A vendor that names Google or
+// Microsoft set the mailbox up there, so only a row it does not name asks DNS.
+func (s *Service) vendorDetections(ctx context.Context, domain, provider string) map[string]mailhost.Detection {
+	switch provider {
+	case mailvendor.ProviderGoogle:
+		return map[string]mailhost.Detection{domain: mailhost.ForHost(domain, mailhost.GoogleWorkspace)}
+	case mailvendor.ProviderMicrosoft:
+		return map[string]mailhost.Detection{domain: mailhost.ForHost(domain, mailhost.Microsoft365)}
+	}
+	return s.detector.DetectMany(ctx, []string{domain})
 }
 
 // fail records a connect that did not go through, under the most specific cause known.

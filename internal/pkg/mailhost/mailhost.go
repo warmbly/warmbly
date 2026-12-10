@@ -303,6 +303,13 @@ func detection(domain string, h Host, v variant, source string, mx []string) Det
 	return d
 }
 
+// ForHost is the detection for a domain whose host is already known without DNS,
+// such as a mailbox vendor naming the provider it set the mailbox up on.
+func ForHost(domain string, h Host) Detection {
+	domain = NormalizeDomain(domain)
+	return detection(domain, Refine(h, domain), variant{}, SourceKnown, nil)
+}
+
 // normHost lower-cases a hostname and drops a trailing dot.
 func normHost(s string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), ".")
