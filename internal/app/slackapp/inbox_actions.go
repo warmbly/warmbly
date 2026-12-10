@@ -177,7 +177,7 @@ func draftFilesNotice(threadID string, files int) string {
 	if u := uniboxThreadURL(threadID); u != "" {
 		text += ": <" + u + "|open the conversation>"
 	}
-	return text + ". A reply sent from here goes without the draft's files and discards the draft."
+	return text + ". A reply sent from here goes without the draft's files. If its text differs from the draft, the draft is discarded; if it repeats the draft's text, the draft stays pending in the Unibox."
 }
 
 func orDash(s string) string {
