@@ -134,8 +134,9 @@ func (s *emailSendService) WireReplyObserver(o ReplyObserver) {
 
 // ThreadDraftSettler resolves the pending agent draft on a thread once a reply on it is
 // queued, so no draft stays pending for a conversation already answered. It must not block.
+// attachmentIDs are the files the reply carries.
 type ThreadDraftSettler interface {
-	SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string)
+	SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string, attachmentIDs []uuid.UUID)
 }
 
 // ThreadDraftsAware is the optional capability the caller uses to attach one.
@@ -423,7 +424,7 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 	}
 
 	if s.threadDrafts != nil && req.ThreadID != "" && req.Forward == nil {
-		s.threadDrafts.SettleThreadDraft(ctx, orgID, userID, req.ThreadID, bodyPlain)
+		s.threadDrafts.SettleThreadDraft(ctx, orgID, userID, req.ThreadID, bodyPlain, attachmentIDs)
 	}
 	if s.replyObserver != nil && req.ThreadID != "" && req.Forward == nil {
 		s.replyObserver.ReplyQueued(ctx, orgID, userID, req.ThreadID, bodyPlain, scheduledAt)

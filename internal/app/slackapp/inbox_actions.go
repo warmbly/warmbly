@@ -22,9 +22,19 @@ const (
 	labelNotInterest = "Not interested"
 )
 
-// replyMeta travels in the reply modal's private_metadata.
+// replyMeta travels in the reply modal's private_metadata. DraftID is the
+// pending draft the form was opened against, "" when there was none.
 type replyMeta struct {
 	ThreadID string `json:"t"`
+	DraftID  string `json:"d,omitempty"`
+}
+
+// replyDraft is what the reply form is opened with: the text to prefill, how
+// many files the pending draft lists, and that draft's id.
+type replyDraft struct {
+	body  string
+	files int
+	id    string
 }
 
 // inboxTarget is a clicker allowed to work one mirrored conversation.
@@ -65,24 +75,41 @@ func (s *Service) resolveInbox(ctx context.Context, p *interaction, threadID str
 // draft_reply keeps the pending draft's files, so this holds for a draft
 // written in Slack too. An error means the pending draft could not be read,
 // so whether it has files is unknown and nothing may be prefilled.
-func (s *Service) latestDraft(ctx context.Context, orgID uuid.UUID, threadID string) (body string, files int, err error) {
-	var pending string
+func (s *Service) latestDraft(ctx context.Context, orgID uuid.UUID, threadID string) (replyDraft, error) {
+	var out replyDraft
 	if s.drafts != nil {
 		d, err := s.drafts.PendingDraftForThread(ctx, orgID, threadID)
 		if err != nil {
-			return "", 0, err
+			return replyDraft{}, err
 		}
 		if d != nil {
+			out.id = d.ID.String()
 			if len(d.AttachmentIDs) > 0 {
-				return "", len(d.AttachmentIDs), nil
+				out.files = len(d.AttachmentIDs)
+				return out, nil
 			}
-			pending = d.Body
+			out.body = d.Body
 		}
 	}
 	if cached := s.getDraft(ctx, orgID, threadID); cached != "" {
-		return cached, 0, nil
+		out.body = cached
 	}
-	return pending, 0, nil
+	return out, nil
+}
+
+// draftGainedFiles reports whether the thread's pending draft now lists files
+// the reply form did not show. A change to a draft's files gives it a new id,
+// so a draft with files under an id other than the form's is one the person
+// has not seen. A read failure counts as changed: the files are unknown.
+func (s *Service) draftGainedFiles(ctx context.Context, orgID uuid.UUID, threadID, formDraftID string) (bool, error) {
+	if s.drafts == nil {
+		return false, nil
+	}
+	d, err := s.drafts.PendingDraftForThread(ctx, orgID, threadID)
+	if err != nil {
+		return true, err
+	}
+	return d != nil && len(d.AttachmentIDs) > 0 && d.ID.String() != formDraftID, nil
 }
 
 // openReplyModal shows the reply form, prefilled with the latest draft.
@@ -99,30 +126,30 @@ func (s *Service) openReplyModal(ctx context.Context, p *interaction, threadID s
 	if res, err := s.threads.GetByThread(ctx, t.a.link.OrganizationID, uuid.Nil, threadID, 1, ""); err == nil && res != nil && len(res.Data) > 0 {
 		to, subject = senderAddress(res.Data[0].FromAddr), res.Data[0].Subject
 	}
-	body, files, err := s.latestDraft(ctx, t.a.link.OrganizationID, threadID)
+	draft, err := s.latestDraft(ctx, t.a.link.OrganizationID, threadID)
 	if err != nil {
 		log.Warn().Err(err).Msg("slack: reading the conversation's pending draft failed")
 		s.whisper(ctx, t.a.token, p, "Couldn't check this conversation's draft. Try again in a moment.")
 		return
 	}
-	draft := truncateRunes(body, replyBodyMax)
-	if err := s.client.OpenView(ctx, t.a.token, p.TriggerID, replyModal(threadID, to, subject, draft, files)); err != nil {
+	draft.body = truncateRunes(draft.body, replyBodyMax)
+	if err := s.client.OpenView(ctx, t.a.token, p.TriggerID, replyModal(threadID, to, subject, draft)); err != nil {
 		log.Warn().Err(err).Msg("slack: opening the reply modal failed")
 	}
 }
 
-// replyModal is the reply form. draftFiles > 0 means the pending draft carries
+// replyModal is the reply form. draft.files > 0 means the pending draft carries
 // files Slack cannot send, so the form says so and points to the Unibox.
-func replyModal(threadID, to, subject, draft string, draftFiles int) Block {
-	meta, _ := json.Marshal(replyMeta{ThreadID: threadID})
+func replyModal(threadID, to, subject string, draft replyDraft) Block {
+	meta, _ := json.Marshal(replyMeta{ThreadID: threadID, DraftID: draft.id})
 	input := Block{"type": "plain_text_input", "action_id": "body", "multiline": true, "max_length": replyBodyMax}
-	if draft != "" {
-		input["initial_value"] = draft
+	if draft.body != "" {
+		input["initial_value"] = draft.body
 	}
 	head := "*To:* " + escapeMrkdwn(orDash(to)) + "\n*Subject:* " + escapeMrkdwn(orDash(replySubject(subject)))
 	blocks := []Block{sectionBlock(head)}
-	if draftFiles > 0 {
-		blocks = append(blocks, sectionBlock(draftFilesNotice(threadID, draftFiles)))
+	if draft.files > 0 {
+		blocks = append(blocks, sectionBlock(draftFilesNotice(threadID, draft.files)))
 	}
 	blocks = append(blocks,
 		Block{"type": "input", "block_id": "body", "label": plainText("Message"), "element": input},
@@ -192,6 +219,15 @@ func (s *Service) submitReply(ctx context.Context, p *interaction) any {
 	mapping, err := s.repo.GetInboxThread(ctx, orgID, meta.ThreadID)
 	if err != nil || mapping == nil {
 		return viewErrors("body", "This conversation belongs to another Warmbly workspace.")
+	}
+	// Files added to the draft after the form opened would go unsent and unseen.
+	// The send itself also leaves such a draft pending (SettlePendingDraftForThread),
+	// which covers a change landing between this check and the queueing.
+	if changed, err := s.draftGainedFiles(ctx, orgID, meta.ThreadID, meta.DraftID); err != nil {
+		log.Warn().Err(err).Msg("slack: rechecking the conversation's pending draft failed")
+		return viewErrors("body", "Couldn't check this conversation's draft. Try again in a moment.")
+	} else if changed {
+		return viewErrors("body", "The draft now has files, which Slack can't send. Review and send it in the Unibox, or close this form and open it again.")
 	}
 	// The modal closes now and the send runs once in the background: Slack
 	// allows three seconds here, and a send that outlives an open form invites

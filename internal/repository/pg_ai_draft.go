@@ -116,8 +116,10 @@ type AIDraftRepository interface {
 	// its newest message, or that message's outside recipient when the workspace sent it.
 	ReplyTargetForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*ReplyTarget, error)
 	// SettlePendingDraftForThread resolves the thread's pending draft once a reply on the thread is
-	// queued: approved when the reply carries the draft's text, discarded otherwise. nil when none is pending.
-	SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string) (*models.AIThreadDraft, error)
+	// queued: approved when the reply carries the draft's text and every file it lists, discarded when
+	// the text differs. A reply with the draft's text but without some of its files leaves the draft
+	// pending, so those files stay in front of a reviewer. nil when nothing was resolved.
+	SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string, sentAttachments []uuid.UUID) (*models.AIThreadDraft, error)
 }
 
 type aiDraftRepository struct {
@@ -264,7 +266,7 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 	return &d, nil
 }
 
-func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string) (*models.AIThreadDraft, error) {
+func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string, sentAttachments []uuid.UUID) (*models.AIThreadDraft, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -284,6 +286,11 @@ func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, org
 	}
 	status := models.AIDraftDiscarded
 	if sameReplyText(cur.Body, sentBody) {
+		// The draft's text went without some of its files, for example from a
+		// form opened before the files were added. Approving would hide them.
+		if !carriesAll(sentAttachments, cur.AttachmentIDs) {
+			return nil, nil
+		}
 		status = models.AIDraftApproved
 	}
 	var d models.AIThreadDraft
@@ -294,6 +301,20 @@ func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, org
 		return nil, err
 	}
 	return &d, tx.Commit(ctx)
+}
+
+// carriesAll reports whether sent includes every id in want.
+func carriesAll(sent, want []uuid.UUID) bool {
+	have := make(map[uuid.UUID]bool, len(sent))
+	for _, id := range sent {
+		have[id] = true
+	}
+	for _, id := range want {
+		if !have[id] {
+			return false
+		}
+	}
+	return true
 }
 
 // sameReplyText compares two reply bodies ignoring line endings and surrounding whitespace.
