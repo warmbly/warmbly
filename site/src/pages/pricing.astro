@@ -15,7 +15,8 @@ import SuppressionScene from '../components/scenes/pricing/SuppressionScene.astr
 import { plans, agencyPlans, matrix, pricingFaq as faq, Y, N, premiumPoolSizes, premiumPoolBlock, premiumPoolYearlyMonths, premiumPoolFacts, usd, count } from '../lib/plans';
 import { softwareApplicationJsonLd } from '../lib/product';
 import ProviderMarks from '../components/ProviderMarks.astro';
-import { MAILBOXES_PER_DOMAIN, channelList, mailboxPrice, mailboxPriceRange, money, sellsMailboxes, socialPrice } from '../lib/addons';
+import SocialMarks from '../components/SocialMarks.astro';
+import { MAILBOXES_PER_DOMAIN, channelList, mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialPrice } from '../lib/addons';
 import { calc, CLIENTS_DEFAULT, CLIENTS_MAX, CLIENTS_MIN, DAYS_A_MONTH, type CalcPlan, type RegularPlan } from '../lib/agencyCalc';
 
 
@@ -110,6 +111,7 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
             )}
           </div>
           <div class="mt-2 text-[14px] text-slate-600"><span class="font-medium text-slate-900">{p.sends}</span> cold emails a day{p.perDay !== null && <span class="text-slate-400">, up to {(p.perDay * DAYS_A_MONTH).toLocaleString('en-US')} a month</span>}</div>
+          {p.included && <div class="mt-3"><a href="#premium-pool" class="inline-flex h-6 items-center gap-1.5 rounded-full bg-amber-50 px-2.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/70 transition-colors hover:bg-amber-100"><Icon name="flame" size={12} />{p.included}</a></div>}
           <a href={p.href} class={`mt-5 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${p.featured ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50'}`}>
             {p.price !== null ? 'Get started' : 'Talk to sales'}
           </a>
@@ -143,6 +145,7 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
                 <div class="mt-1 h-5 text-[12.5px] text-slate-400">
                   {p.price !== null ? <span class="plan-note" data-monthly="billed monthly" data-annual="billed yearly">billed yearly</span> : 'volume-based'}
                 </div>
+                <div class="mt-3 h-6">{p.included && <a href="#premium-pool" class="inline-flex h-6 items-center gap-1.5 rounded-full bg-amber-50 px-2.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/70 transition-colors hover:bg-amber-100"><Icon name="flame" size={12} />{p.included}</a>}</div>
                 <a href={p.href} class={`mt-4 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${p.featured ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50'}`}>
                   {p.price !== null ? 'Get started' : 'Talk to sales'}
                 </a>
@@ -159,7 +162,7 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
               </tr>
               {section.rows.map((row) => (
                 <tr class="transition-colors hover:bg-slate-50/60">
-                  <td class="sticky left-0 z-[1] border-t border-slate-100 bg-white px-4 md:px-6 py-3.5 text-[14px] md:text-[14.5px] text-slate-700 md:static">{row[0]}{sellsMailboxes(row[0]) && <ProviderMarks class="ml-2" />}</td>
+                  <td class="sticky left-0 z-[1] border-t border-slate-100 bg-white px-4 md:px-6 py-3.5 text-[14px] md:text-[14.5px] text-slate-700 md:static">{row[0]}{sellsMailboxes(row[0]) && <ProviderMarks class="ml-2" />}{sellsSocial(row[0]) && <SocialMarks class="ml-2" />}</td>
                   {row.slice(1).map((cell, i) => (
                     <td class={`border-t border-slate-100 px-4 md:px-6 py-3.5 text-[14.5px] ${plans[i].featured ? 'bg-slate-50' : ''}`}>
                       {cell === Y ? <Icon name="check" size={15} class="text-slate-900" /> : cell === N ? <span class="text-slate-300">–</span> : <span class="text-slate-900">{cell}</span>}
@@ -203,7 +206,7 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
           <div class="mt-2 text-[14px] text-slate-600"><span class="font-medium text-slate-900">{p.poolLabel}</span> sends a month, shared by every client</div>
           <ul class="mt-5 flex-1 space-y-2">
             {p.features.map((f) => (
-              <li class="flex gap-2 text-[14px] leading-snug text-slate-600"><Icon name="check" size={15} class="mt-0.5 shrink-0 text-slate-900" /><span>{f}{sellsMailboxes(f) && <ProviderMarks class="ml-1.5" />}</span></li>
+              <li class="flex gap-2 text-[14px] leading-snug text-slate-600"><Icon name="check" size={15} class="mt-0.5 shrink-0 text-slate-900" /><span>{f}{sellsMailboxes(f) && <ProviderMarks class="ml-1.5" />}{sellsSocial(f) && <SocialMarks class="ml-1.5" />}</span></li>
             ))}
           </ul>
           <a href={p.href} class={`mt-6 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${p.featured ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50'}`}>

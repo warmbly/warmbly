@@ -2,7 +2,7 @@
 // its structured data and the markdown copies for agents cannot disagree.
 // Prices and volumes mirror web/src/lib/plans.ts.
 
-import { mailboxPrice, money } from './addons';
+import { mailboxPrice, money, socialLine, socialPrice } from './addons';
 
 // What a mailbox bought in the app costs a month on each plan tier.
 const boxes = (n: number) => `Mailboxes bought in the app at ${money(n)} each a month`;
@@ -18,19 +18,21 @@ export interface Plan {
   href: string;
   summary: string;
   featured?: boolean;
+  /** An add-on the plan includes, shown as a badge on its card. */
+  included?: string;
 }
 
 export const plans: Plan[] = [
   { name: 'Starter', price: 29, annual: 23, perDay: 150, sends: '150', href: 'https://app.warmbly.com/auth/register?plan=starter', summary: 'For small teams starting cold outreach.' },
   { name: 'Grow', price: 89, annual: 71, perDay: 3_000, sends: '3,000', href: 'https://app.warmbly.com/auth/register?plan=grow', summary: 'For teams sending from many mailboxes.' },
-  { name: 'Business', price: 329, annual: 263, perDay: 15_000, sends: '15,000', href: 'https://app.warmbly.com/auth/register?plan=business', summary: 'For established teams at real volume.', featured: true },
+  { name: 'Business', price: 329, annual: 263, perDay: 15_000, sends: '15,000', href: 'https://app.warmbly.com/auth/register?plan=business', summary: 'For established teams at real volume.', featured: true, included: '250 Premium pool slots' },
   { name: 'Enterprise', price: null, annual: null, perDay: null, sends: '15,000+', href: '/contact/?topic=sales', summary: 'Custom volume, contract and support.' },
 ];
 
 // Agency plans: one plan for every client workspace, sending from a shared monthly pool.
 export const agencyPlans = [
-  { name: 'Agency', price: 249, annual: 199, pool: 150_000, poolLabel: '150,000', href: 'https://app.warmbly.com/auth/register?plan=agency', summary: 'For agencies running outreach for a handful of clients or dozens.', features: ['Unlimited clients, no per-client fee', 'The CRM, the API and signed webhooks in every client workspace', 'Staff added to every client', 'Your logo, colour and portal domain on client pages', '$10 of shared AI each month', boxes(mailboxPrice.agency), 'Top-up packs: 50,000 sends for $85'] },
-  { name: 'Agency Pro', price: 599, annual: 479, pool: 500_000, poolLabel: '500,000', href: 'https://app.warmbly.com/auth/register?plan=agency-pro', summary: 'For agencies that sell outreach under their own brand.', featured: true, features: ['Everything in Agency', 'Team roles and the audit log in every client workspace', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers', '1,000 Premium pool slots, shared across clients', '$30 of shared AI each month', boxes(mailboxPrice.agencyPro), 'Top-up packs: 50,000 sends for $60'] },
+  { name: 'Agency', price: 249, annual: 199, pool: 150_000, poolLabel: '150,000', href: 'https://app.warmbly.com/auth/register?plan=agency', summary: 'For agencies running outreach for a handful of clients or dozens.', features: ['Unlimited clients, no per-client fee', 'The CRM, the API and signed webhooks in every client workspace', 'Staff added to every client', 'Your logo, colour and portal domain on client pages', '$10 of shared AI each month', boxes(mailboxPrice.agency), socialLine(socialPrice.agency), 'Top-up packs: 50,000 sends for $85'] },
+  { name: 'Agency Pro', price: 599, annual: 479, pool: 500_000, poolLabel: '500,000', href: 'https://app.warmbly.com/auth/register?plan=agency-pro', summary: 'For agencies that sell outreach under their own brand.', featured: true, features: ['Everything in Agency', 'Team roles and the audit log in every client workspace', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers', '1,000 Premium pool slots, shared across clients', '$30 of shared AI each month', boxes(mailboxPrice.agencyPro), socialLine(socialPrice.agencyPro), 'Top-up packs: 50,000 sends for $60'] },
   { name: 'Agency Scale', price: null, annual: null, pool: null, poolLabel: '1,000,000+', href: '/contact/?topic=sales', summary: 'For agencies sending at the largest volumes.', features: ['Everything in Agency Pro', 'Pool sized to your volume', 'Contract and support'] },
 ];
 
@@ -60,6 +62,7 @@ export const matrix: { group: string; rows: string[][] }[] = [
     group: 'Outreach',
     rows: [
       ['Sequences with branching', Y, Y, Y, Y],
+      ['LinkedIn and social steps', ...Array(4).fill(`${money(socialPrice.standard)} an account a month`)],
       ['Unified inbox with reply labels', Y, Y, Y, Y],
       ['Automations', Y, Y, Y, Y],
     ],

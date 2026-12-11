@@ -10,15 +10,16 @@ import FeatureGrid from '../components/FeatureGrid.astro';
 import OutboundSteps from '../components/OutboundSteps.astro';
 import AddonsShowcase from '../components/AddonsShowcase.astro';
 import ProviderMarks from '../components/ProviderMarks.astro';
-import { mailboxPrice, mailboxPriceRange, money, sellsMailboxes } from '../lib/addons';
+import SocialMarks from '../components/SocialMarks.astro';
+import { mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialLine, socialPrice } from '../lib/addons';
 import AutomationsShowcase from '../components/AutomationsShowcase.astro';
 import LeadFinderShowcase from '../components/LeadFinderShowcase.astro';
 
 
 // Agency plans, as on /pricing/#agencies.
 const agencyPlans = [
-  { name: 'Agency', price: '$249', annual: '$199', pool: '150,000', features: ['Unlimited clients, no per-client fee', 'Your logo, colour and portal domain', '$10 of shared AI each month', `Mailboxes at ${money(mailboxPrice.agency)} each a month`] },
-  { name: 'Agency Pro', price: '$599', annual: '$479', pool: '500,000', features: ['Everything in Agency', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers', `Mailboxes at ${money(mailboxPrice.agencyPro)} each a month`] },
+  { name: 'Agency', price: '$249', annual: '$199', pool: '150,000', features: ['Unlimited clients, no per-client fee', 'Your logo, colour and portal domain', '$10 of shared AI each month', `Mailboxes at ${money(mailboxPrice.agency)} each a month`, socialLine(socialPrice.agency)] },
+  { name: 'Agency Pro', price: '$599', annual: '$479', pool: '500,000', features: ['Everything in Agency', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers', '1,000 Premium pool slots, shared across clients', `Mailboxes at ${money(mailboxPrice.agencyPro)} each a month`, socialLine(socialPrice.agencyPro)] },
 ];
 
 // Mirrors web/src/lib/plans.ts — single source of truth.
@@ -43,6 +44,7 @@ const plans = [
       'Unlimited warmup',
       'Unlimited mailboxes',
       `Buy mailboxes in the app, ${money(mailboxPrice.standard)} each a month`,
+      socialLine(socialPrice.standard),
       'Unified inbox with reply detection',
       'Sequences that stop on reply',
       'Inbox placement monitoring',
@@ -77,6 +79,8 @@ const plans = [
     cta: 'Get started',
     href: 'https://app.warmbly.com/auth/register?plan=business',
     highlight: true,
+    // The Premium pool slots the plan includes (plans.premium_pool_included), shown as a badge.
+    included: '250 Premium pool slots included',
     sendsPerDay: 15000,
     save: '$792',
     meter: 91,
@@ -220,7 +224,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
          PRICING — annual default, premium segmented toggle
     ============================================================ -->
     <div class="container-page"><div class="h-px md:-mx-6 bg-slate-900/[0.06]"></div></div>
-    <section class="container-page pt-20 md:pt-28">
+    <section id="pricing" class="container-page pt-20 md:pt-28 scroll-mt-24">
       <div class="flex flex-wrap items-end justify-between gap-6">
         <div>
           <h2 class="max-w-3xl text-[36px] md:text-[58px] font-medium tracking-[-0.045em] leading-[1.04]">
@@ -228,7 +232,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
             <span class="text-slate-900"> Pay for what you send.</span>
           </h2>
           <p class="mt-5 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
-            The number on each card is daily send volume. Warmup, the unified inbox and analytics are in every paid plan, and the CRM and the API start on Grow.
+            The number on each card is daily send volume. Warmup, the unified inbox and analytics are in every paid plan, and the CRM and the API start on Grow. LinkedIn and social accounts run steps in the same campaigns, from ${socialPrice.standard} an account.
           </p>
         </div>
 
@@ -289,10 +293,16 @@ const softwareJsonLd = softwareApplicationJsonLd();
               <div class="mt-2 h-[3px] rounded-full bg-slate-100">
                 <span class={`block h-full rounded-full ${p.highlight ? 'bg-slate-900' : 'bg-slate-300'}`} style={`width:${p.meter}%`}></span>
               </div>
+              {/* Kept even when empty so every card's button sits on the same line. */}
+              <div class="mt-4 h-6">
+                {p.included && (
+                  <a href="/pricing/#premium-pool" class="inline-flex h-6 items-center gap-1.5 rounded-full bg-amber-50 px-2.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/70 transition-colors hover:bg-amber-100"><Icon name="flame" size={12} />{p.included}</a>
+                )}
+              </div>
 
               <a
                 href={p.href}
-                class={`mt-6 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${
+                class={`mt-4 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${
                   p.highlight
                     ? 'bg-slate-900 text-white hover:bg-slate-800'
                     : 'bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50 hover:ring-slate-300'
@@ -305,7 +315,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
                 {p.features.map((f) => (
                   <li class="flex items-start gap-2.5">
                     <Icon name="check" size={14} class="mt-[3px] shrink-0 text-slate-400" />
-                    <span>{f}{sellsMailboxes(f) && <ProviderMarks size={13} class="ml-1.5" />}</span>
+                    <span>{f}{sellsMailboxes(f) && <ProviderMarks size={13} class="ml-1.5" />}{sellsSocial(f) && <SocialMarks size={13} class="ml-1.5" />}</span>
                   </li>
                 ))}
               </ul>
@@ -347,7 +357,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
                   {a.features.map((f) => (
                     <li class="flex items-start gap-2.5">
                       <Icon name="check" size={14} class="mt-[3px] shrink-0 text-slate-400" />
-                      <span>{f}{sellsMailboxes(f) && <ProviderMarks size={13} class="ml-1.5" />}</span>
+                      <span>{f}{sellsMailboxes(f) && <ProviderMarks size={13} class="ml-1.5" />}{sellsSocial(f) && <SocialMarks size={13} class="ml-1.5" />}</span>
                     </li>
                   ))}
                 </ul>

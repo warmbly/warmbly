@@ -33,6 +33,10 @@ export const socialChannels = [
 export type SocialChannelId = (typeof socialChannels)[number]['id'];
 
 const channelNames = socialChannels.map((c) => c.name);
+/** A plan-card line about social accounts, at the plan's price. */
+export const socialLine = (n: number) => `LinkedIn and social steps, ${money(n)} an account a month`;
+/** A plan-card or comparison line about social accounts, which carries the five channel logos. */
+export const sellsSocial = (line: string) => /LinkedIn and social/.test(line);
 /** "LinkedIn, Instagram, WhatsApp, Telegram and Facebook" */
 export const channelList = `${channelNames.slice(0, -1).join(', ')} and ${channelNames[channelNames.length - 1]}`;
 
