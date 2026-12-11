@@ -8,9 +8,10 @@
 import { DashboardImage } from "@/components/ui/dashboard-image";
 import React from "react";
 import { useSearchParams } from "@/hooks/useSearchParams";
-import { CheckIcon, ExternalLinkIcon, MinusIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
+import { ExternalLinkIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
+import { groupScopes } from "@/lib/oauthScopes";
 
 import getAuthorizeDetails from "@/lib/api/client/app/oauth/getAuthorizeDetails";
 import authorizeConsent from "@/lib/api/client/app/oauth/authorizeConsent";
@@ -55,6 +56,46 @@ function redirectDestination(rawUrl: string): string {
     } catch {
         return "the app";
     }
+}
+
+function ScopeAreas({ scopes, muted = false }: { scopes: string[]; muted?: boolean }) {
+    const areas = groupScopes(scopes);
+    return (
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+            {areas.map((a) => (
+                <li key={a.key} className="flex items-start gap-2.5 px-3 py-2">
+                    <span
+                        className={cn(
+                            "mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+                            muted ? "bg-slate-50 text-slate-300" : "bg-sky-50 text-sky-600",
+                        )}
+                    >
+                        <a.icon className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                        <div className={cn("text-[12.5px] font-medium leading-6", muted ? "text-slate-400" : "text-slate-800")}>{a.title}</div>
+                        <div className="flex flex-wrap gap-1 pb-0.5">
+                            {a.abilities.map((ab) => (
+                                <span
+                                    key={ab.label}
+                                    className={cn(
+                                        "rounded px-1.5 py-0.5 text-[11px] leading-none",
+                                        muted
+                                            ? "bg-slate-50 text-slate-400"
+                                            : ab.sensitive
+                                              ? "bg-amber-50 text-amber-700 ring-1 ring-amber-200"
+                                              : "bg-slate-100 text-slate-600",
+                                    )}
+                                >
+                                    {ab.label}
+                                </span>
+                            ))}
+                        </div>
+                    </div>
+                </li>
+            ))}
+        </ul>
+    );
 }
 
 export default function OAuthConsentPage() {
@@ -208,14 +249,7 @@ export default function OAuthConsentPage() {
 
             <div className="px-6 py-5">
                 <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 mb-2">It will be able to</div>
-                <ul className="space-y-1.5">
-                    {info.scopes.map((s) => (
-                        <li key={s} className="flex items-start gap-2 text-[12.5px] text-slate-700">
-                            <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                            <span className="capitalize">{s.replace(/_/g, " ")}</span>
-                        </li>
-                    ))}
-                </ul>
+                <ScopeAreas scopes={info.scopes} />
                 {info.launch_campaigns && (
                     <label
                         className={cn(
@@ -245,17 +279,10 @@ export default function OAuthConsentPage() {
                 {info.withheld_scopes.length > 0 && (
                     <div className="mt-4">
                         <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 mb-2">Not included</div>
-                        <p className="mb-1.5 text-[11.5px] leading-relaxed text-slate-500">
+                        <p className="mb-2 text-[11.5px] leading-relaxed text-slate-500">
                             The app also asked for these, but your role in this workspace does not include them, so it will not get them.
                         </p>
-                        <ul className="space-y-1.5">
-                            {info.withheld_scopes.map((s) => (
-                                <li key={s} className="flex items-start gap-2 text-[12.5px] text-slate-400">
-                                    <MinusIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                                    <span className="capitalize">{s.replace(/_/g, " ")}</span>
-                                </li>
-                            ))}
-                        </ul>
+                        <ScopeAreas scopes={info.withheld_scopes} muted />
                     </div>
                 )}
             </div>

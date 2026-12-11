@@ -53,7 +53,7 @@ type ConsentInfo struct {
 	RedirectURI string `json:"redirect_uri"`
 	// Scopes is what approving grants: the request narrowed to the approving member's role.
 	Scopes []string `json:"scopes"`
-	// WithheldScopes were requested but fall outside the member's role, so they are not granted.
+	// WithheldScopes were requested and an app may hold them, but the member's role does not cover them.
 	WithheldScopes []string `json:"withheld_scopes"`
 	State          string   `json:"state"`
 	// OrganizationName is the workspace that receives the grant.
@@ -95,7 +95,8 @@ func launchOffered(app *models.OAuthApplication, requested uint64) bool {
 func grantableScopes(app *models.OAuthApplication, requested, roleCap uint64, launch bool) (granted, withheld uint64) {
 	base := requested &^ LaunchScope
 	granted = base & roleCap & models.AppGrantableScopes
-	withheld = base &^ granted
+	// Withheld names only what the member's role holds back; a scope no app can hold is never offered.
+	withheld = base & models.AppGrantableScopes &^ granted
 	if launch && launchOffered(app, requested) && roleCap&LaunchScope != 0 {
 		granted |= LaunchScope
 	}
