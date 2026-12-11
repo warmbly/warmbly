@@ -15,6 +15,7 @@ export const featureList = [
   'Email warmup in a shared pool of real mailboxes, starting at 10 emails a day and ramping by one a day to 40',
   'Spam placement measured at Gmail, Outlook and Yahoo, with quarantine for complaints, bounces and tampering',
   'Unlimited mailboxes and unlimited warmup on every paid plan',
+  'A Premium pool of established Google and Microsoft mailboxes that meet a 90% inbox-rate bar: 250 slots included on Business, 1,000 on Agency Pro, and an add-on on every other paid plan',
   'Google Workspace, Microsoft 365 and any IMAP/SMTP mailbox',
   `Domains and Google Workspace or Microsoft 365 mailboxes bought in the app, set up and connected with warmup on, at ${mailboxPriceLadder}, with domains at cost`,
   'Multi-step sequences with branching, sending windows and per-mailbox daily caps (50 a day by default)',
@@ -38,6 +39,7 @@ export const keyFacts: [string, string][] = [
   ['Hosted price', 'From $29 a month (Starter, 150 cold emails a day). 20% off yearly. No per-seat or per-mailbox fees.'],
   ['Mailboxes', 'Unlimited on every paid plan, under fair use of one mailbox per daily email the plan includes.'],
   ['Warmup', 'Unlimited on every paid plan, in the Regular pool. Starts at 10 a day, adds one a day, tops out at 40; most mailboxes settle in 3 to 6 weeks.'],
+  ['Premium pool', `A second warmup pool for established Google and Microsoft mailboxes with a 90% inbox rate at Google, Microsoft and Yahoo. Business includes 250 slots and Agency Pro 1,000 shared across clients; any other paid plan buys a size, from 250 slots for $149 a month. It does not guarantee inbox placement. Details at ${SITE}/pricing/#premium-pool.`],
   ['Free trial', '14 days, no card: two mailboxes warming in the free pool and 20 cold emails a day.'],
   ['Mailbox providers', 'Google Workspace and Gmail, Microsoft 365 and Outlook, and any IMAP/SMTP server.'],
   ['Default sending limit', '50 cold emails a day per mailbox, adjustable.'],
@@ -60,7 +62,7 @@ export function planLines(): string[] {
   const self = plans.map((p) =>
     p.price === null
       ? `- ${p.name}: custom price, ${p.sends} cold emails a day. ${p.summary}`
-      : `- ${p.name}: ${money(p.price)}/month, or ${money(p.annual!)}/month billed yearly. ${p.sends} cold emails a day. ${p.summary}`,
+      : `- ${p.name}: ${money(p.price)}/month, or ${money(p.annual!)}/month billed yearly. ${p.sends} cold emails a day.${p.included ? ` ${p.included} included.` : ''} ${p.summary}`,
   );
   const agency = agencyPlans.map((p) =>
     p.price === null
