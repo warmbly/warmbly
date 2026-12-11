@@ -54,6 +54,10 @@ type Fake struct {
 	social *fakeSocial
 	// linkPage builds a link session URL when a stand-in consent page is served.
 	linkPage func(sessionID string) string
+	// linked holds the mailbox links of the linked-workspace section.
+	linked *fakeLinked
+	// mailboxLinkPage builds a mailbox link session URL when a stand-in consent page is served.
+	mailboxLinkPage func(sessionID string) string
 }
 
 type fakeQuote struct {
@@ -151,6 +155,7 @@ func NewFake() *Fake {
 		settings:   PartnerSettings{RegistrantNotices: "registrar", DMARCPolicyDefault: "none"},
 		balance:    250_000_000,
 		social:     newFakeSocial(),
+		linked:     newFakeLinked(),
 	}
 }
 

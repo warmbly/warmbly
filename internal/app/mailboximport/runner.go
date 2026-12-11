@@ -210,6 +210,29 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		}
 	}
 
+	// A brokered vendor row has no credentials at all: its vendor gets the domain onto a grant, or it waits.
+	if p.VendorConnectionID != nil && p.VendorBrokered && p.GrantID == nil {
+		cause := causeMicrosoftSignin
+		if p.VendorProvider == models.GrantProviderGoogle {
+			cause = causeGoogleSignin
+		}
+		auth := s.authorizeVendorRow(rowCtx, w, p, cause, existing == nil)
+		switch {
+		case auth.GrantID != nil:
+			p.GrantID, p.AuthMethod, p.Signin = auth.GrantID, models.MailAuthDelegated, false
+		case auth.Pending:
+			s.finish(ctx, w, models.ImportRowNeedsSignin, cause, causeVendorAuthorizing, authorizingMessage(auth, cause, domainOf(w.Email)), nil, true)
+			return
+		default:
+			msg := auth.Message
+			if msg == "" {
+				msg = "Waiting for someone to sign in as this mailbox."
+			}
+			s.finish(ctx, w, models.ImportRowNeedsSignin, cause, cause, msg, nil, true)
+			return
+		}
+	}
+
 	// A vendor row learns its credentials only now, and is judged like a file row.
 	if p.VendorConnectionID != nil && p.SMTP == nil && !p.Signin && p.GrantID == nil {
 		resolved, cause, problem := s.resolveVendorRow(rowCtx, w, p)

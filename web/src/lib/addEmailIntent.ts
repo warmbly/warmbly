@@ -5,6 +5,8 @@ export interface AddEmailIntent {
     view: "pick" | "bulk" | "vendor";
     /** The vendor account the import starts on. */
     vendorConnectionId?: string;
+    /** Open on that account's mailboxes rather than the account step. */
+    startOnPick?: boolean;
 }
 
 let pending: AddEmailIntent | null = null;

@@ -381,6 +381,8 @@ func Run(
 	// The development simulator's stand-in for GraphKit's link page; not found anywhere else.
 	v1.GET("/social/sandbox/link/:session", m.PublicIPRateLimitMiddleware(), h.SocialSandboxLink)
 	v1.POST("/social/sandbox/link/:session", m.PublicIPRateLimitMiddleware(), h.SocialSandboxLink)
+	v1.GET("/emails/vendors/graphkit/sandbox/link/:session", m.PublicIPRateLimitMiddleware(), h.GraphKitVendorSandboxLink)
+	v1.POST("/emails/vendors/graphkit/sandbox/link/:session", m.PublicIPRateLimitMiddleware(), h.GraphKitVendorSandboxLink)
 
 	// The branded dashboard on a verified agency portal domain: its brand, and the challenge its sign-in embeds.
 	v1.GET("/auth/portal", m.PublicIPRateLimitMiddleware(), h.PortalInfo)
@@ -914,6 +916,9 @@ func Run(
 			{
 				mailboxVendors.GET("/catalog", h.ListMailboxVendorCatalog)
 				mailboxVendors.POST("", h.CreateMailboxVendor)
+				mailboxVendors.POST("/graphkit/link", h.StartGraphKitVendorLink)
+				mailboxVendors.POST("/graphkit/link/complete", h.CompleteGraphKitVendorLink)
+				mailboxVendors.PUT("/:id/auto-add", h.SetMailboxVendorAutoAdd)
 				mailboxVendors.PATCH("/:id", h.UpdateMailboxVendor)
 				mailboxVendors.DELETE("/:id", h.DeleteMailboxVendor)
 				mailboxVendors.POST("/:id/reconnect", h.ReconnectMailboxVendorMailboxes)

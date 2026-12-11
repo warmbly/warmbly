@@ -54,6 +54,13 @@ func (s *Service) AuthorizeMailbox(ctx context.Context, r mailboximport.VendorAu
 		return DomainAuthorization{}
 	}
 	domain := strings.ToLower(r.Email[at+1:])
+	c, xerr := s.get(ctx, r.OrgID, r.ConnectionID)
+	if xerr != nil {
+		return DomainAuthorization{Pending: xerr.Code == errx.Internal}
+	}
+	if c.Vendor == mailvendor.VendorGraphKit {
+		return s.authorizeLinked(ctx, r, c)
+	}
 	if s.grants != nil {
 		if g, err := s.grants.GrantFor(ctx, r.OrgID, r.Provider, domain); err == nil && g != nil {
 			return DomainAuthorization{GrantID: &g.ID, Domain: true}

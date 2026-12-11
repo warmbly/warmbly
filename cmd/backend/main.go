@@ -2330,6 +2330,10 @@ func main() {
 			Cache:     cache,
 			NewClient: sandboxVendors,
 		})
+		// A linked GraphKit workspace is a vendor that runs on the store's GraphKit connection.
+		vendorConnService.WireGraphKit(storeService)
+		storeService.WireLinkedMailboxes(vendorConnService)
+		delegationService.WirePurchasedTokens(partner.TokenRouter{Linked: vendorConnService, Fallback: storeService})
 		// A client names its own vendor account on a connect link.
 		if connectLinkService != nil {
 			connectLinkService.WireVendors(vendorConnService)
@@ -2405,6 +2409,7 @@ func main() {
 			sendingDomainService.WireVendors(vendorConnService)
 		}
 		go vendorConnService.StartReconnect(ctx)
+		go vendorConnService.StartGraphKitAutoAdd(ctx)
 		go mailboxImportService.Start(ctx)
 		tasksService.SetAISearch(aiSearch)
 		// Research-mode AI variables run a bounded web-research agent over the
@@ -2619,7 +2624,7 @@ func main() {
 		partnerService.WireMailboxes(partnerMailboxes)
 		if delegationService != nil {
 			// One token source for purchased Google mailboxes: a partner's callback for what it attached, else the store.
-			tokens := partner.TokenRouter{Partners: partnerService}
+			tokens := partner.TokenRouter{Partners: partnerService, Linked: vendorConnService}
 			if storeService != nil {
 				tokens.Fallback = storeService
 			}

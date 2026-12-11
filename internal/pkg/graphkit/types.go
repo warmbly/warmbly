@@ -692,6 +692,9 @@ const (
 	EventSocialMessageReceived    = "social.message.received"
 	EventSocialMessageSent        = "social.message.sent"
 	EventSocialInvitationAccepted = "social.invitation.accepted"
+	// A linked workspace for mailboxes: the link coming and going, and one of its mailboxes changing.
+	EventMailboxLinkUpdated   = "mailbox_link.updated"
+	EventLinkedMailboxUpdated = "linked_mailbox.updated"
 )
 
 // Pagination is the list cursor.

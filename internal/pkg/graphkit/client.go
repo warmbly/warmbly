@@ -102,6 +102,7 @@ type API interface {
 	Balance(ctx context.Context) (*PartnerBalance, error)
 
 	SocialAPI
+	MailboxLinkAPI
 }
 
 // Client is the HTTP implementation of API.
