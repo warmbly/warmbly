@@ -12,7 +12,7 @@ import AddonsShowcase from '../components/AddonsShowcase.astro';
 import ProviderMarks from '../components/ProviderMarks.astro';
 import SocialMarks from '../components/SocialMarks.astro';
 import ChannelMark from '../components/scenes/social/Mark.astro';
-import { mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialLine, socialPrice } from '../lib/addons';
+import { mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialLine, socialPrice, socialPriceRange } from '../lib/addons';
 import AutomationsShowcase from '../components/AutomationsShowcase.astro';
 import LeadFinderShowcase from '../components/LeadFinderShowcase.astro';
 
@@ -163,7 +163,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
           Star on GitHub
         </a>
       </div>
-      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month</a> · <SocialMarks size={12} class="mr-1" /><a href="/social/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Social from ${socialPrice.standard} an account</a></p>
+      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month</a> · <SocialMarks size={12} class="mr-1" /><a href="/social/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Social from {socialPriceRange} an account a month</a></p>
     </div>
 
     <div class="container-page mt-14 md:mt-20">
@@ -233,7 +233,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
             <span class="text-slate-900"> Pay for what you send.</span>
           </h2>
           <p class="mt-5 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
-            The number on each card is daily send volume. Warmup, the unified inbox and analytics are in every paid plan, and the CRM and the API start on Grow. LinkedIn and social accounts run steps in the same campaigns, from ${socialPrice.standard} an account.
+            The number on each card is daily send volume. Warmup, the unified inbox and analytics are in every paid plan, and the CRM and the API start on Grow. LinkedIn and social accounts run steps in the same campaigns, from {socialPriceRange} an account a month.
           </p>
         </div>
 

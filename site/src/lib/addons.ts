@@ -22,6 +22,8 @@ export const DOMAIN_EXTENSIONS = ['.com', '.co', '.io', '.net', '.org', '.ai'];
 
 /** USD per connected social account per month, by plan. */
 export const socialPrice = { standard: 49, agency: 32, agencyPro: 19 };
+/** "$19 to $49". */
+export const socialPriceRange = `${money(socialPrice.agencyPro)} to ${money(socialPrice.standard)}`;
 
 export const socialChannels = [
   { id: 'linkedin', name: 'LinkedIn' },
