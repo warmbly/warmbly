@@ -194,7 +194,9 @@ One vendor account lists up to 10,000 mailboxes.
 
 ### Link a GraphKit workspace
 
-GraphKit takes no API key. When this instance is connected to GraphKit, its card sits above the other vendors: choose **Link GraphKit**, pick your workspace on GraphKit's page and approve Warmbly. GraphKit sends you back to **Mailboxes** with the workspace's mailboxes already listed, so you only pick and import.
+Unlike the other vendors, you paste no API key here: you link the workspace on GraphKit's own page. Choose **Link GraphKit**, pick your workspace on GraphKit's page and approve Warmbly. GraphKit sends you back to **Mailboxes** with the workspace's mailboxes already listed, so you only pick and import.
+
+The instance itself still has to be connected to GraphKit, once, by its operator. That is already done on Warmbly Cloud. On a self-hosted instance it is the **Connect GraphKit** button in the admin panel under **Setup and health > Integrations** (see [connecting GraphKit](../development/configuration.mdx#connecting-graphkit)); the operator does not need to contact GraphKit for a key. Until then, the GraphKit card is not shown at all: the vendor list offers only the vendors that take an API key, and **Buy new mailboxes** shows with a lock, with the steps for an instance admin and a note to send the operator for everyone else.
 
 - **No passwords and no sign-ins.** Google mailboxes connect with access GraphKit grants Warmbly through its own Gmail-only service account on your domains, and Microsoft mailboxes connect through tenant-wide consent for Warmbly's Microsoft app. Nobody signs in as a mailbox, and no password is read or stored.
 - **Some mailboxes show Authorizing.** A mailbox GraphKit is still authorizing (a new domain, or a Microsoft tenant waiting for consent) can be imported anyway. Its row waits as **Authorizing** and connects on its own when GraphKit finishes.

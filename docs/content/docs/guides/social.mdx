@@ -186,7 +186,17 @@ Contacts' handles and consent bases, and saved LinkedIn searches, travel in a [w
 
 ## Self-hosted instances
 
-Social accounts are available when the instance has a GraphKit connection, set in the admin panel or by environment, the same one the [store](./buy-mailboxes.mdx) uses. Without one, **Settings > Social accounts** says it is not set up. An instance that charges nothing for the store charges nothing for social accounts either, and the settings page, the connect window and each account say that the account is not charged.
+Social accounts are available when the instance is connected to GraphKit, the same connection the [store](./buy-mailboxes.mdx#self-hosted-instances) uses. Without one, **Settings > Social accounts** says it is not set up.
+
+You do not need to contact GraphKit for an API key. The operator connects the instance once:
+
+1. In the admin panel, open **Setup and health > Integrations** and select **Connect GraphKit** on the **Domains and mailboxes (GraphKit)** card. Tick **Sandbox (test key)** first to try it with a test key.
+2. Sign in to GraphKit, or create a free account.
+3. Pick or create an organization you administer and select **Allow**.
+
+The API key is set up for you, and so is the webhook when the backend has a public `https` address. To paste a key instead, choose **Paste an API key instead** on the card and create the key in GraphKit under **Organization > Developers > Infrastructure API**, or set `GRAPHKIT_API_KEY`. See [connecting GraphKit](../development/configuration.mdx#connecting-graphkit).
+
+GraphKit charges each connected social account to the organization's prepaid balance at GraphKit's price (see [graphkit.com/pricing](https://graphkit.com/pricing)); the balance is topped up by card in GraphKit under **Billing > Balance**, and a sandbox (`gk_test_...`) key comes with free test credit. The prices this instance charges its own workspaces are separate and set in the admin panel. An instance that charges nothing for the store charges nothing for social accounts either, and the settings page, the connect window and each account say that the account is not charged.
 
 ## Related guides
 

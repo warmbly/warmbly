@@ -518,9 +518,19 @@ Buying new domains and mailboxes can be paused for a while. When it is, **Buy ne
 
 ## Self-hosted instances
 
-On a self-hosted instance, buying needs one thing from the operator: a GraphKit API key. Until it is added, **Buy new mailboxes** shows with a lock under **Add account**, and the buy page says a key is needed. An instance admin gets a button to **Setup and health > Integrations** in the admin panel, where the key goes; anyone else can copy a short note asking their operator to add it. The operator can set `GRAPHKIT_API_KEY` in the environment instead, which takes precedence. See [configuration](../development/configuration.mdx#adding-the-key-in-the-admin-panel). The locked state is shown only on an instance whose `DEPLOYMENT_MODE` is self-hosted (or that falls back to it with `BILLING_PROVIDER=none`); a hosted instance without a key shows no store at all.
+On a self-hosted instance, buying needs one thing from the operator: the instance connected to a GraphKit organization. You do not need to contact GraphKit to get a key; the operator connects it in a minute:
 
-On instance that does not bill its users, the self-host default, no plan is needed to buy, so the plan rules on this page do not apply. The operator sets the mailbox price and any markup on domains, and decides whether workspaces pay: on an instance that does not bill its users, workspaces are charged nothing and the operator's own account pays for every domain and mailbox. See [configuration](../development/configuration.mdx#domain-and-mailbox-store).
+1. In the admin panel, open **Setup and health > Integrations** and select **Connect GraphKit** on the **Domains and mailboxes (GraphKit)** card. Tick **Sandbox (test key)** first to try it with a test key.
+2. Sign in to GraphKit, or create a free account.
+3. Pick or create an organization you administer and select **Allow**.
+
+You are sent back to the admin panel with the store on. The API key is stored for you, and the webhook is registered for you when the backend has a public `https` address; without one, purchases still update, by polling every minute. To use a key you already have, choose **Paste an API key instead** on the card (keys are under **Organization > Developers > Infrastructure API** on [app.graphkit.com](https://app.graphkit.com)), or set `GRAPHKIT_API_KEY` in the environment, which takes precedence. See [connecting GraphKit](../development/configuration.mdx#connecting-graphkit).
+
+**What it costs the operator.** GraphKit charges the connected organization's prepaid balance, topped up by card in GraphKit under **Billing > Balance**: domains at cost, and mailboxes and social accounts at GraphKit's prices, listed on [graphkit.com/pricing](https://graphkit.com/pricing). A sandbox (`gk_test_...`) key comes with free test credit, so you can try a purchase end to end without buying anything real.
+
+Until the instance is connected, **Buy new mailboxes** shows with a lock under **Add account**, and the buy page says the instance is not set up for it yet. An instance admin gets the steps and a **Connect GraphKit** button that opens **Setup and health > Integrations** in the admin panel; anyone else can copy a short note asking their operator to connect it. The locked state is shown only on an instance whose `DEPLOYMENT_MODE` is self-hosted (or that falls back to it with `BILLING_PROVIDER=none`); a hosted instance without a connection shows no store at all.
+
+On an instance that does not bill its users, the self-host default, no plan is needed to buy, so the plan rules on this page do not apply. The operator sets the mailbox price and any markup on domains, and decides whether workspaces pay: on an instance that does not bill its users, workspaces are charged nothing and the operator's GraphKit balance pays for every domain and mailbox. See [configuration](../development/configuration.mdx#domain-and-mailbox-store).
 
 </Fold>
 
