@@ -756,7 +756,6 @@ func (s *Service) applySettings(ctx context.Context, orgID uuid.UUID, userID str
 func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID string, accountID uuid.UUID, p payload, st models.MailboxImportSettings, rename bool) string {
 	upd := models.UpdateEmail{
 		CampaignLimit: st.DailyLimit, MinWaitTime: st.MinWait, ReplyTo: st.ReplyTo, Timezone: st.Timezone,
-		WarmupBase: st.WarmupStart, WarmupMax: st.WarmupMax, WarmupIncrease: st.WarmupIncrease, WarmupReplyRate: st.WarmupReplyRate,
 	}
 	if rename && p.NameGiven && p.Name != "" {
 		upd.Name = &p.Name
@@ -777,9 +776,23 @@ func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID stri
 			upd.Tags = union(current.Tags, tagIDs)
 		}
 	}
-	if !emptyUpdate(upd) {
+	if upd.Name != nil || upd.SignaturePlain != nil || upd.CampaignLimit != nil || upd.MinWaitTime != nil ||
+		upd.ReplyTo != nil || upd.Timezone != nil || upd.Tags != nil {
 		if _, xerr := s.emails.Update(ctx, orgID.String(), userID, accountID.String(), &upd); xerr != nil {
-			notes = append(notes, "Settings not applied: "+xerr.Message)
+			notes = append(notes, settingsFailure("Mailbox settings could not be saved.", xerr))
+		}
+	}
+	// Save the ramp independently so an unrelated field cannot discard it.
+	if st.WarmupStart != nil || st.WarmupMax != nil || st.WarmupIncrease != nil || st.WarmupReplyRate != nil {
+		warmup := models.UpdateEmail{
+			WarmupBase: st.WarmupStart, WarmupMax: st.WarmupMax,
+			WarmupIncrease: st.WarmupIncrease, WarmupReplyRate: st.WarmupReplyRate,
+		}
+		if _, xerr := s.emails.Update(ctx, orgID.String(), userID, accountID.String(), &warmup); xerr != nil {
+			notes = append(notes, settingsFailure("Warmup settings could not be saved.", xerr))
+			if st.Warmup != nil && *st.Warmup {
+				return strings.Join(append(notes, "The import did not start warmup."), " ")
+			}
 		}
 	}
 	if st.Warmup != nil {
@@ -789,19 +802,24 @@ func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID stri
 		}
 		if _, xerr := s.emails.SetWarmupLifecycle(ctx, orgID.String(), accountID.String(), action); xerr != nil {
 			if *st.Warmup {
-				notes = append(notes, "Warmup not started: "+xerr.Message)
+				notes = append(notes, settingsFailure("Warmup could not start.", xerr))
+			} else {
+				notes = append(notes, settingsFailure("Warmup could not be turned off.", xerr))
 			}
 		} else if *st.Warmup && s.warmup != nil {
-			_ = s.warmup.EnsureWarmupScheduled(ctx, accountID)
+			if err := s.warmup.EnsureWarmupScheduled(ctx, accountID); err != nil {
+				log.Warn().Err(err).Str("account_id", accountID.String()).Msg("mailbox import: scheduling warmup failed")
+			}
 		}
 	}
 	return strings.Join(notes, " ")
 }
 
-func emptyUpdate(u models.UpdateEmail) bool {
-	return u.Name == nil && u.SignaturePlain == nil && u.CampaignLimit == nil && u.MinWaitTime == nil &&
-		u.ReplyTo == nil && u.Timezone == nil && u.WarmupBase == nil && u.WarmupMax == nil &&
-		u.WarmupIncrease == nil && u.WarmupReplyRate == nil && u.Tags == nil
+func settingsFailure(message string, xerr *errx.Error) string {
+	if xerr.Code == errx.Internal && !xerr.Public {
+		return message
+	}
+	return joinNote(message, xerr.Message)
 }
 
 // resolveTags turns tag names from the file into the workspace's tag ids,

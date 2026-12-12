@@ -137,8 +137,8 @@ Resource IDs on email, campaign and contact routes must be UUIDs. Email `tags` a
 | `duplicate_header` | `Authorization`, `X-Warmbly-Token`, `Idempotency-Key` or `Origin` was sent on more than one header line |
 | `invalid_lead_status` | `POST /contacts/search` or `POST /contacts/export` was given a `lead_status` that is not one of the documented values |
 | `invalid_sort_by` | `POST /contacts/search`, `POST /contacts/export` or a bulk action's `all` selection was given a `sort_by` of the form `custom:<key>` whose key could never be a custom-field name (letters, numbers, underscores, spaces or dashes) |
-| `invalid_column`, `duplicate_column`, `too_many_columns`, `invalid_sort` | `PUT /me/views/:view` was given a column id that view cannot render, the same column twice, more than 64 columns, or a sort that names neither a sortable contact column nor a well-formed `custom:<key>` (`unibox_rail` has no columns or sort at all) |
-| `invalid_layout` | `PUT /me/views/:view` was given a `layout` on a view that has none, or a `unibox_rail` layout with an unknown field, an empty or over-long key (200 bytes), more than 500 keys in a list or 32 sections, or a favorite name over 40 characters |
+| `invalid_column`, `duplicate_column`, `too_many_columns`, `invalid_sort` | `PUT /me/views/:view` was given a column id that view cannot render, the same column twice, more than 64 columns, or a sort that names neither a sortable contact column nor a well-formed `custom:<key>`. The `unibox_rail` and `mailbox_import` views have no columns or sort |
+| `invalid_layout` | `PUT /me/views/:view` was given a `layout` on a view that has none, an unknown layout field or an invalid value. For `mailbox_import`, warmup numbers must be integers from 0 to 100 and the start cannot exceed the maximum. For `unibox_rail`, keys must be nonempty and at most 200 bytes, with up to 500 keys per list, 32 sections and 40 characters per favorite name |
 | `invalid_mail_host` | `POST /contacts/search`, `POST /contacts/export` or a bulk action's `all` selection was given a `mail_hosts` entry that is not a documented provider value |
 | `invalid_engagement` | `POST /contacts/search` or `POST /contacts/export` was given an `engagement` that is not one of the documented values |
 | `lead_filter_requires_campaign` | `lead_status` or `engagement` was set without exactly one `campaign_ids` entry; both filters describe a contact inside one campaign |
@@ -1308,7 +1308,7 @@ Returned when the requested resource doesn't exist.
 
 | `code` | Meaning |
 |--------|---------|
-| `unknown_view` | `/me/views/:view` was given a view name other than `contacts`, `campaign_leads` or `unibox_rail` |
+| `unknown_view` | `/me/views/:view` accepts `contacts`, `campaign_leads`, `unibox_rail` and `mailbox_import` |
 | `app_attest_unavailable` | `POST /auth/app-attest/challenge` or `/keys` on an instance with App Attest off. See [App Attest refusals](#app-attest-refusals) |
 | `lead_cc_contact_not_found` | [Set a lead's CC](./reference/campaigns.mdx#set-a-leads-cc) named a contact that is not in the workspace |
 | `slack_not_connected` | A [Slack](../guides/slack.mdx) route was called for a workspace that has not connected Slack, or whose connection was removed. Connect it under **Integrations > Slack** |

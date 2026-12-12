@@ -82,6 +82,8 @@ These checks use existing grants on hosted and self-hosted instances and need no
 
 ### Inbox vendor imports
 
+Set `options.settings.warmup` to `true` to start warmup as each mailbox connects. The import saves any supplied `warmup_start`, `warmup_max`, `warmup_increase` and `warmup_reply_rate` before starting. If that save fails, the row's `message` explains why warmup did not start. Omitting `warmup` leaves the mailbox's warmup state unchanged.
+
 These routes import mailboxes from an [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) connection the workspace already holds, and follow the import to the end. They take no credential: the vendor key stays sealed on the connection, and each mailbox's password is read from the vendor as its row is worked. Making, changing and removing the connection stays in the dashboard (see [JWT only](#jwt-only)). For session callers the matching organization permission is **Manage mailboxes**. A key limited to some mailboxes is refused with `403` `api_key_mailbox_limited`, because an import reaches the whole workspace.
 
 | Method | Path | API Permission |
@@ -1043,7 +1045,10 @@ Alongside them, `api_url` is this API's own public base (for a copyable example 
 - `POST /getaway` (websocket bootstrap)
 - `GET /realtime/info`
 - `GET /me/danger-zone`, `POST /me/danger-zone/delete`, `DELETE /me/danger-zone/delete`
-- `GET /me/views/:view`, `PUT /me/views/:view`, `DELETE /me/views/:view` (the signed-in member's own column layout and sort for a dashboard list in the current workspace; `view` is `contacts` or `campaign_leads`, or `unibox_rail` for the unibox scope rail, which saves a `layout` of `favorites`, `hidden`, `order` and `section_order` instead of columns. Personal to the session, so no API scope reaches it)
+- `GET /me/views/:view`, `PUT /me/views/:view` and `DELETE /me/views/:view` read, save and reset the signed-in member's preferences in the current workspace. These routes require a session.
+  - `contacts` and `campaign_leads` save the list columns and sort.
+  - `unibox_rail` saves a `layout` with `favorites`, `hidden`, `order` and `section_order`.
+  - `mailbox_import` saves a `layout` with the optional fields `warmup`, `warmup_start`, `warmup_max`, `warmup_increase` and `warmup_reply_rate`. The dashboard uses these to prefill the [next import](../guides/mailbox-import.mdx#settings-for-every-mailbox). Saving preferences alone leaves all mailboxes unchanged.
 - `GET /invitations`, `POST /invitations/accept`
 - All of `/organization/*` (create, switch, members, invitations, transfer ownership, avatar, danger zone)
   - `GET /organization/members` includes each member's `access_scope` (`workspace` or `restricted`) and `access` (`scope`, `campaign_folder_ids`, `campaign_ids`, `email_account_ids`); `GET /organization` carries the caller's own `access_scope` per workspace. `GET /organization/invitations` carries each invitation's `access`. It lists pending invitations; with `?include_expired=true` it also lists the 50 most recently expired, each marked `"expired": true`, so they can be sent again by inviting the same address. Any other value returns `400`

@@ -331,7 +331,17 @@ The dialog sets these for every mailbox the import connects or updates. A mapped
 - warmup, with its start, maximum, daily increase and reply rate
 - reply-to, signature and time zone
 
-Warmup has three choices. **As each row says** (the default) uses the file's warmup column, such as Instantly's `Warmup Enabled`, and leaves warmup as it is on a row without one, so a new mailbox starts without it. **On** starts warmup on every mailbox except rows whose column says no. **Off** turns it off on every mailbox the import connects or updates and ignores every warmup column in the file. An import from an inbox vendor or an administrator grant has no file, so its default is **Leave as it is**.
+The first time you edit **Start**, **Max**, **Daily increase** or **Reply rate** in the dialog, Warmbly selects **On**. It saves your values and starts warmup as each mailbox connects, including mailboxes that need a later sign-in. Choose **Skip** for already connected mailboxes if you only want to warm up new ones.
+
+Warmbly shows your saved warmup choice and any custom values under **Settings for every mailbox** before you import. These preferences follow your account across devices in this workspace and apply to files, pasted lists, inbox vendors and administrator grants. A teammate's imports, individual rows and drafts you close do not change them.
+
+When you change warmup settings, Warmbly remembers them once the import starts. For a one-time change, uncheck **Remember these warmup settings**. To clear your preference, choose **Reset warmup** and leave the checkbox checked when you start the import. This keeps your other batch settings intact.
+
+- **On** starts or resumes warmup on each mailbox the import connects or updates, except rows whose warmup column says no.
+- **As each row says** (the file default) follows the warmup column, such as Instantly's `Warmup Enabled`. Without a value, new mailboxes start with warmup off and existing ones keep their current state. Vendor and administrator grant imports call this **Leave as it is**. You can switch back to this choice after editing the numbers to save them without starting warmup across the batch.
+- **Off** turns warmup off for every mailbox the import connects or updates and ignores all warmup columns in the file.
+
+Warmbly saves warmup settings separately from other mailbox settings. If it cannot save the warmup values, the mailbox stays connected and the import reports the problem on that row without starting warmup.
 
 Tags are added to the ones a mailbox already has. A tag named in the `tags` column that does not exist yet is created. A setting that cannot be applied never fails its row: the mailbox is connected and the row's message says what did not apply. A value that cannot be read at all, such as text in a limit column, fails that row before it is tried. See [sending behavior](./sending-behavior.mdx) and [warmup](./warmup.mdx) for sensible values.
 
