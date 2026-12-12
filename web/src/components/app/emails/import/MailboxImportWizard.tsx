@@ -15,7 +15,6 @@ import type {
     ImportMapping,
     MailboxImportInput,
     MailboxImportPreview,
-    MailboxImportSettings,
     OnExisting,
 } from "@/lib/api/models/app/emails/MailboxImport";
 import { isAllowanceError } from "@/hooks/useMailboxOAuth";
@@ -29,6 +28,7 @@ import ReviewStep from "./ReviewStep";
 import RunStep from "./RunStep";
 import { dnsFollowUps, domainChoiceIssue, domainOptions, emptyPicks, type DomainPicks } from "./domainChoiceRules";
 import { Stepper, WizardPanes } from "./wizard";
+import useImportSettings from "./useImportSettings";
 
 type StepKey = "source" | "map" | "review" | "run";
 
@@ -70,7 +70,8 @@ export default function MailboxImportWizard({
     const [autoMapped, setAutoMapped] = React.useState(false);
 
     const [onExisting, setOnExisting] = React.useState<OnExisting>("update");
-    const [settings, setSettings] = React.useState<MailboxImportSettings>({});
+    const batch = useImportSettings();
+    const { settings } = batch;
     const [domainPicks, setDomainPicks] = React.useState<DomainPicks>(emptyPicks);
     const [dnsLeft, setDnsLeft] = React.useState(0);
     const [importId, setImportId] = React.useState<string | null>(initialImportId ?? null);
@@ -197,6 +198,8 @@ export default function MailboxImportWizard({
         }
         if (key === "map") return mappingProblem(mapping, sharedPassword) ?? previewError;
         if (key === "review") {
+            if (batch.loading) return "Loading your warmup preferences.";
+            if (batch.issue) return batch.issue;
             if (previewing) return "Still checking the list.";
             if (previewError) return previewError;
             if (importCount === 0) return "Nothing to import: no row is ready. Fix the issues above or change the columns.";
@@ -251,6 +254,7 @@ export default function MailboxImportWizard({
                     ...domainOptions(preview?.domains ?? [], domainPicks),
                 },
             });
+            batch.remember();
             setDnsLeft(dnsFollowUps(preview?.domains ?? [], domainPicks));
             setImportId(job.id);
             go("run");
@@ -277,7 +281,7 @@ export default function MailboxImportWizard({
         setSharedPassword("");
         setAutoMapped(false);
         setOnExisting("update");
-        setSettings({});
+        batch.startOver();
         setDomainPicks(emptyPicks());
         setDnsLeft(0);
         setImportId(null);
@@ -341,8 +345,7 @@ export default function MailboxImportWizard({
                         onEditMapping={() => go("map")}
                         onExisting={onExisting}
                         setOnExisting={setOnExisting}
-                        settings={settings}
-                        setSettings={setSettings}
+                        batch={batch}
                         domainPicks={domainPicks}
                         setDomainPicks={setDomainPicks}
                         onAllowance={onAllowance}
