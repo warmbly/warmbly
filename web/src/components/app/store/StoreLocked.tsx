@@ -1,4 +1,4 @@
-// The buy page while the instance has no GraphKit API key: what the store does, and how it gets switched on.
+// The buy page while the instance is not connected to GraphKit: what the store does, and how it gets switched on.
 import toast from "react-hot-toast/headless";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowUpRightIcon, CheckIcon, CopyIcon } from "lucide-react";
@@ -11,7 +11,7 @@ import StorePaused from "./StorePaused";
 export const STORE_SETUP_DOCS = "https://docs.warmbly.com/guides/buy-mailboxes/#self-hosted-instances";
 
 /** The note a member sends their operator; plain text so it pastes anywhere. */
-export const OPERATOR_MESSAGE = `Hi, could you add a GraphKit API key to our Warmbly instance? It lets us buy domains at cost and ready-to-send Google or Microsoft mailboxes that connect and start warming on their own. It goes in the admin panel under Setup and health > Integrations: ${STORE_SETUP_DOCS}`;
+export const OPERATOR_MESSAGE = `Hi, could you connect our Warmbly instance to GraphKit? It lets us buy domains at cost and ready-to-send Google or Microsoft mailboxes that connect and start warming on their own. It is the Connect GraphKit button in the admin panel under Setup and health > Integrations: ${STORE_SETUP_DOCS}`;
 
 const BENEFITS = [
     "Domains at cost, registered next to your main one",
@@ -21,8 +21,8 @@ const BENEFITS = [
 
 const STEPS = [
     "Open Setup and health, then Integrations, in the admin panel.",
-    "Paste your GraphKit API key and select Test connection.",
-    "Save. The webhook secret is optional and can be added later.",
+    "Select Connect GraphKit, then sign in or create a free GraphKit account.",
+    "Pick your organization and select Allow. The API key and webhook are set up for you.",
 ];
 
 export default function StoreLocked({ status }: { status: StoreStatus }) {
@@ -43,7 +43,7 @@ export default function StoreLocked({ status }: { status: StoreStatus }) {
                     <h1 id="store-locked-title" className="mt-3 text-[18px] font-semibold tracking-[-0.02em] text-slate-900">
                         Buy domains and mailboxes
                     </h1>
-                    <p className="mt-1 text-[12.5px] text-slate-500 leading-relaxed max-w-[46ch]">This instance isn't set up for it yet. To buy domains and mailboxes, add a GraphKit API key.</p>
+                    <p className="mt-1 text-[12.5px] text-slate-500 leading-relaxed max-w-[46ch]">This instance isn't set up for it yet. To buy domains and mailboxes, connect it to GraphKit.</p>
                 </div>
 
                 <ul className="mt-5 space-y-2" aria-label="What the store does">
@@ -68,7 +68,7 @@ function AdminSetup({ url }: { url: string | undefined }) {
     return (
         <div>
             <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Set it up</div>
-            {!url && <p className="mt-1.5 text-[12px] text-slate-500 leading-relaxed">Open the admin panel's Setup and health page to add the key.</p>}
+            {!url && <p className="mt-1.5 text-[12px] text-slate-500 leading-relaxed">Open the admin panel's Setup and health page to connect GraphKit.</p>}
             <ol className="mt-3 space-y-2.5" aria-label="Setup steps">
                 {STEPS.map((s, i) => (
                     <li key={s} className="flex items-start gap-2.5 text-[12.5px] text-slate-700 leading-relaxed">
@@ -92,7 +92,7 @@ function AdminSetup({ url }: { url: string | undefined }) {
                         rel="noreferrer"
                         className="h-8 px-3 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:ring-offset-2"
                     >
-                        Add GraphKit API key <ArrowUpRightIcon className="w-3.5 h-3.5" />
+                        Connect GraphKit <ArrowUpRightIcon className="w-3.5 h-3.5" />
                     </a>
                 </motion.span>
             )}
@@ -111,7 +111,7 @@ function AskOperator() {
     };
     return (
         <div>
-            <p className="text-[12.5px] font-medium text-slate-900">Ask your instance operator to add a GraphKit API key</p>
+            <p className="text-[12.5px] font-medium text-slate-900">Ask your instance operator to connect GraphKit</p>
             <p className="mt-1 text-[12px] text-slate-500 leading-relaxed">It takes them a minute in the admin panel. Here is a note you can send.</p>
             <blockquote className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12px] text-slate-600 leading-relaxed select-all break-words">
                 {OPERATOR_MESSAGE}
