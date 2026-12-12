@@ -49,9 +49,9 @@ Under **Integrations > Slack**, pick a **Default channel** for notifications and
 
 Warmbly for Slack brings three things into the Slack workspace your team already lives in:
 
-- **The assistant.** Ask the same [AI assistant](/guides/ai-assistant/) you use in the dashboard by mentioning `@Warmbly` or messaging it, the way you would ask a teammate. It is the same assistant, with the same tools and the same answers, and it acts as you, with your permissions, and asks before changing anything.
-- **Inbox in Slack.** Replies from the [Unibox](/guides/unibox/) land in a channel of your choice, one thread per conversation, where the team can discuss, label, draft and reply.
-- **Notifications.** Post Warmbly [notifications](/guides/notifications/) to a default channel, route each category to its own channel, and optionally get your own as DMs.
+- **The assistant.** Ask the same [AI assistant](./ai-assistant.mdx) you use in the dashboard by mentioning `@Warmbly` or messaging it, the way you would ask a teammate. It is the same assistant, with the same tools and the same answers, and it acts as you, with your permissions, and asks before changing anything.
+- **Inbox in Slack.** Replies from the [Unibox](./unibox.mdx) land in a channel of your choice, one thread per conversation, where the team can discuss, label, draft and reply.
+- **Notifications.** Post Warmbly [notifications](./notifications.mdx) to a default channel, route each category to its own channel, and optionally get your own as DMs.
 
 The app's **Home** tab shows whether your Slack account is linked, with buttons to link or unlink, ask Warmbly, and open Warmbly.
 
@@ -66,7 +66,7 @@ Open **Integrations > Slack** and select **Connect**. Slack asks you to pick the
 When the connection was made before Warmbly asked for a permission it now uses, the Slack panel lists the missing permissions and a **Reconnect** button. Reconnecting grants them and keeps your settings and linked accounts.
 
 <Callout type="info" title="Self-hosted instances need a Slack app first">
-On a self-hosted instance the Slack card stays unavailable until the operator creates the instance's own Slack app. See [Slack app](/development/slack-app/).
+On a self-hosted instance the Slack card stays unavailable until the operator creates the instance's own Slack app. See [Slack app](../development/slack-app.mdx).
 </Callout>
 
 </Fold>
@@ -123,7 +123,7 @@ A thread belongs to whoever is talking to the assistant in it, and only they con
 
 ### What it can do
 
-Everything the dashboard assistant can: find and edit contacts, read campaign stats, pause a campaign, turn warmup off on a mailbox, draft replies, and the rest of the list in [What you can ask](/guides/ai-assistant/#what-you-can-ask). The reply appears as one message that updates while the assistant works, with a line for each step it takes.
+Everything the dashboard assistant can: find and edit contacts, read campaign stats, pause a campaign, turn warmup off on a mailbox, draft replies, and the rest of the list in [What you can ask](./ai-assistant.mdx#what-you-can-ask). The reply appears as one message that updates while the assistant works, with a line for each step it takes.
 
 It can also set up Slack itself. Ask `@Warmbly send reply notifications here` or `@Warmbly use this channel for the inbox` in the channel you mean, or `@Warmbly only answer in DMs`. For an integration that is not connected yet, it gives you a link that opens the connect window in Warmbly, because connecting needs you signed in to the other service.
 
@@ -137,7 +137,7 @@ Reading runs straight away. A change shows an approval card in the thread with t
 
 - **Approve** runs that one action.
 - **Deny** skips it.
-- **Always allow** approves it and every later action of that kind, as in the dashboard. It is offered only to a member with **Manage settings**, and never for the actions that [always ask](/guides/ai-assistant/#approvals).
+- **Always allow** approves it and every later action of that kind, as in the dashboard. It is offered only to a member with **Manage settings**, and never for the actions that [always ask](./ai-assistant.mdx#approvals).
 
 In a channel, every change asks, even one your workspace always allows, because anyone in the channel can post there. The same holds in a DM when the assistant is reading text someone else wrote (a thread, a message you asked about, or an email), and for changes that follow an approval in the same request. **Always allow** applies in a DM with only your own messages, and in the dashboard.
 
@@ -151,7 +151,7 @@ Anything that sends mail to a real recipient needs your approval every time, and
 
 ### Cost and history
 
-A conversation in Slack is charged to the [workspace balance](/guides/ai-credits/) exactly like the same conversation in the dashboard, and needs the same things: a paid plan and the **Use AI** permission.
+A conversation in Slack is charged to the [workspace balance](./ai-credits.mdx) exactly like the same conversation in the dashboard, and needs the same things: a paid plan and the **Use AI** permission.
 
 Every Slack conversation is also in your assistant history in the dashboard, and the bot's reply carries an **Open in Warmbly** link to it. It follows the same privacy rules as any other conversation: private to you unless the workspace turned on shared history.
 
@@ -166,7 +166,7 @@ Every Slack conversation is also in your assistant history in the dashboard, and
 
 ## Inbox in Slack
 
-Pick an **Inbox channel** under **Integrations > Slack** and incoming mail from the [Unibox](/guides/unibox/) is posted there, so the team can work replies without leaving Slack. Leave it empty and nothing is posted.
+Pick an **Inbox channel** under **Integrations > Slack** and incoming mail from the [Unibox](./unibox.mdx) is posted there, so the team can work replies without leaving Slack. Leave it empty and nothing is posted.
 
 <Callout type="warn" title="Everyone in the channel reads these emails">
 Every member of the inbox channel can read the mail posted there, including people who have no Warmbly account or no inbox access. Pick a channel whose members you would let read your inbox.
@@ -175,7 +175,7 @@ Every member of the inbox channel can read the mail posted there, including peop
 | Setting | What it does |
 |---|---|
 | **Inbox channel** | The channel conversations are posted to, picked from the list. Empty turns the inbox off |
-| **What to post** | **Replies** (the default) posts human replies only: messages that answer something and are not bounces or auto-replies such as out-of-office notices. **All** posts every inbound message. With [inbox tagging](/guides/inbox-tagging/) on, a reply is judged as the inbox judged it, and its card's Positive, Negative or Unsubscribe tag is that verdict |
+| **What to post** | **Replies** (the default) posts human replies only: messages that answer something and are not bounces or auto-replies such as out-of-office notices. **All** posts every inbound message. With [inbox tagging](./inbox-tagging.mdx) on, a reply is judged as the inbox judged it, and its card's Positive, Negative or Unsubscribe tag is that verdict |
 
 The inbox channel cannot be a Slack Connect channel. For a private channel, invite the Warmbly app to it first, then pick it.
 
@@ -264,8 +264,8 @@ Slack delivers other messages from channels the bot is in, including the team's 
 
 | What you see | What to do |
 |---|---|
-| The Slack card says Slack is not available | The instance has no Slack app. On a self-hosted instance, ask the operator to follow [Slack app](/development/slack-app/) |
-| Notifications post, but the bot never answers and buttons do nothing | The Slack app is only partly configured: posting works but Slack cannot reach Warmbly. On a self-hosted instance the operator needs to set the signing secret ([Slack app](/development/slack-app/#environment-variables)) |
+| The Slack card says Slack is not available | The instance has no Slack app. On a self-hosted instance, ask the operator to follow [Slack app](../development/slack-app.mdx) |
+| Notifications post, but the bot never answers and buttons do nothing | The Slack app is only partly configured: posting works but Slack cannot reach Warmbly. On a self-hosted instance the operator needs to set the signing secret ([Slack app](../development/slack-app.mdx#environment-variables)) |
 | The Slack panel lists missing permissions | Select **Reconnect**. A feature needing a permission the connection lacks stays off until then |
 | The bot says it sent you a link, or replies with a **Link your Warmbly account** button | Your Slack account is not linked yet, or the link was removed. Follow the button in your DM with Warmbly; the bot then answers what you asked |
 | Warmbly did not link you automatically | Your Slack email is not the email of a Warmbly member of the workspace, or the connection predates email matching. Follow the link button and select **Continue with Slack** |

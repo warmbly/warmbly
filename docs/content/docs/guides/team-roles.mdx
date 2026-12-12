@@ -63,7 +63,7 @@ In the **Invite teammates** box, paste or type addresses into **Emails**, separa
 
 Warmbly sends one invitation per address and reports results as "Invited 2 · 1 failed". Invalid addresses are skipped and called out. The chips clear when the batch finishes.
 
-When several trusted dashboards share one backend, invitation emails link back to the dashboard that sent the invitation. Copying an invitation link also keeps that dashboard's hostname. See [multi-dashboard configuration](/development/configuration/#multiple-dashboards-on-one-backend).
+When several trusted dashboards share one backend, invitation emails link back to the dashboard that sent the invitation. Copying an invitation link also keeps that dashboard's hostname. See [multi-dashboard configuration](../development/configuration.mdx#multiple-dashboards-on-one-backend).
 
 An invitation works for 48 hours. A self-hosted instance can shorten that, but not lengthen it.
 
@@ -83,7 +83,7 @@ Two things work differently when you run Warmbly yourself.
 
 **Invitations may not arrive by email.** Platform mail defaults to a transport that writes messages to the backend log instead of delivering them, so copying the invite link is the path rather than the fallback. The members page shows an amber notice above the **Emails** field when the server reports that mail is not delivered, telling you to invite the person and then copy the link from their row under **Pending invitations**.
 
-Both are covered in [accounts and access](/development/accounts-and-access/#without-a-mail-relay), along with how to point the instance at a real relay.
+Both are covered in [accounts and access](../development/accounts-and-access.mdx#without-a-mail-relay), along with how to point the instance at a real relay.
 
 </Fold>
 
@@ -217,7 +217,7 @@ Roles are workspace data. Every workspace starts with three seeded roles that ar
 
 How the seeded roles map: **Viewer** holds only the two view permissions plus analytics. **Manager** adds everything operational (manage campaigns, contacts, sequences, mailboxes, send, unibox, integrations, AI). **Admin** adds team, settings, billing, and API keys. **Owner** is Admin plus ownership transfer.
 
-A role also bounds what its members hand to software. An API key a member creates, and an app a member authorizes over OAuth, only gets the [API permissions their role covers](/api/permissions/#what-a-role-can-delegate), and an app's access shrinks with the member's role if it changes later. Members with **Manage API keys** or **Manage settings** can see every member's authorized apps under **Settings > OAuth apps > Authorized apps** and revoke any of them.
+A role also bounds what its members hand to software. An API key a member creates, and an app a member authorizes over OAuth, only gets the [API permissions their role covers](../api/permissions.mdx#what-a-role-can-delegate), and an app's access shrinks with the member's role if it changes later. Members with **Manage API keys** or **Manage settings** can see every member's authorized apps under **Settings > OAuth apps > Authorized apps** and revoke any of them.
 
 </Fold>
 
@@ -248,4 +248,4 @@ Custom roles apply everywhere permissions do: API access checks, dashboard visib
   <Card title="Permissions reference (API keys)" href="/api/permissions/" />
 </Cards>
 
-These roles control what teammates can do in the dashboard. **API key** permissions are separate and control what programmatic integrations can do; see the [Permissions reference](/api/permissions/).
+These roles control what teammates can do in the dashboard. **API key** permissions are separate and control what programmatic integrations can do; see the [Permissions reference](../api/permissions.mdx).

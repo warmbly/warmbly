@@ -17,14 +17,14 @@ Everything in this reference is generated from the same surface the spec describ
 - **Explore it interactively.** Import the URL into Postman or Insomnia to get a ready-to-call collection with every endpoint, parameter, and schema.
 - **Validate against it.** Use it for contract tests so your integration breaks loudly when an assumption changes.
 
-Official JavaScript and TypeScript, Python, and Go libraries exist (see [SDKs](/api/sdks/)). For any other language, generating a client from this spec or calling the API over plain HTTP is the supported path.
+Official JavaScript and TypeScript, Python, and Go libraries exist (see [SDKs](./sdks.mdx)). For any other language, generating a client from this spec or calling the API over plain HTTP is the supported path.
 
-The realtime WebSocket gateway has its own machine-readable description in [AsyncAPI 3.1](https://docs.warmbly.com/asyncapi.json); see the [realtime guide](/api/realtime/).
+The realtime WebSocket gateway has its own machine-readable description in [AsyncAPI 3.1](https://docs.warmbly.com/asyncapi.json); see the [realtime guide](./realtime.mdx).
 
 ## Conventions baked into the spec
 
-- The single server is `https://api.warmbly.com/v1`. Every path in the spec is relative to that versioned base. See [versioning](/api/).
-- Authentication is an API key sent as a Bearer token (`bearerAuth`). See [authentication](/api/authentication/).
-- List endpoints share a `data` plus `pagination` envelope with an opaque `cursor` token, and errors share a `code` plus `request_id` shape. See the [overview](/api/) and [error codes](/api/error-codes/).
+- The single server is `https://api.warmbly.com/v1`. Every path in the spec is relative to that versioned base. See [versioning](./index.mdx).
+- Authentication is an API key sent as a Bearer token (`bearerAuth`). See [authentication](./authentication.mdx).
+- List endpoints share a `data` plus `pagination` envelope with an opaque `cursor` token, and errors share a `code` plus `request_id` shape. See the [overview](./index.mdx) and [error codes](./error-codes.mdx).
 
 The spec is versioned with the API: a breaking change ships as a new spec under a new version, never as an in-place edit to `v1`.

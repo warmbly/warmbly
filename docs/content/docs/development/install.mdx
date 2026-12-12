@@ -18,7 +18,7 @@ curl -fsSL https://warmbly.com/install.sh | sh -s -- --wizard
 You do not have to remember the flag. A fresh install with a terminal in front of it and no hostname given asks whether to configure itself before it writes anything, because the alternative is an instance on `localhost`: a dashboard, a tracking host and an unsubscribe address that work from that machine and nowhere else, all of which end up inside campaign mail. Answer no and it says so plainly and carries on. `--assume-yes`, `--host`, `WARMBLY_HOST` and a re-run over an existing install all skip the question, because each of them already answered it.
 
 <Callout title="Before you self-host">
-Self-hosting is for experienced operators. Warmbly provides no support for self-hosted instances; the community helps on [Discord](https://dc.warmbly.com). Warmup between an instance's own mailboxes works but is not effective. For a warmup pool of thousands of real mailboxes, use Warmbly Cloud on [app.warmbly.com](https://app.warmbly.com), which means keeping those mailboxes in a hosted workspace on a paid plan: Warmbly Cloud no longer links new self-hosted instances. A new instance registers its own [Google and Microsoft OAuth apps](/development/deployment-guide/#connect-mailboxes) and serves its own [root redirects](/guides/sending-domains/#root-redirects).
+Self-hosting is for experienced operators. Warmbly provides no support for self-hosted instances; the community helps on [Discord](https://dc.warmbly.com). Warmup between an instance's own mailboxes works but is not effective. For a warmup pool of thousands of real mailboxes, use Warmbly Cloud on [app.warmbly.com](https://app.warmbly.com), which means keeping those mailboxes in a hosted workspace on a paid plan: Warmbly Cloud no longer links new self-hosted instances. A new instance registers its own [Google and Microsoft OAuth apps](./deployment-guide.mdx#connect-mailboxes) and serves its own [root redirects](../guides/sending-domains.mdx#root-redirects).
 </Callout>
 
 ## What it installs
@@ -31,7 +31,7 @@ Self-hosting is for experienced operators. Warmbly provides no support for self-
 | Images | `ghcr.io/warmbly/warmbly/*`, multi-arch for amd64 and arm64. Public, so no registry login and no GitHub account |
 | Services | Backend, consumer, worker, dashboard, admin, Postgres, Redis, NATS, and (unless you say core only) tracking, realtime, forms and the portal |
 
-Nothing is built on your machine. The clone-and-build path still exists and is still supported; see [self-hosting](/development/deployment-guide/) for when you want it.
+Nothing is built on your machine. The clone-and-build path still exists and is still supported; see [self-hosting](./deployment-guide.mdx) for when you want it.
 
 ## Before you run it
 
@@ -128,13 +128,13 @@ ws.example.com      track.example.com    forms.example.com
 portal.example.com
 ```
 
-`portal.example.com` is the [portal service's](/development/configuration/#portal-service) shared address, `PORTAL_DOMAIN`, where client connect links and shared reports are built. `--portal-domain` picks another name.
+`portal.example.com` is the [portal service's](./configuration.mdx#portal-service) shared address, `PORTAL_DOMAIN`, where client connect links and shared reports are built. `--portal-domain` picks another name.
 
-It also gets a certificate for hostnames that do not exist yet. A workspace on this instance can point its own [tracking domain](/guides/mailboxes/#custom-tracking-domain), [forms domain](/guides/forms/#custom-domain) or agency [portal domain](/guides/white-label/#your-own-domain) here months after the install, and a site block cannot name a host nobody has heard of. The generated Caddyfile carries `on_demand_tls` with an `ask` pointed at the backend, so Caddy obtains a certificate the first time such a name is requested, after the backend confirms this instance has verified it. A name nobody here has verified is refused, so pointing a domain at the machine is not enough to get a certificate out of it.
+It also gets a certificate for hostnames that do not exist yet. A workspace on this instance can point its own [tracking domain](../guides/mailboxes.mdx#custom-tracking-domain), [forms domain](../guides/forms.mdx#custom-domain) or agency [portal domain](../guides/white-label.mdx#your-own-domain) here months after the install, and a site block cannot name a host nobody has heard of. The generated Caddyfile carries `on_demand_tls` with an `ask` pointed at the backend, so Caddy obtains a certificate the first time such a name is requested, after the backend confirms this instance has verified it. A name nobody here has verified is refused, so pointing a domain at the machine is not enough to get a certificate out of it.
 
 Those names share one catch-all site block, and the path decides who answers: tracking paths (`/t/`, `/c/`, `/tracking.js`, `/p`, `/unsubscribe/`) go to the tracking service and form paths (`/f/`, `/forms.js`, `/api/forms/`) to the forms service, as before; everything else goes to the portal. The portal serves an agency portal domain itself and hands any other host to the tracking service unchanged, with its `Host` header, so a tracking domain or a root redirect answers exactly as it did before the portal existed.
 
-Behind your own proxy this is yours to arrange: the same custom domains need certificates there, and how depends on the proxy. Caddy takes the same `on_demand_tls` block and the same catch-all; nginx and Traefik need each domain added by hand. Send `PORTAL_DOMAIN` and each agency portal domain to the portal port (`8095`) with the original `Host` header: in nginx a `server` block per name with `proxy_pass http://127.0.0.1:8095;`, `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, and in Traefik, Coolify or Dokploy the name added to the portal service's router on port `8095`. [Root redirects](/guides/sending-domains/#root-redirects) are custom domains too: the proxy sends the bare domain and its `www` to the tracking port with the original `Host` header. The sending domains page shows **Not reaching visitors**, and the change for Traefik, nginx, Caddy, Coolify or Dokploy, until it does. An instance already [linked to Warmbly Cloud](/guides/warmbly-cloud/#root-redirects-served-by-warmbly-cloud) can have Cloud serve redirects instead.
+Behind your own proxy this is yours to arrange: the same custom domains need certificates there, and how depends on the proxy. Caddy takes the same `on_demand_tls` block and the same catch-all; nginx and Traefik need each domain added by hand. Send `PORTAL_DOMAIN` and each agency portal domain to the portal port (`8095`) with the original `Host` header: in nginx a `server` block per name with `proxy_pass http://127.0.0.1:8095;`, `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, and in Traefik, Coolify or Dokploy the name added to the portal service's router on port `8095`. [Root redirects](../guides/sending-domains.mdx#root-redirects) are custom domains too: the proxy sends the bare domain and its `www` to the tracking port with the original `Host` header. The sending domains page shows **Not reaching visitors**, and the change for Traefik, nginx, Caddy, Coolify or Dokploy, until it does. An instance already [linked to Warmbly Cloud](../guides/warmbly-cloud.mdx#root-redirects-served-by-warmbly-cloud) can have Cloud serve redirects instead.
 
 A workspace's custom domain serves only that workspace's forms and tracked links, and the forms and tracking services decide that from the request's `Host`. Keep the original `Host` header on everything the proxy forwards to them, as root redirects already need: a proxy that rewrites it to the upstream's name makes every custom domain look like the shared host. The two services pass the host to the backend, and a backend answers a forms or tracking service that predates this, and sends no host, exactly as before, so during a rolling update the backend can go first and the confinement applies once the forms and tracking services run the same release.
 
@@ -152,7 +152,7 @@ The question the rest of the install cannot answer for you, and the reason the w
 | **A path you choose** | An external disk or a mount you already snapshot |
 | **Docker named volumes** | Managed by Docker, portable only through `docker volume` |
 
-A real path is the default, because it is the choice that makes backup and migration obvious: with the stack stopped, moving the instance to another host is `rsync` of that path plus the `.env`. Do not copy it while Postgres is running; a live data directory is not a consistent snapshot. To move an instance without stopping it, use [`warmblyctl backup`](/development/data-control/#backups). Compose reads a volume source starting with `/` as a bind mount and anything else as a named volume, so this is one variable per store and no second compose file.
+A real path is the default, because it is the choice that makes backup and migration obvious: with the stack stopped, moving the instance to another host is `rsync` of that path plus the `.env`. Do not copy it while Postgres is running; a live data directory is not a consistent snapshot. To move an instance without stopping it, use [`warmblyctl backup`](./data-control.mdx#backups). Compose reads a volume source starting with `/` as a bind mount and anything else as a named volume, so this is one variable per store and no second compose file.
 
 Then, behind one prompt: an external Postgres or Redis (the bundled container is left out entirely when you bring your own), and where message bodies, attachments and avatars go.
 
@@ -216,7 +216,7 @@ The first owner, either as a printed claim link or unattended from `WARMBLY_BOOT
 
 ### Footprint
 
-Everything, or core only (no tracking pixel, no websockets, no hosted forms, no portal). Core only leaves `TRACKING_DOMAIN`, `FORMS_DOMAIN` and `PORTAL_DOMAIN` unset, because naming a host nothing answers on is worse than naming none: campaign mail would ship links and an opt-out address pointing at a name that does not resolve. Sending still works, without open and click tracking, and every [unsubscribe link](/guides/unsubscribe/) is served from `API_PUBLIC_URL`. Client connect links and shared reports are refused without the portal.
+Everything, or core only (no tracking pixel, no websockets, no hosted forms, no portal). Core only leaves `TRACKING_DOMAIN`, `FORMS_DOMAIN` and `PORTAL_DOMAIN` unset, because naming a host nothing answers on is worse than naming none: campaign mail would ship links and an opt-out address pointing at a name that does not resolve. Sending still works, without open and click tracking, and every [unsubscribe link](../guides/unsubscribe.mdx) is served from `API_PUBLIC_URL`. Client connect links and shared reports are refused without the portal.
 
 Ports are checked for collisions before anything is written. Last, the update check, which is one outbound call to the GitHub releases API and the only outbound call this instance makes on its own. There is no telemetry in Warmbly.
 
@@ -305,31 +305,31 @@ Put your own compose changes in a `docker-compose.override.yml`, which compose m
 
 ## Updating
 
-An install from before the portal service keeps working when it is updated: only client connect links and shared reports are refused until it has the portal. Run the installer again to add it, as described in [upgrading a self-hosted instance](/development/configuration/#upgrading-a-self-hosted-instance); the admin panel's update pulls the new release but does not add services to the compose file.
+An install from before the portal service keeps working when it is updated: only client connect links and shared reports are refused until it has the portal. Run the installer again to add it, as described in [upgrading a self-hosted instance](./configuration.mdx#upgrading-a-self-hosted-instance); the admin panel's update pulls the new release but does not add services to the compose file.
 
 Upgrade the backend first and confirm its database migrations complete before upgrading consumers. Consumers wait up to two minutes for the clean migration version required by their embedded code before starting database-dependent work. If the backend is still old or a migration failed, the consumer exits with an actionable schema-readiness error and can retry through the container restart policy. It does not run migrations or ignore missing tables.
 
 ### Unibox forwarding upgrade order
 
-Do not use forwarding to suppressed recipients until every backend handling submissions, queued send callbacks and worker/control-plane authorization has been upgraded, old requests have drained and old replicas have retired. During a mixed-backend rollout, pause Unibox submissions and queued send dispatch: an old backend still refuses these forwards. Existing clients can already submit forwards, so frontend ordering alone is insufficient. Verify old-replica retirement explicitly rather than relying on release completion or one healthy backend. No worker schema change or mailbox reconnect is required. See [send safety](/development/send-safety/#shared-send-time-admission).
+Do not use forwarding to suppressed recipients until every backend handling submissions, queued send callbacks and worker/control-plane authorization has been upgraded, old requests have drained and old replicas have retired. During a mixed-backend rollout, pause Unibox submissions and queued send dispatch: an old backend still refuses these forwards. Existing clients can already submit forwards, so frontend ordering alone is insufficient. Verify old-replica retirement explicitly rather than relying on release completion or one healthy backend. No worker schema change or mailbox reconnect is required. See [send safety](./send-safety.mdx#shared-send-time-admission).
 
 ### Mailbox sync upgrade order
 
 The mailbox lookup optimization adds concurrent indexes for normalized send Message-IDs and exact IMAP folder generations, without rewriting existing records. Index construction uses temporary disk space and I/O, so confirm database headroom before upgrading a busy instance and wait for migrations to finish. The new batch message-map endpoint needs no configuration: old workers still use single-message reads, and new workers use that route when an old backend does not support batches. Upgrade the backend first to get the performance benefit, then workers. Sync cadence, draft-deletion reconciliation and durable arrival requirements stay unchanged.
 
-For durable mailbox arrivals, upgrade the backend, let its migrations complete, then upgrade and start the consumer before upgrading workers. The backend admits each new provider map and its organization-encrypted arrival payload in one database transaction; the consumer delivers pending stages after restart. Workers continue using internal HTTP endpoints and do not need database access. Preserve the instance's organization keys and body storage with the database, as described in [data control](/development/data-control/#mailbox-sync-recovery-data).
+For durable mailbox arrivals, upgrade the backend, let its migrations complete, then upgrade and start the consumer before upgrading workers. The backend admits each new provider map and its organization-encrypted arrival payload in one database transaction; the consumer delivers pending stages after restart. Workers continue using internal HTTP endpoints and do not need database access. Preserve the instance's organization keys and body storage with the database, as described in [data control](./data-control.mdx#mailbox-sync-recovery-data).
 
 An old worker with a new backend still writes legacy map-only records. A new worker with an old backend falls back only when the durable internal endpoint is absent (HTTP 404 or 405). Neither mixed-version path has the new durable-admission guarantee. A backend failure or an acknowledgement without the durable marker is not treated as success. When a conflicting map has no retained pending payload, the backend fails closed instead of claiming a durable admission; this includes a retry after the pending row has already been delivered and removed. Ordinary map lookup still deduplicates that message.
 
-Existing completed imports and maps are preserved. Pre-upgrade maps contain no replay payload, so an old lost arrival cannot be reconstructed from the map alone. Bounded provider recovery covers supported recent history, not an unlimited historical repair. [Mailbox sync](/guides/mailboxes/#what-gets-synced) explains the provider limits.
+Existing completed imports and maps are preserved. Pre-upgrade maps contain no replay payload, so an old lost arrival cannot be reconstructed from the map alone. Bounded provider recovery covers supported recent history, not an unlimited historical repair. [Mailbox sync](../guides/mailboxes.mdx#what-gets-synced) explains the provider limits.
 
 Keep the upgraded consumer running until all pending arrivals finish before downgrading. The migration refuses to remove the arrival table while any pending row remains. Do not delete queued rows or force a migration version to bypass that refusal. An older consumer cannot drain this queue. Pending arrivals are instance-local and do not move in a workspace export.
 
 Fleet auto-updates select releases no newer than the running backend. Existing fleet and node pins are checked again when answering heartbeats, so an incompatible stored target is not sent to nodes; new incompatible pins are rejected. Newly joined machines fall back to the backend's exact release, not the moving `prod` tag. Main builds use their published commit-SHA image tag. Unstamped custom builds must set `WARMBLY_VERSION` to their published image tag; unknown versions cannot be ordered safely. Upgrade the backend before moving the fleet to a newer release. This protection only takes effect after installing the compatibility release; it cannot change the behavior of an older backend already running.
 
-The dashboard discovers a separate realtime origin from the backend's existing public configuration at container startup or static build time. Bring the backend up first; if discovery warns that it is unavailable, restart the dashboard after backend readiness or rebuild the static deployment. See [configuration](/development/configuration/).
+The dashboard discovers a separate realtime origin from the backend's existing public configuration at container startup or static build time. Bring the backend up first; if discovery warns that it is unavailable, restart the dashboard after backend readiness or rebuild the static deployment. See [configuration](./configuration.mdx).
 
-The version pill in the admin panel, then **Update and restart**. On an install created this way the updater runs in image mode: it writes the new tag into `.env`, pulls, and recreates the containers whose image changed. Nothing is built. See [updates](/development/updates/).
+The version pill in the admin panel, then **Update and restart**. On an install created this way the updater runs in image mode: it writes the new tag into `.env`, pulls, and recreates the containers whose image changed. Nothing is built. See [updates](./updates.mdx).
 
 By hand, from the install directory:
 
@@ -337,7 +337,7 @@ By hand, from the install directory:
 docker compose -p warmbly pull && docker compose -p warmbly up -d
 ```
 
-An update does not cut off work in progress. The generated stack gives each application container 60 seconds to stop (`stop_grace_period`), and in that time the backend finishes a mailbox connect already under way and the import rows it is connecting, and a worker finishes the send it is on. Anything still unfinished after that is picked up again by the new containers: a mailbox a worker was loading on its first heartbeat, and an import row once its 2-minute lease runs out. See [updates without lost work](/development/deployment-guide/#updates-without-lost-work).
+An update does not cut off work in progress. The generated stack gives each application container 60 seconds to stop (`stop_grace_period`), and in that time the backend finishes a mailbox connect already under way and the import rows it is connecting, and a worker finishes the send it is on. Anything still unfinished after that is picked up again by the new containers: a mailbox a worker was loading on its first heartbeat, and an import row once its 2-minute lease runs out. See [updates without lost work](./deployment-guide.mdx#updates-without-lost-work).
 
 ## Removing it
 
@@ -357,9 +357,9 @@ Stops and removes the containers and leaves every byte of data where it is. Addi
 | `The registry refused to serve the release images` | The images are not readable without an account, which is never how a release is meant to ship. Please [report it](https://github.com/warmbly/warmbly/issues). If you passed `--registry`, check it for a typo first: a namespace that does not exist is refused the same way. To get past it, point `--registry` at a mirror you can read, or `docker login ghcr.io` as someone who already has access to the packages. Logging in does not by itself grant it |
 | The API never answers | The first boot applies every migration. `docker compose -p warmbly logs -f backend` |
 | The consumer waits for backend migrations | Consumers wait up to two minutes for the database version required by their image to be clean, then verify that required warmup tables are visible. Update the backend first, check its migration logs and confirm both services use the same database and search path. A dirty migration needs investigation; do not force its version to make the consumer start. |
-| No claim link printed | The database already has accounts, so there is nothing to claim. See [first run](/development/first-run/) |
+| No claim link printed | The database already has accounts, so there is nothing to claim. See [first run](./first-run.mdx) |
 
-More in [troubleshooting](/development/troubleshooting/) and [instance health](/development/instance-health/).
+More in [troubleshooting](./troubleshooting.mdx) and [instance health](./instance-health.mdx).
 
 ## Mail on the same machine
 
@@ -367,12 +367,12 @@ A self-hosted instance can connect a mailbox that only exists on the machine it 
 
 Connecting one means choosing the **None** security mode in the connect form, which Warmbly offers only when the host is a loopback literal (`localhost`, `127.0.0.0/8`, `::1`) and only on a self-hosted instance. The credentials never leave the machine, which is the entire reason it is allowed; the worker checks the peer it actually dialled as well, so an edit to the stored host cannot widen it afterwards. Hosted Warmbly runs its workers in our infrastructure and never offers the mode.
 
-The worker has to be the one on that machine. A `docker compose` install puts it there by default; a [dedicated worker](/development/architecture/) on another host cannot reach the Bridge. Full detail in the [mailboxes guide](/guides/mailboxes/#local-mail-relays-proton-bridge).
+The worker has to be the one on that machine. A `docker compose` install puts it there by default; a [dedicated worker](./architecture.mdx) on another host cannot reach the Bridge. Full detail in the [mailboxes guide](../guides/mailboxes.mdx#local-mail-relays-proton-bridge).
 
 ## Next
 
-- [First run](/development/first-run/): claiming the instance, the first owner, demo data
-- [Data control](/development/data-control/): where every store lives, what each retention window governs, backups, and moving an instance
-- [Configuration](/development/configuration/): every environment variable and every database-backed setting
-- [Whole-domain mailbox connects](/development/whole-domain-connect/): the Google service account and Microsoft app that let a workspace connect a whole Google Workspace domain or Microsoft 365 organization
-- [Self-hosting](/development/deployment-guide/): the full guide, including building from source
+- [First run](./first-run.mdx): claiming the instance, the first owner, demo data
+- [Data control](./data-control.mdx): where every store lives, what each retention window governs, backups, and moving an instance
+- [Configuration](./configuration.mdx): every environment variable and every database-backed setting
+- [Whole-domain mailbox connects](./whole-domain-connect.mdx): the Google service account and Microsoft app that let a workspace connect a whole Google Workspace domain or Microsoft 365 organization
+- [Self-hosting](./deployment-guide.mdx): the full guide, including building from source

@@ -83,13 +83,13 @@ The token carries 128 bits from a cryptographic random source, which is more tha
 
 ### Which address the link points at
 
-A mailbox or campaign with a verified [custom tracking domain](/guides/mailboxes/#custom-tracking-domain) serves its unsubscribe link there, so a recipient reads `https://t.yourdomain.com/unsubscribe/...` rather than an address on the platform. The campaign's own domain wins over the mailbox's, and only a verified one is used. The page itself is the same page, named after you: it carries no logo, no product name and no scripts, because the email came from your mailbox and not from a platform.
+A mailbox or campaign with a verified [custom tracking domain](./mailboxes.mdx#custom-tracking-domain) serves its unsubscribe link there, so a recipient reads `https://t.yourdomain.com/unsubscribe/...` rather than an address on the platform. The campaign's own domain wins over the mailbox's, and only a verified one is used. The page itself is the same page, named after you: it carries no logo, no product name and no scripts, because the email came from your mailbox and not from a platform.
 
-The page speaks the recipient's language. It follows the language their browser asks for, in any of the [tagging languages](/guides/inbox-tagging/#tagging-languages) (German, French, Japanese, Arabic and the rest, with Traditional Chinese for Taiwan and Hong Kong), and falls back to English for a language it does not have. Right-to-left languages read right to left. Nothing about this is a setting: a German recipient reads German whatever language your workspace or campaign is in.
+The page speaks the recipient's language. It follows the language their browser asks for, in any of the [tagging languages](./inbox-tagging.mdx#tagging-languages) (German, French, Japanese, Arabic and the rest, with Traditional Chinese for Taiwan and Hong Kong), and falls back to English for a language it does not have. Right-to-left languages read right to left. Nothing about this is a setting: a German recipient reads German whatever language your workspace or campaign is in.
 
 Without a custom domain the link stays on the instance's own API address. Either way it is the sender's infrastructure, not a third party's, and the recipient's opt-out reaches the same suppression list.
 
-Unsubscribe links travel with a [workspace export](/guides/workspace-export-import/), in the Campaigns group, so moving to another instance does not break a link someone is still holding. Keep serving the tracking domain they were minted on, or they arrive at a host that no longer answers.
+Unsubscribe links travel with a [workspace export](./workspace-export-import.mdx), in the Campaigns group, so moving to another instance does not break a link someone is still holding. Keep serving the tracking domain they were minted on, or they arrive at a host that no longer answers.
 
 You can also place the link inside your own copy instead of the footer: insert the **Unsubscribe link** variable from the variable menu, or type `{{.UnsubscribeLink}}`.
 
@@ -148,11 +148,11 @@ Turn this off with **Settings > Sending > Honour replies that ask to stop** if y
 | --- | --- |
 | Unsubscribed | Clicked the link, pressed the mail client's button, or replied asking to stop |
 | Spam complaint | The recipient's provider sent a complaint report for a message you sent |
-| Bounced | A bounce that says the address cannot receive mail, shown with its cause. A full mailbox, a block by the receiving provider, a temporary failure or a bounce with no reason never lists the address ([how bounces are read](/guides/deliverability/#built-in-protections)), and **Settings > Sending > Bounces** turns this source off |
+| Bounced | A bounce that says the address cannot receive mail, shown with its cause. A full mailbox, a block by the receiving provider, a temporary failure or a bounce with no reason never lists the address ([how bounces are read](./deliverability.mdx#built-in-protections)), and **Settings > Sending > Bounces** turns this source off |
 | Added by hand | Someone on the team added it |
 | Imported | Pasted in as part of a list |
 
-The list is workspace-wide. An entry stops the address in every campaign, in new campaigns created later, and in unibox new emails and replies, which are refused with the address named. A unibox [forward](/guides/unibox/#forwarding) is the one exception: it passes on mail already received to recipients picked by hand, so a domain listed to keep clients out of outreach does not stop you forwarding them a lead. Import a list containing a suppressed address and the contact is created but never mailed. The [launch check](/guides/campaigns/#the-launch-check-on-your-list) counts suppressed leads out of a campaign's deliverable total, so what the campaign says it will send is what it sends.
+The list is workspace-wide. An entry stops the address in every campaign, in new campaigns created later, and in unibox new emails and replies, which are refused with the address named. A unibox [forward](./unibox.mdx#forwarding) is the one exception: it passes on mail already received to recipients picked by hand, so a domain listed to keep clients out of outreach does not stop you forwarding them a lead. Import a list containing a suppressed address and the contact is created but never mailed. The [launch check](./campaigns.mdx#the-launch-check-on-your-list) counts suppressed leads out of a campaign's deliverable total, so what the campaign says it will send is what it sends.
 
 **Adding entries.** Press **Add** and paste addresses or domains, one per line or as a column from a spreadsheet. A bare domain (`acme.com` or `@acme.com`) suppresses every address at it, which is the usual way to keep customers, partners and your own company out of outreach. An optional reason is kept with each entry.
 
@@ -160,7 +160,7 @@ The list is workspace-wide. An entry stops the address in every campaign, in new
 
 **Contacts and the Subscribed flag.** The contact's own **Subscribed** toggle is a second gate: a contact switched off is skipped by every campaign even with no suppression entry. An opt-out sets both, so a contact who unsubscribed reads as unsubscribed everywhere.
 
-Suppression entries travel with a [workspace export](/guides/workspace-export-import/), so a workspace moved to another instance does not re-mail people who already opted out.
+Suppression entries travel with a [workspace export](./workspace-export-import.mdx), so a workspace moved to another instance does not re-mail people who already opted out.
 
 </Fold>
 
@@ -168,9 +168,9 @@ Suppression entries travel with a [workspace export](/guides/workspace-export-im
 
 ## Webhooks and the API
 
-An opt-out fires the `campaign.unsubscribed` [webhook](/guides/webhooks/) with a `source` of `one_click` (the mail client's button), `link` (the link in the email), `reply` (a reply asking to stop) or `action` (a sequence's **Unsubscribe** step).
+An opt-out fires the `campaign.unsubscribed` [webhook](./webhooks.mdx) with a `source` of `one_click` (the mail client's button), `link` (the link in the email), `reply` (a reply asking to stop) or `action` (a sequence's **Unsubscribe** step).
 
-The suppression list is available over the API as `GET /suppressions`, `POST /suppressions` and `DELETE /suppressions/:id`. See [deliverability and ops](/api/reference/deliverability-ops/#list-the-suppression-list).
+The suppression list is available over the API as `GET /suppressions`, `POST /suppressions` and `DELETE /suppressions/:id`. See [deliverability and ops](../api/reference/deliverability-ops.mdx#list-the-suppression-list).
 
 </Fold>
 
@@ -182,7 +182,7 @@ Unsubscribe links are served by the API process on the origin in `API_PUBLIC_URL
 
 A link minted today is a row in the database, so it survives a secret rotation and travels with a workspace export. Links minted before short tickets existed carry the whole claim inside the token, signed under `AUTH_SECRET`: those are still honoured, and rotating that secret invalidates the ones still in inboxes.
 
-Nothing in a campaign email points at warmbly.com. The opt-out address, the tracking pixel and every wrapped link are built from your own `API_PUBLIC_URL` and `TRACKING_DOMAIN`, and a workspace on your instance that verifies its own tracking domain gets the opt-out on that domain instead. A workspace's verified domain is a CNAME to your `TRACKING_DOMAIN`, so the tracking service serves the unsubscribe routes as well as the pixel and click tickets: an install running [core only](/development/install/) has no tracking service, keeps `TRACKING_DOMAIN` unset, and serves every opt-out from the API address.
+Nothing in a campaign email points at warmbly.com. The opt-out address, the tracking pixel and every wrapped link are built from your own `API_PUBLIC_URL` and `TRACKING_DOMAIN`, and a workspace on your instance that verifies its own tracking domain gets the opt-out on that domain instead. A workspace's verified domain is a CNAME to your `TRACKING_DOMAIN`, so the tracking service serves the unsubscribe routes as well as the pixel and click tickets: an install running [core only](../development/install.mdx) has no tracking service, keeps `TRACKING_DOMAIN` unset, and serves every opt-out from the API address.
 
 One-click (`List-Unsubscribe-Post`) is attached only when the link is `https`. An instance reachable over plain HTTP still sends the plain `List-Unsubscribe` header, because a provider POSTing an opt-out to an `http` address either refuses it or sends the token in the clear.
 

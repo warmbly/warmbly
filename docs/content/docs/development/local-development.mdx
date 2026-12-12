@@ -37,7 +37,7 @@ Both pin the same compose project (`-p warmbly`), the same `warmbly_postgres_dat
 
 Those accounts are your instance's accounts. Seeding therefore spends the first-run exemption permanently: a later `make up` finds a claimed instance, issues no setup link, and the sign-up form refuses you with `403 This server is invite only`. Recover with `warmblyctl user create --email you@example.com --admin`, or start over with `make reset`, which destroys the volumes holding the encryption keys.
 
-Use `make dev SEED=false` on a database you intend to self-host from. Full detail in [first run](/development/first-run/#if-the-instance-already-has-accounts).
+Use `make dev SEED=false` on a database you intend to self-host from. Full detail in [first run](./first-run.mdx#if-the-instance-already-has-accounts).
 </Callout>
 
 The native dev stack keeps the emailed login code on (`AUTH_LOGIN_CODE=always`)
@@ -46,7 +46,7 @@ inbox. Open `http://localhost:18025`, read the newest "Your Login Code"
 message, and paste the code into the dashboard.
 
 A self-hosted install behaves differently: there the code is off by default, so
-signing in never depends on mail. See [accounts and access](/development/accounts-and-access/#login-codes).
+signing in never depends on mail. See [accounts and access](./accounts-and-access.mdx#login-codes).
 
 Ctrl-C stops the app services; the Docker infra stays up, so the next `make dev`
 skips straight to starting the app. The Go services run natively with `go run`,
@@ -126,7 +126,7 @@ The no-cloud stack has no AWS, GCP, Stripe, or Kafka. After `make infra && make 
 - **backend**, **consumer**, **tracking**, **realtime**, **web**, **admin**: app services
 - **worker**: one send/sync worker (scale with `docker compose up --scale worker=N`, or add machines via the SSH enrollment flow)
 
-Encryption, blob storage, and delayed tasks all run on local providers (`KMS_PROVIDER=local`, `BLOB_PROVIDER=filesystem`, `TASKS_PROVIDER=local`), so nothing external is needed. See the [self-hosting guide](/development/deployment-guide/) for the provider switches.
+Encryption, blob storage, and delayed tasks all run on local providers (`KMS_PROVIDER=local`, `BLOB_PROVIDER=filesystem`, `TASKS_PROVIDER=local`), so nothing external is needed. See the [self-hosting guide](./deployment-guide.mdx) for the provider switches.
 
 ## Service URLs
 
@@ -198,7 +198,7 @@ When `SEED_RICH=true` (set in `docker-compose.yml`, and by `make seed`), also lo
 
 ## Encryption and storage
 
-The local stack needs no AWS. Envelope encryption uses a local AES master key (`KMS_PROVIDER=local`, `KMS_LOCAL_MASTER_KEY`, a fixed dev value in the Makefile), and blobs (avatars, logos) go to a directory (`BLOB_PROVIDER=filesystem`, `BLOB_FS_ROOT`). Flip `KMS_PROVIDER=aws` / `BLOB_PROVIDER=s3` to use AWS KMS and any S3-compatible store instead. See the [self-hosting guide](/development/deployment-guide/) for every provider switch.
+The local stack needs no AWS. Envelope encryption uses a local AES master key (`KMS_PROVIDER=local`, `KMS_LOCAL_MASTER_KEY`, a fixed dev value in the Makefile), and blobs (avatars, logos) go to a directory (`BLOB_PROVIDER=filesystem`, `BLOB_FS_ROOT`). Flip `KMS_PROVIDER=aws` / `BLOB_PROVIDER=s3` to use AWS KMS and any S3-compatible store instead. See the [self-hosting guide](./deployment-guide.mdx) for every provider switch.
 
 ## Connecting psql / Redis CLI
 
@@ -234,7 +234,7 @@ make site             # marketing site on :4321
 ```
 
 Each target sets the same env you would otherwise export by hand (see the
-[configuration reference](/development/configuration/) for what each variable
+[configuration reference](./configuration.mdx) for what each variable
 does, and `deploy/config/env.example` for the bare-binary template). Saving a Go file and
 re-running the target recompiles in a second or two against the warm build
 cache.
@@ -274,7 +274,7 @@ make backend AI_PROVIDER=groq   AI_KEY=gsk_... AI_MODEL=openai/gpt-oss-20b
 make backend AI_PROVIDER=openai AI_KEY=sk-...
 ```
 
-`AI_PROVIDER=ollama` needs no key and marks the model free (`AI_FREE`), so nothing is charged to the balance and the assistant shows a "free model" notice. Local and free-tier models are less capable, but tool calls and the full agent loop work; use `llama3.1` (8B) or `qwen2.5`, not a 1B to 3B model. Leave `AI_PROVIDER` unset to keep AI off. See the [self-hosting guide](/development/deployment-guide/) for the full provider list.
+`AI_PROVIDER=ollama` needs no key and marks the model free (`AI_FREE`), so nothing is charged to the balance and the assistant shows a "free model" notice. Local and free-tier models are less capable, but tool calls and the full agent loop work; use `llama3.1` (8B) or `qwen2.5`, not a 1B to 3B model. Leave `AI_PROVIDER` unset to keep AI off. See the [self-hosting guide](./deployment-guide.mdx) for the full provider list.
 
 ## Mailpit
 
@@ -286,7 +286,7 @@ Mailpit sits in the `sandbox` compose profile, so the self-host `make up` never 
 - SMTP from inside docker: `mailpit:1025`
 - SMTP from host: `localhost:11025`
 
-Note: Mailpit speaks SMTP only, not IMAP. The worker's IMAP sync path is exercised through the Dovecot service instead; see the [sandbox](/development/sandbox/) for the full live-mail environment.
+Note: Mailpit speaks SMTP only, not IMAP. The worker's IMAP sync path is exercised through the Dovecot service instead; see the [sandbox](./sandbox.mdx) for the full live-mail environment.
 
 ## Email templates
 
@@ -330,7 +330,7 @@ curl http://localhost:8222/jsz | jq   # JetStream streams + message counts
 curl http://localhost:8222/varz | jq  # server info and connections
 ```
 
-To tail subjects live, use the NATS CLI (`nats` from nats-io) against `nats://localhost:4222`, for example `nats sub 'warmbly.>'`. On the optional Kafka overlay, the event bus is Kafka instead; see the [self-hosting guide](/development/deployment-guide/).
+To tail subjects live, use the NATS CLI (`nats` from nats-io) against `nats://localhost:4222`, for example `nats sub 'warmbly.>'`. On the optional Kafka overlay, the event bus is Kafka instead; see the [self-hosting guide](./deployment-guide.mdx).
 
 ## Troubleshooting
 
@@ -344,11 +344,11 @@ To tail subjects live, use the NATS CLI (`nats` from nats-io) against `nats://lo
 
 `make poollink-dev` boots two instances side by side: a prod-like cloud (`DEPLOYMENT_MODE=cloud`, Stripe billing gates on with placeholder keys, email verification through Mailpit, the Sunrise Labs sandbox org seeded into the warmup pool) on `:18301` / `:18401`, and a brand-new self-hosted instance with no accounts on `:18302` / `:18402`, with `WARMBLY_CLOUD_URL` pointing at the cloud. Both use the `make infra` containers with their own databases, so `make dev` keeps working next to them.
 
-The script prints a claim link for the self-hosted instance (`scripts/dev-poollink.sh setup-link` prints a fresh one). Connect a mailbox there with SMTP `localhost:11025` (Mailpit, no auth) and IMAP `localhost:10993` (Dovecot accepts any user with password `sandbox`), then open Settings > Warmbly Cloud. Warmbly Cloud no longer links new instances, so this pair shows a self-hosted instance's unlinked screens, and the cloud's `/connect` refuses every code with `pool_link_closed`. Checkout needs real Stripe keys (`STRIPE_SECRET_KEY` and friends are read from the environment if set). `make poollink-dev-down` stops everything, `make poollink-dev-reset` also drops the databases. Product behavior is described in the [Warmbly Cloud guide](/guides/warmbly-cloud/).
+The script prints a claim link for the self-hosted instance (`scripts/dev-poollink.sh setup-link` prints a fresh one). Connect a mailbox there with SMTP `localhost:11025` (Mailpit, no auth) and IMAP `localhost:10993` (Dovecot accepts any user with password `sandbox`), then open Settings > Warmbly Cloud. Warmbly Cloud no longer links new instances, so this pair shows a self-hosted instance's unlinked screens, and the cloud's `/connect` refuses every code with `pool_link_closed`. Checkout needs real Stripe keys (`STRIPE_SECRET_KEY` and friends are read from the environment if set). `make poollink-dev-down` stops everything, `make poollink-dev-reset` also drops the databases. Product behavior is described in the [Warmbly Cloud guide](../guides/warmbly-cloud.mdx).
 
 ## Next steps
 
-- [Sandbox](/development/sandbox/): a fully working demo environment on this stack
-- [Architecture](/development/architecture/): control vs execution plane, encryption model
-- [Self-hosting](/development/deployment-guide/): running in production
-- [Event system](/development/events/): event bus and topic reference
+- [Sandbox](./sandbox.mdx): a fully working demo environment on this stack
+- [Architecture](./architecture.mdx): control vs execution plane, encryption model
+- [Self-hosting](./deployment-guide.mdx): running in production
+- [Event system](./events.mdx): event bus and topic reference

@@ -49,11 +49,11 @@ Add the DNS records the dialog lists at your DNS provider, unless an inbox vendo
 
 ## What a sending domain is
 
-Browsing filters, searches and view choices are [remembered in your browser tab](/guides/browsing/) across refreshes and navigation, separately for each user and workspace.
+Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
 A sending domain is any domain one of the workspace's mailboxes has an address on. Warmbly builds the list from the mailboxes themselves, so there is nothing to add: connect a mailbox on `acme.io` and `acme.io` is here.
 
-The same choices are offered per domain while [importing mailboxes](/guides/mailbox-import/#tracking-domains-and-root-redirects), so a new domain can be set up in one pass.
+The same choices are offered per domain while [importing mailboxes](./mailbox-import.mdx#tracking-domains-and-root-redirects), so a new domain can be set up in one pass.
 
 </Fold>
 
@@ -66,10 +66,10 @@ Each domain shows:
 | Column | What it holds |
 | --- | --- |
 | Mailboxes | How many of the workspace's mailboxes are on the domain, and who hosts their mail |
-| Authentication | Whether SPF, DKIM and DMARC are published, and the domain's overall state. See [domain authentication](/guides/deliverability/#domain-authentication) |
-| Tracking hosts | The [custom tracking domains](/guides/mailboxes/#custom-tracking-domain) the domain's mailboxes use, how many mailboxes use each, and whether each is verified |
+| Authentication | Whether SPF, DKIM and DMARC are published, and the domain's overall state. See [domain authentication](./deliverability.mdx#domain-authentication) |
+| Tracking hosts | The [custom tracking domains](./mailboxes.mdx#custom-tracking-domain) the domain's mailboxes use, how many mailboxes use each, and whether each is verified |
 | Redirect | Where visitors to the bare domain are sent, and whether the redirect is live |
-| Vendor | The [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) account that holds the domain, when one of the workspace's connected vendor accounts does, with its current forwarding and what its API can do for the domain |
+| Vendor | The [inbox vendor](./mailbox-import.mdx#import-from-an-inbox-vendor) account that holds the domain, when one of the workspace's connected vendor accounts does, with its current forwarding and what its API can do for the domain |
 
 </Fold>
 
@@ -126,7 +126,7 @@ Warmbly serves the redirect from this instance's tracking service once DNS prove
 
 ### Set one up
 
-Enter the website to send visitors to, such as `https://yourcompany.com`. It must be an `http` or `https` address on one of your workspace's own domains: a domain you have a mailbox on, a verified tracking host, your verified [forms domain](/guides/forms/), a website you [confirmed](#confirm-your-website), or a subdomain of one of them. A redirect back to the same domain or its `www` is refused. A destination saved earlier that no longer qualifies, for example after the last mailbox on its domain is removed, is kept but shows **Not in use**, and the domain answers as if it had no redirect until you change it or confirm the website. **Include www** is on by default. Warmbly then lists the records to add at your DNS provider:
+Enter the website to send visitors to, such as `https://yourcompany.com`. It must be an `http` or `https` address on one of your workspace's own domains: a domain you have a mailbox on, a verified tracking host, your verified [forms domain](./forms.mdx), a website you [confirmed](#confirm-your-website), or a subdomain of one of them. A redirect back to the same domain or its `www` is refused. A destination saved earlier that no longer qualifies, for example after the last mailbox on its domain is removed, is kept but shows **Not in use**, and the domain answers as if it had no redirect until you change it or confirm the website. **Include www** is on by default. Warmbly then lists the records to add at your DNS provider:
 
 | Purpose | Type | Name | Value | Needed to verify |
 | --- | --- | --- | --- | --- |
@@ -134,9 +134,9 @@ Enter the website to send visitors to, such as `https://yourcompany.com`. It mus
 | Root | `A` and `AAAA`, or `CNAME` | `<domain>` | The tracking host's public addresses, or the tracking host itself, as listed | Yes |
 | www | `CNAME` | `www.<domain>` | `<domain>` | No |
 
-The ownership value is unique to your workspace and the domain on this instance, so a record another workspace published proves nothing for yours. It is the same record a [Google Workspace admin grant](/guides/mailbox-import/#prove-the-workspace-controls-the-domain) accepts as proof, so a domain that has one for either needs nothing more for the other.
+The ownership value is unique to your workspace and the domain on this instance, so a record another workspace published proves nothing for yours. It is the same record a [Google Workspace admin grant](./mailbox-import.mdx#prove-the-workspace-controls-the-domain) accepts as proof, so a domain that has one for either needs nothing more for the other.
 
-On Warmbly Cloud, and on any instance that registers customer domains with [Cloudflare for SaaS](/development/configuration/#customer-domains-behind-cloudflare-for-saas), the root record is a `CNAME` to the tracking host, because the tracking host sits behind Cloudflare and its addresses are Cloudflare's shared ones, which change. A `CNAME` at the root works where the DNS provider flattens it: Cloudflare does this on its own, and providers such as Namecheap, Porkbun, DNSimple, Bunny and NS1 offer an `ALIAS` or `ANAME` record that does the same. A provider with none of these cannot point the root here; use its domain forwarding to send the domain to your website instead. While Cloudflare is still activating the domain it may list one more record, an **Activation** `TXT` named `_cf-custom-hostname.<domain>` (and one for `www`). Add it when it is listed; it is no longer listed once the domain is live.
+On Warmbly Cloud, and on any instance that registers customer domains with [Cloudflare for SaaS](../development/configuration.mdx#customer-domains-behind-cloudflare-for-saas), the root record is a `CNAME` to the tracking host, because the tracking host sits behind Cloudflare and its addresses are Cloudflare's shared ones, which change. A `CNAME` at the root works where the DNS provider flattens it: Cloudflare does this on its own, and providers such as Namecheap, Porkbun, DNSimple, Bunny and NS1 offer an `ALIAS` or `ANAME` record that does the same. A provider with none of these cannot point the root here; use its domain forwarding to send the domain to your website instead. While Cloudflare is still activating the domain it may list one more record, an **Activation** `TXT` named `_cf-custom-hostname.<domain>` (and one for `www`). Add it when it is listed; it is no longer listed once the domain is live.
 
 The `www` record points at the domain itself, so it follows whatever the root does. A `www` that is a `CNAME` straight to the tracking host keeps working too.
 
@@ -152,7 +152,7 @@ Most teams keep their main website's domain out of cold outreach, so it is usual
 | --- | --- | --- |
 | `TXT` | `_warmbly.<website domain>` | `warmbly-verify=<value>` |
 
-The record goes on the website's registrable domain (`yourcompany.com` for `https://www.yourcompany.com`), and confirming it covers every page and subdomain under it. Saving a redirect to a website that is not confirmed yet shows the record to add instead of saving; once it is in place, **Check and save** saves it. The value is unique to your workspace on this instance, like the ownership value, so another workspace's record confirms nothing for yours. Adding it changes nothing about how your website is served. One confirmation covers every sending domain that redirects there, and [form redirects](/guides/forms/#settings) too.
+The record goes on the website's registrable domain (`yourcompany.com` for `https://www.yourcompany.com`), and confirming it covers every page and subdomain under it. Saving a redirect to a website that is not confirmed yet shows the record to add instead of saving; once it is in place, **Check and save** saves it. The value is unique to your workspace on this instance, like the ownership value, so another workspace's record confirms nothing for yours. Adding it changes nothing about how your website is served. One confirmation covers every sending domain that redirects there, and [form redirects](./forms.mdx#settings) too.
 
 Warmbly looks for the record again every 6 hours. When it is definitively gone, the website is no longer confirmed and redirects to it stop, showing the record to add again; a DNS lookup that fails or times out changes nothing. While a website is not confirmed, the redirect's progress shows that step with the record, and Warmbly does not open the domain to check what visitors get, since it is holding the redirect back itself.
 
@@ -170,7 +170,7 @@ Saving the redirect again, to change the website or the `www` setting, keeps the
 
 A visit to the domain (and to its `www` when included) answers with a `302` to the website you entered, cacheable for five minutes. The path they asked for is not carried over: every visit lands on that one address. The answer is temporary on purpose, so a change or a deletion reaches every visitor within minutes instead of lingering in browsers.
 
-HTTPS needs a certificate for your domain. Warmbly Cloud issues one on demand the first time someone visits, and only for a domain whose redirect is verified, including redirects it serves for a linked instance. A self-hosted instance installed with the bundled Caddy does the same. Behind an operator's own proxy, the proxy has to route the domain to the tracking service and hold a certificate for it; see [custom tracking domain](/guides/mailboxes/#custom-tracking-domain) for the same caveat.
+HTTPS needs a certificate for your domain. Warmbly Cloud issues one on demand the first time someone visits, and only for a domain whose redirect is verified, including redirects it serves for a linked instance. A self-hosted instance installed with the bundled Caddy does the same. Behind an operator's own proxy, the proxy has to route the domain to the tracking service and hold a certificate for it; see [custom tracking domain](./mailboxes.mdx#custom-tracking-domain) for the same caveat.
 
 ### When visitors do not get it
 
@@ -205,14 +205,14 @@ On a self-hosted instance already linked to Warmbly Cloud, the same tab also off
 
 ### Serve it from Warmbly Cloud
 
-On a self-hosted instance already [linked to Warmbly Cloud](/guides/warmbly-cloud/), a redirect has a **Served from** choice: **This server** or **Warmbly Cloud**. Cloud serves the redirect and its certificate from its own tracking service, so nothing on your server has to route the domain. You point the root at the addresses Cloud lists and publish the ownership value it lists, which is Cloud's own and differs from your instance's.
+On a self-hosted instance already [linked to Warmbly Cloud](./warmbly-cloud.mdx), a redirect has a **Served from** choice: **This server** or **Warmbly Cloud**. Cloud serves the redirect and its certificate from its own tracking service, so nothing on your server has to route the domain. You point the root at the addresses Cloud lists and publish the ownership value it lists, which is Cloud's own and differs from your instance's.
 
 - Warmbly Cloud no longer links new self-hosted instances, so an instance that is not linked has no **Served from** choice and serves every redirect itself, through its own tracking host and proxy.
 - While the instance is linked, the dashboard picks Warmbly Cloud for a new redirect (the API keeps this instance unless `served_by` says otherwise). Bulk setup has the same choice; there, a domain that already has a redirect keeps where it is served from unless you pick a server, and the dashboard asks before moving a live one.
 - Cloud checks the records and opens the domain on its own schedule, the same one described above. Your instance shows Cloud's verdict, records and last visit, and reads them again on its own schedule and on **Check now**.
 - Moving a redirect between this server and Cloud changes its root records, so a live redirect pauses until the new records are in place. The dashboard asks before it moves one.
 - Your instance checks the website against your workspace's own domains, both when you save and on every check. A redirect Cloud serves whose website no longer qualifies is released from Cloud and stops until you change it.
-- Only the domain, the website and the `www` setting go to Cloud. See [data control](/development/data-control/#outbound-calls).
+- Only the domain, the website and the `www` setting go to Cloud. See [data control](../development/data-control.mdx#outbound-calls).
 - If Cloud cannot be reached when you save, the redirect is kept as waiting for Cloud and sent as soon as it answers. A redirect Cloud still serves that no workspace here has any more, after a workspace is deleted for example, is released within about half an hour.
 - Disconnecting the instance, or unlinking it from Warmbly Cloud, stops every redirect Cloud served for it. Each one then says so and can be moved back to this server. A redirect Cloud no longer has while the link is still up is put back by the next check.
 
@@ -231,7 +231,7 @@ On a self-hosted instance already [linked to Warmbly Cloud](/guides/warmbly-clou
 
 ## Domains held by an inbox vendor
 
-A domain bought from an [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) usually has its DNS hosted by that vendor, and most vendors can forward the domain themselves. When one of the workspace's connected vendor accounts holds a domain, the domain shows that vendor, and two shortcuts replace the DNS work above:
+A domain bought from an [inbox vendor](./mailbox-import.mdx#import-from-an-inbox-vendor) usually has its DNS hosted by that vendor, and most vendors can forward the domain themselves. When one of the workspace's connected vendor accounts holds a domain, the domain shows that vendor, and two shortcuts replace the DNS work above:
 
 - **Forward through the vendor.** Enter the website, and Warmbly asks the vendor to forward the domain's root to it. Nothing needs adding at a DNS provider and nothing is served by this instance. The website has the same rules as a redirect: an `http` or `https` address on one of your workspace's own domains, other than the domain itself. Clearing the website removes the forwarding where the vendor allows it.
 - **Write the tracking record through the vendor.** Pick a tracking host under the domain, and Warmbly writes its `CNAME` at the vendor, then sets the host on every mailbox on the domain. Where the vendor can write `TXT` records, Warmbly writes the host's ownership record there too; those are the only records it writes. A record of the same name and type is replaced, and one the vendor manages itself is left alone and the write refused.
@@ -250,7 +250,7 @@ What each vendor's API allows:
 
 Mailforge and Infraforge replace a domain's whole record set on every DNS change, so Warmbly writes no records there: one write could drop the domain's mail records. Add the tracking `CNAME` in their dashboard instead.
 
-A [mailbox import](/guides/mailbox-import/#tracking-domains-and-root-redirects) uses these automatically. A root redirect chosen during an import uses the vendor's forwarding when a vendor account holds the domain and can forward it, and a redirect served by this instance otherwise. A tracking host chosen during an import has its `CNAME` written through the vendor when the vendor can, and waits for you to add it otherwise.
+A [mailbox import](./mailbox-import.mdx#tracking-domains-and-root-redirects) uses these automatically. A root redirect chosen during an import uses the vendor's forwarding when a vendor account holds the domain and can forward it, and a redirect served by this instance otherwise. A tracking host chosen during an import has its `CNAME` written through the vendor when the vendor can, and waits for you to add it otherwise.
 
 The vendor's domain list is read with the workspace's own API key, only for connections that are active, and kept for five minutes. A vendor that does not answer is left out, so its domains show without a vendor until it does.
 
@@ -260,7 +260,7 @@ The vendor's domain list is read with the workspace's own API key, only for conn
 
 ## What travels in an export
 
-Redirects travel in a [workspace export](/guides/workspace-export-import/). They arrive unverified and are served once the destination's own check sees both records. One Warmbly Cloud served for the source arrives served by the destination itself. The ownership value belongs to the workspace on the instance that issued it, so the destination lists its own value: publish that value in the `TXT` record, and point the root at the destination. A tracking host is part of each mailbox's settings and travels with the mailbox; it arrives unverified, and the destination's hourly check verifies it once the `CNAME` points at the destination and the destination's ownership value is published. Forwarding set through a vendor lives at the vendor and is unaffected by a move. [Confirmed websites](#confirm-your-website) do not travel: their record is bound to the source workspace, so the destination shows its own record to add for each website its redirects point at.
+Redirects travel in a [workspace export](./workspace-export-import.mdx). They arrive unverified and are served once the destination's own check sees both records. One Warmbly Cloud served for the source arrives served by the destination itself. The ownership value belongs to the workspace on the instance that issued it, so the destination lists its own value: publish that value in the `TXT` record, and point the root at the destination. A tracking host is part of each mailbox's settings and travels with the mailbox; it arrives unverified, and the destination's hourly check verifies it once the `CNAME` points at the destination and the destination's ownership value is published. Forwarding set through a vendor lives at the vendor and is unaffected by a move. [Confirmed websites](#confirm-your-website) do not travel: their record is bound to the source workspace, so the destination shows its own record to add for each website its redirects point at.
 
 </Fold>
 

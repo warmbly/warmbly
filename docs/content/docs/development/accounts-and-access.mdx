@@ -28,7 +28,7 @@ http://localhost:5173/setup?token=...
 
 The link is valid for 24 hours, single use, and only its hash is stored, so reading the database does not yield a working one. It is invalidated the moment it is used, and no further link is ever issued once an account exists.
 
-Lost it, or never saw it? [First run](/development/first-run/) covers every case, including the common one where the database already had accounts from a previous `make dev`.
+Lost it, or never saw it? [First run](./first-run.mdx) covers every case, including the common one where the database already had accounts from a previous `make dev`.
 
 Unattended, set both of these before the first start and no link is issued at all:
 
@@ -82,10 +82,10 @@ Older builds returned the invite-only refusal with the text "This server is not 
 | TOTP | No | Applies to every sign-in path, including Google, Apple and single sign-on |
 | Passkeys | No | Requires a secure context, so `APP_URL` must be HTTPS or a `localhost` address |
 | Single sign-on (OIDC) | No | The recommended posture when you have no relay. See [single sign-on](#single-sign-on) |
-| Sign in with Google or Apple | No | Optional, and unrelated to connecting Gmail mailboxes. The redirect URI is served by the API: see [self-hosting](/development/deployment-guide/#sign-in-with-google-or-apple-optional) |
+| Sign in with Google or Apple | No | Optional, and unrelated to connecting Gmail mailboxes. The redirect URI is served by the API: see [self-hosting](./deployment-guide.mdx#sign-in-with-google-or-apple-optional) |
 
 <Callout type="warn" title="Do not disable everything at once">
-`DISABLE_PASSWORD_LOGIN=true` with no configured provider leaves no way to sign in at all. The `no_sign_in_method` check on [Instance health](/development/instance-health/#no_sign_in_method) fires when that happens.
+`DISABLE_PASSWORD_LOGIN=true` with no configured provider leaves no way to sign in at all. The `no_sign_in_method` check on [Instance health](./instance-health.mdx#no_sign_in_method) fires when that happens.
 </Callout>
 
 ## Login codes
@@ -113,7 +113,7 @@ warmblyctl user login-code-exempt --email reviewer@example.com \\
 
 Or, in the admin panel, open the account under **Users** and turn on **Skip emailed sign-in code** in its **Sign-in** section. That needs the platform `manage_testers` permission and a recent confirmation of your own identity, and it asks for the reason.
 
-Only an instance operator can set it: no dashboard, API key or workspace role can change it, and a [workspace import](/guides/workspace-export-import/) never carries it, because accounts are matched by email on the destination rather than copied.
+Only an instance operator can set it: no dashboard, API key or workspace role can change it, and a [workspace import](../guides/workspace-export-import.mdx) never carries it, because accounts are matched by email on the destination rather than copied.
 
 A reason is required, and so is `--by`: this command talks to Postgres directly and has no signed-in operator, so the account accountable for the exemption is named explicitly. The admin panel records the acting admin and asks for nothing. The database refuses a blank reason either way. The exemption removes the emailed code and nothing else: the password, the captcha or App Attest check, the per-address attempt limit and two-factor authentication all still apply, as do bans. The sign-in risk assessment still runs and is recorded, but a sign-in it flags does not bring the code back for an exempt account, because asking for the code is the only thing a flag does. A transport that cannot deliver still short-circuits ahead of it. A failed lookup is not read as an exemption.
 
@@ -158,7 +158,7 @@ No mailbox, provider credentials, inbox history, warmup activity, delivery event
 
 The examples are ordinary workspace records and follow the selected export groups. The one-time admin audit marker belongs to this instance and is not part of a workspace archive. Imported workspaces do not acquire a new managed Test grant automatically.
 
-Connecting Gmail still needs configured `BOX_GOOGLE_CLIENT_ID` and `BOX_GOOGLE_CLIENT_SECRET`, and the backend and frontend mailbox OAuth flags must permit new connections. A Test plan does not supply provider credentials or change those flags. Dashboard Google sign-in uses the separate `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` configuration. See [configuration](/development/configuration/).
+Connecting Gmail still needs configured `BOX_GOOGLE_CLIENT_ID` and `BOX_GOOGLE_CLIENT_SECRET`, and the backend and frontend mailbox OAuth flags must permit new connections. A Test plan does not supply provider credentials or change those flags. Dashboard Google sign-in uses the separate `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` configuration. See [configuration](./configuration.mdx).
 
 Joining an existing workspace is for a review judged on the app doing real work, where an empty workspace shows none of it. The tester becomes an ordinary member of that workspace and gets none of its own, so signing in lands straight in it: the dashboard skips its workspace picker only when someone belongs to exactly one. Two things follow from that, and both are the point rather than a side effect:
 
@@ -199,7 +199,7 @@ Paste or type addresses into **Emails**, separated by comma, semicolon, space or
 
 Warmbly sends one invitation per address and reports the outcome as a toast, "Invited 2 people" or "Invited 2 · 1 failed". Malformed addresses are skipped and called out. The chips clear when the batch finishes, and the new rows appear under **Pending invitations**.
 
-Roles are workspace data, so the list is whatever your workspace has. The seeded set is Admin, Manager and Viewer; [team and roles](/guides/team-roles/) explains what each grants. Two rules matter at invite time:
+Roles are workspace data, so the list is whatever your workspace has. The seeded set is Admin, Manager and Viewer; [team and roles](../guides/team-roles.mdx) explains what each grants. Two rules matter at invite time:
 
 - you can only grant permissions you already hold, so nobody can mint an invitation stronger than their own access
 - roles are re-resolved when the invitation is accepted, so editing a role between invite and accept applies
@@ -251,7 +251,7 @@ An invitation works for 48 hours by default. One that ran out stays on the list 
 
 The log does not carry the link. Unless `APP_ENV` is `dev`, the `log` transport replaces the query string of every link it writes with `?[redacted]`, and the invitation token travels there, so the copy action is the way to hand one over.
 
-The cleanest fix is still to point `MAIL_TRANSPORT` at a real relay. See [platform mail](/development/configuration/#platform-mail).
+The cleanest fix is still to point `MAIL_TRANSPORT` at a real relay. See [platform mail](./configuration.mdx#platform-mail).
 
 ## Invitations
 
@@ -303,7 +303,7 @@ Pair single sign-on with `DISABLE_PASSWORD_LOGIN=true` for an SSO-only deploymen
 
 ## Platform admins
 
-A workspace role and a platform admin bit are different things. Roles govern what someone can do inside one organization. The platform admin bits govern the [admin panel](/development/admin-panel/) on `:5174`: workers, users, organizations, warmup, the overview and audit across the whole instance.
+A workspace role and a platform admin bit are different things. Roles govern what someone can do inside one organization. The platform admin bits govern the [admin panel](./admin-panel.mdx) on `:5174`: workers, users, organizations, warmup, the overview and audit across the whole instance.
 
 The first owner receives every admin bit when they claim the instance. After that, admins are granted from **Accounts > Admins** in the admin panel, either by preset or per bit, or from a shell as below.
 
@@ -324,12 +324,12 @@ warmblyctl user revoke-admin --email someone@example.com
 `make grant-admin EMAIL=...` and `make revoke-admin EMAIL=...` wrap the same commands for a compose install. Both only change an account that already exists; neither creates one.
 
 <Callout type="warn" title="Keep a second admin">
-There is no way to grant platform admin from inside the product without already holding the bit. One admin account is one lost password away from needing shell access. The `single_platform_admin` check on [Instance health](/development/instance-health/#single_platform_admin) says so on purpose.
+There is no way to grant platform admin from inside the product without already holding the bit. One admin account is one lost password away from needing shell access. The `single_platform_admin` check on [Instance health](./instance-health.mdx#single_platform_admin) says so on purpose.
 </Callout>
 
 ## Workspace abuse posture
 
-A ban stops one person signing in. A posture governs one workspace's sending, and it is set by detectors rather than by hand. The bands and what each one costs a customer are on [deliverability](/guides/deliverability/#workspace-sending-posture); this is the operator side.
+A ban stops one person signing in. A posture governs one workspace's sending, and it is set by detectors rather than by hand. The bands and what each one costs a customer are on [deliverability](../guides/deliverability.mdx#workspace-sending-posture); this is the operator side.
 
 Open **Organizations**, filter by **Abuse posture** to find the workspaces a detector has acted on, and open one. The **Abuse posture** panel is the only place the evidence is readable: the customer endpoint returns the band and a sentence, deliberately not the findings, because handing someone the exact detector weights that flagged them is a map for evading the next check.
 
@@ -365,7 +365,7 @@ kubectl exec -it deploy/warmbly-backend -- warmblyctl status
 warmblyctl status                                          # bare binary
 ```
 
-The rest of this section shows the compose form. Substitute the prefix you need. Every flag each command takes is on the [warmblyctl reference](/development/warmblyctl/).
+The rest of this section shows the compose form. Substitute the prefix you need. Every flag each command takes is on the [warmblyctl reference](./warmblyctl.mdx).
 
 ### See where you stand
 
@@ -415,7 +415,7 @@ Clears the TOTP enrolment so a lost phone does not become a full password reset.
 docker compose -p warmbly exec backend warmblyctl setup-link
 ```
 
-Only works while the instance has no accounts. On a claimed instance it refuses and points at `user create`. See [first run](/development/first-run/).
+Only works while the instance has no accounts. On a claimed instance it refuses and points at `user create`. See [first run](./first-run.mdx).
 
 ### The browser reset path
 
@@ -451,8 +451,8 @@ Understand what that means on an instance reachable from the internet: every vis
 
 ## See also
 
-- [First run](/development/first-run/) for claiming a fresh instance
-- [warmblyctl](/development/warmblyctl/) for every command and flag named here
-- [Configuration reference](/development/configuration/) for every variable named here
-- [Team and roles](/guides/team-roles/) for what each workspace role grants
-- [Troubleshooting](/development/troubleshooting/) for the errors self-hosters actually hit
+- [First run](./first-run.mdx) for claiming a fresh instance
+- [warmblyctl](./warmblyctl.mdx) for every command and flag named here
+- [Configuration reference](./configuration.mdx) for every variable named here
+- [Team and roles](../guides/team-roles.mdx) for what each workspace role grants
+- [Troubleshooting](./troubleshooting.mdx) for the errors self-hosters actually hit

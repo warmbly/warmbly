@@ -49,15 +49,15 @@ Reply in the thread. **From** starts on the mailbox that holds the message.
 
 ## What the inbox shows
 
-Browsing filters, searches and view choices are [remembered in your browser tab](/guides/browsing/) across refreshes and navigation, separately for each user and workspace.
+Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
 One inbox for every connected mailbox. Read, sort, and reply from a single screen instead of logging into each account. Three columns: a **scope rail** for picking what to look at, a **conversation list**, and a **thread view** where you read and reply.
 
-Verified [warmup mail](/guides/warmup/) stays out of Unibox, including your mailbox's Sent copies and warmup run by [Warmbly Cloud](/guides/warmbly-cloud/). It does not create inbox notifications, raise the unread count or trigger reply classification. The consumer also checks existing messages in batches (once a day and after every restart) and removes confirmed warmup from Unibox, and any reply notification it had raised goes with it. This leaves the messages in your email provider and keeps ordinary conversations intact.
+Verified [warmup mail](./warmup.mdx) stays out of Unibox, including your mailbox's Sent copies and warmup run by [Warmbly Cloud](./warmbly-cloud.mdx). It does not create inbox notifications, raise the unread count or trigger reply classification. The consumer also checks existing messages in batches (once a day and after every restart) and removes confirmed warmup from Unibox, and any reply notification it had raised goes with it. This leaves the messages in your email provider and keeps ordinary conversations intact.
 
 ### Warmup from other services
 
-Warmup sent by anything other than this workspace arrives as ordinary mail: another warmup tool warming the same mailboxes, or [Warmbly Cloud](/guides/warmbly-cloud/) warming a mailbox in a separate workspace without a link to this one. To keep it out, open **Settings > Sending > Warmup from other services**:
+Warmup sent by anything other than this workspace arrives as ordinary mail: another warmup tool warming the same mailboxes, or [Warmbly Cloud](./warmbly-cloud.mdx) warming a mailbox in a separate workspace without a link to this one. To keep it out, open **Settings > Sending > Warmup from other services**:
 
 - **Hide warmup from another Warmbly** hides mail carrying a Warmbly warmup marker that this workspace did not send. Warmup sent from an Outlook or Microsoft 365 mailbox loses that marker in transit, so it still needs a tag.
 - **Warmup tags** hides mail containing any of the codes you add, anywhere in its subject or text, in any case. Most warmup tools give each account one, usually as the filter tag in their warmup settings. A tag needs at least 4 characters, and up to 20 can be added.
@@ -78,8 +78,8 @@ The columns are yours to size. Every choice here is remembered in the browser yo
 | --- | --- |
 | The divider between the scope rail and the list | Drag it to resize the scope rail. With focus, arrow keys nudge it (hold `Shift` for a bigger step), `Home` and `End` set the minimum and maximum, and `Enter` (or a double-click) restores the default 220 px. The width is remembered in this browser. |
 | The divider between the list and the thread | Drag it to widen the conversation list so long subjects fit, or to give the space back to the thread. It also takes the keyboard once it has focus: arrow keys nudge it (hold `Shift` for a bigger step), `Home` and `End` go to the narrowest and widest the window allows, `Enter` (or a double-click) puts it back to the default. |
-| **Collapse** at the bottom of the left navigation, or `b` | Shrinks Warmbly's own navigation to an icon rail and gives the width to the page. Row labels become tooltips; unread mail keeps its count badge and an open [Advisor](/guides/advisor/) finding shows as a coloured dot on the icon. The same control expands it again. |
-| The section headers in the left navigation (Email, CRM, Resources) | Click one to fold its section away, and again to bring it back. Like the other layout choices, it is remembered in this browser. A folded section still shows the page you are on, and a coloured dot beside its header flags an open [Advisor](/guides/advisor/) finding on one of the pages it hides. The icon rail follows the same choice. |
+| **Collapse** at the bottom of the left navigation, or `b` | Shrinks Warmbly's own navigation to an icon rail and gives the width to the page. Row labels become tooltips; unread mail keeps its count badge and an open [Advisor](./advisor.mdx) finding shows as a coloured dot on the icon. The same control expands it again. |
+| The section headers in the left navigation (Email, CRM, Resources) | Click one to fold its section away, and again to bring it back. Like the other layout choices, it is remembered in this browser. A folded section still shows the page you are on, and a coloured dot beside its header flags an open [Advisor](./advisor.mdx) finding on one of the pages it hides. The icon rail follows the same choice. |
 | The section headers in the scope rail (Mail, Views, Mailboxes, Labels, Tags) | Click one to fold its section away, and again to bring it back. A folded section still shows the scope you are looking at, and a small blue dot beside its header means a row it folds away has a highlighted count (rows you hid never raise it). The **…** beside a header (or a right-click on it) folds every other section, unfolds them all, or moves the section up or down the rail. The pencil on **Mail** and **Views** puts the rows in edit mode: untick a row to hide it, drag it by its handle (or focus the handle and use the arrow keys) to reorder, and press **Done**, `Escape`, or click anywhere else. **Reset** puts that section back the way it shipped. On a phone, a long press on a header or row opens the same menu. Each row also has its own **…** menu and right-click menu to move it, hide it (with an undo), or mark a folder read, and `Alt` with an arrow key moves the focused row. Only one of these menus is open at a time: opening another, clicking or tapping anywhere else, or `Escape` closes it. A small "2 hidden" beside the pencil tells you rows are off the rail. Hiding a row only takes it off the rail, so its shortcuts and links keep working, and the scope you are in always stays visible. Hidden rows and the order of rows and sections are saved to your account for each workspace, so your phone and every other browser you sign in on show the same rail; which sections are folded is remembered per browser. |
 | **Add to Favorites** in a row's **…** menu, or the star beside a row in the **Mail** and **Views** edit mode | Pins that scope to a **Favorites** section at the top of the scope rail, so the places you check every day sit together whichever section they come from: Inbox and Sent from Mail, a view such as Needs a reply, one mailbox, or a label or tag. The section only appears once something is in it, and each row also stays in its own section with the same live count. Favorites fold, move and reorder like the other sections (drag in edit mode, or `Alt` with an arrow key). **Rename** in a favorite's menu, `F2` on a focused favorite, or the pencil beside it in edit mode gives it a name of its own, such as "Inbox work", while its home row keeps the real one; clear the name to go back. Untick a favorite in edit mode, or choose **Remove from Favorites**, to take it out (with an undo), and **Remove all favorites** in the section's **…** menu empties it. The scope you are in is highlighted once, in Favorites unless you opened it from its own section. Favorites, with their names, are saved to your account for each workspace like the rest of the rail's arrangement, so they follow you to your phone and any other browser, and they are not shared with teammates. A rail you arranged before this was saved to your account is picked up the first time you open the unibox. |
 | The contact button in the thread header | Shows or hides the contact panel on the right. It starts closed when no preference is saved. Opening or closing it sticks across conversations, and existing preferences are preserved. |
@@ -121,8 +121,8 @@ The rail is two short groups and then your mailboxes. The first group is where y
 
 | Folder | Group | Shows |
 | --- | --- | --- |
-| Inbox | First | Inbound mail, plus anything filed in a custom folder at the provider, unless that folder is [excluded from sync](/guides/mailboxes/#folders-you-do-not-want-synced) |
-| Drafts | Second | Conversations with an [inbox agent](/guides/inbox-agent/) reply waiting for review, listed first under **Agent drafts**, then messages sitting in a mailbox's drafts folder. The count includes both, counting a conversation once if it has both kinds of draft |
+| Inbox | First | Inbound mail, plus anything filed in a custom folder at the provider, unless that folder is [excluded from sync](./mailboxes.mdx#folders-you-do-not-want-synced) |
+| Drafts | Second | Conversations with an [inbox agent](./inbox-agent.mdx) reply waiting for review, listed first under **Agent drafts**, then messages sitting in a mailbox's drafts folder. The count includes both, counting a conversation once if it has both kinds of draft |
 | Sent | Second | Outbound mail, campaign and manual |
 | Archive | Second | Archived (Gmail's All Mail, the Archive folder elsewhere) |
 | Spam | Second | Junked at the provider |
@@ -151,11 +151,11 @@ The initial import that runs when a mailbox is first connected covers Inbox, Sen
 | All mail | Every conversation across every mailbox, archived ones included (except Spam and Trash) |
 | Unread | At least one unread message |
 | Awaiting reply | You wrote last and they have not answered |
-| Agent drafts | Conversations where the [inbox agent](/guides/inbox-agent/) has a reply waiting for review |
+| Agent drafts | Conversations where the [inbox agent](./inbox-agent.mdx) has a reply waiting for review |
 | Snoozed | Snoozed for later |
 | Scheduled | Sends queued from the workspace's mailboxes |
 
-Below those sit the premade **Views**, which answer the questions a pipeline turns on. They are built on the labels [automatic inbox tagging](/guides/inbox-tagging/) writes, exist from the moment the workspace is created, and need nothing set up:
+Below those sit the premade **Views**, which answer the questions a pipeline turns on. They are built on the labels [automatic inbox tagging](./inbox-tagging.mdx) writes, exist from the moment the workspace is created, and need nothing set up:
 
 | View | Shows |
 | --- | --- |
@@ -168,7 +168,7 @@ Below those sit the premade **Views**, which answer the questions a pipeline tur
 
 A view is a filter over its labels, so a conversation appears in it as soon as a label lands and leaves it when the label does. Without a classifier key on the instance only the two follow-up views fill, from sent-message dates alone.
 
-**Automated** is different: it is where machine mail lives instead of the inbox. When automatic tagging judges that nobody wrote a conversation, it leaves **Inbox**, Unread, every mailbox and tag view, and the unread badge, and shows only under Automated (and in All mail). A message the classifier was not sure about stays in the inbox. A reply from a person brings the conversation straight back, before it is even classified. Automated mail that needs your action, such as a failed payment for a mailbox's subscription or a suspended account, never goes to Automated: it stays in the inbox labelled **Action required**, and the **Action required** view lists it with its unread count (see [Mail that needs your action](/guides/inbox-tagging/#mail-that-needs-your-action)).
+**Automated** is different: it is where machine mail lives instead of the inbox. When automatic tagging judges that nobody wrote a conversation, it leaves **Inbox**, Unread, every mailbox and tag view, and the unread badge, and shows only under Automated (and in All mail). A message the classifier was not sure about stays in the inbox. A reply from a person brings the conversation straight back, before it is even classified. Automated mail that needs your action, such as a failed payment for a mailbox's subscription or a suspended account, never goes to Automated: it stays in the inbox labelled **Action required**, and the **Action required** view lists it with its unread count (see [Mail that needs your action](./inbox-tagging.mdx#mail-that-needs-your-action)).
 
 Below the views, the rail lists each mailbox with its unread count, plus your **Labels** and **Tags**. Long lists collapse to the first few with a `Show all` toggle and an inline filter. For a slice of time (today, the last week), use the date range in the filters rather than a view; the list's title shows which view you are in, with how many conversations are loaded.
 
@@ -188,7 +188,7 @@ The filter button next to the title opens a small panel that narrows the list on
 
 ## Social
 
-With [social accounts](/guides/social/) connected, the rail gains a **Social** scope holding the conversations of your LinkedIn, Instagram, WhatsApp, Telegram and Facebook accounts, with how many have unread messages, live. Filter it by channel with the chips above the list; each conversation shows its channel. Replies are sent as text from the account the conversation belongs to. A social reply from a campaign contact sends the same reply notification as an email reply and stops their sequence on every channel. See [social conversations](/guides/social/#conversations).
+With [social accounts](./social.mdx) connected, the rail gains a **Social** scope holding the conversations of your LinkedIn, Instagram, WhatsApp, Telegram and Facebook accounts, with how many have unread messages, live. Filter it by channel with the chips above the list; each conversation shows its channel. Replies are sent as text from the account the conversation belongs to. A social reply from a campaign contact sends the same reply notification as an email reply and stops their sequence on every channel. See [social conversations](./social.mdx#conversations).
 
 </Fold>
 
@@ -238,9 +238,9 @@ Every open message has a details toggle on its recipient line, the `to` under th
 
 ## Labels
 
-Labels are one workspace list, used on [contacts](/guides/contacts-crm/#labels), on conversations here and by [forms](/guides/forms/), so `Interested` means the same thing on a contact as it does on a conversation. The list is shared with the rest of the team too: a label anyone creates is available to everyone, and a conversation one member labels shows that label to the next. Label with the tag button in the conversation header or `c`: search existing labels, tick what applies, or type a name and **Create**. A conversation can carry several.
+Labels are one workspace list, used on [contacts](./contacts-crm.mdx#labels), on conversations here and by [forms](./forms.mdx), so `Interested` means the same thing on a contact as it does on a conversation. The list is shared with the rest of the team too: a label anyone creates is available to everyone, and a conversation one member labels shows that label to the next. Label with the tag button in the conversation header or `c`: search existing labels, tick what applies, or type a name and **Create**. A conversation can carry several.
 
-Labeled conversations show colored chips on the row and in the header, and each label appears in the rail with its own count for one-click filtering. Labels you apply are never touched by the system. [Automatic inbox tagging](/guides/inbox-tagging/) adds its own labels alongside them, additively, and never removes one a person applied.
+Labeled conversations show colored chips on the row and in the header, and each label appears in the rail with its own count for one-click filtering. Labels you apply are never touched by the system. [Automatic inbox tagging](./inbox-tagging.mdx) adds its own labels alongside them, additively, and never removes one a person applied.
 
 <Callout type="info" title="Labels vs mailbox tags">
 Labels mark conversations and contacts. Mailbox tags mark the mailboxes themselves (grouping accounts by client or domain). Both filter from the rail, but they describe different things.
@@ -306,7 +306,7 @@ Delete never removes mail for good: it lands in the mailbox's own trash, where U
 
 The move runs on the worker that holds the mailbox, just after Warmbly's own copy is filed, so the list never waits on it. The worker then reports where the provider has each message, which is how the next sync knows the move was yours and not the provider's. If the mailbox is between workers at that moment, or the provider refuses, the conversation stays filed here and keeps its place at the provider; nothing retries.
 
-To keep filing inside Warmbly for one mailbox, turn off **Mirror Archive and Delete** on its Settings tab (see [mailboxes](/guides/mailboxes/#filing-in-the-mailbox)). Filing then only moves the conversation here, and the next sync will not undo it: Warmbly records where the provider has each message separately from where you filed it, and follows the provider only when the provider itself moves the message. So archiving or junking a message in Gmail still reaches Warmbly either way, and an ordinary sync pass does not.
+To keep filing inside Warmbly for one mailbox, turn off **Mirror Archive and Delete** on its Settings tab (see [mailboxes](./mailboxes.mdx#filing-in-the-mailbox)). Filing then only moves the conversation here, and the next sync will not undo it: Warmbly records where the provider has each message separately from where you filed it, and follows the provider only when the provider itself moves the message. So archiving or junking a message in Gmail still reaches Warmbly either way, and an ordinary sync pass does not.
 
 </Fold>
 
@@ -318,7 +318,7 @@ Reply, forward, or hover any single message to reply to it specifically. The com
 
 ### Choosing the sending mailbox
 
-**From** starts on the mailbox that holds the message, so a reply you do not touch goes out exactly as before. The exception is a [shared reply inbox](/guides/mailboxes/#a-shared-reply-inbox): when the message answers an email from another mailbox whose reply-to names this one, From starts on that sending mailbox, so the contact keeps hearing from the address they wrote to, and a note under From says so with a button to reply from the inbox itself. The message also shows which mailbox's email it answers, next to the sender's name. Click it to send from any other active mailbox in the workspace: the same searchable picker as [Compose](#composing), with each mailbox's budget for today, auth health and history with the recipient. There is no Auto here; a reply always names its mailbox. The signature preview follows the mailbox you pick. When the mailbox holding the message is no longer active, the composer says so and **Send** stays off until you pick one that is.
+**From** starts on the mailbox that holds the message, so a reply you do not touch goes out exactly as before. The exception is a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox): when the message answers an email from another mailbox whose reply-to names this one, From starts on that sending mailbox, so the contact keeps hearing from the address they wrote to, and a note under From says so with a button to reply from the inbox itself. The message also shows which mailbox's email it answers, next to the sender's name. Click it to send from any other active mailbox in the workspace: the same searchable picker as [Compose](#composing), with each mailbox's budget for today, auth health and history with the recipient. There is no Auto here; a reply always names its mailbox. The signature preview follows the mailbox you pick. When the mailbox holding the message is no longer active, the composer says so and **Send** stays off until you pick one that is.
 
 A reply from a different mailbox keeps the conversation's subject and its In-Reply-To and References headers, so the recipient sees it in the same conversation. A provider thread belongs to the mailbox that holds it, so unless the mailbox you pick already has a message in this conversation, the first such reply starts a conversation of its own there (later replies from it continue that one), and the recipient's answer arrives in that mailbox, or in the address its reply-to names. A note under **From** says so, with **Switch back** to return to the original mailbox. A forward has no thread to keep, so it simply leaves from the mailbox you pick.
 
@@ -326,13 +326,13 @@ A reply from a different mailbox keeps the conversation's subject and its In-Rep
 
 **Forward** sends the message you picked to someone new. The subject gets `Fwd:` and the To line starts empty. What you type is an optional note; you can send a forward without one. The recipient gets your note, then the sending mailbox's signature (when signature sync is on), then a `Forwarded message` block with the original From, Date, Subject, To and Cc lines and the original message underneath, formatting included. The Date line uses the sending mailbox's time zone.
 
-The [suppression list](/guides/unsubscribe/#the-suppression-list) does not apply to a forward, so you can forward to an address or domain it keeps out of campaigns. The composer shows the message it will forward under your note; expand **Forwarded message** to read it before you send. Attachments on the original are not forwarded. If only a preview of the original is stored (the thread shows "Only a preview of this message is stored"), the composer says so, and the forward carries that preview. Forwarding one of your own tracked sends puts its links back to their real destinations, so the new recipient's clicks do not count against the original send.
+The [suppression list](./unsubscribe.mdx#the-suppression-list) does not apply to a forward, so you can forward to an address or domain it keeps out of campaigns. The composer shows the message it will forward under your note; expand **Forwarded message** to read it before you send. Attachments on the original are not forwarded. If only a preview of the original is stored (the thread shows "Only a preview of this message is stored"), the composer says so, and the forward carries that preview. Forwarding one of your own tracked sends puts its links back to their real destinations, so the new recipient's clicks do not count against the original send.
 
 Once sent, the forward shows in the conversation you forwarded from, as the next outgoing message with its forwarded block, whichever mailbox sent it. While it waits to go out (the undo window, or a scheduled time) it is listed with the conversation's scheduled sends. It appears once the sending mailbox's Sent folder syncs, and that sync files the copy into this conversation rather than adding a second one. Only Warmbly files it there: the recipient gets an ordinary forward that starts a conversation of its own, with no In-Reply-To or References pointing at the original, and a later reply in the conversation still answers its last message from the other side, never the forward.
 
 ### Pausing their follow-ups
 
-The contact panel lists every campaign the sender is a lead of, with their status in it and what happens next: the next step and when, the hold and when it lifts, or why the flow ended. A campaign with a step still to send has **Pause**, which opens the same dialog as the campaign's Leads list (until a date, or until you resume them, with an optional note). A held lead has **Resume** instead; for a contact held because they are [copied on another lead's emails](/guides/campaigns/#copying-colleagues-on-one-lead) it asks first, since it starts a second thread to them. Neither appears on a lead whose flow has ended, and both need the **Manage campaigns** permission. See [Out of office and pausing one lead](/guides/campaigns/#out-of-office-and-pausing-one-lead).
+The contact panel lists every campaign the sender is a lead of, with their status in it and what happens next: the next step and when, the hold and when it lifts, or why the flow ended. A campaign with a step still to send has **Pause**, which opens the same dialog as the campaign's Leads list (until a date, or until you resume them, with an optional note). A held lead has **Resume** instead; for a contact held because they are [copied on another lead's emails](./campaigns.mdx#copying-colleagues-on-one-lead) it asks first, since it starts a second thread to them. Neither appears on a lead whose flow has ended, and both need the **Manage campaigns** permission. See [Out of office and pausing one lead](./campaigns.mdx#out-of-office-and-pausing-one-lead).
 
 The reply composer offers the same thing for the moment you answer. When the recipient still has a follow-up queued, **Pause follow-ups** next to **Schedule** holds them for 3 days, 1 week, 2 weeks, 30 days or until you resume them. When they are a lead of more than one such campaign, the menu lists each one, all ticked, and you untick the ones to leave running (at least one stays ticked). Nothing is paused until the reply is accepted, and a send that fails pauses nothing. A scheduled reply pauses the follow-ups straight away and counts the length from when the reply goes out, so a follow-up cannot overtake it. Undoing or cancelling the reply does not lift the pause, so use **Resume** in the contact panel if you change your mind. A lead already on hold, for example after an away message arrived while you were writing, keeps that hold.
 
@@ -340,13 +340,13 @@ The reply composer offers the same thing for the moment you answer. When the rec
 
 Replies and forwards save after a short typing pause, and save the latest edits when you close the composer, leave the conversation, or reload. Returning to the thread reopens a saved draft, including one addressed to an older message, with the mailbox you picked and its HTML body, if it has one. **Discard** removes it; successfully queuing a send removes it too. Undoing a send restores the message for editing, from the same mailbox.
 
-These reply drafts are personal to your signed-in user and workspace in this browser. They do not sync to other devices, appear in the mailbox's **Drafts** folder, or travel in a [workspace export](/guides/workspace-export-import/). Clearing browser data removes them. **Draft saved** confirms browser storage succeeded; **Draft not saved** means you should copy your text before leaving.
+These reply drafts are personal to your signed-in user and workspace in this browser. They do not sync to other devices, appear in the mailbox's **Drafts** folder, or travel in a [workspace export](./workspace-export-import.mdx). Clearing browser data removes them. **Draft saved** confirms browser storage succeeded; **Draft not saved** means you should copy your text before leaving.
 
 ### AI drafts
 
 AI lives at your cursor, not in the toolbar. With the cursor in the body, click the sparkle (or press **⌘J**) for three options: write something inline, **Draft a reply from this thread**, or **Continue writing**.
 
-A thread draft is grounded in the whole conversation, the contact's record and campaign membership, and your workspace **voice profile**. Grounding reads the messages themselves, not their preview lines, with quoted history stripped and the most recent messages given the most room, so the draft answers what was actually asked rather than the opening sentence. While it writes, a review bar offers **Keep**, **Retry**, **Adjust** (steer with an instruction like "shorter"), or **Discard**. Nothing sends until you press Send. Each draft is charged to the [workspace balance](/guides/ai-credits/) for what it uses, typically $0.02 to $0.03.
+A thread draft is grounded in the whole conversation, the contact's record and campaign membership, and your workspace **voice profile**. Grounding reads the messages themselves, not their preview lines, with quoted history stripped and the most recent messages given the most room, so the draft answers what was actually asked rather than the opening sentence. While it writes, a review bar offers **Keep**, **Retry**, **Adjust** (steer with an instruction like "shorter"), or **Discard**. Nothing sends until you press Send. Each draft is charged to the [workspace balance](./ai-credits.mdx) for what it uses, typically $0.02 to $0.03.
 
 Select any text for a floating **Edit with AI** pill: quick actions (improve, shorten, expand, fix grammar, friendlier, more formal) or a free instruction, rewriting just the selection with **Undo** and **Again** one click away. Each rewrite is charged for what it uses, typically about $0.01. The same control works in the campaign step editor.
 
@@ -354,7 +354,7 @@ An edit applies your instruction and leaves everything else alone: it does not r
 
 Set your voice profile under **Settings, Workspace**: what you sell, who to, and how you want to sound. It grounds every AI writing surface.
 
-For drafts written automatically on every inbound reply and held for approval, turn on the [inbox agent](/guides/inbox-agent/). It never sends on its own.
+For drafts written automatically on every inbound reply and held for approval, turn on the [inbox agent](./inbox-agent.mdx). It never sends on its own.
 
 </Fold>
 
@@ -368,7 +368,7 @@ The window title bar carries **Full screen**, which lifts the same composer to t
 
 **To** searches contacts as you type and accepts raw addresses. Suppressed recipients (bounced, complained, unsubscribed, or on a domain you listed) are flagged before you write a word, and the send is blocked.
 
-**Seeds**, beside Cc and Bcc, adds your workspace's own [seed inboxes](/guides/placement-tests/#your-own-seed-inboxes) to To, for a quick look by hand at where a message lands. Tick seeds one by one, a whole provider at once, or all of them; the picker remembers your last choice in this browser. It appears once the workspace has a seed inbox and you have the **View campaigns** permission. This sends one message addressed to every seed you add, so each seed sees the others. For a separate copy per seed and a verdict read back automatically, run a [placement test](/guides/placement-tests/#choosing-which-of-your-seeds-get-a-copy) on the seeds you choose.
+**Seeds**, beside Cc and Bcc, adds your workspace's own [seed inboxes](./placement-tests.mdx#your-own-seed-inboxes) to To, for a quick look by hand at where a message lands. Tick seeds one by one, a whole provider at once, or all of them; the picker remembers your last choice in this browser. It appears once the workspace has a seed inbox and you have the **View campaigns** permission. This sends one message addressed to every seed you add, so each seed sees the others. For a separate copy per seed and a verdict read back automatically, run a [placement test](./placement-tests.mdx#choosing-which-of-your-seeds-get-a-copy) on the seeds you choose.
 
 ### Auto mailbox selection
 
@@ -429,7 +429,7 @@ Your plan sets a second, workspace-wide allowance across all your mailboxes toge
 
 A mailbox that is paused or reconnecting, held after a send problem, or cooling down after a provider limit sends nothing from the unibox either.
 
-A new email or a reply to an address on your [suppression list](/guides/unsubscribe/#the-suppression-list), directly or through its domain, is refused before it is queued, with a message naming the address and the entry that matched it. A forward is not: it passes on mail you already received to people you picked by hand, so you can forward a lead to a client or colleague whose domain you keep out of campaigns. Fair use still counts a forward's recipients.
+A new email or a reply to an address on your [suppression list](./unsubscribe.mdx#the-suppression-list), directly or through its domain, is refused before it is queued, with a message naming the address and the entry that matched it. A forward is not: it passes on mail you already received to people you picked by hand, so you can forward a lead to a client or colleague whose domain you keep out of campaigns. Fair use still counts a forward's recipients.
 
 When a send is refused for one of those reasons, it is not sent and the mailbox owner sees an error naming the cause and the limit it reached, so they can send it later or from another mailbox. If Warmbly cannot confirm the email reached the mailbox's sending worker, the error says so; check **Sent** before sending it again. Warmbly never sends that email a second time on its own. If no worker started it within about 30 minutes, it never will: the owner is told it was not sent, and the mailbox sends again.
 
@@ -444,7 +444,7 @@ A send that was interrupted before it was handed to a worker, for example by a r
 Nothing needs refreshing. New mail appears in the list, updates the open thread, and raises the unread count on its own. The open conversation updates as soon as its mail changes; rail counts, lists and analytics catch up within a couple of seconds, so a burst of incoming mail refreshes them once instead of once per message. The count on **Unibox** in the navigation (and in the browser tab) is the number of unread conversations in **Inbox**, the view it opens, so it never points at mail that view does not list: sent mail, drafts, archived, snoozed and automated conversations are left out. Read-state changes, replies, scheduled sends, snoozes, and label changes all refresh the affected views, keeping rail counts, the list, and the open thread consistent.
 
 <Callout type="info" title="Keeping inboxes healthy">
-Replying promptly supports sender reputation, which warmup and good deliverability practice protect. See [Deliverability](/guides/deliverability/).
+Replying promptly supports sender reputation, which warmup and good deliverability practice protect. See [Deliverability](./deliverability.mdx).
 </Callout>
 
 </Fold>

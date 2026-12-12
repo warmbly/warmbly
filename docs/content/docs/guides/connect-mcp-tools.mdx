@@ -12,7 +12,7 @@ Connections live under **Settings, Connections** and require the **Manage settin
 Press **Add server** and provide:
 
 - **Name**: how the connection appears, and part of each tool's name in Remie.
-- **Server URL**: an `https` URL to a streamable-HTTP MCP endpoint. Only public https URLs are allowed; internal or private addresses are rejected. A self-hosted instance can allow a server on its own network (an `http://` URL or a private address) by setting `WARMBLY_ALLOW_UNSAFE_WEBHOOK_URLS=true` on the backend; see [configuration](/development/configuration/).
+- **Server URL**: an `https` URL to a streamable-HTTP MCP endpoint. Only public https URLs are allowed; internal or private addresses are rejected. A self-hosted instance can allow a server on its own network (an `http://` URL or a private address) by setting `WARMBLY_ALLOW_UNSAFE_WEBHOOK_URLS=true` on the backend; see [configuration](../development/configuration.mdx).
 - **Authentication**: **None**, or a **Bearer token**. A bearer token is stored encrypted with your workspace key and is never shown again or returned by the API.
 
 When you connect, Warmbly reaches out to the server, runs the MCP handshake, and lists the tools it offers. The connection starts **disabled** so nothing is exposed to Remie until you have looked at the tools.
@@ -35,7 +35,7 @@ A search tool on a connected server can be the workspace's web search, for examp
 
 Once picked, the tool runs without asking, because it only ever receives a search query:
 
-- the [lead finder](/guides/lead-finder/#when-a-site-turns-the-finder-away) searches with it for a missing website, or for the addresses a site it could not read shows elsewhere, before any search the instance charges for
+- the [lead finder](./lead-finder.mdx#when-a-site-turns-the-finder-away) searches with it for a missing website, or for the addresses a site it could not read shows elsewhere, before any search the instance charges for
 - Remie's built-in `search_web` uses it when the instance has no web search configured
 
 Warmbly reads back the links, titles and text the tool returns, as JSON in any of the usual shapes or as plain text. Clear the setting to stop. Refreshing a server whose tool has gone, or no longer takes a query, clears it too.

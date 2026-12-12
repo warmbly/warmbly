@@ -47,7 +47,7 @@ Watch the live count of matching contacts, then save.
 
 ## What a segment is and where it lives
 
-Browsing filters, searches and view choices are [remembered in your browser tab](/guides/browsing/) across refreshes and navigation, separately for each user and workspace.
+Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
 A segment is a saved audience: a set of conditions over your contacts plus any contacts you pin in or out by hand. A segment says which contacts belong together; a campaign says what happens to them. Membership is evaluated live, so a contact that starts matching (a new label, a reply, a bounce) is in the segment the next time anyone looks, with no rebuild step.
 
@@ -79,9 +79,9 @@ Give the segment a name and a color, then add conditions. Each condition is a fi
 | Email engagement | Last email sent, last open, last click, last reply | in the last N days, not in the last N days, after, before, never, ever |
 | Segments | In segment | is in any of, is in none of |
 
-**Email provider** is who hosts the contact's inbox (Google Workspace, Microsoft 365, Yahoo Mail, and so on), read from the domain's mail records; **email provider family** groups those into Google, Microsoft and other, the grouping [ESP matching](/guides/campaigns/) uses. See [email provider](/guides/contacts-crm/#email-provider).
+**Email provider** is who hosts the contact's inbox (Google Workspace, Microsoft 365, Yahoo Mail, and so on), read from the domain's mail records; **email provider family** groups those into Google, Microsoft and other, the grouping [ESP matching](./campaigns.mdx) uses. See [email provider](./contacts-crm.mdx#email-provider).
 
-**Location** is where the contact is, worked out from what the record already carries: a timezone, country, state, city or location field from an import or an integration, then the phone number's country code, then a country-code email domain such as `.de`. **World region** groups countries into North America, Latin America, Europe, Middle East and Africa, and Asia-Pacific, plus **No known region** for a contact with no country (nothing places it, or only a bare UTC offset does). **Location known** is no for a contact nothing places. A contact's location is read again within a minute of its record changing. See [Sending by region and timezone](/guides/regions-and-timezones/).
+**Location** is where the contact is, worked out from what the record already carries: a timezone, country, state, city or location field from an import or an integration, then the phone number's country code, then a country-code email domain such as `.de`. **World region** groups countries into North America, Latin America, Europe, Middle East and Africa, and Asia-Pacific, plus **No known region** for a contact with no country (nothing places it, or only a bare UTC offset does). **Location known** is no for a contact nothing places. A contact's location is read again within a minute of its record changing. See [Sending by region and timezone](./regions-and-timezones.mdx).
 
 Engagement counts add up every campaign the contact has been in. Opens count human opens only; automated fetches are ignored, the same way the campaign analytics report them. Text comparisons ignore case.
 
@@ -104,7 +104,7 @@ The segment header shows how many contacts are pinned in or out, and a **Pinned 
 
 **New contact** and **Import** on a segment page pin as well: a contact created or a file uploaded from inside a segment joins that segment, so it appears in the list you started from even when the conditions do not describe it yet. The import wizard names the segment in its header and confirms it on the result step, and rows it skipped as duplicates join too.
 
-Sequences can pin too: the **Add to segment** and **Remove from segment** action steps apply the override to a contact as it moves through a campaign flow, so a positive reply can drop someone into a "warm" segment automatically. So can an import: the file import wizard's **Add to segments** picker on its Options step pins every contact in the file into the segments you choose, so a fresh list can land straight in the audience it was collected for. A [Google Sheets sync source](/guides/contacts-crm/#importing) carries the same targets and re-applies them on every run, which is how a sheet you keep appending to keeps feeding one audience. Every other way contacts arrive can pin too: saved [Apollo](/guides/apollo/) and [Salesforce](/guides/salesforce/) imports, [forms](/guides/forms/#settings), [Clay](/guides/clay/) tables and the [lead finder](/guides/lead-finder/) each take segments to pin what they bring in, next to their labels.
+Sequences can pin too: the **Add to segment** and **Remove from segment** action steps apply the override to a contact as it moves through a campaign flow, so a positive reply can drop someone into a "warm" segment automatically. So can an import: the file import wizard's **Add to segments** picker on its Options step pins every contact in the file into the segments you choose, so a fresh list can land straight in the audience it was collected for. A [Google Sheets sync source](./contacts-crm.mdx#importing) carries the same targets and re-applies them on every run, which is how a sheet you keep appending to keeps feeding one audience. Every other way contacts arrive can pin too: saved [Apollo](./apollo.mdx) and [Salesforce](./salesforce.mdx) imports, [forms](./forms.mdx#settings), [Clay](./clay.mdx) tables and the [lead finder](./lead-finder.mdx) each take segments to pin what they bring in, next to their labels.
 
 A segment with no conditions at all is a plain list: it holds exactly the contacts you pin in, so creating one and importing into it is the shortest way to turn a file into an audience.
 
@@ -114,10 +114,10 @@ A segment with no conditions at all is a plain list: it holds exactly the contac
 
 ## Using a segment
 
-- **Browse**: a segment page lists its current members with the same table, filters, detail drawer and bulk actions as the contacts page, including [**Select all matching**](/guides/contacts-crm/#selecting-rows) so an action covers every member and not only the rows loaded so far, for selections up to `250,000` contacts.
+- **Browse**: a segment page lists its current members with the same table, filters, detail drawer and bulk actions as the contacts page, including [**Select all matching**](./contacts-crm.mdx#selecting-rows) so an action covers every member and not only the rows loaded so far, for selections up to `250,000` contacts.
 - **Add to campaign**: enrols every current member as a lead of the campaign you pick, from the segment page or with **From segment** on a campaign's Leads tab. Contacts already in that campaign are skipped, and a running campaign wakes up to schedule the new leads. Tick **Skip contacts already running in another campaign** to also leave out members whose sequence is still running in another campaign. This is a snapshot: contacts who join the segment later are not added until you run it again. To keep a campaign fed automatically, [link the segment](#linking-a-segment-to-a-campaign) instead.
 - **Link to campaign**: attaches the segment to a campaign as a live audience, so contacts who join the segment later become leads on their own. See [below](#linking-a-segment-to-a-campaign).
-- **New campaign**: pick the segment as a lead list on the first step of **Campaigns** > **New campaign**, which shows how many leads it holds and how long the mailbox pool needs to reach them. See [create a campaign](/guides/campaigns/#create-a-campaign).
+- **New campaign**: pick the segment as a lead list on the first step of **Campaigns** > **New campaign**, which shows how many leads it holds and how long the mailbox pool needs to reach them. See [create a campaign](./campaigns.mdx#create-a-campaign).
 - **Filter**: the contact list's filter bar has a **Segment** pill, and the same scope carries into an export.
 - **Export**: **Export** on a segment page downloads its members as CSV, XLSX or JSON, either every member, the ones matching the page's filters, or the selected rows.
 - **Duplicate**: the segment menu copies a definition to start a variation from.
@@ -148,7 +148,7 @@ The dialog asks before a save that costs leads, and says afterwards how many wer
 
 The campaign reacts to growth by status:
 
-- **Active**, including one **waiting for leads**: woken up to schedule the new leads straight away, or after the campaign's [delay before the first email](/guides/campaigns/#delay-before-the-first-email) when it sets one. That delay counts from the moment the contact is enrolled as a lead, which for a linked segment is when the background check picks them up, not from when they joined the segment or when the campaign started. So someone the segment adds months later still gets the full wait from their own enrolment.
+- **Active**, including one **waiting for leads**: woken up to schedule the new leads straight away, or after the campaign's [delay before the first email](./campaigns.mdx#delay-before-the-first-email) when it sets one. That delay counts from the moment the contact is enrolled as a lead, which for a linked segment is when the background check picks them up, not from when they joined the segment or when the campaign started. So someone the segment adds months later still gets the full wait from their own enrolment.
 - **Finished**: restarted automatically, through the same launch checks as pressing play. A refused restart is noted in the campaign's activity log.
 - **Paused** (or draft): the leads accumulate and send when the campaign runs.
 
@@ -160,7 +160,7 @@ A segment linked to a campaign cannot be deleted; detach it from the campaign fi
 
 ## Segments in the API
 
-Everything above can be driven from the [API](/api/reference/contacts/#segments): list, create, update and delete segments, pin contacts in or out, look up a contact's segments, enrol a segment into a campaign once, and [link segments to a campaign](/api/reference/campaigns/#list-linked-segments) as a live audience. Contact search and export take `segment_ids` to scope any contact query to a segment, so an external system (a signup form, a CRM sync) can keep a segment current and let campaigns pick it up from there.
+Everything above can be driven from the [API](../api/reference/contacts.mdx#segments): list, create, update and delete segments, pin contacts in or out, look up a contact's segments, enrol a segment into a campaign once, and [link segments to a campaign](../api/reference/campaigns.mdx#list-linked-segments) as a live audience. Contact search and export take `segment_ids` to scope any contact query to a segment, so an external system (a signup form, a CRM sync) can keep a segment current and let campaigns pick it up from there.
 
 API calls address a segment by its ID. It is shown at the bottom of the segment page header (click it to copy), in the **Copy segment ID** entry of a segment's row menu on the Segments tab, and in every segment the API returns. Reads take the `READ_CONTACTS` key scope, writes `WRITE_CONTACTS`, and enrolling into a campaign `WRITE_CAMPAIGNS`.
 

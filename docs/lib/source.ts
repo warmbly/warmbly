@@ -36,5 +36,13 @@ export async function getLLMText(page: InferPageType<typeof source>) {
 
 Source: ${url}
 
-${processed}`;
+${absoluteLinks(processed, page)}`;
+}
+
+// The Markdown mirror is read away from the site, so links to other pages become absolute docs URLs.
+function absoluteLinks(text: string, page: InferPageType<typeof source>) {
+  return text.replace(/\]\((\.{1,2}\/[^)\s]+?\.mdx(?:#[^)\s]*)?)\)/g, (match, href: string) => {
+    const resolved = source.resolveHref(href.startsWith('../') ? `./${href}` : href, page);
+    return resolved.startsWith('/') ? `](https://docs.warmbly.com${resolved.replace(/^([^#]*?)\/?(#|$)/, '$1/$2')})` : match;
+  });
 }

@@ -54,7 +54,7 @@ Open **Settings**, then **Migrate from another tool**, and choose **Start a migr
 
 | Kind | What Warmbly does with it |
 |------|---------------------------|
-| Blocklist | Blocked addresses and domains join the workspace's [suppression list](/guides/unsubscribe/), with the reason **Imported from** and the tool's name |
+| Blocklist | Blocked addresses and domains join the workspace's [suppression list](./unsubscribe.mdx), with the reason **Imported from** and the tool's name |
 | Mailboxes | SMTP and IMAP mailboxes connect with their saved passwords when the tool returns them. Every other mailbox is listed for you to connect again |
 | Campaigns | A draft campaign for each, with its email steps, A/B variants, waits, sending schedule, sender mailboxes and settings such as the daily limit, stop on reply and tracking |
 | Leads | Contacts with their custom fields, enrolled in the imported campaign according to where they stand in it |
@@ -63,18 +63,18 @@ Leads come over with their campaigns, so they can only be chosen together with c
 
 ### Mailboxes
 
-A mailbox with its password comes over through an ordinary [mailbox import](/guides/mailbox-import/), which you can follow on the **Mailboxes** page. That only happens when both of these are true:
+A mailbox with its password comes over through an ordinary [mailbox import](./mailbox-import.mdx), which you can follow on the **Mailboxes** page. That only happens when both of these are true:
 
 - the tool returns the password. Of the supported tools, only Smartlead does, and only for SMTP and IMAP mailboxes
 - a signed-in person started the migration. A migration started with an API key, an OAuth app, the MCP server or the CLI never uses a password from the other tool
 
-Google and Microsoft mailboxes always sign in again, and so does every mailbox whose password the tool does not return. The finished migration lists them under **Mailboxes to connect again**, with two ways to do it: **Connect them myself**, or **Create a connect link** to send the owners a [client connect link](/guides/agencies/#client-connect-links) that works for 7 days. A mailbox already connected in the workspace is left as it is.
+Google and Microsoft mailboxes always sign in again, and so does every mailbox whose password the tool does not return. The finished migration lists them under **Mailboxes to connect again**, with two ways to do it: **Connect them myself**, or **Create a connect link** to send the owners a [client connect link](./agencies.mdx#client-connect-links) that works for 7 days. A mailbox already connected in the workspace is left as it is.
 
 ### Campaigns
 
 Each campaign keeps its name and becomes a draft. Warmbly adds the mailboxes it sent from as its senders, matching them by address. A sender that is not connected in Warmbly yet is listed under the campaign as missing. Once you have connected those mailboxes, choose **Link senders again** on the migration and they are added to the campaigns that named them. Running it again changes nothing more.
 
-Merge fields and spintax are rewritten into Warmbly's syntax: `{{firstName|there}}` becomes `{{.FirstName | default "there"}}` and a token like `{{RANDOM | Hi | Hey}}` becomes `{Hi|Hey}`. A field Warmbly has no built-in name for becomes a custom field of the same name, filled from the lead's custom fields. Signature tokens are removed, because Warmbly adds the sending mailbox's own signature. See [Personalization](/guides/expressions/) for the syntax.
+Merge fields and spintax are rewritten into Warmbly's syntax: `{{firstName|there}}` becomes `{{.FirstName | default "there"}}` and a token like `{{RANDOM | Hi | Hey}}` becomes `{Hi|Hey}`. A field Warmbly has no built-in name for becomes a custom field of the same name, filled from the lead's custom fields. Signature tokens are removed, because Warmbly adds the sending mailbox's own signature. See [Personalization](./expressions.mdx) for the syntax.
 
 A few things are adjusted to fit Warmbly. Each change is listed under **Did not carry over**, starting with the campaign's name:
 
@@ -170,7 +170,7 @@ In Mailshake, open **Extensions**, then **API**, and create a key.
 
 - Mailshake's API returns each email's subject but not its body, delay or sending hours, so campaigns need their emails written before they start.
 - Drip and on-click emails are not brought over.
-- The unsubscribe list cannot be read through Mailshake's API. Export it in Mailshake and upload the CSV as [suppressions](/guides/unsubscribe/).
+- The unsubscribe list cannot be read through Mailshake's API. Export it in Mailshake and upload the CSV as [suppressions](./unsubscribe.mdx).
 - Senders are connected again in Warmbly.
 - Mailshake meters its API by the hour, so a large team can take a few hours to read.
 
@@ -204,7 +204,7 @@ In Apollo, open **Settings**, then **Integrations**, then **API Keys**, and crea
 - Apollo has no readable blocklist. Contacts marked unsubscribed in Apollo come over unsubscribed.
 - Apollo's contact search stops at 50,000 contacts, so a larger account brings over the first 50,000.
 
-This is separate from the [Apollo integration](/guides/apollo/), which keeps importing and enriching contacts from Apollo after you have moved.
+This is separate from the [Apollo integration](./apollo.mdx), which keeps importing and enriching contacts from Apollo after you have moved.
 
 ### QuickMail
 
@@ -219,7 +219,7 @@ In QuickMail, open your agency settings, find **API Keys** and create an agency 
 
 ## Agencies
 
-An [agency](/guides/agencies/) moves every client in one pass from **Migrate** in the agency dashboard. Each source workspace lands in a client workspace of its own.
+An [agency](./agencies.mdx) moves every client in one pass from **Migrate** in the agency dashboard. Each source workspace lands in a client workspace of its own.
 
 How the source workspaces are found depends on the tool:
 
@@ -232,7 +232,7 @@ Only the agency's owner and admins can start a migration. In each client it writ
 
 ## Who can run one
 
-A migration needs permission to manage contacts. Bringing campaigns over also needs permission to manage campaigns, and bringing mailboxes over needs permission to manage mailboxes. A member restricted to [selected resources](/guides/team-roles/#access-scope) cannot run one, because a migration writes across the whole workspace.
+A migration needs permission to manage contacts. Bringing campaigns over also needs permission to manage campaigns, and bringing mailboxes over needs permission to manage mailboxes. A member restricted to [selected resources](./team-roles.mdx#access-scope) cannot run one, because a migration writes across the whole workspace.
 
 Up to 5 migrations can be in progress in one workspace or agency at a time.
 
@@ -270,7 +270,7 @@ Pause the campaign in the old tool.
 
 <Step>
 
-[Launch](/guides/campaigns/#start-and-stop) it in Warmbly.
+[Launch](./campaigns.mdx#start-and-stop) it in Warmbly.
 
 </Step>
 
@@ -278,15 +278,15 @@ Pause the campaign in the old tool.
 
 **Cancel migration** stops a running migration at its next checkpoint. What came over before that stays, and the rest is left in the old tool. **Remove from list** deletes a finished or canceled migration from the list and keeps everything it brought over.
 
-A migration and its stored key do not move with a [workspace export](/guides/workspace-export-import/). What it imported (the contacts, campaigns, mailboxes and suppressions) does.
+A migration and its stored key do not move with a [workspace export](./workspace-export-import.mdx). What it imported (the contacts, campaigns, mailboxes and suppressions) does.
 
 ## Automate it
 
 Everything the wizard does is also available to an API key with the `IMPORT_TOOLS` permission, or an agency key with `AGENCY_MIGRATE`. A migration started this way never uses mailbox passwords from the other tool.
 
-- **REST**: `GET /migrations/providers` lists the tools and the credentials each needs. `POST /migrations` checks the key and starts the scan, `GET /migrations/:id` returns the preview once its `status` is `ready`, and `POST /migrations/:id/start` takes your choices. An agency uses the same routes under `/agency/:agencyId/migrations` and maps each source workspace in `targets`; a target that creates a new client also needs `AGENCY_MANAGE_CLIENTS` on an agency key. See the [endpoint scope map](/api/endpoints/#tool-migrations) and the [error codes](/api/error-codes/#tool-migration-refusals).
-- **MCP**: the [MCP server](/api/mcp/) has `create_migration`, `get_migration`, `start_migration` and the rest, for a workspace and for an agency.
-- **CLI**: `warmbly migration` and `warmbly agency migration` in the [CLI](/api/cli/).
+- **REST**: `GET /migrations/providers` lists the tools and the credentials each needs. `POST /migrations` checks the key and starts the scan, `GET /migrations/:id` returns the preview once its `status` is `ready`, and `POST /migrations/:id/start` takes your choices. An agency uses the same routes under `/agency/:agencyId/migrations` and maps each source workspace in `targets`; a target that creates a new client also needs `AGENCY_MANAGE_CLIENTS` on an agency key. See the [endpoint scope map](../api/endpoints.mdx#tool-migrations) and the [error codes](../api/error-codes.mdx#tool-migration-refusals).
+- **MCP**: the [MCP server](../api/mcp.mdx) has `create_migration`, `get_migration`, `start_migration` and the rest, for a workspace and for an agency.
+- **CLI**: `warmbly migration` and `warmbly agency migration` in the [CLI](../api/cli.mdx).
 
 Create the migration with `POST /v1/migrations`. Each entry in `credentials` is one key, with the field names `GET /migrations/providers` lists for the tool:
 

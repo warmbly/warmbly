@@ -49,7 +49,7 @@ After watching it for a week, turn on the suppression under **Settings > Sending
 
 Automatic tagging reads each inbound message and files it under workspace labels, then scores how much it deserves your attention. It is optional and off until an operator turns it on.
 
-Classification sends message content to TypeSafe, so it is opt-in twice: an operator supplies a key, and separately switches the feature on. An instance that does neither never calls TypeSafe and behaves exactly as it did before. Other optional AI features can also send content to their configured provider; see [data control](/development/data-control/).
+Classification sends message content to TypeSafe, so it is opt-in twice: an operator supplies a key, and separately switches the feature on. An instance that does neither never calls TypeSafe and behaves exactly as it did before. Other optional AI features can also send content to their configured provider; see [data control](../development/data-control.mdx).
 
 </Fold>
 
@@ -67,7 +67,7 @@ It can also act on a confident verdict: hold a contact who said not now, stop a 
 
 ## Nothing to set up
 
-The whole label set is created when a workspace is created (and, on an instance that turned the feature on later, within the hour by the follow-up sweep), so the inbox can filter for **Unsubscribe** before anyone has asked. The premade **Views** in the inbox rail (Action required, Hot leads, Needs a reply, Follow up, Declined, Automated) are built on those labels and fill as mail is classified; see [Unified inbox](/guides/unibox/). Every label has a hover explanation, so nobody has to learn the taxonomy first.
+The whole label set is created when a workspace is created (and, on an instance that turned the feature on later, within the hour by the follow-up sweep), so the inbox can filter for **Unsubscribe** before anyone has asked. The premade **Views** in the inbox rail (Action required, Hot leads, Needs a reply, Follow up, Declined, Automated) are built on those labels and fill as mail is classified; see [Unified inbox](./unibox.mdx). Every label has a hover explanation, so nobody has to learn the taxonomy first.
 
 </Fold>
 
@@ -123,7 +123,7 @@ So every notification is also asked one question: does it tell the recipient abo
 - the conversation **stays in the inbox**, and in Unread and the unread badge, instead of moving to Automated
 - it is labelled **Action required** (next to **Notification**), and the **Action required** view in the rail lists every such conversation with its unread count
 - it sorts with the replies due today when the inbox is sorted by relevance
-- members who can both manage mailboxes and use the inbox get a **Mail that needs action** [notification](/guides/notifications/), by email too unless they turned it off. It names the mailbox and links to the conversation but never quotes the message, since mail that claims an account is suspended is also what phishing looks like. It is tied to the message, so reading the message reads the notification
+- members who can both manage mailboxes and use the inbox get a **Mail that needs action** [notification](./notifications.mdx), by email too unless they turned it off. It names the mailbox and links to the conversation but never quotes the message, since mail that claims an account is suspended is also what phishing looks like. It is tied to the message, so reading the message reads the notification
 
 The notification is titled **Message to review in [mailbox]**. It reports an unverified claim made by incoming mail, not a Warmbly connection error or a verified account problem. The label does not authenticate the sender. Review the message and check any claimed problem through the service's official app or website before acting.
 
@@ -215,7 +215,7 @@ Each label, or each option, can also act, with the same primitives as the switch
 
 A question can also be asked of automated notifications: tick **Also ask about automated notifications** on it. Notifications are otherwise never asked your questions, since they are about what a person said. A notification the question matches gets its label and stays in the inbox instead of the Automated view, like one that needs your action. It never holds, stops or opens a task: those still apply to replies only. A notification recognised offline by its sender is asked only these questions and the action check, in one small call.
 
-Your questions ride in the same call as the built-in ones, so they cost input tokens on every classified message but never a second request. A workspace can ask up to 10. They add labels and nothing else to a verdict: the kind, the intent and the relevance score are calibrated on the built-in questions alone and are never moved by yours. The labels are created the first time they apply, or within the hour by the hourly sweep. Questions are part of the workspace settings, so they travel with a [workspace export](/guides/workspace-export-import/).
+Your questions ride in the same call as the built-in ones, so they cost input tokens on every classified message but never a second request. A workspace can ask up to 10. They add labels and nothing else to a verdict: the kind, the intent and the relevance score are calibrated on the built-in questions alone and are never moved by yours. The labels are created the first time they apply, or within the hour by the hourly sweep. Questions are part of the workspace settings, so they travel with a [workspace export](./workspace-export-import.mdx).
 
 </Fold>
 
@@ -238,7 +238,7 @@ The reading before any call covers:
 - **Replies that say no**, in German, French, Spanish, Dutch, Italian and Portuguese: a declined interest ("kein Interesse", "pas intéressé", "no me interesa", "geen interesse", "non sono interessato", "não tenho interesse") or another clear no ("nein danke", "non merci", "no gracias", "nee bedankt", "no grazie", "não, obrigado", "falscher Ansprechpartner", "persona sbagliata"). Each phrase is matched as whole words, so "no grazie" never matches inside "buono, grazie". When no verdict is stored and TypeSafe gives no answer above its confidence floor, the reply classifier reads these as negative, the same verdict "not interested" and "no thanks" get in English, so they take the `reply_negative` branch. Inbox labels still come from the classifier.
 - **Replies that show interest**, in German, French, Spanish, Dutch, Italian and Portuguese ("klingt gut", "lassen Sie uns telefonieren", "ça m'intéresse", "je suis intéressé", "me interesa mucho", "agendemos una llamada", "klinkt goed", "mi interessa molto", "tenho interesse"), read as positive when no verdict is stored and TypeSafe gives no answer above its confidence floor, the same verdict "interested" and "let's talk" get in English, so they take the `reply_positive` branch and count as interested leads. A reply that also says no in one of these languages ("klingt gut, aber kein Bedarf") stays negative, and a phrase in a sentence that already says "no", "nicht", "pas" and the like ("no me interesa mucho", "je ne crois pas, honnêtement, que cela nous intéresse") does not count, nor does one taken back later by "pero no", "aber nicht", "mais pas", "maar niet", "ma non", "mas não" and the like ("me interesa mucho, pero no ahora"). Conditional interest such as "Si cela m'intéresse, je vous contacterai", "S’il s’avère que cela nous intéresse, nous vous recontacterons" "Si me interesa mucho, les aviso", "Se ci interessa molto, vi faremo sapere" "Als het past, laten we bellen" or, in Dutch, Italian and Portuguese, one with the condition after it ("Tenho interesse se o preço for baixo") stays inconclusive, while a request that opens with "se possível", "se possibile" or "indien mogelijk" still counts. The accented Spanish affirmation "Sí, nos interesa mucho" reads as positive. Polite French requests beginning with "s’il vous plaît" or "s’il te plaît" still count as requests. French interest followed by "vraiment pas" or "absolument pas" does not count as positive, including with Unicode whitespace; "pas mal" keeps its affirmative meaning. A request with a qualifier, such as "Envoyez-moi une offre pas trop chère", remains positive.
 
-Tagging languages are part of the workspace settings, so they travel with a [workspace export](/guides/workspace-export-import/).
+Tagging languages are part of the workspace settings, so they travel with a [workspace export](./workspace-export-import.mdx).
 
 </Fold>
 
@@ -248,8 +248,8 @@ Tagging languages are part of the workspace settings, so they travel with a [wor
 
 Three other features reuse a stored verdict rather than paying for a second judgment:
 
-- **Campaign reply handling.** The reply classifier that drives `stop_on_reply`, the reply branches and the campaign's reply quality reads the stored kind and intent when one exists, ahead of its keyword phrases, so an interested reply, a pricing question or a request for more information routes as positive and a declined one as negative with the classifier's real confidence. Header-detected autoresponders and a request to stop are decided before it and never asked. A reply the classifier was unsure about counts as unclassified, the campaign's match for **Needs review**, rather than whatever a keyword guessed. The intent a webhook, an automation, a CRM task and the contact's timeline record is the same verdict, and so is the tag on a [Slack](/guides/slack/) inbox card; the workspace keyword lists under reply intent decide only a reply nothing else decided. The intent itself is also stored on the contact's progress, and a sequence can branch on it with the `reply_intent` condition (see [Campaigns](/guides/campaigns/)). Without tagging, the classifier asks TypeSafe one three-way question instead. Without a key, the keyword phrases decide, and the platform LLM reads what they leave open.
-- **Reply automations and webhooks.** The `campaign.reply_received` event carries the verdict as `ai_labels`, `ai_intent`, `ai_intent_confidence`, `ai_kind`, `ai_relevance` and `ai_needs_review`, held to the same confidence floor as the labels, so an automation can notify you about Interested or Meeting replies (see [Automations](/guides/automations/#filtering-replies-on-inbox-tagging)).
+- **Campaign reply handling.** The reply classifier that drives `stop_on_reply`, the reply branches and the campaign's reply quality reads the stored kind and intent when one exists, ahead of its keyword phrases, so an interested reply, a pricing question or a request for more information routes as positive and a declined one as negative with the classifier's real confidence. Header-detected autoresponders and a request to stop are decided before it and never asked. A reply the classifier was unsure about counts as unclassified, the campaign's match for **Needs review**, rather than whatever a keyword guessed. The intent a webhook, an automation, a CRM task and the contact's timeline record is the same verdict, and so is the tag on a [Slack](./slack.mdx) inbox card; the workspace keyword lists under reply intent decide only a reply nothing else decided. The intent itself is also stored on the contact's progress, and a sequence can branch on it with the `reply_intent` condition (see [Campaigns](./campaigns.mdx)). Without tagging, the classifier asks TypeSafe one three-way question instead. Without a key, the keyword phrases decide, and the platform LLM reads what they leave open.
+- **Reply automations and webhooks.** The `campaign.reply_received` event carries the verdict as `ai_labels`, `ai_intent`, `ai_intent_confidence`, `ai_kind`, `ai_relevance` and `ai_needs_review`, held to the same confidence floor as the labels, so an automation can notify you about Interested or Meeting replies (see [Automations](./automations.mdx#filtering-replies-on-inbox-tagging)).
 - **The inbox agent.** A reply the verdict shows as closed (Not interested, Unsubscribe, Wrong person, Not now), a one-line acknowledgement, a legal threat or a message that needs a person to read it is not drafted, so nothing is charged for answering it.
 
 </Fold>
@@ -258,7 +258,7 @@ Three other features reuse a stored verdict rather than paying for a second judg
 
 ## Confirming an away message's return date
 
-When an [out-of-office reply holds a lead](/guides/campaigns/#out-of-office-and-pausing-one-lead), the day it resumes comes from rules that read the return date out of the away message. Rules can pick the wrong date near a cue: `ab dem 4.9. nicht im Büro` names the first day away, not the last. So when tagging is on and the hold is on, an away message whose date the rules read is asked one more yes/no question: whether the phrase the date came from (`ab dem 4.9.`, `bis KW 41`, `until 12 September`) says when the sender will be back.
+When an [out-of-office reply holds a lead](./campaigns.mdx#out-of-office-and-pausing-one-lead), the day it resumes comes from rules that read the return date out of the away message. Rules can pick the wrong date near a cue: `ab dem 4.9. nicht im Büro` names the first day away, not the last. So when tagging is on and the hold is on, an away message whose date the rules read is asked one more yes/no question: whether the phrase the date came from (`ab dem 4.9.`, `bis KW 41`, `until 12 September`) says when the sender will be back.
 
 The question is about the phrase as written, never a date Warmbly worked out from it. Turning `bis einschließlich 18.9.` into "back on the 19th", or a calendar week into its Monday, stays with the rules, because date arithmetic is what the model is worst at.
 
@@ -298,7 +298,7 @@ Common out-of-office subject prefixes and automated sender addresses are checked
 
 With no `TYPESAFE_API_KEY`, Warmbly can still compute **Follow up** locally from sent-message dates. It makes no external call. **Needs reply** and **Gone quiet** also need a trusted stored classification so an automated message is not mistaken for a person and a weak intent is not treated as interest, and without classification nothing leaves the inbox as automated.
 
-The key and switch add message classification. When both are unset, automatic inbox tagging sends no message content to TypeSafe. Other optional AI features use their separately configured provider; see [data control](/development/data-control/).
+The key and switch add message classification. When both are unset, automatic inbox tagging sends no message content to TypeSafe. Other optional AI features use their separately configured provider; see [data control](../development/data-control.mdx).
 
 </Fold>
 
@@ -375,6 +375,6 @@ A message with no Message-ID is skipped. A database claim prevents two concurren
 
 ## Related guides
 
-- [Unified inbox](/guides/unibox/): where the labels appear and how to filter on them
-- [Campaigns](/guides/campaigns/): reply handling and the `reply_intent` branch condition
-- [Inbox agent](/guides/inbox-agent/): the drafts a verdict can skip
+- [Unified inbox](./unibox.mdx): where the labels appear and how to filter on them
+- [Campaigns](./campaigns.mdx): reply handling and the `reply_intent` branch condition
+- [Inbox agent](./inbox-agent.mdx): the drafts a verdict can skip

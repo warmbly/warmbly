@@ -78,7 +78,7 @@ The view only narrows what you are shown. Every request still runs with your own
 
 A client can also take its workspace back. The workspace's owner opens **Settings > Danger zone** in that workspace and selects **Leave agency**, which has the same effect as **Remove from agency**. When the agency owner also owns the workspace (every workspace opened with **New workspace**), it is removed from the agency's side instead.
 
-A workspace belongs to at most one agency. The link to an agency, and the agency's record of the sends and AI the workspace took from it, do not travel in a [workspace export](/guides/workspace-export-import/): an imported workspace starts outside any agency.
+A workspace belongs to at most one agency. The link to an agency, and the agency's record of the sends and AI the workspace took from it, do not travel in a [workspace export](./workspace-export-import.mdx): an imported workspace starts outside any agency.
 
 ## Staff
 
@@ -112,7 +112,7 @@ Give a client a **Monthly cap** on the Clients page to hold it to part of the po
 
 ### Per-mailbox safety still applies
 
-A large pool never makes one mailbox send faster. Every mailbox keeps its own daily limit, minimum gap between sends, warmup ramp and health checks, exactly as described in [sending behavior](/guides/sending-behavior/) and [warmup](/guides/warmup/). To send more, connect more healthy mailboxes. The pool is a ceiling on the agency's total, not a target.
+A large pool never makes one mailbox send faster. Every mailbox keeps its own daily limit, minimum gap between sends, warmup ramp and health checks, exactly as described in [sending behavior](./sending-behavior.mdx) and [warmup](./warmup.mdx). To send more, connect more healthy mailboxes. The pool is a ceiling on the agency's total, not a target.
 
 Like the daily limit it replaces, the pool is checked as campaigns send, so a busy period can go a few sends past it.
 
@@ -124,7 +124,7 @@ Like the daily limit it replaces, the pool is checked as campaigns send, so a bu
 | Agency Pro | $599 | $479 | 500,000 | Unlimited |
 | Agency Scale | Custom | Custom | 1,000,000+ | Unlimited |
 
-Every client workspace gets the agency plan's features. Both plans include the CRM, the API and [webhooks](/guides/webhooks/) in every client workspace. Agency includes your logo, accent colour and [portal domain](/guides/white-label/#your-own-domain) on client pages, with a small "Powered by Warmbly" line. Agency Pro can remove that line, and adds sending kept apart from other customers. Agency includes $10 of [shared AI](#the-shared-ai-balance) a month and Agency Pro $30. [Purchased mailboxes](/guides/buy-mailboxes/) are $2.80 a month each on Agency and $2.50 on Agency Pro, against $3 on other plans, and [social accounts](/guides/social/#pricing) are $32 and $19 against $49, in the agency workspace and in every client workspace.
+Every client workspace gets the agency plan's features. Both plans include the CRM, the API and [webhooks](./webhooks.mdx) in every client workspace. Agency includes your logo, accent colour and [portal domain](./white-label.mdx#your-own-domain) on client pages, with a small "Powered by Warmbly" line. Agency Pro can remove that line, and adds sending kept apart from other customers. Agency includes $10 of [shared AI](#the-shared-ai-balance) a month and Agency Pro $30. [Purchased mailboxes](./buy-mailboxes.mdx) are $2.80 a month each on Agency and $2.50 on Agency Pro, against $3 on other plans, and [social accounts](./social.mdx#pricing) are $32 and $19 against $49, in the agency workspace and in every client workspace.
 
 ### Sending kept apart on Agency Pro
 
@@ -173,7 +173,7 @@ Such an agency can also be given a pool and a monthly AI allowance of its own, l
 
 ## The shared AI balance
 
-AI in Warmbly is paid for from a [balance](/guides/ai-credits/). Each client workspace keeps its own, and the agency has one more, shared by every client:
+AI in Warmbly is paid for from a [balance](./ai-credits.mdx). Each client workspace keeps its own, and the agency has one more, shared by every client:
 
 | Plan | Included in the shared AI balance each month |
 | --- | --- |
@@ -195,7 +195,7 @@ Workspace spend limits and member spend limits in a client workspace count every
 
 A self-hosted instance does not charge for AI, so there is no agency balance to manage there: AI runs without a balance, and moving or buying balance answers `503 agency_billing_disabled`.
 
-The agency balance and its history do not travel in a [workspace export](/guides/workspace-export-import/). Money already moved into a workspace is part of that workspace's own balance.
+The agency balance and its history do not travel in a [workspace export](./workspace-export-import.mdx). Money already moved into a workspace is part of that workspace's own balance.
 
 ## Mailboxes across clients
 
@@ -210,12 +210,12 @@ Either of you can. Some clients run their own inboxes; for others you buy and ma
 | Option | Who does it | What happens |
 | --- | --- | --- |
 | **From** one of your vendor accounts | You | Pick mailboxes from an account the agency holds, with no key to paste. See [vendor accounts held by the agency](#vendor-accounts-held-by-the-agency) |
-| **From an inbox vendor** | You | Paste an API key for this client only and pick the mailboxes. See [import from an inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) |
-| **Import a file or a list** | You | A spreadsheet from a vendor or another tool, or addresses and passwords pasted in. See [import mailboxes](/guides/mailbox-import/) |
+| **From an inbox vendor** | You | Paste an API key for this client only and pick the mailboxes. See [import from an inbox vendor](./mailbox-import.mdx#import-from-an-inbox-vendor) |
+| **Import a file or a list** | You | A spreadsheet from a vendor or another tool, or addresses and passwords pasted in. See [import mailboxes](./mailbox-import.mdx) |
 | **Connect one yourself** | You | Google or Microsoft sign-in, or IMAP and SMTP details |
 | **Let the client do it** | The client | A [connect link](#client-connect-links): the client connects its own mailboxes with no account, one at a time or many at once from its own vendor account, and no password reaches you |
 
-Each one opens inside that client's workspace, in the same dialog its own **Accounts** page uses, so warmup, limits and the [mailbox allowance](/guides/mailboxes/#mailbox-allowance) apply exactly as they do there.
+Each one opens inside that client's workspace, in the same dialog its own **Accounts** page uses, so warmup, limits and the [mailbox allowance](./mailboxes.mdx#mailbox-allowance) apply exactly as they do there.
 
 ### Vendor accounts held by the agency
 
@@ -223,11 +223,11 @@ When you buy the mailboxes for your clients, the vendor account is yours, not an
 
 - **Add to a client** on the account, or the account's own option in **Add mailboxes**, opens that client's vendor import on it. You pick which mailboxes go to this client; the rest stay at the vendor for your other clients.
 - **Any staff member who manages mailboxes in the client can use an account.** Only owners and admins connect, rename, re-key or remove one.
-- **It works in the client like any vendor connection.** The client's workspace lists the account under its vendor accounts, tagged **Agency**. Rotated passwords are picked up, Google mailboxes can be signed in again through the vendor, and DNS is written for the domains the account holds, as described under [import from an inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor).
+- **It works in the client like any vendor connection.** The client's workspace lists the account under its vendor accounts, tagged **Agency**. Rotated passwords are picked up, Google mailboxes can be signed in again through the vendor, and DNS is written for the domains the account holds, as described under [import from an inbox vendor](./mailbox-import.mdx#import-from-an-inbox-vendor).
 - **Only your staff see what is in it.** The account lists the mailboxes of every client, so a person a client invited to its own workspace sees that the account is there and cannot list or import its mailboxes (`agency_vendor_staff_only`).
 - **The key lives in one place.** A client's workspace holds no copy of it: the account's key is read each time it is used, and only while the workspace is still your client. **Rename or update key** therefore takes effect in every client at once. It cannot be changed from inside a client's workspace (`agency_vendor_managed`).
 - **Removing it keeps the mailboxes.** Removing the account, or removing a client from the agency, ends the use of the account there. The mailboxes it connected stay connected and keep sending; they just stop picking up new passwords from the vendor on their own.
-- **It does not leave with a client.** A [workspace export](/guides/workspace-export-import/) of a client carries the connection without a key, because the workspace never held yours.
+- **It does not leave with a client.** A [workspace export](./workspace-export-import.mdx) of a client carries the connection without a key, because the workspace never held yours.
 
 The accounts are listed with `GET /agency/:agencyId/vendors` and connected with `POST` to the same path, changed and removed with `PATCH` and `DELETE /agency/:agencyId/vendors/:id`, and used in a client with `PUT /agency/:agencyId/vendors/:id/clients/:orgId`. They answer a signed-in session only, never an API key, because they carry keys.
 
@@ -240,32 +240,32 @@ The link is shown once. Copy it and send it to the client; Warmbly keeps only a 
 The client needs no Warmbly account. The page shows the workspace's name and brand, and:
 
 - **Google or Microsoft**: the client signs in with their provider in a separate window and approves Warmbly there. Their password goes only to Google or Microsoft.
-- **Inbox vendor account**: for a client who bought its mailboxes from Zapmail, InboxKit or another [supported vendor](/guides/mailbox-import/#import-from-an-inbox-vendor). The client picks the vendor, pastes the account's API key, passes a security check, and sees the account's mailboxes with the ones already connected marked. It ticks the ones to connect, up to what the link still allows, and they are imported together in the background. The key is sent once and never returned to the page: it is checked with the vendor, held encrypted for up to 15 minutes while the client picks, and then kept as a vendor account of the workspace, named after the vendor with **(from a client)**, so rotated passwords are picked up later. Every mailbox the client picks counts toward the link when the import starts, including one that later fails to connect, and rows that need you are listed under **Imports** in the workspace.
+- **Inbox vendor account**: for a client who bought its mailboxes from Zapmail, InboxKit or another [supported vendor](./mailbox-import.mdx#import-from-an-inbox-vendor). The client picks the vendor, pastes the account's API key, passes a security check, and sees the account's mailboxes with the ones already connected marked. It ticks the ones to connect, up to what the link still allows, and they are imported together in the background. The key is sent once and never returned to the page: it is checked with the vendor, held encrypted for up to 15 minutes while the client picks, and then kept as a vendor account of the workspace, named after the vendor with **(from a client)**, so rotated passwords are picked up later. Every mailbox the client picks counts toward the link when the import starts, including one that later fails to connect, and rows that need you are listed under **Imports** in the workspace.
 - **IMAP and SMTP**: the client picks their mail host from a list (Gmail with an app password, Microsoft 365, Zoho, Yahoo, iCloud, Fastmail, GoDaddy) or enters the servers, passes a security check, and the details are tested against their mail server before anything is saved. The password is stored encrypted and nobody in the workspace can read it.
 
-Each mailbox lands in the workspace exactly as if you connected it, counted against the workspace's [mailbox allowance](/guides/mailboxes/#mailbox-allowance), and in your name: you get a notification each time one connects, and the mailbox list updates for the whole team. When the link reaches its limit the client sees that it is complete; a link that expired or was revoked tells them to ask for a new one, and one whose workspace is full tells them to let you know.
+Each mailbox lands in the workspace exactly as if you connected it, counted against the workspace's [mailbox allowance](./mailboxes.mdx#mailbox-allowance), and in your name: you get a notification each time one connects, and the mailbox list updates for the whole team. When the link reaches its limit the client sees that it is complete; a link that expired or was revoked tells them to ask for a new one, and one whose workspace is full tells them to let you know.
 
-The link opens on your agency's [portal domain](/guides/white-label/#your-own-domain) when it has one, else on the shared portal address (`portal.warmbly.com` on Warmbly Cloud). The page works on its own and inside an iframe on your website, so you can put it on a client onboarding page. **Sent links** in the same dialog lists every link with its status, how many mailboxes it connected and which, and **Revoke**, which stops the link at once and leaves connected mailboxes alone. A link also stops working when the member who made it loses permission to manage mailboxes.
+The link opens on your agency's [portal domain](./white-label.mdx#your-own-domain) when it has one, else on the shared portal address (`portal.warmbly.com` on Warmbly Cloud). The page works on its own and inside an iframe on your website, so you can put it on a client onboarding page. **Sent links** in the same dialog lists every link with its status, how many mailboxes it connected and which, and **Revoke**, which stops the link at once and leaves connected mailboxes alone. A link also stops working when the member who made it loses permission to manage mailboxes.
 
-A link is a live way into the workspace, so it does not move with a [workspace export](/guides/workspace-export-import/); the mailboxes it connected do. See [Mailboxes](/guides/mailboxes/#letting-a-client-connect-their-own-mailboxes) and the [connect link endpoints](/api/endpoints/).
+A link is a live way into the workspace, so it does not move with a [workspace export](./workspace-export-import.mdx); the mailboxes it connected do. See [Mailboxes](./mailboxes.mdx#letting-a-client-connect-their-own-mailboxes) and the [connect link endpoints](../api/endpoints.mdx).
 
 ## Client reports
 
 Stop building reports by hand. In each client workspace, open **Reports** and save a report over the client's campaigns, campaign folders and mailboxes, with the sections they should see: headline numbers, a daily chart, a campaign table, recent and positive replies, and mailbox health with warmup. Share it with a link that carries your brand, embed it on your own site, or schedule it to email the client every week or month with a **View full report** button.
 
-The client sees the same numbers your dashboard shows, only for what the report covers, and nothing you left off. Reply snippets stay hidden unless you turn them on. A link expires after 90 days by default, and **Revoke** turns off the link and every emailed one at once. See [client reports](/guides/client-reports/).
+The client sees the same numbers your dashboard shows, only for what the report covers, and nothing you left off. Reply snippets stay hidden unless you turn them on. A link expires after 90 days by default, and **Revoke** turns off the link and every emailed one at once. See [client reports](./client-reports.mdx).
 
 ## White-label
 
 Put your agency's brand on everything a client sees. Under **Agency > Branding**, set a name, logo, accent colour and website once, and every client workspace shows them on its connect links, shared reports, report emails and forms. A client workspace can set its own brand under **Settings > Branding**, which replaces the agency's as a whole.
 
-- **Portal domain**: point one subdomain, such as `portal.youragency.com`, at Warmbly and every client's connect links and reports are built on it instead of the shared portal address. Form links stay on the client's forms domain or the shared forms host. Your clients can also sign in to the full dashboard there, in your brand, with no Warmbly name: see [the dashboard on your portal domain](/guides/white-label/#the-dashboard-on-your-portal-domain). You choose whether they sign in on your domain or on the main address, and either way a session signed in there reaches only your client workspaces: see [where clients sign in](/guides/white-label/#where-clients-sign-in).
-- **Portal theme**: choose a font, corner style and default appearance, upload a tab icon, shape the sign-in page with a layout, background, image, heading and message, and add your support and legal links. See [portal theme](/guides/white-label/#portal-theme).
+- **Portal domain**: point one subdomain, such as `portal.youragency.com`, at Warmbly and every client's connect links and reports are built on it instead of the shared portal address. Form links stay on the client's forms domain or the shared forms host. Your clients can also sign in to the full dashboard there, in your brand, with no Warmbly name: see [the dashboard on your portal domain](./white-label.mdx#the-dashboard-on-your-portal-domain). You choose whether they sign in on your domain or on the main address, and either way a session signed in there reaches only your client workspaces: see [where clients sign in](./white-label.mdx#where-clients-sign-in).
+- **Portal theme**: choose a font, corner style and default appearance, upload a tab icon, shape the sign-in page with a layout, background, image, heading and message, and add your support and legal links. See [portal theme](./white-label.mdx#portal-theme).
 - **Embeds**: paste a connect link or a report link into **Embed on your website** for a script tag or an iframe that resizes to fit on your own site.
 - **Your brand in the dashboard**: your client's own team (members who are not your staff) sees your logo and name in the dashboard instead of Warmbly's, a **Managed by** line with your agency's name, and none of Warmbly's plan, trial or balance prompts. Your staff keep Warmbly's dashboard with a way back to the agency view, and can see what a client sees with [view as client](#view-as-client).
 - **Powered by**: Agency shows your logo and colour with a small "Powered by Warmbly" line. Agency Pro and Enterprise can remove it.
 
-See [white-label](/guides/white-label/).
+See [white-label](./white-label.mdx).
 
 ## Copy campaigns to a client
 
@@ -281,7 +281,7 @@ The summary shows the result for each workspace, with a link that switches to th
 
 To copy, you need to see the campaign in this workspace, and in each destination you need the **Manage campaigns** permission with access to the whole workspace. A member restricted to selected campaigns cannot copy anything out of the workspace, so a client never takes your campaigns with them. A copy counts toward the destination's daily limit on new campaigns, and its attachments and images count toward that workspace's storage.
 
-API keys and OAuth tokens each reach a single workspace, so they can only copy within it; copying to another workspace needs a signed-in member of both. See [the API](/api/endpoints/) for `POST /campaigns/:id/copy-to` and `POST /templates/copy-to`. This is not the same as [exporting a workspace](/guides/workspace-export-import/), which moves everything a workspace owns to another instance.
+API keys and OAuth tokens each reach a single workspace, so they can only copy within it; copying to another workspace needs a signed-in member of both. See [the API](../api/endpoints.mdx) for `POST /campaigns/:id/copy-to` and `POST /templates/copy-to`. This is not the same as [exporting a workspace](./workspace-export-import.mdx), which moves everything a workspace owns to another instance.
 
 ## Agency home and inbox
 
@@ -298,13 +298,13 @@ The top of the page has the send pool meter with its projection to the end of th
 
 Selecting an item opens the page where it is fixed: it switches to that client's workspace first when the fix lives there.
 
-Each client row shows its share of the pool and its monthly cap, emails sent today, replies waiting (unread conversations from people in its inbox), positive replies in the last 7 days, active campaigns, mailboxes with any disconnected ones and their warmup standing (watch, throttled, quarantined, blocked), the 7-day bounce rate, and its open [Advisor](/guides/advisor/) findings by severity. Rows with critical problems come first. Selecting a row opens the client's workspace; its menu also opens the client's inbox, analytics and reports, sends a [connect link](#client-connect-links), starts a [campaign copy](#copy-campaigns-to-a-client) and edits the client's monthly cap.
+Each client row shows its share of the pool and its monthly cap, emails sent today, replies waiting (unread conversations from people in its inbox), positive replies in the last 7 days, active campaigns, mailboxes with any disconnected ones and their warmup standing (watch, throttled, quarantined, blocked), the 7-day bounce rate, and its open [Advisor](./advisor.mdx) findings by severity. Rows with critical problems come first. Selecting a row opens the client's workspace; its menu also opens the client's inbox, analytics and reports, sends a [connect link](#client-connect-links), starts a [campaign copy](#copy-campaigns-to-a-client) and edits the client's monthly cap.
 
 What a row shows follows your own membership in that client, the same as inside the workspace. Campaign numbers, mailboxes and the bounce rate need **View campaigns**, replies waiting needs **Use unified inbox**, and Advisor findings need **View analytics**. A client where you are restricted to selected campaigns and mailboxes, or where you are not a member, shows its pool use only. Staff are added to every client with access to the whole workspace, so this only differs when a client changed someone's access. The page refreshes on its own: changes in the workspace you are in arrive live, and the rest within a minute or when you come back to the tab.
 
 **Agency > Inbox** lists conversations from every client whose inbox you can read, newest first, each with the client's name. Filter by client, by **Unread**, **Needs reply** (the newest message came from someone else) and **Positive** (a reply classified positive on a campaign), or search subjects, message text and addresses. Opening a conversation shows it read-only and leaves it unread for the client's team. **Reply in** the client's name switches to that client's workspace and opens the same conversation in its inbox, where you reply as usual. If you are restricted to selected mailboxes in a client, you see only the conversations in those mailboxes.
 
-Neither page sends, changes or deletes anything, and both read through the [API](/api/endpoints/) routes `GET /agency/:agencyId/overview` and `GET /agency/:agencyId/inbox`.
+Neither page sends, changes or deletes anything, and both read through the [API](../api/endpoints.mdx) routes `GET /agency/:agencyId/overview` and `GET /agency/:agencyId/inbox`.
 
 ## API
 
@@ -329,11 +329,11 @@ curl https://api.warmbly.com/v1/campaigns \
   -H "Warmbly-Organization: <client workspace id>"
 ```
 
-Every request checks that the workspace is still one of your clients before anything else happens, so a client you detach, or one that leaves the agency, is out of reach on the next request. The agency's own endpoints under `/v1/agency/<agency id>` take no header. Client workspace ids are in `GET /v1/agency/<agency id>/clients`. See [agency API keys](/api/authentication/#agency-api-keys) for examples in JavaScript, Python and Go, and [the endpoint map](/api/endpoints/#agencies) for which agency endpoints a key can call.
+Every request checks that the workspace is still one of your clients before anything else happens, so a client you detach, or one that leaves the agency, is out of reach on the next request. The agency's own endpoints under `/v1/agency/<agency id>` take no header. Client workspace ids are in `GET /v1/agency/<agency id>/clients`. See [agency API keys](../api/authentication.mdx#agency-api-keys) for examples in JavaScript, Python and Go, and [the endpoint map](../api/endpoints.mdx#agencies) for which agency endpoints a key can call.
 
 ### Use the MCP server
 
-An agency key also connects an AI client to the [MCP server](/api/mcp/#agencies). Without the `Warmbly-Organization` header, the client sees agency tools (clients, the agency home, usage, and migrations into clients) and every workspace tool the key allows, each taking an `organization_id` that names the client to act in. Each call runs the same client check as a REST request. With the header, the client works in that one client only.
+An agency key also connects an AI client to the [MCP server](../api/mcp.mdx#agencies). Without the `Warmbly-Organization` header, the client sees agency tools (clients, the agency home, usage, and migrations into clients) and every workspace tool the key allows, each taking an `organization_id` that names the client to act in. Each call runs the same client check as a REST request. With the header, the client works in that one client only.
 
 ### What a key acts as
 
@@ -346,5 +346,5 @@ A key acts for the owner or admin who created it, with their Admin access in eac
 - Create, change or revoke API keys, the agency's or a workspace's, or manage OAuth apps.
 - Open the realtime connection. There are no OAuth apps for agencies yet.
 
-Agency keys belong to the agency, so a [workspace archive](/guides/workspace-export-import/) does not carry them.
+Agency keys belong to the agency, so a [workspace archive](./workspace-export-import.mdx) does not carry them.
 

@@ -39,7 +39,7 @@ Only businesses inside the area you searched are kept. When a source has more re
 
 ## Search LinkedIn
 
-With a LinkedIn [social account](/guides/social/) connected, or a GraphKit workspace linked, the lead finder also searches people on LinkedIn, Sales Navigator and Recruiter instead of businesses on a map. Each result shows the contact it matches, its campaigns and whether you have messaged them, and results can be added to segments, categories and campaigns. Adding them can look up each person's work email with the same person email search, charged only for an address that verifies. Lead search runs on LinkedIn only; Instagram, WhatsApp, Telegram and Facebook accounts are not used for it. See [search LinkedIn for leads](/guides/social/#search-linkedin-for-leads).
+With a LinkedIn [social account](./social.mdx) connected, or a GraphKit workspace linked, the lead finder also searches people on LinkedIn, Sales Navigator and Recruiter instead of businesses on a map. Each result shows the contact it matches, its campaigns and whether you have messaged them, and results can be added to segments, categories and campaigns. Adding them can look up each person's work email with the same person email search, charged only for an address that verifies. Lead search runs on LinkedIn only; Instagram, WhatsApp, Telegram and Facebook accounts are not used for it. See [search LinkedIn for leads](./social.mdx#search-linkedin-for-leads).
 
 ## Sources
 
@@ -52,7 +52,7 @@ Where businesses come from is picked under **Source**, and the finder remembers 
 | Foursquare | Categories, chains, socials, ratings and hours, paged 50 at a time | Your Foursquare key, billed by Foursquare |
 | Outscraper | Google Maps listings, plus emails and social profiles Outscraper finds from each business's domain | Your Outscraper key, billed by Outscraper |
 
-Connect a key under **Integrations**, in the Data group. The key is checked with one small search before it is saved, encrypted with your workspace's key and never shown again. A Warmbly instance can also provide a source with its own key; searching through it then charges a price per page to your [balance](/guides/ai-credits/) ($0.04 at the default prices), refunded when the search fails. The source menu shows the price next to each source the instance pays for. Your own key always takes precedence over the instance's.
+Connect a key under **Integrations**, in the Data group. The key is checked with one small search before it is saved, encrypted with your workspace's key and never shown again. A Warmbly instance can also provide a source with its own key; searching through it then charges a price per page to your [balance](./ai-credits.mdx) ($0.04 at the default prices), refunded when the search fails. The source menu shows the price next to each source the instance pays for. Your own key always takes precedence over the instance's.
 
 OpenStreetMap searches up to 2,500 km² at a time and is served by shared public servers that are sometimes busy. When one is, the finder tries the next and tells you if all of them are.
 
@@ -95,16 +95,16 @@ Where they come from, tried in this order:
 
 | Fallback | Set up by | Charged to |
 |---|---|---|
-| The instance's reader services (Crawl4AI, Jina Reader, DDGS, or any reader your operator points at) | The operator, with [`WEB_READER`](/development/configuration/#ai-and-search) | Included in the website read |
-| A tool on one of your [MCP servers](/guides/connect-mcp-tools/) picked as the workspace's web search | You, under **Settings → Connections** | Nothing on your balance |
+| The instance's reader services (Crawl4AI, Jina Reader, DDGS, or any reader your operator points at) | The operator, with [`WEB_READER`](../development/configuration.mdx#ai-and-search) | Included in the website read |
+| A tool on one of your [MCP servers](./connect-mcp-tools.mdx) picked as the workspace's web search | You, under **Settings → Connections** | Nothing on your balance |
 | Jina AI, with your own key | You, under **Integrations** | Your Jina account |
-| The instance's web search (DDGS, SearXNG, Jina, Brave, Tavily, Serper or Keenable) | The operator, with [`SEARCH_PROVIDER`](/development/configuration/#ai-and-search) | Your balance, $0.0125 a search at the default prices, refunded when it finds nothing |
+| The instance's web search (DDGS, SearXNG, Jina, Brave, Tavily, Serper or Keenable) | The operator, with [`SEARCH_PROVIDER`](../development/configuration.mdx#ai-and-search) | Your balance, $0.0125 a search at the default prices, refunded when it finds nothing |
 
 To use an MCP search tool, connect and enable the server, then pick the tool in its **Web search** setting. Any tool that takes a search query works, for example `search_text` on the DDGS MCP server. The finder sends it only the search text (the business's name and town, or `"@domain"`), and reads back the links and text it returns. The assistant's `search_web` uses the same tool when the instance has no web search of its own. A search you set up yourself is always tried before the instance's, so it is only charged when yours finds nothing.
 
 None of this makes every site readable. Some sites refuse readers too, and a search only finds what has been published somewhere.
 
-Reading a website is charged to your [balance](/guides/ai-credits/), $0.02 at the default prices, including the people it names and their addresses. A site that never answers is refunded, and a lead with no website, even after looking for one, costs nothing beyond any instance web search made while looking. A self-hosted instance without billing charges nothing for the lead finder at all. Runs keep going in the background when you leave the page. Progress shows in a strip above the list, each business being read is marked in its row, and rows update as they are read. A run stops early, leaving the rest untouched, when the workspace balance runs out or a spend limit is reached. A finished run shows what it cost.
+Reading a website is charged to your [balance](./ai-credits.mdx), $0.02 at the default prices, including the people it names and their addresses. A site that never answers is refunded, and a lead with no website, even after looking for one, costs nothing beyond any instance web search made while looking. A self-hosted instance without billing charges nothing for the lead finder at all. Runs keep going in the background when you leave the page. Progress shows in a strip above the list, each business being read is marked in its row, and rows update as they are read. A run stops early, leaving the rest untouched, when the workspace balance runs out or a spend limit is reached. A finished run shows what it cost.
 
 ## People
 
@@ -131,11 +131,11 @@ The result says how far to trust it:
 | Likely | Follows the address pattern this business uses, but the server would not confirm it |
 | Best guess | The most common shape; nothing could confirm it |
 | Not deliverable | The server refused it |
-| Suppressed | On your [suppression list](/guides/unsubscribe/), so it is never mailed |
+| Suppressed | On your [suppression list](./unsubscribe.mdx), so it is never mailed |
 
 Some mail servers accept any address (catch-all) and some hosted providers answer every check the same way, so neither can confirm a worked-out address. The **People** tab says so when that is the case, and the finder stops checking that domain rather than spending more checks on it. Checking needs outbound port 25, so on an instance that cannot reach it, worked-out addresses stay unconfirmed.
 
-**Find someone's email** at the bottom of the **People** tab takes a first and last name (and a title, if you like) and works out that person's address the same way, right away. It is charged to your [balance](/guides/ai-credits/), $0.02 at the default prices, and refunded when no address turns up. You can also add someone whose address you know, edit anyone, ask the finder to look again, or remove them; a contact made from them stays. Nothing your team typed in is overwritten by a later website read.
+**Find someone's email** at the bottom of the **People** tab takes a first and last name (and a title, if you like) and works out that person's address the same way, right away. It is charged to your [balance](./ai-credits.mdx), $0.02 at the default prices, and refunded when no address turns up. You can also add someone whose address you know, edit anyone, ask the finder to look again, or remove them; a contact made from them stays. Nothing your team typed in is overwritten by a later website read.
 
 ## Score
 
@@ -165,7 +165,7 @@ For the business, each contact gets:
 
 - the lead's primary email, the business name as the company, and its phone number
 - the verification result, when the address was checked
-- `website`, `business_category`, `address`, `city`, `state`, `postcode`, `country`, `rating`, `review_count`, `map_url`, `facebook_url`, `instagram_url`, `linkedin_url`, `website_platform` and `lead_score` as [custom fields](/guides/contacts-crm/), ready for [variables](/guides/ai-variables/) in your emails
+- `website`, `business_category`, `address`, `city`, `state`, `postcode`, `country`, `rating`, `review_count`, `map_url`, `facebook_url`, `instagram_url`, `linkedin_url`, `website_platform` and `lead_score` as [custom fields](./contacts-crm.mdx), ready for [variables](./ai-variables.mdx) in your emails
 
 A lead without an email is left out, as is a suppressed address. **Only verified addresses** also leaves out every lead whose address did not check as valid. A contact who already exists is never duplicated: by default the lead fills in its empty details and nothing it has is erased, and **Leave as is** keeps it exactly as it was. Either way it gets the segments, labels and campaigns you picked. Leads that became contacts show a check in the list.
 
@@ -179,5 +179,5 @@ Choose **One row per person** to get a row for each person found instead, starti
 
 - One action takes at most 5,000 leads.
 - A business found twice, by two searches or two people, is one lead. A new search refreshes what the source says about it and never blanks a field it already had.
-- Leads and the people found at them move with the Contacts group of a [workspace export](/guides/workspace-export-import/).
-- Reading the leads needs **View contacts**; searching, editing and adding them needs **Manage contacts**. API keys use the contact scopes; see the [scope map](/api/endpoints/).
+- Leads and the people found at them move with the Contacts group of a [workspace export](./workspace-export-import.mdx).
+- Reading the leads needs **View contacts**; searching, editing and adding them needs **Manage contacts**. API keys use the contact scopes; see the [scope map](../api/endpoints.mdx).

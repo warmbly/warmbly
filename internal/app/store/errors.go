@@ -69,7 +69,7 @@ var errDisabled = errx.NewWithIdentifier(errx.NotFound, CodeDisabled,
 	"Buying domains and mailboxes is not set up on this instance. An instance admin turns it on under Setup and health > Integrations in the admin panel.")
 
 // NotConfiguredMessage answers an operator's store request while no GraphKit API key is configured.
-const NotConfiguredMessage = "The store is not configured on this instance. Add a GraphKit API key under Setup and health > Integrations, or set GRAPHKIT_API_KEY."
+const NotConfiguredMessage = "The store is not configured on this instance. Connect GraphKit under Setup and health > Integrations, or set GRAPHKIT_API_KEY."
 
 var errSalesPaused = errx.NewWithIdentifier(errx.ServiceUnavailable, CodeSalesPaused,
 	"Buying new domains and mailboxes is paused for now and will be available again soon. What you already bought is not affected.")

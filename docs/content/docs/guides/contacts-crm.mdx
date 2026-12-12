@@ -50,14 +50,14 @@ On **Review**, check the counts and choose **Leave as is** or **Update details**
 - A blank cell never erases a value you already have, so re-importing a partial export is safe.
 - Custom fields feed personalization, such as `{{.industry}}` in an email.
 - Unsubscribed contacts are skipped by every campaign automatically.
-- **Save as segment** turns the filters on the list into a reusable [segment](/guides/segments/).
-- Leads in Smartlead, Instantly or another outreach tool come over with their campaigns through [Migrate from another tool](/guides/migrate-from-another-tool/), without a file.
+- **Save as segment** turns the filters on the list into a reusable [segment](./segments.mdx).
+- Leads in Smartlead, Instantly or another outreach tool come over with their campaigns through [Migrate from another tool](./migrate-from-another-tool.mdx), without a file.
 
 <Fold>
 
 ## How the list remembers your view
 
-Browsing filters, searches and view choices are [remembered in your browser tab](/guides/browsing/) across refreshes and navigation, separately for each user and workspace.
+Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
 Contacts are the people you reach out to; the CRM tracks what happens after they reply.
 
@@ -69,7 +69,7 @@ Contacts are the people you reach out to; the CRM tracks what happens after they
 
 Two routes share the same column-mapping screen: a file upload and an on-demand Google Sheets sync.
 
-**From a file** (CSV, TSV, or XLSX, up to 50 MB and 50,000 rows; a CSV may use commas or semicolons, read off the header line), the wizard runs **Upload**, **Map columns**, **Review**, **Import**. Start it from Contacts, or from a campaign's Leads tab to attach the imports to that campaign automatically, or from a [segment](/guides/segments/)'s member list to pin every row into that segment. The wizard names the target it inherited in its header and on the Review step, and the result confirms it.
+**From a file** (CSV, TSV, or XLSX, up to 50 MB and 50,000 rows; a CSV may use commas or semicolons, read off the header line), the wizard runs **Upload**, **Map columns**, **Review**, **Import**. Start it from Contacts, or from a campaign's Leads tab to attach the imports to that campaign automatically, or from a [segment](./segments.mdx)'s member list to pin every row into that segment. The wizard names the target it inherited in its header and on the Review step, and the result confirms it.
 
 1. **Upload.** The file goes up once and is read on the server, which measures every column over the whole file. Blank rows above the first row with anything in it are skipped, so a sheet that starts lower down reads the same. Nothing is written to your contacts yet. **Download a sample file** gives you a CSV with every standard column if you are starting from scratch.
 2. **Map columns.** Each column shows how full it is across the file, a few of its values, and where it will go. **Find a column** and **Unmapped only** help with wide CRM exports, **First row is header** moves the first row between the headers and the data, and **Preview contacts** shows the first rows as the contacts they will become, with any row missing a usable address marked.
@@ -86,8 +86,8 @@ You must map at least one column to **Email**.
 | First name, Last name, Company, Phone | Standard identity fields |
 | Subscribed | `yes`, `true`, `1`, `subscribed` and their opposites (`no`, `false`, `0`, `unsubscribed`). Applies to new contacts and to existing ones you update; a value the importer cannot read fails only that row |
 | Labels | Label names, separated by commas or semicolons. Names you do not have yet are created, up to 100 new names per import |
-| LinkedIn, Instagram, WhatsApp, Telegram, Facebook | The contact's handle on that channel, in a form the channel accepts (see [social on contacts](/guides/social/#social-on-contacts)). A handle that does not fit fails only that row |
-| LinkedIn consent, Instagram consent, and so on | The [consent basis](/guides/social/#consent) for that channel: `opt_in`, `existing_conversation`, `imported_with_consent` or, on Facebook, `friend`. WhatsApp, Telegram and Facebook steps only reach contacts that have one |
+| LinkedIn, Instagram, WhatsApp, Telegram, Facebook | The contact's handle on that channel, in a form the channel accepts (see [social on contacts](./social.mdx#social-on-contacts)). A handle that does not fit fails only that row |
+| LinkedIn consent, Instagram consent, and so on | The [consent basis](./social.mdx#consent) for that channel: `opt_in`, `existing_conversation`, `imported_with_consent` or, on Facebook, `friend`. WhatsApp, Telegram and Facebook steps only reach contacts that have one |
 | Custom field | Anything else: one of your existing custom fields, or a new one you name |
 
 ### Mapping into your custom fields
@@ -96,9 +96,9 @@ The mapping menu lists the custom fields your workspace already has under **Your
 
 A column whose header names an existing field is mapped to it before you open the menu. The match ignores case, spaces, underscores, dashes and dots, so a `company url` column lands on your `company_url` field in its stored spelling instead of starting a second field. Only one column is matched to each field, and standard fields (Email, Company, and so on) are matched first.
 
-Columns that say where a contact is are kept too, even when no field exists for them yet: `Country`, `Country/Region`, `State`, `State/Province`, `Region`, `City`, `Location`, `Time Zone` and their company versions (`Company Country` and so on) are mapped to custom fields (`country`, `state`, `region`, `city`, `location`, `timezone`) instead of being skipped. Warmbly reads them to place each contact for [region segments and local-time sending](/guides/regions-and-timezones/).
+Columns that say where a contact is are kept too, even when no field exists for them yet: `Country`, `Country/Region`, `State`, `State/Province`, `Region`, `City`, `Location`, `Time Zone` and their company versions (`Company Country` and so on) are mapped to custom fields (`country`, `state`, `region`, `city`, `location`, `timezone`) instead of being skipped. Warmbly reads them to place each contact for [region segments and local-time sending](./regions-and-timezones.mdx).
 
-When the instance has TypeSafe configured, the columns no header matched are also placed by what their header means: `Job Title` onto your `Title` field, `Firmenname` onto Company, `Sector` onto `Industry`. Only a confident answer is applied, each field still goes to one column, and those rows are marked **Matched by meaning. Check it.** until you change them. It picks names, Company, Phone and your custom fields only: Subscribed and Labels change who gets mail and which labels exist, so they are never guessed. What is sent is the column headers, the kind of value each column holds and your field names, never a cell, and nothing at all unless the first row is clearly headers (no address, date or number in it, and a named Email column); see [data control](/development/data-control/#typesafe-judgments). A column of addresses under any header, or none, is mapped to Email either way.
+When the instance has TypeSafe configured, the columns no header matched are also placed by what their header means: `Job Title` onto your `Title` field, `Firmenname` onto Company, `Sector` onto `Industry`. Only a confident answer is applied, each field still goes to one column, and those rows are marked **Matched by meaning. Check it.** until you change them. It picks names, Company, Phone and your custom fields only: Subscribed and Labels change who gets mail and which labels exist, so they are never guessed. What is sent is the column headers, the kind of value each column holds and your field names, never a cell, and nothing at all unless the first row is clearly headers (no address, date or number in it, and a named Email column); see [data control](../development/data-control.mdx#typesafe-judgments). A column of addresses under any header, or none, is mapped to Email either way.
 
 Each custom mapping says what it will do: **Fills your existing field**, **Creates a new field**, or, when the name you typed differs from an existing field only in case or separators, **You already have `Industry`**, with **Use it** to switch to that field. **Keep N more as custom fields** uses the same matching, so the columns it claims land on your existing fields where it can.
 
@@ -109,7 +109,7 @@ Two columns may fill the same field, which is how a `Phone` and a `Mobile` colum
 
 Skipping still adds the contact to the campaigns, segments, and labels the import targets: it leaves their fields alone, it does not leave them out of the list. If the same address appears twice in one file it becomes one contact, and the extra rows count as skipped with the line they repeat.
 
-To keep people another campaign is still emailing out of this import's campaigns, tick **Skip contacts already running in another campaign** under **Campaigns** on **Review**. A contact counts as running when their sequence in a campaign that is not a draft and not completed is still queued, sending or held. One who replied, bounced, unsubscribed or finished every step there is added as usual. Skipped contacts are still imported or updated and still get the import's labels and segments; only the campaign enrolment is left out. A segment [linked to a campaign](/guides/segments/#linking-a-segment-to-a-campaign) still enrols everyone in it, so pinning a skipped contact into a segment that feeds the same campaign enrols them through the link. It is off by default.
+To keep people another campaign is still emailing out of this import's campaigns, tick **Skip contacts already running in another campaign** under **Campaigns** on **Review**. A contact counts as running when their sequence in a campaign that is not a draft and not completed is still queued, sending or held. One who replied, bounced, unsubscribed or finished every step there is added as usual. Skipped contacts are still imported or updated and still get the import's labels and segments; only the campaign enrolment is left out. A segment [linked to a campaign](./segments.mdx#linking-a-segment-to-a-campaign) still enrols everyone in it, so pinning a skipped contact into a segment that feeds the same campaign enrols them through the link. It is off by default.
 </Callout>
 
 An address you already hold as a contact in another workspace you belong to cannot be added to this one, and that row fails with a reason saying so; the other workspace's contact is never changed by an import here.
@@ -120,11 +120,11 @@ Rows with a missing or invalid email are reported with a line number and reason 
 
 Problems with the mapping itself, an unnamed custom field or a name Warmbly cannot use, are reported once before anything is written, so a single typo can never fail every row.
 
-On the **Review** step, **Campaigns** enrols everyone in the file as leads of the campaigns you pick (started from a campaign's Leads tab, that campaign is shown as the fixed target), and **Segments** pins them into the [segments](/guides/segments/) you pick as manual includes, so they stay members whatever the segment's conditions say. A segment created from the picker has no conditions, so it holds exactly the contacts pinned into it. Started from a segment, that segment is always applied and shown as a fixed row; the picker below it adds more.
+On the **Review** step, **Campaigns** enrols everyone in the file as leads of the campaigns you pick (started from a campaign's Leads tab, that campaign is shown as the fixed target), and **Segments** pins them into the [segments](./segments.mdx) you pick as manual includes, so they stay members whatever the segment's conditions say. A segment created from the picker has no conditions, so it holds exactly the contacts pinned into it. Started from a segment, that segment is always applied and shown as a fixed row; the picker below it adds more.
 
 **From Google Sheets**, a sheet is a reusable **sync source** rather than a one-time upload. Connect it once (Warmbly reads only the tab you choose, every column of it, and never writes back), paste the spreadsheet ID from the URL between `/d/` and `/edit`, pick the tab, map columns, then set duplicate handling, a label, and optionally a campaign to enroll into, labels to apply and segments to pin into. **Nothing syncs automatically**: press **Sync now**, or save and sync immediately.
 
-If **Connect with Google** reports that OAuth credentials are not configured, the instance operator must complete the [Google Sheets app setup](/development/configuration/#google-sheets-app). Connecting a Gmail mailbox or signing into Warmbly with Google does not configure this client. On Warmbly Cloud, contact support; on a self-hosted instance, configure the backend credentials and restart it.
+If **Connect with Google** reports that OAuth credentials are not configured, the instance operator must complete the [Google Sheets app setup](../development/configuration.mdx#google-sheets-app). Connecting a Gmail mailbox or signing into Warmbly with Google does not configure this client. On Warmbly Cloud, contact support; on a self-hosted instance, configure the backend credentials and restart it.
 
 Segment targets apply on every run, so a sheet you keep adding rows to keeps feeding the same audience. Opening **Sync sources** from a segment's member list lists only the sources feeding it and pre-targets a new one to it. A segment deleted later is dropped from the run rather than stopping it.
 
@@ -135,10 +135,10 @@ Saved sources live in your Sync sources list to re-run, edit, or remove. Each sy
 The Review step and the result also report what the addresses themselves look like: how many were malformed, how many are on known throwaway domains, and how many are shared inboxes like `info@`. When a quarter or more of the file is malformed or throwaway, both say so.
 
 - **Shared inboxes are counted but not held against the list.** Mailing `info@` is a choice, and plenty of legitimate B2B lists are mostly role addresses.
-- **The import still happens.** These are your records, so nothing is refused here. A list bad enough to matter is stopped when you try to launch a campaign with it, which is where the damage would actually occur. See [the launch check](/guides/campaigns/).
+- **The import still happens.** These are your records, so nothing is refused here. A list bad enough to matter is stopped when you try to launch a campaign with it, which is where the damage would actually occur. See [the launch check](./campaigns.mdx).
 - **Lists under 20 rows are not judged**, since a share of a handful of rows means nothing.
 
-This is not address verification. It reads the addresses; verification asks the receiving server whether they exist, and runs separately in the background, within a minute of the import. A file that already carries verification results from another service (a `status` or `ZeroBounce Status` column, say) is recognised during mapping and offered as **Verification status**; those verdicts are kept and the background check skips them. See [address verification](/guides/deliverability/#address-verification).
+This is not address verification. It reads the addresses; verification asks the receiving server whether they exist, and runs separately in the background, within a minute of the import. A file that already carries verification results from another service (a `status` or `ZeroBounce Status` column, say) is recognised during mapping and offered as **Verification status**; those verdicts are kept and the background check skips them. See [address verification](./deliverability.mdx#address-verification).
 
 </Fold>
 
@@ -168,7 +168,7 @@ Your role as {{.job title}} at {{.Company}} caught my eye.
 Both forms work everywhere, including inside `{{if}}` conditions and helper functions.
 </Callout>
 
-See [Personalization & expressions](/guides/expressions/) for the full templating language.
+See [Personalization & expressions](./expressions.mdx) for the full templating language.
 
 </Fold>
 
@@ -176,7 +176,7 @@ See [Personalization & expressions](/guides/expressions/) for the full templatin
 
 ## Filtering the list
 
-A filter bar sits above the contact list. **Label**, **Segment**, **Status** and **Campaign** are always there; open one, tick values, and the list updates immediately with the matching count next to the bar. **Add filter** adds a custom-field condition (field, contains, does not contain, is, is not, starts with or ends with, then a value; a contact without the field counts as not containing it and not being it), a date-added or last-updated range, a number-of-campaigns range, the address verification verdict, the [email provider](#email-provider) and, on a campaign's Leads tab, lead status and engagement. Each active filter is a pill you can reopen to change or remove with its cross; **Clear** drops them all, and **Save as segment** turns the current set into a [segment](/guides/segments/). Free-text search, sort and the column chooser stay in the toolbar.
+A filter bar sits above the contact list. **Label**, **Segment**, **Status** and **Campaign** are always there; open one, tick values, and the list updates immediately with the matching count next to the bar. **Add filter** adds a custom-field condition (field, contains, does not contain, is, is not, starts with or ends with, then a value; a contact without the field counts as not containing it and not being it), a date-added or last-updated range, a number-of-campaigns range, the address verification verdict, the [email provider](#email-provider) and, on a campaign's Leads tab, lead status and engagement. Each active filter is a pill you can reopen to change or remove with its cross; **Clear** drops them all, and **Save as segment** turns the current set into a [segment](./segments.mdx). Free-text search, sort and the column chooser stay in the toolbar.
 
 Free-text search matches first name, last name, email, company and phone. Every word you type has to match one of those, so `Test Demo` finds the contact whose first name is Test and last name is Demo, and `Demo Acme` finds everyone named Demo at Acme. Words can be in any order, and only the first six count.
 
@@ -208,9 +208,9 @@ A sort on a custom field orders the values as text. Contacts that do not have th
 
 Each contact's avatar carries a small badge with the logo of whoever hosts their inbox: Google Workspace, Gmail, Microsoft 365, Outlook.com, Yahoo Mail, iCloud Mail, Zoho Mail and the other hosts Warmbly recognises. Hover it for the provider's name. It works for company domains too: `dana@acme.com` reads as Google Workspace when Acme's mail is hosted by Google. Warmbly reads it from the domain's mail records in the background, usually within a minute of a contact being added, and fills the list in live. No badge means the check has not reached the contact yet, or the domain has no mail server Warmbly recognises.
 
-A contact on a company domain shows that company's logo in place of their initials, and the **Company** column shows it beside the company name; when no company is on file, the column shows the domain their address is on. Personal inboxes (Gmail, Outlook.com, Yahoo and the like) keep their initials. Logos are on for Warmbly Cloud and off on a self-hosted instance unless its operator turns them on, because the browser fetches each one from DuckDuckGo; see [data control](/development/data-control/#outbound-calls).
+A contact on a company domain shows that company's logo in place of their initials, and the **Company** column shows it beside the company name; when no company is on file, the column shows the domain their address is on. Personal inboxes (Gmail, Outlook.com, Yahoo and the like) keep their initials. Logos are on for Warmbly Cloud and off on a self-hosted instance unless its operator turns them on, because the browser fetches each one from DuckDuckGo; see [data control](../development/data-control.mdx#outbound-calls).
 
-It shows on the contacts page and on a campaign's Leads tab alike. You can sort by it from **Sort**, filter with **Add filter** > **Email provider** (including **Unknown or not checked yet**), select every match and act on them in bulk (add them to a campaign, label them, export them), or save the filter as a segment. Campaign [ESP matching](/guides/campaigns/) uses the same data to pair each lead with a same-provider mailbox.
+It shows on the contacts page and on a campaign's Leads tab alike. You can sort by it from **Sort**, filter with **Add filter** > **Email provider** (including **Unknown or not checked yet**), select every match and act on them in bulk (add them to a campaign, label them, export them), or save the filter as a segment. Campaign [ESP matching](./campaigns.mdx) uses the same data to pair each lead with a same-provider mailbox.
 
 </Fold>
 
@@ -224,7 +224,7 @@ When more contacts match than are loaded, a bar appears under the header: **Sele
 
 The set is the one the list is showing: search, filters, the subscription facet, and the campaign or segment the list is scoped to all narrow it. Changing any of them clears the selection, because it would no longer mean what it did when you made it. A selection past `250,000` contacts is refused rather than half-applied; add a filter and work through it in parts.
 
-Every bulk action reads the selection: **Edit**, **Segment**, **Remove from segment**, **Remove from campaign**, **Research**, **Verify**, **Mark deliverable** and **Delete**. **Push to CRM** and **Research** are the exceptions: a push calls the CRM once per contact while you wait, and each research run is charged to the workspace balance, so both stay capped at `500` at a time. A workspace in [HubSpot mode](/guides/hubspot/) or [Pipedrive mode](/guides/pipedrive/) does not need **Push to CRM** for that CRM: a contact is created there the first time Warmbly emails it.
+Every bulk action reads the selection: **Edit**, **Segment**, **Remove from segment**, **Remove from campaign**, **Research**, **Verify**, **Mark deliverable** and **Delete**. **Push to CRM** and **Research** are the exceptions: a push calls the CRM once per contact while you wait, and each research run is charged to the workspace balance, so both stay capped at `500` at a time. A workspace in [HubSpot mode](./hubspot.mdx) or [Pipedrive mode](./pipedrive.mdx) does not need **Push to CRM** for that CRM: a contact is created there the first time Warmbly emails it.
 
 **Select all matching** is in the **From contacts** picker too, on a campaign's Leads tab and a segment page, so a whole search can be added as leads or members in one step.
 
@@ -234,9 +234,9 @@ Every bulk action reads the selection: **Edit**, **Segment**, **Remove from segm
 
 ## Editing one contact
 
-Clicking a row opens the contact's panel. Its **Details** tab edits the fields the contact is made of: name, email address, company, phone, subscription, campaigns, labels and custom fields. Its **Social** tab holds the contact's handle on each social channel with its consent basis, and the [social steps](/guides/sequences/#social-steps) and conversations they have had. Nothing is sent until **Save**, **Discard** puts the panel back to the stored values, and closing it with unsaved edits asks first.
+Clicking a row opens the contact's panel. Its **Details** tab edits the fields the contact is made of: name, email address, company, phone, subscription, campaigns, labels and custom fields. Its **Social** tab holds the contact's handle on each social channel with its consent basis, and the [social steps](./sequences.mdx#social-steps) and conversations they have had. Nothing is sent until **Save**, **Discard** puts the panel back to the stored values, and closing it with unsaved edits asks first.
 
-The email address can be changed here, which is the right move when someone's address was mistyped on import or they moved to a new domain. It is stored lowercased and stripped of any display name, and it has to be free: an address another contact already holds is refused, because merging two people's campaign history is not something the edit could undo. A new address also clears the contact's [verification](/guides/deliverability/#address-verification) verdict and everything the platform had observed about the old mailbox, so the background check starts the new address from scratch on its next pass, and the recipient provider Warmbly matches senders against is worked out again from the new domain. Emails already sent went to the old address and stay in the timeline as they happened.
+The email address can be changed here, which is the right move when someone's address was mistyped on import or they moved to a new domain. It is stored lowercased and stripped of any display name, and it has to be free: an address another contact already holds is refused, because merging two people's campaign history is not something the edit could undo. A new address also clears the contact's [verification](./deliverability.mdx#address-verification) verdict and everything the platform had observed about the old mailbox, so the background check starts the new address from scratch on its next pass, and the recipient provider Warmbly matches senders against is worked out again from the new domain. Emails already sent went to the old address and stay in the timeline as they happened.
 
 </Fold>
 
@@ -254,15 +254,15 @@ Nothing is applied while you build it up. The header names the list the selectio
 
 ## Labels
 
-Colored labels that group and filter contacts (`Warm lead`, `Conference 2026`, `Enterprise`). The same list labels [inbox conversations](/guides/unibox/#labels) and is what [forms](/guides/forms/) file their submissions under. The same picker appears in bulk edit, a contact's Details tab, the new-contact dialog, the filters, and the import and sync wizards.
+Colored labels that group and filter contacts (`Warm lead`, `Conference 2026`, `Enterprise`). The same list labels [inbox conversations](./unibox.mdx#labels) and is what [forms](./forms.mdx) file their submissions under. The same picker appears in bulk edit, a contact's Details tab, the new-contact dialog, the filters, and the import and sync wizards.
 
 It supports type-ahead search, and typing an unmatched name offers **Create** to add and select it in one step. Each label keeps its color everywhere its chip appears.
 
 Labels belong to the workspace, not to whoever made them: every teammate sees the same list and can label contacts with it. **Contacts > Labels** lists every label with a live contact count. From there you can create one, rename it, change its color, delete it (contacts are kept; the label is removed from them and from inbox threads), or click a row to open the contact list filtered to it.
 
-Labels also drive automation: a sequence can run **Add label** or **Remove label** as a contact moves through a flow, so a label can be applied automatically on a positive reply. **Add to segment** and **Remove from segment** do the same for [segments](/guides/segments/).
+Labels also drive automation: a sequence can run **Add label** or **Remove label** as a contact moves through a flow, so a label can be applied automatically on a positive reply. **Add to segment** and **Remove from segment** do the same for [segments](./segments.mdx).
 
-To turn labels and activity into a reusable audience, build a [segment](/guides/segments/): a saved set of conditions over contacts (labels, fields, campaign activity, engagement) that you can browse and add to a campaign in one step.
+To turn labels and activity into a reusable audience, build a [segment](./segments.mdx): a saved set of conditions over contacts (labels, fields, campaign activity, engagement) that you can browse and add to a campaign in one step.
 
 </Fold>
 
@@ -279,14 +279,14 @@ Every contact records its first-touch source: how it entered the workspace, with
 | Import | Created by the file import wizard | The file name |
 | Sheet sync | Created by a Google Sheets sync source | The sheet |
 | API | Created through the API with an API key | The key's name |
-| Form | Submitted a hosted [form](/guides/forms/) | The form |
+| Form | Submitted a hosted [form](./forms.mdx) | The form |
 | Automation | Written by an automation's **Create or update contact** action | The automation |
 | Remie | Created by Remie on your behalf | |
 | Unknown | Created before Warmbly recorded sources | |
 
 Only new contacts get a source. An import or API call that matches an existing contact updates its fields and leaves the original source in place, so an address that arrived by hand and later turned up in a file still reads as manual.
 
-A new contact is also an event. `contact.created` goes to your [webhooks](/guides/webhooks/) and can start an [automation](/guides/automations/#triggers) with the contact's fields and source, except for bulk arrivals, which stay silent: file imports, sheet syncs, and a single API request adding more than 100 contacts.
+A new contact is also an event. `contact.created` goes to your [webhooks](./webhooks.mdx) and can start an [automation](./automations.mdx#triggers) with the contact's fields and source, except for bulk arrivals, which stay silent: file imports, sheet syncs, and a single API request adding more than 100 contacts.
 
 </Fold>
 
@@ -296,11 +296,11 @@ A new contact is also an event. `contact.created` goes to your [webhooks](/guide
 
 The **Activity** tab of a contact is one workspace-wide feed, newest first, of everything Warmbly knows about them. Every member with permission to view contacts sees the same timeline, regardless of who created the contact or its campaigns. It includes every campaign email sent, opened, clicked, replied to or bounced (with the campaign, step, subject and sending mailbox), replies with their classified intent, deliverability and suppression events, notes, meetings, and the contact's lifecycle: when it was created and how, and each time it joined or left a campaign or gained or lost a label.
 
-Opens appear once per event, not once per email: a second open from another device is its own row. Opens show the device and mail client they were read on, such as **iPhone · Apple Mail app** or **Gmail · device hidden**, and clicks the device and browser the link opened in, with the city and country when known (see [How an open was read](/guides/analytics/#how-an-open-was-read)); expanded, the operating system, browser and full location, and why a device is hidden when a mail provider's image proxy fetched the email. The Overview tab sums this up under **How they read**: each client and device the contact's opens came from, with the count and the latest. A click names the link: the row reads **Clicked Pricing** and, expanded, shows the link's text, its full URL, the UTM source, medium, campaign and content it carried, and the browser. Every link in an email is tracked on its own, so two links clicked are two rows. Opens and clicks that came from a machine rather than the person (a mail privacy proxy, a security gateway that follows every link at delivery) carry an **auto** badge, and the expanded row says which rule caught them; see [Link tracking and UTM parameters](/guides/campaigns/#link-tracking-and-utm-parameters).
+Opens appear once per event, not once per email: a second open from another device is its own row. Opens show the device and mail client they were read on, such as **iPhone · Apple Mail app** or **Gmail · device hidden**, and clicks the device and browser the link opened in, with the city and country when known (see [How an open was read](./analytics.mdx#how-an-open-was-read)); expanded, the operating system, browser and full location, and why a device is hidden when a mail provider's image proxy fetched the email. The Overview tab sums this up under **How they read**: each client and device the contact's opens came from, with the count and the latest. A click names the link: the row reads **Clicked Pricing** and, expanded, shows the link's text, its full URL, the UTM source, medium, campaign and content it carried, and the browser. Every link in an email is tracked on its own, so two links clicked are two rows. Opens and clicks that came from a machine rather than the person (a mail privacy proxy, a security gateway that follows every link at delivery) carry an **auto** badge, and the expanded row says which rule caught them; see [Link tracking and UTM parameters](./campaigns.mdx#link-tracking-and-utm-parameters).
 
 Filter chips narrow the feed (**Emails**, **Replies**, **Deliv.**, **Notes**, **Meetings**, **Campaigns**, **Lifecycle**), the search box matches subjects, campaigns, steps, mailboxes, labels, reasons and, for clicks, the link's text, URL and UTM values, and the date picker bounds it. Each row stays to one line until you click it; expanded, it shows every detail the event carries. The feed updates live as teammates and the schedulers write to it.
 
-At the top of the tab sits the campaign panel: for each campaign the contact is in, its flow with this contact's progress, the lead status, and what the scheduler will do next. See [Campaigns](/guides/campaigns/) for how the next action is worked out and what its states mean.
+At the top of the tab sits the campaign panel: for each campaign the contact is in, its flow with this contact's progress, the lead status, and what the scheduler will do next. See [Campaigns](./campaigns.mdx) for how the next action is worked out and what its states mean.
 
 A campaign with no flow steps yet still appears here with **0/0 steps** and **Not started**. Its progress strip stays hidden until steps are added, and the rest of the contact's activity remains available.
 
@@ -325,7 +325,7 @@ Campaigns can create and advance deals automatically with **Create deal** and **
 
 ### When HubSpot is your CRM
 
-In [HubSpot mode](/guides/hubspot/) the deals, pipelines, tasks and notes on these pages are HubSpot's records:
+In [HubSpot mode](./hubspot.mdx) the deals, pipelines, tasks and notes on these pages are HubSpot's records:
 
 - every change you make is written to HubSpot first, and a change HubSpot refuses is not saved, with HubSpot's reason shown
 - pipelines, stages and task types are managed in HubSpot, so editing them here is refused; changes made in HubSpot arrive within minutes
@@ -337,7 +337,7 @@ Each mirrored record links to its HubSpot page.
 
 ### When Pipedrive is your CRM
 
-[Pipedrive mode](/guides/pipedrive/) works the same way on Pipedrive's records, with Pipedrive's model:
+[Pipedrive mode](./pipedrive.mdx) works the same way on Pipedrive's records, with Pipedrive's model:
 
 - tasks are Pipedrive activities, and task types are your company's activity types
 - won and lost are the deal's status, so marking a deal won keeps its stage
@@ -397,7 +397,7 @@ A suppressed contact receives no further mail. Unsubscribed contacts are skipped
 
 Suppression also happens automatically when a recipient unsubscribes or replies asking to stop, on a hard bounce or spam complaint, and when a sequence runs an **Unsubscribe** action. The **Suppression list** tab holds every entry, takes addresses and whole domains by hand, and lets you lift an entry; a suppressed contact's Overview tab shows why and offers the same.
 
-This is the safe default response to a bad signal: stop sending rather than keep collecting bounces and complaints. See [unsubscribe and suppression](/guides/unsubscribe/) for the full picture and [Deliverability](/guides/deliverability/) for the signals behind it.
+This is the safe default response to a bad signal: stop sending rather than keep collecting bounces and complaints. See [unsubscribe and suppression](./unsubscribe.mdx) for the full picture and [Deliverability](./deliverability.mdx) for the signals behind it.
 
 </Fold>
 
@@ -414,4 +414,4 @@ This is the safe default response to a bad signal: stop sending rather than keep
 
 Delimited CSV, TSV and TXT imports, including supported extensionless text files, use UTF-8 with an optional UTF-8 BOM. Unicode, comma/semicolon detection, tab-separated input, quoted multiline cells and ragged rows retain their existing parsing behavior. Binary control characters, NUL bytes and invalid UTF-8 are refused before row parsing. XLSX and XLSM imports retain their existing workbook parser and decompression limits; their support is separate from campaign attachment uploads.
 
-Line breaks inside a cell are kept, including blank lines between paragraphs: a quoted multiline CSV cell or an XLSX cell written with line breaks imports as a multiline value, the contact editor shows and edits it on several lines, and a campaign renders it with its breaks (see [Personalization](/guides/expressions/)).
+Line breaks inside a cell are kept, including blank lines between paragraphs: a quoted multiline CSV cell or an XLSX cell written with line breaks imports as a multiline value, the contact editor shows and edits it on several lines, and a campaign renders it with its breaks (see [Personalization](./expressions.mdx)).

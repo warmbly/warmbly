@@ -41,7 +41,7 @@ Sign in to the provider for a one-click connection, or paste an API key or webho
 
 ## About the Integrations page
 
-Browsing filters, searches and view choices are [remembered in your browser tab](/guides/browsing/) across refreshes and navigation, separately for each user and workspace.
+Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
 Integrations push Warmbly events into the rest of your stack: a reply lands, a meeting is booked, an email bounces, and your CRM, chat channel, or automation tool hears about it.
 
@@ -79,24 +79,24 @@ The active filters show as chips you can clear one at a time or all at once. Sea
 
 | Provider | Category | Connect | What it does |
 | --- | --- | --- | --- |
-| HubSpot | CRM | one-click OAuth | Create or update a contact, log the reply as a note, or run the workspace's whole CRM on HubSpot ([HubSpot mode](/guides/hubspot/)) |
-| Salesforce | CRM | one-click OAuth (production, sandbox or My Domain) | Two-way sync: activity on the timeline, Lead Status writeback, opt-outs both ways, list view and Campaign imports. See [Salesforce](/guides/salesforce/) |
-| Pipedrive | CRM | one-click OAuth | Upsert a person on reply or on demand, or run the workspace's whole CRM on Pipedrive ([Pipedrive mode](/guides/pipedrive/)) |
+| HubSpot | CRM | one-click OAuth | Create or update a contact, log the reply as a note, or run the workspace's whole CRM on HubSpot ([HubSpot mode](./hubspot.mdx)) |
+| Salesforce | CRM | one-click OAuth (production, sandbox or My Domain) | Two-way sync: activity on the timeline, Lead Status writeback, opt-outs both ways, list view and Campaign imports. See [Salesforce](./salesforce.mdx) |
+| Pipedrive | CRM | one-click OAuth | Upsert a person on reply or on demand, or run the workspace's whole CRM on Pipedrive ([Pipedrive mode](./pipedrive.mdx)) |
 | Close | CRM | API key | Upsert a lead on reply or on demand |
-| Apollo | Data | API key | Import saved lists and keep them in sync, and enrich contacts from Apollo with your own credits. See [Apollo](/guides/apollo/) |
-| CompanyEnrich | Data | API key | Research companies and people on demand, and enrich one existing contact using your own credits. See [CompanyEnrich](/guides/companyenrich/) |
-| Clay | Data | minted inbound URL and a table webhook | Turn rows from a Clay table into contacts, and send replies, bounces and meetings back to Clay. See [Clay](/guides/clay/) |
+| Apollo | Data | API key | Import saved lists and keep them in sync, and enrich contacts from Apollo with your own credits. See [Apollo](./apollo.mdx) |
+| CompanyEnrich | Data | API key | Research companies and people on demand, and enrich one existing contact using your own credits. See [CompanyEnrich](./companyenrich.mdx) |
+| Clay | Data | minted inbound URL and a table webhook | Turn rows from a Clay table into contacts, and send replies, bounces and meetings back to Clay. See [Clay](./clay.mdx) |
 | Zapier, Make, n8n | Automation | Warmbly API key | Fan events to that tool's webhook URL |
-| Slack | Notifications and assistant | one-click OAuth | Route notifications to channels or DMs, work inbox replies in a channel, and ask the AI assistant from Slack. See [Slack](/guides/slack/) |
+| Slack | Notifications and assistant | one-click OAuth | Route notifications to channels or DMs, work inbox replies in a channel, and ask the AI assistant from Slack. See [Slack](./slack.mdx) |
 | Discord | Notifications | webhook URL | Ping a server channel on reply, bounce, or warmup health |
 | Calendly, Cal.com | Meetings | minted inbound URL | Track booked, rescheduled, and canceled calls |
 | MillionVerifier | Verification | API key | Check every contact's address through your pay-as-you-go credits instead of the built-in probe |
 | CleanMyList | Verification | API key | Verify contacts using your CleanMyList plan allowance and credits |
 | MailVeri | Verification | API key | Verify contacts using your MailVeri credits |
 
-Slack does more than post: it brings the [AI assistant](/guides/ai-assistant/) into Slack, mirrors [Unibox](/guides/unibox/) replies into a channel where the team can reply, label and draft, and each member links their own Slack account. Its setup and settings have their own guide, [Slack](/guides/slack/).
+Slack does more than post: it brings the [AI assistant](./ai-assistant.mdx) into Slack, mirrors [Unibox](./unibox.mdx) replies into a channel where the team can reply, label and draft, and each member links their own Slack account. Its setup and settings have their own guide, [Slack](./slack.mdx).
 
-Only one Verification connection is active at a time; see [one verifier at a time](/guides/integrations/#one-verifier-at-a-time).
+Only one Verification connection is active at a time; see [one verifier at a time](./integrations.mdx#one-verifier-at-a-time).
 
 Three connect styles appear on the catalog cards: `one-click` OAuth, `api_key` for providers without an OAuth app, and `webhook` for a minted inbound URL or a pasted channel URL.
 
@@ -109,7 +109,7 @@ Zapier, Make, and n8n connect in one click with nothing stored on the integratio
 </Callout>
 
 <Callout type="info" title="MillionVerifier is checked before it is saved">
-The key is tested against your MillionVerifier account when you connect, so a mistyped key is refused rather than silently leaving contacts on the built-in check. From then on every new contact, and every re-verify, spends one credit there, from pay-as-you-go credits or a subscription's renewing allowance. Each verdict it produces reads **Verified with MillionVerifier** on the contact. When the balance runs out or the key is revoked, the connection is marked and the built-in check covers until it is fixed. See [address verification](/guides/deliverability/#address-verification).
+The key is tested against your MillionVerifier account when you connect, so a mistyped key is refused rather than silently leaving contacts on the built-in check. From then on every new contact, and every re-verify, spends one credit there, from pay-as-you-go credits or a subscription's renewing allowance. Each verdict it produces reads **Verified with MillionVerifier** on the contact. When the balance runs out or the key is revoked, the connection is marked and the built-in check covers until it is fixed. See [address verification](./deliverability.mdx#address-verification).
 </Callout>
 
 **Credentials** (OAuth tokens, pasted keys, webhook URLs) are sealed with envelope encryption before touching the database. Only non-secret display details like an account name or Salesforce instance host are stored in the clear, so the dashboard can label the connection.
@@ -122,7 +122,7 @@ The key is tested against your MillionVerifier account when you connect, so a mi
 
 CleanMyList does not expose a balance through its API, so Warmbly omits the credit counter. View your allowance and credits in CleanMyList. If verification fails, including an exhausted account, Warmbly uses the built-in check. Fix the account or reconnect a revoked key to restore verification.
 
-An account with nothing left is only visible when a check is refused, so Warmbly stops checking against it for 15 minutes rather than retrying every address. Topping up takes effect on the next pass after that. See the [CleanMyList API documentation](https://www.cleanmylist.io/developers) and [address verification](/guides/deliverability/#address-verification).
+An account with nothing left is only visible when a check is refused, so Warmbly stops checking against it for 15 minutes rather than retrying every address. Topping up takes effect on the next pass after that. See the [CleanMyList API documentation](https://www.cleanmylist.io/developers) and [address verification](./deliverability.mdx#address-verification).
 
 ### Connect MailVeri
 
@@ -130,7 +130,7 @@ An account with nothing left is only visible when a check is refused, so Warmbly
 2. In Warmbly, open **Integrations → MailVeri → Connect** and paste the key. Warmbly validates it with MailVeri's free balance request, so connecting spends nothing, and stores it encrypted.
 3. New contacts and re-verification requests use MailVeri. Each address uses one credit; a check that ends `UNKNOWN` costs nothing. `VALID` maps to deliverable, `INVALID` and `DISPOSABLE` to undeliverable, `ROLE_ACCOUNT`, `CATCH_ALL` and `FULL_INBOX` to risky, and `UNKNOWN` to unknown. Its 0 to 100 quality score is kept with the check result. The confidence Warmbly shows on the contact comes from Warmbly's own evidence score, as with the other services.
 
-MailVeri exposes its balance, so Warmbly shows the remaining credits on the connection and notices an empty account without spending a check. When the credits run out or the key is revoked, the connection is marked and the built-in check covers until it is fixed. See the [MailVeri API documentation](https://mailveri.com/docs/api) and [address verification](/guides/deliverability/#address-verification).
+MailVeri exposes its balance, so Warmbly shows the remaining credits on the connection and notices an empty account without spending a check. When the credits run out or the key is revoked, the connection is marked and the built-in check covers until it is fixed. See the [MailVeri API documentation](https://mailveri.com/docs/api) and [address verification](./deliverability.mdx#address-verification).
 
 ### One verifier at a time
 
@@ -142,7 +142,7 @@ A workspace uses one verification service. Connecting a second one is refused wh
 
 ## Community apps
 
-A community app is an [OAuth app](/api/oauth/) another team built on the Warmbly API and published. Opening one shows who built it, what it does, how many workspaces use it, and every permission it can ask for.
+A community app is an [OAuth app](../api/oauth.mdx) another team built on the Warmbly API and published. Opening one shows who built it, what it does, how many workspaces use it, and every permission it can ask for.
 
 **Install** opens the app's own install page. The app then sends you back to Warmbly's consent screen, where you approve exactly what it gets, the same as any OAuth app. Starting and pausing campaigns is a separate **Launch and pause campaigns** option there, ticked when the app asks for it and unticked for an agent that registered itself, and you can withdraw it later with **Stop launching** without disconnecting the app. Nothing is granted by opening the listing or clicking Install. A row reads **Installed** once anyone in your workspace has authorized the app, and you can remove your own access from the listing or under **Settings > OAuth apps > Authorized apps**.
 
@@ -159,7 +159,7 @@ An OAuth app can only authorize against the instance that registered it, so a se
 
 ### Publish your app
 
-1. Register the app under **Settings > OAuth apps**: a name and logo, what it can do, and the address people return to after approving, then optionally the events it receives. Its name, logo, website and requested permissions are what the listing shows. See [register your app](/api/oauth/#register-your-app).
+1. Register the app under **Settings > OAuth apps**: a name and logo, what it can do, and the address people return to after approving, then optionally the events it receives. Its name, logo, website and requested permissions are what the listing shows. See [register your app](../api/oauth.mdx#register-your-app).
 2. On the app, choose **Publish** and fill in the listing: a link (the slug), a one-line tagline, a description, a category, and the **install URL** that Install opens. Start the OAuth flow from that page with your own `state`. Support and privacy links are optional.
 3. Copy the link and share it with the people who use your app.
 
@@ -173,7 +173,7 @@ A listing's link must be 3 to 48 lowercase letters, numbers or single dashes, an
 
 ## HubSpot or Pipedrive as your CRM
 
-HubSpot and Pipedrive can do more than receive contacts: in [HubSpot mode](/guides/hubspot/) or [Pipedrive mode](/guides/pipedrive/) one of them becomes the workspace's CRM. Deals, pipelines, tasks and notes are the CRM's records written through from Warmbly, sends, replies, bounces, unsubscribes and meetings are logged on the contact, and a deal opened or a lifecycle stage (in Pipedrive, a label) reached there stops the contact's campaigns. Set it up from **Integrations > HubSpot** or **Integrations > Pipedrive**. A workspace runs on one CRM at a time.
+HubSpot and Pipedrive can do more than receive contacts: in [HubSpot mode](./hubspot.mdx) or [Pipedrive mode](./pipedrive.mdx) one of them becomes the workspace's CRM. Deals, pipelines, tasks and notes are the CRM's records written through from Warmbly, sends, replies, bounces, unsubscribes and meetings are logged on the contact, and a deal opened or a lifecycle stage (in Pipedrive, a label) reached there stops the contact's campaigns. Set it up from **Integrations > HubSpot** or **Integrations > Pipedrive**. A workspace runs on one CRM at a time.
 
 </Fold>
 
@@ -189,13 +189,13 @@ A mapping decides how a Warmbly contact projects onto provider fields. Every con
 | Pipedrive | `name`, `email`, `phone` (a person) |
 | Close | `name`, `email`, `phone`, `company` (a lead) |
 
-Salesforce has its own field rules, per object and with a direction and a conflict policy; see [Salesforce field mapping](/guides/salesforce/#field-mapping).
+Salesforce has its own field rules, per object and with a direction and a conflict policy; see [Salesforce field mapping](./salesforce.mdx#field-mapping).
 
 Override per connection: each row pairs a Warmbly source field with a destination name and can apply a `uppercase`, `lowercase`, or `trim` transform, or write a fixed `static` value. Custom contact fields are addressed as `custom:your_key`, and a static value can include event variables like `{{.company}}`.
 
 Mappings resolve by specificity: provider defaults, then your connection map, then per-automation overrides, with the most specific winning.
 
-In HubSpot or Pipedrive mode, contacts sync on their own with a field map of their own that also sets a direction per field. See [HubSpot contacts and field mapping](/guides/hubspot/#contacts-and-field-mapping) and [Pipedrive people and field mapping](/guides/pipedrive/#people-and-field-mapping).
+In HubSpot or Pipedrive mode, contacts sync on their own with a field map of their own that also sets a direction per field. See [HubSpot contacts and field mapping](./hubspot.mdx#contacts-and-field-mapping) and [Pipedrive people and field mapping](./pipedrive.mdx#people-and-field-mapping).
 
 <Callout type="info" title="Blank values are not written">
 Empty values are dropped before the upsert, so a missing first name never blanks an existing one in your CRM.
@@ -223,11 +223,11 @@ URLs are validated before storage under the same policy as customer webhooks: th
 
 ## Feeding automations
 
-Integrations are most useful as the actions at the end of an [automation](/guides/automations/): post to Slack or Discord, upsert into a CRM, or fan out to Zapier, Make, n8n, or any signed webhook.
+Integrations are most useful as the actions at the end of an [automation](./automations.mdx): post to Slack or Discord, upsert into a CRM, or fan out to Zapier, Make, n8n, or any signed webhook.
 
 The most actionable events are available as triggers: reply received (with intent), contact created, form submitted, email bounced, unsubscribed, meeting booked, rescheduled, or canceled, warmup health changed, and deliverability complaint.
 
-Data flows in as well as out. An automation's inbound webhook URL plus its **Create or update contact** action turns any push (a lead-form connector in Zapier, Make or n8n, a form tool's webhook, your own code) into a tagged, campaign-enrolled contact. See [Lead intake](/guides/automations/#lead-intake).
+Data flows in as well as out. An automation's inbound webhook URL plus its **Create or update contact** action turns any push (a lead-form connector in Zapier, Make or n8n, a form tool's webhook, your own code) into a tagged, campaign-enrolled contact. See [Lead intake](./automations.mdx#lead-intake).
 
 Actions run in the background, so a slow third party never blocks the event that triggered it. Failures are recorded against the connection's health and visible in its recent activity rather than retried forever or silently lost.
 

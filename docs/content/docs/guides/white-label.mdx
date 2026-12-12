@@ -3,7 +3,7 @@ title: "White-label"
 description: "Put your own brand, domain, theme and website on the pages your clients see: connect links, shared reports, report emails, forms and the dashboard on your own domain."
 ---
 
-White-label puts your brand on every page a client sees instead of Warmbly's. It covers the [client connect page](/guides/agencies/#client-connect-links), [shared reports](/guides/client-reports/) and their emails, [hosted forms](/guides/forms/), the unsubscribe page and, for clients you invite into the dashboard, the dashboard itself.
+White-label puts your brand on every page a client sees instead of Warmbly's. It covers the [client connect page](./agencies.mdx#client-connect-links), [shared reports](./client-reports.mdx) and their emails, [hosted forms](./forms.mdx), the unsubscribe page and, for clients you invite into the dashboard, the dashboard itself.
 
 ## Set your brand
 
@@ -11,13 +11,13 @@ White-label puts your brand on every page a client sees instead of Warmbly's. It
 
 <Step>
 
-Open **Settings > Branding** in a workspace, or **Agency > Branding** to brand every client of an [agency](/guides/agencies/) at once.
+Open **Settings > Branding** in a workspace, or **Agency > Branding** to brand every client of an [agency](./agencies.mdx) at once.
 
 </Step>
 
 <Step>
 
-Set a **Name**, upload a **Logo** (PNG or JPG, up to 2 MB and 1024px on each side), pick an **Accent colour** and add your **Website** (`https://` only). The preview shows a connect page and a report header as a client sees them, and on **Agency > Branding** the portal's sign-in page too. To see the dashboard itself in your brand, select **Dashboard** in the preview's tabs: it saves your changes, then opens a client's workspace the way its members see it (see [view as client](/guides/agencies/#view-as-client)).
+Set a **Name**, upload a **Logo** (PNG or JPG, up to 2 MB and 1024px on each side), pick an **Accent colour** and add your **Website** (`https://` only). The preview shows a connect page and a report header as a client sees them, and on **Agency > Branding** the portal's sign-in page too. To see the dashboard itself in your brand, select **Dashboard** in the preview's tabs: it saves your changes, then opens a client's workspace the way its members see it (see [view as client](./agencies.mdx#view-as-client)).
 
 </Step>
 
@@ -97,13 +97,13 @@ Client pages end with a small "Powered by Warmbly" line. Removing it is part of 
 
 A client workspace of an agency follows the agency's plan. Turning the switch on without the plan answers `403` `white_label_not_entitled`. If a plan changes later, the setting is kept but client pages show the line again until the plan includes it.
 
-A self-hosted instance that sets no `EMAIL_BRAND_*` website shows no "Powered by" line at all, so there is nothing to remove. See [configuration](/development/configuration/).
+A self-hosted instance that sets no `EMAIL_BRAND_*` website shows no "Powered by" line at all, so there is nothing to remove. See [configuration](../development/configuration.mdx).
 
 ## Your own domain
 
 Connect pages and shared reports are served by Warmbly's portal service. Without a domain of your own they live on the shared portal address: `portal.warmbly.com` on Warmbly Cloud, or the address a self-hosted instance set as `PORTAL_DOMAIN`.
 
-An agency can serve them on a subdomain it owns instead. Set a **Portal domain** under **Agency > Branding**, such as `portal.youragency.com`, and every client's connect links and reports are built on it. Form links are never built on it: they stay on the client's [forms domain](/guides/forms/#custom-domain) or the shared forms host. A workspace's forms domain serves that workspace's forms only, never its connect links or reports.
+An agency can serve them on a subdomain it owns instead. Set a **Portal domain** under **Agency > Branding**, such as `portal.youragency.com`, and every client's connect links and reports are built on it. Form links are never built on it: they stay on the client's [forms domain](./forms.mdx#custom-domain) or the shared forms host. A workspace's forms domain serves that workspace's forms only, never its connect links or reports.
 
 Add the two records the page shows, then select **Save and verify**:
 
@@ -124,7 +124,7 @@ Once an agency's portal domain verifies, it also serves the full dashboard. Your
 
 - your logo and name on the sign-in page, in the header and menu, in the browser tab title and as its icon, in your accent colour, and in your [portal theme](#portal-theme) when you set one
 - no Warmbly name or links, and a small "Powered by" line under the sign-in form only while your plan keeps it (see [Powered by](#powered-by))
-- the workspace picker lists only your client workspaces, plus the [agency view](/guides/agencies/#the-agency-view) for your staff, who land there when they sign in. Any other workspace a person belongs to is reachable on the main address
+- the workspace picker lists only your client workspaces, plus the [agency view](./agencies.mdx#the-agency-view) for your staff, who land there when they sign in. Any other workspace a person belongs to is reachable on the main address
 - mailbox connections, integrations and single sign-on (Google, Apple or your identity provider) return to your domain when they finish
 
 Every sign-in step still asks for the same security check as the main address. Passkeys are bound to the address they were created on, so they are not offered on a portal domain: your clients sign in with their password and code, or single sign-on, and can use or add a passkey at the main address. Emailed invitations to one of your client workspaces link to your domain when they were sent from it; password reset emails always link to the main address.
@@ -179,8 +179,8 @@ Connect and report pages allow framing from any site. Forms keep their own **Emb
 Who sees which brand in the dashboard header and menu, in its accent colour:
 
 - **Members of an agency client who are not agency staff** (the client's own team) see the workspace's brand, or the agency's when the workspace sets none. With neither set, they see the agency's name. The workspace menu says **Managed by** and the agency's name, and Warmbly's plan, trial, balance and release prompts are hidden, because the agency pays.
-- **A member restricted to selected campaigns and mailboxes** (see [access scope](/guides/team-roles/#access-scope)) sees the workspace's brand, or its agency's, when one is set, with the same prompts hidden. With no brand set, they see Warmbly.
-- **Agency staff** keep Warmbly's dashboard inside a client, with the agency's mark and a way back to the [agency view](/guides/agencies/#the-agency-view) at the left of the header.
+- **A member restricted to selected campaigns and mailboxes** (see [access scope](./team-roles.mdx#access-scope)) sees the workspace's brand, or its agency's, when one is set, with the same prompts hidden. With no brand set, they see Warmbly.
+- **Agency staff** keep Warmbly's dashboard inside a client, with the agency's mark and a way back to the [agency view](./agencies.mdx#the-agency-view) at the left of the header.
 - **Everyone in a workspace outside any agency** sees Warmbly, unless they are restricted members of a branded workspace.
 - **On an agency's portal domain**, everyone sees the agency's brand, staff included. See [the dashboard on your portal domain](#the-dashboard-on-your-portal-domain).
 
@@ -188,8 +188,8 @@ Names are shown as plain text and follow the same rules as workspace names.
 
 ## Who can change it
 
-**Settings > Branding** needs the **Manage settings** permission; every member can see the brand. **Agency > Branding** needs an agency owner or admin; other agency staff can see it. Every change is recorded in the workspace's audit log and [refreshes teammates' screens live](/guides/collaboration/).
+**Settings > Branding** needs the **Manage settings** permission; every member can see the brand. **Agency > Branding** needs an agency owner or admin; other agency staff can see it. Every change is recorded in the workspace's audit log and [refreshes teammates' screens live](./collaboration.mdx).
 
 ## Data and portability
 
-A workspace's own brand and logo travel with a [workspace export](/guides/workspace-export-import/). An agency's brand, portal theme and portal domain stay on the instance, because the agency itself does, and so does a forms domain, which has to verify again on the new instance.
+A workspace's own brand and logo travel with a [workspace export](./workspace-export-import.mdx). An agency's brand, portal theme and portal domain stay on the instance, because the agency itself does, and so does a forms domain, which has to verify again on the new instance.

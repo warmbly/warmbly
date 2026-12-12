@@ -67,11 +67,11 @@ The dashboard counts the days down in a bar across the top and on **Settings > B
 
 ## Without a paid plan
 
-Warmbly Cloud has no free plan for new workspaces. After its trial, or from the start on a workspace that owner created after their trial, a workspace without a paid plan has a [mailbox allowance](/guides/mailboxes/#mailbox-allowance) of `0`: connecting a mailbox is refused with [`mailbox_allowance_reached`](/api/error-codes/#mailbox_allowance_reached), and no warmup is scheduled. Choosing any plan lifts both.
+Warmbly Cloud has no free plan for new workspaces. After its trial, or from the start on a workspace that owner created after their trial, a workspace without a paid plan has a [mailbox allowance](./mailboxes.mdx#mailbox-allowance) of `0`: connecting a mailbox is refused with [`mailbox_allowance_reached`](../api/error-codes.mdx#mailbox_allowance_reached), and no warmup is scheduled. Choosing any plan lifts both.
 
-Workspaces that had the free plan before it closed to new workspaces keep it, unchanged, for as long as they like: up to 10 mailboxes connected on the cloud, warming in the free pool, with no card. Subscribing moves those mailboxes to the Regular pool with no cap. Warmbly Cloud no longer links new self-hosted instances on any plan; a free workspace [linked earlier](/guides/warmbly-cloud/#free-workspaces-linked-earlier) keeps what it already enrolled but adds no new mailboxes until it picks a plan. Sending from Warmbly Cloud, the unified inbox, contacts, the CRM, automations and integrations turn on with a paid plan.
+Workspaces that had the free plan before it closed to new workspaces keep it, unchanged, for as long as they like: up to 10 mailboxes connected on the cloud, warming in the free pool, with no card. Subscribing moves those mailboxes to the Regular pool with no cap. Warmbly Cloud no longer links new self-hosted instances on any plan; a free workspace [linked earlier](./warmbly-cloud.mdx#free-workspaces-linked-earlier) keeps what it already enrolled but adds no new mailboxes until it picks a plan. Sending from Warmbly Cloud, the unified inbox, contacts, the CRM, automations and integrations turn on with a paid plan.
 
-A [self-hosted instance](/development/install/) has no billing and no allowance: every mailbox connects and warms. Its warmup only pairs the mailboxes on that instance, with no shared pool, so it does far less for deliverability than warming on Warmbly Cloud. Self-hosting suits teams that want to own the whole stack.
+A [self-hosted instance](../development/install.mdx) has no billing and no allowance: every mailbox connects and warms. Its warmup only pairs the mailboxes on that instance, with no shared pool, so it does far less for deliverability than warming on Warmbly Cloud. Self-hosting suits teams that want to own the whole stack.
 
 </Fold>
 
@@ -79,7 +79,7 @@ A [self-hosted instance](/development/install/) has no billing and no allowance:
 
 ## Plans
 
-Dedicated reviewer workspaces show **Test** in the header instead of a customer plan. They have operator-granted, time-limited access, not a purchased subscription. Joining an existing workspace as a tester does not change its plan badge. See [reviewer accounts](/development/accounts-and-access/#which-workspace-a-tester-lands-in).
+Dedicated reviewer workspaces show **Test** in the header instead of a customer plan. They have operator-granted, time-limited access, not a purchased subscription. Joining an existing workspace as a tester does not change its plan badge. See [reviewer accounts](../development/accounts-and-access.mdx#which-workspace-a-tester-lands-in).
 
 | Plan | Monthly | Annual (per month) | Sends per day | Includes |
 | --- | --- | --- | --- | --- |
@@ -90,11 +90,11 @@ Dedicated reviewer workspaces show **Test** in the header instead of a customer 
 
 Annual billing is 20% off the monthly price. The same lineup is on the [pricing page](https://warmbly.com/pricing).
 
-Unlimited mailboxes means exactly that, under a fair-use allowance of one mailbox for every send a day the plan includes: Grow holds `3,000`, Business `15,000`, and either can be raised on request. See [mailbox allowance](/guides/mailboxes/#mailbox-allowance).
+Unlimited mailboxes means exactly that, under a fair-use allowance of one mailbox for every send a day the plan includes: Grow holds `3,000`, Business `15,000`, and either can be raised on request. See [mailbox allowance](./mailboxes.mdx#mailbox-allowance).
 
 ### Agency plans
 
-Agencies running outreach for many clients buy one plan for the whole agency instead of one per workspace. There is no per-client fee, and every client workspace sends from one shared monthly pool rather than a daily cap. An agency plan is chosen on the agency, under **Agency > Billing**, not in a workspace's settings. In a workspace that is not an agency's client, **Settings > Billing > Plans** lists the agency plans below the regular ones, with their price, shared sends and AI allowance, and links to the agency's billing, or to setting an agency up. A client workspace has no Plans tab: its billing page shows **Billed through** with a link to the agency's billing. See [agencies](/guides/agencies/#billing-and-top-ups).
+Agencies running outreach for many clients buy one plan for the whole agency instead of one per workspace. There is no per-client fee, and every client workspace sends from one shared monthly pool rather than a daily cap. An agency plan is chosen on the agency, under **Agency > Billing**, not in a workspace's settings. In a workspace that is not an agency's client, **Settings > Billing > Plans** lists the agency plans below the regular ones, with their price, shared sends and AI allowance, and links to the agency's billing, or to setting an agency up. A client workspace has no Plans tab: its billing page shows **Billed through** with a link to the agency's billing. See [agencies](./agencies.mdx#billing-and-top-ups).
 
 | Plan | Monthly | Annual (per month) | Shared sends a month | Includes |
 | --- | --- | --- | --- | --- |
@@ -102,17 +102,17 @@ Agencies running outreach for many clients buy one plan for the whole agency ins
 | Agency Pro | $599 | $479 | 500,000 | Everything in Agency, no "Powered by Warmbly" line, sending kept apart from other customers, $30 of shared AI a month |
 | Agency Scale | Custom | Custom | 1,000,000+ | Everything in Agency Pro, with a pool and AI allowance sized to the agency |
 
-Top-up packs add 50,000 sends to the current period: $85 on Agency, $60 on Agency Pro. A client workspace's billing page shows **Billed through** and the agency's name, and its plan is managed from the agency. Each client spends its own AI balance first and then the agency's shared AI balance, which includes $10 a month on Agency and $30 on Agency Pro. See [the shared AI balance](/guides/agencies/#the-shared-ai-balance).
+Top-up packs add 50,000 sends to the current period: $85 on Agency, $60 on Agency Pro. A client workspace's billing page shows **Billed through** and the agency's name, and its plan is managed from the agency. Each client spends its own AI balance first and then the agency's shared AI balance, which includes $10 a month on Agency and $30 on Agency Pro. See [the shared AI balance](./agencies.mdx#the-shared-ai-balance).
 
 ### The Warmup plan
 
 The Warmup plan is no longer sold, to hosted or self-hosted workspaces. A workspace already on it keeps it, unchanged, for as long as it stays subscribed; once cancelled it cannot be bought again, and the workspace picks one of the plans above instead.
 
-The plan warms mailboxes and does not send from Warmbly Cloud. It puts every mailbox the workspace holds, connected on the cloud or through a [linked self-hosted instance](/guides/warmbly-cloud/), into the Regular warmup pool with no mailbox cap, and counts as a paid plan for a link that already exists. Sending, the unified inbox, contacts, the CRM, automations, integrations, AI and team invitations stay locked as on a free workspace, and the server refuses them the same way. Its header badge reads **Warmup**, and the billing overview shows it with the usual cancel and resume controls.
+The plan warms mailboxes and does not send from Warmbly Cloud. It puts every mailbox the workspace holds, connected on the cloud or through a [linked self-hosted instance](./warmbly-cloud.mdx), into the Regular warmup pool with no mailbox cap, and counts as a paid plan for a link that already exists. Sending, the unified inbox, contacts, the CRM, automations, integrations, AI and team invitations stay locked as on a free workspace, and the server refuses them the same way. Its header badge reads **Warmup**, and the billing overview shows it with the usual cancel and resume controls.
 
 ### The Partnership plan
 
-The Partnership plan is a warmup plan for partners who bring mailboxes from their own product: the Regular warmup pool, its reputation protection and no mailbox cap, at $90 a month. It adds the API that connects mailboxes and starts their warmup, Google and Microsoft sign-in through the workspace's own OAuth app, API keys and placement tests. Campaign sending, the inbox, AI and integrations stay locked, and the server refuses them the same way. It runs on Warmbly Cloud only. See [Partnership plan](/guides/partnership/).
+The Partnership plan is a warmup plan for partners who bring mailboxes from their own product: the Regular warmup pool, its reputation protection and no mailbox cap, at $90 a month. It adds the API that connects mailboxes and starts their warmup, Google and Microsoft sign-in through the workspace's own OAuth app, API keys and placement tests. Campaign sending, the inbox, AI and integrations stay locked, and the server refuses them the same way. It runs on Warmbly Cloud only. See [Partnership plan](./partnership.mdx).
 
 It is not for sale to everyone. A workspace can buy it only after Warmbly has [offered it](#plans-offered-to-a-workspace), and it then appears on that workspace's billing overview. Once active the header badge reads **Partnership**.
 
@@ -122,7 +122,7 @@ It is not for sale to everyone. A workspace can buy it only after Warmbly has [o
 
 ## Premium pool
 
-The [Premium pool](/guides/warmup/#the-premium-pool) is a paid add-on to a plan: a separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar. A workspace buys a size, the number of its mailboxes that may hold a Premium pool slot, and every 15 minutes Warmbly fills those slots with the mailboxes that qualify. Mailboxes that do not qualify, or do not fit, keep warming in the Regular pool. A size is a number of slots, not a promise that they fill, and no pool guarantees where mail lands.
+The [Premium pool](./warmup.mdx#the-premium-pool) is a paid add-on to a plan: a separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar. A workspace buys a size, the number of its mailboxes that may hold a Premium pool slot, and every 15 minutes Warmbly fills those slots with the mailboxes that qualify. Mailboxes that do not qualify, or do not fit, keep warming in the Regular pool. A size is a number of slots, not a promise that they fill, and no pool guarantees where mail lands.
 
 | Size (mailboxes) | Monthly | Yearly |
 | --- | --- | --- |
@@ -141,7 +141,7 @@ A yearly size costs ten months, so two months are free. Every size is self-serve
 - **Included sizes.** Business includes 250 slots. Agency Pro includes 1,000, shared across the agency's client workspaces, and agencies cannot buy more yet. Moving above an included size costs the difference between the two prices: a Business workspace moving to 1,000 pays $341 a month.
 - **Where it is billed.** The size is a line on the plan's own subscription, on the same interval. A raise is invoiced at once, prorated for the rest of the period; a cut is credited on the next invoice. **Settings > Billing** shows the size, how many slots are filled and how many mailboxes qualify, and previews the charge before you confirm. Changing it needs the **Manage billing** permission and a fresh sign-in, like changing the plan. A declined card leaves the size unchanged (`premium_pool_payment_failed`). Changing the plan re-prices the size for the new plan's included size and interval, and drops the line when the new plan includes as much.
 - **Who can buy.** A workspace on an active paid plan billed through Stripe. A client workspace billed through an agency uses the agency's slots, and a plan granted by an operator is changed through support.
-- **How slots fill.** Each mailbox's **Premium pool** setting, **Auto**, **Prefer** or **Never**, decides how it ranks; see [the Premium pool](/guides/warmup/#the-premium-pool) for the bar and the ranking.
+- **How slots fill.** Each mailbox's **Premium pool** setting, **Auto**, **Prefer** or **Never**, decides how it ranks; see [the Premium pool](./warmup.mdx#the-premium-pool) for the bar and the ranking.
 
 The Premium pool is offered only when the instance turns it on. A self-hosted instance with `BILLING_PROVIDER=none` has no Premium pool, since nothing can sell a size.
 
@@ -161,7 +161,7 @@ Promo codes can be applied in the chooser before checkout.
 
 Warmbly is sold to businesses only, so checkout asks for your company's legal name. Add your VAT or other business tax ID there too if your company has one. Stripe puts both on your invoices. Prices exclude taxes: where Warmbly is required to charge sales tax, VAT, or GST, Stripe adds it based on your billing address, and where it does not, your business accounts for any tax due in its own country, including under the reverse charge.
 
-Only the workspace owner can change the plan. Other members see the same comparison with a note to ask the owner. Which roles can do what is covered in [Team and roles](/guides/team-roles/).
+Only the workspace owner can change the plan. Other members see the same comparison with a note to ask the owner. Which roles can do what is covered in [Team and roles](./team-roles.mdx).
 
 </Fold>
 
@@ -182,7 +182,7 @@ Need a single limit raised without moving plan? Request an increase from **Setti
 
 **Plans** compares the lineup as full plan cards, with the best value plan highlighted. For an existing Stripe subscription, monthly plan cards preview the estimated proration and next billing date. Stripe calculates annual proration when you switch. Promo codes and the codes this workspace has redeemed live here too.
 
-**Balance** covers the dollar balance that pays for AI and other metered work: the monthly allowance your plan includes (Starter $5, Grow $15, Business $50), adding money on your saved card or through Stripe Checkout, automatic reload, spend limits, the history of every charge, and the invoices for each payment. See [Balance and usage](/guides/ai-credits/).
+**Balance** covers the dollar balance that pays for AI and other metered work: the monthly allowance your plan includes (Starter $5, Grow $15, Business $50), adding money on your saved card or through Stripe Checkout, automatic reload, spend limits, the history of every charge, and the invoices for each payment. See [Balance and usage](./ai-credits.mdx).
 
 **Payment** links out to the Stripe billing portal. Cards and the billing email are held by Stripe and never touch Warmbly, so they are read and changed there. Invoices and PDF receipts live in the portal too, and the latest are also listed on the Balance tab. Account credit on your Stripe balance, such as a reward from the former referral program, comes off your next invoices on its own.
 
@@ -206,9 +206,9 @@ Operators grant one from the admin panel on the workspace, under **Plan**. The o
 
 A grant is held beside the plan a workspace pays for, never on top of it, so a paying workspace that is granted a different plan goes back to the one it pays for when the grant ends. Revoking returns the workspace to whatever it actually pays for, which can be no plan at all.
 
-An agency plan is never granted to one workspace. An operator gives it to the [agency](/guides/agencies/#a-plan-arranged-directly), from **Agencies** in the admin panel, and the agency's client workspaces receive it.
+An agency plan is never granted to one workspace. An operator gives it to the [agency](./agencies.mdx#a-plan-arranged-directly), from **Agencies** in the admin panel, and the agency's client workspaces receive it.
 
-An [agency's](/guides/agencies/) client workspaces hold the agency's plan the same way, as a grant the agency keeps in step with its own subscription. An operator grant made on a client workspace takes precedence and is never overwritten by the agency; revoking it hands the workspace back to the agency's grant within minutes.
+An [agency's](./agencies.mdx) client workspaces hold the agency's plan the same way, as a grant the agency keeps in step with its own subscription. An operator grant made on a client workspace takes precedence and is never overwritten by the agency; revoking it hands the workspace back to the agency's grant within minutes.
 
 One thing a grant does not do: the monthly balance allowance is granted when an invoice is paid, and a granted plan raises no invoice, so a managed workspace does not receive a recurring allowance. Add money to its balance directly if it needs AI.
 
@@ -229,7 +229,7 @@ When an offer is open, the billing overview shows a row for it under the plan ca
 
 Only the workspace owner sees the billing page, and starting the checkout needs a recent sign-in, like every other billing change. An offer can carry an end date; after it, the row disappears and starting a checkout for that plan is refused again. A Stripe checkout page already opened from the offer stays usable until it lapses: at most 24 hours after it was opened, and never later than the offer's end date, except that Stripe keeps every checkout page open for at least 30 minutes. Withdrawing an offer has the same effect: no new checkout starts, and a page already open can still be completed until it lapses. A plan you already bought stays active when its offer ends or is withdrawn, because the offer only decides who may start a checkout. If the plan has no price set yet, the row says it cannot be bought here yet.
 
-An offer is a decision by Warmbly's operators on this instance, so it does not travel in a [workspace export](/guides/workspace-export-import/).
+An offer is a decision by Warmbly's operators on this instance, so it does not travel in a [workspace export](./workspace-export-import.mdx).
 
 </Fold>
 
@@ -237,6 +237,6 @@ An offer is a decision by Warmbly's operators on this instance, so it does not t
 
 ## Self-hosted deployments
 
-A self-hosted instance running without a billing provider has every feature unlocked and no billing page. Warmbly Cloud plans are hosted only: Warmbly Cloud no longer links new self-hosted instances, and an instance [linked earlier](/guides/warmbly-cloud/) keeps its connection while its Cloud workspace stays subscribed. For the hosted warmup pool, use a workspace on [app.warmbly.com](https://app.warmbly.com).
+A self-hosted instance running without a billing provider has every feature unlocked and no billing page. Warmbly Cloud plans are hosted only: Warmbly Cloud no longer links new self-hosted instances, and an instance [linked earlier](./warmbly-cloud.mdx) keeps its connection while its Cloud workspace stays subscribed. For the hosted warmup pool, use a workspace on [app.warmbly.com](https://app.warmbly.com).
 
 </Fold>

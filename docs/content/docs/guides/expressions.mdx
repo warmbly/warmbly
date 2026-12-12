@@ -134,7 +134,7 @@ New reply from {{.contact_email}} on campaign {{.campaign_id}} ({{.intent}})
 
 | Trigger | Variables |
 | --- | --- |
-| Reply received | `contact_email`, `contact_id`, `campaign_id`, `intent`, `confidence`, `subject`, `snippet`, and with [inbox tagging](/guides/inbox-tagging/) on: `ai_labels`, `ai_intent`, `ai_intent_confidence`, `ai_kind`, `ai_relevance`, `ai_needs_review` |
+| Reply received | `contact_email`, `contact_id`, `campaign_id`, `intent`, `confidence`, `subject`, `snippet`, and with [inbox tagging](./inbox-tagging.mdx) on: `ai_labels`, `ai_intent`, `ai_intent_confidence`, `ai_kind`, `ai_relevance`, `ai_needs_review` |
 | Contact created | `contact_email`, `contact_id`, `first_name`, `last_name`, `company`, `phone`, `subscribed`, `source`, `source_detail`, `custom_fields` (a map: `{{.custom_fields.industry}}`), `campaign_ids`, `category_ids` |
 | Form submitted | `contact_email`, `contact_id`, `first_name`, `last_name`, `company`, `phone`, `form_id`, `form_name`, `submission_id`, `source_url`, `campaign_id`, `data` (every answer by its key: `{{.data.team_size}}`) |
 | Meeting booked / rescheduled | `invitee_name`, `invitee_email`, `event_name`, `scheduled_for`, `join_url`, `source`, `contact_id` |
@@ -219,7 +219,7 @@ Alternatives in single braces separated by pipes, so a batch of sends does not l
 {Hi|Hey|Hello} {{.FirstName}}, {hope you're well|hope things are good}.
 ```
 
-Each lead gets one option per group, and the same lead gets the same option every time a step renders for them: on a step's [Review tab](/guides/campaigns/#review-before-sending) and in a retried send. The HTML and plain-text parts pick alike only when both have the same groups in the same order, since each group takes the next pick in its part. Different leads can get different options.
+Each lead gets one option per group, and the same lead gets the same option every time a step renders for them: on a step's [Review tab](./campaigns.mdx#review-before-sending) and in a retried send. The HTML and plain-text parts pick alike only when both have the same groups in the same order, since each group takes the next pick in its part. Different leads can get different options.
 
 <Callout type="warn" title="Spintax rules">
 Campaign subject and body only; it does not run in automations. Use **single** braces, not the double braces of merge fields. Only groups containing a pipe count, so a brace run without one (CSS or JSON in an HTML email) is left exactly as written.

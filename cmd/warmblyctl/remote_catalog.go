@@ -64,6 +64,8 @@ var remoteAdminRoutes = []remoteAdminRoute{
 	{"PUT", "/admin/store/connection", []string{"ManageSettings"}, true, ""},
 	{"POST", "/admin/store/connection/test", []string{"ManageSettings"}, true, ""},
 	{"DELETE", "/admin/store/connection", []string{"ManageSettings"}, true, ""},
+	{"POST", "/admin/store/connection/connect", []string{"ManageSettings"}, true, "Connecting GraphKit approves in a browser; use the admin panel"},
+	{"POST", "/admin/store/connection/connect/complete", []string{"ManageSettings"}, true, "Connecting GraphKit approves in a browser; use the admin panel"},
 	{"GET", "/admin/partners", []string{"ViewOrganizations"}, false, ""},
 	{"GET", "/admin/partners/:id", []string{"ViewOrganizations"}, false, ""},
 	{"GET", "/admin/partners/:id/organizations", []string{"ViewOrganizations"}, false, ""},

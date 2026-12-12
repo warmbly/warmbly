@@ -14,7 +14,7 @@ Every subject line and email body in Warmbly supports merge variables and simple
 </ShortVersion>
 
 <Callout type="info" title="Full syntax reference">
-  This page covers the ideas and how to combine them. The complete syntax reference (every field, helper, and rule) lives in the [Expressions guide](/guides/expressions/).
+  This page covers the ideas and how to combine them. The complete syntax reference (every field, helper, and rule) lives in the [Expressions guide](../guides/expressions.mdx).
 </Callout>
 
 ## Variables
@@ -43,7 +43,7 @@ Fields whose name has spaces or punctuation (for example `Job Title`) work the s
 {{if .Job Title}}Role: {{.Job Title}}{{end}}
 ```
 
-The equivalent `index` form (`{{index . "Job Title"}}`) also works if you prefer it. Both spellings are covered in the [Expressions guide](/guides/expressions/).
+The equivalent `index` form (`{{index . "Job Title"}}`) also works if you prefer it. Both spellings are covered in the [Expressions guide](../guides/expressions.mdx).
 
 The name must match a field that exists on the contact; if it doesn't, the value is blank. So pair custom fields with a conditional whenever the surrounding text depends on them.
 
@@ -85,7 +85,7 @@ You can chain options with `else if` and combine checks with `and` / `or`:
 {{if and (.FirstName) (eq .Company "Acme")}}Hi {{.FirstName}} at Acme{{end}}
 ```
 
-A missing or empty field counts as "not set" (false). The full list of supported keywords and operators is in the [Expressions guide](/guides/expressions#conditionals).
+A missing or empty field counts as "not set" (false). The full list of supported keywords and operators is in the [Expressions guide](../guides/expressions.mdx#conditionals).
 
 ## A complete, complex template
 
@@ -134,11 +134,11 @@ A handful of helpers let you reshape text and work with numbers. They go inside 
 {{if gtf .score 80}}You're in our top tier.{{end}}
 ```
 
-Tip: prefer `gtf`/`ltf` over the plain `gt`/`lt` whenever a value might be text. They convert first, so you never hit a type error. See the [Expressions guide](/guides/expressions#functions) for the complete helper list and details.
+Tip: prefer `gtf`/`ltf` over the plain `gt`/`lt` whenever a value might be text. They convert first, so you never hit a type error. See the [Expressions guide](../guides/expressions.mdx#functions) for the complete helper list and details.
 
 ## Spintax: vary your wording
 
-Wrap a few options in braces separated by `|` and Warmbly picks one at random for each recipient. Varying your phrasing keeps a large send from looking like one identical blast, which helps [deliverability](/learn/deliverability/).
+Wrap a few options in braces separated by `|` and Warmbly picks one at random for each recipient. Varying your phrasing keeps a large send from looking like one identical blast, which helps [deliverability](./deliverability.mdx).
 
 ```
 {Hi|Hey|Hello} {{.FirstName | default "there"}},
@@ -162,7 +162,7 @@ Reference event fields with a leading dot (`.confidence`, `.intent`); the variab
 {{if gt .confidence 0.8}}hot lead{{else}}follow up{{end}}
 ```
 
-The "Reference" button next to the expression box lists every variable and function inline, and the [Expressions guide](/guides/expressions#automation-advanced-expressions) covers the details.
+The "Reference" button next to the expression box lists every variable and function inline, and the [Expressions guide](../guides/expressions.mdx#automation-advanced-expressions) covers the details.
 
 ## If something goes wrong
 
@@ -182,4 +182,4 @@ Always check Preview and send yourself a test email before launching.
 
 ## Quick reference
 
-For the condensed cheat sheet of every variable form, conditional, helper, and spintax rule, see the [Expressions guide](/guides/expressions#quick-reference).
+For the condensed cheat sheet of every variable form, conditional, helper, and spintax rule, see the [Expressions guide](../guides/expressions.mdx#quick-reference).

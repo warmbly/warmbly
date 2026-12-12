@@ -49,9 +49,9 @@ For bounces or complaints, check the per-mailbox breakdown to find the sender at
 
 ## What analytics covers and who can see it
 
-Browsing filters, searches and view choices are [remembered in your browser tab](/guides/browsing/) across refreshes and navigation, separately for each user and workspace.
+Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
-Analytics rolls every send, open, click, reply, bounce, and complaint into rates you can act on, by workspace, campaign, and mailbox. For health bands and the thresholds Warmbly acts on, see [Deliverability](/guides/deliverability/).
+Analytics rolls every send, open, click, reply, bounce, and complaint into rates you can act on, by workspace, campaign, and mailbox. For health bands and the thresholds Warmbly acts on, see [Deliverability](./deliverability.mdx).
 
 Campaign analytics are shared across the workspace. With **View analytics**, you can see the overview, daily and hourly statistics, step performance and comparisons for campaigns created by any member of the selected workspace. The campaign author does not need to grant separate access.
 
@@ -71,7 +71,7 @@ The marketing site stays cookieless, with no persistent PostHog identity. Attrib
 
 Signups through Google, Apple or single sign-on record acquisition the same way as an email signup, when the sign-in creates a new workspace.
 
-A partner referral on Warmbly Cloud (a `?via=` link) travels the same way, as `wb_click` in the links, with no cookie. A signup on a later visit that did not come through the partner's link is not credited to the partner, unless that visit opens an address that still carries `wb_click`, such as a bookmark. See [partner program](/development/configuration/#partner-program).
+A partner referral on Warmbly Cloud (a `?via=` link) travels the same way, as `wb_click` in the links, with no cookie. A signup on a later visit that did not come through the partner's link is not credited to the partner, unless that visit opens an address that still carries `wb_click`, such as a bookmark. See [partner program](../development/configuration.mdx#partner-program).
 
 </Fold>
 
@@ -91,10 +91,10 @@ A partner referral on Warmbly Cloud (a `?via=` link) travels the same way, as `w
 
 Seven rules govern the counts:
 
-- **Tracking must be on.** Opens and clicks need open or link tracking enabled on the campaign, and a tracking host on the install. A [custom tracking domain](/guides/mailboxes/#custom-tracking-domain) per mailbox is optional; without one they go through the shared host and still count. Each send records whether it carried the open pixel and tracked links, and the open and click rates divide only by the sends that did. A send made while tracking was off is in neither half of the rate, so switching tracking on starts the rate from that moment instead of diluting it with the untracked sends before, and switching it off leaves the rate of the tracked sends as it was. When none of the sends in the window were tracked, the rate shows **Off** rather than `0%`, and a rate over only some of the sends says how many it is of (`of 412 tracked`). A step with no links carries no tracked links, so it is not part of the click rate. Sends from before Warmbly recorded this follow the campaign's tracking setting as it is now.
+- **Tracking must be on.** Opens and clicks need open or link tracking enabled on the campaign, and a tracking host on the install. A [custom tracking domain](./mailboxes.mdx#custom-tracking-domain) per mailbox is optional; without one they go through the shared host and still count. Each send records whether it carried the open pixel and tracked links, and the open and click rates divide only by the sends that did. A send made while tracking was off is in neither half of the rate, so switching tracking on starts the rate from that moment instead of diluting it with the untracked sends before, and switching it off leaves the rate of the tracked sends as it was. When none of the sends in the window were tracked, the rate shows **Off** rather than `0%`, and a rate over only some of the sends says how many it is of (`of 412 tracked`). A step with no links carries no tracked links, so it is not part of the click rate. Sends from before Warmbly recorded this follow the campaign's tracking setting as it is now.
 - **Reading in Warmbly does not count as an open.** Unibox removes Warmbly's tracking pixels from the displayed message, including quoted history. This applies to sent messages and every other folder; recipient copies retain their pixels.
 - **Replies are human replies.** Out-of-office and autoresponders never count, never stamp the contact as replied, and never trip stop-on-reply. A reply is attributed by the thread it answers, so a person who replies from a different address than the one you mailed (a "send as" alias, a forward, a colleague answering on their behalf) still counts as a reply for that lead. In a campaign that rotates across several mailboxes, each lead's reply is expected in the mailbox that wrote to them (the one their follow-ups come from too), so that mailbox has to be connected with inbox sync in the same workspace for the reply to be seen; a reply that reaches another mailbox in the pool stays in the Unibox and is not counted. Reply detection is always on; the reply-intent switch in Settings governs only what happens after a reply is detected. A reply that was missed is not lost: once a day, and whenever it starts, the platform re-checks recent inbound mail that was never attributed and marks the lead replied if it should have been.
-- **Bots are filtered.** Crawlers, CLI agents, prefetches, chat link previews, and security gateways that announce themselves are served normally but never counted. The ones that do not announce themselves are caught by where they came from and by what they do. Requests from a known mail-filtering network are treated as automated whatever their user agent claims, and a click from one is still redirected, just without the ticket that would file the visit against the recipient. Microsoft 365's own filtering layer, where Safe Links and delivery-time link scanning run, is recognised out of the box, as is Barracuda's. Proofpoint, Mimecast and Cisco Secure Email are recognised too, with one difference: those three also offer browser isolation, which renders a clicked page in the vendor's cloud for the recipient to read, so a click from them can be a real person. A match there is treated as automated only when it also arrives soon enough after the send to be the delivery-time scan, and a recipient who clicks through isolation later still counts as a person. The rest are caught by behaviour: an open within a minute of the send, or a click within thirty seconds, and clicks on two or more links of one email from the same source within five seconds (a scanner walking the message). The clock on the first two starts when the send is handed to a worker, before the mail has even been delivered, so those windows cover the sending provider's queue and the transit to the recipient as well as reading time. A self-hosted instance can change those windows under Instance settings, including the one the isolation vendors are measured against, when its recipients' gateways are slower or faster than that. Otherwise one corporate scanner would "click" every link seconds after delivery. A self-hosted instance can name its own scanner networks; see [tracking service configuration](/development/configuration/).
+- **Bots are filtered.** Crawlers, CLI agents, prefetches, chat link previews, and security gateways that announce themselves are served normally but never counted. The ones that do not announce themselves are caught by where they came from and by what they do. Requests from a known mail-filtering network are treated as automated whatever their user agent claims, and a click from one is still redirected, just without the ticket that would file the visit against the recipient. Microsoft 365's own filtering layer, where Safe Links and delivery-time link scanning run, is recognised out of the box, as is Barracuda's. Proofpoint, Mimecast and Cisco Secure Email are recognised too, with one difference: those three also offer browser isolation, which renders a clicked page in the vendor's cloud for the recipient to read, so a click from them can be a real person. A match there is treated as automated only when it also arrives soon enough after the send to be the delivery-time scan, and a recipient who clicks through isolation later still counts as a person. The rest are caught by behaviour: an open within a minute of the send, or a click within thirty seconds, and clicks on two or more links of one email from the same source within five seconds (a scanner walking the message). The clock on the first two starts when the send is handed to a worker, before the mail has even been delivered, so those windows cover the sending provider's queue and the transit to the recipient as well as reading time. A self-hosted instance can change those windows under Instance settings, including the one the isolation vendors are measured against, when its recipients' gateways are slower or faster than that. Otherwise one corporate scanner would "click" every link seconds after delivery. A self-hosted instance can name its own scanner networks; see [tracking service configuration](../development/configuration.mdx).
 - **Auto-opens are logged, not counted.** Privacy proxies like Apple Mail Privacy Protection, and instant opens, are kept as proof of delivery and shown separately (`12 auto, not counted`), and an open counts only once per email however many times it is fetched. Every open count and open rate, on the campaign overview, per step, per day and per hour, and on the dashboard, counts a person's opens only, which is how the Leads tab already reads a lead: not opened until a person opens it. Apple Mail Privacy Protection's relay (a user agent of just `Mozilla/5.0`) and the stripped WebKit user agent that Mail on a Mac and the new Outlook for Windows both send are treated as a prefetch only when they arrive inside the automated-open window. Later, the same request is a person's open. **Auto-opens never trigger opened-based branches or automations.**
 - **A click is an open.** Opens need the mail client to load images, and many clients block them. A click by the person proves the email was read, so it counts as an open as well, and a lead can never read "clicked, not opened".
 - **Auto-clicks are kept but never counted.** A click classified as automated is logged on the contact's activity with the link it hit and the rule that caught it, and the campaign overview shows how many steps had only automated clicks (`3 auto`). It never makes the step clicked, never fires a clicked branch or automation, and never sends a webhook. A person clicking the same link later counts normally. A burst is only recognisable from its second click, so a click that looks human waits for the burst window plus one second (six seconds) before it fires anything (clicked branches, automations, webhooks, the live feed): if a second link follows inside that window, both clicks are relabeled, the stamp is withdrawn and nothing fires.
@@ -114,7 +114,7 @@ Live, scoped by `7d`, `30d`, or `90d` tabs, and by default covering every campai
 | Breakdown | Raw window totals behind the rates |
 | Account health | Each mailbox counted once as Healthy, At risk, or Issues, using its most severe current connection, sync, or warmup-reputation state |
 | Top campaigns | Best performers with sent, open rate, reply rate, and a status dot |
-| Recent activity | A live feed of individual opens, clicks, replies, and bounces. A reply names the mailbox that sent the email it answers, even when it landed in a [shared reply inbox](/guides/mailboxes/#a-shared-reply-inbox) |
+| Recent activity | A live feed of individual opens, clicks, replies, and bounces. A reply names the mailbox that sent the email it answers, even when it landed in a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox) |
 
 Sending totals, trends, comparisons, and top-campaign rates count email steps only. Completed wait and action steps move a sequence forward but never inflate the number of messages sent.
 
@@ -126,13 +126,13 @@ A queued or completed dispatch is not proof of sending. Warmup sends count only 
 
 ### Filtering by campaign or folder
 
-The **All campaigns** menu next to the period tabs narrows the dashboard to the campaigns you pick. Choose one campaign, several, one or more [campaign folders](/guides/campaigns/), or a mix. The figures add the selected campaigns together, and a campaign picked directly and through a folder, or sitting in two picked folders, is counted once. A folder stands for the campaigns in it right now, so moving a campaign in or out of the folder changes what the dashboard counts the next time it loads. The period tabs keep working on top of the filter, and the selection is remembered in your browser tab like the period.
+The **All campaigns** menu next to the period tabs narrows the dashboard to the campaigns you pick. Choose one campaign, several, one or more [campaign folders](./campaigns.mdx), or a mix. The figures add the selected campaigns together, and a campaign picked directly and through a folder, or sitting in two picked folders, is counted once. A folder stands for the campaigns in it right now, so moving a campaign in or out of the folder changes what the dashboard counts the next time it loads. The period tabs keep working on top of the filter, and the selection is remembered in your browser tab like the period.
 
 | Follows the filter | Stays workspace-wide |
 | --- | --- |
 | Headline rates, Email performance chart, Breakdown, Top campaigns, Recent activity | Account health and Direct mail, marked **Workspace-wide** and **Not filtered by campaign** while a filter is on, because neither is campaign data |
 
-A campaign or folder that is deleted while selected drops out of the filter on its own. The mobile app's Analytics overview has the same menu under its period picker; there the filter changes the overview's campaign figures and leaves the Deliverability, Warmup and Accounts sections as they are. Through the API, pass `campaign_ids` and `folder_ids` to [`GET /analytics/dashboard`](/api/reference/analytics/#get-dashboard-analytics).
+A campaign or folder that is deleted while selected drops out of the filter on its own. The mobile app's Analytics overview has the same menu under its period picker; there the filter changes the overview's campaign figures and leaves the Deliverability, Warmup and Accounts sections as they are. Through the API, pass `campaign_ids` and `folder_ids` to [`GET /analytics/dashboard`](../api/reference/analytics.mdx#get-dashboard-analytics).
 
 </Fold>
 
@@ -140,7 +140,7 @@ A campaign or folder that is deleted while selected drops out of the filter on i
 
 ## Direct mail
 
-The rest of this page measures campaigns. **Direct mail** measures what you write by hand in the [unified inbox](/guides/unified-inbox/), which most workspaces do far more of than they expect.
+The rest of this page measures campaigns. **Direct mail** measures what you write by hand in the [unified inbox](./unibox.mdx), which most workspaces do far more of than they expect.
 
 It is built from two different sources, and they are shown apart because they cover different sets of messages.
 
@@ -157,7 +157,7 @@ A thread counts as yours when the first message in it was one you sent, and as a
 
 **Opens and clicks** are opt-in and measured differently. They come from completed send records, so they only cover HTML mail sent through Warmbly from a mailbox with tracking switched on, and only from the moment you switched it on. Plain-text-only messages cannot carry a pixel or wrapped link and remain untracked. That is why the card states its own denominator rather than reusing "sent by hand" above: dividing opens by messages that were never tracked would invent a rate.
 
-To switch it on, open the mailbox and turn on **Track opens and clicks on direct mail**. See [Mailboxes](/guides/mailboxes/#tracking-direct-mail).
+To switch it on, open the mailbox and turn on **Track opens and clicks on direct mail**. See [Mailboxes](./mailboxes.mdx#tracking-direct-mail).
 
 **Per mailbox** ranks your mailboxes by how many messages each mailbox sent and received, and marks the ones that are tracking. **Top correspondents** ranks the people you exchange the most mail with. Your own mailboxes are excluded from that list, so a copy to yourself is not a correspondent.
 
@@ -169,7 +169,7 @@ To switch it on, open the mailbox and turn on **Track opens and clicks on direct
 
 Each campaign reports its own totals: enrolled contacts, sent email steps, remaining planned email-step sends, unique opens and clicks, replies, positive replies, interested leads, bounces, unsubscribes, and the five rates. Wait and action steps do not count as messages.
 
-**Positive replies** are the replies the [reply classifier](/guides/inbox-tagging/) judged positive, the same verdict the `reply_positive` branch condition routes on. The **positive rate** divides them by emails sent, like the reply rate, so two campaigns compare on opportunities rather than on raw answers: a campaign with 100 replies and 5 positive does worse than one with 60 replies and 20 positive. **Interested leads** counts the contacts behind them once each, so a prospect who answers two steps positively is one lead. Negative replies, requests to stop, unclassified replies, out-of-office notices and autoresponders never count as positive. A step's verdict is its latest reply's, so a lead who said yes and later wrote back to decline counts as negative.
+**Positive replies** are the replies the [reply classifier](./inbox-tagging.mdx) judged positive, the same verdict the `reply_positive` branch condition routes on. The **positive rate** divides them by emails sent, like the reply rate, so two campaigns compare on opportunities rather than on raw answers: a campaign with 100 replies and 5 positive does worse than one with 60 replies and 20 positive. **Interested leads** counts the contacts behind them once each, so a prospect who answers two steps positively is one lead. Negative replies, requests to stop, unclassified replies, out-of-office notices and autoresponders never count as positive. A step's verdict is its latest reply's, so a lead who said yes and later wrote back to decline counts as negative.
 
 **Reply quality** on the overview splits the replies into positive, neutral, negative, asked to stop and unclassified, which add up to the reply count, and lists out-of-office notices and autoresponders beside them as not counted.
 
@@ -206,7 +206,7 @@ What the request can tell depends on the mail client:
 
 A click names the browser the link opened in and the device it opened on, because the link leaves the mail client. Nothing is guessed: when the request cannot say something, the field is left empty rather than filled with the proxy's own details. Opens and clicks recorded before this was added are read again by the same rules in the background after the instance upgrades, a small batch at a time, so older history reads the same way once it finishes.
 
-These records back the engagement rows on a contact's [activity timeline](/guides/contacts-crm/#activity-timeline) and the per-campaign breakdown above.
+These records back the engagement rows on a contact's [activity timeline](./contacts-crm.mdx#activity-timeline) and the per-campaign breakdown above.
 
 </Fold>
 
@@ -221,7 +221,7 @@ These records back the engagement rows on a contact's [activity timeline](/guide
 | Warmup status | Whether warmup is on, actual volume today, the target the scheduler is using, max volume, configured reply target, and elapsed warmup days |
 | Warmup health | Pool standing: healthy, watch, throttled, quarantined, or blocked, with the score and reason the band decided, and the block expiry |
 
-The overview calls the share the mailbox aims for **Reply target**: the configured percentage, raised to `50%` when it is lower and replies are on, of the mailbox's own warmup sends that are replies over its last seven UTC days (see [warmup replies](/guides/warmup/#replies)). The Analytics tab's warmup reply rate is warmup replies sent by the mailbox divided by all its warmup sends in the selected range. It approaches the target when eligible received mail is available. Small send counts, a changed target, thread limits, and partner availability can make the measured rate differ; a selected range can also include sends from before the target changed. It does not measure how many of the mailbox's outgoing messages received an answer. Its **Target met** percentage is actual warmup sends divided by planned target volume, over the days in the selected range that have a recorded plan; it can exceed 100% when volume beats the plan, and shows a dash when no day in the range has one.
+The overview calls the share the mailbox aims for **Reply target**: the configured percentage, raised to `50%` when it is lower and replies are on, of the mailbox's own warmup sends that are replies over its last seven UTC days (see [warmup replies](./warmup.mdx#replies)). The Analytics tab's warmup reply rate is warmup replies sent by the mailbox divided by all its warmup sends in the selected range. It approaches the target when eligible received mail is available. Small send counts, a changed target, thread limits, and partner availability can make the measured rate differ; a selected range can also include sends from before the target changed. It does not measure how many of the mailbox's outgoing messages received an answer. Its **Target met** percentage is actual warmup sends divided by planned target volume, over the days in the selected range that have a recorded plan; it can exceed 100% when volume beats the plan, and shows a dash when no day in the range has one.
 
 Use this to find the one mailbox dragging down a campaign's bounce rate instead of blaming the campaign.
 
@@ -241,7 +241,7 @@ A/B is on by default in outreach settings, but a campaign only runs an experimen
 
 The default winning rule is **reply rate**; you can rank by open or click rate instead.
 
-For a step's A/B test, results count contacts: how many were sent each arm at that step, and how many of them opened, clicked or replied, each credited to the step the contact had most recently been sent. Rates leave bounced contacts out. Warmbly names a winner only when every arm that has sent reached the minimum sample (default `30` delivered contacts) and the leader beats each other arm in a two-proportion z-test, corrected for the number of comparisons. See [A/B variants](/guides/sequences/#ab-variants).
+For a step's A/B test, results count contacts: how many were sent each arm at that step, and how many of them opened, clicked or replied, each credited to the step the contact had most recently been sent. Rates leave bounced contacts out. Warmbly names a winner only when every arm that has sent reached the minimum sample (default `30` delivered contacts) and the leader beats each other arm in a two-proportion z-test, corrected for the number of comparisons. See [A/B variants](./sequences.mdx#ab-variants).
 
 | Confidence | Meaning |
 | --- | --- |
@@ -265,7 +265,7 @@ A variant can look like the winner after a handful of sends and flip later, whic
 1. Check the four headline rates for your window.
 2. If one looks off, switch the chart to that metric and find the day it moved. That usually points at one campaign or list.
 3. Open that campaign and read per-step stats to see which touch is responsible.
-4. For bounces or complaints, drop into the per-mailbox breakdown and [Deliverability](/guides/deliverability/) to find the sender at fault.
+4. For bounces or complaints, drop into the per-mailbox breakdown and [Deliverability](./deliverability.mdx) to find the sender at fault.
 5. Use A/B analysis for copy decisions, and wait for real confidence.
 
 A clean reply rate with low bounces and complaints beats a big open-rate screenshot every time.

@@ -170,12 +170,14 @@ type request struct {
 	body        []byte
 	contentType string
 	key         string
+	// public sends no Authorization and needs no Idempotency-Key: the connect flow runs before any key exists.
+	public bool
 }
 
 // do sends one call, retrying 429 and 5xx (honouring Retry-After) and
 // transport failures. Writes are safe to retry because they carry a key.
 func (c *Client) do(ctx context.Context, r request, out any) error {
-	if r.method != http.MethodGet && r.key == "" {
+	if r.method != http.MethodGet && r.key == "" && !r.public {
 		return &Error{Code: CodeInvalidRequest, cause: errors.New("a write needs an Idempotency-Key")}
 	}
 	u := c.base + r.path
@@ -218,7 +220,9 @@ func (c *Client) once(ctx context.Context, u string, r request, out any) error {
 	if err != nil {
 		return &Error{Code: CodeInvalidRequest, cause: err}
 	}
-	req.Header.Set("Authorization", "Bearer "+c.key)
+	if !r.public {
+		req.Header.Set("Authorization", "Bearer "+c.key)
+	}
 	if _, raw := out.(*rawBody); raw {
 		req.Header.Set("Accept", "*/*")
 	} else {
