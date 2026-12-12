@@ -1,10 +1,10 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast/headless";
 import { getViewPreferences, updateViewPreferences } from "@/lib/api/client/app/views/views";
 import useFeatureStatus from "@/lib/api/hooks/app/subscription/useFeatureStatus";
 import type { MailboxImportSettings } from "@/lib/api/models/app/emails/MailboxImport";
-import type { MailboxImportPreferences, ViewPreferences } from "@/lib/api/models/app/views/ViewPreferences";
+import type { MailboxImportPreferences } from "@/lib/api/models/app/views/ViewPreferences";
 import { useAppStore, useCurrentOrg, useUser } from "@/stores/useAppStore";
 
 const view = "mailbox_import";
@@ -44,6 +44,23 @@ export default function useImportSettings() {
     });
 
     const owner = `${userId}:${orgId}`;
+    const saving = useIsMutating({ mutationKey: queryKey }) > 0;
+    // Both import wizards share one write queue and only cache confirmed preferences.
+    const save = useMutation({
+        mutationKey: queryKey,
+        scope: { id: `${view}:${owner}` },
+        mutationFn: async (layout: MailboxImportPreferences) => {
+            const state = useAppStore.getState();
+            if (!userId || !orgId || state.user?.id !== userId || state.currentOrganization?.id !== orgId) return;
+            const result = await updateViewPreferences(view, { layout });
+            await queryClient.cancelQueries({ queryKey });
+            queryClient.setQueryData(queryKey, result.preferences);
+        },
+        onError: () => {
+            toast.error("Import started, but Warmbly couldn't save your warmup preferences for next time.");
+        },
+    });
+
     const [draft, setDraft] = useState<Draft>({ owner });
     if (draft.owner !== owner) setDraft({ owner });
     const saved = canWarmup ? warmupOnly(preferences.data?.layout ?? {}) : {};
@@ -74,16 +91,9 @@ export default function useImportSettings() {
     // Remember only the batch choices the server accepted, never a file's rows or a cancelled draft.
     function remember() {
         const state = useAppStore.getState();
-        if (!userId || !orgId || state.user?.id !== userId || state.currentOrganization?.id !== orgId || !canWarmup) return;
-        const previous = preferences.data;
-        if (!previous || preferences.isError || !changed || !rememberNext) return;
-        const layout = warmupOnly(settings);
-        const pending = queryClient.setQueryData<ViewPreferences<typeof view>>(queryKey, { view, columns: [], layout });
-        void updateViewPreferences(view, { layout }).catch(() => {
-            if (queryClient.getQueryData(queryKey) !== pending) return;
-            queryClient.setQueryData(queryKey, previous);
-            toast.error("Import started, but Warmbly couldn't save your warmup preferences for next time.");
-        });
+        if (state.user?.id !== userId || state.currentOrganization?.id !== orgId) return;
+        if (!canWarmup || !preferences.data || preferences.isError || !changed || !rememberNext) return;
+        save.mutate(warmupOnly(settings));
     }
 
     return {
@@ -97,7 +107,7 @@ export default function useImportSettings() {
         rememberNext,
         setRememberNext: (remember: boolean) => setDraft((prev) => ({ ...prev, remember })),
         edited: !!edited,
-        loading: features.isLoading || (canWarmup && preferences.isFetching && !edited),
+        loading: features.isLoading || (canWarmup && (preferences.isFetching || saving) && !edited),
         loadFailed: canWarmup && preferences.isError,
         remember,
         startOver: () => setDraft({ owner }),
