@@ -435,6 +435,7 @@ func main() {
 	var viewPreferencesService viewprefs.Service
 	var contactRepoForHandler repository.ContactRepository
 	var attachmentRepoForHandler repository.AttachmentRepository
+	var uniboxAttachmentRepoForHandler repository.UniboxAttachmentRepository
 	var emailImageRepoForHandler repository.EmailImageRepository
 	var leadSyncServiceForHandler leadsync.Service
 	var salesforceServiceForHandler *salesforce.Service
@@ -760,6 +761,7 @@ func main() {
 		sequenceRepostory := repository.NewSequenceRepostory(primaryDB)
 		contactRepostory := repository.NewContactRepostory(primaryDB)
 		attachmentRepoForHandler = repository.NewAttachmentRepository(primaryDB)
+		uniboxAttachmentRepoForHandler = repository.NewUniboxAttachmentRepository(primaryDB)
 		emailImageRepoForHandler = repository.NewEmailImageRepository(primaryDB)
 		uniboxRepository := repository.NewUniboxRepository(primaryDB)
 		encryptedKeys, err = encryptedkeys.FromEnv(
@@ -2121,6 +2123,16 @@ func main() {
 			integrationServiceForHandler, // AutomationRunner for campaign run_automation steps
 		)
 		tasksService.SetUnsubscribeLinks(unsubSigner, unsubscribeLinkRepository)
+		// Files a unibox reply or approved agent draft names: checked when the
+		// send is queued and resolved again when the worker sends it. Every
+		// backend of this release sends the files a draft already holds, so an
+		// operator can approve them before a rollback; the handlers accept new
+		// ones only with UNIBOX_ATTACHMENTS=true, set once no previous-release
+		// backend remains, because that release would send them without the files.
+		tasksService.SetUniboxAttachments(uniboxAttachmentRepoForHandler)
+		if aware, ok := emailSendService.(emailsend.AttachmentsAware); ok {
+			aware.WireAttachments(uniboxAttachmentRepoForHandler)
+		}
 		mailboxConnectService = mailboxconnect.New(repository.NewMailboxConnectLinkRepository(primaryDB.Pool), emailService, tasksService,
 			organizationService, connectDescriber{orgs: organizationService, apps: mailboxOAuthAppService}, cache, oauthPublicBaseURL(apiCfg.Hostname))
 		mailboxConnectService.WirePartnerTools(featureGateService)
@@ -3186,13 +3198,16 @@ func main() {
 		UserRepo:               userRepoForHandler,
 		OrgRepo:                organizationRepoForHandler,
 		AttachmentRepo:         attachmentRepoForHandler,
-		EmailImageRepo:         emailImageRepoForHandler,
-		StorageBackendRepo:     storageBackendRepo,
-		FleetNodeRepo:          fleetNodeRepo,
-		FleetSettingsRepo:      fleetSettingsRepo,
-		FleetNodes:             fleetNodeService,
-		NodeScope:              nodeScopeService,
-		KeyStatusDB:            keyStatusDB,
+		UniboxAttachmentRepo:   uniboxAttachmentRepoForHandler,
+		// Uploads and attachment_ids are refused until UNIBOX_ATTACHMENTS=true.
+		UniboxAttachmentsEnabled: uniboxAttachmentsEnabled(),
+		EmailImageRepo:           emailImageRepoForHandler,
+		StorageBackendRepo:       storageBackendRepo,
+		FleetNodeRepo:            fleetNodeRepo,
+		FleetSettingsRepo:        fleetSettingsRepo,
+		FleetNodes:               fleetNodeService,
+		NodeScope:                nodeScopeService,
+		KeyStatusDB:              keyStatusDB,
 
 		// Danger zone
 		DangerZoneService:  dangerZoneService,

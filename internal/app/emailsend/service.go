@@ -46,6 +46,8 @@ type SendEmailRequest struct {
 	// Forward is the stored message this send forwards, carried under the
 	// body and signature. The caller has already checked it is the org's.
 	Forward *models.ForwardedMessage `json:"-"`
+	// AttachmentIDs are the organization's unibox attachments the send carries.
+	AttachmentIDs []uuid.UUID `json:"-"`
 }
 
 type SendEmailResponse struct {
@@ -79,6 +81,24 @@ type emailSendService struct {
 	// suppression refuses a suppressed recipient before the send is queued.
 	// Optional: admission still refuses it at send time.
 	suppression SuppressionLookup
+	// attachments resolves the files a send names. Optional: without it a send
+	// that names any is refused.
+	attachments AttachmentLookup
+}
+
+// AttachmentLookup returns the organization's unibox attachments among ids.
+type AttachmentLookup interface {
+	ListByIDs(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]models.UniboxAttachment, error)
+}
+
+// WireAttachments attaches the unibox attachment store.
+func (s *emailSendService) WireAttachments(l AttachmentLookup) {
+	s.attachments = l
+}
+
+// AttachmentsAware is the optional capability the caller uses to attach it.
+type AttachmentsAware interface {
+	WireAttachments(l AttachmentLookup)
 }
 
 // SuppressionLookup returns the suppression entry a recipient matches, or nil.
@@ -114,8 +134,28 @@ func (s *emailSendService) WireReplyObserver(o ReplyObserver) {
 
 // ThreadDraftSettler resolves the pending agent draft on a thread once a reply on it is
 // queued, so no draft stays pending for a conversation already answered. It must not block.
+// attachmentIDs are the files the reply carries. reviewed is the pending draft id the sender
+// was shown (uuid.Nil when none), or nil when the send path does not record one.
 type ThreadDraftSettler interface {
-	SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string)
+	SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string, attachmentIDs []uuid.UUID, reviewed *uuid.UUID)
+}
+
+type reviewedDraftKey struct{}
+
+// WithReviewedDraft records the thread's pending draft id that the sender's
+// form was opened against (uuid.Nil when none was pending). Settlement then
+// leaves a draft whose files were added after that alone, so files nobody
+// reviewed are neither approved away nor discarded.
+func WithReviewedDraft(ctx context.Context, draftID uuid.UUID) context.Context {
+	return context.WithValue(ctx, reviewedDraftKey{}, draftID)
+}
+
+// reviewedDraft returns the id WithReviewedDraft recorded, or nil.
+func reviewedDraft(ctx context.Context) *uuid.UUID {
+	if id, ok := ctx.Value(reviewedDraftKey{}).(uuid.UUID); ok {
+		return &id
+	}
+	return nil
 }
 
 // ThreadDraftsAware is the optional capability the caller uses to attach one.
@@ -225,6 +265,11 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 	}
 
 	if xerr := s.checkSuppression(ctx, orgID, req); xerr != nil {
+		return nil, xerr
+	}
+
+	attachmentIDs, xerr := s.checkAttachments(ctx, orgID, req.AttachmentIDs)
+	if xerr != nil {
 		return nil, xerr
 	}
 
@@ -373,6 +418,7 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 		ForwardedHTML:   forwardedHTML,
 		ForwardedPlain:  forwardedPlain,
 		ForwardThreadID: forwardThreadID,
+		AttachmentIDs:   attachmentIDs,
 	}
 
 	if err := s.taskRepo.CreateEmailTaskFull(ctx, task, emailTask); err != nil {
@@ -397,7 +443,7 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 	}
 
 	if s.threadDrafts != nil && req.ThreadID != "" && req.Forward == nil {
-		s.threadDrafts.SettleThreadDraft(ctx, orgID, userID, req.ThreadID, bodyPlain)
+		s.threadDrafts.SettleThreadDraft(ctx, orgID, userID, req.ThreadID, bodyPlain, attachmentIDs, reviewedDraft(ctx))
 	}
 	if s.replyObserver != nil && req.ThreadID != "" && req.Forward == nil {
 		s.replyObserver.ReplyQueued(ctx, orgID, userID, req.ThreadID, bodyPlain, scheduledAt)

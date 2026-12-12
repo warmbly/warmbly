@@ -49,6 +49,20 @@ type UpsertDraftParams struct {
 	// AnswerNewest anchors the draft on the thread's newest message even when one of
 	// the workspace's mailboxes sent it, addressing that message's outside recipient.
 	AnswerNewest bool
+	// AttachmentIDs replaces the draft's files when set; nil keeps the pending draft's.
+	// The caller has already checked they are the organization's.
+	AttachmentIDs *[]uuid.UUID
+}
+
+// draftAttachments is what a write leaves on the draft: the new set when one is named, else current.
+func (p UpsertDraftParams) draftAttachments(current []uuid.UUID) []uuid.UUID {
+	if p.AttachmentIDs != nil {
+		current = *p.AttachmentIDs
+	}
+	if current == nil {
+		return []uuid.UUID{}
+	}
+	return current
 }
 
 // ReplyTarget is what a reply on a thread answers: the message, the mailbox holding
@@ -76,6 +90,8 @@ type AIDraftRepository interface {
 	DeleteDraft(ctx context.Context, id uuid.UUID) error
 	// GetDraft returns one draft scoped to the org, or nil when absent.
 	GetDraft(ctx context.Context, orgID, id uuid.UUID) (*models.AIThreadDraft, error)
+	// PendingDraftForThread returns the thread's pending draft (at most one), or nil when none.
+	PendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*models.AIThreadDraft, error)
 	// ListPendingDrafts returns the org's pending drafts, newest first.
 	ListPendingDrafts(ctx context.Context, orgID uuid.UUID, limit int) ([]models.AIThreadDraft, error)
 	// CountPendingDrafts returns the org's pending-draft count (the unibox badge).
@@ -100,8 +116,12 @@ type AIDraftRepository interface {
 	// its newest message, or that message's outside recipient when the workspace sent it.
 	ReplyTargetForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*ReplyTarget, error)
 	// SettlePendingDraftForThread resolves the thread's pending draft once a reply on the thread is
-	// queued: approved when the reply carries the draft's text, discarded otherwise. nil when none is pending.
-	SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string) (*models.AIThreadDraft, error)
+	// queued: approved when the reply carries the draft's text and every file it lists, discarded when
+	// the text differs. A reply with the draft's text but without some of its files leaves the draft
+	// pending, so those files stay in front of a reviewer. reviewed, when set, is the draft id the
+	// sender was shown (uuid.Nil for none); a draft that now lists files under another id is left
+	// pending too, since its files were never shown. nil when nothing was resolved.
+	SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string, sentAttachments []uuid.UUID, reviewed *uuid.UUID) (*models.AIThreadDraft, error)
 }
 
 type aiDraftRepository struct {
@@ -114,12 +134,12 @@ func NewAIDraftRepository(db *pgxpool.Pool) AIDraftRepository {
 
 const aiDraftCols = `id, organization_id, email_account_id, owner_user_id, thread_id, source_message_id,
 	contact_id, campaign_id, to_addr, subject, in_reply_to, body, intent_class, confidence, model, status,
-	created_at, updated_at`
+	created_at, updated_at, attachment_ids`
 
 func scanAIDraft(row pgx.Row, d *models.AIThreadDraft) error {
 	return row.Scan(&d.ID, &d.OrganizationID, &d.EmailAccountID, &d.OwnerUserID, &d.ThreadID, &d.SourceMessageID,
 		&d.ContactID, &d.CampaignID, &d.ToAddr, &d.Subject, &d.InReplyTo, &d.Body, &d.IntentClass, &d.Confidence,
-		&d.Model, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+		&d.Model, &d.Status, &d.CreatedAt, &d.UpdatedAt, &d.AttachmentIDs)
 }
 
 func (r *aiDraftRepository) CreateDraft(ctx context.Context, d *models.AIThreadDraft) error {
@@ -166,6 +186,19 @@ func (r *aiDraftRepository) DeleteDraft(ctx context.Context, id uuid.UUID) error
 func (r *aiDraftRepository) GetDraft(ctx context.Context, orgID, id uuid.UUID) (*models.AIThreadDraft, error) {
 	var d models.AIThreadDraft
 	row := r.db.QueryRow(ctx, `SELECT `+aiDraftCols+` FROM ai_thread_drafts WHERE id = $1 AND organization_id = $2`, id, orgID)
+	if err := scanAIDraft(row, &d); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &d, nil
+}
+
+func (r *aiDraftRepository) PendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*models.AIThreadDraft, error) {
+	var d models.AIThreadDraft
+	row := r.db.QueryRow(ctx, `SELECT `+aiDraftCols+` FROM ai_thread_drafts
+		WHERE organization_id = $1 AND thread_id = $2 AND status = 'pending'`, orgID, threadID)
 	if err := scanAIDraft(row, &d); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -235,7 +268,7 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 	return &d, nil
 }
 
-func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string) (*models.AIThreadDraft, error) {
+func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID, sentBody string, sentAttachments []uuid.UUID, reviewed *uuid.UUID) (*models.AIThreadDraft, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -253,8 +286,19 @@ func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, org
 	if err != nil {
 		return nil, err
 	}
+	// A change to a draft's files gives it a new id, so files under an id the
+	// sender was not shown were added after their form opened. Neither approve
+	// nor discard: the draft stays pending for someone to review its files.
+	if reviewed != nil && cur.ID != *reviewed && len(cur.AttachmentIDs) > 0 {
+		return nil, nil
+	}
 	status := models.AIDraftDiscarded
 	if sameReplyText(cur.Body, sentBody) {
+		// The draft's text went without some of its files, for example from a
+		// form opened before the files were added. Approving would hide them.
+		if !carriesAll(sentAttachments, cur.AttachmentIDs) {
+			return nil, nil
+		}
 		status = models.AIDraftApproved
 	}
 	var d models.AIThreadDraft
@@ -265,6 +309,20 @@ func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, org
 		return nil, err
 	}
 	return &d, tx.Commit(ctx)
+}
+
+// carriesAll reports whether sent includes every id in want.
+func carriesAll(sent, want []uuid.UUID) bool {
+	have := make(map[uuid.UUID]bool, len(sent))
+	for _, id := range sent {
+		have[id] = true
+	}
+	for _, id := range want {
+		if !have[id] {
+			return false
+		}
+	}
+	return true
 }
 
 // sameReplyText compares two reply bodies ignoring line endings and surrounding whitespace.
@@ -366,12 +424,17 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 			return nil, false, ErrDraftMailboxNotAllowed
 		}
 		var d models.AIThreadDraft
+		attachments := p.draftAttachments(cur.AttachmentIDs)
 		if !retarget {
+			// A changed file set takes a new id too: an approval names the id the
+			// reviewer saw, so it then finds nothing rather than sending files
+			// the reviewer never saw. A body change keeps the id, as before.
 			if err := scanAIDraft(tx.QueryRow(ctx, `
 				UPDATE ai_thread_drafts
-				SET body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, updated_at = NOW()
+				SET id = CASE WHEN attachment_ids IS DISTINCT FROM $8::uuid[] THEN gen_random_uuid() ELSE id END,
+				    body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, attachment_ids = $8, updated_at = NOW()
 				WHERE id = $1 AND organization_id = $6 AND status = 'pending'
-				RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence, orgID, subject), &d); err != nil {
+				RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence, orgID, subject, attachments), &d); err != nil {
 				return nil, false, err
 			}
 			return &d, false, tx.Commit(ctx)
@@ -387,10 +450,11 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 			UPDATE ai_thread_drafts
 			SET id = gen_random_uuid(), body = $2, model = $3, intent_class = $4, confidence = $5,
 			    source_message_id = $6, to_addr = $7, subject = $8, in_reply_to = $9,
-			    contact_id = $10, campaign_id = $11, email_account_id = $12, owner_user_id = $13, updated_at = NOW()
+			    contact_id = $10, campaign_id = $11, email_account_id = $12, owner_user_id = $13, attachment_ids = $15,
+			    updated_at = NOW()
 			WHERE id = $1 AND organization_id = $14 AND status = 'pending'
 			RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence,
-			in.id, in.party, subject, in.messageID, contactID, campaignID, in.emailID, in.ownerID, orgID), &d); err != nil {
+			in.id, in.party, subject, in.messageID, contactID, campaignID, in.emailID, in.ownerID, orgID, attachments), &d); err != nil {
 			return nil, false, err
 		}
 		return &d, false, tx.Commit(ctx)
@@ -411,6 +475,7 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		Confidence:      p.Confidence,
 		Model:           p.Model,
 		Status:          models.AIDraftPending,
+		AttachmentIDs:   p.draftAttachments(nil),
 	}
 	d.ContactID = contactForDraft(ctx, tx, orgID, in.party)
 	if d.ContactID != nil {
@@ -422,10 +487,11 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		INSERT INTO ai_thread_drafts
 			(id, organization_id, email_account_id, owner_user_id, thread_id, source_message_id,
 			 contact_id, campaign_id, to_addr, subject, in_reply_to, body, intent_class, confidence, model, status,
-			 created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17)`,
+			 created_at, updated_at, attachment_ids)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18)`,
 		d.ID, d.OrganizationID, d.EmailAccountID, d.OwnerUserID, d.ThreadID, d.SourceMessageID,
-		d.ContactID, d.CampaignID, d.ToAddr, d.Subject, d.InReplyTo, d.Body, d.IntentClass, d.Confidence, d.Model, d.Status, now)
+		d.ContactID, d.CampaignID, d.ToAddr, d.Subject, d.InReplyTo, d.Body, d.IntentClass, d.Confidence, d.Model, d.Status, now,
+		d.AttachmentIDs)
 	if isUniqueViolation(err) {
 		return nil, false, ErrDraftExists
 	}

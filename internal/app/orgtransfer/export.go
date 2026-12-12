@@ -297,6 +297,10 @@ func (s *service) exportRow(
 		}
 		switch bc.Kind {
 		case BlobKindKey:
+			if !bc.ownsKey(v, jsonString(obj["organization_id"])) {
+				// The row still travels; its object, outside the workspace's own prefix, does not.
+				continue
+			}
 			blobs.addKey(v, t.Name, bc.Column)
 		case BlobKindPublicURL:
 			blobs.addURL(v, t.Name, bc.Column)

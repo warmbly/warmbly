@@ -34,13 +34,14 @@ import (
 // The list is what a node actually reaches:
 //
 //	emails/       transport bodies the backend wrote for a send
-//	attachments/  campaign attachments the send pipeline references
-//	users/        mailbox bodies a sync stores
+//	attachments/         campaign attachments the send pipeline references
+//	unibox-attachments/  files a unibox reply or approved agent draft carries
+//	users/               mailbox bodies a sync stores
 //
 // It has to grow when a node starts touching a new prefix. A miss is a refused
 // operation that names the key, not a mystery, which is the tradeoff being
 // bought here.
-var nodeKeyPrefixes = []string{"emails/", "attachments/", "users/"}
+var nodeKeyPrefixes = []string{"emails/", "attachments/", "unibox-attachments/", "users/"}
 
 // keyAllowedForNode reports whether key sits under a prefix a node may reach.
 // Traversal is rejected outright rather than cleaned: no legitimate key

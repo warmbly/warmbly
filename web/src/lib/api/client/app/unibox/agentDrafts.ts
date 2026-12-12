@@ -19,8 +19,20 @@ export interface AIThreadDraft {
     confidence: number
     model: string
     status: "pending" | "approved" | "discarded"
+    // attachment_ids are the files an approval sends; servers before #1400 omit it.
+    attachment_ids?: string[]
+    // attachments describes attachment_ids for review; filled by GET /unibox/agent-drafts.
+    attachments?: AgentDraftAttachment[]
     created_at: Date
     updated_at: Date
+}
+
+// AgentDraftAttachment is a file uploaded with POST /unibox/attachments.
+export interface AgentDraftAttachment {
+    id: string
+    filename: string
+    size: number
+    mime_type: string
 }
 
 // listAgentDrafts returns the org's pending inbox-agent drafts, newest first.
