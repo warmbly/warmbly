@@ -3,7 +3,7 @@ title: Realtime mailbox sync
 description: How IMAP IDLE and provider change notifications wake a mailbox's worker within seconds, how to turn on Gmail and Microsoft push, and how timed checks back them up.
 ---
 
-The worker that holds a mailbox gives it a full check of every followed folder on a timer, every 15 to 60 minutes depending on how many mailboxes the workspace holds against its plan (see [how fresh synced mail is](/guides/mailboxes/#what-gets-synced)). When the mailbox's provider can announce a change, the worker is woken and checks the inbox and junk folders within seconds in between; without such a signal it runs that same check every 5 minutes. The full check never stops: it is the safety net for a notification that arrives late or not at all, because every provider documents that both can happen.
+The worker that holds a mailbox gives it a full check of every followed folder on a timer, every 15 to 60 minutes depending on how many mailboxes the workspace holds against its plan (see [how fresh synced mail is](../guides/mailboxes.mdx#what-gets-synced)). When the mailbox's provider can announce a change, the worker is woken and checks the inbox and junk folders within seconds in between; without such a signal it runs that same check every 5 minutes. The full check never stops: it is the safety net for a notification that arrives late or not at all, because every provider documents that both can happen.
 
 ## What each mailbox gets
 
@@ -15,18 +15,18 @@ The worker that holds a mailbox gives it a full check of every followed folder o
 
 Every mailbox gets the full check on the same timer whether or not it has a signal. A mailbox without a live signal (an IMAP server without `IDLE`, a Gmail or Outlook mailbox on an instance that has not configured push, and any mailbox whose channel the provider refused or let lapse) instead gets the inbox and junk check (Gmail's change history) every 5 minutes, with a little random spread, so its new mail appears within about 5 minutes. The timer starts the moment `IDLE` drops or a channel lapses and stops when the signal is back. A Gmail or Outlook mailbox with a live push channel also gets that check every 15 minutes, because a channel can stop delivering without lapsing; one held in `IDLE` needs none. Checks of one mailbox still start at least 30 seconds apart. While a mailbox's history import or a folder recovery is unfinished, its full check runs about every minute until that work is done, and a quick check that meets such work brings the full check forward.
 
-A self-host gets IMAP `IDLE` and the full check with the same defaults as Warmbly Cloud, 15 to 60 minutes, which an operator can change under **Instance > Configuration > Settings**. Gmail and Microsoft push are opt-in because each needs something only the operator can set up: a Google Cloud topic, or a backend Microsoft can reach. Every variable is listed in the [configuration reference](/development/configuration/#mailbox-sync).
+A self-host gets IMAP `IDLE` and the full check with the same defaults as Warmbly Cloud, 15 to 60 minutes, which an operator can change under **Instance > Configuration > Settings**. Gmail and Microsoft push are opt-in because each needs something only the operator can set up: a Google Cloud topic, or a backend Microsoft can reach. Every variable is listed in the [configuration reference](./configuration.mdx#mailbox-sync).
 
-Each variable is read by one service: `GRAPH_PUSH`, `GMAIL_PUSH_TOPIC` and `GMAIL_PUSH_SERVICE_ACCOUNT` by the backend, `GMAIL_PUSH_SUBSCRIPTION` and `GOOGLE_APPLICATION_CREDENTIALS_JSON` by the consumer, `IMAP_IDLE` by the workers. With the installer's Compose file every service reads `.env`. A joined worker node receives `IMAP_IDLE` from the control plane's own environment. A joined consumer is not handed the Gmail settings, because they carry a Google credential, so set those in its `/etc/warmbly/node.local.env` ([settings the control plane cannot know](/development/configuration/#settings-the-control-plane-cannot-know)).
+Each variable is read by one service: `GRAPH_PUSH`, `GMAIL_PUSH_TOPIC` and `GMAIL_PUSH_SERVICE_ACCOUNT` by the backend, `GMAIL_PUSH_SUBSCRIPTION` and `GOOGLE_APPLICATION_CREDENTIALS_JSON` by the consumer, `IMAP_IDLE` by the workers. With the installer's Compose file every service reads `.env`. A joined worker node receives `IMAP_IDLE` from the control plane's own environment. A joined consumer is not handed the Gmail settings, because they carry a Google credential, so set those in its `/etc/warmbly/node.local.env` ([settings the control plane cannot know](./configuration.mdx#settings-the-control-plane-cannot-know)).
 
 ## How a wake reaches the worker
 
 1. The provider signals a change. Graph posts to the backend, Gmail publishes to Pub/Sub, which pushes to the backend or is pulled by the consumer, and an IMAP `IDLE` session runs inside the worker itself.
-2. The backend or consumer finds the worker holding the mailbox and sends it a [`SYNC_WAKE`](/development/events/#worker-commands) command on that worker's `w.<worker-id>` topic. Repeat wakes for one mailbox within 2 seconds are dropped. That check uses Redis, and when Redis is unavailable every wake is sent.
+2. The backend or consumer finds the worker holding the mailbox and sends it a [`SYNC_WAKE`](./events.mdx#worker-commands) command on that worker's `w.<worker-id>` topic. Repeat wakes for one mailbox within 2 seconds are dropped. That check uses Redis, and when Redis is unavailable every wake is sent.
 3. The worker waits 2 seconds so one check covers a burst of changes, then runs a narrow check of what a change signal can announce: Gmail history, the Graph delta of the inbox and junk folders, or IMAP CONDSTORE on INBOX and the junk folder. Checks of one mailbox start at least 30 seconds apart; a wake inside that gap waits for it rather than being dropped.
 4. New mail the check stores reaches the dashboard through the consumer, which drains stored arrivals in batches of 32 and starts the next batch at once while full ones are waiting, rather than pausing between them.
 
-A wake carries no mail. The check reads each folder from the same cursor the timed pass keeps, under the same [sync budgets](/guides/mailboxes/#what-gets-synced), so what a check stores is not offered again and what it could not store is offered by the next check or pass. Everything else (the other folders, the folder listing, the history import, flag scans and folder reconciliation) waits for the timed pass, which a wake neither runs early nor postpones. A folder still on its first walk or recovering from an expired cursor is also left to the timed pass. A wake never shortens a backoff: after a failed pass or check, or inside a retry window the provider asked for, the worker waits it out and the retry is a full pass.
+A wake carries no mail. The check reads each folder from the same cursor the timed pass keeps, under the same [sync budgets](../guides/mailboxes.mdx#what-gets-synced), so what a check stores is not offered again and what it could not store is offered by the next check or pass. Everything else (the other folders, the folder listing, the history import, flag scans and folder reconciliation) waits for the timed pass, which a wake neither runs early nor postpones. A folder still on its first walk or recovering from an expired cursor is also left to the timed pass. A wake never shortens a backoff: after a failed pass or check, or inside a retry window the provider asked for, the worker waits it out and the retry is a full pass.
 
 Delta pages and Gmail history pages look up the messages they report in one batch request per page instead of one request per message.
 
@@ -58,7 +58,7 @@ GRAPH_PUSH=true
 BACKEND_PUBLIC_URL=https://api.example.com   # or API_PUBLIC_URL when they are the same
 ```
 
-Push stays off unless the resolved URL starts with `https://`. Microsoft must be able to reach it from the internet, so an instance served only on a private network or a tailnet cannot use Graph push; its Outlook mailboxes get the 5-minute check instead. No new Microsoft permission is needed: the `Mail.ReadWrite` the mailbox already granted covers subscriptions, for single-mailbox sign-in and [whole-organization grants](/development/whole-domain-connect/) alike.
+Push stays off unless the resolved URL starts with `https://`. Microsoft must be able to reach it from the internet, so an instance served only on a private network or a tailnet cannot use Graph push; its Outlook mailboxes get the 5-minute check instead. No new Microsoft permission is needed: the `Mail.ReadWrite` the mailbox already granted covers subscriptions, for single-mailbox sign-in and [whole-organization grants](./whole-domain-connect.mdx) alike.
 
 How the channel behaves:
 
@@ -81,7 +81,7 @@ Both end the same way: the mailbox's worker is sent `SYNC_WAKE` and reads the ma
 
 Gmail names a mailbox only by its address, so a notification reaches a mailbox once its channel is stored. When the consumer stores a Gmail channel it wakes that mailbox once, so a change that landed while the watch was opening is not left for the next timed check.
 
-Set up, once per instance, in the Google Cloud project that holds the Gmail OAuth client (`BOX_GOOGLE_CLIENT_ID`). Gmail only accepts a topic in the project making the watch call. Mailboxes connected with Google sign-in all watch it. Mailboxes on a [whole-domain grant](/development/whole-domain-connect/) watch it only when the delegation service account (`GOOGLE_WORKSPACE_DELEGATION_KEY`) belongs to the topic's project; otherwise they are never asked to and get the 5-minute check:
+Set up, once per instance, in the Google Cloud project that holds the Gmail OAuth client (`BOX_GOOGLE_CLIENT_ID`). Gmail only accepts a topic in the project making the watch call. Mailboxes connected with Google sign-in all watch it. Mailboxes on a [whole-domain grant](./whole-domain-connect.mdx) watch it only when the delegation service account (`GOOGLE_WORKSPACE_DELEGATION_KEY`) belongs to the topic's project; otherwise they are never asked to and get the 5-minute check:
 
 1. Under **APIs & Services > Library**, enable the **Cloud Pub/Sub API**.
 2. Under **Pub/Sub > Topics**, create a topic, for example `gmail-push`. Its full name is `projects/<project>/topics/gmail-push`.
@@ -134,7 +134,7 @@ The full check interval needs no migration. The backend sends it as `full_check_
 - **`SYNC_PUSH_FALLBACK_INTERVAL`** is no longer read by workers or passed to joined nodes. An existing value in `.env` is ignored and can be removed.
 - **Rolling back** the backend leaves upgraded workers on the 15-minute default; rolling back a worker returns it to its old cadence.
 
-`mailbox_push_channels` does not travel in a [workspace export](/guides/workspace-export-import/#what-does-not-travel): a channel points at the instance that opened it, and the destination's workers open their own.
+`mailbox_push_channels` does not travel in a [workspace export](../guides/workspace-export-import.mdx#what-does-not-travel): a channel points at the instance that opened it, and the destination's workers open their own.
 
 ## Troubleshooting
 

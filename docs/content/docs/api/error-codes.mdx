@@ -30,13 +30,13 @@ These codes appear in campaign activity and task failure metadata, not as HTTP r
 |------|---------|
 | `CAMPAIGN_DAILY_LIMIT_REACHED` | This campaign has reached its configured UTC-day maximum for this sending mailbox. Other mailboxes have separate campaign allowances. |
 | `MAILBOX_SENDING_PLAN_DENIED` | The mailbox's enabled local-day sending plan is unavailable, outside working hours or on a break, or its daily/hourly quota is exhausted. The scheduler retries when capacity opens. |
-| `MANUAL_SEND_LIMIT_REACHED` | A unibox send (reply, forward or compose, including `POST /unibox/*` and `POST /emails/:id/send`) would exceed the mailbox's fair-use allowance: recipients on one email, in an hour, in 24 hours, in new conversations over 24 hours, or, across all the workspace's mailboxes, the 24-hour allowance its plan gives. The failure message names which. Unibox sends never count toward campaign or warmup limits. See [sending controls](/guides/unibox/#sending-controls). |
+| `MANUAL_SEND_LIMIT_REACHED` | A unibox send (reply, forward or compose, including `POST /unibox/*` and `POST /emails/:id/send`) would exceed the mailbox's fair-use allowance: recipients on one email, in an hour, in 24 hours, in new conversations over 24 hours, or, across all the workspace's mailboxes, the 24-hour allowance its plan gives. The failure message names which. Unibox sends never count toward campaign or warmup limits. See [sending controls](../guides/unibox.mdx#sending-controls). |
 | `RECIPIENT_SUPPRESSED` | A recipient is on the workspace suppression list, directly or through its domain. The failure message names the address. A unibox forward is never refused for this. |
 | `SEND_ADMISSION_DENIED` | Another current send-authority, recipient or mailbox capacity check denied admission. |
 | `SEND_NOT_DUE` | The worker's start check held a campaign send back because it fell outside its mailbox's sending hours or inside its minimum gap. Nothing was sent; the step is retried without using one of the lead's attempts. |
 | `SEND_NOT_STARTED` | A campaign send was released before it started for a reason other than an admission rule, for example because its campaign or mailbox stopped being able to send, or because it never started within 30 minutes. Nothing was sent; the step is retried without using one of the lead's attempts. |
 
-Admission denial before dispatch releases the send reservation without spending a failed-send attempt. A refused unibox send ends with status `failed`, is not retried, and is reported to the mailbox owner. See [campaigns](/guides/campaigns/) and [sending behavior](/guides/sending-behavior/) for the separate configurable ceilings and daily targets.
+Admission denial before dispatch releases the send reservation without spending a failed-send attempt. A refused unibox send ends with status `failed`, is not retried, and is reported to the mailbox owner. See [campaigns](../guides/campaigns.mdx) and [sending behavior](../guides/sending-behavior.mdx) for the separate configurable ceilings and daily targets.
 
 ### Client errors (4xx)
 
@@ -101,7 +101,7 @@ Versioned API routes check every query parameter name and value before the endpo
 
 Every route takes each query parameter at most once. A parameter repeated in the query string returns `400` with `code: "duplicate_query_parameter"` and a `request_id`, whatever the values, and the `message` names it: `The query parameter "status" appears more than once. Send it once per request.` The parameters documented as lists accept repeats: `status` on `GET /v1/advisor/recommendations`, and `campaign_ids` and `folder_ids` on `GET /v1/analytics/dashboard`. Send any other list as one comma-separated value where the endpoint documents one.
 
-A request carrying more than one `Authorization`, `X-Warmbly-Token`, `Idempotency-Key` or `Origin` header line returns `400` with `code: "duplicate_header"`, and the `message` names the header. Send each of them once. Repeated `X-Forwarded-For` lines are read as one list in arrival order, and for `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Real-IP` the last line is used, the one the nearest proxy wrote. Forwarded headers are believed only from [`TRUSTED_PROXIES`](/development/configuration/#network-and-proxy).
+A request carrying more than one `Authorization`, `X-Warmbly-Token`, `Idempotency-Key` or `Origin` header line returns `400` with `code: "duplicate_header"`, and the `message` names the header. Send each of them once. Repeated `X-Forwarded-For` lines are read as one list in arrival order, and for `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Real-IP` the last line is used, the one the nearest proxy wrote. Forwarded headers are believed only from [`TRUSTED_PROXIES`](../development/configuration.mdx#network-and-proxy).
 
 The public forms service answers its `/api/forms/` routes with `error` and `code` holding the same slug, and a `message` to show:
 
@@ -151,7 +151,7 @@ Resource IDs on email, campaign and contact routes must be UUIDs. Email `tags` a
 | `empty_step_body` | `POST /campaigns/:id/start` found an email step with nothing in either body, or a social message or InMail step with no message (a comment step with no comment, a voice note with no recording or script), so it would send a blank message to every lead it reached. Write the step's body and start again |
 | `social_accounts_required` | `POST /campaigns/:id/start` on a campaign with social steps on a channel it has no account for among its social senders. The `message` names the channels. Add them with `PUT /campaigns/:id/social-accounts` |
 | `social_needs_mailbox` | `POST /campaigns/:id/start` on a campaign of only social steps in a workspace with no mailbox. Campaigns are scheduled through a mailbox even when they send no email, so connect one first |
-| `invalid_template` | A step, A/B variant or new campaign was written (or a campaign started) with a subject, HTML body or plain-text body that would not render as written: an `{{if}}` with no `{{end}}`, an unknown function, an unknown `.Sender` field, or a bare name such as `{{frist_name}}` that is not a built-in field. The `message` names the field, the line and the problem. Fix the copy and send it again; see [personalization](/guides/expressions/) |
+| `invalid_template` | A step, A/B variant or new campaign was written (or a campaign started) with a subject, HTML body or plain-text body that would not render as written: an `{{if}}` with no `{{end}}`, an unknown function, an unknown `.Sender` field, or a bare name such as `{{frist_name}}` that is not a built-in field. The `message` names the field, the line and the problem. Fix the copy and send it again; see [personalization](../guides/expressions.mdx) |
 | `no_leads` | `POST /campaigns/:id/start` on a campaign that has never had a lead, with `continuous` off. Add contacts, or set `continuous` so it starts empty and waits for them. A campaign whose leads have all finished is a different case: it starts and waits |
 | `no_remaining_leads` | A platform-initiated restart of a campaign with nothing left to send and `continuous` off found nothing to do; the campaign is `completed` again. A start you request never answers this: it turns `continuous` on and waits |
 | `too_many_tasks` | `PATCH /crm/tasks` or `DELETE /crm/tasks` was given more than `1000` ids in one request, or more than `50,000` exclusions. Split it into batches |
@@ -165,10 +165,10 @@ Resource IDs on email, campaign and contact routes must be UUIDs. Email `tags` a
 | `invalid_tls_pin` | An SMTP/IMAP connect or reconnect carried a `tls_pin` that is not a SHA-256 fingerprint (64 hexadecimal characters; colons, spaces and a `sha256:` prefix are ignored), or `POST /emails/onboarding/smtp-imap/:id/certificates/confirm` was missing the fingerprint of a server the mailbox trusts on its own certificate |
 | `mailbox_certificate_not_pinned` | `POST /emails/onboarding/smtp-imap/:id/certificates/confirm` on a mailbox whose servers are both verified by a certificate authority, so there is no certificate to confirm |
 | `no_organization` | The request needs a workspace and the caller has none selected. Every entitlement, limit and suppression rule is scoped to a workspace, so a write that would run unscoped is refused rather than run without those checks. API keys always carry their workspace; a dashboard session picks one at sign-in, so this normally means the session predates the workspace being chosen. Select a workspace and retry |
-| `lead_cc_limit` | [Set a lead's CC](/api/reference/campaigns/#set-a-leads-cc) was given more than `2` contacts |
-| `lead_cc_self` | [Set a lead's CC](/api/reference/campaigns/#set-a-leads-cc) named the lead itself as a copy |
+| `lead_cc_limit` | [Set a lead's CC](./reference/campaigns.mdx#set-a-leads-cc) was given more than `2` contacts |
+| `lead_cc_self` | [Set a lead's CC](./reference/campaigns.mdx#set-a-leads-cc) named the lead itself as a copy |
 | `invalid_recipient` | `POST /emails/:id/send`, `POST /unibox/reply` or `POST /unibox/compose` was given a `to`, `cc` or `bcc` entry that is not exactly one email address (`ana@example.com` or `Ana <ana@example.com>`), or no `to` address at all. Put each address in its own entry |
-| `recipient_suppressed` | `POST /emails/:id/send`, `POST /unibox/reply` or `POST /unibox/compose` named a `to`, `cc` or `bcc` address on the workspace [suppression list](/guides/unsubscribe/#the-suppression-list), directly or through its domain. The `message` names the address and the entry. Nothing was queued. A forward (`POST /unibox/reply` with `forward_message_id`) is not checked against the list |
+| `recipient_suppressed` | `POST /emails/:id/send`, `POST /unibox/reply` or `POST /unibox/compose` named a `to`, `cc` or `bcc` address on the workspace [suppression list](../guides/unsubscribe.mdx#the-suppression-list), directly or through its domain. The `message` names the address and the entry. Nothing was queued. A forward (`POST /unibox/reply` with `forward_message_id`) is not checked against the list |
 | `invalid_message_id` | `POST /emails/:id/send` or `POST /unibox/reply` was given an `in_reply_to` entry that is not one Message-ID: printable characters with no spaces or line breaks, with or without the surrounding `<` and `>` |
 | `invalid_draft` | `PUT /unibox/ai-drafts/by-thread` was given a missing or oversized `thread_id`, a `body` that is empty or longer than 8000 characters, a `source` that is empty, longer than 40 characters or not letters, digits, dots, dashes and underscores, an `intent_class` longer than 40 characters, or a `confidence` outside 0 to 1 |
 | `thread_not_found` | `PUT /unibox/ai-drafts/by-thread` named a thread with no inbound message in this workspace |
@@ -245,7 +245,7 @@ A password must be 8 to 128 characters. There is no composition rule, but it is 
 
 #### App Attest refusals
 
-The native app proves itself with [App Attest](/api/reference/account-org/#app-attest-native-apps) in place of the captcha on sign-in, registration and password reset.
+The native app proves itself with [App Attest](./reference/account-org.mdx#app-attest-native-apps) in place of the captcha on sign-in, registration and password reset.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -272,11 +272,11 @@ Scheduling an account deletion is refused with one of these codes, or with `orga
 |--------|--------|---------|
 | `account_has_shared_work` | 409 | The account still holds mailboxes, contacts, campaigns, campaign attachments, reply templates, API keys, apps or shared assistant conversations in a workspace it does not own. Remove them before scheduling deletion of the account |
 | `workspace_subscription_active` | 409 | A workspace the account owns has a subscription that will renew. Cancel it before scheduling deletion of the account |
-| `agency_subscription_active` | 409 | An [agency](/guides/agencies/) the account owns has a plan that will renew. Cancel it under **Agency > Billing** before scheduling deletion of the account |
+| `agency_subscription_active` | 409 | An [agency](../guides/agencies.mdx) the account owns has a plan that will renew. Cancel it under **Agency > Billing** before scheduling deletion of the account |
 
 #### Partnership refusals
 
-The [Partnership plan](/guides/partnership/) routes under `/emails/connect` and `/emails/oauth-apps`, its sign-in links, and Google and Microsoft sign-in on that plan.
+The [Partnership plan](../guides/partnership.mdx) routes under `/emails/connect` and `/emails/oauth-apps`, its sign-in links, and Google and Microsoft sign-in on that plan.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -344,9 +344,9 @@ These come from Warmbly Cloud's side of the connection (`/v1/pool-link/*`), whic
 | `pool_link_revoked` | 401 | The instance's link has been revoked. Warmbly Cloud links no new instances, so it cannot be linked again |
 | `pool_link_instance_not_found` | 404 | The linked instance no longer exists in Warmbly Cloud |
 | `pool_link_mailbox_not_found` | 404 | The mailbox is not enrolled in Warmbly Cloud |
-| `pool_link_closed` | 403 | Warmbly Cloud no longer links new self-hosted instances, on any plan. Returned when an instance asks for a connection code and when a code is approved on `app.warmbly.com/connect`, for every workspace. Existing connections keep working. Use a hosted workspace on [app.warmbly.com](https://app.warmbly.com) for the hosted warmup pool; see [Warmbly Cloud](/guides/warmbly-cloud/) |
-| `pool_link_subscription_required` | 402 | The [Warmbly Cloud](/guides/warmbly-cloud/) workspace an instance is already linked to is free. A [free workspace linked earlier](/guides/warmbly-cloud/#free-workspaces-linked-earlier) keeps its enrolled mailboxes warming, but adding one (an SMTP/IMAP enrollment, a Google or Microsoft sign-in through Warmbly Cloud, or connecting an existing Cloud mailbox) is refused until that linked workspace moves to a paid plan, which lifts the restriction without reconnecting. Keep warming the mailbox on the instance, or choose a plan for the linked workspace |
-| `warmup_plan_retired` | 409 | `POST /pool-link/checkout` was called, but the Warmup plan is no longer sold. Choose a plan on the [billing page](/guides/billing/). Workspaces already on it keep it while they stay subscribed |
+| `pool_link_closed` | 403 | Warmbly Cloud no longer links new self-hosted instances, on any plan. Returned when an instance asks for a connection code and when a code is approved on `app.warmbly.com/connect`, for every workspace. Existing connections keep working. Use a hosted workspace on [app.warmbly.com](https://app.warmbly.com) for the hosted warmup pool; see [Warmbly Cloud](../guides/warmbly-cloud.mdx) |
+| `pool_link_subscription_required` | 402 | The [Warmbly Cloud](../guides/warmbly-cloud.mdx) workspace an instance is already linked to is free. A [free workspace linked earlier](../guides/warmbly-cloud.mdx#free-workspaces-linked-earlier) keeps its enrolled mailboxes warming, but adding one (an SMTP/IMAP enrollment, a Google or Microsoft sign-in through Warmbly Cloud, or connecting an existing Cloud mailbox) is refused until that linked workspace moves to a paid plan, which lifts the restriction without reconnecting. Keep warming the mailbox on the instance, or choose a plan for the linked workspace |
+| `warmup_plan_retired` | 409 | `POST /pool-link/checkout` was called, but the Warmup plan is no longer sold. Choose a plan on the [billing page](../guides/billing.mdx). Workspaces already on it keep it while they stay subscribed |
 | `pool_link_already_adopted` | 409 | The mailbox is already linked to an instance |
 | `pool_link_not_adoptable` | 422 | Only active Google and Microsoft mailboxes in the Cloud workspace can be linked to an instance |
 | `pool_link_not_managed` | 403 | The mailbox's credential is held by the instance, not by Warmbly Cloud, so Cloud cannot act on it |
@@ -360,19 +360,19 @@ These come from Warmbly Cloud's side of the connection (`/v1/pool-link/*`), whic
 
 #### CLI sign-in
 
-`warmbly auth login` signs the CLI in with a one-time code (`POST /auth/cli/code`, `POST /auth/cli/poll`, and the dashboard's approval page). See the [CLI](/api/cli/).
+`warmbly auth login` signs the CLI in with a one-time code (`POST /auth/cli/code`, `POST /auth/cli/poll`, and the dashboard's approval page). See the [CLI](./cli.mdx).
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
 | `cli_auth_request` | 400 | `POST /auth/cli/poll` was sent without a `device_code` |
-| `cli_auth_scopes` | 400 | The CLI asked for [scopes](/api/cli/#scopes) that include permission bits this instance does not grant |
+| `cli_auth_scopes` | 400 | The CLI asked for [scopes](./cli.mdx#scopes) that include permission bits this instance does not grant |
 | `cli_auth_code_not_found` | 404 | The code is unknown or has expired. Run `warmbly auth login` again for a fresh one |
 | `cli_auth_code_used` | 409 | The code has already been used |
 | `cli_auth_forbidden` | 403 | Approving a CLI sign-in needs the `manage_api_keys` permission in the workspace, because the approval mints an API key |
 
 #### Warmbly Cloud warmup refusals
 
-A mailbox warmed by Warmbly Cloud has its warmup settings changed through the cloud (see [warmup settings](/guides/warmbly-cloud/#warmup-settings)). `PATCH /emails/:id` and the warmup start, pause and resume routes answer with these when that cannot happen. In every case the rest of the patch is not applied on the instance. After `cloud_warmup_not_applied`, the mailbox's copy of its Warmbly Cloud settings is still refreshed to what Warmbly Cloud reported. A replay with the same `Idempotency-Key` returns the stored answer, so retry with a new key.
+A mailbox warmed by Warmbly Cloud has its warmup settings changed through the cloud (see [warmup settings](../guides/warmbly-cloud.mdx#warmup-settings)). `PATCH /emails/:id` and the warmup start, pause and resume routes answer with these when that cannot happen. In every case the rest of the patch is not applied on the instance. After `cloud_warmup_not_applied`, the mailbox's copy of its Warmbly Cloud settings is still refreshed to what Warmbly Cloud reported. A replay with the same `Idempotency-Key` returns the stored answer, so retry with a new key.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -419,7 +419,7 @@ A redirect may only send visitors to a page on one of the workspace's own domain
 - a domain the workspace has a mailbox on, other than a shared email provider such as `gmail.com`
 - a verified tracking host of one of its mailboxes
 - the workspace's custom forms domain, once it is verified
-- a website the workspace confirmed by publishing its `_warmbly` `TXT` record on the website's registrable domain. Saving looks for the record before refusing, and `POST /emails/domains/:domain/redirect/website` returns the record to publish. See [confirm your website](/guides/sending-domains/#confirm-your-website)
+- a website the workspace confirmed by publishing its `_warmbly` `TXT` record on the website's registrable domain. Saving looks for the record before refusing, and `POST /emails/domains/:domain/redirect/website` returns the record to publish. See [confirm your website](../guides/sending-domains.mdx#confirm-your-website)
 
 Hosts are compared in lowercase, without a trailing dot and in their ASCII form, so `bücher.de` and `xn--bcher-kva.de` are the same domain. A subdomain matches its parent (`shop.acme.com` is on `acme.com`), but a name that only starts or ends the same way does not (`acme.com.example.net` and `notacme.com` are not on `acme.com`). An empty value still means no redirect.
 
@@ -432,11 +432,11 @@ Hosts are compared in lowercase, without a trailing dot and in their ASCII form,
 }
 ```
 
-A destination saved earlier that no longer passes, because the workspace removed its last mailbox on that domain for example, is kept but not used: see the [forms guide](/guides/forms/#settings) and [root redirects](/guides/sending-domains/#root-redirects).
+A destination saved earlier that no longer passes, because the workspace removed its last mailbox on that domain for example, is kept but not used: see the [forms guide](../guides/forms.mdx#settings) and [root redirects](../guides/sending-domains.mdx#root-redirects).
 
 #### Mailbox import refusals
 
-The [mailbox import](/guides/mailbox-import/) routes (`/emails/imports`) answer these. A row that fails to connect is not an HTTP error: the import carries it, with its reason in the row's `cause` (listed in [the guide](/guides/mailbox-import/#when-rows-fail)).
+The [mailbox import](../guides/mailbox-import.mdx) routes (`/emails/imports`) answer these. A row that fails to connect is not an HTTP error: the import carries it, with its reason in the row's `cause` (listed in [the guide](../guides/mailbox-import.mdx#when-rows-fail)).
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -461,7 +461,7 @@ The [mailbox import](/guides/mailbox-import/) routes (`/emails/imports`) answer 
 
 #### Mailbox source refusals
 
-The [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) routes (`/emails/vendors`), the [admin grant](/guides/mailbox-import/#connect-a-whole-google-workspace-domain) routes (`/emails/grants`) and the [sending domain](/guides/sending-domains/) routes (`/emails/domains`) answer these. Inside an import, the vendor and grant failures land on the row instead, as its `cause` (see [the guide](/guides/mailbox-import/#when-rows-fail)).
+The [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) routes (`/emails/vendors`), the [admin grant](../guides/mailbox-import.mdx#connect-a-whole-google-workspace-domain) routes (`/emails/grants`) and the [sending domain](../guides/sending-domains.mdx) routes (`/emails/domains`) answer these. Inside an import, the vendor and grant failures land on the row instead, as its `cause` (see [the guide](../guides/mailbox-import.mdx#when-rows-fail)).
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -477,9 +477,9 @@ The [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) routes (
 | `mailbox_vendor_graphkit_unavailable` | 503 | `POST /emails/vendors/graphkit/link` on an instance that is not connected to GraphKit, so there is no workspace to link |
 | `mailbox_vendor_graphkit_not_linked` | 400 | `POST /emails/vendors/graphkit/link/complete` with a session GraphKit did not finish linking (cancelled, expired or unknown). Start the link again |
 | `mailbox_vendor_reconnect_none` | 404 | `POST /emails/vendors/:id/reconnect` found no Google mailbox imported from this vendor account, or `email_account_id` names a mailbox that is not one. Also answers `400` when one request names more than 1,000 mailboxes |
-| `mailbox_grant_not_configured` | 400 | This instance has no Google service account or no Microsoft app for admin grants. An operator sets them up; see [configuration](/development/configuration/#whole-domain-connects). `GET /emails/grants/config` names the settings still unset in `google_missing` and `microsoft_missing` |
-| `google_delegation_unauthorized` | 400 | Google refused the domain-wide delegation, or accepted it and refused the call: the client ID or a scope is missing from the Admin console entry, an OAuth client ID was entered instead of the service account's numeric one, or the admin address is not a super administrator. Admin console changes can take a few minutes to apply. See [when Google refuses](/development/whole-domain-connect/#when-google-refuses) |
-| `microsoft_consent_missing` | 400 | The Microsoft 365 organization has not granted admin consent, does not exist, or the consent lacks `Mail.ReadWrite`, `Mail.Send` or `User.Read.All`; or the consent sign-in did not complete or name the organization. A Global Administrator connects it again, and again after the app's permissions change. See [when Microsoft refuses](/development/whole-domain-connect/#when-microsoft-refuses) |
+| `mailbox_grant_not_configured` | 400 | This instance has no Google service account or no Microsoft app for admin grants. An operator sets them up; see [configuration](../development/configuration.mdx#whole-domain-connects). `GET /emails/grants/config` names the settings still unset in `google_missing` and `microsoft_missing` |
+| `google_delegation_unauthorized` | 400 | Google refused the domain-wide delegation, or accepted it and refused the call: the client ID or a scope is missing from the Admin console entry, an OAuth client ID was entered instead of the service account's numeric one, or the admin address is not a super administrator. Admin console changes can take a few minutes to apply. See [when Google refuses](../development/whole-domain-connect.mdx#when-google-refuses) |
+| `microsoft_consent_missing` | 400 | The Microsoft 365 organization has not granted admin consent, does not exist, or the consent lacks `Mail.ReadWrite`, `Mail.Send` or `User.Read.All`; or the consent sign-in did not complete or name the organization. A Global Administrator connects it again, and again after the app's permissions change. See [when Microsoft refuses](../development/whole-domain-connect.mdx#when-microsoft-refuses) |
 | `mailbox_grant_state_invalid` | 400 | The Google sign-in or Microsoft consent `state` expired (15 minutes), was already used, or was started by another member or workspace, or Google did not accept the sign-in. Start again |
 | `mailbox_grant_proof_missing` | 400 | The workspace has not proved it controls the Google Workspace domain: the `_warmbly.<domain>` `TXT` record does not hold this workspace's `warmbly-verify=` value yet, or the Google sign-in was not the admin address entered on that domain. Also returned when the directory does not list the admin address as a super administrator, and, with status `403`, for a Microsoft 365 consent signed in by someone without the Global Administrator or Privileged Role Administrator role. Publish the record (DNS can take a while to appear) or sign in as that administrator, then finish again |
 | `mailbox_grant_unavailable` | 503 | Google, Microsoft or the DNS lookup for the proof did not answer. Nothing was recorded or changed, and a grant's status is left as it was. Try again in a minute |
@@ -487,7 +487,7 @@ The [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) routes (
 | `mailbox_grant_mailbox_unreachable` | 400 | Google or Microsoft has no mailbox for the account: it does not exist, is suspended or disabled, or has no Exchange Online license |
 | `mailbox_grant_inactive` | 400 | The grant failed its last check, so it connects nothing. Check the grant (`POST /emails/grants/:id/check`), then retry |
 | `mailbox_vendor_domain_not_found` | 404 | `PUT /emails/domains/:domain/vendor-forwarding` or `POST /emails/domains/:domain/vendor-tracking` on a domain none of the workspace's active vendor accounts holds |
-| `mailbox_vendor_domain_unsupported` | 400 | The vendor holding the domain cannot do this through its API: it has no forwarding removal, writes no DNS records for Warmbly, or the existing record is one the vendor manages itself. See [domains held by an inbox vendor](/guides/sending-domains/#domains-held-by-an-inbox-vendor) |
+| `mailbox_vendor_domain_unsupported` | 400 | The vendor holding the domain cannot do this through its API: it has no forwarding removal, writes no DNS records for Warmbly, or the existing record is one the vendor manages itself. See [domains held by an inbox vendor](../guides/sending-domains.mdx#domains-held-by-an-inbox-vendor) |
 | `mailbox_reauth_delegated` | 409 | `POST /emails/onboarding/oauth/reauth/:id` on a mailbox connected through an admin grant. It has no sign-in of its own to renew; check its grant instead, from **Add account > Google or Microsoft > Whole domain** or with `POST /emails/grants/:id/check` |
 | `sending_domain_not_in_workspace` | 404 | The workspace has no mailbox on this domain. Also `400` when no domain was given |
 | `sending_domain_shared_provider` | 400 | The domain belongs to a shared email provider, such as `gmail.com`, and cannot be redirected |
@@ -498,20 +498,20 @@ The [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) routes (
 | `domain_redirect_cloud_unreachable` | 503 | Warmbly Cloud could not be reached while saving, moving or removing a redirect it serves, so nothing changed. Retry |
 | `domain_redirect_limit` | 409 | Warmbly Cloud already serves 200 redirects for this linked instance |
 | `pool_link_redirect_not_found` | 404 | On Warmbly Cloud's linked-instance API: Cloud serves no redirect for this domain for the calling instance |
-| `pool_link_cleartext_mailbox` | 422 | Enrolling a mailbox in [Warmbly Cloud](/guides/warmbly-cloud/), or updating its credential there: SMTP or IMAP uses security `none`. Cloud reaches the mail server over the internet and needs TLS or STARTTLS on both legs. Switch the mailbox to TLS, or keep warming it on the instance |
+| `pool_link_cleartext_mailbox` | 422 | Enrolling a mailbox in [Warmbly Cloud](../guides/warmbly-cloud.mdx), or updating its credential there: SMTP or IMAP uses security `none`. Cloud reaches the mail server over the internet and needs TLS or STARTTLS on both legs. Switch the mailbox to TLS, or keep warming it on the instance |
 | `pool_link_mailbox_conflict` | 409 | Enrollment found the address already connected in the linked Cloud workspace and could not attach it. Automatic SMTP/IMAP association requires an active SMTP/IMAP Cloud mailbox, exactly matching credentials, no active Cloud campaign using it and no other instance enrollment. For an existing Google or Microsoft OAuth mailbox, or a delegated Google Workspace mailbox, an instance administrator uses **Add account > In your Warmbly Cloud workspace > Connect** instead. This explicit adoption keeps Cloud history and can switch an existing local app-password mailbox in place. Nothing is attached by address alone. Contact support for other associations; do not delete or recreate the Cloud mailbox |
 | `pool_link_not_adoptable` | 422 | The selected Cloud mailbox is not active in the linked workspace, is not Google or Microsoft, or uses a Microsoft whole-organization grant. Google Workspace delegated mailboxes and per-mailbox Google or Microsoft OAuth mailboxes can be adopted |
-| `pool_link_instance_url` | 422 | Starting a Google or Microsoft sign-in through [Warmbly Cloud](/guides/warmbly-cloud/#google-and-microsoft-mailboxes-sign-in-through-warmbly-cloud) from an instance that registered no address of its own when it was linked, so Cloud has nowhere to return the sign-in to. Linking again is no longer possible, so connect the mailbox with the instance's own OAuth app or an app password |
+| `pool_link_instance_url` | 422 | Starting a Google or Microsoft sign-in through [Warmbly Cloud](../guides/warmbly-cloud.mdx#google-and-microsoft-mailboxes-sign-in-through-warmbly-cloud) from an instance that registered no address of its own when it was linked, so Cloud has nowhere to return the sign-in to. Linking again is no longer possible, so connect the mailbox with the instance's own OAuth app or an app password |
 | `pool_link_return_url` | 400 | The same sign-in named a return address that is not on the instance's registered address (same scheme and host) |
 | `pool_link_oauth_browser` | 400 | The brokered sign-in was not continued from the Warmbly Cloud page that started it, or returned to a different browser. Nothing was connected. Start again from the instance |
 | `cloud_link_managed_protocol` | 409 | Cloud does not advertise durable managed-consent protocol 1. Upgrade all Cloud control-plane replicas before opening a new managed connection or adoption. Existing mailboxes are unchanged |
 | `cloud_link_smtp_association_protocol` | 409 | Cloud does not advertise `smtp_association_protocol: 1`. Update all Cloud replicas before connecting existing app-password copies. No local association intent or credentials have changed |
 | `cloud_link_smtp_association` | 409 | The explicitly selected existing Cloud SMTP/IMAP mailbox could not be associated. Check the linked workspace and whether an active Cloud campaign or another instance uses that mailbox. Do not delete it or replace passwords to repair the association |
 | `pool_link_oauth_unknown` | 409 | The provider exchange has no confirmed committed mailbox. Do not retry the authorization code or infer success; remove the pending connection before starting new explicit consent |
-| `cli_auth_scopes_role` | 403 | Approving a [CLI sign-in](/api/cli/#scopes): your role in the chosen workspace allows none of the scopes the CLI asked for. Pick another workspace, or ask for narrower scopes with `--scopes` |
+| `cli_auth_scopes_role` | 403 | Approving a [CLI sign-in](./cli.mdx#scopes): your role in the chosen workspace allows none of the scopes the CLI asked for. Pick another workspace, or ask for narrower scopes with `--scopes` |
 | `sending_domain_bulk_invalid` | 400 | A bulk setup named no domain, more than 100, neither a `tracking_label` nor a `redirect_url`, a `tracking_label` that is not one DNS label, or a `served_by` other than `instance` or `cloud` |
 | `forms_domain_taken` | 409 | Another workspace on this instance has already verified this domain, as its forms domain, a tracking domain or a redirect, or an agency holds it as its portal domain. Returned when saving or verifying the workspace's custom forms domain. Nothing changes |
-| `lead_sync_target_not_found` | 400 | Creating or editing a [lead sync](/guides/contacts-crm/) source named a target campaign or a category that does not exist in this workspace. Nothing is saved |
+| `lead_sync_target_not_found` | 400 | Creating or editing a [lead sync](../guides/contacts-crm.mdx) source named a target campaign or a category that does not exist in this workspace. Nothing is saved |
 | `tracking_domain_taken` | 409 | Another workspace on this instance has already verified this tracking domain, on a mailbox, as a campaign's override, or as its forms domain. Returned when saving or verifying a mailbox's tracking domain, applying one to a sending domain (including bulk setup), and verifying a campaign's override. Nothing changes |
 | `tracking_host_not_configured` | 400 | This instance has no tracking host (`TRACKING_DOMAIN`), so it cannot serve a tracking domain or a redirect |
 
@@ -526,7 +526,7 @@ The [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) routes (
 
 #### App password switch refusals
 
-`POST /emails/onboarding/app-password/:id` [moves a mailbox off per-mailbox Google sign-in](/guides/mailboxes/#moving-off-per-mailbox-google-sign-in) onto an app password. Besides these, a password Gmail refuses answers with the same codes as an SMTP/IMAP connect, such as [`mailbox_auth_refused`](#mailbox_auth_refused). Nothing is changed on any refusal.
+`POST /emails/onboarding/app-password/:id` [moves a mailbox off per-mailbox Google sign-in](../guides/mailboxes.mdx#moving-off-per-mailbox-google-sign-in) onto an app password. Besides these, a password Gmail refuses answers with the same codes as an SMTP/IMAP connect, such as [`mailbox_auth_refused`](#mailbox_auth_refused). Nothing is changed on any refusal.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -535,7 +535,7 @@ The [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) routes (
 
 #### Placement test refusals
 
-The [inbox placement test](/guides/placement-tests/) routes (`/placement/*` and `/campaigns/:id/placement-monitor`) answer these. A refused test sends nothing: every check runs before the first copy is scheduled.
+The [inbox placement test](../guides/placement-tests.mdx) routes (`/placement/*` and `/campaigns/:id/placement-monitor`) answer these. A refused test sends nothing: every check runs before the first copy is scheduled.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -573,7 +573,7 @@ A `400` without one of these codes is a malformed request: an unknown `panel` or
 
 #### OAuth app and community directory refusals
 
-`POST /oauth/applications` registers an app and `PUT /oauth/applications/:id/listing` publishes or edits its [community directory listing](/api/oauth/#publish-to-the-community-directory). Nothing is saved on any refusal.
+`POST /oauth/applications` registers an app and `PUT /oauth/applications/:id/listing` publishes or edits its [community directory listing](./oauth.mdx#publish-to-the-community-directory). Nothing is saved on any refusal.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -591,15 +591,15 @@ A `400` without one of these codes is a malformed request: an unknown `panel` or
 | `code` | Status | Meaning |
 |--------|--------|---------|
 | `oauth_token_not_allowed` | 403 | An OAuth app token called a route that manages credentials: creating, editing, revoking or deleting API keys, or anything under `/oauth/applications` and `/oauth/application-logo`. Use the dashboard or an API key |
-| `api_key_permissions_exceed_caller` | 403 | `POST /api-keys` or `PATCH /api-keys/{id}` would give a key more than its creator has: a permission the member's role does not cover, or, for an API key caller, a permission, mailbox or IP address the calling key does not have (a mailbox- or IP-limited key can only manage keys limited to a subset of its own). See [what a role can delegate](/api/permissions/#what-a-role-can-delegate) |
+| `api_key_permissions_exceed_caller` | 403 | `POST /api-keys` or `PATCH /api-keys/{id}` would give a key more than its creator has: a permission the member's role does not cover, or, for an API key caller, a permission, mailbox or IP address the calling key does not have (a mailbox- or IP-limited key can only manage keys limited to a subset of its own). See [what a role can delegate](./permissions.mdx#what-a-role-can-delegate) |
 | `api_key_holder_left` | 401 | The member who created this API key is no longer in the workspace, so the key no longer works. Create a new key from a current member |
-| `api_key_mailbox_limited` | 403 | An API key limited to some mailboxes called a surface that acts across the workspace: `/ai/tools` or `/mcp`, the [inbox vendor import](/api/endpoints/#inbox-vendor-imports) routes, a campaign sender pool resolved from mailbox tags, or starting a campaign whose pool is not an explicit list of the key's mailboxes with no mailbox tags. See [email account restrictions](/api/authentication/#email-account-restrictions) |
+| `api_key_mailbox_limited` | 403 | An API key limited to some mailboxes called a surface that acts across the workspace: `/ai/tools` or `/mcp`, the [inbox vendor import](./endpoints.mdx#inbox-vendor-imports) routes, a campaign sender pool resolved from mailbox tags, or starting a campaign whose pool is not an explicit list of the key's mailboxes with no mailbox tags. See [email account restrictions](./authentication.mdx#email-account-restrictions) |
 
 The OAuth consent and token endpoints answer in the [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) shape (`error`, `error_description`) instead. `access_denied` from `GET /oauth/authorize/details` or `POST /oauth/authorize` means the approving member's role covers none of the requested scopes. `invalid_grant` on a refresh means the token is unknown, expired, revoked, was already used (which also revokes the grant), or its member no longer holds any of its scopes. `400` `invalid_request` from `POST /oauth/token` or `POST /oauth/revoke` includes a form that sends any parameter more than once ([RFC 6749 section 3.2](https://www.rfc-editor.org/rfc/rfc6749#section-3.2)). A failure inside the server is `500` `server_error` with a fixed description and a `request_id`.
 
 #### CRM provider refusals
 
-Returned by the CRM endpoints while a workspace runs its CRM on [HubSpot](/guides/hubspot/) or [Pipedrive](/guides/pipedrive/). A change is written to the provider before it is saved in Warmbly, so each of these means nothing was changed on either side.
+Returned by the CRM endpoints while a workspace runs its CRM on [HubSpot](../guides/hubspot.mdx) or [Pipedrive](../guides/pipedrive.mdx). A change is written to the provider before it is saved in Warmbly, so each of these means nothing was changed on either side.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -625,7 +625,7 @@ Returned by the CRM endpoints while a workspace runs its CRM on [HubSpot](/guide
 
 #### Salesforce sync refusals
 
-The [Salesforce](/guides/salesforce/) endpoints answer with their own codes. When Salesforce itself refused, `message` carries its `errorCode` and text, such as `Salesforce: INVALID_FIELD: No such column 'Tier__c' on entity 'Lead'`.
+The [Salesforce](../guides/salesforce.mdx) endpoints answer with their own codes. When Salesforce itself refused, `message` carries its `errorCode` and text, such as `Salesforce: INVALID_FIELD: No such column 'Tier__c' on entity 'Lead'`.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -640,7 +640,7 @@ The [Salesforce](/guides/salesforce/) endpoints answer with their own codes. Whe
 
 #### Apollo and Clay refusals
 
-The [Apollo](/guides/apollo/) and [Clay](/guides/clay/) endpoints answer with their own codes.
+The [Apollo](../guides/apollo.mdx) and [Clay](../guides/clay.mdx) endpoints answer with their own codes.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -654,7 +654,7 @@ The [Apollo](/guides/apollo/) and [Clay](/guides/clay/) endpoints answer with th
 
 #### Lead finder refusals
 
-The [lead finder](/guides/lead-finder/) endpoints answer with their own codes.
+The [lead finder](../guides/lead-finder.mdx) endpoints answer with their own codes.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -673,7 +673,7 @@ A search through a source the instance pays for, or a person's email found on re
 
 #### CompanyEnrich refusals
 
-The [CompanyEnrich query and contact-enrichment endpoints](/api/reference/integrations/#query-companyenrich) use these codes. Provider errors are sanitized and do not include API keys or upstream response bodies.
+The [CompanyEnrich query and contact-enrichment endpoints](./reference/integrations.mdx#query-companyenrich) use these codes. Provider errors are sanitized and do not include API keys or upstream response bodies.
 
 | `code` | Status | Meaning |
 | --- | --- | --- |
@@ -711,7 +711,7 @@ Warmbly does not automatically retry CompanyEnrich data requests. A contact-save
 
 #### Client report refusals
 
-The [client report](/guides/client-reports/) routes answer these codes. The public report page answers `not_found` for a link that is unknown, expired, revoked or opened on another workspace's custom domain, and `invalid_range` for a `range` it does not offer.
+The [client report](../guides/client-reports.mdx) routes answer these codes. The public report page answers `not_found` for a link that is unknown, expired, revoked or opened on another workspace's custom domain, and `invalid_range` for a `range` it does not offer.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -728,7 +728,7 @@ The [client report](/guides/client-reports/) routes answer these codes. The publ
 
 #### Agency refusals
 
-The [agency](/guides/agencies/) routes answer these codes.
+The [agency](../guides/agencies.mdx) routes answer these codes.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -771,7 +771,7 @@ The [agency](/guides/agencies/) routes answer these codes.
 
 #### Agency API key refusals
 
-An [agency API key](/api/authentication/#agency-api-keys) is refused with these codes, on top of the ordinary key codes (`unauthorized` for an unknown, revoked or expired key, `rate_limit_exceeded`, and `forbidden` for a missing permission bit).
+An [agency API key](./authentication.mdx#agency-api-keys) is refused with these codes, on top of the ordinary key codes (`unauthorized` for an unknown, revoked or expired key, `rate_limit_exceeded`, and `forbidden` for a missing permission bit).
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -786,7 +786,7 @@ An [agency API key](/api/authentication/#agency-api-keys) is refused with these 
 
 #### White-label refusals
 
-`/organization/brand` and `/agency/:agencyId/brand` answer these codes. See [white-label](/guides/white-label/).
+`/organization/brand` and `/agency/:agencyId/brand` answer these codes. See [white-label](../guides/white-label.mdx).
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -795,7 +795,7 @@ An [agency API key](/api/authentication/#agency-api-keys) is refused with these 
 | `invalid_website_url` | 400 | `website_url` is not an absolute `https://` address with a domain, or carries a user name or password |
 | `invalid_portal_domain` | 400 | The agency portal `domain` is not a host name, or is one of this instance's own hosts |
 | `invalid_portal_sign_in` | 400 | `portal_sign_in` on `PUT /agency/:agencyId/brand` is not `portal` or `warmbly` |
-| `invalid_theme` | 400 | A `theme` field on `PUT /agency/:agencyId/brand` holds a value outside its list: `font`, `corners`, `appearance`, `sign_in_layout` or `sign_in_background`. The `message` names the field and the values it takes. See [portal theme](/api/endpoints/#portal-theme) |
+| `invalid_theme` | 400 | A `theme` field on `PUT /agency/:agencyId/brand` holds a value outside its list: `font`, `corners`, `appearance`, `sign_in_layout` or `sign_in_background`. The `message` names the field and the values it takes. See [portal theme](./endpoints.mdx#portal-theme) |
 | `invalid_brand_text` | 400 | `theme.sign_in_heading` is over 60 characters or `theme.sign_in_message` is over 200, or one of them contains a link, a web or email address, markup or control characters, or no letter or number. The content rules are the [name rules](#name-refusals). The `message` names the field and the rule |
 | `invalid_brand_link` | 400 | `theme.support_url`, `theme.terms_url` or `theme.privacy_url` is not an absolute `https://` address with a domain, or `theme.support_email` is not a plain email address like `help@example.com`. The `message` names the field |
 | `image_unreadable`, `image_format_not_allowed`, `image_too_large`, `image_dimensions_too_large` | 400 | The logo is not a PNG or JPG up to 2 MB and 1024px on each side, the agency's tab icon is not a PNG up to 1 MB and 512px on each side, or its sign-in image is not a PNG or JPG up to 4 MB and 2560px on each side. The `message` says which image and what is accepted |
@@ -806,7 +806,7 @@ An [agency API key](/api/authentication/#agency-api-keys) is refused with these 
 
 #### Portal session refusals
 
-A session signed in on an agency's [portal domain](/guides/white-label/#where-clients-sign-in) reaches only that agency's client workspaces. These codes answer what it cannot reach, and the sign-in that hands such a portal its session.
+A session signed in on an agency's [portal domain](../guides/white-label.mdx#where-clients-sign-in) reaches only that agency's client workspaces. These codes answer what it cannot reach, and the sign-in that hands such a portal its session.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -831,7 +831,7 @@ A session signed in on an agency's [portal domain](/guides/white-label/#where-cl
 
 #### Premium pool refusals
 
-The [Premium pool](/guides/billing/#premium-pool) routes answer these. A refused size change charges nothing and leaves the size as it was.
+The [Premium pool](../guides/billing.mdx#premium-pool) routes answer these. A refused size change charges nothing and leaves the size as it was.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -843,7 +843,7 @@ The [Premium pool](/guides/billing/#premium-pool) routes answer these. A refused
 
 #### Domain and mailbox store refusals
 
-The [Buy mailboxes](/guides/buy-mailboxes/) routes (`/store/*`, see [domains and mailboxes](/api/endpoints/#domains-and-mailboxes)) answer these codes, in the usual `{error, message, code, request_id}` shape. Nothing is charged when one of them comes back from `POST /store/quotes` or `POST /store/orders`, except where a row says so, and nothing changes when one comes back from any other store route.
+The [Buy mailboxes](../guides/buy-mailboxes.mdx) routes (`/store/*`, see [domains and mailboxes](./endpoints.mdx#domains-and-mailboxes)) answer these codes, in the usual `{error, message, code, request_id}` shape. Nothing is charged when one of them comes back from `POST /store/quotes` or `POST /store/orders`, except where a row says so, and nothing changes when one comes back from any other store route.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -864,7 +864,7 @@ The [Buy mailboxes](/guides/buy-mailboxes/) routes (`/store/*`, see [domains and
 | `plan_required` | 402 | `POST /store/quotes`, `POST /store/orders` or `POST /store/domains/connect` from a workspace without an active paid plan, which buying needs. `GET /store/status` shows it in advance as `plan_active: false`. Choose a plan under **Settings > Billing** and try again. An instance that does not bill its users, the self-host default, never answers it |
 | `reauth_required` | 403 | The change needs a recent confirmation: paying, renewing, transferring out, cancelling or resuming a mailbox, showing a mailbox's sign-in, or changing a domain's `auto_renew`. Confirm with `POST /auth/reauth` and retry. Only a dashboard session gets it; an API key or OAuth token passes this check |
 | `store_managed_by_partner` | 403 | A write to the store from a workspace a partner manages. Its domains and mailboxes are bought through the partner, and `GET /store/status` answers `enabled: false` |
-| `store_sales_paused` | 503 | `POST /store/quotes`, `POST /store/orders` for a quote that has not made an order yet, or `POST /store/domains/connect` while the instance operator has [paused new purchases](/development/configuration/#pausing-new-purchases). Nothing is charged. `GET /store/status` shows it in advance as `sales_paused: true`, and everything already bought keeps working. Try again once buying is back |
+| `store_sales_paused` | 503 | `POST /store/quotes`, `POST /store/orders` for a quote that has not made an order yet, or `POST /store/domains/connect` while the instance operator has [paused new purchases](../development/configuration.mdx#pausing-new-purchases). Nothing is charged. `GET /store/status` shows it in advance as `sales_paused: true`, and everything already bought keeps working. Try again once buying is back |
 | `store_disabled` | 404 | The instance has no GraphKit API key configured, so nothing can be bought or changed. The message says an instance admin adds the key under **Setup and health > Integrations** in the admin panel. `GET /store/status` answers `enabled: false` with `reason: not_configured` instead, and the list reads keep answering |
 | `store_configured_by_environment` | 409 | `PUT`, `DELETE /admin/store/connection` or `POST /admin/store/connection/test` while `GRAPHKIT_API_KEY` (or `GRAPHKIT_API_URL=fake`) is set. The environment takes precedence; change it there |
 | `store_unmetered` | 409 | `POST /admin/store/orders/:id/refund` on an instance that charges nothing for the store, so there is nothing to refund |
@@ -932,7 +932,7 @@ A key or OAuth token whose member lacks `manage_billing` gets `403` `forbidden` 
 
 #### Social refusals
 
-The [social accounts](/guides/social/) routes (`/social/*`, see [social](/api/endpoints/#social)) answer these codes. Payment refusals on a connection (`payment_method_required`, `insufficient_balance`, a card decline) are the store's, above, and nothing is charged when one comes back; the AI search builder answers the usual AI balance refusals.
+The [social accounts](../guides/social.mdx) routes (`/social/*`, see [social](./endpoints.mdx#social)) answer these codes. Payment refusals on a connection (`payment_method_required`, `insufficient_balance`, a card decline) are the store's, above, and nothing is charged when one comes back; the AI search builder answers the usual AI balance refusals.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -971,12 +971,12 @@ A social step that GraphKit passes over is not an error: the action ends `skippe
 A `400` with `code: "google_personal_app_password"` comes from `POST /emails/onboarding/oauth/start` with `provider: "gmail"` and a `login_hint` on `gmail.com` or `googlemail.com`. Personal Gmail connects with an app password, not with Google sign-in. Nothing was started and nothing was stored.
 
 **How to fix:**
-- Turn on 2-Step Verification for the Google account, create an app password, and connect the mailbox through `POST /emails/onboarding/smtp-imap` with `smtp.gmail.com:587` (STARTTLS) and `imap.gmail.com:993` (TLS). See [personal Gmail](/guides/mailboxes/#personal-gmail)
-- A Google Workspace mailbox signs in with Google once its administrator trusts Warmbly; see [Google Workspace with Google sign-in](/guides/mailboxes/#google-workspace-with-google-sign-in)
+- Turn on 2-Step Verification for the Google account, create an app password, and connect the mailbox through `POST /emails/onboarding/smtp-imap` with `smtp.gmail.com:587` (STARTTLS) and `imap.gmail.com:993` (TLS). See [personal Gmail](../guides/mailboxes.mdx#personal-gmail)
+- A Google Workspace mailbox signs in with Google once its administrator trusts Warmbly; see [Google Workspace with Google sign-in](../guides/mailboxes.mdx#google-workspace-with-google-sign-in)
 
 #### `mailbox_oauth_return_origin`
 
-A `400` with `code: "mailbox_oauth_return_origin"` means a Google or Microsoft mailbox connect or reauthorization came from a dashboard origin the backend does not allow. Add its exact HTTP(S) origin to `CORS_ALLOW_ORIGINS`, as in [shared-backend dashboard configuration](/development/configuration/#multiple-dashboards-on-one-backend). A wildcard is not an OAuth return allowlist.
+A `400` with `code: "mailbox_oauth_return_origin"` means a Google or Microsoft mailbox connect or reauthorization came from a dashboard origin the backend does not allow. Add its exact HTTP(S) origin to `CORS_ALLOW_ORIGINS`, as in [shared-backend dashboard configuration](../development/configuration.mdx#multiple-dashboards-on-one-backend). A wildcard is not an OAuth return allowlist.
 
 ### 401 Unauthorized
 
@@ -1016,7 +1016,7 @@ Returned when authentication fails.
 }
 ```
 
-Two more `401` variants are not about API keys at all. `setup_token_invalid` is returned by the first-run claim endpoint when the setup link is invalid, already used or expired. Print a new one with `warmblyctl setup-link`, described in [first run](/development/first-run/).
+Two more `401` variants are not about API keys at all. `setup_token_invalid` is returned by the first-run claim endpoint when the setup link is invalid, already used or expired. Print a new one with `warmblyctl setup-link`, described in [first run](../development/first-run.mdx).
 
 `sso_wrong_browser` is returned by `POST /auth/sso/exchange` when the handoff code is collected without the binding secret that `POST /auth/<provider>/begin` handed the browser that started the sign-in. The handoff is deliberately non-transferable: a sign-in link that was forwarded, or opened in another browser, cannot sign the recipient in. Start the sign-in again in the browser you want to use.
 
@@ -1034,7 +1034,7 @@ Returned when an AI action, or a placement test paid from the balance, is reques
 ```
 
 **How to fix:**
-- Add money to the balance, turn on automatic reload, or wait for the monthly allowance to reset (see [Balance and usage](/guides/ai-credits/))
+- Add money to the balance, turn on automatic reload, or wait for the monthly allowance to reset (see [Balance and usage](../guides/ai-credits.mdx))
 - Related: a `429` with code `usage_cap_exceeded` means a spend limit or a short-term AI usage cap was hit; retry when the window rolls over
 
 Two more `402` codes come from the workspace's own choice about AI spending money it added, not from an empty balance. Nothing is charged for either.
@@ -1055,11 +1055,11 @@ Two more `402` codes come from the workspace's own choice about AI spending mone
 
 The same two codes reach Remie's stream as an `error` event and MCP tool calls as an `isError` result carrying the message.
 
-`POST /subscription/balance/top-up` answers `402` when the saved card was not charged: `card_declined` (the card was refused), `authentication_required` (the bank asked to confirm the payment) or `payment_failed`. Nothing was added. Offer Stripe Checkout instead with `POST /subscription/balance/checkout`. See [balance and usage](/api/endpoints/#balance-and-usage).
+`POST /subscription/balance/top-up` answers `402` when the saved card was not charged: `card_declined` (the card was refused), `authentication_required` (the bank asked to confirm the payment) or `payment_failed`. Nothing was added. Offer Stripe Checkout instead with `POST /subscription/balance/checkout`. See [balance and usage](./endpoints.mdx#balance-and-usage).
 
 Placement tests answer `402` too, with `placement_not_entitled` or `placement_quota_exceeded`; see [placement test refusals](#placement-test-refusals). A paid placement test past the balance answers `insufficient_credits`, and one past a spend limit answers `429` with `usage_cap_exceeded`; neither charges anything.
 
-Writing a lead's AI copy ahead ([write one lead's AI copy now](/api/reference/campaigns/#write-one-leads-ai-copy-now)) checks the balance before each AI block, so its `insufficient_credits` can follow blocks of the same email already written and charged. Those stay saved, and a retry after a top-up writes only the rest.
+Writing a lead's AI copy ahead ([write one lead's AI copy now](./reference/campaigns.mdx#write-one-leads-ai-copy-now)) checks the balance before each AI block, so its `insufficient_credits` can follow blocks of the same email already written and charged. Those stay saved, and a retry after a top-up writes only the rest.
 
 ### 403 Forbidden
 
@@ -1103,7 +1103,7 @@ A `403` whose `code` is `mailbox_gmail_oauth_disabled` comes from `POST /emails/
 ```
 
 **How to fix:**
-- Connect the mailbox through `POST /emails/onboarding/smtp-imap` with `smtp.gmail.com:465` and `imap.gmail.com:993`, both TLS, and a Google app password. See [Gmail and Google Workspace](/guides/mailboxes/#gmail-and-google-workspace)
+- Connect the mailbox through `POST /emails/onboarding/smtp-imap` with `smtp.gmail.com:465` and `imap.gmail.com:993`, both TLS, and a Google app password. See [Gmail and Google Workspace](../guides/mailboxes.mdx#gmail-and-google-workspace)
 - An instance with its own Google app must set both `BOX_GOOGLE_CLIENT_ID` and `BOX_GOOGLE_CLIENT_SECRET`. Leave `BOX_GOOGLE_OAUTH_CONNECT` unset or set it to `true`; the dashboard then offers Google sign-in
 
 #### `google_delegation_retired`
@@ -1111,7 +1111,7 @@ A `403` whose `code` is `mailbox_gmail_oauth_disabled` comes from `POST /emails/
 A `403` with `code: "google_delegation_retired"` comes from `POST /emails/grants/google/start` or `POST /emails/grants/google/finish` for a domain the workspace holds no Google grant for, on an instance that takes no new Google Workspace domain-wide delegation grants (no `GOOGLE_WORKSPACE_GRANT_KEY`). A grant the workspace already holds keeps working: it can be proved again, checked, used to connect more mailboxes and removed. Microsoft whole-organization consent is unaffected.
 
 **How to fix:**
-- Have a Workspace administrator mark Warmbly as a trusted app, then sign in each mailbox with Google. See [Google Workspace with Google sign-in](/guides/mailboxes/#google-workspace-with-google-sign-in)
+- Have a Workspace administrator mark Warmbly as a trusted app, then sign in each mailbox with Google. See [Google Workspace with Google sign-in](../guides/mailboxes.mdx#google-workspace-with-google-sign-in)
 - Or connect the mailbox with an app password over IMAP and SMTP
 
 #### `plan_offer_required`
@@ -1128,7 +1128,7 @@ A `403` whose `code` is `plan_offer_required` comes from `POST /subscription/che
 ```
 
 **How to fix:**
-- Pick a plan from `GET /plans`, or one listed by `GET /subscription/offers`. See [plans offered to a workspace](/guides/billing/#plans-offered-to-a-workspace)
+- Pick a plan from `GET /plans`, or one listed by `GET /subscription/offers`. See [plans offered to a workspace](../guides/billing.mdx#plans-offered-to-a-workspace)
 
 #### Registration and invitation refusals
 
@@ -1153,11 +1153,11 @@ Signup and invitation refusals carry their own `code`, so a client can branch on
 }
 ```
 
-**How to fix:** on a self-hosted deployment these are configuration, not faults. See [accounts and access](/development/accounts-and-access/#registration-modes).
+**How to fix:** on a self-hosted deployment these are configuration, not faults. See [accounts and access](../development/accounts-and-access.mdx#registration-modes).
 
 #### Workspaces a partner manages
 
-A workspace a [partner](/development/partners/) manages and bills has its own refusals. They answer dashboard sessions and API keys alike.
+A workspace a [partner](../development/partners.mdx) manages and bills has its own refusals. They answer dashboard sessions and API keys alike.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -1203,7 +1203,7 @@ An account or workspace that support or the instance's administrators have restr
 | `two_fa_code_used` | 400 | This instance already accepted that authenticator step or a later one. Wait for a new code before signing in or confirming another action. A website and admin panel backed by the same instance share this single-use rule |
 | `password_changed_sign_in_again` | 409 | `POST /auth/me/password` stored the new password but could not issue the calling device a new session. Every earlier token is invalid; discard them and sign in again with the new password |
 
-`reauth_required` guards the changes that hand out a durable credential, reveal a signing secret, change who can get in, move money, cannot be undone, or reach a whole domain's mail. The full list is under [actions that need a recent confirmation](/api/endpoints/#actions-that-need-a-recent-confirmation). List the ways the account can confirm with `GET /v1/auth/reauth/methods` (a passkey and a linked Google, Apple or single sign-on identity are among them; see [endpoints](/api/endpoints/#actions-that-need-a-recent-confirmation)). With a password or a current two-factor code:
+`reauth_required` guards the changes that hand out a durable credential, reveal a signing secret, change who can get in, move money, cannot be undone, or reach a whole domain's mail. The full list is under [actions that need a recent confirmation](./endpoints.mdx#actions-that-need-a-recent-confirmation). List the ways the account can confirm with `GET /v1/auth/reauth/methods` (a passkey and a linked Google, Apple or single sign-on identity are among them; see [endpoints](./endpoints.mdx#actions-that-need-a-recent-confirmation)). With a password or a current two-factor code:
 
 ```bash
 curl -X POST "https://api.warmbly.com/v1/auth/reauth" \
@@ -1231,7 +1231,7 @@ Turning on two-factor authentication (`POST /auth/2fa/enroll/start` and `/confir
 
 #### Member access scope
 
-A member restricted to [selected resources](/guides/team-roles/#access-scope), and any API key or OAuth app acting for one, reaches only the routes that filter to their grants, and writes only through a [client role](/guides/team-roles/#client-roles) that acts in scope. The scope's own refusals:
+A member restricted to [selected resources](../guides/team-roles.mdx#access-scope), and any API key or OAuth app acting for one, reaches only the routes that filter to their grants, and writes only through a [client role](../guides/team-roles.mdx#client-roles) that acts in scope. The scope's own refusals:
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -1243,7 +1243,7 @@ A member restricted to [selected resources](/guides/team-roles/#access-scope), a
 
 A campaign or mailbox outside a restricted caller's grants answers `404`, the same as one that does not exist, so a scope does not reveal what else the workspace holds. `GET /unibox/thread/labels` likewise returns the same `404` for an unknown thread, a thread outside the selected workspace, or a thread with no message in an accessible mailbox. An accessible thread with no labels returns an empty list.
 
-Failure to resolve a restricted scope or its scoped counts fails the request rather than returning workspace-wide data. Realtime authorization lookup errors stop campaign, mailbox and organization channels; user-channel events whose authorization cannot be verified are withheld. See [bounded realtime authorization](/api/realtime/#channels).
+Failure to resolve a restricted scope or its scoped counts fails the request rather than returning workspace-wide data. Realtime authorization lookup errors stop campaign, mailbox and organization channels; user-channel events whose authorization cannot be verified are withheld. See [bounded realtime authorization](./realtime.mdx#channels).
 
 ```json
 {
@@ -1258,7 +1258,7 @@ Failure to resolve a restricted scope or its scoped counts fails the request rat
 
 #### `slack_link_email_mismatch`
 
-A `403` whose `code` is `slack_link_email_mismatch` comes from `POST /integrations/slack/link` sent without a Sign in with Slack result. Confirming a [Slack link](/guides/slack/#link-your-slack-account) that way needs the email on the Slack account's profile to be the signed-in user's Warmbly email, compared without regard to case. The code stays usable: confirm it again with `slack_code` and `state` from `POST /integrations/slack/link/verify`. `GET /integrations/slack/link/:code` reports the check ahead of time as `email_matches`, and whether Sign in with Slack is available as `verify_available`.
+A `403` whose `code` is `slack_link_email_mismatch` comes from `POST /integrations/slack/link` sent without a Sign in with Slack result. Confirming a [Slack link](../guides/slack.mdx#link-your-slack-account) that way needs the email on the Slack account's profile to be the signed-in user's Warmbly email, compared without regard to case. The code stays usable: confirm it again with `slack_code` and `state` from `POST /integrations/slack/link/verify`. `GET /integrations/slack/link/:code` reports the check ahead of time as `email_matches`, and whether Sign in with Slack is available as `verify_available`.
 
 ```json
 {
@@ -1305,8 +1305,8 @@ Returned when the requested resource doesn't exist.
 |--------|---------|
 | `unknown_view` | `/me/views/:view` was given a view name other than `contacts`, `campaign_leads` or `unibox_rail` |
 | `app_attest_unavailable` | `POST /auth/app-attest/challenge` or `/keys` on an instance with App Attest off. See [App Attest refusals](#app-attest-refusals) |
-| `lead_cc_contact_not_found` | [Set a lead's CC](/api/reference/campaigns/#set-a-leads-cc) named a contact that is not in the workspace |
-| `slack_not_connected` | A [Slack](/guides/slack/) route was called for a workspace that has not connected Slack, or whose connection was removed. Connect it under **Integrations > Slack** |
+| `lead_cc_contact_not_found` | [Set a lead's CC](./reference/campaigns.mdx#set-a-leads-cc) named a contact that is not in the workspace |
+| `slack_not_connected` | A [Slack](../guides/slack.mdx) route was called for a workspace that has not connected Slack, or whose connection was removed. Connect it under **Integrations > Slack** |
 | `slack_link_invalid` | The Slack link code is unknown, expired or already used. Mention or message the bot in Slack for a new link button |
 | `slack_verify_failed` | `POST /integrations/slack/link` with a Sign in with Slack result that is unknown, expired, already used, started by someone else or for another code. Start again from `POST /integrations/slack/link/verify` |
 | `slack_verify_wrong_account` | `POST /integrations/slack/link` after Sign in with Slack signed in a different Slack account than the one the link code names |
@@ -1339,18 +1339,18 @@ A few conflicts carry their own `code`. The mailbox import's are under [mailbox 
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `contact_email_taken` | 409 | The address given to [update a contact](/api/reference/contacts/#update-a-contact) already belongs to another contact |
-| `lead_cc_lead_is_copied` | 409 | [Set a lead's CC](/api/reference/campaigns/#set-a-leads-cc) on a lead that is itself copied on another lead in the campaign, so it sends nothing of its own to copy anyone on |
-| `lead_cc_has_copies` | 409 | [Set a lead's CC](/api/reference/campaigns/#set-a-leads-cc) names a contact that has copies of their own in the campaign |
-| `lead_step_sent` | 409 | [Personalize](/api/reference/campaigns/#personalize-one-email-for-one-lead), [reset](/api/reference/campaigns/#reset-one-leads-email) or [rewrite the AI copy of](/api/reference/campaigns/#write-one-leads-ai-copy-now) one lead's email after the lead already received it. Nothing changed |
+| `contact_email_taken` | 409 | The address given to [update a contact](./reference/contacts.mdx#update-a-contact) already belongs to another contact |
+| `lead_cc_lead_is_copied` | 409 | [Set a lead's CC](./reference/campaigns.mdx#set-a-leads-cc) on a lead that is itself copied on another lead in the campaign, so it sends nothing of its own to copy anyone on |
+| `lead_cc_has_copies` | 409 | [Set a lead's CC](./reference/campaigns.mdx#set-a-leads-cc) names a contact that has copies of their own in the campaign |
+| `lead_step_sent` | 409 | [Personalize](./reference/campaigns.mdx#personalize-one-email-for-one-lead), [reset](./reference/campaigns.mdx#reset-one-leads-email) or [rewrite the AI copy of](./reference/campaigns.mdx#write-one-leads-ai-copy-now) one lead's email after the lead already received it. Nothing changed |
 | `mailbox_is_seed` | 409 | Warmup was started or resumed on a placement seed inbox. See [placement test refusals](#placement-test-refusals) |
 | `mailbox_not_google_signin` | 409 | `POST /emails/onboarding/app-password/:id` on a mailbox that is not a Google mailbox on its own sign-in or an admin grant. See [app password switch refusals](#app-password-switch-refusals) |
-| `scheduled_send_not_pending` | 409 | [Cancel a scheduled send](/api/reference/unibox/#cancel-a-scheduled-send) named a send that is no longer pending: it has started sending, was sent, failed, or was already cancelled. Nothing changed |
+| `scheduled_send_not_pending` | 409 | [Cancel a scheduled send](./reference/unibox.mdx#cancel-a-scheduled-send) named a send that is no longer pending: it has started sending, was sent, failed, or was already cancelled. Nothing changed |
 | `approval_not_pending` | 409 | `POST /ai/sessions/:id/approve` named a tool call the conversation is not waiting on: it was already decided, in another tab or in Slack, or a newer message replaced it |
 | `payment_method_required` | 409 | `POST /subscription/balance/top-up`, or turning on automatic reload with `PATCH /subscription/balance/auto-reload`, with no saved card. Save one with `POST /subscription/balance/payment-method`, or pay through `POST /subscription/balance/checkout` |
 | `charge_in_progress` | 409 | `POST /subscription/balance/top-up` while another payment for the workspace is still going through. Try again in a minute |
-| `idempotency_outcome_unknown` | 409 | The request that first used this `Idempotency-Key` ended in a server error, was abandoned by its caller (`499`) or never finished, so whether it took effect is unknown and it is not run again while the key is kept (24 hours). Retry with a new key only once you have established that the change did not happen. See [retry safety](/api/endpoints/#retry-safety) |
-| `mailbox_cloud_unenroll_failed` | 409 | The mailbox is linked to [Warmbly Cloud](/guides/warmbly-cloud/) and its link could not be released, so `DELETE /emails/{id}` would leave Warmbly Cloud holding its credential or its claim on it. The mailbox record remains, and restoration onto its worker is attempted |
+| `idempotency_outcome_unknown` | 409 | The request that first used this `Idempotency-Key` ended in a server error, was abandoned by its caller (`499`) or never finished, so whether it took effect is unknown and it is not run again while the key is kept (24 hours). Retry with a new key only once you have established that the change did not happen. See [retry safety](./endpoints.mdx#retry-safety) |
+| `mailbox_cloud_unenroll_failed` | 409 | The mailbox is linked to [Warmbly Cloud](../guides/warmbly-cloud.mdx) and its link could not be released, so `DELETE /emails/{id}` would leave Warmbly Cloud holding its credential or its claim on it. The mailbox record remains, and restoration onto its worker is attempted |
 | `fleet_max_ceiling_missing` | 409 | `PATCH /admin/fleet/scale` on a worker Auto Scaling Group without a `warmbly:max-ceiling` tag. Apply the workers Terraform root, which sets it |
 
 `mailbox_cloud_unenroll_failed` is a self-hosted instance losing contact with Warmbly Cloud mid-delete. Deleting an enrolled mailbox has to revoke its enrollment before the record goes, because the pool holds the mailbox's own SMTP/IMAP credentials and that record is the only thing that knows the enrollment exists. The same call releases a cloud-managed mirror before the record goes, so the mailbox returns to the cloud workspace and can be adopted again instead of staying claimed by an instance that no longer keeps it. The mailbox record remains. Warmbly attempts to restore it onto its worker immediately, and the worker reconciler may restore it later if that attempt fails. Retry the delete once the instance can reach the cloud again. Unenrolling under **Settings > Warmbly Cloud** first does not help: it makes the same call.
@@ -1415,7 +1415,7 @@ One `internal_error` variant is worth distinguishing. When an authentication end
 }
 ```
 
-On a self-hosted deployment that means `MAIL_TRANSPORT` and the `SMTP_` variables. See [self-hosting](/development/deployment-guide/).
+On a self-hosted deployment that means `MAIL_TRANSPORT` and the `SMTP_` variables. See [self-hosting](../development/deployment-guide.mdx).
 
 ### 503 Service Unavailable
 
@@ -1432,7 +1432,7 @@ Every endpoint that checks a password, an emailed or two-factor code, or a sign-
 }
 ```
 
-Writing one lead's AI copy ahead ([write one lead's AI copy now](/api/reference/campaigns/#write-one-leads-ai-copy-now)) answers `ai_unavailable` on an instance with no AI provider, which charges nothing, and `ai_generation_failed` when the provider did not answer. A step's blocks are written one at a time, so after `ai_generation_failed` the blocks written before the failure stay written and charged, as can a web lookup the failed block already made. A retry writes only the blocks still missing.
+Writing one lead's AI copy ahead ([write one lead's AI copy now](./reference/campaigns.mdx#write-one-leads-ai-copy-now)) answers `ai_unavailable` on an instance with no AI provider, which charges nothing, and `ai_generation_failed` when the provider did not answer. A step's blocks are written one at a time, so after `ai_generation_failed` the blocks written before the failure stay written and charged, as can a web lookup the failed block already made. A retry writes only the blocks still missing.
 
 Other temporary failures answer the generic form:
 
@@ -1467,11 +1467,11 @@ A `503` whose `code` is `mailbox_provider_not_configured` is not transient and r
 **How to fix:**
 - Set `BOX_GOOGLE_CLIENT_ID` and `BOX_GOOGLE_CLIENT_SECRET`, or `BOX_OUTLOOK_CLIENT_ID` and `BOX_OUTLOOK_CLIENT_SECRET`, in the `.env` at your install root, then restart
 - Or connect the mailbox over SMTP and IMAP instead, which needs no configuration
-- Full walkthrough: [connect mailboxes](/development/deployment-guide/#connect-mailboxes)
+- Full walkthrough: [connect mailboxes](../development/deployment-guide.mdx#connect-mailboxes)
 
 #### `fleet_autoscaling_not_configured`
 
-`/admin/fleet/scale` on an instance whose backend does not set `FLEET_AUTOSCALING_GROUP`. Only an instance running the [AWS worker fleet](/development/aws-workers/#change-the-fleet-cap) sets it.
+`/admin/fleet/scale` on an instance whose backend does not set `FLEET_AUTOSCALING_GROUP`. Only an instance running the [AWS worker fleet](../development/aws-workers.mdx#change-the-fleet-cap) sets it.
 
 #### `ai_not_configured`
 
@@ -1487,12 +1487,12 @@ A `503` whose `code` is `ai_not_configured` is not transient and retrying will n
 ```
 
 **How to fix:**
-- Set `AI_PROVIDER` and `AI_API_KEY` in the `.env` at your install root, then restart. See the [configuration reference](/development/configuration/)
+- Set `AI_PROVIDER` and `AI_API_KEY` in the `.env` at your install root, then restart. See the [configuration reference](../development/configuration.mdx)
 - Hide the AI affordance in your client rather than retrying: nothing about the request will make it succeed
 
 #### `slack_not_configured`
 
-A `503` whose `code` is `slack_not_configured` is not transient and retrying will not help. The instance is not set up for [Slack](/guides/slack/), which only happens on a self-hosted install. The three Slack request URLs (`/api/v1/integrations/slack/events`, `/interactivity` and `/commands`) answer it whenever `SLACK_SIGNING_SECRET` is unset.
+A `503` whose `code` is `slack_not_configured` is not transient and retrying will not help. The instance is not set up for [Slack](../guides/slack.mdx), which only happens on a self-hosted install. The three Slack request URLs (`/api/v1/integrations/slack/events`, `/interactivity` and `/commands`) answer it whenever `SLACK_SIGNING_SECRET` is unset.
 
 ```json
 {
@@ -1504,14 +1504,14 @@ A `503` whose `code` is `slack_not_configured` is not transient and retrying wil
 ```
 
 **How to fix:**
-- Create the instance's Slack app and set `SLACK_OAUTH_CLIENT_ID`, `SLACK_OAUTH_CLIENT_SECRET` and `SLACK_SIGNING_SECRET` on the backend and the consumer, then restart. See [Slack app](/development/slack-app/)
+- Create the instance's Slack app and set `SLACK_OAUTH_CLIENT_ID`, `SLACK_OAUTH_CLIENT_SECRET` and `SLACK_SIGNING_SECRET` on the backend and the consumer, then restart. See [Slack app](../development/slack-app.mdx)
 - In a client, read `app_configured` and `interactive_configured` from `GET /integrations/slack/status` and hide the Slack affordances rather than retrying
 
 Those request URLs answer `401` `unauthorized` to a request whose Slack signature does not verify. Linking a Slack account to a workspace you are not a member of is `403` `forbidden`, and linking one whose email is not yours without signing in to it with Slack is `403` [`slack_link_email_mismatch`](#slack_link_email_mismatch).
 
 #### `mailbox_allowance_reached`
 
-A `403` whose `code` is `mailbox_allowance_reached` comes from every path that connects a mailbox: `POST /emails/onboarding/oauth/start`, `POST /emails/onboarding/oauth/finish`, `POST /emails/onboarding/smtp-imap`, and per row inside `POST /emails/onboarding/smtp-imap/bulk`. A [mailbox import](/guides/mailbox-import/) does not answer it over HTTP: the rows past the allowance fail with the `cause` `allowance_reached` and can be retried once it is raised. It is not a permission problem: the workspace holds its whole [mailbox allowance](/guides/mailboxes/#mailbox-allowance), which on a paid plan is one mailbox for every send a day the plan includes, `2` during a workspace's free trial, `0` on a workspace without a paid plan after it, and `10` on a workspace that kept the earlier free plan. On a workspace without a plan the message says a plan is needed to connect mailboxes. Nothing was connected.
+A `403` whose `code` is `mailbox_allowance_reached` comes from every path that connects a mailbox: `POST /emails/onboarding/oauth/start`, `POST /emails/onboarding/oauth/finish`, `POST /emails/onboarding/smtp-imap`, and per row inside `POST /emails/onboarding/smtp-imap/bulk`. A [mailbox import](../guides/mailbox-import.mdx) does not answer it over HTTP: the rows past the allowance fail with the `cause` `allowance_reached` and can be retried once it is raised. It is not a permission problem: the workspace holds its whole [mailbox allowance](../guides/mailboxes.mdx#mailbox-allowance), which on a paid plan is one mailbox for every send a day the plan includes, `2` during a workspace's free trial, `0` on a workspace without a paid plan after it, and `10` on a workspace that kept the earlier free plan. On a workspace without a plan the message says a plan is needed to connect mailboxes. Nothing was connected.
 
 ```json
 {
@@ -1548,7 +1548,7 @@ A `403` whose `code` is `contact_limit_reached` comes from `POST /contacts` and 
 
 #### `invalid_attachment`
 
-A `400` from `POST /campaigns/:id/attachments` means the new file is unsupported, malformed, outside the [documented format limits](/guides/campaigns/#campaign-attachments), or does not match its final filename extension. Supported extensions are PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP and ZIP. New CSV/TSV attachments allow at most 4096 fields per logical record, including a trailing empty field; quoted separators and newlines stay within their field. Export the file in a supported profile with its matching extension and try again. Changing the client MIME header does not change the detected type. This refusal stores no object and reserves no storage quota. Existing stored files and portable archive restoration keep their compatibility policy.
+A `400` from `POST /campaigns/:id/attachments` means the new file is unsupported, malformed, outside the [documented format limits](../guides/campaigns.mdx#campaign-attachments), or does not match its final filename extension. Supported extensions are PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP and ZIP. New CSV/TSV attachments allow at most 4096 fields per logical record, including a trailing empty field; quoted separators and newlines stay within their field. Export the file in a supported profile with its matching extension and try again. Changing the client MIME header does not change the detected type. This refusal stores no object and reserves no storage quota. Existing stored files and portable archive restoration keep their compatibility policy.
 
 #### `storage_limit_reached`
 
@@ -1623,7 +1623,7 @@ A `400` whose `code` is `mailbox_unreachable` comes from the same endpoints. The
 **How to fix:**
 - Check the host and port for typos
 - The connection leaves from the worker, not from your browser or from the API host: the worker's network has to reach the server on that port. Some hosting providers block outbound mail ports until asked
-- A host name that points to a private network address (such as `10.x`, `192.168.x` or a loopback address) is refused, because Warmbly only connects mailboxes to public addresses. Use the host name your provider gives for connecting from outside your network. On a self-hosted instance, the message also names `MAIL_ALLOW_PRIVATE_HOSTS=true`, which the operator can set to connect mail servers on a private network (see [configuration](/development/configuration/))
+- A host name that points to a private network address (such as `10.x`, `192.168.x` or a loopback address) is refused, because Warmbly only connects mailboxes to public addresses. Use the host name your provider gives for connecting from outside your network. On a self-hosted instance, the message also names `MAIL_ALLOW_PRIVATE_HOSTS=true`, which the operator can set to connect mail servers on a private network (see [configuration](../development/configuration.mdx))
 
 #### `mailbox_tls_failed`
 
@@ -1643,7 +1643,7 @@ When the certificate is what failed, the message says why (issued for a differen
 **How to fix:**
 - Match the security setting to the port: `tls` for 465 and 993, `starttls` for 587 and 143, unless the provider documents otherwise
 - Use the host name the certificate is issued for, which is the one in the provider's documentation rather than an alias or an IP address
-- For a server with a self-signed or company certificate, compare the fingerprint with the one the server's owner gives you, then connect again with `tls_unverified: true` on that server (in the dashboard, **Trust this server's own certificate**). The mailbox is then trusted on that certificate only. See [servers with their own certificate](/guides/mailboxes/#servers-with-their-own-certificate)
+- For a server with a self-signed or company certificate, compare the fingerprint with the one the server's owner gives you, then connect again with `tls_unverified: true` on that server (in the dashboard, **Trust this server's own certificate**). The mailbox is then trusted on that certificate only. See [servers with their own certificate](../guides/mailboxes.mdx#servers-with-their-own-certificate)
 
 #### Mailbox errors `TLS_CERTIFICATE_CHANGED` and `TLS_CERTIFICATE_UNCONFIRMED`
 
@@ -1805,7 +1805,7 @@ async function requestWithRetry(url, options, maxRetries = 3) {
 }
 ```
 
-A retry of a write that carries an `Idempotency-Key` answers with whatever the first attempt recorded. A `429` leaves the key as it was, so the same key runs the request unless an earlier attempt already recorded an outcome. A `5xx` from a request that reached the operation, or a `499` because the caller disconnected before it finished, makes the same key answer `409 idempotency_outcome_unknown` instead of running it again; a `5xx` from a gateway the request never got past leaves the key unused, so the retry runs it for the first time. On `idempotency_outcome_unknown`, stop retrying and use a new key only once you have established that the change did not happen. See [retry safety](/api/endpoints/#retry-safety).
+A retry of a write that carries an `Idempotency-Key` answers with whatever the first attempt recorded. A `429` leaves the key as it was, so the same key runs the request unless an earlier attempt already recorded an outcome. A `5xx` from a request that reached the operation, or a `499` because the caller disconnected before it finished, makes the same key answer `409 idempotency_outcome_unknown` instead of running it again; a `5xx` from a gateway the request never got past leaves the key unused, so the retry runs it for the first time. On `idempotency_outcome_unknown`, stop retrying and use a new key only once you have established that the change did not happen. See [retry safety](./endpoints.mdx#retry-safety).
 
 ### Parse error responses
 
@@ -1856,19 +1856,19 @@ Looking up a CLI or Warmbly Cloud pairing code is budgeted per signed-in person,
 
 ## Admin device request errors
 
-The [admin device flow](/api/authentication/#platform-admin-device-sessions)
+The [admin device flow](./authentication.mdx#platform-admin-device-sessions)
 adds `admin_device_expired` (404, indistinguishable invalid/unknown/expired/
 consumed request), `admin_device_resolved` (409, already decided or mismatched/
 replayed consent), and `admin_device_slow_down` (429, poll faster than five
 seconds). Start again on expiry and never auto-approve on conflict.
 Attempt budgets use existing `rate_limit_exceeded`. Auth/MFA/reauth and
 dependency failures keep existing codes. Redis failures never authorize a
-single-factor or anonymous admin. [Node diagnostics](/api/endpoints/#platform-node-diagnostics)
+single-factor or anonymous admin. [Node diagnostics](./endpoints.mdx#platform-node-diagnostics)
 use generic errors and explicit unavailable/stale coverage, not outage inference.
 
 ## Client connect link errors
 
-[`POST /emails/client-links`](/api/endpoints/) refuses its input with:
+[`POST /emails/client-links`](./endpoints.mdx) refuses its input with:
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -1901,7 +1901,7 @@ A workspace at its mailbox allowance refuses the connect with the usual `mailbox
 
 ## Tool migration refusals
 
-The [migration](/guides/migrate-from-another-tool/) routes (`/migrations` and `/agency/:agencyId/migrations`) answer these. Problems inside a running migration are not HTTP errors: the migration or the source workspace carries them in `error`, and what did not carry over is listed in each target's `followup.notes`.
+The [migration](../guides/migrate-from-another-tool.mdx) routes (`/migrations` and `/agency/:agencyId/migrations`) answer these. Problems inside a running migration are not HTTP errors: the migration or the source workspace carries them in `error`, and what did not carry over is listed in each target's `followup.notes`.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -1927,7 +1927,7 @@ The [migration](/guides/migrate-from-another-tool/) routes (`/migrations` and `/
 
 ## Admin send hold errors
 
-[`POST /admin/sends/holds/:id/resolve`](/development/send-safety/#from-the-admin-panel) adds three codes:
+[`POST /admin/sends/holds/:id/resolve`](../development/send-safety.mdx#from-the-admin-panel) adds three codes:
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -1937,5 +1937,5 @@ The [migration](/guides/migrate-from-another-tool/) routes (`/migrations` and `/
 
 ## See also
 
-- [Authentication](/api/authentication/)
-- [Endpoints](/api/endpoints/)
+- [Authentication](./authentication.mdx)
+- [Endpoints](./endpoints.mdx)

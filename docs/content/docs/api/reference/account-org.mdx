@@ -7,7 +7,7 @@ This group covers everything tied to a human account and the workspace it belong
 
 Almost every endpoint here is session only. They depend on a human-bound JWT and are never reachable with an API key. The two exceptions are the team endpoints, which accept either a JWT or an API key, and the public auth endpoints (login, register, refresh, password reset, passkey login, 2FA verify), which carry no session at all because they exist to create one. Each endpoint below states its auth explicitly.
 
-All error responses use the shared envelope (`error`, `message`, `code`, `request_id`). See [Error codes](/api/error-codes/).
+All error responses use the shared envelope (`error`, `message`, `code`, `request_id`). See [Error codes](../error-codes.mdx).
 
 ## Authentication
 
@@ -47,7 +47,7 @@ Auth: public (not available to API keys).
 }
 ```
 
-When the password is an [issued initial password](/development/accounts-and-access/#initial-passwords), no code is sent and no session exists yet. The response asks for a new password instead:
+When the password is an [issued initial password](../../development/accounts-and-access.mdx#initial-passwords), no code is sent and no session exists yet. The response asks for a new password instead:
 
 ```json
 {
@@ -74,7 +74,7 @@ Auth: public (not available to API keys).
 | `password` | string | yes | The new password. The usual rules apply (8 to 128 characters, not on the breached list), and the issued password itself is refused with `password_reused`. |
 | `device_token` | string | no | The remembered-browser token, as sent to `/auth/login`. |
 
-A token that is unknown, expired or already used, or whose issued password has run out, answers `password_change_expired`. See [password refusals](/api/error-codes/#password-refusals).
+A token that is unknown, expired or already used, or whose issued password has run out, answers `password_change_expired`. See [password refusals](../error-codes.mdx#password-refusals).
 
 ### Confirm login
 
@@ -154,7 +154,7 @@ Same shape as `/auth/login`: `email`, `password`, and `turnstile` or `app_attest
 
 `POST /auth/register/confirm`
 
-Confirms the emailed code, creates the account and signs it in: the response is the same shape as a completed `/auth/login` (a `token` pair, or a `two_fa_required` challenge), so the client lands in the dashboard without a second sign-in. `/auth/register` itself returns that shape directly when the deployment does not require email verification. An address that already has an account is refused with `409` `conflict` (see [error codes](/api/error-codes/#409-conflict)).
+Confirms the emailed code, creates the account and signs it in: the response is the same shape as a completed `/auth/login` (a `token` pair, or a `two_fa_required` challenge), so the client lands in the dashboard without a second sign-in. `/auth/register` itself returns that shape directly when the deployment does not require email verification. An address that already has an account is refused with `409` `conflict` (see [error codes](../error-codes.mdx#409-conflict)).
 
 Auth: public (not available to API keys).
 
@@ -341,7 +341,7 @@ Apple and Google both return a token pair (same shape as the login confirm succe
 
 ### App Attest (native apps)
 
-The iOS app proves it is a genuine copy of the app with Apple App Attest, and that proof stands in for the captcha on the captcha-gated calls. Browsers keep sending a Turnstile token. Both endpoints below are public, unavailable to API keys, and share their own per-IP budget (`APP_ATTEST_IP_RATE_LIMIT`, 300 per 15 minutes by default) separate from the one on the rest of `/auth`. When the instance has App Attest off they answer `404` with code [`app_attest_unavailable`](/api/error-codes/#app-attest-refusals). `GET /auth/config` reports whether it is on in `app_attest`.
+The iOS app proves it is a genuine copy of the app with Apple App Attest, and that proof stands in for the captcha on the captcha-gated calls. Browsers keep sending a Turnstile token. Both endpoints below are public, unavailable to API keys, and share their own per-IP budget (`APP_ATTEST_IP_RATE_LIMIT`, 300 per 15 minutes by default) separate from the one on the rest of `/auth`. When the instance has App Attest off they answer `404` with code [`app_attest_unavailable`](../error-codes.mdx#app-attest-refusals). `GET /auth/config` reports whether it is on in `app_attest`.
 
 | Endpoint | Body | Purpose |
 |----------|------|---------|
@@ -380,7 +380,7 @@ warmbly-app-attest/v1
 
 `<action>` names the call: `login`, `register`, `reset_password` or `reset_password_confirm`. A proof made for one call does not verify on another. Each challenge is spent by the first call that presents it, and the assertion's counter must be higher than the last one the key presented. Each registered key also has its own budget of 30 protected calls per hour; past it the call answers `400` with the message `Too many attempts, please try again later.`, the same answer as the other sign-in attempt budgets.
 
-A proof that does not verify answers [`app_attest_failed`](/api/error-codes/#app-attest-refusals). A key id this server has never registered answers `app_attest_key_unknown`: register the key again with a fresh challenge, then retry the call. When the deployment runs no captcha, neither `turnstile` nor `app_attest` is checked.
+A proof that does not verify answers [`app_attest_failed`](../error-codes.mdx#app-attest-refusals). A key id this server has never registered answers `app_attest_key_unknown`: register the key again with a fresh challenge, then retry the call. When the deployment runs no captcha, neither `turnstile` nor `app_attest` is checked.
 
 `GET /auth/config` carries `captcha` and `app_attest` together, and the app reads them as one decision: no captcha means nothing to send, a captcha with `app_attest` means the app sends a proof, and a captcha without `app_attest` means email and password sign-in is unavailable in the app. Sign in with Apple, Google and passkeys never need a captcha. The iOS simulator cannot use App Attest, so local development keeps using `TURNSTILE_BYPASS_TOKEN`, which is honoured only when `APP_ENV=dev`.
 
@@ -401,11 +401,11 @@ A browser cannot authenticate with the provider itself, so it is sent there and 
 
 The callback never returns a token. It hands the browser an opaque, single-use code with a 60 second lifetime and the client exchanges it over `POST`, so no token lands in a URL, browser history, `Referer` header or proxy log. The exchange returns a token pair, or a two-factor challenge when the account has TOTP enrolled.
 
-The exchange has a third outcome. A provider identity is bound to an account by its `(issuer, subject)` pair; the first sign-in with a new identity falls back to the verified email address to find an existing account. When that account has a password, the exchange returns `link_required: true` with a `pending_token` (ten minute lifetime), `link_email` and `link_provider`, and nothing is linked and no session exists yet. The client asks for the account's password and posts it with the token to `POST /auth/sso/link`; a correct password attaches the identity and returns the session, so every later sign-in with that provider resolves directly. When the account has TOTP enrolled the answer is a two-factor challenge instead, and the identity is attached only once `POST /auth/2fa/verify` passes. A wrong password is refused with the same `Invalid email or password.` as sign-in and counts against the same per-address budget; three wrong answers, or ten minutes, end the challenge with [`sso_link_expired`](/api/error-codes/) and the sign-in starts over. An account with no password (one created through a provider or an invitation) has nothing to ask for and links on the first sign-in. The native `POST /auth/google` and `POST /auth/apple` return the same `link_required` result and complete through the same endpoint.
+The exchange has a third outcome. A provider identity is bound to an account by its `(issuer, subject)` pair; the first sign-in with a new identity falls back to the verified email address to find an existing account. When that account has a password, the exchange returns `link_required: true` with a `pending_token` (ten minute lifetime), `link_email` and `link_provider`, and nothing is linked and no session exists yet. The client asks for the account's password and posts it with the token to `POST /auth/sso/link`; a correct password attaches the identity and returns the session, so every later sign-in with that provider resolves directly. When the account has TOTP enrolled the answer is a two-factor challenge instead, and the identity is attached only once `POST /auth/2fa/verify` passes. A wrong password is refused with the same `Invalid email or password.` as sign-in and counts against the same per-address budget; three wrong answers, or ten minutes, end the challenge with [`sso_link_expired`](../error-codes.mdx) and the sign-in starts over. An account with no password (one created through a provider or an invitation) has nothing to ask for and links on the first sign-in. The native `POST /auth/google` and `POST /auth/apple` return the same `link_required` result and complete through the same endpoint.
 
-The exchange also requires the `binding` secret that `begin` returned. A one-time `state` proves the callback answers a request this server made; it does not prove it answers one this browser made. Without the binding, someone could run the flow with their own provider account and send you the resulting link, signing you into their workspace. The binding never travels to the provider and never appears in a URL, so a forwarded link arrives without it and is refused with [`sso_wrong_browser`](/api/error-codes/).
+The exchange also requires the `binding` secret that `begin` returned. A one-time `state` proves the callback answers a request this server made; it does not prove it answers one this browser made. Without the binding, someone could run the flow with their own provider account and send you the resulting link, signing you into their workspace. The binding never travels to the provider and never appears in a URL, so a forwarded link arrives without it and is refused with [`sso_wrong_browser`](../error-codes.mdx).
 
-Redirect URIs are served by the API, not the dashboard: they default to `<API_PUBLIC_URL>/v1/auth/<provider>/callback` and that is the value to register at the provider. See [deployment](/development/deployment-guide/#sign-in-with-google-or-apple-optional).
+Redirect URIs are served by the API, not the dashboard: they default to `<API_PUBLIC_URL>/v1/auth/<provider>/callback` and that is the value to register at the provider. See [deployment](../../development/deployment-guide.mdx#sign-in-with-google-or-apple-optional).
 
 ## Sessions
 
@@ -1187,7 +1187,7 @@ Auth: Session only (not available to API keys).
 }
 ```
 
-The detector evidence behind a posture is deliberately not returned. It is operator-facing, and handing an actor the exact signals that flagged them is a map for evading the next check. What each state means, and which signals can reach it, is described in [workspace sending posture](/guides/deliverability/).
+The detector evidence behind a posture is deliberately not returned. It is operator-facing, and handing an actor the exact signals that flagged them is a map for evading the next check. What each state means, and which signals can reach it, is described in [workspace sending posture](../../guides/deliverability.mdx).
 
 ### Create an organization
 
@@ -1532,7 +1532,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 | `description` | string | no | Role description. |
 | `color` | string | no | Hex color for the chip. |
 | `permissions` | int | no | Organization permission bitmask granted by the role. |
-| `acts_in_scope` | bool | no | Lets a member restricted to [selected resources](/guides/team-roles/#client-roles) act with the role's `access_unibox`, `manage_campaigns` and `send_campaigns` inside their grants. Defaults to `false`, which keeps such a member read-only. |
+| `acts_in_scope` | bool | no | Lets a member restricted to [selected resources](../../guides/team-roles.mdx#client-roles) act with the role's `access_unibox`, `manage_campaigns` and `send_campaigns` inside their grants. Defaults to `false`, which keeps such a member read-only. |
 
 ```json
 {
@@ -2149,7 +2149,7 @@ The price must belong to a public plan, or to a private plan the workspace holds
 
 `GET /subscription/offers`
 
-Lists the private plans Warmbly has offered this workspace and that are still open. See [plans offered to a workspace](/guides/billing/#plans-offered-to-a-workspace).
+Lists the private plans Warmbly has offered this workspace and that are still open. See [plans offered to a workspace](../../guides/billing.mdx#plans-offered-to-a-workspace).
 
 Auth: Session only (not available to API keys). Requires a selected organization.
 
@@ -2380,7 +2380,7 @@ Session only, requiring org permission `manage_billing` and a selected organizat
 
 ### Balance and usage
 
-The workspace balance in US dollars: the plan's monthly allowance plus money the workspace added, charged for actual usage. All session only, requiring org permission `manage_billing` and a selected organization; adding money, saving a card and changing automatic reload also need a [recent confirmation](/api/endpoints/#actions-that-need-a-recent-confirmation). See the [Balance and usage guide](/guides/ai-credits/) for the product rules. On a deployment with `BILLING_PROVIDER=none` the balance is bypassed: `GET /subscription/balance` answers `{"unlimited": true}` and every credits endpoint reports `unlimited: true` with zero amounts.
+The workspace balance in US dollars: the plan's monthly allowance plus money the workspace added, charged for actual usage. All session only, requiring org permission `manage_billing` and a selected organization; adding money, saving a card and changing automatic reload also need a [recent confirmation](../endpoints.mdx#actions-that-need-a-recent-confirmation). See the [Balance and usage guide](../../guides/ai-credits.mdx) for the product rules. On a deployment with `BILLING_PROVIDER=none` the balance is bypassed: `GET /subscription/balance` answers `{"unlimited": true}` and every credits endpoint reports `unlimited: true` with zero amounts.
 
 #### Get the balance
 
@@ -2425,7 +2425,7 @@ The workspace balance in US dollars: the plan's monthly allowance plus money the
 }
 ```
 
-`burn` is what the balance pays for a day, for a "lasts about N days" estimate: a month of [bought mailboxes](/guides/buy-mailboxes/) over 30 days, each auto-renewing domain charged in the next 60 days over the days until its charge, and the average daily AI spend over the last 30 days. `billing_day` is the day of the month the mailboxes are billed, `null` before the first one.
+`burn` is what the balance pays for a day, for a "lasts about N days" estimate: a month of [bought mailboxes](../../guides/buy-mailboxes.mdx) over 30 days, each auto-renewing domain charged in the next 60 days over the days until its charge, and the average daily AI spend over the last 30 days. `billing_day` is the day of the month the mailboxes are billed, `null` before the first one.
 
 `payment_method` is `null` with no saved card. `retry_at` and `retry_reason` are set while a declined automatic reload waits for its next try (1, 6 and 18 hours after the attempts before it). `failure_code` and `failed_at` record why automatic reload last turned itself off: `card_declined`, `authentication_required`, `no_payment_method`, `payment_failed`, or `unavailable` when Stripe could not be reached after 8 tries. A reload waiting for its next try is canceled when automatic reload is turned off or the balance is back above `threshold_usd`.
 
@@ -2553,6 +2553,6 @@ Auth: any authenticated caller (JWT or API key).
 
 ## See also
 
-- [Authentication](/api/authentication/)
-- [Permissions reference](/api/permissions/)
-- [Error codes](/api/error-codes/)
+- [Authentication](../authentication.mdx)
+- [Permissions reference](../permissions.mdx)
+- [Error codes](../error-codes.mdx)

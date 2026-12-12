@@ -5,9 +5,9 @@ description: Create campaigns and sequences, manage senders, A/B variants, attac
 
 Campaigns are the cold outreach unit in Warmbly. A campaign holds sending rules, a schedule, a sender pool, and an ordered list of sequence steps (email or action nodes). These endpoints cover campaign CRUD, the advanced outreach overrides, per-step A/B variants, attachments, the explicit sender pool, preflight and test sends, start and stop, activity logs, campaign-scoped tracking-domain verification, the nested sequence editor, the template preview helper, and the AI writing assistant.
 
-All errors follow the shared `{error, message, code, request_id}` envelope documented in [error codes](/api/error-codes/). Authentication and the scope model are covered in [authentication](/api/authentication/) and [permissions](/api/permissions/).
+All errors follow the shared `{error, message, code, request_id}` envelope documented in [error codes](../error-codes.mdx). Authentication and the scope model are covered in [authentication](../authentication.mdx) and [permissions](../permissions.mdx).
 
-`daily_limit` applies separately to each mailbox, not to the total sent by the campaign. Campaign send budgets use UTC calendar days; `timezone` controls the sending windows instead. Each mailbox is also constrained by its own cap, other campaigns sharing it, shared daily and rolling recipient limits, and scheduler safety clamps. Dispatch reservations count once, while campaign wake-ups that send no email do not consume the cap. See [campaign sending limits](/guides/campaigns/#sending-limits).
+`daily_limit` applies separately to each mailbox, not to the total sent by the campaign. Campaign send budgets use UTC calendar days; `timezone` controls the sending windows instead. Each mailbox is also constrained by its own cap, other campaigns sharing it, shared daily and rolling recipient limits, and scheduler safety clamps. Dispatch reservations count once, while campaign wake-ups that send no email do not consume the cap. See [campaign sending limits](../../guides/campaigns.mdx#sending-limits).
 
 ## List campaigns
 
@@ -197,8 +197,8 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 | `name` | string | yes | Campaign name. |
 | `description` | string | no | Free-text description. |
 | `stop_on_reply` | boolean | no | Stop sending to a contact once they reply. |
-| `stop_on_meeting` | boolean | no | Stop sending to a contact once they book a meeting linked to them, whether or not they replied. Default `true`. See [stop on meeting booked](/guides/sequences/#stop-on-meeting-booked). |
-| `stop_on_company_reply` | boolean | no | Also stop a lead when someone else on its email domain sends a new email to a mailbox that wrote to the lead. Personal mail domains such as gmail.com never count, and automatic replies never stop anyone. Default `false`. See [stop when anyone at the company replies](/guides/sequences/#stop-when-anyone-at-the-company-replies). |
+| `stop_on_meeting` | boolean | no | Stop sending to a contact once they book a meeting linked to them, whether or not they replied. Default `true`. See [stop on meeting booked](../../guides/sequences.mdx#stop-on-meeting-booked). |
+| `stop_on_company_reply` | boolean | no | Also stop a lead when someone else on its email domain sends a new email to a mailbox that wrote to the lead. Personal mail domains such as gmail.com never count, and automatic replies never stop anyone. Default `false`. See [stop when anyone at the company replies](../../guides/sequences.mdx#stop-when-anyone-at-the-company-replies). |
 | `open_tracking` | boolean | no | Insert the open pixel. |
 | `link_tracking` | boolean | no | Rewrite links through the tracking ticket service. Each link gets its own ticket, so clicks are attributed per link. |
 | `utm_tracking` | boolean | no | Tag every link with `utm_source`, `utm_medium`, `utm_campaign` and a per-link `utm_content` at send time. Default `false`. Values already on a link are kept. |
@@ -214,7 +214,7 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 | `start_date` | string (RFC 3339), nullable | no | Earliest send time. Today or later; omit or send `null` to start as soon as the campaign is active. |
 | `end_date` | string (RFC 3339), nullable | no | Latest send time. Must be in the future; omit or send `null` for an open-ended campaign. |
 | `timezone` | string | no | IANA timezone for the schedule. Omit or send `""` to follow the workspace timezone, resolved on every read (UTC when none is set). The response carries the zone in use as `effective_timezone`. |
-| `timezone_mode` | string | no | Whose clock the sending windows are read on: `campaign` (default, the campaign's timezone) or `recipient` (each lead's own timezone, worked out from their record; a lead nothing places uses the campaign's). Any other value is `400`. See [sending by region and timezone](/guides/regions-and-timezones/). |
+| `timezone_mode` | string | no | Whose clock the sending windows are read on: `campaign` (default, the campaign's timezone) or `recipient` (each lead's own timezone, worked out from their record; a lead nothing places uses the campaign's). Any other value is `400`. See [sending by region and timezone](../../guides/regions-and-timezones.mdx). |
 | `days` | integer (0-127) | no | Legacy weekday bitmask (superseded by `schedule_windows`). |
 | `start_time` | string | no | Legacy daily start (`HH:MM`). |
 | `end_time` | string | no | Legacy daily end (`HH:MM`). |
@@ -229,7 +229,7 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 | `ramp_start` | integer | no | Ramp starting volume, `1` to `5000` (default `10`). |
 | `ramp_increment` | integer | no | Daily ramp increment, `0` to `100` (default `5`). |
 | `ramp_ceiling` | integer | no | Ramp ceiling, `1` to `5000` and at least `ramp_start` (default `50`). It never raises a mailbox above its own cap. |
-| `warmup_graduation` | boolean | no | Hold mailboxes whose warmup is running or paused to the reply-earned ceiling in this campaign: `5` a day, plus one a day for each lead who replied in the last seven days. Default `true`. `false` leaves each mailbox's daily cap, `daily_limit` and the ramp. The dashboard sets `false` with `ramp_enabled: true` for **On a schedule**, and both `false` for **Full volume**. See [ramp-up](/guides/campaigns/#ramp-up). |
+| `warmup_graduation` | boolean | no | Hold mailboxes whose warmup is running or paused to the reply-earned ceiling in this campaign: `5` a day, plus one a day for each lead who replied in the last seven days. Default `true`. `false` leaves each mailbox's daily cap, `daily_limit` and the ramp. The dashboard sets `false` with `ramp_enabled: true` for **On a schedule**, and both `false` for **Full volume**. See [ramp-up](../../guides/campaigns.mdx#ramp-up). |
 | `esp_match_mode` | string | no | `off`, `prefer`, or `strict`. |
 | `max_new_leads_per_day` | integer | no | New-lead throttle, `0` is unlimited, up to `10000`. |
 | `prioritize_new_leads` | boolean | no | Prefer new leads in each send window. |
@@ -369,7 +369,7 @@ Optional.
 
 Put the steps of a sequence that runs straight through in a new order. **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_campaigns`.
 
-Each position keeps its wait (`wait_after`), so the order changes which step is sent at each point, not when. Steps can be reordered only while the campaign is not running and has not sent a step yet: pause an active campaign, reorder, then resume it. Every step is connected to the one after it, and the last step ends the sequence. The body names every step, so sending the same request again gives the same result. It also accepts an `Idempotency-Key`, which replays the first answer. A member restricted to [selected resources](/guides/team-roles/#access-scope) can reorder only a campaign that sends from mailboxes they were granted, in an explicit list with no mailbox tags.
+Each position keeps its wait (`wait_after`), so the order changes which step is sent at each point, not when. Steps can be reordered only while the campaign is not running and has not sent a step yet: pause an active campaign, reorder, then resume it. Every step is connected to the one after it, and the last step ends the sequence. The body names every step, so sending the same request again gives the same result. It also accepts an `Idempotency-Key`, which replays the first answer. A member restricted to [selected resources](../../guides/team-roles.mdx#access-scope) can reorder only a campaign that sends from mailboxes they were granted, in an explicit list with no mailbox tags.
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
@@ -717,7 +717,7 @@ The top-level `winner_id`, `winner_name` and `confidence` describe campaign-leve
 
 `GET /campaigns/:id/warmup-placement`
 
-Where each arm of the campaign's opening steps landed when its senders' warmup opened threads with it over the last 30 days (see [your campaign copy](/guides/warmup/#your-campaign-copy)). Only arms warmup carried are listed, so a campaign warmup has not used returns an empty `data`. **Scope** `READ_CAMPAIGNS` · **Org permission** `view_campaigns`.
+Where each arm of the campaign's opening steps landed when its senders' warmup opened threads with it over the last 30 days (see [your campaign copy](../../guides/warmup.mdx#your-campaign-copy)). Only arms warmup carried are listed, so a campaign warmup has not used returns an empty `data`. **Scope** `READ_CAMPAIGNS` · **Org permission** `view_campaigns`.
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
@@ -907,7 +907,7 @@ Start (activate) the campaign so it begins sending real mail. Works from `draft`
 | `id` | path | uuid | Campaign id. |
 | `acknowledge_list_risk` | body | boolean | Optional. Launch even though the list's projected bounce rate would be refused (`list_bounce_risk`), for a list verified elsewhere. |
 
-A start refused because every remaining lead was refused by address verification answers `leads_undeliverable` and parks the campaign at `paused_undeliverable`; re-verify the leads or mark them deliverable with [`POST /contacts/verification`](/api/reference/contacts/#verify-or-override-contacts), which resumes it.
+A start refused because every remaining lead was refused by address verification answers `leads_undeliverable` and parks the campaign at `paused_undeliverable`; re-verify the leads or mark them deliverable with [`POST /contacts/verification`](./contacts.mdx#verify-or-override-contacts), which resumes it.
 
 A campaign whose email step has nothing in either body is refused with `empty_step_body` rather than started, because it would send a blank message to every lead it reached. A step or active A/B variant whose copy would not render as written (saved before the check on write existed) is refused with `invalid_template`, naming it, the field, the line and the problem.
 
@@ -1035,7 +1035,7 @@ Resuming a lead that is not held succeeds and changes nothing, so a retry is saf
 
 `GET /campaigns/:id/leads/:contact_id/cc`
 
-List the contacts copied on every email this campaign sends one lead. See [copying colleagues on one lead](/guides/campaigns/#copying-colleagues-on-one-lead). **Scope** `READ_CAMPAIGNS` and `READ_CONTACTS` · **Org permission** `view_campaigns` and `view_contacts`.
+List the contacts copied on every email this campaign sends one lead. See [copying colleagues on one lead](../../guides/campaigns.mdx#copying-colleagues-on-one-lead). **Scope** `READ_CAMPAIGNS` and `READ_CONTACTS` · **Org permission** `view_campaigns` and `view_contacts`.
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
@@ -1517,7 +1517,7 @@ The arithmetic adds up: `configured_ceiling` minus every `limits[].emails` minus
 }
 ```
 
-`limits[].kind` is one of `campaign_daily_limit`, `campaign_ramp`, `warmup_graduation`, `workspace_risk`, `domain_auth`, `resting`, `warmup_health_hold`, `cloud_status_hold`, `send_recovery`, `send_cooldown`, `other_campaigns`, `warmup_health_pace`, `mailbox_hours`, `sending_behavior`, `spacing`, `sending_window`, `not_running`, `org_daily_limit`, `new_lead_cap` or `leads`. `mailboxes[].state` is one of `sending`, `budget_spent`, `hours_closed`, `no_working_day`, `domain_auth`, `resting`, `health_hold`, `cloud_status_hold` (Warmbly Cloud has not reported a current status, so cold sends from the mailbox wait for one; it is not a Cloud quarantine or block), `send_recovery`, `send_cooldown`, `send_authority`, `no_worker` (no running sending worker holds the mailbox right now; its day is still counted, since it is placed on one again within minutes) or `window_closed`; `mailboxes[].limited_by` names the clamp that set `cap_today`. See the [campaigns guide](/guides/campaigns/#todays-sending-plan) for what each limit means.
+`limits[].kind` is one of `campaign_daily_limit`, `campaign_ramp`, `warmup_graduation`, `workspace_risk`, `domain_auth`, `resting`, `warmup_health_hold`, `cloud_status_hold`, `send_recovery`, `send_cooldown`, `other_campaigns`, `warmup_health_pace`, `mailbox_hours`, `sending_behavior`, `spacing`, `sending_window`, `not_running`, `org_daily_limit`, `new_lead_cap` or `leads`. `mailboxes[].state` is one of `sending`, `budget_spent`, `hours_closed`, `no_working_day`, `domain_auth`, `resting`, `health_hold`, `cloud_status_hold` (Warmbly Cloud has not reported a current status, so cold sends from the mailbox wait for one; it is not a Cloud quarantine or block), `send_recovery`, `send_cooldown`, `send_authority`, `no_worker` (no running sending worker holds the mailbox right now; its day is still counted, since it is placed on one again within minutes) or `window_closed`; `mailboxes[].limited_by` names the clamp that set `cap_today`. See the [campaigns guide](../../guides/campaigns.mdx#todays-sending-plan) for what each limit means.
 
 ## List campaign senders
 
@@ -1654,7 +1654,7 @@ The resulting links plus what the call did to the campaign's leads. `added` is h
 }
 ```
 
-For a one-time snapshot enrolment instead of a live link, see [add a segment to a campaign](/api/reference/contacts/#add-to-a-campaign).
+For a one-time snapshot enrolment instead of a live link, see [add a segment to a campaign](./contacts.mdx#add-to-a-campaign).
 
 ## Verify campaign tracking domain
 
@@ -1668,7 +1668,7 @@ Resolve the campaign-scoped tracking domain against this install's tracking host
 
 ### Response
 
-A `TrackingDomainStatus` object, the same shape the [mailbox tracking-domain endpoints](/api/reference/mailboxes/#update-the-tracking-domain) return.
+A `TrackingDomainStatus` object, the same shape the [mailbox tracking-domain endpoints](./mailboxes.mdx#update-the-tracking-domain) return.
 
 ```json
 {
@@ -1763,14 +1763,14 @@ All fields optional.
 | `name` | string | no | Step label. |
 | `subject` | string | no | Subject template. |
 | `body_plain` | string | no | Plain-text body template. Leave it empty and the send path renders one from `body_html`, keeping list bullets, table rows and link destinations, and leaving out the stylesheet. |
-| `body_html` | string | no | HTML body template. Sent as written, including a whole document with its own `<head>`. Any `<style>` block is inlined onto the elements it matches at send time; see [the sequences guide](/guides/sequences/). Send `body_plain` on its own and the HTML part is rendered from it, because a step with a plain body and an empty HTML one would otherwise arrive blank: every modern client prefers the HTML alternative. A step that already has an HTML body is never overwritten. |
+| `body_html` | string | no | HTML body template. Sent as written, including a whole document with its own `<head>`. Any `<style>` block is inlined onto the elements it matches at send time; see [the sequences guide](../../guides/sequences.mdx). Send `body_plain` on its own and the HTML part is rendered from it, because a step with a plain body and an empty HTML one would otherwise arrive blank: every modern client prefers the HTML alternative. A step that already has an HTML body is never overwritten. |
 | `body_sync` | boolean | no | Keep plain and HTML bodies in sync. |
 | `body_code` | boolean | no | The body is authored as raw HTML. The dashboard editor opens it as markup instead of parsing it into the visual editor, which keeps only what its schema can represent. It does not change what is sent. |
 | `wait_after` | integer | no | Days to wait before this step, counted from the contact's previous step (`0` to `60`). Spacing belongs to the target step, so there is no standalone wait node for email steps. |
 | `thread_reply` | boolean | no | Send this step as a reply on the conversation the contact is already in, rather than as a new email. Default `true`. A threading step carries the conversation's subject, so its own `subject` is only used once it is turned off. It has no effect on a contact's first email, which has nothing to reply to. |
 | `conditions` | object | no | The connections out of this step (`{branches: [...]}`), evaluated in order; a branch with no `conditions` is a plain "go there next" link. Routing follows connections only: a step with `{}` or no branches has no outgoing path and ends the flow for the contact. |
 | `kind` | string | no | `email` (default), `action`, or `wait`. |
-| `action` | object | no | Typed config for non-email nodes. `type` is the switch (`wait`, `add_tag`, `remove_tag`, `add_to_segment`, `remove_from_segment` (each with a `segment_id`), `unsubscribe`, `notify`, `create_task`, `create_deal`, `move_deal_stage`, `run_automation`, `end`, and `social` for a [social step](/guides/sequences/#social-steps)), the remaining fields are type-scoped. A `social` step carries `social`: `{"channel", "action", "note", "fallback_note", "subject", "fallback_subject", "body", "fallback_body", "reaction", "post_age_days", "comments", "voice", "max_skills", "variants", "winner", "if_missing"}`. `channel` is `linkedin`, `instagram`, `whatsapp`, `telegram` or `facebook` and `action` one that channel offers (`invite`, `message`, `inmail`, `voice_note`, `profile_visit`, `follow`, `like_post`, `comment_post`, `endorse` or `withdraw_invite`, as `GET /social/channels` lists). Lengths are checked against the channel's limits: `body` up to `message_max_chars`, `subject` 200, at most 10 `comments` each up to `comment_max_chars`, `post_age_days` 0 to 365, `max_skills` 1 to 3, `voice` `{"mode": "recording", "audio_id", "duration_seconds"}` or `{"mode": "written", "script"}` (script up to 2,000 characters, duration up to the channel's `voice_note_max_seconds`), and at most 4 `variants` `{"id", "weight", "note", "subject", "body"}` with unique ids and weights 0 to 100, the base copy being variant `a`. `if_missing` is `skip` or `stop`. Anything out of range answers `400`. Branch conditions add `social_replied` and `not_social_replied` (with an optional `channel`), `social_connected`, `not_social_connected`, `social_invite_pending`, `social_open_profile` and `not_social_open_profile`. |
+| `action` | object | no | Typed config for non-email nodes. `type` is the switch (`wait`, `add_tag`, `remove_tag`, `add_to_segment`, `remove_from_segment` (each with a `segment_id`), `unsubscribe`, `notify`, `create_task`, `create_deal`, `move_deal_stage`, `run_automation`, `end`, and `social` for a [social step](../../guides/sequences.mdx#social-steps)), the remaining fields are type-scoped. A `social` step carries `social`: `{"channel", "action", "note", "fallback_note", "subject", "fallback_subject", "body", "fallback_body", "reaction", "post_age_days", "comments", "voice", "max_skills", "variants", "winner", "if_missing"}`. `channel` is `linkedin`, `instagram`, `whatsapp`, `telegram` or `facebook` and `action` one that channel offers (`invite`, `message`, `inmail`, `voice_note`, `profile_visit`, `follow`, `like_post`, `comment_post`, `endorse` or `withdraw_invite`, as `GET /social/channels` lists). Lengths are checked against the channel's limits: `body` up to `message_max_chars`, `subject` 200, at most 10 `comments` each up to `comment_max_chars`, `post_age_days` 0 to 365, `max_skills` 1 to 3, `voice` `{"mode": "recording", "audio_id", "duration_seconds"}` or `{"mode": "written", "script"}` (script up to 2,000 characters, duration up to the channel's `voice_note_max_seconds`), and at most 4 `variants` `{"id", "weight", "note", "subject", "body"}` with unique ids and weights 0 to 100, the base copy being variant `a`. `if_missing` is `skip` or `stop`. Anything out of range answers `400`. Branch conditions add `social_replied` and `not_social_replied` (with an optional `channel`), `social_connected`, `not_social_connected`, `social_invite_pending`, `social_open_profile` and `not_social_open_profile`. |
 
 ```json
 {
@@ -1790,7 +1790,7 @@ All fields optional.
 }
 ```
 
-`subject`, `body_plain` and `body_html` are checked before anything is saved, on a running campaign too. Copy that would not render as written answers `400` with `code: "invalid_template"` and a `message` naming the field, the line and the problem: an `{{if}}` with no `{{end}}`, an unknown function, an unknown sender field, or a bare name that is not a built-in field. Built-in fields are accepted as `{{.FirstName}}` or in their snake_case, camelCase and lowercase spellings. A spelling without the dot is saved in canonical form (`{{first_name}}` is stored and returned as `{{.FirstName}}`), as are sender fields; see [personalization](/guides/expressions/). The same applies to campaign creation with `steps` and to A/B variants. A step's control arm (`is_control` with a `step_id`) sends the step's copy, so its own copy is not checked.
+`subject`, `body_plain` and `body_html` are checked before anything is saved, on a running campaign too. Copy that would not render as written answers `400` with `code: "invalid_template"` and a `message` naming the field, the line and the problem: an `{{if}}` with no `{{end}}`, an unknown function, an unknown sender field, or a bare name that is not a built-in field. Built-in fields are accepted as `{{.FirstName}}` or in their snake_case, camelCase and lowercase spellings. A spelling without the dot is saved in canonical form (`{{first_name}}` is stored and returned as `{{.FirstName}}`), as are sender fields; see [personalization](../../guides/expressions.mdx). The same applies to campaign creation with `steps` and to A/B variants. A step's control arm (`is_control` with a `step_id`) sends the step's copy, so its own copy is not checked.
 
 ### Response
 
@@ -1844,7 +1844,7 @@ Render subject and body templates for a contact exactly as the send path would, 
 
 A `TemplatePreview` object. `errors` lists template parse errors that would block sending, `unresolved` lists literal tokens left after render. `from` is present when `account_id` was given, `attachments` when `campaign_id` was given and there are files on the send (the campaign-wide ones plus `step_id`'s own). All four are omitted when empty.
 
-The body's [AI blocks](/guides/ai-variables/) are never generated here. Each is replaced by a `<span data-ai-pending="ID" data-ai-name="Name">` marker, or, when `contact_id` is a lead of `campaign_id` and `step_id` is given, by the copy already written for that lead in `<span data-ai-block="ID">`; in `subject` and `body_plain` the written text or `[AI: Name]` stands in. `ai_blocks` lists each block as `{ "id", "name", "written" }`. `lead` is `true` when `step_id` is given and the contact is a lead of `campaign_id` (without `step_id` it is omitted even for a lead), and `personalized` is `true` when that lead has their own copy of the step, which they get instead of the copy previewed. The three are omitted when empty or false.
+The body's [AI blocks](../../guides/ai-variables.mdx) are never generated here. Each is replaced by a `<span data-ai-pending="ID" data-ai-name="Name">` marker, or, when `contact_id` is a lead of `campaign_id` and `step_id` is given, by the copy already written for that lead in `<span data-ai-block="ID">`; in `subject` and `body_plain` the written text or `[AI: Name]` stands in. `ai_blocks` lists each block as `{ "id", "name", "written" }`. `lead` is `true` when `step_id` is given and the contact is a lead of `campaign_id` (without `step_id` it is omitted even for a lead), and `personalized` is `true` when that lead has their own copy of the step, which they get instead of the copy previewed. The three are omitted when empty or false.
 
 ```json
 {
@@ -1922,7 +1922,7 @@ data: {"type":"done","text":"Hi {{.FirstName}}, saw that...","charged_usd":0.011
 
 `POST /generation/ai-variable`
 
-Generate the recipient-specific snippet a per-recipient AI variable block would produce, for the campaign editor's preview. The prompt is rendered against a supplied contact (must belong to the organization) or a sample contact, then generated with the same framing the send path uses, including the surrounding email so the fragment fits. The charge is metered by usage (the model and tokens the snippet uses, plus any web lookup), charged to the workspace balance and nothing if the provider call fails, and `Idempotency-Key` is honored so a retried request is not double-charged. See the [AI variables](/guides/ai-variables/) guide. **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_campaigns` and `use_ai`. Passing `contact_id` additionally requires `READ_CONTACTS` (org permission `view_contacts`), since the prompt reads that contact's fields.
+Generate the recipient-specific snippet a per-recipient AI variable block would produce, for the campaign editor's preview. The prompt is rendered against a supplied contact (must belong to the organization) or a sample contact, then generated with the same framing the send path uses, including the surrounding email so the fragment fits. The charge is metered by usage (the model and tokens the snippet uses, plus any web lookup), charged to the workspace balance and nothing if the provider call fails, and `Idempotency-Key` is honored so a retried request is not double-charged. See the [AI variables](../../guides/ai-variables.mdx) guide. **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_campaigns` and `use_ai`. Passing `contact_id` additionally requires `READ_CONTACTS` (org permission `view_contacts`), since the prompt reads that contact's fields.
 
 ### Request body
 

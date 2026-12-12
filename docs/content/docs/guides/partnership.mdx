@@ -7,7 +7,7 @@ The Partnership plan is for a business that brings many mailboxes to Warmbly fro
 
 ## Good to know
 
-- The plan is offered by Warmbly to one workspace at a time. Ask Warmbly to offer it, then buy it under **Settings > Billing**. See [billing](/guides/billing/).
+- The plan is offered by Warmbly to one workspace at a time. Ask Warmbly to offer it, then buy it under **Settings > Billing**. See [billing](./billing.mdx).
 - It runs on Warmbly Cloud only. Each mailbox's credential is stored in your workspace on Warmbly Cloud, sealed with your workspace's own key, and Warmbly's workers send and receive its warmup mail. There is no option to keep credentials on your own servers.
 - Mailboxes warm in the Regular pool with no mailbox cap. Campaigns, the unified inbox and the other product pages are not part of the plan.
 - Google and Microsoft mailboxes sign in through **your own OAuth app**, never through Warmbly's. The owner signs in once, on your site, and your server [hands that sign-in to Warmbly](#google-and-microsoft-mailboxes-one-sign-in). A Google or Microsoft sign-in in a Partnership workspace without one is refused with `partnership_oauth_app_required`. Mailboxes connected with an app password or SMTP/IMAP need no OAuth app at all.
@@ -25,7 +25,7 @@ Create a key under **API keys** in the dashboard. The routes on this page need `
 | `READ_ANALYTICS` | Warmup and placement reports |
 | `SEND_CAMPAIGNS` | Starting placement tests |
 
-The member who creates the key needs the **Manage mailboxes** permission. See [permissions](/api/permissions/) for the full list.
+The member who creates the key needs the **Manage mailboxes** permission. See [permissions](../api/permissions.mdx) for the full list.
 
 ## Connect a mailbox and start warmup
 
@@ -49,7 +49,7 @@ It answers `201` with `mailbox`, the new mailbox, and `warmup_note`, which is em
 
 To connect many at once, send up to 50 rows in `accounts` to `POST /emails/connect/smtp-imap/bulk`, with one `warmup` for all of them. It always answers `200` with a status per row (`connected`, `skipped` for an address already in the workspace, or `failed` with a `code`), so sending the same batch again is safe.
 
-Once connected, warmup runs on its own. Change a mailbox's ramp with `PATCH /emails/:id`, pause and resume it with `POST /emails/:id/warmup/pause` and `/resume`, and read its progress with `GET /analytics/warmup`. See [warmup](/guides/warmup/) for how the ramp, the pool and its safety bands work.
+Once connected, warmup runs on its own. Change a mailbox's ramp with `PATCH /emails/:id`, pause and resume it with `POST /emails/:id/warmup/pause` and `/resume`, and read its progress with `GET /analytics/warmup`. See [warmup](./warmup.mdx) for how the ramp, the pool and its safety bands work.
 
 ## Google and Microsoft mailboxes: one sign-in
 
@@ -134,7 +134,7 @@ The answer carries `url`. It is returned only here, so store or send it straight
 - A link connects one mailbox, once. A refused attempt (a cancelled consent, the wrong address, a permission left unticked) keeps the link usable until it expires, and records why in `error_code`.
 - The sign-in completes only in the browser that pressed **Continue**.
 - Read a link with `GET /emails/connect/links/:id`, list them with `GET /emails/connect/links` (newest first, `limit` and `cursor`), and end one that has not connected yet with `DELETE /emails/connect/links/:id`. `status` is `pending`, `connecting`, `connected`, `failed`, `revoked` or `expired`.
-- The [`email_account.connected`](/guides/webhooks/) webhook fires when the mailbox is connected, so you do not need to poll.
+- The [`email_account.connected`](./webhooks.mdx) webhook fires when the mailbox is connected, so you do not need to poll.
 - The link acts for the member whose key created it. If that member can no longer manage mailboxes when the link is opened, it is refused.
 - A connected link with `error_code` `connect_warmup_failed` connected its mailbox, but warmup did not start; the owner is told so, `return_url` gets `code=connect_warmup_failed`, and you start it with `POST /emails/:id/warmup/start`.
 - `connect_warmup_settings_failed` on a connected link means warmup is running on the default ramp because the link's ramp settings were refused; apply them with `PATCH /emails/:id`.
@@ -263,7 +263,7 @@ Inbox-vendor sign-in (InboxKit, Zapmail and similar, which pre-approve Warmbly's
 
 ## Placement tests from your own mailboxes
 
-[Placement tests](/guides/placement-tests/) are included. Mark mailboxes you control at each provider as seed inboxes, then test any connected mailbox against them:
+[Placement tests](./placement-tests.mdx) are included. Mark mailboxes you control at each provider as seed inboxes, then test any connected mailbox against them:
 
 ```bash
 # Make a mailbox one of your seed inboxes
@@ -292,8 +292,8 @@ Read the result with `GET /placement/tests/:id`. Tests on your own seed inboxes 
 | `oauth_app_rejected` | 422 | The provider did not accept the client ID and secret |
 | `oauth_app_in_use` | 409 | Mailboxes are signed in through the app being replaced or removed |
 
-The full list is in [error codes](/api/error-codes/).
+The full list is in [error codes](../api/error-codes.mdx).
 
 ## Self-hosted instances
 
-A self-hosted instance has no plans, so the mailbox connect routes and sign-in links are open in every workspace there, and Google and Microsoft sign-ins use the instance's own OAuth apps (`BOX_GOOGLE_*`, `BOX_OUTLOOK_*`). A workspace's own OAuth app is a Partnership feature, and a self-hosted instance cannot save one. A workspace that brings one in an import can still replace its secret or remove it. See [configuration](/development/configuration/).
+A self-hosted instance has no plans, so the mailbox connect routes and sign-in links are open in every workspace there, and Google and Microsoft sign-ins use the instance's own OAuth apps (`BOX_GOOGLE_*`, `BOX_OUTLOOK_*`). A workspace's own OAuth app is a Partnership feature, and a self-hosted instance cannot save one. A workspace that brings one in an import can still replace its secret or remove it. See [configuration](../development/configuration.mdx).

@@ -11,7 +11,7 @@ Three questions, and they have different answers:
 |---|---|
 | Where is it? | [Six stores](#where-the-data-sits), each pointed at by one variable |
 | How long does it stay? | [Retention windows](#what-is-kept-and-for-how-long), all editable in the admin panel |
-| How do I move it? | [`warmblyctl backup`](#backups) for the instance, [workspace export](/guides/workspace-export-import/) for one workspace |
+| How do I move it? | [`warmblyctl backup`](#backups) for the instance, [workspace export](../guides/workspace-export-import.mdx) for one workspace |
 
 ## Where the data sits
 
@@ -26,11 +26,11 @@ Every store's location is one variable in `.env`. Compose reads a source startin
 | `WARMBLY_WORKER_STATE` | A worker's own id and sync cursors. Disposable | `<data root>/worker` |
 | `WARMBLY_UPDATER_STATE` | The last update job's log. Disposable | `<data root>/updater` |
 
-An [install from `install.sh`](/development/install/) points all six under one data root, so `/opt/warmbly/data` is the whole of it and you can `rsync` that path. A clone-and-build install keeps Docker named volumes unless you set the same variables.
+An [install from `install.sh`](./install.mdx) points all six under one data root, so `/opt/warmbly/data` is the whole of it and you can `rsync` that path. A clone-and-build install keeps Docker named volumes unless you set the same variables.
 
 Only the first two carry anything you cannot rebuild. The other four are state a fresh container reconstructs, which is why a backup does not include them.
 
-The [portal service](/development/configuration/#portal-service), which serves client connect pages and shared reports, has no variable here because it stores nothing: no volume, no database and no file. Every link and report is read from the backend when it is opened. It keeps whether a host is a portal domain for a minute, a report's answer for a minute and per-visitor request counts for a minute, all in its own memory, and a restart clears them. Nothing about it needs backing up or moving.
+The [portal service](./configuration.mdx#portal-service), which serves client connect pages and shared reports, has no variable here because it stores nothing: no volume, no database and no file. Every link and report is read from the backend when it is opened. It keeps whether a host is a portal domain for a minute, a report's answer for a minute and per-visitor request counts for a minute, all in its own memory, and a restart clears them. Nothing about it needs backing up or moving.
 
 ### Encryption
 
@@ -92,9 +92,9 @@ Mail over a daily budget is deferred, never dropped: the provider cursor is held
 | Mailbox import columns | The key alone | For a column of an import file that no header name or value pattern placed: the column's header text and a description of its values (such as "16 lowercase letters" or "hostnames"), never a value | Nowhere; the answer only sets that column's suggested field, which can be changed before importing |
 | Mailbox import failures | The key alone | For a connect refusal the import does not recognise: the server's reply with addresses, IP addresses, usernames and long tokens scrubbed out, and the mail host family (such as `google_workspace` or `other`) | `mailbox_import_rows.cause`, as the cause the row is grouped under |
 
-Warmup generation sends theme instructions to the configured OpenAI Batch generator. When TypeSafe is absent, a separate OpenAI completion receives the complete generated thread with placeholder sender names for semantic review. It receives generated content, not customer mailbox messages or credentials. Approved and rejected generated content and review status are stored in the shared content bank. Without a compatible OpenAI generator, nothing is sent to a provider and warmup uses the built-in conversation library, which never leaves the instance. See [generation configuration and limits](/development/warmup-generation/).
+Warmup generation sends theme instructions to the configured OpenAI Batch generator. When TypeSafe is absent, a separate OpenAI completion receives the complete generated thread with placeholder sender names for semantic review. It receives generated content, not customer mailbox messages or credentials. Approved and rejected generated content and review status are stored in the shared content bank. Without a compatible OpenAI generator, nothing is sent to a provider and warmup uses the built-in conversation library, which never leaves the instance. See [generation configuration and limits](./warmup-generation.mdx).
 
-See [Automatic inbox tagging](/guides/inbox-tagging/), [Advisor](/guides/advisor/), [Warmup](/guides/warmup/), [Deliverability](/guides/deliverability/), [Contacts](/guides/contacts-crm/#mapping-into-your-custom-fields), [Forms](/guides/forms/) and [Import mailboxes](/guides/mailbox-import/).
+See [Automatic inbox tagging](../guides/inbox-tagging.mdx), [Advisor](../guides/advisor.mdx), [Warmup](../guides/warmup.mdx), [Deliverability](../guides/deliverability.mdx), [Contacts](../guides/contacts-crm.mdx#mapping-into-your-custom-fields), [Forms](../guides/forms.mdx) and [Import mailboxes](../guides/mailbox-import.mdx).
 
 ### Event history
 
@@ -125,7 +125,7 @@ The **minimal retention** preset in the admin panel and in the installer sets th
 
 ### Warmup mail in mailboxes
 
-Warmup mail is real mail in a real mailbox, filed into the warmup folder in both directions, and it is the platform's job to clear it. Once a message is older than the mailbox's window it is deleted where it sits: moved to Trash on Gmail, which Gmail empties after 30 days, and removed outright on Outlook and IMAP. The platform's stored copy of the body goes with it. Nothing about a deletion the platform made is ever held against the mailbox, and a message deleted by its owner after the first day is treated the same way. See [Warmup](/guides/warmup/#retention) for what the mailbox owner sees.
+Warmup mail is real mail in a real mailbox, filed into the warmup folder in both directions, and it is the platform's job to clear it. Once a message is older than the mailbox's window it is deleted where it sits: moved to Trash on Gmail, which Gmail empties after 30 days, and removed outright on Outlook and IMAP. The platform's stored copy of the body goes with it. Nothing about a deletion the platform made is ever held against the mailbox, and a message deleted by its owner after the first day is treated the same way. See [Warmup](../guides/warmup.mdx#retention) for what the mailbox owner sees.
 
 ### Warmup standing by address
 
@@ -137,11 +137,11 @@ Mail whose warmup verification is temporarily unavailable waits in the `unibox_p
 
 ### Placement comparison copies
 
-A [tracking comparison](/guides/placement-tests/#tracking) renders each seed's copy once and sends it from both halves, so while it runs it keeps that rendered copy, with merge fields and AI blocks filled in for the chosen contact, in the `placement_renders` Postgres table, sealed with the workspace's data key. The placement poller deletes it once neither half of the comparison is running. It is included in instance backups and excluded from workspace exports.
+A [tracking comparison](../guides/placement-tests.mdx#tracking) renders each seed's copy once and sends it from both halves, so while it runs it keeps that rendered copy, with merge fields and AI blocks filled in for the chosen contact, in the `placement_renders` Postgres table, sealed with the workspace's data key. The placement poller deletes it once neither half of the comparison is running. It is included in instance backups and excluded from workspace exports.
 
 ### Native app keys
 
-The iOS app proves it is a genuine copy with [App Attest](/api/reference/account-org/#app-attest-native-apps), and each install registers one key in the `app_attest_keys` Postgres table: the key id, its public key, the app ID and environment it was attested under, its counter, Apple's receipt, and when it was created and last used. A row names no user and no workspace. It has no retention window, is included in instance backups, and does not travel in workspace exports, because it belongs to the instance the app verified against.
+The iOS app proves it is a genuine copy with [App Attest](../api/reference/account-org.mdx#app-attest-native-apps), and each install registers one key in the `app_attest_keys` Postgres table: the key id, its public key, the app ID and environment it was attested under, its counter, Apple's receipt, and when it was created and last used. A row names no user and no workspace. It has no retention window, is included in instance backups, and does not travel in workspace exports, because it belongs to the instance the app verified against.
 
 ### Warmup content reservations
 
@@ -149,7 +149,7 @@ The iOS app proves it is a genuine copy with [App Attest](/api/reference/account
 
 ### Warmup reconnect recovery
 
-`warmup_recovery_identifiers` holds SHA-256 fingerprints of a mailbox address and exact warmup message IDs or verification tokens, scoped to a workspace. They survive removing a mailbox so adding the same address again can recognize recent warmup mail without retaining its content or credentials. Each expires 90 days after its source record, expired identifiers are swept every minute in bounded batches, and deleting the workspace removes them immediately. They travel in the Warmup group of a [workspace export](/guides/workspace-export-import/).
+`warmup_recovery_identifiers` holds SHA-256 fingerprints of a mailbox address and exact warmup message IDs or verification tokens, scoped to a workspace. They survive removing a mailbox so adding the same address again can recognize recent warmup mail without retaining its content or credentials. Each expires 90 days after its source record, expired identifiers are swept every minute in bounded batches, and deleting the workspace removes them immediately. They travel in the Warmup group of a [workspace export](../guides/workspace-export-import.mdx).
 
 `warmup_pending_filings` holds message locators awaiting provider filing and worker acknowledgement. Failed attempts retry after five, fifteen, or thirty minutes according to the row's age. A provider-specified retry time for a failed filing is retained as a separate, monotonic `provider_retry_at` timestamp: it can extend the ordinary retry, but the queue's claim lease alone does not block a valid published action. Duplicate commands recheck that exact filing's persisted provider floor before touching the mailbox. Unassigned mailboxes remain pending until reassignment, without replaying engagement signals. An acknowledgement or mailbox deletion removes the row. This instance-local queue and its provider retry time do not travel in workspace exports; the destination resyncs the mailbox and files recognized warmup messages.
 
@@ -159,21 +159,21 @@ Failed deferral writes remain unacknowledged. The worker retains the scoped dead
 
 ### Mailbox import files
 
-A [mailbox import](/guides/mailbox-import/) keeps each row's credentials in `mailbox_import_rows`, sealed with the workspace's own data key, until the row is connected. The credentials of rows that did not connect are kept for 7 days after the import finishes, so a failed row can be fixed and retried, and are then deleted. A finished import and its rows (address, status, cause, and the uploaded cells that are not passwords, which feed the failed-rows download) are deleted 30 days after it finished. Both windows are fixed rather than settings, and the sweep that applies them runs every minute. A connected mailbox's credentials are stored like any other mailbox's.
+A [mailbox import](../guides/mailbox-import.mdx) keeps each row's credentials in `mailbox_import_rows`, sealed with the workspace's own data key, until the row is connected. The credentials of rows that did not connect are kept for 7 days after the import finishes, so a failed row can be fixed and retried, and are then deleted. A finished import and its rows (address, status, cause, and the uploaded cells that are not passwords, which feed the failed-rows download) are deleted 30 days after it finished. Both windows are fixed rather than settings, and the sweep that applies them runs every minute. A connected mailbox's credentials are stored like any other mailbox's.
 
-The column mappings an import saves (`mailbox_import_mappings`: which field each header of a file means, no values) are kept until the workspace is deleted, and travel in a [workspace export](/guides/workspace-export-import/). Imports themselves do not.
+The column mappings an import saves (`mailbox_import_mappings`: which field each header of a file means, no values) are kept until the workspace is deleted, and travel in a [workspace export](../guides/workspace-export-import.mdx). Imports themselves do not.
 
 ### Partnership sign-in links and OAuth apps
 
-A [sign-in link](/guides/partnership/#google-and-microsoft-mailboxes-sign-in-links) is a row in `mailbox_connect_links` holding the SHA-256 of its secret, never the secret, with its provider, the address it names, its warmup settings, its return page and its outcome. Links are kept until the workspace is deleted, and do not travel in a workspace export. The provider round trip a link starts lives in Redis for 15 minutes.
+A [sign-in link](../guides/partnership.mdx#google-and-microsoft-mailboxes-sign-in-links) is a row in `mailbox_connect_links` holding the SHA-256 of its secret, never the secret, with its provider, the address it names, its warmup settings, its return page and its outcome. Links are kept until the workspace is deleted, and do not travel in a workspace export. The provider round trip a link starts lives in Redis for 15 minutes.
 
 A workspace's own Google and Microsoft OAuth apps (`organization_oauth_apps`) keep their client secret sealed with the workspace's own data key until the app is removed. They travel in a workspace export, the secret only when the export includes credentials. Each OAuth mailbox records which app issued its grant (`email_accounts_oauth.oauth_app_id`), so a removed app cannot strand a mailbox: removal is refused while one still uses it.
 
 ### Contact import files
 
-A [contact import](/guides/contacts-crm/#importing) keeps every row of the uploaded file, as uploaded, in `contact_import_rows`, with what became of it (the address, whether it was imported, updated, skipped or failed, and why). Contact data is stored the same way the contacts themselves are. A file uploaded but never started is deleted 24 hours after the upload, or after it was discarded; a finished or stopped import and its rows, which feed the failed-rows download, are deleted 30 days after it finished. Both windows are fixed rather than settings, and the sweep that applies them runs every hour. The contacts an import created are ordinary contacts and are not affected.
+A [contact import](../guides/contacts-crm.mdx#importing) keeps every row of the uploaded file, as uploaded, in `contact_import_rows`, with what became of it (the address, whether it was imported, updated, skipped or failed, and why). Contact data is stored the same way the contacts themselves are. A file uploaded but never started is deleted 24 hours after the upload, or after it was discarded; a finished or stopped import and its rows, which feed the failed-rows download, are deleted 30 days after it finished. Both windows are fixed rather than settings, and the sweep that applies them runs every hour. The contacts an import created are ordinary contacts and are not affected.
 
-The column mappings contact imports save (`contact_import_mappings`: which field each header of a file means, no values) are kept until the workspace is deleted, and travel in a [workspace export](/guides/workspace-export-import/). Imports themselves do not.
+The column mappings contact imports save (`contact_import_mappings`: which field each header of a file means, no values) are kept until the workspace is deleted, and travel in a [workspace export](../guides/workspace-export-import.mdx). Imports themselves do not.
 
 ### Mailbox sources and redirects
 
@@ -181,21 +181,21 @@ Three things a workspace can set up alongside its mailboxes, each kept until the
 
 | Table | Holds | Secrets |
 |---|---|---|
-| `mailbox_vendor_connections` | An [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) account: which vendor, a label, its status and last error | The API key and account IDs, sealed with the workspace's data key. No response returns them |
-| `agency_vendor_connections` | An inbox vendor account [an agency holds](/guides/agencies/#vendor-accounts-held-by-the-agency) for its clients: which vendor and a label | The API key and account IDs, sealed with `CREDENTIALS_ENCRYPTION_KEY` (an agency has no data key of its own). A client workspace that uses the account gets a `mailbox_vendor_connections` row that names it and holds no key: the key is read through the account, and only while the workspace is the agency's client. No response returns them |
-| Cache: `mailbox_vendor_hold:*` | A vendor key a client typed on a [connect link](/guides/agencies/#client-connect-links), for up to 15 minutes while the client picks mailboxes | The key and account IDs, sealed with the workspace's data key, bound to the workspace and the link, read once and then deleted |
-| `mailbox_domain_grants` | A [Google Workspace or Microsoft 365 admin grant](/guides/mailbox-import/#connect-a-whole-google-workspace-domain): the provider, the Workspace domain or Microsoft tenant ID, the domains it covers, and for Google the admin address used to read the directory | None. No token is stored for a grant or for any mailbox it connected; the backend mints a short-lived one from the instance's own Google service account or Microsoft app each time a worker needs it |
-| `domain_redirects` | A [root redirect](/guides/sending-domains/#root-redirects): the domain, the website it sends visitors to, the ownership value for its `_warmbly` `TXT` record, the result of the last DNS check and of the last visit to the domain (what answered, and the proxy when it named itself), and whether this instance or Warmbly Cloud serves it. For one Cloud serves, a copy of the records and the tracking host Cloud listed | None. The ownership value is derived from `AUTH_SECRET`, the workspace and the domain, so it stays the same for that workspace and differs for every other workspace and instance |
+| `mailbox_vendor_connections` | An [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) account: which vendor, a label, its status and last error | The API key and account IDs, sealed with the workspace's data key. No response returns them |
+| `agency_vendor_connections` | An inbox vendor account [an agency holds](../guides/agencies.mdx#vendor-accounts-held-by-the-agency) for its clients: which vendor and a label | The API key and account IDs, sealed with `CREDENTIALS_ENCRYPTION_KEY` (an agency has no data key of its own). A client workspace that uses the account gets a `mailbox_vendor_connections` row that names it and holds no key: the key is read through the account, and only while the workspace is the agency's client. No response returns them |
+| Cache: `mailbox_vendor_hold:*` | A vendor key a client typed on a [connect link](../guides/agencies.mdx#client-connect-links), for up to 15 minutes while the client picks mailboxes | The key and account IDs, sealed with the workspace's data key, bound to the workspace and the link, read once and then deleted |
+| `mailbox_domain_grants` | A [Google Workspace or Microsoft 365 admin grant](../guides/mailbox-import.mdx#connect-a-whole-google-workspace-domain): the provider, the Workspace domain or Microsoft tenant ID, the domains it covers, and for Google the admin address used to read the directory | None. No token is stored for a grant or for any mailbox it connected; the backend mints a short-lived one from the instance's own Google service account or Microsoft app each time a worker needs it |
+| `domain_redirects` | A [root redirect](../guides/sending-domains.mdx#root-redirects): the domain, the website it sends visitors to, the ownership value for its `_warmbly` `TXT` record, the result of the last DNS check and of the last visit to the domain (what answered, and the proxy when it named itself), and whether this instance or Warmbly Cloud serves it. For one Cloud serves, a copy of the records and the tracking host Cloud listed | None. The ownership value is derived from `AUTH_SECRET`, the workspace and the domain, so it stays the same for that workspace and differs for every other workspace and instance |
 
 A mailbox records which vendor account or grant it came from, and for a grant the address (Google) or Graph user ID (Microsoft) its tokens are minted for. Deleting a vendor connection keeps its mailboxes; deleting a grant stops the mailboxes it connected.
 
-Vendor connections and redirects travel in a [workspace export](/guides/workspace-export-import/); a redirect Warmbly Cloud served arrives served by the destination. Grants do not: a grant is recorded only after the workspace proves the domain (Google) or completes the administrator's consent (Microsoft) on the instance that holds it, and a row from an archive proves neither. The mailboxes a grant connected travel without it. On the destination the workspace makes the grant again and connects the same users, which relinks those mailboxes instead of adding new ones.
+Vendor connections and redirects travel in a [workspace export](../guides/workspace-export-import.mdx); a redirect Warmbly Cloud served arrives served by the destination. Grants do not: a grant is recorded only after the workspace proves the domain (Google) or completes the administrator's consent (Microsoft) on the instance that holds it, and a row from an archive proves neither. The mailboxes a grant connected travel without it. On the destination the workspace makes the grant again and connects the same users, which relinks those mailboxes instead of adding new ones.
 
 Forwarding a domain through an inbox vendor, and a tracking `CNAME` written through one, are stored at the vendor, not here. Warmbly keeps only the vendor's domain list, in memory for five minutes.
 
 ### Purchased domains and mailboxes
 
-Only an instance with the [domain and mailbox store](/development/configuration/#domain-and-mailbox-store) configured writes these. Each row is kept until the workspace is deleted, except quotes, which are cleared a day after they expire unless an order was paid from them, and applied webhook event ids, which are kept 31 days.
+Only an instance with the [domain and mailbox store](./configuration.mdx#domain-and-mailbox-store) configured writes these. Each row is kept until the workspace is deleted, except quotes, which are cleared a day after they expire unless an order was paid from them, and applied webhook event ids, which are kept 31 days.
 
 | Table | Holds | Secrets |
 |---|---|---|
@@ -207,11 +207,11 @@ Only an instance with the [domain and mailbox store](/development/configuration/
 | `store_webhook_events` | The id and arrival time of each GraphKit event already applied, so a redelivery is applied once | None |
 | `store_graphkit_connection` | The GraphKit API URL, API key and webhook secrets an operator added under **Setup and health > Integrations**, and who saved them last. At most one row, kept until **Disconnect** removes it; unused while `GRAPHKIT_API_KEY` is set | The API key and both webhook secrets, sealed under `CREDENTIALS_ENCRYPTION_KEY` |
 
-The registrant also lives at GraphKit, which registers domains with it and keeps WHOIS privacy on wherever the extension allows. None of these tables travel in a [workspace export](/guides/workspace-export-import/), because what they describe is bought and billed through this instance's partner account. The mailboxes they connected do travel, and a domain leaves through transfer-out.
+The registrant also lives at GraphKit, which registers domains with it and keeps WHOIS privacy on wherever the extension allows. None of these tables travel in a [workspace export](../guides/workspace-export-import.mdx), because what they describe is bought and billed through this instance's partner account. The mailboxes they connected do travel, and a domain leaves through transfer-out.
 
 ### Partners
 
-Only an instance where an operator added a [partner](/development/partners/) writes these.
+Only an instance where an operator added a [partner](./partners.mdx) writes these.
 
 | Table | Holds | Kept | Secrets |
 |---|---|---|---|
@@ -227,7 +227,7 @@ Only an instance where an operator added a [partner](/development/partners/) wri
 | `partner_groups` | Each partner group's brand (name, logo URL, accent colour, website, "Powered by"), its portal domain and whether it resolved | Until the partner is removed | None |
 | `partner_statements`, `partner_statement_lines` | Each closed month of a partner's enabled mailbox-days, per workspace, at the wholesale prices in force when it closed | Until the partner is removed | None |
 
-None of these travel in a [workspace export](/guides/workspace-export-import/). A cancelled workspace is deleted 30 days after the partner cancels it, through the same delayed deletion an owner schedules.
+None of these travel in a [workspace export](../guides/workspace-export-import.mdx). A cancelled workspace is deleted 30 days after the partner cancels it, through the same delayed deletion an owner schedules.
 
 ### Disconnecting a mailbox
 
@@ -317,7 +317,7 @@ curl -fsSL https://warmbly.com/install.sh | sh -s -- --host <new-hostname>
 
 ### Put the old keys in the new `.env`
 
-Copy the saved keys from the old install, including `CREDENTIALS_ENCRYPTION_KEY`, `KMS_LOCAL_MASTER_KEY` and any configured read keys or separate MFA and signing keys. See [key rotation](/development/configuration/#rotate-instance-keys). Then recreate the containers so they take:
+Copy the saved keys from the old install, including `CREDENTIALS_ENCRYPTION_KEY`, `KMS_LOCAL_MASTER_KEY` and any configured read keys or separate MFA and signing keys. See [key rotation](./configuration.mdx#rotate-instance-keys). Then recreate the containers so they take:
 
 ```bash
 docker compose -p warmbly up -d
@@ -354,7 +354,7 @@ The `rsync` alternative works too and is sometimes simpler, as long as the stack
 
 ### One workspace, to another instance
 
-[Workspace export and import](/guides/workspace-export-import/) moves a single organization's data between two running instances, re-sealing its secrets for the destination's keys. That is the per-customer tool; the bundle here is the instance-level one. They are not interchangeable: a bundle cannot be applied to one workspace, and a workspace archive cannot restore an instance.
+[Workspace export and import](../guides/workspace-export-import.mdx) moves a single organization's data between two running instances, re-sealing its secrets for the destination's keys. That is the per-customer tool; the bundle here is the instance-level one. They are not interchangeable: a bundle cannot be applied to one workspace, and a workspace archive cannot restore an instance.
 
 ### Mailbox sync recovery data
 
@@ -372,15 +372,15 @@ Counts are attempts, including failed calls, empty claims and helper calls that 
 
 The backend also logs `sync arrival admission deferred; durability not confirmed` when it cannot acknowledge an arrival. Diagnostics contain a server-controlled failure stage, a validated SQLSTATE when available, valid user, mailbox and arrival UUIDs, and request identifiers accepted by the middleware's bounded tracing policy. They exclude raw error text, database error details, provider message identifiers, message contents and encryption material. The worker still receives only an unacknowledged admission and retains its cursor. These are control-plane observations, not proof of a provider outage.
 
-See [upgrade order and downgrade limits](/development/install/#mailbox-sync-upgrade-order). Legacy maps without stored arrival payloads cannot reconstruct historical lost mail.
+See [upgrade order and downgrade limits](./install.mdx#mailbox-sync-upgrade-order). Legacy maps without stored arrival payloads cannot reconstruct historical lost mail.
 
 ## Outbound calls
 
 ### Diagnostic and managed-consent portability
 
-Warmup placement aggregates travel in a [workspace archive](/guides/workspace-export-import/). Raw `warmup_received` first-observation, authentication-header and provider-thread provenance is explicitly instance-local and is not exported. Imported task lineage, parent receipt/message handles, queue revisions and worker dispatch nonces/results reset, so historical metadata does not authorize a continuation or replay on another instance.
+Warmup placement aggregates travel in a [workspace archive](../guides/workspace-export-import.mdx). Raw `warmup_received` first-observation, authentication-header and provider-thread provenance is explicitly instance-local and is not exported. Imported task lineage, parent receipt/message handles, queue revisions and worker dispatch nonces/results reset, so historical metadata does not authorize a continuation or replay on another instance.
 
-Managed OAuth consent tables contain operation/reference hashes and restrictive history, not authorization codes, PKCE verifiers, raw session handles or credentials. History remains until organization deletion. Browser/PKCE state in Redis expires after ten minutes; encrypted provider credentials retain their normal Cloud mailbox lifetime. Import keeps restrictive history while clearing source-instance/session/remote/planned-account/activation handles. Disconnect does not erase that history, and downgrade refuses to discard it. Revoking instance access does not delete the independently Cloud-owned provider grant or mailbox; pause or delete that mailbox on Cloud separately. See [managed consent recovery](/guides/warmbly-cloud/).
+Managed OAuth consent tables contain operation/reference hashes and restrictive history, not authorization codes, PKCE verifiers, raw session handles or credentials. History remains until organization deletion. Browser/PKCE state in Redis expires after ten minutes; encrypted provider credentials retain their normal Cloud mailbox lifetime. Import keeps restrictive history while clearing source-instance/session/remote/planned-account/activation handles. Disconnect does not erase that history, and downgrade refuses to discard it. Revoking instance access does not delete the independently Cloud-owned provider grant or mailbox; pause or delete that mailbox on Cloud separately. See [managed consent recovery](../guides/warmbly-cloud.mdx).
 
 Adopting a delegated Google Workspace mailbox leaves its domain grant and service-account key on Cloud. The self-hosted instance requests short-lived access tokens for that mailbox through its existing workspace connection. Converting an existing local app-password mailbox removes its local credential after Cloud confirms the association, while retaining its mailbox ID, campaigns and imported messages. Cloud warmup history remains on Cloud. Workspace archives carry the local data in the selected groups, but neither the Cloud connection nor its domain grant or cached tokens travel.
 
@@ -392,7 +392,7 @@ A self-hosted Warmbly makes no outbound call of its own except the one below, wh
 |---|---|---|
 | GitHub releases API | Every 30 minutes, to tell the admin panel a newer version exists | `UPDATE_CHECK_ENABLED=false` |
 | Company logos | While the contact list is on screen, the browser (not the server) asks DuckDuckGo's favicon service (`icons.duckduckgo.com`) for the logo of each contact's company domain, once per domain. Only the domain is sent, never the address or anything else about the contact, and personal inboxes (Gmail, Outlook.com and the like) are never looked up. Without it, contacts show their initials | Off by default on a self-host; `WARMBLY_COMPANY_LOGOS=on` on the web container turns it on (it is on for Warmbly Cloud) |
-| Mail host lookup | When a [mailbox import](/guides/mailbox-import/) meets a domain whose MX records do not name a known provider, and once for each domain of a mailbox whose host is not recorded yet (one connected before hosts were recorded, or one connected by hand over SMTP and IMAP). Mozilla's Thunderbird ISPDB (`autoconfig.thunderbird.net`) is asked for the settings of that domain (or of its MX host's domain), after the domain's own autoconfig file. Only the domain name is sent, and the answer is cached for 6 hours. Without it, detection uses the domain's DNS and its own autoconfig file only | Off by default on a self-host; `MAILHOST_ISPDB=true` turns it on (it is on for Warmbly Cloud) |
+| Mail host lookup | When a [mailbox import](../guides/mailbox-import.mdx) meets a domain whose MX records do not name a known provider, and once for each domain of a mailbox whose host is not recorded yet (one connected before hosts were recorded, or one connected by hand over SMTP and IMAP). Mozilla's Thunderbird ISPDB (`autoconfig.thunderbird.net`) is asked for the settings of that domain (or of its MX host's domain), after the domain's own autoconfig file. Only the domain name is sent, and the answer is cached for 6 hours. Without it, detection uses the domain's DNS and its own autoconfig file only | Off by default on a self-host; `MAILHOST_ISPDB=true` turns it on (it is on for Warmbly Cloud) |
 
 These are made only when a workspace uses the feature behind them, so an instance where nobody does makes none of them:
 
@@ -401,10 +401,10 @@ These are made only when a workspace uses the feature behind them, so an instanc
 | Inbox vendor APIs (`api.inboxkit.com`, `api.zapmail.ai`, `api.mailforge.ai`, `api.infraforge.ai`, `api.maildoso.com`, `api.cheapinboxes.com`, `server.scaledmail.com`) | A workspace connects a vendor account, lists its mailboxes, imports them (each row's credentials are read as it connects), or has a vendor mailbox stopped on a connection error (checked every 15 minutes, at most once every 6 hours per mailbox). Also when the workspace opens its sending domains (the domain list of each active vendor account, at most once every five minutes per account), forwards a domain through its vendor, or has a tracking `CNAME` written there. Only that workspace's key is sent, to that vendor |
 | Google (`accounts.google.com`, `oauth2.googleapis.com`, `admin.googleapis.com`, `gmail.googleapis.com`) | A workspace creates, checks or uses a Google Workspace grant: the administrator's sign-in when that is how the domain is proved, token minting for the grant's addresses, the admin's directory entry and the domain's directory when picking mailboxes, and a Gmail profile read when a grant or mailbox is verified. Grants are re-checked hourly |
 | Microsoft (`login.microsoftonline.com`, `graph.microsoft.com`) | A workspace creates, checks or uses a Microsoft 365 grant: the administrator's consent sign-in, application token minting for the tenant, the organization's users, and a mailbox read when one connects. Grants are re-checked hourly |
-| DNS lookups | A workspace sets up a root redirect or a domain-wide tracking host, or proves a Google Workspace domain by DNS: `TXT`, address and `CNAME` lookups for that domain, through the host's resolver. Pending redirects are re-checked every 10 minutes, verified ones every 6 hours. A redirect or form redirect to a website the workspace does not send from also reads the website's `_warmbly` `TXT` record, on save and on each check; a [confirmed website](/guides/sending-domains/#confirm-your-website) is kept in `website_domains` while the record stays published, read again every 6 hours, and deleted once the record is definitively gone or with the workspace. The sending-domain authentication check (about once a day per domain, and on demand) reads SPF, DKIM and DMARC the same way, and when the host's resolver does not return a record it asks that domain's own nameservers directly on port 53 (never one on a private or loopback address) |
+| DNS lookups | A workspace sets up a root redirect or a domain-wide tracking host, or proves a Google Workspace domain by DNS: `TXT`, address and `CNAME` lookups for that domain, through the host's resolver. Pending redirects are re-checked every 10 minutes, verified ones every 6 hours. A redirect or form redirect to a website the workspace does not send from also reads the website's `_warmbly` `TXT` record, on save and on each check; a [confirmed website](../guides/sending-domains.mdx#confirm-your-website) is kept in `website_domains` while the record stays published, read again every 6 hours, and deleted once the record is definitively gone or with the workspace. The sending-domain authentication check (about once a day per domain, and on demand) reads SPF, DKIM and DMARC the same way, and when the host's resolver does not return a record it asks that domain's own nameservers directly on port 53 (never one on a private or loopback address) |
 | The redirect's own domain | Once a root redirect's DNS verifies, the backend opens `http://<domain>/` and `https://<domain>/` like a visitor, without following it off the domain, to see whether the redirect answers. Only public addresses on ports 80 and 443 are opened. Repeated with the DNS check: every 10 minutes while visitors do not get the redirect (for two weeks after it verified), every 6 hours otherwise |
-| Warmbly Cloud (`api.warmbly.com`, or `WARMBLY_CLOUD_URL`) | A linked instance has a root redirect [served from Warmbly Cloud](/guides/sending-domains/#serve-it-from-warmbly-cloud): the domain, the website and the `www` setting, with the instance's link token, when it is saved, moved, checked or removed, and whenever the instance re-reads Cloud's verdict (on the same schedule as its own redirects) |
-| Lead finder map (`tiles.openfreemap.org`, or `LEAD_FINDER_MAP_STYLE_URL`) | While someone has the [lead finder](/guides/lead-finder/) open, their browser (not the server) loads the map's tiles, sprites and fonts. No lead or workspace data is sent |
+| Warmbly Cloud (`api.warmbly.com`, or `WARMBLY_CLOUD_URL`) | A linked instance has a root redirect [served from Warmbly Cloud](../guides/sending-domains.mdx#serve-it-from-warmbly-cloud): the domain, the website and the `www` setting, with the instance's link token, when it is saved, moved, checked or removed, and whenever the instance re-reads Cloud's verdict (on the same schedule as its own redirects) |
+| Lead finder map (`tiles.openfreemap.org`, or `LEAD_FINDER_MAP_STYLE_URL`) | While someone has the [lead finder](../guides/lead-finder.mdx) open, their browser (not the server) loads the map's tiles, sprites and fonts. No lead or workspace data is sent |
 | Lead finder sources (Overpass servers or `LEAD_FINDER_OVERPASS_URL`; `places.googleapis.com`, `places-api.foursquare.com`, `api.app.outscraper.com`) | A workspace searches the lead finder: the area's bounding box, the category and the typed words go to the chosen source, with the key of the workspace or the instance |
 | Location search (`photon.komoot.io`, or `LEAD_FINDER_GEOCODER_URL`) | Someone types in the lead finder's **Where** box: the typed text and the map's center, a few times while they type |
 | Business websites | Someone runs **Find people and emails**: the backend reads the selected businesses' own home pages, their `robots.txt` and up to six contact, team, about or legal pages each, as `WarmblyBot/1.0`. For a business listed without a website it first looks up a few domains built from the business's name and reads up to three of their home pages. Only public addresses on ports 80 and 443 are opened. Unless the request turns verification off (it is on by default), up to three addresses per lead are then checked like a contact's; any beyond the third are not checked |
@@ -453,11 +453,11 @@ There are none. A self-hosted instance loads no analytics script and sends no us
 
 The hosted service at warmbly.com does measure its own marketing site, dashboard and admin panel, including session replay in the two apps, and the code for that ships in the same images you run. It is inert without a key: the installer never asks for one, the `.env` template does not mention it, and a build without one contains no analytics script for you to block. If you want to check, `grep posthog` the served assets of your own dashboard.
 
-If you do want product analytics on your own instance, the variables are on [configuration](/development/configuration/#product-analytics-and-session-replay) and they accept a self-hosted PostHog. The server-side `POSTHOG_KEY` carries the backend's error tracking and its product events; the browser-side `WARMBLY_POSTHOG_KEY` is what turns on the dashboard's and the admin panel's analytics, session replay and browser errors, and `WARMBLY_POSTHOG_ERROR_TRACKING` and `WARMBLY_POSTHOG_SESSION_REPLAY` switch those last two off separately. That is your decision to make, and nothing about it points at us.
+If you do want product analytics on your own instance, the variables are on [configuration](./configuration.mdx#product-analytics-and-session-replay) and they accept a self-hosted PostHog. The server-side `POSTHOG_KEY` carries the backend's error tracking and its product events; the browser-side `WARMBLY_POSTHOG_KEY` is what turns on the dashboard's and the admin panel's analytics, session replay and browser errors, and `WARMBLY_POSTHOG_ERROR_TRACKING` and `WARMBLY_POSTHOG_SESSION_REPLAY` switch those last two off separately. That is your decision to make, and nothing about it points at us.
 
 ## Diagnostic evidence and sending restrictions
 
-Diagnostic participation, shared limits, durable recovery evidence and operator repair history are organization data. Raw MIME is never persisted by the bounded Gmail/Graph DKIM verifier. Minimal verifier/version/time results can attach to historical receipt evidence; source-worker/message authorization nonces are excluded from workspace moves. The SQL reconciliation outbox is source-instance-local and retained by full database backups, not organization archives. Drain it before moving a workspace; pending effects survive restart, delivered rows expire after seven days, and organization/task deletion cascades their removal. Repair audit history lasts with the organization. Rollback refuses pending effects, unknown sends and retained restrictive state. See [send safety](/development/send-safety/).
+Diagnostic participation, shared limits, durable recovery evidence and operator repair history are organization data. Raw MIME is never persisted by the bounded Gmail/Graph DKIM verifier. Minimal verifier/version/time results can attach to historical receipt evidence; source-worker/message authorization nonces are excluded from workspace moves. The SQL reconciliation outbox is source-instance-local and retained by full database backups, not organization archives. Drain it before moving a workspace; pending effects survive restart, delivered rows expire after seven days, and organization/task deletion cascades their removal. Repair audit history lasts with the organization. Rollback refuses pending effects, unknown sends and retained restrictive state. See [send safety](./send-safety.mdx).
 
 ## Retained node evidence and admin device requests
 
@@ -548,13 +548,13 @@ requires the same authorized re-enrollment; no broker/internal-token fallback
 is accepted by log ingestion. Older binaries do not implement capture, and
 coverage remains unavailable until an upgraded process actually sends evidence.
 There is no import of old journal/container logs. Empty fresh capture is not
-proof of health. See [exact diagnostic contracts](/api/endpoints/#platform-node-diagnostics).
+proof of health. See [exact diagnostic contracts](../api/endpoints.mdx#platform-node-diagnostics).
 Admin UI/CLI changes are a separate stage; backend endpoints alone do not
 provide the consent page or CLI command.
 
 ## See also
 
-- [Install](/development/install/): the wizard that asks all of this up front
-- [Configuration](/development/configuration/): every variable and every database-backed setting
-- [warmblyctl](/development/warmblyctl/): `backup`, `restore`, and the operator commands
-- [Workspace export and import](/guides/workspace-export-import/): the per-workspace story
+- [Install](./install.mdx): the wizard that asks all of this up front
+- [Configuration](./configuration.mdx): every variable and every database-backed setting
+- [warmblyctl](./warmblyctl.mdx): `backup`, `restore`, and the operator commands
+- [Workspace export and import](../guides/workspace-export-import.mdx): the per-workspace story

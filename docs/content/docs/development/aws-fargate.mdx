@@ -29,7 +29,7 @@ from Terraform.
 Warmbly can run its control plane on Fargate while keeping PlanetScale Postgres,
 Confluent Kafka, S3 and AWS KMS. Keep the existing KMS key available so stored
 organization data keys remain readable. Workers continue to use the brokered
-interfaces described in [split deployment](/development/split-deployment/).
+interfaces described in [split deployment](./split-deployment.mdx).
 
 PlanetScale Postgres supports an interface VPC endpoint in the database's AWS
 region. Set `planetscale_service_name` from the branch's Private Service Name.
@@ -76,18 +76,18 @@ their TLS certificates and origin configuration. Put those hostnames in
 the tracking service. The empty default keeps ordinary single-host deployments
 unchanged. Validate each hostname before moving its traffic.
 
-Customer domains that verify later need no list. Set `tracking_serves_unmatched_hosts = true` and the listener sends any host no rule matches to the tracking service instead of answering `404`, and the backend registers each verified domain at the edge itself when the [Cloudflare for SaaS settings](/development/configuration/#customer-domains-behind-cloudflare-for-saas) are set. The tracking service answers an unknown host with its own `404` and remembers the miss for a minute, so the backend is asked about each unknown name about once a minute. Turn it on once the tracking service has running tasks: the listener then sends every customer host to the same target group as the tracking host itself. The default keeps the `404` at the listener.
+Customer domains that verify later need no list. Set `tracking_serves_unmatched_hosts = true` and the listener sends any host no rule matches to the tracking service instead of answering `404`, and the backend registers each verified domain at the edge itself when the [Cloudflare for SaaS settings](./configuration.mdx#customer-domains-behind-cloudflare-for-saas) are set. The tracking service answers an unknown host with its own `404` and remembers the miss for a minute, so the backend is asked about each unknown name about once a minute. Turn it on once the tracking service has running tasks: the listener then sends every customer host to the same target group as the tracking host itself. The default keeps the `404` at the listener.
 
 ### The portal service
 
-The shared portal address, `PORTAL_DOMAIN`, and every agency portal domain that `CNAME`s to it never reach this load balancer. Cloudflare connects to an origin with the customer's hostname as the `Host` header, which no listener rule could route, so on Warmbly Cloud the [portal service](/development/configuration/#portal-service) runs as a Cloudflare Worker: it serves client connect pages, shared reports and the embed loader on both, calling the backend's API origin with its own `PORTAL_EDGE_TOKEN`, and fetches the dashboard for agency portal domains from its Pages build. The forms service is not in this path, and workspace forms domains keep pointing at `FORMS_DOMAIN` as before. Nothing in Terraform changes. To set it up:
+The shared portal address, `PORTAL_DOMAIN`, and every agency portal domain that `CNAME`s to it never reach this load balancer. Cloudflare connects to an origin with the customer's hostname as the `Host` header, which no listener rule could route, so on Warmbly Cloud the [portal service](./configuration.mdx#portal-service) runs as a Cloudflare Worker: it serves client connect pages, shared reports and the embed loader on both, calling the backend's API origin with its own `PORTAL_EDGE_TOKEN`, and fetches the dashboard for agency portal domains from its Pages build. The forms service is not in this path, and workspace forms domains keep pointing at `FORMS_DOMAIN` as before. Nothing in Terraform changes. To set it up:
 
 1. Enable Cloudflare for SaaS on the zone `PORTAL_DOMAIN` is on (`warmbly.com`), create a proxied fallback origin record and set it as the zone's fallback origin, and create `PORTAL_DOMAIN` (`portal.warmbly.com`) as a proxied record in that zone.
 2. Add a generated `PORTAL_EDGE_TOKEN` (at least 32 characters) to the backend's secret, add the name to the backend's `secret_keys` in the runtime var file, apply the runtime stack and roll the backend.
 3. Build the page app with `pnpm --dir portal build` and deploy the Worker with `API_ORIGIN` (the public API origin), `PORTAL_DOMAIN`, `DASHBOARD_ORIGIN` (the dashboard's production Pages origin) and the secret `PORTAL_EDGE_TOKEN` holding the same value. Attach `PORTAL_DOMAIN` to it and leave the zone's other names on their current handling. Rebuild and redeploy it when a release changes `portal/`.
-4. Set `PORTAL_DOMAIN`, `CLOUDFLARE_SAAS_PORTAL_ZONE_ID` and `CLOUDFLARE_SAAS_PORTAL_API_TOKEN` on the backend and roll it. When the zone also holds other customer hostnames, such as tracking domains, set `CLOUDFLARE_SAAS_PORTAL_WORKER` to the Worker's name as well, so each portal domain gets its own route and no other name is sent to the portal; see [configuration](/development/configuration/#agency-portal-domains-behind-cloudflare-for-saas). Connect links and reports are built on the portal address from then on, verified portal domains are registered on the zone within two minutes, and Cloudflare issues each certificate once the domain's records are in place.
+4. Set `PORTAL_DOMAIN`, `CLOUDFLARE_SAAS_PORTAL_ZONE_ID` and `CLOUDFLARE_SAAS_PORTAL_API_TOKEN` on the backend and roll it. When the zone also holds other customer hostnames, such as tracking domains, set `CLOUDFLARE_SAAS_PORTAL_WORKER` to the Worker's name as well, so each portal domain gets its own route and no other name is sent to the portal; see [configuration](./configuration.mdx#agency-portal-domains-behind-cloudflare-for-saas). Connect links and reports are built on the portal address from then on, verified portal domains are registered on the zone within two minutes, and Cloudflare issues each certificate once the domain's records are in place.
 
-The exact routes, checks, rotation and rollback are in `deploy/cloudflare/README.md`; the variables are in [configuration](/development/configuration/#portal-service).
+The exact routes, checks, rotation and rollback are in `deploy/cloudflare/README.md`; the variables are in [configuration](./configuration.mdx#portal-service).
 
 ## Size tasks from measurements
 
@@ -132,7 +132,7 @@ prepares each host without starting its worker, so identity and credentials can
 be checked before a sequential handover. Check mailbox authentication when the
 outbound IP changes, and preserve each worker ID throughout the move.
 The same root can instead run an autoscaling fleet with no public IPv4 address
-on any worker; see [AWS worker fleet](/development/aws-workers/).
+on any worker; see [AWS worker fleet](./aws-workers.mdx).
 
 ## Scale tasks
 
@@ -263,7 +263,7 @@ preserves the narrowly scoped attachment setting described below. A deploy:
 4. Rolls backend, then consumer, forms, tracking and realtime together.
    Each service is watched for a bake (two minutes by default) after it is
    stable.
-5. Starts a [canary rollout](/development/warmblyctl/#fleet) of the worker and
+5. Starts a [canary rollout](./warmblyctl.mdx#fleet) of the worker and
    consumer hosts from the `ops` task. The first host moves alone and the rest
    follow after it has stayed healthy for five minutes by default. Every host
    must then finish the same healthy-uptime bake before the rollout completes.
@@ -303,7 +303,7 @@ Dispatch **Deploy AWS control plane** from the Actions tab:
 caught and put back like a bad release. Change the value in Secrets Manager
 first; the workflow only ever sees version ids. Nodes on worker hosts pick up a
 change to a value they hold once their env refreshes
-([keeping a node's env current](/development/configuration/#keeping-a-nodes-env-current)).
+([keeping a node's env current](./configuration.mdx#keeping-a-nodes-env-current)).
 
 `services` limits a run to some of the five services, and `bake_seconds` changes
 the ECS service bake. `fleet_bake_seconds` sets the healthy uptime required per
@@ -386,7 +386,7 @@ back as primary; a replacement key that may already have sealed or signed
 something stays readable. `status` reports where a rotation stands. Only one key
 rotates at a time.
 
-The [Keys tab](/development/admin-panel/#instance) under Configuration in the
+The [Keys tab](./admin-panel.mdx#instance) under Configuration in the
 admin panel shows the same checks without starting anything.
 
 ### Before the first rotation
@@ -480,7 +480,7 @@ the hops behind it are TLS too: the load balancer reaches each task over HTTPS
 with HTTPS health checks, and the forms and tracking services reach the
 backend's internal API at `https://backend.<namespace>:<target_tls_port>`,
 verifying its certificate. The services read the settings described under
-[TLS listeners](/development/configuration/#tls-listeners).
+[TLS listeners](./configuration.mdx#tls-listeners).
 
 The two hops trust different things. A load balancer does not validate its
 targets' certificates, so forms, tracking and realtime serve a certificate

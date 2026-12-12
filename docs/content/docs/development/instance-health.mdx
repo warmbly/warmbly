@@ -7,7 +7,7 @@ Warmbly reports configuration findings, service reachability and operational mea
 
 ## Setup and health
 
-The page lives in the [admin panel](/development/admin-panel/) on `:5174`, under **Instance > Setup and health**. **Findings** lists configuration findings, **Services** holds per-service reachability probes and the platform mail card, and **Operations** holds read-only operational measurements. It is operator tooling, not a customer dashboard, and every route behind it is gated on a platform admin permission. Tabs support direct links such as `/health?tab=operations`.
+The page lives in the [admin panel](./admin-panel.mdx) on `:5174`, under **Instance > Setup and health**. **Findings** lists configuration findings, **Services** holds per-service reachability probes and the platform mail card, and **Operations** holds read-only operational measurements. It is operator tooling, not a customer dashboard, and every route behind it is gated on a platform admin permission. Tabs support direct links such as `/health?tab=operations`.
 
 Configuration errors and warnings appear on the admin Overview, and the sidebar badge counts those findings. Informational notes do not count toward the badge. If there are no errors or warnings, Findings says **No errors or warnings reported**, not that all checks ran or the instance is healthy. The separate Overview monitoring panel shows operational signals and positive broker queue measurements.
 
@@ -40,7 +40,7 @@ kubectl exec -it deploy/warmbly-backend -- warmblyctl status
 warmblyctl status                                          # bare binary
 ```
 
-`status` is one of nine commands. The rest, including the ones that create an account and reset a password when nobody can sign in, are on the [warmblyctl reference](/development/warmblyctl/).
+`status` is one of nine commands. The rest, including the ones that create an account and reset a password when nobody can sign in, are on the [warmblyctl reference](./warmblyctl.mdx).
 
 ## Health endpoints
 
@@ -63,7 +63,7 @@ Two neighbouring endpoints round out the surface, both under **Instance** in the
 |---|---|---|
 | `GET /admin/instance/config` | `manage_settings` | Every configuration entry with its resolved value, source and restart requirement. Sensitive keys return a fingerprint, never a value |
 | `GET /admin/instance/limits` | `view_analytics` | The effective sending, warmup and rate limits this build compiles in |
-| `GET /admin/instance/update` | `view_analytics` | The running build, the newest release, and the updater's state. Backs the version pill at the foot of the sidebar; see [Updates](/development/updates/) |
+| `GET /admin/instance/update` | `view_analytics` | The running build, the newest release, and the updater's state. Backs the version pill at the foot of the sidebar; see [Updates](./updates.mdx) |
 
 ## Operational monitoring
 
@@ -108,9 +108,9 @@ Aggregate sources collected in one database query, including sync and worker hea
 - A declining unknown-hold count alone does not prove successful sends. Definitive outcomes or nonce-gated retirement of commands that never started can resolve an unknown, but cancellation, deferral and authorized repair keep the mailbox held when another unknown or unresolved outcome conflict remains. Compare task-scoped evidence, not only before-and-after totals.
 - Contradictory definitive results retain the original applied outcome and accounting, record a payload-free conflict outcome, and hold sending without replay. Automatic conflict evidence is separate from operator/provider confirmation. Duplicate results cannot undo a fresh local confirmation of that conflict. Repair and result processing share the same task and mailbox locks so a concurrent conflict cannot disappear during hold recalculation.
 - Workspace archives preserve recovery audit history but reset its local provenance. Imported or older audit history without explicit local provenance cannot execute an operator-confirmed result or lift a conflict hold. Independent authoritative worker results still reconcile unknown sends automatically; only genuinely unresolved evidence needs fresh local administrator/provider confirmation. Two contradictory definitive outcomes are not resolved by choosing whichever arrived last. An upgrade does not infer that historical confirmations originated locally. Recovery-audit rollback is refused while audit rows remain; roll forward instead of deleting evidence to force a downgrade.
-- Normal customer sending, mailbox connection and authentication flows gain no new confirmation step. Administrators handle exceptional uncertain outcomes through the existing scoped recovery API after checking provider evidence; customers do not need to read logs or supply technical task identifiers. Status toggles, credential repair and duplicate results are not shortcuts around another unresolved send. See [send-safety upgrade ordering](/development/send-safety/#conflict-audit-upgrade-ordering) before enabling the audit extension on a mixed-version backend fleet.
+- Normal customer sending, mailbox connection and authentication flows gain no new confirmation step. Administrators handle exceptional uncertain outcomes through the existing scoped recovery API after checking provider evidence; customers do not need to read logs or supply technical task identifiers. Status toggles, credential repair and duplicate results are not shortcuts around another unresolved send. See [send-safety upgrade ordering](./send-safety.mdx#conflict-audit-upgrade-ordering) before enabling the audit extension on a mixed-version backend fleet.
 - Broker lag, pending, ack-pending and redelivered counts are measurements, not attention signals. A live consumer always trails the head a little, so they appear on **Operations** marked **Measured**, and never on Overview or in the attention total. Kafka committed lag excludes uncommitted processing; JetStream pending and acknowledgement-pending are different measurements. Neither is provider-send throughput. Redelivered is not a lifetime retry rate; absent group members can occur during rebalancing. A consumer that stops shows up in the signals it leaves behind, such as unverified send results and aging reservations.
-- Send-safety hold counts cover switched-on mailboxes only, because those are the ones a hold actually stops. An unknown-outcome hold counts once it is ten minutes old, so a send in progress is not reported. Held mailboxes that are switched off are counted separately as information: they send nothing either way and usually wait for their owner to reconnect. Every hold count links to [**Sends > Holds**](/development/send-safety/#from-the-admin-panel), which lists every hold and offers a resolve action on the ones that can take one.
+- Send-safety hold counts cover switched-on mailboxes only, because those are the ones a hold actually stops. An unknown-outcome hold counts once it is ten minutes old, so a send in progress is not reported. Held mailboxes that are switched off are counted separately as information: they send nothing either way and usually wait for their owner to reconnect. Every hold count links to [**Sends > Holds**](./send-safety.mdx#from-the-admin-panel), which lists every hold and offers a resolve action on the ones that can take one.
 - **Unverified send results** counts a send whose outcome is still unknown ten minutes after reservation; a send in progress is not counted. Mailbox send failures leave out failures classified as a recipient rejection. The 24-hour count is **Recovery unverified** only while it is true: it covers switched-on mailboxes with no provider-confirmed send since the failure, so a mailbox that sends again drops out.
 - Counts, affected mailboxes, affected organizations and rows with unknown organization are separate quantities. Metrics and per-worker scopes may overlap. The attention total counts recorded signals, not failed sends or unique customers; do not add metric counts together.
 - Query errors, permission denials, unsupported capability, missing dependencies/schema and timeouts do not produce an all-clear. No sources or no metrics means unknown coverage. Raw provider/connection errors, credentials, payloads and mailbox addresses are not rendered by the monitoring panel.
@@ -140,7 +140,7 @@ For example, an admin may see webhook measurements with `view_organizations` but
 
 One or more of `AUTH_SECRET`, `KMS_LOCAL_MASTER_KEY`, `CREDENTIALS_ENCRYPTION_KEY`, `INTERNAL_API_TOKEN` or `SECRET_KEY_BASE` still holds the value shipped in `docker-compose.yml`. Those values are published in this repository, so anyone can forge a session token or unwrap every organization key.
 
-Generate real values and restart. See [secrets](/development/configuration/#secrets). The backend refuses to boot on a published default once `APP_ENV` is not `dev`, but only the backend does that check: the consumer and every worker start happily on one, which is why this check exists.
+Generate real values and restart. See [secrets](./configuration.mdx#secrets). The backend refuses to boot on a published default once `APP_ENV` is not `dev`, but only the backend does that check: the consumer and every worker start happily on one, which is why this check exists.
 
 ### allow_insecure_defaults
 
@@ -148,19 +148,19 @@ Generate real values and restart. See [secrets](/development/configuration/#secr
 
 ### credentials_key_unset
 
-`CREDENTIALS_ENCRYPTION_KEY` is empty, so mailbox SMTP and IMAP passwords are stored without being sealed. Set a 64 hex character key (`openssl rand -hex 32`) before connecting any mailbox, and back it up: losing it makes connected mailboxes unrecoverable. See [encryption](/development/configuration/#encryption).
+`CREDENTIALS_ENCRYPTION_KEY` is empty, so mailbox SMTP and IMAP passwords are stored without being sealed. Set a 64 hex character key (`openssl rand -hex 32`) before connecting any mailbox, and back it up: losing it makes connected mailboxes unrecoverable. See [encryption](./configuration.mdx#encryption).
 
 ### internal_token_unset
 
-`INTERNAL_API_TOKEN` is empty, so every request to `/api/v1/internal/` is rejected. Workers cannot fetch organization keys and the tracking service cannot resolve click links. Nothing fails at boot, only at runtime. See [workers](/development/configuration/#workers).
+`INTERNAL_API_TOKEN` is empty, so every request to `/api/v1/internal/` is rejected. Workers cannot fetch organization keys and the tracking service cannot resolve click links. Nothing fails at boot, only at runtime. See [workers](./configuration.mdx#workers).
 
 ### trusted_proxies_unset
 
-The request that loaded this page carried an `X-Forwarded-For` header while `TRUSTED_PROXIES` is empty, so Warmbly is recording your proxy's address as the client address. The per IP login limiter, session records, audit rows and API key IP allowlists all read the wrong address. Set `TRUSTED_PROXIES` to your proxy's CIDR. See [network and proxy](/development/configuration/#network-and-proxy).
+The request that loaded this page carried an `X-Forwarded-For` header while `TRUSTED_PROXIES` is empty, so Warmbly is recording your proxy's address as the client address. The per IP login limiter, session records, audit rows and API key IP allowlists all read the wrong address. Set `TRUSTED_PROXIES` to your proxy's CIDR. See [network and proxy](./configuration.mdx#network-and-proxy).
 
 ### captcha_misconfigured
 
-`CAPTCHA_PROVIDER=turnstile` with an empty `TURNSTILE_SECRET` fails every verification, which means nobody can sign in. Set the secret or set `CAPTCHA_PROVIDER=none`. See [captcha](/development/configuration/#captcha).
+`CAPTCHA_PROVIDER=turnstile` with an empty `TURNSTILE_SECRET` fails every verification, which means nobody can sign in. Set the secret or set `CAPTCHA_PROVIDER=none`. See [captcha](./configuration.mdx#captcha).
 
 ### turnstile_bypass_set
 
@@ -168,21 +168,21 @@ The request that loaded this page carried an `X-Forwarded-For` header while `TRU
 
 ### dev_mode_public
 
-`APP_ENV` is not `prod` while `APP_URL` is not a loopback address. Dev mode allows the published default secrets and enables debug logging. Set `APP_ENV=prod`. See [deployment](/development/configuration/#deployment).
+`APP_ENV` is not `prod` while `APP_URL` is not a loopback address. Dev mode allows the published default secrets and enables debug logging. Set `APP_ENV=prod`. See [deployment](./configuration.mdx#deployment).
 
 ### unsafe_webhook_urls
 
-`WARMBLY_ALLOW_UNSAFE_WEBHOOK_URLS=true` lets customer webhooks and operator notification channels point at `http://` and private addresses, which means any workspace member can make the backend reach into your internal network. It is honoured only on a self-hosted or development instance and the check fires only where it takes effect. Unless you need a target on your own network, remove it from the backend's environment and restart. See [webhooks](/guides/webhooks/).
+`WARMBLY_ALLOW_UNSAFE_WEBHOOK_URLS=true` lets customer webhooks and operator notification channels point at `http://` and private addresses, which means any workspace member can make the backend reach into your internal network. It is honoured only on a self-hosted or development instance and the check fires only where it takes effect. Unless you need a target on your own network, remove it from the backend's environment and restart. See [webhooks](../guides/webhooks.mdx).
 
 ### tls_verification_off
 
-`SMTP_TLS_INSECURE_SKIP_VERIFY` or `MAIL_TLS_INSECURE` is on for a self-hosted or development instance, so TLS certificate verification is disabled for platform mail or for mailbox connections. Only legitimate for a relay using a private certificate authority, or the local sandbox. The finding names the variable in effect; unset it and restart to verify certificates again. A mailbox on a server with its own certificate can trust that server through its own [certificate choice](/guides/mailboxes/#servers-with-their-own-certificate) instead.
+`SMTP_TLS_INSECURE_SKIP_VERIFY` or `MAIL_TLS_INSECURE` is on for a self-hosted or development instance, so TLS certificate verification is disabled for platform mail or for mailbox connections. Only legitimate for a relay using a private certificate authority, or the local sandbox. The finding names the variable in effect; unset it and restart to verify certificates again. A mailbox on a server with its own certificate can trust that server through its own [certificate choice](../guides/mailboxes.mdx#servers-with-their-own-certificate) instead.
 
-`MAIL_TLS_INSECURE` or `SMTP_TLS_INSECURE_SKIP_VERIFY` set on hosted production has no effect, and the check reports it at Info so the variable can be removed. Mailbox and platform relay certificates are verified there; a mailbox on a server with a self-signed or private certificate is trusted through its own [certificate choice](/guides/mailboxes/#servers-with-their-own-certificate), which pins that server's certificate.
+`MAIL_TLS_INSECURE` or `SMTP_TLS_INSECURE_SKIP_VERIFY` set on hosted production has no effect, and the check reports it at Info so the variable can be removed. Mailbox and platform relay certificates are verified there; a mailbox on a server with a self-signed or private certificate is trusted through its own [certificate choice](../guides/mailboxes.mdx#servers-with-their-own-certificate), which pins that server's certificate.
 
 ### twofa_secret_short
 
-`TWOFA_SECRET` is set to a value shorter than 32 characters. It seals every enrolled TOTP secret, so it should be as strong as `AUTH_SECRET`. A self-hosted or development instance keeps starting and logs a warning at boot; hosted production refuses to start. Generate a replacement with `warmblyctl keys generate TWOFA_SECRET`, move the current value into `TWOFA_READ_SECRETS`, restart, then run [`warmblyctl keys reseal --apply`](/development/warmblyctl/#keys) so existing enrollments keep working.
+`TWOFA_SECRET` is set to a value shorter than 32 characters. It seals every enrolled TOTP secret, so it should be as strong as `AUTH_SECRET`. A self-hosted or development instance keeps starting and logs a warning at boot; hosted production refuses to start. Generate a replacement with `warmblyctl keys generate TWOFA_SECRET`, move the current value into `TWOFA_READ_SECRETS`, restart, then run [`warmblyctl keys reseal --apply`](./warmblyctl.mdx#keys) so existing enrollments keep working.
 
 ## URLs and reachability
 
@@ -190,7 +190,7 @@ The dashboard, API and admin panel may use different hosts. `APP_URL` names the 
 
 ### app_url_unset
 
-`APP_URL` and `FRONTEND_BASE_URL` are both empty, so password reset, invitation and setup links are being built against `https://app.warmbly.com`. Those links go to the hosted service, not to your instance, and a live reset token in one of them leaves your deployment. Set `APP_URL` to your dashboard origin. See [addresses](/development/configuration/#addresses).
+`APP_URL` and `FRONTEND_BASE_URL` are both empty, so password reset, invitation and setup links are being built against `https://app.warmbly.com`. Those links go to the hosted service, not to your instance, and a live reset token in one of them leaves your deployment. Set `APP_URL` to your dashboard origin. See [addresses](./configuration.mdx#addresses).
 
 ### app_url_insecure
 
@@ -202,7 +202,7 @@ An origin that talks to the API is not in the resolved CORS list, so the browser
 
 ### api_public_url_unset_oidc
 
-`OIDC_ISSUER_URL` is set while both `API_PUBLIC_URL` and `OIDC_REDIRECT_URL` are empty, so there is no redirect URL and the single sign-on path is disabled. Set `API_PUBLIC_URL` to this backend's public base. See [single sign-on](/development/accounts-and-access/#single-sign-on).
+`OIDC_ISSUER_URL` is set while both `API_PUBLIC_URL` and `OIDC_REDIRECT_URL` are empty, so there is no redirect URL and the single sign-on path is disabled. Set `API_PUBLIC_URL` to this backend's public base. See [single sign-on](./accounts-and-access.mdx#single-sign-on).
 
 ### oidc_discovery_failed
 
@@ -222,7 +222,7 @@ Neither `APP_ORIGIN` nor a usable `APP_URL` is set, so the mailbox OAuth callbac
 
 `MAIL_TRANSPORT=log` writes every message to the backend log instead of delivering it. Login codes, password resets, team invitations and notification digests will never arrive.
 
-Invitations still work: copy the invite link from **Settings > Members** and send it yourself. See [without a mail relay](/development/accounts-and-access/#without-a-mail-relay). To fix it properly, point `MAIL_TRANSPORT` at a relay. See [platform mail](/development/configuration/#platform-mail).
+Invitations still work: copy the invite link from **Settings > Members** and send it yourself. See [without a mail relay](./accounts-and-access.mdx#without-a-mail-relay). To fix it properly, point `MAIL_TRANSPORT` at a relay. See [platform mail](./configuration.mdx#platform-mail).
 
 ### mail_preflight_failed
 
@@ -238,23 +238,23 @@ Platform mail is sent from a registered domain that differs from the dashboard's
 
 ### login_code_demoted
 
-`AUTH_LOGIN_CODE=always` was demoted to `new_device` at boot because the transport does not deliver. Otherwise nobody could ever complete a login. See [login codes](/development/accounts-and-access/#login-codes).
+`AUTH_LOGIN_CODE=always` was demoted to `new_device` at boot because the transport does not deliver. Otherwise nobody could ever complete a login. See [login codes](./accounts-and-access.mdx#login-codes).
 
 ## Updates
 
 ### update_available
 
-A newer Warmbly exists: a release on the configured channel is newer than the running build, or the checkout is behind its branch. The message names both versions and how to apply it. With the updater running, the version pill at the foot of the sidebar has an **Update and restart** button; without it, `git pull && make up`. See [Updates](/development/updates/).
+A newer Warmbly exists: a release on the configured channel is newer than the running build, or the checkout is behind its branch. The message names both versions and how to apply it. With the updater running, the version pill at the foot of the sidebar has an **Update and restart** button; without it, `git pull && make up`. See [Updates](./updates.mdx).
 
 ### updater_unreachable
 
-`UPDATER_URL` is set but nothing answers there, so the update button cannot work. Start the updater (the `updater` compose profile, or the systemd unit on a bare-metal host), fix the address, or remove the variable to update by hand. See [enabling the updater](/development/updates/#enabling-the-updater).
+`UPDATER_URL` is set but nothing answers there, so the update button cannot work. Start the updater (the `updater` compose profile, or the systemd unit on a bare-metal host), fix the address, or remove the variable to update by hand. See [enabling the updater](./updates.mdx#enabling-the-updater).
 
 ## Accounts and access
 
 ### registration_mode
 
-Always reported as information, with a description of the active mode. `DISABLE_REGISTRATION=false` means public signup is open, not disabled. `invite_only` closes public signup while keeping invitations enabled; signup from an invitation also requires `access.allow_invited_signup`. `true` closes signups and invitations. If `SSO_AUTO_PROVISION=true`, the note also explains that verified single sign-on identities can provision accounts independently of this mode. See [registration modes](/development/accounts-and-access/#registration-modes).
+Always reported as information, with a description of the active mode. `DISABLE_REGISTRATION=false` means public signup is open, not disabled. `invite_only` closes public signup while keeping invitations enabled; signup from an invitation also requires `access.allow_invited_signup`. `true` closes signups and invitations. If `SSO_AUTO_PROVISION=true`, the note also explains that verified single sign-on identities can provision accounts independently of this mode. See [registration modes](./accounts-and-access.mdx#registration-modes).
 
 ### no_sign_in_method
 
@@ -262,7 +262,7 @@ Always reported as information, with a description of the active mode. `DISABLE_
 
 ### google_sign_in_incomplete
 
-Some of the Google sign-in configuration is set and some is missing, so the button is not shown. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both required, and the callback needs a redirect URI, which derives from `API_PUBLIC_URL` when `GOOGLE_REDIRECT_URI` is unset. The same check warns when the redirect URI points at the dashboard: it is served by the API. See [sign-in methods](/development/accounts-and-access/#sign-in-methods).
+Some of the Google sign-in configuration is set and some is missing, so the button is not shown. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both required, and the callback needs a redirect URI, which derives from `API_PUBLIC_URL` when `GOOGLE_REDIRECT_URI` is unset. The same check warns when the redirect URI points at the dashboard: it is served by the API. See [sign-in methods](./accounts-and-access.mdx#sign-in-methods).
 
 ### apple_sign_in_incomplete
 
@@ -270,19 +270,19 @@ The same for Sign in with Apple, which needs `APPLE_APP_ID` (the Services ID), `
 
 ### single_platform_admin
 
-Exactly one account holds **Grant admin access**. Read-only or operational admins do not provide a backup for granting access. This is a recovery advisory, not a broken instance. Add a trusted second admin with that permission from **Accounts > Admins** (the finding links there when you have permission), or recover with `warmblyctl user grant-admin`. See [platform admins](/development/accounts-and-access/#platform-admins).
+Exactly one account holds **Grant admin access**. Read-only or operational admins do not provide a backup for granting access. This is a recovery advisory, not a broken instance. Add a trusted second admin with that permission from **Accounts > Admins** (the finding links there when you have permission), or recover with `warmblyctl user grant-admin`. See [platform admins](./accounts-and-access.mdx#platform-admins).
 
 ### bootstrap_password_still_set
 
-`WARMBLY_BOOTSTRAP_PASSWORD` is still in this deployment's environment. It is read only while the users table is empty, so it now does nothing except leave a plaintext password where `docker inspect` can read it. Remove it. See [first owner](/development/accounts-and-access/#first-owner).
+`WARMBLY_BOOTSTRAP_PASSWORD` is still in this deployment's environment. It is read only while the users table is empty, so it now does nothing except leave a plaintext password where `docker inspect` can read it. Remove it. See [first owner](./accounts-and-access.mdx#first-owner).
 
 ### setup_link_outstanding
 
-The instance has no accounts and a single-use setup link is live. Find it with `make claim`, or print a fresh one with `warmblyctl setup-link`. See [first run](/development/first-run/).
+The instance has no accounts and a single-use setup link is live. Find it with `make claim`, or print a fresh one with `warmblyctl setup-link`. See [first run](./first-run.mdx).
 
 ### expired_invitations
 
-Some invitations have expired. They cannot be accepted and are no longer visible in the dashboard, but they do not block new invitations: re-inviting the same address replaces the expired row. Admins with `manage_organizations` can use **Remove expired invitations** on the finding, confirm removal across all workspaces, and refresh the checks automatically. Only already-expired records are deleted; active invitations, users and workspace membership stay unchanged. The cleanup is recorded in the admin audit log. See [invitations](/development/accounts-and-access/#invitations).
+Some invitations have expired. They cannot be accepted and are no longer visible in the dashboard, but they do not block new invitations: re-inviting the same address replaces the expired row. Admins with `manage_organizations` can use **Remove expired invitations** on the finding, confirm removal across all workspaces, and refresh the checks automatically. Only already-expired records are deleted; active invitations, users and workspace membership stay unchanged. The cleanup is recorded in the admin audit log. See [invitations](./accounts-and-access.mdx#invitations).
 
 ## Workers
 
@@ -290,7 +290,7 @@ Some invitations have expired. They cannot be accepted and are no longer visible
 
 No worker has checked in for more than five minutes while mailboxes are assigned to workers, so nothing is being sent or synced.
 
-Check the worker process is running, then check `ENCRYPTED_KEYS_BACKEND_URL` and `ENCRYPTED_KEYS_WORKER_TOKEN`: an empty value lets the worker start, subscribe and never register, with no log line to tell you. See [workers](/development/configuration/#workers).
+Check the worker process is running, then check `ENCRYPTED_KEYS_BACKEND_URL` and `ENCRYPTED_KEYS_WORKER_TOKEN`: an empty value lets the worker start, subscribe and never register, with no log line to tell you. See [workers](./configuration.mdx#workers).
 
 ### tracking_domain_shares_brand
 
@@ -300,13 +300,13 @@ Use a separate registered domain for tracking, and move workspaces onto their ow
 
 ### fleet_infra_unreachable
 
-Nodes are checking in from more than one machine, and `NATS_URL`, `REDIS` or `ENCRYPTED_KEYS_BACKEND_URL` still names a host that only resolves here, such as a compose service name or loopback. A joining node inherits those values verbatim, so it enrols, keeps heartbeating over HTTP, and reaches neither the bus nor the cache. The fleet looks healthy the whole time, which is why this is a check rather than a log line. See [split deployment](/development/split-deployment/).
+Nodes are checking in from more than one machine, and `NATS_URL`, `REDIS` or `ENCRYPTED_KEYS_BACKEND_URL` still names a host that only resolves here, such as a compose service name or loopback. A joining node inherits those values verbatim, so it enrols, keeps heartbeating over HTTP, and reaches neither the bus nor the cache. The fleet looks healthy the whole time, which is why this is a check rather than a log line. See [split deployment](./split-deployment.mdx).
 
 More than one machine is read as more than one distinct address among live nodes, so scaled replicas on a single host do not trigger it.
 
 ### codec_registry
 
-`CODEC_PROVIDER` is `avro` and `SCHEMA_REGISTRY_URL` is empty. Avro resolves every event against a registry, so there is nothing to encode against. Set it, or set `CODEC_PROVIDER=json`, which needs no registry. See [event bus](/development/configuration/#event-bus).
+`CODEC_PROVIDER` is `avro` and `SCHEMA_REGISTRY_URL` is empty. Avro resolves every event against a registry, so there is nothing to encode against. Set it, or set `CODEC_PROVIDER=json`, which needs no registry. See [event bus](./configuration.mdx#event-bus).
 
 ## Database
 
@@ -330,7 +330,7 @@ ON CONFLICT (id) DO NOTHING;
 
 ### redis_unreachable
 
-Redis is not reachable. Rate limits, the organization key cache, the realtime bridge and the first-run setup token are all down. See [cache](/development/configuration/#cache).
+Redis is not reachable. Rate limits, the organization key cache, the realtime bridge and the first-run setup token are all down. See [cache](./configuration.mdx#cache).
 
 ## Realtime
 
@@ -344,11 +344,11 @@ A reachable realtime service that still leaves the dashboard dead has a differen
 
 ### blob_root_missing
 
-`BLOB_PROVIDER=filesystem` and `BLOB_FS_ROOT` is unset, missing or not writable, so email bodies, attachments and avatars cannot be stored. The check writes and deletes a probe file to prove the path is usable. The backend, the consumer and every worker on the host must share that path. See [storage](/development/configuration/#storage).
+`BLOB_PROVIDER=filesystem` and `BLOB_FS_ROOT` is unset, missing or not writable, so email bodies, attachments and avatars cannot be stored. The check writes and deletes a probe file to prove the path is usable. The backend, the consumer and every worker on the host must share that path. See [storage](./configuration.mdx#storage).
 
 ### fleet_blobs_not_shared
 
-`BLOB_PROVIDER=filesystem` while nodes check in from more than one machine. A worker reads the message body the backend wrote, so a node that does not share this filesystem cannot send, and nothing says so until the last step of a send. Move to `BLOB_PROVIDER=s3` with a bucket both sides reach. See [split deployment](/development/split-deployment/).
+`BLOB_PROVIDER=filesystem` while nodes check in from more than one machine. A worker reads the message body the backend wrote, so a node that does not share this filesystem cannot send, and nothing says so until the last step of a send. Move to `BLOB_PROVIDER=s3` with a bucket both sides reach. See [split deployment](./split-deployment.mdx).
 
 ## What each service needs to be healthy
 
@@ -363,7 +363,7 @@ A reachable realtime service that still leaves the dashboard dead has a differen
 
 ## See also
 
-- [Configuration reference](/development/configuration/) for every variable named here, including the [realtime](/development/configuration/#realtime-service) and [tracking](/development/configuration/#tracking-service) variables no check reads
-- [Accounts and access](/development/accounts-and-access/) for the access checks
-- [warmblyctl](/development/warmblyctl/) for `status` and every other operator command
-- [Troubleshooting](/development/troubleshooting/) for symptoms that do not come from a check
+- [Configuration reference](./configuration.mdx) for every variable named here, including the [realtime](./configuration.mdx#realtime-service) and [tracking](./configuration.mdx#tracking-service) variables no check reads
+- [Accounts and access](./accounts-and-access.mdx) for the access checks
+- [warmblyctl](./warmblyctl.mdx) for `status` and every other operator command
+- [Troubleshooting](./troubleshooting.mdx) for symptoms that do not come from a check

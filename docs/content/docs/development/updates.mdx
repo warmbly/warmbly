@@ -9,7 +9,7 @@ How "fetched" happens depends on how the instance was installed, and the updater
 
 | Mode | For | What an update is |
 |---|---|---|
-| `image` | An install from [`install.sh`](/development/install/) | Pin the new tag in `.env`, `docker compose pull`, recreate. Nothing is built |
+| `image` | An install from [`install.sh`](./install.mdx) | Pin the new tag in `.env`, `docker compose pull`, recreate. Nothing is built |
 | `compose` | A git clone | `git pull`, `docker compose build`, recreate |
 | `command` | Anything else | `git pull`, then a build-and-restart script of your own |
 
@@ -102,7 +102,7 @@ If the updater's own image changed, it recreates itself last, after the outcome 
 
 The dialog streams the log. Close it and the pill keeps following the job; reload the page and the pill picks the job up again. When the backend answers with a new build, a toast says which version is now running and every list refreshes.
 
-Migrations are forward-only, so an update never needs to be rolled back to be safe with data in place. Read [backing up](/development/deployment-guide/#backing-up) anyway: a backup before an update is the one you are glad to have.
+Migrations are forward-only, so an update never needs to be rolled back to be safe with data in place. Read [backing up](./deployment-guide.mdx#backing-up) anyway: a backup before an update is the one you are glad to have.
 
 <Callout type="warn" title="The updater holds the docker socket">
 The updater mounts `/var/run/docker.sock`, which is root on the host. That is why on a clone it lives behind the `updater` compose profile, and why in every install it answers only to a bearer token the backend holds, on the compose network, with no published port. The backend gates the button on an admin permission and audits it. If any of that is more trust than the host should extend, leave the profile off and update by hand.
@@ -138,7 +138,7 @@ To update by hand instead: `make upgrade` (a fast-forward pull, then `make up`).
 
 ### Without Docker
 
-On a [bare-metal install](/development/bare-metal/) the updater is a systemd unit that runs `scripts/upgrade-bare-metal.sh` after pulling. The script builds every artifact this host runs as the checkout's owner, then hands off to one privileged installer, `warmbly-install-release`, which copies the artifacts into `/opt/warmbly`, keeps each frontend's `config.js`, restarts the backend first and the rest once it answers.
+On a [bare-metal install](./bare-metal.mdx) the updater is a systemd unit that runs `scripts/upgrade-bare-metal.sh` after pulling. The script builds every artifact this host runs as the checkout's owner, then hands off to one privileged installer, `warmbly-install-release`, which copies the artifacts into `/opt/warmbly`, keeps each frontend's `config.js`, restarts the backend first and the rest once it answers.
 
 ```bash
 cd /opt/warmbly/src
@@ -211,11 +211,11 @@ The updater's own API (`GET /status`, `POST /check`, `POST /update`) is bearer-a
 
 ## Findings
 
-Two [instance health](/development/instance-health/) checks belong to this page:
+Two [instance health](./instance-health.mdx) checks belong to this page:
 
 - `update_available` (info): a newer version exists, with the version and how to apply it.
 - `updater_unreachable` (warning): `UPDATER_URL` is set but nothing answers there, so the button cannot work. Start the updater, fix the address, or remove the variable to update by hand.
 
 ## Workers on other machines
 
-This page is about the control plane. Remote workers installed from the panel keep their own daily self-update timer and the **Pull latest and restart** action on the worker's page; see [day-2 operations](/development/deployment-guide/#day-2-operations).
+This page is about the control plane. Remote workers installed from the panel keep their own daily self-update timer and the **Pull latest and restart** action on the worker's page; see [day-2 operations](./deployment-guide.mdx#day-2-operations).

@@ -46,7 +46,7 @@ Watch the results appear on the test as each seed syncs its copy.
 - Every copy is a real send, charged to the sending mailbox's daily campaign limit.
 - A copy not seen within 120 minutes of being sent is marked never arrived.
 - On the hosted product, a paid plan gets `40` free tests a month on the shared panel by default, then `$0.50` per test from the workspace balance at the default prices. A trial gets `3`.
-- The [Partnership plan](/guides/partnership/) can run tests too, with the same free tests as a paid plan. It has no balance to pay for more, so past them a test waits for the next month.
+- The [Partnership plan](./partnership.mdx) can run tests too, with the same free tests as a paid plan. It has no balance to pay for more, so past them a test waits for the next month.
 - Tests on your own seed inboxes are never counted and never cost anything.
 - One test is noise. Look for a pattern across several tests and providers.
 
@@ -54,7 +54,7 @@ Watch the results appear on the test as each seed syncs its copy.
 
 ## What a placement test is and who can run one
 
-Browsing filters, searches and view choices are [remembered in your browser tab](/guides/browsing/) across refreshes and navigation, separately for each user and workspace.
+Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
 A placement test answers one question before your prospects do: when this mailbox sends this email, where does it land? Warmbly sends a copy from a real mailbox of yours to a panel of seed inboxes spread across providers, then reads each seed's mail to see whether the copy reached the primary inbox, a Gmail tab, spam, or nowhere at all.
 
@@ -96,7 +96,7 @@ When you test a campaign step, the copy renders for the campaign's first lead un
 
 Nothing is added to the message for the test's sake: no marker in the subject, no special header, no hidden text. Each copy is found again by its Message-ID, so what the seed's filter judges is exactly what a prospect would receive.
 
-The test also runs the same [content check](/guides/campaigns/#content-checks) the campaign editor uses and shows its score and issues next to the results.
+The test also runs the same [content check](./campaigns.mdx#content-checks) the campaign editor uses and shows its score and issues next to the results.
 
 ### Sent one at a time from the real mailbox
 
@@ -129,7 +129,7 @@ A test runs against one panel of seed inboxes:
 |-------|-------------|-----------|
 | **Shared panel** | The panel the instance operator runs for every workspace (`instance` in the API). On the hosted product this is Warmbly's own | Whenever the operator has put seed inboxes on it. On a self-hosted instance, an administrator adds them from the admin panel |
 | **Your seed inboxes** | Mailboxes of your own workspace that you marked as seeds (`workspace` in the API) | Once you mark at least one |
-| **Warmbly Cloud panel** | Warmbly Cloud's panel (`cloud` in the API) | Only on a self-hosted instance [linked to Warmbly Cloud](/guides/warmbly-cloud/#placement-tests-on-warmbly-clouds-seed-panel) |
+| **Warmbly Cloud panel** | Warmbly Cloud's panel (`cloud` in the API) | Only on a self-hosted instance [linked to Warmbly Cloud](./warmbly-cloud.mdx#placement-tests-on-warmbly-clouds-seed-panel) |
 
 The page shows each panel's seed count and its mix of providers, and says why a panel is unavailable when it is.
 
@@ -215,11 +215,11 @@ On the hosted product, every workspace gets free tests on the shared panel each 
 | Workspace | Free tests per month | After that |
 |-----------|----------------------|------------|
 | On a free trial | `3` | Wait for next month, or upgrade |
-| On a paid plan | `40` | `$0.50` per test from the [balance](/guides/ai-credits/) |
+| On a paid plan | `40` | `$0.50` per test from the [balance](./ai-credits.mdx) |
 
 These are the defaults, and the operator can change both numbers and the price. The price is the operator's placement test price plus the markup (`$0.40` plus 25% by default), and a price of `0` turns paid tests off. The month is the calendar month in UTC. A tracking comparison counts as two tests. The placement tests page shows how many free tests you have used, and the new-test dialog says which free test a test uses.
 
-**A paid test never starts without you agreeing to its price.** Once the free tests are used up, the dialog shows what the test costs and your balance, and you tick **Pay $0.50 for this test** before it can start; the button repeats the price. Through the API the same agreement is `max_usd`, the most you agree to pay in dollars; a price above it (because the last free test went to a teammate in the meantime, say) is refused with `placement_quota_exceeded`, naming the price, and nothing is charged. The price is drawn from the balance like any other spend, monthly allowance first and money you added after, and your [spend limits](/guides/ai-credits/#spend-limits) apply. The charge is logged as **Placement test** in the balance history.
+**A paid test never starts without you agreeing to its price.** Once the free tests are used up, the dialog shows what the test costs and your balance, and you tick **Pay $0.50 for this test** before it can start; the button repeats the price. Through the API the same agreement is `max_usd`, the most you agree to pay in dollars; a price above it (because the last free test went to a teammate in the meantime, say) is refused with `placement_quota_exceeded`, naming the price, and nothing is charged. The price is drawn from the balance like any other spend, monthly allowance first and money you added after, and your [spend limits](./ai-credits.mdx#spend-limits) apply. The charge is logged as **Placement test** in the balance history.
 
 - **A test that delivers nothing is refunded.** When no copy of a paid test left the sender (the worker was offline, or you cancelled before the first copy went out), its price goes back to the part of the balance it came from, logged as **Placement test refund**, and it stops counting against your spend limits. Allowance that has reset since the charge is not returned, because it would have expired with the reset. A free test that ended that way does not use up a free test either.
 - **A comparison with one free test left** uses the free test for one half and pays for the other.
@@ -247,7 +247,7 @@ Each run tests the campaign's first email step that has both a subject and a bod
 
 A monitor only tests a campaign that is running. When a run cannot start (the campaign is paused, none of its mailboxes is connected, the allowance is used, or the mailbox has too little of its daily limit left), the monitor records why and tries again a day later rather than a whole interval later. Its tests count against the monthly allowance and the mailbox's daily limit like any other.
 
-**When a monitor's test lands below its threshold**, everyone in the workspace who can view campaigns gets a **Placement monitor alert**, with the result and a link to the test. With **Pause on alert** on, the campaign is also paused automatically, with the reason in its activity log. Like every [auto-pause](/guides/campaigns/#auto-pause-guardrails), it does not resume on its own: find out what changed, then start the campaign again yourself.
+**When a monitor's test lands below its threshold**, everyone in the workspace who can view campaigns gets a **Placement monitor alert**, with the result and a link to the test. With **Pause on alert** on, the campaign is also paused automatically, with the reason in its activity log. Like every [auto-pause](./campaigns.mdx#auto-pause-guardrails), it does not resume on its own: find out what changed, then start the campaign again yourself.
 
 </Fold>
 
@@ -339,7 +339,7 @@ A placement test is a signal, not a verdict. Read it with its limits in mind:
 - **Compare over several tests and providers.** Test more than one sending mailbox, repeat the test on another day, and look for a pattern: a single provider going bad usually points at authentication or content at that provider, while every provider going bad points at the sender.
 - **Never arrived is its own signal.** A copy can go missing because the provider dropped or delayed it, or because the seed had not synced it yet. One missing copy means little; most copies missing at one provider usually means that provider is refusing or deferring your mail.
 
-Tests also feed the seed placement figures on the [Deliverability](/guides/deliverability/#the-dashboard) page, which roll every test in the window up by provider.
+Tests also feed the seed placement figures on the [Deliverability](./deliverability.mdx#the-dashboard) page, which roll every test in the window up by provider.
 
 </Fold>
 
@@ -352,7 +352,7 @@ Tests also feed the seed placement figures on the [Deliverability](/guides/deliv
 | Placement test finished | Whoever started the test by hand, once every copy has a verdict. A tracking comparison reports once, with both halves. For a batch, whoever started it, once, when the whole batch ends | On, in-app and push, no email |
 | Placement monitor alert | Everyone who can view campaigns, when a monitor's test lands below its threshold | On, including email |
 
-Both open the test, or the batch. Change them under **Settings > Notifications**; see [notifications](/guides/notifications/).
+Both open the test, or the batch. Change them under **Settings > Notifications**; see [notifications](./notifications.mdx).
 
 </Fold>
 
@@ -381,7 +381,7 @@ Both open the test, or the batch. Change them under **Settings > Notifications**
 
 ## Moving a workspace
 
-Placement tests and their results travel in a [workspace export](/guides/workspace-export-import/) as a record, under Delivery events (without what a paid test cost, since the balance does not travel), and so do placement batches with their mailboxes and results. A batch still running when it is exported arrives cancelled, so the destination never starts sending it. Campaign placement monitors travel with the campaigns. Which mailboxes are seed inboxes does not travel, so mark them again on the destination. A test that is still sending leaves its unsent copies behind.
+Placement tests and their results travel in a [workspace export](./workspace-export-import.mdx) as a record, under Delivery events (without what a paid test cost, since the balance does not travel), and so do placement batches with their mailboxes and results. A batch still running when it is exported arrives cancelled, so the destination never starts sending it. Campaign placement monitors travel with the campaigns. Which mailboxes are seed inboxes does not travel, so mark them again on the destination. A test that is still sending leaves its unsent copies behind.
 
 </Fold>
 

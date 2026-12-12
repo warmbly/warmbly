@@ -45,7 +45,7 @@ The summary turns into the setup as it happens. The new mailboxes appear on **Ma
 
 ## Good to know
 
-- Buying needs a Warmbly plan. Without one, the buy page offers the plans instead of the checkout. See [billing](/guides/billing/).
+- Buying needs a Warmbly plan. Without one, the buy page offers the plans instead of the checkout. See [billing](./billing.mdx).
 - Domains are sold at cost. Mailboxes are $3 per mailbox per month, Google or Microsoft alike, $2.80 on the Agency plan and $2.50 on Agency Pro.
 - If a provider cannot take new mailboxes when you order, the order fails before anything is charged, or is refunded in full if it was already charged, and you can order those mailboxes from the other provider.
 - New mailbox orders can be paused for a short while. The buy page says so up front, and you can still buy domains on their own until mailboxes are available again. When only one provider is paused, the provider picker shows it greyed out with "Paused for now, back soon", and the other one stays available.
@@ -92,7 +92,7 @@ Type your brand or a keyword. The exact name comes first, marked **Exact match**
 
 Buy two or three domains per brand rather than one, with about three mailboxes on each. Cold outreach is safer spread across many mailboxes sending a modest amount each than concentrated on a few, and spreading those mailboxes across domains means a problem with one domain's reputation or records does not stop the others. Keep your main company domain out of cold outreach entirely; the bare domain of each new one can forward visitors to your website.
 
-Neither the number of domains nor how they are named guarantees inbox placement. Mailbox providers judge each sender on how its mail is received, so new mailboxes still need warmup and a gradual start. See [deliverability](/guides/deliverability/).
+Neither the number of domains nor how they are named guarantees inbox placement. Mailbox providers judge each sender on how its mail is received, so new mailboxes still need warmup and a gradual start. See [deliverability](./deliverability.mdx).
 
 </Fold>
 
@@ -223,7 +223,7 @@ Every new mailbox gets a signature, chosen under **Customize** in **Signature**:
 
 - **Default** signs with the mailbox's full name, `{{.Sender.Name}}`.
 - **None** buys the mailboxes without a signature.
-- **Custom** opens the mailbox signature editor. Write the signature once and use **Insert placeholder** for the sender fields: `{{.Sender.FirstName}}`, `{{.Sender.LastName}}`, `{{.Sender.Name}}` and `{{.Sender.Email}}`. They are the same placeholders as a [signature on many mailboxes](/guides/mailboxes/#one-signature-on-many-mailboxes), filled in the same way, and anything else in double braces, such as a contact field, is flagged and sent exactly as written.
+- **Custom** opens the mailbox signature editor. Write the signature once and use **Insert placeholder** for the sender fields: `{{.Sender.FirstName}}`, `{{.Sender.LastName}}`, `{{.Sender.Name}}` and `{{.Sender.Email}}`. They are the same placeholders as a [signature on many mailboxes](./mailboxes.mdx#one-signature-on-many-mailboxes), filled in the same way, and anything else in double braces, such as a contact field, is flagged and sent exactly as written.
 
 A preview shows the signature filled in for the first mailbox in the order. When you pay, each mailbox gets its own finished signature, with its sender's name and its own address.
 
@@ -247,11 +247,11 @@ The admin mailbox carries an **Admin** badge in its **Subscription** card, with 
 
 ## Paying
 
-Every store charge is automatic. The order is paid from money you added to the workspace balance, and when that does not cover it, Warmbly charges your saved card in the same step and adds that to the balance first. The card is charged at least $10 (or your automatic reload amount, when that is larger), so a $3 shortfall adds $10: $3 pays the order and $7 stays on the balance for the next charge. Fewer, larger card charges keep card fees down. Checkout shows this before you pay: the balance before and after the order (for example **Balance $0.00 → short $3.00**), and a line such as "Your balance is short by $3.00. Add $10 and the order goes through at once, leaving $7.00 on your balance." You never need to top up the balance or turn on automatic reload first. When the balance covers the order, **Pay** reads **Pay $3.00 from balance** and no card is charged. When it is short and a card is saved, a chip such as **Add $100 instead** rounds the top-up up to a larger amount, which then stays on the balance. That is a balance top-up, so it carries the 3% processing fee, which the summary shows; a store charge that only pays the order carries no fee. Automatic reload also adds the fee to each reload (see [balance and usage](/guides/ai-credits/#adding-money-and-your-saved-card)).
+Every store charge is automatic. The order is paid from money you added to the workspace balance, and when that does not cover it, Warmbly charges your saved card in the same step and adds that to the balance first. The card is charged at least $10 (or your automatic reload amount, when that is larger), so a $3 shortfall adds $10: $3 pays the order and $7 stays on the balance for the next charge. Fewer, larger card charges keep card fees down. Checkout shows this before you pay: the balance before and after the order (for example **Balance $0.00 → short $3.00**), and a line such as "Your balance is short by $3.00. Add $10 and the order goes through at once, leaving $7.00 on your balance." You never need to top up the balance or turn on automatic reload first. When the balance covers the order, **Pay** reads **Pay $3.00 from balance** and no card is charged. When it is short and a card is saved, a chip such as **Add $100 instead** rounds the top-up up to a larger amount, which then stays on the balance. That is a balance top-up, so it carries the 3% processing fee, which the summary shows; a store charge that only pays the order carries no fee. Automatic reload also adds the fee to each reload (see [balance and usage](./ai-credits.mdx#adding-money-and-your-saved-card)).
 
 Store charges come only from money you added to the balance, or from your card. The monthly AI allowance your plan includes pays for AI usage and never for domains or mailboxes, so a workspace with allowance left and nothing added pays the store by card. Checkout shows the money you added as the balance it pays from. Without a saved card, **Add $10 and pay** takes you to Stripe's page to add the card (with any 3-D Secure check your bank asks for there), and when you come back the order is placed for you at the total you saw. The card stays saved for the monthly charges. If a price changed meanwhile, the new total is shown and waits for you to pay.
 
-Paying asks for a recent sign-in, like other changes that move money. See [balance and usage](/guides/ai-credits/) for how the balance and the saved card work.
+Paying asks for a recent sign-in, like other changes that move money. See [balance and usage](./ai-credits.mdx) for how the balance and the saved card work.
 
 Registering a domain needs a registrant: the person or company the domain is registered to, with an address and phone number. Warmbly fills it in from your billing details and your account and saves it with your first order, without asking. Only when the registry needs something those do not have (a phone number or a street address, say) does the summary ask, listing just the missing fields; a field the registry did not accept is marked there too. Pick the country by name (searching by name, code or a common name such as UK or USA works). Type the phone number the way you normally write it, with spaces, dashes or brackets, or in the national format of the chosen country; the field shows the form it is saved in, such as "Saved as +44.2071234567".
 
@@ -284,7 +284,7 @@ On a [domain you already own](#a-domain-you-already-own) there is nothing to reg
 
 ## Connected automatically, with warmup on
 
-Purchased mailboxes connect without a password or a sign-in screen. Warmbly is given access to them during setup, the same way an [admin grant](/guides/mailbox-import/#connect-a-whole-google-workspace-domain) gives it access to a whole domain. On the rare domain where that is not possible, Warmbly connects the mailbox over IMAP and SMTP with credentials it receives once and stores encrypted.
+Purchased mailboxes connect without a password or a sign-in screen. Warmbly is given access to them during setup, the same way an [admin grant](./mailbox-import.mdx#connect-a-whole-google-workspace-domain) gives it access to a whole domain. On the rare domain where that is not possible, Warmbly connects the mailbox over IMAP and SMTP with credentials it receives once and stores encrypted.
 
 ### Microsoft 365 approval
 
@@ -302,13 +302,13 @@ If Microsoft does not answer, Warmbly retries the background approval a few minu
 
 Either way the approval is the standard Microsoft 365 admin consent for Warmbly's app, with the permissions to read and send mail and to list the account's users. You can remove it at any time in the Microsoft Entra admin center under **Enterprise applications**, which stops Warmbly from reaching the mailboxes.
 
-Warmup is turned on for each new mailbox with your workspace's default warmup settings, where your plan includes warmup, and each mailbox's sender name is set from its first and last name, and its [signature](#signatures) from the order. A new mailbox should warm for a few weeks before it carries cold campaigns; see [warmup](/guides/warmup/).
+Warmup is turned on for each new mailbox with your workspace's default warmup settings, where your plan includes warmup, and each mailbox's sender name is set from its first and last name, and its [signature](#signatures) from the order. A new mailbox should warm for a few weeks before it carries cold campaigns; see [warmup](./warmup.mdx).
 
-New mailboxes start sending gently and ramp up on their own. Starting warmup puts each one under the [warmup graduation](/guides/warmup/#graduating-to-cold-sending) ceiling, so in a campaign whose ramp-up is **As replies come in**, the default, it starts cold sending at five a day and earns more as real recipients reply, up to the mailbox's daily cap of `50`. There is nothing to set up. A campaign set to ramp on a schedule or send at full volume uses that instead; see [ramp-up](/guides/campaigns/#ramp-up). No starting volume guarantees inbox placement.
+New mailboxes start sending gently and ramp up on their own. Starting warmup puts each one under the [warmup graduation](./warmup.mdx#graduating-to-cold-sending) ceiling, so in a campaign whose ramp-up is **As replies come in**, the default, it starts cold sending at five a day and earns more as real recipients reply, up to the mailbox's daily cap of `50`. There is nothing to set up. A campaign set to ramp on a schedule or send at full volume uses that instead; see [ramp-up](./campaigns.mdx#ramp-up). No starting volume guarantees inbox placement.
 
 Purchased mailboxes show a **Purchased** chip next to their address on **Mailboxes** and in the mailbox drawer, and everything else about them works like any other mailbox. If one cannot be connected after a few attempts, its order shows it as failed; the mailbox itself is still yours and billed, so contact support.
 
-A domain bought here also gets its open and click [tracking host](/guides/sending-domains/#one-tracking-host-for-a-whole-domain), `link.` followed by the domain (such as `link.getacme.com`), when its first mailbox connects. Warmbly publishes its records itself and points every mailbox on the domain at it, including mailboxes you add to the domain later, so there is nothing to set up. If writing the records fails, Warmbly tries again every hour. The forward you chose is the domain's website redirect. The **Domains** list shows the domain as purchased, and **Finish setting up** never lists it, because its tracking host and redirect are already taken care of.
+A domain bought here also gets its open and click [tracking host](./sending-domains.mdx#one-tracking-host-for-a-whole-domain), `link.` followed by the domain (such as `link.getacme.com`), when its first mailbox connects. Warmbly publishes its records itself and points every mailbox on the domain at it, including mailboxes you add to the domain later, so there is nothing to set up. If writing the records fails, Warmbly tries again every hour. The forward you chose is the domain's website redirect. The **Domains** list shows the domain as purchased, and **Finish setting up** never lists it, because its tracking host and redirect are already taken care of.
 
 </Fold>
 
@@ -379,11 +379,11 @@ The charge comes out of the workspace balance; when the balance falls short, you
 
 If the provider raises a mailbox's price, Warmbly tells you before the month at the new price, and that month is charged at it. A mailbox whose price was raised this way keeps its own price when your plan changes.
 
-[Social accounts](/guides/social/#pricing) Warmbly bills, on any channel, are collected in the same monthly charge, on the same billing day, named on the same line, such as "Mailboxes · 12 × $3.00 · Dec 2026 + Social accounts · 2 × $49.00 · Dec 2026". The billing day comes from your first purchased mailbox or first social account, whichever came first.
+[Social accounts](./social.mdx#pricing) Warmbly bills, on any channel, are collected in the same monthly charge, on the same billing day, named on the same line, such as "Mailboxes · 12 × $3.00 · Dec 2026 + Social accounts · 2 × $49.00 · Dec 2026". The billing day comes from your first purchased mailbox or first social account, whichever came first.
 
 ### Automatic top-ups
 
-With your first purchase, Warmbly turns on [automatic reload](/guides/ai-credits/#automatic-reload) for the balance, sized to your mailboxes: it adds at least $10 when the balance falls below what your next monthly charge needs, and tops the balance up two days before that charge, so the monthly charge itself comes out of the balance. When a store charge does need the card, the card is also charged what keeps the balance at the reload threshold afterwards (at most one more reload amount), so a purchase never sets off a second card charge minutes later. As you add or cancel mailboxes, Warmbly keeps those amounts in step, within your monthly reload limit.
+With your first purchase, Warmbly turns on [automatic reload](./ai-credits.mdx#automatic-reload) for the balance, sized to your mailboxes: it adds at least $10 when the balance falls below what your next monthly charge needs, and tops the balance up two days before that charge, so the monthly charge itself comes out of the balance. When a store charge does need the card, the card is also charged what keeps the balance at the reload threshold afterwards (at most one more reload amount), so a purchase never sets off a second card charge minutes later. As you add or cancel mailboxes, Warmbly keeps those amounts in step, within your monthly reload limit.
 
 It is not turned on if you set automatic reload up yourself, or if you untick it at checkout. Change or turn it off any time under **Settings** > **Billing** > **Balance**; once you change it by hand, Warmbly never changes it again. Without automatic reload, store charges still go through: the card is charged when one is due.
 
@@ -422,7 +422,7 @@ Buying needs a Warmbly plan, but the mailboxes you already bought do not go away
 - each mailbox keeps billing at its monthly price from the workspace balance, and you can still cancel it
 - buying more domains or mailboxes, or connecting a domain you own, waits for a plan
 
-Members with **Manage billing** get one notice when this happens, in the app and by email when their notification settings send billing alerts. Each paused mailbox says so in its **Subscription** card, with a link to the plans. Choose a plan and sending and warmup turn back on. See [billing](/guides/billing/).
+Members with **Manage billing** get one notice when this happens, in the app and by email when their notification settings send billing alerts. Each paused mailbox says so in its **Subscription** card, with a link to the plans. Choose a plan and sending and warmup turn back on. See [billing](./billing.mdx).
 
 </Fold>
 
@@ -473,7 +473,7 @@ Moving the registration does not move the mailboxes. If the new registrar's DNS 
 | Get a domain's transfer code | **Manage billing** and a recent sign-in |
 | Change the registrant | **Manage billing** |
 
-See [team roles](/guides/team-roles/) for how permissions are assigned.
+See [team roles](./team-roles.mdx) for how permissions are assigned.
 
 </Fold>
 
@@ -486,9 +486,9 @@ Everything on this page can be done from the API as well as the dashboard: searc
 - **`READ_STORE`** to read the store, its orders, domains and mailboxes.
 - **`MANAGE_STORE`** to ask for quotes and make changes. Paying, renewing, turning auto-renew on or off, cancelling or resuming a mailbox and getting a transfer code also need the member who made the key to hold **Manage billing**, checked on every request.
 
-Buying by API spends the workspace balance, like buying in the dashboard. Prices are confirmed the same way: if a domain price changed before the order, nothing is charged and the answer carries the new total to confirm. See the [store endpoints](/api/endpoints/#domains-and-mailboxes) and [permissions](/api/permissions/).
+Buying by API spends the workspace balance, like buying in the dashboard. Prices are confirmed the same way: if a domain price changed before the order, nothing is charged and the answer carries the new total to confirm. See the [store endpoints](../api/endpoints.mdx#domains-and-mailboxes) and [permissions](../api/permissions.mdx).
 
-The [Warmbly CLI](/api/cli/#buying-domains-and-mailboxes) has the same store under `warmbly store`: `search`, `quote`, `buy`, `orders`, `order watch` to follow setup live, `domains`, `mailboxes` and `registrant`. `warmbly store buy` shows the total and asks before it charges.
+The [Warmbly CLI](../api/cli.mdx#buying-domains-and-mailboxes) has the same store under `warmbly store`: `search`, `quote`, `buy`, `orders`, `order watch` to follow setup live, `domains`, `mailboxes` and `registrant`. `warmbly store buy` shows the total and asks before it charges.
 
 </Fold>
 
@@ -496,7 +496,7 @@ The [Warmbly CLI](/api/cli/#buying-domains-and-mailboxes) has the same store und
 
 ## For agencies
 
-An [agency](/guides/agencies/) sees the infrastructure it bought across all its clients in one overview: each client's domains and mailboxes, its monthly spend, renewals coming up in the next 30 days, and anything that needs attention, such as a mailbox that could not be connected, a payment that did not go through, or a domain with auto-renew off. Each client links straight into its **Purchased** domains, its mailboxes and its orders. Only clients where you can manage mailboxes are included.
+An [agency](./agencies.mdx) sees the infrastructure it bought across all its clients in one overview: each client's domains and mailboxes, its monthly spend, renewals coming up in the next 30 days, and anything that needs attention, such as a mailbox that could not be connected, a payment that did not go through, or a domain with auto-renew off. Each client links straight into its **Purchased** domains, its mailboxes and its orders. Only clients where you can manage mailboxes are included.
 
 Agency staff working in a client workspace buy for that client: the client's plan decides whether it can buy, staff need **Manage billing** in that workspace to pay, and every charge comes out of money added to the client's own balance, then the client's saved card for the rest. The agency's shared AI balance pays for AI usage only, never for the store. A workspace a partner manages keeps the store off; see [workspaces managed by a partner](#workspaces-managed-by-a-partner).
 
@@ -506,7 +506,7 @@ Agency staff working in a client workspace buy for that client: the client's pla
 
 ## Moving a workspace
 
-Purchased domains, domains you connected here, and mailbox subscriptions do not travel in a [workspace archive](/guides/workspace-export-import/), because they are bought and billed through the instance that sold them. The mailboxes they connected are ordinary mailboxes and move with the archive. To take a domain with you, [transfer it out](#taking-a-domain-elsewhere); a domain you connected is still registered where it always was.
+Purchased domains, domains you connected here, and mailbox subscriptions do not travel in a [workspace archive](./workspace-export-import.mdx), because they are bought and billed through the instance that sold them. The mailboxes they connected are ordinary mailboxes and move with the archive. To take a domain with you, [transfer it out](#taking-a-domain-elsewhere); a domain you connected is still registered where it always was.
 
 </Fold>
 
@@ -514,13 +514,13 @@ Purchased domains, domains you connected here, and mailbox subscriptions do not 
 
 ## When buying is paused
 
-Buying new domains and mailboxes can be paused for a while. When it is, **Buy new mailboxes** stays in the **Add account** menu, marked **Paused**, with the line "Will be available again soon", and the buy page says the same. Nothing you already bought changes: your domains renew, your mailboxes keep working and are billed as usual, and **Orders** still shows every order. You can keep connecting mailboxes you already have. On a self-hosted instance the operator turns the pause on and off; see [configuration](/development/configuration/#pausing-new-purchases).
+Buying new domains and mailboxes can be paused for a while. When it is, **Buy new mailboxes** stays in the **Add account** menu, marked **Paused**, with the line "Will be available again soon", and the buy page says the same. Nothing you already bought changes: your domains renew, your mailboxes keep working and are billed as usual, and **Orders** still shows every order. You can keep connecting mailboxes you already have. On a self-hosted instance the operator turns the pause on and off; see [configuration](../development/configuration.mdx#pausing-new-purchases).
 
 ## Self-hosted instances
 
-On a self-hosted instance, buying needs one thing from the operator: a GraphKit API key. Until it is added, **Buy new mailboxes** shows with a lock under **Add account**, and the buy page says a key is needed. An instance admin gets a button to **Setup and health > Integrations** in the admin panel, where the key goes; anyone else can copy a short note asking their operator to add it. The operator can set `GRAPHKIT_API_KEY` in the environment instead, which takes precedence. See [configuration](/development/configuration/#adding-the-key-in-the-admin-panel). The locked state is shown only on an instance whose `DEPLOYMENT_MODE` is self-hosted (or that falls back to it with `BILLING_PROVIDER=none`); a hosted instance without a key shows no store at all.
+On a self-hosted instance, buying needs one thing from the operator: a GraphKit API key. Until it is added, **Buy new mailboxes** shows with a lock under **Add account**, and the buy page says a key is needed. An instance admin gets a button to **Setup and health > Integrations** in the admin panel, where the key goes; anyone else can copy a short note asking their operator to add it. The operator can set `GRAPHKIT_API_KEY` in the environment instead, which takes precedence. See [configuration](../development/configuration.mdx#adding-the-key-in-the-admin-panel). The locked state is shown only on an instance whose `DEPLOYMENT_MODE` is self-hosted (or that falls back to it with `BILLING_PROVIDER=none`); a hosted instance without a key shows no store at all.
 
-On instance that does not bill its users, the self-host default, no plan is needed to buy, so the plan rules on this page do not apply. The operator sets the mailbox price and any markup on domains, and decides whether workspaces pay: on an instance that does not bill its users, workspaces are charged nothing and the operator's own account pays for every domain and mailbox. See [configuration](/development/configuration/#domain-and-mailbox-store).
+On instance that does not bill its users, the self-host default, no plan is needed to buy, so the plan rules on this page do not apply. The operator sets the mailbox price and any markup on domains, and decides whether workspaces pay: on an instance that does not bill its users, workspaces are charged nothing and the operator's own account pays for every domain and mailbox. See [configuration](../development/configuration.mdx#domain-and-mailbox-store).
 
 </Fold>
 

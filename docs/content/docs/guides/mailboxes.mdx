@@ -46,7 +46,7 @@ To bring in many at once, choose **Import mailboxes**: up to 5,000 from a CSV, T
 
 ## How the list reports health
 
-Browsing filters, searches and view choices are [remembered in your browser tab](/guides/browsing/) across refreshes and navigation, separately for each user and workspace.
+Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
 A mailbox is a sender account you connect to Warmbly. Every warmup message and campaign email goes out through one you own.
 
@@ -54,7 +54,7 @@ The Accounts list checks mailbox health and, on linked self-hosted instances, Cl
 
 ### Diagnostic participation and stopping
 
-New mailboxes default to participation **off**. The organization-authorized mailbox PATCH exposes `test_mode` (`off`, `diagnostic`; historical `legacy` remains readable), separate `test_send_enabled` and `test_receive_enabled` flags, and optional positive `shared_daily_limit`/`rolling_recipient_limit`. The Warmup tab exposes the directional controls. Receiving participation also authorizes probabilistic spam rescue, reads, importance and stars or flags on verified warmup messages where supported, including existing receive-enabled diagnostic mailboxes. These actions are disclosed automation, not human engagement or a guaranteed reputation improvement. Existing upgraded mailboxes with NULL participation retain legacy behavior until explicitly changed. Set `test_mode=off` to stop future warmup send/receive admission; current protocol-2 workers also recheck queued sends/actions. Already accepted old-worker commands or a provider send underway cannot be recalled. Individually removing a Cloud-managed mailbox from a linked instance stops both directions on Cloud before releasing its link, without deleting the Cloud mailbox or its provider grant. Disconnecting the entire instance only releases managed links and preserves their Cloud warmup settings. See [send safety, repair evidence and rollout](/development/send-safety/).
+New mailboxes default to participation **off**. The organization-authorized mailbox PATCH exposes `test_mode` (`off`, `diagnostic`; historical `legacy` remains readable), separate `test_send_enabled` and `test_receive_enabled` flags, and optional positive `shared_daily_limit`/`rolling_recipient_limit`. The Warmup tab exposes the directional controls. Receiving participation also authorizes probabilistic spam rescue, reads, importance and stars or flags on verified warmup messages where supported, including existing receive-enabled diagnostic mailboxes. These actions are disclosed automation, not human engagement or a guaranteed reputation improvement. Existing upgraded mailboxes with NULL participation retain legacy behavior until explicitly changed. Set `test_mode=off` to stop future warmup send/receive admission; current protocol-2 workers also recheck queued sends/actions. Already accepted old-worker commands or a provider send underway cannot be recalled. Individually removing a Cloud-managed mailbox from a linked instance stops both directions on Cloud before releasing its link, without deleting the Cloud mailbox or its provider grant. Disconnecting the entire instance only releases managed links and preserves their Cloud warmup settings. See [send safety, repair evidence and rollout](../development/send-safety.mdx).
 
 </Fold>
 
@@ -77,13 +77,13 @@ Open **Accounts** and choose **Add account**. Google and Microsoft each have one
 | Provider | Method | Notes |
 |----------|--------|-------|
 | Google | **Sign in with Google**: OAuth for one Workspace mailbox (`gmail`, sign-in method `oauth`) | Recommended for Google Workspace where the deployment offers it. A Workspace administrator marks Warmbly as a trusted app once, then each mailbox signs in. See [Google Workspace with Google sign-in](#google-workspace-with-google-sign-in). Not for personal Gmail |
-| Google | Domain-wide delegation (`gmail`, sign-in method `delegated`) | Every mailbox on a Workspace domain through one super admin authorization. Offered under **Add account > Google > Whole Workspace domain** when the instance has a grant service account. Without one, a grant a workspace already holds keeps working: open a mailbox it connected and choose **View the grant** (**Check the grant** when the grant is invalid) in the mailbox's drawer to connect more of its mailboxes, check it or remove it. See [connect a whole Google Workspace domain](/guides/mailbox-import/#connect-a-whole-google-workspace-domain) |
+| Google | Domain-wide delegation (`gmail`, sign-in method `delegated`) | Every mailbox on a Workspace domain through one super admin authorization. Offered under **Add account > Google > Whole Workspace domain** when the instance has a grant service account. Without one, a grant a workspace already holds keeps working: open a mailbox it connected and choose **View the grant** (**Check the grant** when the grant is invalid) in the mailbox's drawer to connect more of its mailboxes, check it or remove it. See [connect a whole Google Workspace domain](./mailbox-import.mdx#connect-a-whole-google-workspace-domain) |
 | Google | **App password** over IMAP + SMTP (`smtp_imap`, sign-in method `app_password`) | The way to connect personal Gmail, and it works for one Workspace mailbox too. The dialog walks you through it in three steps, see [personal Gmail](#personal-gmail) below |
-| Microsoft | **Whole organization**: an administrator's grant (`outlook`, sign-in method `delegated`) | Recommended for Microsoft 365. A Global Administrator approves Warmbly once, and every licensed mailbox connects with no sign-in each. Runs on Microsoft Graph. See [connect a whole Microsoft 365 organization](/guides/mailbox-import/#connect-a-whole-microsoft-365-organization) |
+| Microsoft | **Whole organization**: an administrator's grant (`outlook`, sign-in method `delegated`) | Recommended for Microsoft 365. A Global Administrator approves Warmbly once, and every licensed mailbox connects with no sign-in each. Runs on Microsoft Graph. See [connect a whole Microsoft 365 organization](./mailbox-import.mdx#connect-a-whole-microsoft-365-organization) |
 | Microsoft | **Sign in one mailbox**: OAuth (`outlook`, sign-in method `oauth`) | No password stored. Runs on Microsoft Graph. The way to connect Outlook.com and a single Microsoft 365 mailbox |
 | Any other server | IMAP + SMTP (`smtp_imap`) | Custom domains, self-hosted, or providers without OAuth. Any IMAP server that accepts a password works, including Yahoo, Fastmail, Zoho, Seznam.cz, cPanel and self-hosted Dovecot. Exchange Online (Microsoft 365 and Outlook.com) no longer accepts passwords over IMAP, so connect those with Microsoft |
 
-On a self-hosted instance the Microsoft whole-organization method is shown switched off until the operator sets it up; see [whole-domain mailbox connects](/development/whole-domain-connect/).
+On a self-hosted instance the Microsoft whole-organization method is shown switched off until the operator sets it up; see [whole-domain mailbox connects](../development/whole-domain-connect.mdx).
 
 Once you press **Connect**, the connect finishes on the server even if you refresh or close the page: the credentials are checked, and the mailbox is either saved, placed on a worker and added to your list, or not saved at all. It appears in the list on its own when it is done. Pressing **Connect** again meanwhile cannot add the address twice.
 
@@ -91,7 +91,7 @@ Once you press **Connect**, the connect finishes on the server even if you refre
   A mailbox connected with **Sign in with Google** keeps sending and syncing even when a deployment hides that option for new mailboxes. If Google invalidates its token, the **Re-authorize** button in its drawer still works. You can optionally reconnect it with the new Google sign-in, once your Workspace administrator trusts Warmbly, or switch to an app password, without losing history. See [moving off per-mailbox Google sign-in](#moving-off-per-mailbox-google-sign-in).
 </Callout>
 
-**OAuth** sends you to your provider's consent screen and returns a token instead of a password. Both OAuth providers send and sync through the provider's native API, never SMTP, so consent asks to send mail and to read and organize your mailbox. A Google sign-in mailbox also signs in to `imap.gmail.com` with the same token for its recipient-side [warmup engagement](/guides/warmup/#in-your-mail-client). Google additionally asks to read your mail settings, which is what lets Warmbly offer the addresses Google has verified you to send as and import the signature you already wrote there. It needs no app passwords or server settings. Note that Google revokes Gmail tokens when the account's password changes, so a password change there means [re-authorizing the mailbox](#reconnecting-an-account) once.
+**OAuth** sends you to your provider's consent screen and returns a token instead of a password. Both OAuth providers send and sync through the provider's native API, never SMTP, so consent asks to send mail and to read and organize your mailbox. A Google sign-in mailbox also signs in to `imap.gmail.com` with the same token for its recipient-side [warmup engagement](./warmup.mdx#in-your-mail-client). Google additionally asks to read your mail settings, which is what lets Warmbly offer the addresses Google has verified you to send as and import the signature you already wrote there. It needs no app passwords or server settings. Note that Google revokes Gmail tokens when the account's password changes, so a password change there means [re-authorizing the mailbox](#reconnecting-an-account) once.
 
 #### What each provider is asked for
 
@@ -112,7 +112,7 @@ A consent screen lets you untick individual permissions. Warmbly checks what was
 
 #### When Microsoft asks for admin approval
 
-Many Microsoft 365 organizations let only an administrator approve a new app, and then Microsoft answers the sign-in with **Need admin approval** instead of its consent screen. Mailboxes bought from an inbox provider are usually in such an organization, run by the provider. Nothing you choose in Warmbly changes that, but one approval fixes it for everyone: after a first try, the **Sign in one mailbox** panel shows an approval link. Send it to the organization's administrator (for a provider's mailboxes, the provider). It approves exactly the four permissions above for the whole organization, and afterwards every mailbox in it signs in on its own, with no administrator involved. On a self-hosted instance, the operator verifying the publisher of their Microsoft app removes this step for most organizations; see [Outlook and Microsoft 365](/development/deployment-guide/#outlook-and-microsoft-365).
+Many Microsoft 365 organizations let only an administrator approve a new app, and then Microsoft answers the sign-in with **Need admin approval** instead of its consent screen. Mailboxes bought from an inbox provider are usually in such an organization, run by the provider. Nothing you choose in Warmbly changes that, but one approval fixes it for everyone: after a first try, the **Sign in one mailbox** panel shows an approval link. Send it to the organization's administrator (for a provider's mailboxes, the provider). It approves exactly the four permissions above for the whole organization, and afterwards every mailbox in it signs in on its own, with no administrator involved. On a self-hosted instance, the operator verifying the publisher of their Microsoft app removes this step for most organizations; see [Outlook and Microsoft 365](../development/deployment-guide.mdx#outlook-and-microsoft-365).
 
 **IMAP / SMTP** needs host, port, username, and password for each direction:
 
@@ -135,7 +135,7 @@ A server that accepts submission only on 465 has no 587 to fall back to. When th
 
 The form picks TLS or STARTTLS from the port as you type, so standard setups need no thought. It never picks **None**, on any port: dropping encryption is always something you ask for. Change the mode yourself when your server is unusual: any port from 1 to 65535 works, so a submission relay on `2525` or IMAP on a custom port is fine as long as the security setting matches what the server actually speaks.
 
-Encryption is not optional over a network. Warmbly will not send credentials over an unencrypted connection to anything but this machine, which is why **None** only appears once the host is `localhost`, an address in `127.0.0.0/8`, or `::1`, and only on a [self-hosted instance](/development/install/). See [local mail relays](#local-mail-relays-proton-bridge) below.
+Encryption is not optional over a network. Warmbly will not send credentials over an unencrypted connection to anything but this machine, which is why **None** only appears once the host is `localhost`, an address in `127.0.0.0/8`, or `::1`, and only on a [self-hosted instance](../development/install.mdx). See [local mail relays](#local-mail-relays-proton-bridge) below.
 
 If a mailbox fails to connect with a server-unreachable error and the host and port are definitely right, the security setting is the first thing to check. A server expecting STARTTLS looks unreachable to a client attempting implicit TLS, and vice versa.
 
@@ -175,11 +175,11 @@ When that happens the form offers **Trust this server's own certificate**. It is
 - When the certificate changes, for example when it is renewed with a new key, the mailbox stops connecting and shows **Server certificate changed** in the drawer. It is not deactivated and its password is not marked wrong. Open **Settings > Server certificates** on the mailbox and choose **Re-confirm**: Warmbly tests the servers, shows what they present now, and pins the new fingerprints once you confirm
 - **Settings > Server certificates** always shows, per server, whether it is verified by a certificate authority or which fingerprint it is trusted on
 
-The choice and the fingerprints are part of the mailbox and travel with a [workspace export](/guides/workspace-export-import/), since they describe the same server wherever the workspace is imported.
+The choice and the fingerprints are part of the mailbox and travel with a [workspace export](./workspace-export-import.mdx), since they describe the same server wherever the workspace is imported.
 
 ### Gmail and Google Workspace
 
-On a self-hosted instance linked to Warmbly Cloud, an administrator can also use **Add account > In your Warmbly Cloud workspace > Connect** for an existing Cloud mailbox, including one connected through a Google Workspace domain grant. The mailbox keeps warming on Cloud with its history intact, while campaigns send from your instance through brokered access tokens. An existing local app-password connection switches in place, keeping its campaigns and imported mail. See [mailboxes connected on Cloud](/guides/warmbly-cloud/#mailboxes-connected-on-the-cloud).
+On a self-hosted instance linked to Warmbly Cloud, an administrator can also use **Add account > In your Warmbly Cloud workspace > Connect** for an existing Cloud mailbox, including one connected through a Google Workspace domain grant. The mailbox keeps warming on Cloud with its history intact, while campaigns send from your instance through brokered access tokens. An existing local app-password connection switches in place, keeping its campaigns and imported mail. See [mailboxes connected on Cloud](./warmbly-cloud.mdx#mailboxes-connected-on-the-cloud).
 
 **Add account > Google** sorts the choices by the kind of account: **Google Workspace**, a mailbox on your company's own domain, and **Personal Gmail**, an address ending in `@gmail.com` or `@googlemail.com`.
 
@@ -196,23 +196,23 @@ The administrator does this in the Google Admin console:
 
 Then connect each mailbox: choose **Add account > Google > Sign in with Google**, enter the mailbox's address, choose **Continue with Google** and approve the consent screen. When the Google window closes without connecting, the dialog shows the client ID again with what to ask the administrator. The same client ID is reported as `google_mailbox_client_id` by `GET /emails/grants/config`. On a self-hosted instance linked to Warmbly Cloud, the consent runs on Warmbly Cloud's own app, so the dialog shows no client ID.
 
-This option appears when the instance has a Google mailbox client configured and `BOX_GOOGLE_OAUTH_CONNECT` is unset or true; an explicit `false` or an invalid value turns new connects off (see [configuration](/development/configuration/)). An instance linked to Warmbly Cloud offers it either way, through Warmbly Cloud's app. If it is hidden, use an app password instead. Existing Google sign-in mailboxes keep working and can re-authorize even when new Google sign-in connects are disabled.
+This option appears when the instance has a Google mailbox client configured and `BOX_GOOGLE_OAUTH_CONNECT` is unset or true; an explicit `false` or an invalid value turns new connects off (see [configuration](../development/configuration.mdx)). An instance linked to Warmbly Cloud offers it either way, through Warmbly Cloud's app. If it is hidden, use an app password instead. Existing Google sign-in mailboxes keep working and can re-authorize even when new Google sign-in connects are disabled.
 
 #### Workspace domain grants
 
-When the instance has a grant service account (`GOOGLE_WORKSPACE_GRANT_KEY`), **Add account > Google > Whole Workspace domain** connects a new domain. Without one, **Add account** does not offer new domains, and grants a workspace already holds keep working: open a mailbox it connected and choose **View the grant** (**Check the grant** when the grant is invalid) in the mailbox's drawer to check the grant, connect more of its mailboxes or remove it. A grant with no mailbox left appears under **Add account > Google > Workspace domain grant**, as long as the instance has its delegation service account configured ([whole-domain connect](/development/whole-domain-connect/)). See [connect a whole Google Workspace domain](/guides/mailbox-import/#connect-a-whole-google-workspace-domain).
+When the instance has a grant service account (`GOOGLE_WORKSPACE_GRANT_KEY`), **Add account > Google > Whole Workspace domain** connects a new domain. Without one, **Add account** does not offer new domains, and grants a workspace already holds keep working: open a mailbox it connected and choose **View the grant** (**Check the grant** when the grant is invalid) in the mailbox's drawer to check the grant, connect more of its mailboxes or remove it. A grant with no mailbox left appears under **Add account > Google > Workspace domain grant**, as long as the instance has its delegation service account configured ([whole-domain connect](../development/whole-domain-connect.mdx)). See [connect a whole Google Workspace domain](./mailbox-import.mdx#connect-a-whole-google-workspace-domain).
 
 #### Personal Gmail
 
-Personal Gmail accounts connect with an app password over IMAP and SMTP, not with Google sign-in. A Google sign-in started for a personal address is refused with [`google_personal_app_password`](/api/error-codes/#google_personal_app_password), and typing one into the sign-in panel takes you to the app-password walkthrough with the address filled in. An app password also works for one Workspace mailbox.
+Personal Gmail accounts connect with an app password over IMAP and SMTP, not with Google sign-in. A Google sign-in started for a personal address is refused with [`google_personal_app_password`](../api/error-codes.mdx#google_personal_app_password), and typing one into the sign-in panel takes you to the app-password walkthrough with the address filled in. An app password also works for one Workspace mailbox.
 
 Choose **Add account**, then **Google**, then **App password**. The dialog walks through three steps, and the only things you type are the address and the app password; the server settings are Gmail's own and are filled in for you.
 
 1. **Turn on 2-Step Verification** on the Google account, under [Google Account, Security](https://myaccount.google.com/security). Google only offers app passwords once it is on, and only alongside a second-step method other than a security key (a phone prompt, an authenticator app or a text message). Already on? Continue.
-2. **Create an app password** at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords): name it Warmbly, press **Create**, and copy the 16 characters. Google shows them once; the spaces between the groups do not matter, Warmbly drops them wherever the password arrives (the dialog, the [mailbox import](/guides/mailbox-import/), the API).
+2. **Create an app password** at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords): name it Warmbly, press **Create**, and copy the 16 characters. Google shows them once; the spaces between the groups do not matter, Warmbly drops them wherever the password arrives (the dialog, the [mailbox import](./mailbox-import.mdx), the API).
 3. **Connect**: enter your name, the full address (including `@gmail.com` or your Workspace domain) and the app password. Warmbly checks it against Google before saving anything. The address has to be the one the Google account signs in with: Google refuses an app password presented with an alias or a group address, and one created while signed in to a different account.
 
-The settings the dialog uses, in case you connect the same mailbox through **Other (SMTP / IMAP)** or the [mailbox import](/guides/mailbox-import/):
+The settings the dialog uses, in case you connect the same mailbox through **Other (SMTP / IMAP)** or the [mailbox import](./mailbox-import.mdx):
 
 ```text
 SMTP   host: smtp.gmail.com   port: 587   security: STARTTLS
@@ -238,7 +238,7 @@ The **Sign-in** section at the top of a Google mailbox's **Settings** tab shows 
 | A legacy domain grant | Reconnect through the inbox vendor, or switch to an app password |
 | An app password | Reconnect through the inbox vendor |
 
-Each change is offered only where it can work. **Reconnect through** a vendor appears for a mailbox imported from InboxKit or Zapmail whose connection is healthy, on an instance with Google sign-in. **Reconnect with Google** is not offered for a personal Gmail address. **Move onto the admin grant** appears only where the workspace already holds an active grant for the domain. A mailbox whose sign-in is held by [Warmbly Cloud](/guides/warmbly-cloud/) is changed there, so the section offers nothing. The Overview tab points to the section while the mailbox is on an older sign-in or a vendor reconnect is running or has failed.
+Each change is offered only where it can work. **Reconnect through** a vendor appears for a mailbox imported from InboxKit or Zapmail whose connection is healthy, on an instance with Google sign-in. **Reconnect with Google** is not offered for a personal Gmail address. **Move onto the admin grant** appears only where the workspace already holds an active grant for the domain. A mailbox whose sign-in is held by [Warmbly Cloud](./warmbly-cloud.mdx) is changed there, so the section offers nothing. The Overview tab points to the section while the mailbox is on an older sign-in or a vendor reconnect is running or has failed.
 
 A vendor reconnect shows where it stands as it moves, without refreshing: about to start, adding Warmbly as a trusted app on the domain, signing in as the mailbox, then reconnected or not. When it fails, the section shows the vendor's reason. The mailbox keeps working on its current sign-in throughout and after a failure, because nothing about it changes until Google returns a complete sign-in for the mailbox's own address.
 
@@ -252,13 +252,13 @@ A Google Workspace mailbox imported from InboxKit or Zapmail reconnects on its o
 - Only mailboxes that are switched on are reconnected. Personal Gmail addresses are never switched: they connect only with an app password.
 - It runs every 15 minutes and takes a bounded number of mailboxes each time, so a large vendor account switches over a few hours.
 
-The instance operator turns it off in the admin panel under **Instance > Configuration > Settings > Mailbox sign-in**, the [`mailbox_signin.auto_vendor_reconnect`](/development/configuration/#settings-stored-in-the-database) setting. Off, a member reconnects from the Sign-in section, the banner, or the vendor account's menu.
+The instance operator turns it off in the admin panel under **Instance > Configuration > Settings > Mailbox sign-in**, the [`mailbox_signin.auto_vendor_reconnect`](../development/configuration.mdx#settings-stored-in-the-database) setting. Off, a member reconnects from the Sign-in section, the banner, or the vendor account's menu.
 
 ### Moving off per-mailbox Google sign-in
 
 Switching a mailbox off the older per-mailbox **Sign in with Google** is optional. A mailbox on it keeps sending, syncing and warming, and re-authorizing it still works.
 
-The **Accounts** page shows a banner while any mailbox is still on the older Google sign-in without full mail access, each such mailbox carries a chip in the list, and its drawer's Sign-in section has the moves for it. A mailbox drops off the banner once it reconnects with full mail access. A mailbox connected before Warmbly recorded which permissions Google granted counts as the older sign-in until it reconnects. Mailboxes whose sign-in is held by [Warmbly Cloud](/guides/warmbly-cloud/) are not included; the cloud keeps their sign-in. When some of the listed mailboxes came from an inbox vendor that can sign in for Warmbly, the banner offers **Reconnect through** that vendor for them in one click.
+The **Accounts** page shows a banner while any mailbox is still on the older Google sign-in without full mail access, each such mailbox carries a chip in the list, and its drawer's Sign-in section has the moves for it. A mailbox drops off the banner once it reconnects with full mail access. A mailbox connected before Warmbly recorded which permissions Google granted counts as the older sign-in until it reconnects. Mailboxes whose sign-in is held by [Warmbly Cloud](./warmbly-cloud.mdx) are not included; the cloud keeps their sign-in. When some of the listed mailboxes came from an inbox vendor that can sign in for Warmbly, the banner offers **Reconnect through** that vendor for them in one click.
 
 **A Google Workspace mailbox reconnects with the new Google sign-in.**
 
@@ -283,13 +283,13 @@ Some mail is only reachable through a program running on your own machine. [Prot
 Warmbly connects to one of these with the **None** security mode, under two conditions that are checked when you save the mailbox and again every time the worker dials it:
 
 - the host is a loopback literal: `localhost`, an address in `127.0.0.0/8`, or `::1`. A hostname that merely resolves to one is refused, because what a name resolves to can change after it is checked
-- the instance is self-hosted, and the [worker](/development/architecture/) runs on the same machine as the relay
+- the instance is self-hosted, and the [worker](../development/architecture.mdx) runs on the same machine as the relay
 
-Both are about the same thing: the credentials never leave the machine, so there is no wire to intercept them on. On hosted Warmbly the worker is in our infrastructure, never on your computer, so a local relay is not reachable from it and the mode is not offered. Run a [self-hosted instance](/development/install/) on the machine the Bridge is on if you need it.
+Both are about the same thing: the credentials never leave the machine, so there is no wire to intercept them on. On hosted Warmbly the worker is in our infrastructure, never on your computer, so a local relay is not reachable from it and the mode is not offered. Run a [self-hosted instance](../development/install.mdx) on the machine the Bridge is on if you need it.
 
 Set the Bridge's own username and password, which it shows in its interface, not your Proton account password. The same applies to any relay on the machine: a Dovecot sharing a host with its worker, or a local sink used for testing.
 
-More generally, hosted Warmbly connects only to mail servers at public addresses, checked against the address each connection actually reaches. A self-hosted instance can reach servers on its own network, and an operator can refuse those too with [`MAIL_ALLOW_PRIVATE_HOSTS=false`](/development/configuration/#workers). A refused server fails the connection test, and a connected mailbox shows **Server address is not public** in the drawer, both saying the host name points to a private network address. Use the host name your provider gives for connecting from outside your network; on a self-hosted instance the message also says the operator can allow private addresses.
+More generally, hosted Warmbly connects only to mail servers at public addresses, checked against the address each connection actually reaches. A self-hosted instance can reach servers on its own network, and an operator can refuse those too with [`MAIL_ALLOW_PRIVATE_HOSTS=false`](../development/configuration.mdx#workers). A refused server fails the connection test, and a connected mailbox shows **Server address is not public** in the drawer, both saying the host name points to a private network address. Use the host name your provider gives for connecting from outside your network; on a self-hosted instance the message also says the operator can allow private addresses.
 
 </Fold>
 
@@ -311,7 +311,7 @@ Mailboxes are unlimited on every paid plan. What keeps that honest is a fair-use
 
 That is deliberately far more than safe sending ever needs: at the recommended `30` to `50` sends a day per mailbox, a Business workspace fills its volume with a few hundred mailboxes and still has room for tens of thousands. The allowance exists so that it is never the reason to run a mailbox hotter. A plan whose daily sends are uncapped holds unlimited mailboxes, and a self-hosted instance without billing never counts.
 
-**Without a paid plan.** A new workspace holds `2` mailboxes, warming in the free pool, for its 14-day [free trial](/guides/billing/#the-free-trial). After the trial, or on a later workspace from an owner who already had one, it connects no mailboxes until it picks a plan; the connect is refused with [`mailbox_allowance_reached`](/api/error-codes/#mailbox_allowance_reached). Mailboxes connected during the trial stay connected and stop warming. A workspace that had the free plan before it closed to new workspaces keeps `10` mailboxes warming in the free pool; subscribe to any plan to hold more. A [self-hosted instance](/development/install/) has no mailbox cap, but its warmup only pairs its own mailboxes, with no shared pool, so it does far less for deliverability. Warmbly Cloud no longer links new instances, so the hosted pool is only reached from a hosted workspace.
+**Without a paid plan.** A new workspace holds `2` mailboxes, warming in the free pool, for its 14-day [free trial](./billing.mdx#the-free-trial). After the trial, or on a later workspace from an owner who already had one, it connects no mailboxes until it picks a plan; the connect is refused with [`mailbox_allowance_reached`](../api/error-codes.mdx#mailbox_allowance_reached). Mailboxes connected during the trial stay connected and stop warming. A workspace that had the free plan before it closed to new workspaces keeps `10` mailboxes warming in the free pool; subscribe to any plan to hold more. A [self-hosted instance](../development/install.mdx) has no mailbox cap, but its warmup only pairs its own mailboxes, with no shared pool, so it does far less for deliverability. Warmbly Cloud no longer links new instances, so the hosted pool is only reached from a hosted workspace.
 
 The connect dialog shows the allowance up front: a quiet count while there is room, a warning near the cap, and a clear full state that leads to the request flow instead of letting you type credentials that would be refused. When a connect is refused the answer is the same dialog, not an error toast.
 
@@ -322,7 +322,7 @@ The connect dialog shows the allowance up front: a quiet count while there is ro
 
 Nothing is ever removed for being over the allowance. A workspace that moves to a smaller plan keeps every mailbox sending and warming; it simply cannot add more until it is back under, or the allowance is raised.
 
-There is no daily cap on how many mailboxes you connect: a Business workspace can connect thousands in one afternoon, and the [mailbox import](/guides/mailbox-import/) exists for exactly that.
+There is no daily cap on how many mailboxes you connect: a Business workspace can connect thousands in one afternoon, and the [mailbox import](./mailbox-import.mdx) exists for exactly that.
 
 </Fold>
 
@@ -332,9 +332,9 @@ There is no daily cap on how many mailboxes you connect: a Business workspace ca
 
 Choose **Import mailboxes** in the connect dialog to connect up to 5,000 mailboxes from a CSV, TSV or XLSX file, a vendor export, or a pasted list of `address:password` pairs. Only an address and a password are needed: the columns are recognised and each domain's servers are found from DNS. Microsoft 365 and Outlook.com rows wait for a Microsoft sign-in each. Google rows use an app password, Google sign-in where enabled, or an admin grant the workspace already holds for the domain. The import runs on the server, verifies every credential before saving it, and groups whatever fails by cause with the fix.
 
-The same dialog imports straight from an [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) with an API key, and connects a whole [Microsoft 365 organization](/guides/mailbox-import/#connect-a-whole-microsoft-365-organization) (**Microsoft > Whole organization**) through one administrator's grant. A workspace that already holds a [Google Workspace domain grant](/guides/mailbox-import/#connect-a-whole-google-workspace-domain) connects more of its mailboxes from **View the grant** in the drawer of a mailbox it connected.
+The same dialog imports straight from an [inbox vendor](./mailbox-import.mdx#import-from-an-inbox-vendor) with an API key, and connects a whole [Microsoft 365 organization](./mailbox-import.mdx#connect-a-whole-microsoft-365-organization) (**Microsoft > Whole organization**) through one administrator's grant. A workspace that already holds a [Google Workspace domain grant](./mailbox-import.mdx#connect-a-whole-google-workspace-domain) connects more of its mailboxes from **View the grant** in the drawer of a mailbox it connected.
 
-See [Import mailboxes](/guides/mailbox-import/) for the columns, what each provider needs, and what is kept, and [sending domains](/guides/sending-domains/) for setting a tracking host and a root redirect per domain.
+See [Import mailboxes](./mailbox-import.mdx) for the columns, what each provider needs, and what is kept, and [sending domains](./sending-domains.mdx) for setting a tracking host and a root redirect per domain.
 
 </Fold>
 
@@ -344,7 +344,7 @@ See [Import mailboxes](/guides/mailbox-import/) for the columns, what each provi
 
 When the mailboxes belong to someone else, such as a client, choose **Invite client to connect** on the Mailboxes page instead of asking for their passwords. You get a link to send them; they open it, sign in with Google or Microsoft, enter their server details or connect their inbox vendor account and pick many at once, and each mailbox lands in this workspace with the tags and warmup setting you chose. Nobody shares a password with you, and you are notified each time one connects.
 
-See [client connect links](/guides/agencies/#client-connect-links) for what the link allows, how long it lasts and how to revoke it.
+See [client connect links](./agencies.mdx#client-connect-links) for what the link allows, how long it lasts and how to revoke it.
 
 </Fold>
 
@@ -356,7 +356,7 @@ When the provider stops accepting a mailbox's stored credential (a password chan
 
 - **Gmail (connected with Google sign-in) and Outlook**: a **Re-authorize** button re-runs the provider consent in a popup, preselecting the mailbox's own address. This works for an existing Gmail mailbox even where per-mailbox Google sign-in is no longer offered for new ones. The consent must be for that same address; signing in with a different account is refused instead of quietly connecting the wrong mailbox.
 - **SMTP / IMAP**: an **Update credentials** button opens a form for the new password (or new host and port). The replacement is validated against your server before it is saved, the same as at connect time. A provider that says the account lives on another of its servers is handled the same way, under **Wrong mail server** with the provider's own message. Zoho does this when a mailbox points at another region's data centre (`imap.zoho.com` for an account on `imap.zoho.eu`, for example): enter the hosts for your account's region.
-- **Connected through an admin grant** (sign-in method `delegated`, shown as **Admin grant**): there is no **Re-authorize** action, because the mailbox holds no credential of its own; asking to re-authorize one answers `mailbox_reauth_delegated`. It follows its grant: when the grant stops working, every mailbox under it stops, and when the grant's hourly check (or **Check again**) succeeds again, the mailboxes that stopped because of it restart on their own. One you switched off yourself stays off. Check the grant from **Add account > Google or Microsoft > Whole domain**, and fix it in the Google Admin console or with a Microsoft 365 Global Administrator, as described in [Import mailboxes](/guides/mailbox-import/#connect-a-whole-google-workspace-domain).
+- **Connected through an admin grant** (sign-in method `delegated`, shown as **Admin grant**): there is no **Re-authorize** action, because the mailbox holds no credential of its own; asking to re-authorize one answers `mailbox_reauth_delegated`. It follows its grant: when the grant stops working, every mailbox under it stops, and when the grant's hourly check (or **Check again**) succeeds again, the mailboxes that stopped because of it restart on their own. One you switched off yourself stays off. Check the grant from **Add account > Google or Microsoft > Whole domain**, and fix it in the Google Admin console or with a Microsoft 365 Global Administrator, as described in [Import mailboxes](./mailbox-import.mdx#connect-a-whole-google-workspace-domain).
 
 A successful reconnect stores the new credential, clears the authentication error, reactivates the mailbox on its existing worker, and it resumes syncing from where it stopped. Nothing else changes: settings, history, warmup progress, and campaign membership all stay.
 
@@ -378,7 +378,7 @@ Connecting a mailbox does two things: it imports the mailbox's recent history, a
 
 **Live sync** follows the provider's supported folders, including junk (so placement problems are visible) and sent mail (so a conversation shows both sides). Outlook follows Inbox, Sent, Junk, Drafts and Archive where Archive is available; it does not follow every custom Graph folder. Read state, flags, deletions and moves are mirrored too.
 
-New mail usually appears within seconds when the provider tells Warmbly about it: an IMAP server that supports `IDLE` does this for the inbox, and Gmail and Outlook do it on instances whose operator has turned on [push notifications](/development/mailbox-push/). Each announcement triggers a quick check of what it can be about: the inbox and junk folders (the whole mailbox's change history on Gmail). Checks of one mailbox start at least 30 seconds apart, so a burst of changes is picked up together.
+New mail usually appears within seconds when the provider tells Warmbly about it: an IMAP server that supports `IDLE` does this for the inbox, and Gmail and Outlook do it on instances whose operator has turned on [push notifications](../development/mailbox-push.mdx). Each announcement triggers a quick check of what it can be about: the inbox and junk folders (the whole mailbox's change history on Gmail). Checks of one mailbox start at least 30 seconds apart, so a burst of changes is picked up together.
 
 Every mailbox also gets a full check of every followed folder on a timer. How often depends on how many mailboxes your workspace has connected against what your plan allows:
 
@@ -405,7 +405,7 @@ If Gmail rejects an ordinary import continuation token, the import restarts insi
 
 On IMAP, discovering a new folder or a changed UIDVALIDITY generation during or after the initial import schedules a bounded recent-history scan. Generation recovery reconciles known message handles and read state without restarting the global import count. In folders excluded from history imports, such as Junk and Trash, recovery updates only known messages and does not import unseen history. An unreadable or incomplete message body remains retryable rather than being stored as a successful empty message. A folder without usable modification sequences falls back to UIDNEXT checks and periodic flags even if the server advertises CONDSTORE. Changes are read with the standard CONDSTORE fetch. If a server answers that in a form Warmbly cannot read, the worker asks the other supported ways, and when none can be read it uses the same UIDNEXT checks. The mailbox keeps syncing either way. When a server marks a whole folder as changed at once, only mail that arrived since the last pass is imported; older messages it reports again keep their read state in sync but are not imported, and they do not count toward the sync budget. Failed flag publication keeps the previous baseline so it can retry. Background lookups do not mark unread messages as seen.
 
-On upgraded instances, a newly admitted provider message is recorded together with an encrypted pending arrival before sync advances. The consumer replays that arrival under its original identity after a restart, including related bounce or complaint processing, and provider updates wait for an unresolved arrival. This is an at-least-once recovery path, not a promise that all historical mail can be reconstructed. Old map-only records have no replay payload, and mixed-version instances retain their legacy behavior. See the [self-host upgrade order and limits](/development/install/#mailbox-sync-upgrade-order).
+On upgraded instances, a newly admitted provider message is recorded together with an encrypted pending arrival before sync advances. The consumer replays that arrival under its original identity after a restart, including related bounce or complaint processing, and provider updates wait for an unresolved arrival. This is an at-least-once recovery path, not a promise that all historical mail can be reconstructed. Old map-only records have no replay payload, and mixed-version instances retain their legacy behavior. See the [self-host upgrade order and limits](../development/install.mdx#mailbox-sync-upgrade-order).
 
 If Gmail expires its history checkpoint after a mailbox has been offline, Warmbly automatically scans the configured recent-history window for missed messages and checks every stored Gmail message for deletions, moves and read-state changes. Recovery resumes across worker restarts and respects the normal sync budget. Messages older than the configured import window that were never stored are not imported by recovery. Once the scan completes, changes made during recovery are followed from a fresh history checkpoint; no reconnection is needed.
 
@@ -417,13 +417,13 @@ On IMAP, folders are identified by the standard attributes a server publishes, a
 
 ### Folders you do not want synced
 
-A folder the sync does not recognize files as inbox, so its mail shows up in the [unified inbox](/guides/unibox/). That is right for a folder you sort real mail into and wrong for one another tool fills: a second warmup service running out of its own folder, for example, puts machine mail in your inbox, spends the mailbox's sync budget on it, and has it classified like a reply.
+A folder the sync does not recognize files as inbox, so its mail shows up in the [unified inbox](./unibox.mdx). That is right for a folder you sort real mail into and wrong for one another tool fills: a second warmup service running out of its own folder, for example, puts machine mail in your inbox, spends the mailbox's sync budget on it, and has it classified like a reply.
 
 On an IMAP mailbox, the drawer's **Sync** card lists the folders the worker has seen under **Folders not synced**. Tick one and the sync stops opening it on its next pass, within a minute; mail already imported from it is removed from Warmbly, and mail that later moves into it from a synced folder is removed too. The mail itself is never touched at the provider. A folder that is not listed yet, because the mailbox has not synced or the folder was just created, can be typed in by name, exactly as your mail server lists it (`Warmer`, or `INBOX/Warmer` on a server that nests everything under the inbox). Case does not matter, and a skipped folder covers its subfolders.
 
 The inbox, sent, drafts, spam, trash and archive folders cannot be skipped: a sync without them is a broken mailbox, not a quieter one. Un-ticking a folder brings it back with a bounded scan of the configured recent-history window; older mail outside that window is not imported. Up to `50` folders can be skipped per mailbox. Gmail and Outlook mailboxes have no such list.
 
-The same setting is `PUT /emails/:id/sync` in the [API](/api/endpoints/) and `warmbly mailbox skip-folders` in the CLI.
+The same setting is `PUT /emails/:id/sync` in the [API](../api/endpoints.mdx) and `warmbly mailbox skip-folders` in the CLI.
 
 <Callout type="info" title="Read state on older IMAP servers">
   Some IMAP servers, including Outlook.com, Microsoft 365 over IMAP and Yahoo, cannot tell a client what changed since it last looked. Warmbly checks for new mail on each sync pass and scans read state and flags about every ten minutes. Those changes may take longer to appear than on a provider with usable modification sequences. Provider availability and sync budgets still apply.
@@ -448,7 +448,7 @@ Set these on the mailbox's **Settings** tab. They apply to the next scheduled se
 | Daily campaign cap | `50`/day (`20`/day on a free Gmail or Outlook.com account) | `0` to `5000` |
 | Minimum gap between sends | `600s` (10 minutes; `900s` on a free Gmail or Outlook.com account) | A hard floor, with jitter added on top |
 
-The `50` default is a safety ceiling, not a daily target. Newly connected mailboxes use a configurable [variable sending plan](/guides/sending-behavior/) with a target range of `28` to `32` per local working day, about `30`. Existing mailboxes keep their settings. Tune or disable the plan in the **Sending** tab; raise the separate ceiling only with proven reputation and low complaint and bounce rates. A fresh mailbox should start lower and ramp; randomized volume does not replace warmup or guarantee deliverability.
+The `50` default is a safety ceiling, not a daily target. Newly connected mailboxes use a configurable [variable sending plan](./sending-behavior.mdx) with a target range of `28` to `32` per local working day, about `30`. Existing mailboxes keep their settings. Tune or disable the plan in the **Sending** tab; raise the separate ceiling only with proven reputation and low complaint and bounce rates. A fresh mailbox should start lower and ramp; randomized volume does not replace warmup or guarantee deliverability.
 
 A free Gmail (`gmail.com`, `googlemail.com`) or Outlook.com (`outlook.com`, `hotmail.com`, `live.com`) account connected from now on starts lower: `20` cold emails a day, at least `900s` apart, and a `25`/day warmup ceiling. A personal account carries far less sender trust than a mailbox on your own domain, and Outlook.com locks one that sends like a business mailbox. Mailboxes already connected keep their settings, and you can raise these on the **Settings** tab.
 
@@ -466,11 +466,11 @@ Turn it off when your provider already saves its own copy of anything submitted 
 
 ### Filing in the mailbox
 
-**Mirror Archive and Delete** is on by default for every mailbox. With it on, Archive, Delete and Move to inbox in the [unibox](/guides/unibox/#filing-in-the-mailbox-too) move the message in the mailbox too: Gmail gains or loses its Inbox label or goes to Trash, Outlook moves it to Archive, Deleted Items or Inbox, and an IMAP mailbox moves it between its Archive, Trash and INBOX folders. Delete always lands in the mailbox's own trash, never a permanent delete. Turn it off to keep filing inside Warmbly for this mailbox; the conversation still leaves the unibox view you filed it from, and the mailbox keeps it where it was.
+**Mirror Archive and Delete** is on by default for every mailbox. With it on, Archive, Delete and Move to inbox in the [unibox](./unibox.mdx#filing-in-the-mailbox-too) move the message in the mailbox too: Gmail gains or loses its Inbox label or goes to Trash, Outlook moves it to Archive, Deleted Items or Inbox, and an IMAP mailbox moves it between its Archive, Trash and INBOX folders. Delete always lands in the mailbox's own trash, never a permanent delete. Turn it off to keep filing inside Warmbly for this mailbox; the conversation still leaves the unibox view you filed it from, and the mailbox keeps it where it was.
 
-The same tab sets the **display name**, **reply-to** (empty uses the mailbox address, see [a shared reply inbox](#a-shared-reply-inbox)), **signature** in plain text and HTML, and **tags** for grouping. Tags belong to the workspace: one anybody creates is there for every teammate, on every mailbox. A new display name is on the From header of the next message the mailbox sends, campaign, reply or warmup alike; nothing needs to be reconnected. Warmup shows it in other workspaces' inboxes, so it follows the [naming rules](/api/error-codes/#name-refusals): no links, web or email addresses, and no hidden characters. A name connected through a form or an import file that breaks them is replaced with one taken from the address, and warmup mail from a mailbox whose older name breaks them goes out under that address-derived name.
+The same tab sets the **display name**, **reply-to** (empty uses the mailbox address, see [a shared reply inbox](#a-shared-reply-inbox)), **signature** in plain text and HTML, and **tags** for grouping. Tags belong to the workspace: one anybody creates is there for every teammate, on every mailbox. A new display name is on the From header of the next message the mailbox sends, campaign, reply or warmup alike; nothing needs to be reconnected. Warmup shows it in other workspaces' inboxes, so it follows the [naming rules](../api/error-codes.mdx#name-refusals): no links, web or email addresses, and no hidden characters. A name connected through a form or an import file that breaks them is replaced with one taken from the address, and warmup mail from a mailbox whose older name breaks them goes out under that address-derived name.
 
-The HTML signature is placed in a block of its own one line below the body, so it arrives without the stack of blank lines above it that Apple Mail and Outlook used to show. Put any extra spacing you want inside the signature itself. On a body laid out in HTML it goes inside the container the email was built in, so it lines up with the copy it signs off rather than sitting under it at the left edge of the window (the same placement as the [opt-out line](/guides/unsubscribe/#where-it-appears)). The plain-text signature follows the body after a single blank line.
+The HTML signature is placed in a block of its own one line below the body, so it arrives without the stack of blank lines above it that Apple Mail and Outlook used to show. Put any extra spacing you want inside the signature itself. On a body laid out in HTML it goes inside the container the email was built in, so it lines up with the copy it signs off rather than sitting under it at the left edge of the window (the same placement as the [opt-out line](./unsubscribe.mdx#where-it-appears)). The plain-text signature follows the body after a single blank line.
 
 The signature editor has four views. **HTML** is the visual surface with bold, italic, underline, links and images. The `</>` button next to it swaps that for the raw markup, which is sent exactly as written, so a table-based signature from another tool can be pasted in whole. **Preview** renders it the way a mail client will, in its own frame. **Plain** holds the plain-text version, generated from the HTML while **Sync** is on; turn Sync off to write it separately.
 
@@ -480,7 +480,7 @@ A signature carrying a `<style>` block, a whole HTML document, or an event handl
 
 ### One signature on many mailboxes
 
-To give several mailboxes the same signature, tick their rows on the Accounts page and press **Signature** in the selection bar. You write the signature once, in the same editor, using the [sender fields](/guides/expressions/#sender-fields-emails) a campaign email uses, and each mailbox gets its own values:
+To give several mailboxes the same signature, tick their rows on the Accounts page and press **Signature** in the selection bar. You write the signature once, in the same editor, using the [sender fields](./expressions.mdx#sender-fields-emails) a campaign email uses, and each mailbox gets its own values:
 
 | Field | Filled in with |
 |---|---|
@@ -503,7 +503,7 @@ Point several sending mailboxes at one mailbox you have connected here, one that
 
 - the reply counts for the campaign. It stops the sequence when **Stop on reply** is on, runs the reply branch of the email it answers, and is credited to the mailbox that sent that email, in campaign stats and in the dashboard's recent activity ("Reply from lead@acme.com to alex@yourco.com")
 - a reply from someone copied on the lead's emails counts for the lead, as it would at the sending mailbox
-- in the unibox the message shows which mailbox's email it answers, and **Reply** starts from that mailbox, as does a reply the [inbox agent](/guides/inbox-agent/) drafts, so the contact keeps hearing from the address they wrote to. Your answer carries the same reply-to, so their next reply comes back to the shared inbox too. See [choosing the sending mailbox](/guides/unibox/#choosing-the-sending-mailbox)
+- in the unibox the message shows which mailbox's email it answers, and **Reply** starts from that mailbox, as does a reply the [inbox agent](./inbox-agent.mdx) drafts, so the contact keeps hearing from the address they wrote to. Your answer carries the same reply-to, so their next reply comes back to the shared inbox too. See [choosing the sending mailbox](./unibox.mdx#choosing-the-sending-mailbox)
 - the `campaign.reply_received` webhook names both: `email_account_id` is the mailbox the reply landed in and `sender_email_account_id` the one that sent the email it answers
 
 Replies are only tracked where Warmbly can read them. A reply-to naming an address that is not a mailbox in this workspace still routes replies there, but none of it is counted, and the field says so. The reply inbox has to be in the same workspace as the mailboxes pointing at it.
@@ -523,7 +523,7 @@ The choice applies to campaign mail and to replies you send from the unibox. It 
 Two things worth knowing before you use one:
 
 - the alias is a From header, not a mailbox. Replies come back to the alias, which Google delivers into the same inbox, and Warmbly syncs them as usual
-- authentication follows the alias's domain, not the mailbox's. An alias on a domain with no SPF or DMARC record sends from a domain Warmbly has not checked, so set those up first and watch the mailbox's [domain authentication](/guides/deliverability/#domain-authentication) after the change
+- authentication follows the alias's domain, not the mailbox's. An alias on a domain with no SPF or DMARC record sends from a domain Warmbly has not checked, so set those up first and watch the mailbox's [domain authentication](./deliverability.mdx#domain-authentication) after the change
 
 **Import signature from Gmail** on the same card replaces the mailbox's signature with the one configured in Gmail, for whichever address the mailbox sends as. It writes straight away rather than waiting for the save bar, and the editor below updates to show what was stored. An empty signature in Gmail changes nothing, and one larger than Warmbly stores is refused rather than cut in half. Editing the signature here afterwards makes it yours again: nothing re-imports on its own, so a signature you have since adjusted is never overwritten behind your back.
 
@@ -534,7 +534,7 @@ Outlook and SMTP/IMAP mailboxes have no equivalent list to read, so the card is 
 The mailbox's own profile photo shows at the top of its drawer, with its provider's logo in the corner. Warmbly reads it where it can without asking for any extra permission:
 
 - a Microsoft 365 or Outlook.com mailbox, when it connects or reconnects
-- a mailbox connected through a Google Workspace or Microsoft 365 [admin grant](/guides/mailbox-import/), from the organization's directory
+- a mailbox connected through a Google Workspace or Microsoft 365 [admin grant](./mailbox-import.mdx), from the organization's directory
 - a mailbox imported from an inbox vendor that publishes one, such as Zapmail
 
 Grant and vendor photos are checked again every week, so a new photo appears on its own and a removed one goes away. A Google mailbox signed in on its own and any SMTP/IMAP mailbox shows its initials instead, because nothing Warmbly is allowed to read carries a photo for it.
@@ -557,7 +557,7 @@ Verification resolves the record live and reports what it finds:
 
 A provider that flattens `CNAME` records (ALIAS records, apex flattening, proxied records) still verifies: Warmbly compares the addresses when there is no `CNAME` to read.
 
-A new tracking domain also needs an ownership record: a `TXT` record at `_warmbly.<tracking domain>` holding the `warmbly-verify=...` value Warmbly shows once the domain is saved (`txt_name` and `txt_value` in the API). The value is unique to your workspace on this instance. The same record on a parent domain counts too, so the `_warmbly.<domain>` record a [root redirect](/guides/sending-domains/) already uses covers `link.<domain>`. A host the workspace already verified, on any of its mailboxes or campaigns, or as its forms domain or a redirect, verifies on the `CNAME` alone, and so does saving a mailbox's current verified host again. When an inbox vendor writes the `CNAME` for you, Warmbly asks it to write the ownership record as well.
+A new tracking domain also needs an ownership record: a `TXT` record at `_warmbly.<tracking domain>` holding the `warmbly-verify=...` value Warmbly shows once the domain is saved (`txt_name` and `txt_value` in the API). The value is unique to your workspace on this instance. The same record on a parent domain counts too, so the `_warmbly.<domain>` record a [root redirect](./sending-domains.mdx) already uses covers `link.<domain>`. A host the workspace already verified, on any of its mailboxes or campaigns, or as its forms domain or a redirect, verifies on the `CNAME` alone, and so does saving a mailbox's current verified host again. When an inbox vendor writes the `CNAME` for you, Warmbly asks it to write the ownership record as well.
 
 A tracking domain belongs to one workspace on an instance. Once a workspace has verified it, on a mailbox, as a campaign's override, or as its forms domain, no other workspace on the same instance can save or verify it (`409 tracking_domain_taken`). The workspace's own mailboxes and campaigns can all share it. On the domain, only that workspace's tracked links resolve; another workspace's link opened there answers 404, like an unknown one. The shared tracking host resolves every workspace's links as before.
 
@@ -565,15 +565,15 @@ Press **Check again** any time to re-resolve without changing the value. Warmbly
 
 Until it verifies, tracking falls back to the shared host, so an unverified domain never breaks sending: links keep working, they just are not on your name yet. Links already sent keep working after a change; new sends pick up the new domain.
 
-A verified domain also serves the [unsubscribe link](/guides/unsubscribe/#which-address-the-link-points-at) in that mailbox's campaign mail, so the opt-out a recipient reads sits on your name like every other link in the message. An unverified one changes nothing: the opt-out stays on the instance's API address, which always serves it.
+A verified domain also serves the [unsubscribe link](./unsubscribe.mdx#which-address-the-link-points-at) in that mailbox's campaign mail, so the opt-out a recipient reads sits on your name like every other link in the message. An unverified one changes nothing: the opt-out stays on the instance's API address, which always serves it.
 
 Verification proves DNS, not HTTPS, and the two are separate steps. That matters more now that the opt-out rides the same host: a certificate the recipient's browser rejects costs a spam complaint, not just a click. On Warmbly Cloud the certificate is handled for you. On a self-hosted instance installed with the bundled Caddy it is handled too: Caddy obtains one for your domain the first time a recipient loads a link on it. Behind an operator's own proxy it depends on that proxy, so a domain that verifies here but serves a certificate warning is something to raise with the operator.
 
 ### Tracking direct mail
 
-Campaign mail carries an open pixel and tracked links. Mail you write by hand in the [unified inbox](/guides/unified-inbox/) does not, unless you ask for it.
+Campaign mail carries an open pixel and tracked links. Mail you write by hand in the [unified inbox](./unibox.mdx) does not, unless you ask for it.
 
-Turn on **Track opens and clicks on direct mail** in the mailbox's Settings tab to opt that mailbox in. From then on, HTML replies and new messages you send from that mailbox get the same open pixel and tracked links as campaign sends, including the links in the mailbox signature. Plain-text-only messages remain untracked. The results appear under [Direct mail](/guides/analytics/#direct-mail) in Analytics.
+Turn on **Track opens and clicks on direct mail** in the mailbox's Settings tab to opt that mailbox in. From then on, HTML replies and new messages you send from that mailbox get the same open pixel and tracked links as campaign sends, including the links in the mailbox signature. Plain-text-only messages remain untracked. The results appear under [Direct mail](./analytics.mdx#direct-mail) in Analytics.
 
 It is off by default on purpose. A pixel in a one-to-one reply is a different proposition from one in a cold sequence: it costs a little deliverability, and it tracks mail to colleagues and customers who are not campaign contacts. Leave it off for a mailbox you use as a personal inbox.
 
@@ -599,7 +599,7 @@ Start, pause, resume, or stop from the mailbox's **Warmup** tab, or for several 
 
 Stopping retires warmup requests that have not begun sending, including other mailboxes' requests to this recipient. Restarting does not reactivate those old requests. Directional participation switches retire requests only in the disabled direction. A send already underway or accepted by the provider cannot be recalled. Gmail can therefore send delayed-delivery notices for earlier messages after you stop warmup; a notice arriving later is not necessarily a new Warmbly send.
 
-The same tab decides where warmup mail lands **in your own mail client**: its own folder (`Warmbly` by default), left in the inbox, or archived. It covers both directions, the warmup this mailbox receives and the copy of what it sends, so neither Inbox nor Sent fills with it. See [keeping warmup out of your inbox](/guides/warmup/#keeping-warmup-out-of-your-inbox).
+The same tab decides where warmup mail lands **in your own mail client**: its own folder (`Warmbly` by default), left in the inbox, or archived. It covers both directions, the warmup this mailbox receives and the copy of what it sends, so neither Inbox nor Sent fills with it. See [keeping warmup out of your inbox](./warmup.mdx#keeping-warmup-out-of-your-inbox).
 
 Warmbly retries filing until the worker confirms success, including after a worker restart or reassignment. Reconnecting also files recognized warmup mail left behind while access was unavailable, using your current placement setting. Choosing **Inbox** deliberately leaves it in place.
 
@@ -607,9 +607,9 @@ On Outlook, a failed, ambiguous or incomplete lookup of a warmup message's stabl
 
 If Outlook asks an upgraded worker to wait after a failed warmup filing, the pending filing stays in the retry queue until that provider-specified time, even if the worker restarts or the mailbox moves to another worker. The retry time cannot be shortened by a repeat error or an earlier queue attempt. Other mailboxes continue working; an older worker does not gain this protection until it upgrades.
 
-Keep warmup running after campaigns begin rather than switching it off once a mailbox looks ready. See [Warmup](/guides/warmup/).
+Keep warmup running after campaigns begin rather than switching it off once a mailbox looks ready. See [Warmup](./warmup.mdx).
 
-A mailbox marked as a [placement seed inbox](/guides/placement-tests/#your-own-seed-inboxes) is the exception: it never warms up (starting warmup on it is refused until it is unmarked) and never sends campaign mail, because a test inbox has to stay a stranger to your senders.
+A mailbox marked as a [placement seed inbox](./placement-tests.mdx#your-own-seed-inboxes) is the exception: it never warms up (starting warmup on it is refused until it is unmarked) and never sends campaign mail, because a test inbox has to stay a stranger to your senders.
 
 <Callout type="info" title="Warmup is a paid feature">
   On Warmbly Cloud every paid plan warms in the Regular pool, and established Google and Microsoft mailboxes can take one of the workspace's [Premium pool](#premium-pool-slot) slots. Without a paid plan, a workspace warms in the free pool during its 14-day free trial (up to `2` mailboxes), or if it had the free plan before it closed to new workspaces (up to `10`).
@@ -617,7 +617,7 @@ A mailbox marked as a [placement seed inbox](/guides/placement-tests/#your-own-s
 
 ### Premium pool slot
 
-When the workspace holds [Premium pool](/guides/warmup/#the-premium-pool) slots, each paid mailbox's warmup settings show a **Premium pool slot** control with three choices:
+When the workspace holds [Premium pool](./warmup.mdx#the-premium-pool) slots, each paid mailbox's warmup settings show a **Premium pool slot** control with three choices:
 
 | Choice | API value | What it does |
 | --- | --- | --- |
@@ -641,13 +641,13 @@ A switched-off mailbox is turned back on the same ways: **Switch back on** on th
 
 Switching it off takes effect immediately: the machine syncing it is told to drop it, so it stops importing mail and stops being picked for campaign sends and local warmup within seconds rather than at that machine's next restart. Local warmup pool membership is dropped, and any local warmup chain winds down on its next step. Cloud warmup follows the execution rules above. A campaign email already handed over is answered as a failure and the step is retried later on a mailbox that is still active, so nobody receives it twice and no lead is stranded.
 
-Leads mid-sequence on that mailbox move to another one in their campaign as they reach their next step, rather than going silent waiting for it. Each campaign's activity log records the change. See [senders and rotation](/guides/campaigns/) for how a lead's mailbox is chosen and when it changes.
+Leads mid-sequence on that mailbox move to another one in their campaign as they reach their next step, rather than going silent waiting for it. Each campaign's activity log records the change. See [senders and rotation](./campaigns.mdx) for how a lead's mailbox is chosen and when it changes.
 
 It keeps its worker assignment while off, so switching it back on puts it back on the same machine, sending from the same IP, and it resumes syncing from where it stopped instead of re-importing.
 
 **Disconnecting** removes the mailbox for good. It is on the mailbox's own **More** menu in the list, as **Disconnect mailbox**, and at the bottom of its **Settings** tab under Danger zone. To remove several at once, tick their rows and use the selection bar. The machine syncing it is told to drop it before the record is removed, because afterwards there is nothing left to tell. If that instruction cannot be delivered, the disconnect fails with a `503` and nothing is removed, so retry it in a moment rather than assuming it worked.
 
-A mailbox [bought through Warmbly](/guides/buy-mailboxes/#cancelling-and-resuming) has no **Disconnect** while you still pay for it, because removing it would not stop its billing: cancel it from its **Subscription** card, or switch it off to pause it. Once its subscription ends it is switched off, keeps its history, and can be disconnected like any other mailbox. A mailbox a partner attached is removed through the partner.
+A mailbox [bought through Warmbly](./buy-mailboxes.mdx#cancelling-and-resuming) has no **Disconnect** while you still pay for it, because removing it would not stop its billing: cancel it from its **Subscription** card, or switch it off to pause it. Once its subscription ends it is switched off, keeps its history, and can be disconnected like any other mailbox. A mailbox a partner attached is removed through the partner.
 
 A mailbox belongs to the workspace, not to the member who connected it. Anyone with the **Manage mailboxes** permission can switch any of the workspace's mailboxes off, change its warmup, or disconnect it, including ones a teammate added and ones whose owner has since left. That is the same permission the list itself is behind, so a mailbox you can see is a mailbox you can act on.
 
@@ -715,7 +715,7 @@ The row shows **Resting** or **Reserve** even when no campaign is active on that
 
 A mailbox rests when it is quarantined or blocked from warmup, and returns on its own three days after that lifts. One good hour does not put it back in rotation. Spam placement never rests a mailbox: a `watch` or `throttled` mailbox stays in rotation with its daily cold volume dampened (to 70% and 50%) until placement recovers.
 
-A missing or stale [Warmbly Cloud](/guides/warmbly-cloud/#safety-and-enforcement) status is not a health signal. It never rests a mailbox, and campaign sends from the mailbox wait until a current status arrives. A rest that is already running stays in place, and its three days count only time with a current status, so a hold that ends while the status is missing does not put the mailbox back on the first fresh report.
+A missing or stale [Warmbly Cloud](./warmbly-cloud.mdx#safety-and-enforcement) status is not a health signal. It never rests a mailbox, and campaign sends from the mailbox wait until a current status arrives. A rest that is already running stays in place, and its three days count only time with a current status, so a hold that ends while the status is missing does not put the mailbox back on the first fresh report.
 
 Resting only makes sense while the mailbox is in a warmup pool, because pool health is the signal it recovers on. If a resting mailbox leaves its pool (the workspace loses warmup when a trial ends or a plan changes), there is no health signal to wait for, so the mailbox returns on its own three days after its last rest stamp rather than staying out indefinitely. Pausing warmup on the mailbox does not remove it from the pool, so its health keeps being tracked and the normal three days after it lifts still apply.
 
@@ -774,20 +774,20 @@ A lead whose conversation already belongs to the paused mailbox waits for it whe
 
 Two refusals hold the mailbox until something is fixed instead of pausing it for a set time:
 
-- **The sending domain failed authentication.** A receiving server refused the mail because the domain's SPF, DKIM or DMARC records did not pass (`5.7.26`, `5.7.515`, `5.7.509`). Reconnecting does not help. **Fix DNS** opens the domain on the [sending domains](/guides/sending-domains/) page. Once the records are fixed, choose **Resume now**; a domain whose check was failing also resumes on its own the moment it passes.
+- **The sending domain failed authentication.** A receiving server refused the mail because the domain's SPF, DKIM or DMARC records did not pass (`5.7.26`, `5.7.515`, `5.7.509`). Reconnecting does not help. **Fix DNS** opens the domain on the [sending domains](./sending-domains.mdx) page. Once the records are fixed, choose **Resume now**; a domain whose check was failing also resumes on its own the moment it passes.
 - **The server refused the mailbox.** Fix the account with your provider, then choose **Resume now** or reconnect. Warmbly also tries one send on its own after 3 hours, and waits twice as long after each refusal, up to a day.
 
-A sign-in the server refused needs a reconnect, as described under [reconnecting an account](/guides/mailboxes/#reconnecting-an-account).
+A sign-in the server refused needs a reconnect, as described under [reconnecting an account](./mailboxes.mdx#reconnecting-an-account).
 
-A send safety hold is different from a retryable connection failure. If Warmbly cannot confirm whether the provider accepted a message, sending pauses to avoid retrying a message that might already have been sent. A successful inbox sync does not confirm a send. The hold clears on its own and no customer action is needed, so it never lowers the health score and is not shown at all while automatic recovery is still working. Only a hold that lasts more than an hour after the send last progressed appears, as a warning that explains it. Holds that need you, such as a sign-in the server refused, show as an error straight away. After ten minutes Warmbly sets the uncertain email aside for good: a campaign email waits for confirmation for that one contact while the mailbox sends to everyone else, and a Unibox, placement-test or Warmbly Cloud send simply never runs again. A send that never reached the worker is handed back after 30 minutes so the step can go out fresh. A late confirmed result still updates the email automatically. Only legacy sends without durable execution authorization need provider-confirmed resolution. See [send safety](/development/send-safety/).
+A send safety hold is different from a retryable connection failure. If Warmbly cannot confirm whether the provider accepted a message, sending pauses to avoid retrying a message that might already have been sent. A successful inbox sync does not confirm a send. The hold clears on its own and no customer action is needed, so it never lowers the health score and is not shown at all while automatic recovery is still working. Only a hold that lasts more than an hour after the send last progressed appears, as a warning that explains it. Holds that need you, such as a sign-in the server refused, show as an error straight away. After ten minutes Warmbly sets the uncertain email aside for good: a campaign email waits for confirmation for that one contact while the mailbox sends to everyone else, and a Unibox, placement-test or Warmbly Cloud send simply never runs again. A send that never reached the worker is handed back after 30 minutes so the step can go out fresh. A late confirmed result still updates the email automatically. Only legacy sends without durable execution authorization need provider-confirmed resolution. See [send safety](../development/send-safety.mdx).
 
 Warmup scheduling automatically retires abandoned preparation tasks after ten minutes only when they have no generated message ID, verification token, reservation, dispatch or execution evidence. The normal scheduler can then continue with a new task. Tasks that might have sent a message remain protected; they are not retried just because they are old.
 
 For an authorized warmup send whose outcome remains unknown after ten minutes, Warmbly can permanently retire that task and resume with a new, distinct message. The old message is never retried or counted as confirmed success or failure; its original charge and send evidence are kept. This recovery runs automatically, including for existing eligible holds. It does not clear sign-in failures, provider restrictions, conflicting results or another unresolved send, and it never overrides a confirmed receipt or a definitive result waiting to be applied. New sending still follows your schedule, daily limits and cooldowns.
 
-The **Inbox** column is the share of the mailbox's warmup mail that reached partners' inboxes at Google, Microsoft and Yahoo over the last seven days (smaller mail hosts run their own filters and are never counted), and the score is capped at it, so a mailbox landing some mail in spam no longer reads `100`. Click it, or open the drawer's **Deliverability** tab, for the day-by-day history and the split per provider. See [seeing where warmup lands](/guides/warmup/#seeing-where-warmup-lands).
+The **Inbox** column is the share of the mailbox's warmup mail that reached partners' inboxes at Google, Microsoft and Yahoo over the last seven days (smaller mail hosts run their own filters and are never counted), and the score is capped at it, so a mailbox landing some mail in spam no longer reads `100`. Click it, or open the drawer's **Deliverability** tab, for the day-by-day history and the split per provider. See [seeing where warmup lands](./warmup.mdx#seeing-where-warmup-lands).
 
-The detail drawer runs a live `SPF`, `DKIM`, and `DMARC` check on your sending domain. Confirm it is green before sending; major providers require alignment for bulk and cold mail. A domain that stays Failing eventually stops cold sending and warmup from every mailbox on it, so fix the records and press **Check** to clear it straight away; for anyone who can manage mailboxes, the check records its verdict. A lookup DNS did not answer shows the records as Not verified and is never held against the domain. DKIM reads **Not verified** rather than Missing when no key answers and no recent warmup mail from the domain carried a verified signature, because its selector is not something DNS can be asked for; that never gates sending. See [Deliverability](/guides/deliverability/) for the grace period and exactly what is stopped.
+The detail drawer runs a live `SPF`, `DKIM`, and `DMARC` check on your sending domain. Confirm it is green before sending; major providers require alignment for bulk and cold mail. A domain that stays Failing eventually stops cold sending and warmup from every mailbox on it, so fix the records and press **Check** to clear it straight away; for anyone who can manage mailboxes, the check records its verdict. A lookup DNS did not answer shows the records as Not verified and is never held against the domain. DKIM reads **Not verified** rather than Missing when no key answers and no recent warmup mail from the domain carried a verified signature, because its selector is not something DNS can be asked for; that never gates sending. See [Deliverability](./deliverability.mdx) for the grace period and exactly what is stopped.
 
 Underneath, health moves through `healthy`, `watch`, `throttled`, `quarantined`, and `blocked`. These feed warmup pool selection, which only picks healthy mailboxes as partners, so an unhealthy one can be lowered in volume, removed from the pool, or blocked entirely. A blocked mailbox shows the reason and any appeal option on the Warmup tab, and must requalify on a fresh probation sample rather than waiting out the clock.
 
@@ -801,7 +801,7 @@ Health is judged only on what happened while the mailbox was in the pool: signal
 
 ## In a workspace a reseller manages
 
-When a reseller (a [partner](/development/partners/)) runs and bills the workspace, it decides what each mailbox may do, and **Mailboxes** shows it on every mailbox, read-only:
+When a reseller (a [partner](../development/partners.mdx)) runs and bills the workspace, it decides what each mailbox may do, and **Mailboxes** shows it on every mailbox, read-only:
 
 - **Sending & warmup**: campaigns send from it and it warms up.
 - **Warmup only**: it warms up, and campaigns skip it and use the workspace's other mailboxes.

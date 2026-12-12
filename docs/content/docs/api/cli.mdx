@@ -13,7 +13,7 @@ warmbly api "/campaigns?limit=10"
 ```
 
 <Callout type="info" title="This is not warmblyctl">
-There are two CLIs and they answer different questions. `warmbly` is the one you install on your machine to use the product. [`warmblyctl`](/development/warmblyctl/) is the operator's tool: it talks to Postgres directly, runs inside the backend container, and exists for recovery, accounts, health and backups. If you are asking "what is wrong with this install", that is the one you want.
+There are two CLIs and they answer different questions. `warmbly` is the one you install on your machine to use the product. [`warmblyctl`](../development/warmblyctl.mdx) is the operator's tool: it talks to Postgres directly, runs inside the backend container, and exists for recovery, accounts, health and backups. If you are asking "what is wrong with this install", that is the one you want.
 </Callout>
 
 ## Install
@@ -166,7 +166,7 @@ warmbly auth login --scopes read_campaigns,read_contacts,send_campaigns
 
 A key's scopes are fixed once created, so widening them means a new key. `warmbly auth refresh --scopes full` runs the sign-in again and revokes the key it replaces, which is why refreshing does not leave a trail of keys behind.
 
-Scope names are the ones in the [permissions reference](/api/permissions/), in either case, with `full` and `read-only` as shorthands.
+Scope names are the ones in the [permissions reference](./permissions.mdx), in either case, with `full` and `read-only` as shorthands.
 
 ### Several instances
 
@@ -250,7 +250,7 @@ Run `warmbly <command> --help` for the flags, and `warmbly <command> <subcommand
 | `form` | lead capture forms, submissions and stats |
 | `deal`, `pipeline`, `task` | the CRM |
 | `analytics` | dashboard, deliverability, warmup, per-mailbox and per-campaign numbers |
-| `placement` | [inbox placement tests](/guides/placement-tests/): overview, test, list, view, cancel, seed inboxes, a campaign's scheduled test, [batches](/guides/placement-tests/#testing-a-fleet-with-batches) across many mailboxes (`batch-preview`, `batch-start`, `batches`, `batch`, `batch-senders`, `batch-cancel`) and fleet `coverage` |
+| `placement` | [inbox placement tests](../guides/placement-tests.mdx): overview, test, list, view, cancel, seed inboxes, a campaign's scheduled test, [batches](../guides/placement-tests.mdx#testing-a-fleet-with-batches) across many mailboxes (`batch-preview`, `batch-start`, `batches`, `batch`, `batch-senders`, `batch-cancel`) and fleet `coverage` |
 | `audit` | the workspace's audit trail |
 | `advisor` | recommendations, and applying or dismissing them |
 | `webhook` | endpoints, deliveries, redelivery, event types |
@@ -315,7 +315,7 @@ warmbly migration start MIGRATION_ID --kinds blocklist,campaigns,leads --in-flig
 
 ## Agencies
 
-An [agency API key](/guides/agencies/#api) (`wmagency_...`) works with the CLI through `WARMBLY_TOKEN`. `warmbly auth login` takes workspace keys only.
+An [agency API key](../guides/agencies.mdx#api) (`wmagency_...`) works with the CLI through `WARMBLY_TOKEN`. `warmbly auth login` takes workspace keys only.
 
 ```bash
 export WARMBLY_TOKEN=wmagency_...
@@ -338,7 +338,7 @@ WARMBLY_ORGANIZATION=CLIENT_ID warmbly mailbox list
 
 ## Buying domains and mailboxes
 
-`warmbly store` is the [store](/guides/buy-mailboxes/) from the terminal: search for a domain, price a cart, buy it, follow the order, then look after what you bought.
+`warmbly store` is the [store](../guides/buy-mailboxes.mdx) from the terminal: search for a domain, price a cart, buy it, follow the order, then look after what you bought.
 
 ```bash
 warmbly store status
@@ -383,7 +383,7 @@ warmbly store registrant set --first-name Ada --last-name Lovelace --email ada@a
 
 Like a send, `domains renew`, `domains transfer-out`, `mailboxes cancel`, `mailboxes resume` and `mailboxes sign-in` ask first and refuse without a terminal unless `--yes` is passed: the first four charge the workspace or change what it is charged, and `sign-in` prints the mailbox's password. Every write takes `--idempotency-key`.
 
-The key needs `READ_STORE` to read and `MANAGE_STORE` to change anything ([permissions](/api/permissions/)). Buying, renewing, turning auto-renew on or off, cancelling or resuming a mailbox, getting a transfer code and saving the registrant also need the member behind the key to hold `manage_billing`, checked on every call.
+The key needs `READ_STORE` to read and `MANAGE_STORE` to change anything ([permissions](./permissions.mdx)). Buying, renewing, turning auto-renew on or off, cancelling or resuming a mailbox, getting a transfer code and saving the registrant also need the member behind the key to hold `manage_billing`, checked on every call.
 
 ## What needs the dashboard
 
@@ -405,7 +405,7 @@ warmbly events tail --intent EMAIL --intent CAMPAIGN
 warmbly events tail --json | jq 'select(.event_type == "EMAIL_REPLIED")'
 ```
 
-It needs a key with `REALTIME_SUBSCRIBE`; `warmbly auth refresh --scopes full` gets one. The stream, its intents and its event types are documented under [Realtime](/api/realtime/).
+It needs a key with `REALTIME_SUBSCRIBE`; `warmbly auth refresh --scopes full` gets one. The stream, its intents and its event types are documented under [Realtime](./realtime.mdx).
 
 ## Calling the API directly
 
@@ -420,7 +420,7 @@ warmbly api /contacts/search -X POST --input filter.json
 warmbly api /webhooks/WEBHOOK_ID -X DELETE
 ```
 
-`-f` keeps a value a string. `-F` guesses the type, so `true`, `false`, `null` and numbers arrive as themselves, `@file` reads a value from a file, `key[sub]=v` nests and repeated `key[]=v` builds an array. `--paginate` follows the cursor, `-i` includes the status and headers, `--idempotency-key` rides the [documented header](/api/authentication/).
+`-f` keeps a value a string. `-F` guesses the type, so `true`, `false`, `null` and numbers arrive as themselves, `@file` reads a value from a file, `key[sub]=v` nests and repeated `key[]=v` builds an array. `--paginate` follows the cursor, `-i` includes the status and headers, `--idempotency-key` rides the [documented header](./authentication.mdx).
 
 ## Configuration
 
@@ -473,8 +473,8 @@ Every API failure prints the response's machine-readable `code` and `request_id`
 
 ## See also
 
-- [Authentication](/api/authentication/) for how the device flow mints a key
-- [Permissions](/api/permissions/) for what each scope allows
-- [Endpoint scope map](/api/endpoints/) for what `warmbly api` can reach
-- [Realtime](/api/realtime/) for the stream behind `warmbly events tail`
-- [warmblyctl](/development/warmblyctl/) for the operator's CLI
+- [Authentication](./authentication.mdx) for how the device flow mints a key
+- [Permissions](./permissions.mdx) for what each scope allows
+- [Endpoint scope map](./endpoints.mdx) for what `warmbly api` can reach
+- [Realtime](./realtime.mdx) for the stream behind `warmbly events tail`
+- [warmblyctl](../development/warmblyctl.mdx) for the operator's CLI

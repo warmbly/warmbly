@@ -26,3 +26,4 @@ Serving notes: the export uses trailing-slash URLs (`guides/mailboxes/index.html
 - Frontmatter `title` is the page H1; do not repeat it as a `#` heading in the body. Set a lucide icon per page via the `icon` field.
 - A folder becomes a sidebar tab when its `meta.json` sets `"root": true`.
 - Avoid em dashes in prose; use a period, comma, colon, or parentheses.
+- Link to another page by its file, relative to the current one: `[mailboxes](./mailboxes.mdx#anchor)`, `[endpoints](../api/endpoints.mdx)`. These work on the site and on GitHub. After `pnpm build`, `node scripts/check-links.mjs` checks every internal link (`--anchors` also checks `#fragments`).

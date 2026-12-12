@@ -56,13 +56,13 @@ Save people to a list in Apollo, then on the Apollo page choose **Imports > New 
 
 <Step>
 
-**Options.** Name the import, optionally add everyone to a campaign, pin them into [segments](/guides/segments/) and give them labels, and choose whether to keep the list in sync. The segment picker can create a new segment named after the import, so a list lands in its own audience in one step. A synced import pins everyone it brings in on every run; a segment deleted later is skipped, not an error.
+**Options.** Name the import, optionally add everyone to a campaign, pin them into [segments](./segments.mdx) and give them labels, and choose whether to keep the list in sync. The segment picker can create a new segment named after the import, so a list lands in its own audience in one step. A synced import pins everyone it brings in on every run; a segment deleted later is skipped, not an error.
 
 </Step>
 
 </Steps>
 
-Each contact gets the source **Apollo**, so a [segment](/guides/segments/) can select them. Besides name, company and phone, an import fills these custom fields: `title`, `seniority`, `linkedin_url`, `city`, `state`, `country`, `website`, `company_domain`, `industry`, `apollo_id` and `apollo_email_status`. They are usable as [variables](/guides/sequences/) in your emails.
+Each contact gets the source **Apollo**, so a [segment](./segments.mdx) can select them. Besides name, company and phone, an import fills these custom fields: `title`, `seniority`, `linkedin_url`, `city`, `state`, `country`, `website`, `company_domain`, `industry`, `apollo_id` and `apollo_email_status`. They are usable as [variables](./sequences.mdx) in your emails.
 
 ### Keep in sync
 
@@ -74,7 +74,7 @@ From an import's menu you can run it now, pause or resume it, edit where people 
 
 ## Enrich contacts
 
-Select contacts on the [Contacts](/guides/contacts-crm/) page and choose **Enrich** in the selection bar:
+Select contacts on the [Contacts](./contacts-crm.mdx) page and choose **Enrich** in the selection bar:
 
 - **Fill empty fields** writes only what a contact is missing.
 - **Replace with Apollo data** overwrites the fields Apollo has an answer for.
@@ -89,4 +89,4 @@ If Apollo refuses the key (it was deleted, or the plan changed), the connection 
 
 ## What moves with a workspace export
 
-Saved imports move with a [workspace export](/guides/workspace-export-import/), along with the record of who each one already imported, so a moved import does not import the same people again. They arrive idle. The API key travels only in an archive that includes credentials; otherwise paste it again on the Apollo page before the imports run. Enrichment runs do not move: they are a history of work already done, and the contacts they enriched move with your contacts.
+Saved imports move with a [workspace export](./workspace-export-import.mdx), along with the record of who each one already imported, so a moved import does not import the same people again. They arrive idle. The API key travels only in an archive that includes credentials; otherwise paste it again on the Apollo page before the imports run. Enrichment runs do not move: they are a history of work already done, and the contacts they enriched move with your contacts.

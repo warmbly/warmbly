@@ -47,7 +47,7 @@ Review **Sessions** now and then, and sign out anything unfamiliar.
 
 ## Where these settings live
 
-Everything here lives under **Settings > Security** and concerns signing in to Warmbly. For authenticating the domains you send from (SPF, DKIM, DMARC), see [Deliverability](/guides/deliverability/).
+Everything here lives under **Settings > Security** and concerns signing in to Warmbly. For authenticating the domains you send from (SPF, DKIM, DMARC), see [Deliverability](./deliverability.mdx).
 
 </Fold>
 
@@ -83,7 +83,7 @@ Warmbly never removes your last way in. A provider or passkey can only be remove
 
 The address on the account does not change, so it must keep receiving mail (a forward is fine): sign-in codes and password reset links are sent there. If you signed up with Apple's **Hide My Email**, the address is an `@privaterelay.appleid.com` relay that only forwards while Warmbly stays connected to your Apple ID, so do not disconnect Warmbly on Apple's side. With any other address, you can also disconnect Warmbly in your Apple ID or Google account settings after removing the provider here.
 
-Signing in to Warmbly is separate from any Gmail, Workspace or iCloud mailbox you connected for sending; removing a sign-in method does not affect it, and retiring that mailbox affects its sending and sync, not your sign-in. See [mailboxes](/guides/mailboxes/).
+Signing in to Warmbly is separate from any Gmail, Workspace or iCloud mailbox you connected for sending; removing a sign-in method does not affect it, and retiring that mailbox affects its sending and sync, not your sign-in. See [mailboxes](./mailboxes.mdx).
 
 <Callout type="info" title="Passwordless by design">
 A passkey is tied to your device and unlocked with biometrics or a PIN, so it already proves both something you have and something you are or know. That is why it skips the emailed code. Warmbly requires that unlock: a security key with no PIN set cannot be added, and cannot sign in, until you set one on the key.
@@ -198,7 +198,7 @@ Sign out the session, change your password, and make sure 2FA is on. Signing out
 
 Delete your account from **Settings > Danger zone** in the dashboard, or from **Profile > Delete account** in the iOS app. Type your email address to confirm, then confirm it is you (see [Confirming sensitive changes](#confirming-sensitive-changes)).
 
-Deleting your account also deletes every workspace you own. What you added to a workspace someone else owns, such as contact notes, CRM tasks and invitations you sent, stays with that workspace without your name on it. Deletion cannot be scheduled while you still have mailboxes, contacts, campaigns, campaign attachments, reply templates, API keys, apps or shared assistant conversations in a workspace you do not own, or while a workspace or [agency](/guides/agencies/) you own has a subscription that will renew: remove those, or cancel the subscription, first. If one of them comes back during the 30 days, the deletion waits and is checked again daily, and nothing is removed until it completes. Nothing is removed straight away: the account stays as it is for 30 days, with reminder emails along the way, and you can cancel from the same place at any time before then. After the 30 days it is removed for good and cannot be recovered. Export a workspace first if you want to keep its data (see [Workspace export and import](/guides/workspace-export-import/)).
+Deleting your account also deletes every workspace you own. What you added to a workspace someone else owns, such as contact notes, CRM tasks and invitations you sent, stays with that workspace without your name on it. Deletion cannot be scheduled while you still have mailboxes, contacts, campaigns, campaign attachments, reply templates, API keys, apps or shared assistant conversations in a workspace you do not own, or while a workspace or [agency](./agencies.mdx) you own has a subscription that will renew: remove those, or cancel the subscription, first. If one of them comes back during the 30 days, the deletion waits and is checked again daily, and nothing is removed until it completes. Nothing is removed straight away: the account stays as it is for 30 days, with reminder emails along the way, and you can cancel from the same place at any time before then. After the 30 days it is removed for good and cannot be recovered. Export a workspace first if you want to keep its data (see [Workspace export and import](./workspace-export-import.mdx)).
 
 </Fold>
 
@@ -218,7 +218,7 @@ Repeated wrong passwords are counted per account, not just per device, so guessi
 
 ## Names
 
-Your name and your workspace's name appear in emails Warmbly sends to other people, such as invitations. They are plain text only: a name that contains a link, a web address, an email address or invisible formatting characters is refused, and the field tells you why. The full rules are in [Name refusals](/api/error-codes/#name-refusals).
+Your name and your workspace's name appear in emails Warmbly sends to other people, such as invitations. They are plain text only: a name that contains a link, a web address, an email address or invisible formatting characters is refused, and the field tells you why. The full rules are in [Name refusals](../api/error-codes.mdx#name-refusals).
 
 </Fold>
 
@@ -280,7 +280,7 @@ Individually, every abuse control watches one thing: a rate limit watches one ac
 
 A nightly sweep looks at the group instead. It groups workspaces that were opened from the same address, or by the same email identity once plus-tags and Gmail dots are collapsed, and notices a workspace that connects an unusual number of mailboxes at once.
 
-Findings are recorded as evidence on the [workspace posture](/guides/deliverability/), never acted on alone:
+Findings are recorded as evidence on the [workspace posture](./deliverability.mdx), never acted on alone:
 
 - **Three workspaces is the floor.** Two sharing an address is a coincidence.
 - **Private and loopback addresses are ignored**, since every self-hosted install signs up over a LAN.

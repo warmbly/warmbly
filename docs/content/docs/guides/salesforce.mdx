@@ -188,7 +188,7 @@ Warmbly fields are first name, last name, company, phone, any contact custom fie
 - a **Lead list view** or **Contact list view**, with its own filters and scope. Views run as the connected user, so "My Leads" means that user's Leads, or
 - a **Salesforce Campaign**, taking each member's Lead, or the Contact a converted Lead became.
 
-Preview shows the count and a sample before anything is written. Choose a Warmbly campaign to enroll them in, [segments](/guides/segments/) to pin them into and labels to apply. A recurring import pins everyone it brings in on every run, and skips a segment deleted since. People without an email address are counted and skipped, and come in on a later run once they have one. People with **Email Opt Out** set are suppressed instead of imported while opt-out sync reads from Salesforce. Imported contacts are linked to their records and carry a **CRM sync** source.
+Preview shows the count and a sample before anything is written. Choose a Warmbly campaign to enroll them in, [segments](./segments.mdx) to pin them into and labels to apply. A recurring import pins everyone it brings in on every run, and skips a segment deleted since. People without an email address are counted and skipped, and come in on a later run once they have one. People with **Email Opt Out** set are suppressed instead of imported while opt-out sync reads from Salesforce. Imported contacts are linked to their records and carry a **CRM sync** source.
 
 Turn on **Keep in sync** and the import re-reads the list every 30 minutes, bringing in only people who are new to it, so a teammate's edits in Warmbly are never overwritten by the next run. One run imports up to 10,000 people; the rest come in on the following runs.
 
@@ -224,7 +224,7 @@ When Salesforce ends the session (a password reset, a revoked app, a deactivated
 
 ## Automations
 
-The **Create or update Salesforce record** action in [automations](/guides/automations/) uses the same matching, creation and field rules as the sync, so an automation and the sync never disagree about who someone is.
+The **Create or update Salesforce record** action in [automations](./automations.mdx) uses the same matching, creation and field rules as the sync, so an automation and the sync never disagree about who someone is.
 
 </Fold>
 
@@ -232,7 +232,7 @@ The **Create or update Salesforce record** action in [automations](/guides/autom
 
 ## What moves with a workspace export
 
-Saved imports travel with the Automations group of a [workspace export](/guides/workspace-export-import/). Links between contacts and records, the activity log and pull progress do not: the destination links contacts again by address the first time it syncs, and Tasks already logged are in Salesforce. Reconnect Salesforce on the destination before anything syncs.
+Saved imports travel with the Automations group of a [workspace export](./workspace-export-import.mdx). Links between contacts and records, the activity log and pull progress do not: the destination links contacts again by address the first time it syncs, and Tasks already logged are in Salesforce. Reconnect Salesforce on the destination before anything syncs.
 
 </Fold>
 
@@ -252,6 +252,6 @@ Whichever you create, configure it with:
 - **Require PKCE** on, and the **Web Server Flow** enabled with its client secret required;
 - refresh tokens **valid until revoked**.
 
-Copy the consumer key and secret into `SALESFORCE_OAUTH_CLIENT_ID` and `SALESFORCE_OAUTH_CLIENT_SECRET` (see [configuration](/development/configuration/#integrations)) and restart the backend. Salesforce can take a few minutes to activate a new app; until then a connect attempt fails with `invalid_client_id`.
+Copy the consumer key and secret into `SALESFORCE_OAUTH_CLIENT_ID` and `SALESFORCE_OAUTH_CLIENT_SECRET` (see [configuration](../development/configuration.mdx#integrations)) and restart the backend. Salesforce can take a few minutes to activate a new app; until then a connect attempt fails with `invalid_client_id`.
 
 </Fold>

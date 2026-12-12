@@ -47,7 +47,7 @@ Press **Publish**, then copy a link or embed code from the **Share** tab.
 
 ## What forms do and who can use them
 
-Browsing filters, searches and view choices are [remembered in your browser tab](/guides/browsing/) across refreshes and navigation, separately for each user and workspace.
+Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
 Forms turn website visitors into contacts. You build a form in the dashboard, publish it to a hosted page, and either share the link or embed the form on any website. Every submission is stored, and when it carries an email address it creates or updates a contact, applies the labels and segments you chose, and can drop it straight into a campaign.
 
@@ -87,7 +87,7 @@ Drop a **Page break** block anywhere to split the form into steps. Visitors move
 Every answer is kept verbatim on the submission. On top of that, each input field can feed the contact:
 
 - **Contact columns.** A field mapped to first name, last name, email, company or phone fills that column. The email field always maps to email, and only one field can map to each column.
-- **Custom fields.** An unmapped field stores its answer as a contact custom field named after the label, so a "Company size" question becomes a `Company size` custom field you can use in [segments](/guides/segments/) and email personalization.
+- **Custom fields.** An unmapped field stores its answer as a contact custom field named after the label, so a "Company size" question becomes a `Company size` custom field you can use in [segments](./segments.mdx) and email personalization.
 
 A form needs an email answer to create a contact. Forms without an email field still collect submissions; they just never touch the contact list.
 
@@ -115,9 +115,9 @@ The **Design** tab styles the form while the canvas updates live. The defaults a
 
 The **Settings** tab controls what a submission does:
 
-- **Success message** is shown after submitting, or set a **redirect URL** to send the visitor to your own thank-you page instead. The page has to be on one of your workspace's own domains: a domain you have a mailbox on (not a shared provider such as `gmail.com`), a verified tracking domain, your verified [custom forms domain](#custom-domain), a website you [confirmed](/guides/sending-domains/#confirm-your-website), or a subdomain of one of them. Any other address is refused with `redirect_target_not_own_domain`; if the page is on your main website, saving checks for its confirmation record first, so publishing that record is enough. If a saved page stops qualifying, for example after the last mailbox on its domain is removed, the setting is kept and marked **Not in use**, and visitors see the success message until you change it.
+- **Success message** is shown after submitting, or set a **redirect URL** to send the visitor to your own thank-you page instead. The page has to be on one of your workspace's own domains: a domain you have a mailbox on (not a shared provider such as `gmail.com`), a verified tracking domain, your verified [custom forms domain](#custom-domain), a website you [confirmed](./sending-domains.mdx#confirm-your-website), or a subdomain of one of them. Any other address is refused with `redirect_target_not_own_domain`; if the page is on your main website, saving checks for its confirmation record first, so publishing that record is enough. If a saved page stops qualifying, for example after the last mailbox on its domain is removed, the setting is kept and marked **Not in use**, and visitors see the success message until you change it.
 - **Add to labels** puts the labels you pick on every submitted contact, for example "Website leads".
-- **Add to segments** pins every submitted contact into the [segments](/guides/segments/) you pick, so a form can feed an audience directly, including one linked to a campaign. Deleting a segment removes it from the form.
+- **Add to segments** pins every submitted contact into the [segments](./segments.mdx) you pick, so a form can feed an audience directly, including one linked to a campaign. Deleting a segment removes it from the form.
 - **Add to campaign** enrolls new contacts as leads in the campaign you pick. Sending still follows the campaign's own schedule, limits and windows; a form never causes immediate mail. Picking a campaign turns on its **Keep running for new leads** setting, so it waits between submissions instead of finishing; a campaign that had already finished restarts when a lead arrives, through the usual launch checks, and a refused restart is noted in its activity log while the lead waits.
 - **Spam protection** and **allowed embed domains** are covered below.
 
@@ -153,7 +153,7 @@ Personalized links make the analytics personal too: the form's Analytics tab sho
 
 Form links go out on a shared host by default, which means their reputation and their look are the sum of everyone using it. Pointing a subdomain of the domain you send from at that host puts every form link on your own name instead: the hosted page, the embeds, and the personalized links inside campaign emails.
 
-This matters more than it looks. Click tracking already rewrites links in the HTML part of an email onto your [tracking domain](/guides/mailboxes/#custom-tracking-domain), but the plain-text alternative is never rewritten, so without a custom forms domain the shared host still appears in every message that carries a form link.
+This matters more than it looks. Click tracking already rewrites links in the HTML part of an email onto your [tracking domain](./mailboxes.mdx#custom-tracking-domain), but the plain-text alternative is never rewritten, so without a custom forms domain the shared host still appears in every message that carries a form link.
 
 Type the subdomain into **Custom domain** on any form's Share tab, add the `CNAME` it shows you at your DNS provider, then press **Save and verify**. It is a workspace setting, so it covers every form at once and needs the manage-settings permission.
 
@@ -171,7 +171,7 @@ Verification proves DNS, not HTTPS. Warmbly Cloud and a self-hosted instance ins
 
 Links already sent keep resolving on whichever host they were built with. Only new links pick up a change.
 
-A forms domain serves forms only. Client connect links and shared reports are served by the portal service, on the shared portal address or an agency's [portal domain](/guides/white-label/#your-own-domain), and form links are never built on either: a client workspace's form links use its own forms domain, or the shared host when it has none.
+A forms domain serves forms only. Client connect links and shared reports are served by the portal service, on the shared portal address or an agency's [portal domain](./white-label.mdx#your-own-domain), and form links are never built on either: a client workspace's form links use its own forms domain, or the shared host when it has none.
 
 ### Forms in a campaign
 
@@ -189,9 +189,9 @@ The **Submissions** tab is a table of everyone who engaged, newest activity firs
 
 Each submitted contact carries `form` as its first-touch source, gets a "Submitted a form" entry on its activity timeline, and can be filtered in segments by source. The form's page views, submission count and conversion rate show on the Forms list.
 
-A submission is also the **Form submitted** [automation trigger](/guides/automations/#triggers) and the `form.submitted` webhook event, carrying the form, the contact and every answer by its key, so a flow can tag the contact, open a task or post to Slack the moment it lands.
+A submission is also the **Form submitted** [automation trigger](./automations.mdx#triggers) and the `form.submitted` webhook event, carrying the form, the contact and every answer by its key, so a flow can tag the contact, open a task or post to Slack the moment it lands.
 
-Submissions also fire the `form.submitted` [webhook](/guides/webhooks/), carrying the answers and the contact id, so you can forward leads to any external system.
+Submissions also fire the `form.submitted` [webhook](./webhooks.mdx), carrying the answers and the contact id, so you can forward leads to any external system.
 
 </Fold>
 
@@ -236,6 +236,6 @@ Three more controls are yours:
 
 ## Data and portability
 
-Forms, their design, their logo and cover images, their submissions, personalized link tickets and funnel events all belong to the **Contacts** data group of a [workspace archive](/guides/workspace-export-import/). The public form id travels with them, so embed codes installed on your website keep working after a move to another instance (point your embeds at the new host), and link tickets travel verbatim, so personalized links already sitting in sent emails keep identifying their contacts. A form's campaign link is dropped on import when campaigns stay behind.
+Forms, their design, their logo and cover images, their submissions, personalized link tickets and funnel events all belong to the **Contacts** data group of a [workspace archive](./workspace-export-import.mdx). The public form id travels with them, so embed codes installed on your website keep working after a move to another instance (point your embeds at the new host), and link tickets travel verbatim, so personalized links already sitting in sent emails keep identifying their contacts. A form's campaign link is dropped on import when campaigns stay behind.
 
 </Fold>

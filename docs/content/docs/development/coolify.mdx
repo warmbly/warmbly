@@ -14,7 +14,7 @@ There is no `install.sh`, source compilation, Docker socket mount, or host port 
 - Six DNS names pointing to your VPS. The examples below use `app.example.com`, `admin.example.com`, `api.example.com`, `realtime.example.com`, `track.example.com`, and `forms.example.com`. Replace every example with your own domain.
 - Public ports **80 and 443** available to Coolify's proxy. Do not open PostgreSQL, Redis, NATS, or the individual application ports to the internet.
 
-For real outreach, prefer a separate registered domain for tracking rather than a subdomain of the domain serving your dashboard and platform mail. This separates the reputation of campaign links from your own site. The shared example domain below is only to illustrate routing; see [deliverability](/guides/deliverability/).
+For real outreach, prefer a separate registered domain for tracking rather than a subdomain of the domain serving your dashboard and platform mail. This separates the reputation of campaign links from your own site. The shared example domain below is only to illustrate routing; see [deliverability](../guides/deliverability.mdx).
 
 <Callout title="Why a generic GitHub deployment can fail">
 Warmbly is a multi-service application, not one Node or Go web server. Automatic Nixpacks/Railpack detection or selecting a single Dockerfile does not deploy its dependencies. The root Compose file also includes source-build definitions, development defaults, and host ports. The dedicated Coolify file avoids those paths and requires real secrets before starting. Without the failed deployment's logs, this is not a diagnosis of a particular failure.
@@ -55,7 +55,7 @@ FORMS_DOMAIN=forms.example.com
 WARMBLY_TAG=prod
 ```
 
-For client connect links and shared reports, also set the [portal service's](/development/configuration/#portal-service) address and its token. Both are optional: without them the portal serves nothing and those two links are refused, and every other feature works.
+For client connect links and shared reports, also set the [portal service's](./configuration.mdx#portal-service) address and its token. Both are optional: without them the portal serves nothing and those two links are refused, and every other feature works.
 
 ```dotenv
 PORTAL_DOMAIN=portal.example.com
@@ -101,7 +101,7 @@ SMTP_USERNAME=your-smtp-user
 SMTP_PASSWORD=your-smtp-password
 ```
 
-Use your provider's actual details and a verified sender. For implicit TLS use `SMTP_PORT=465` and `SMTP_SECURITY=tls`. These variables reach both the backend and consumer, including notifications and digests. They are separate from campaign mailbox credentials. See [platform mail](/development/configuration/#platform-mail).
+Use your provider's actual details and a verified sender. For implicit TLS use `SMTP_PORT=465` and `SMTP_SECURITY=tls`. These variables reach both the backend and consumer, including notifications and digests. They are separate from campaign mailbox credentials. See [platform mail](./configuration.mdx#platform-mail).
 
 ## 3. Assign the domains to the right services
 
@@ -117,7 +117,7 @@ In Coolify, configure a domain for each public service. The port suffix selects 
 | `forms` | `https://forms.example.com:8090` | `https://forms.example.com` |
 | `portal` | `https://portal.example.com:8095` | `https://portal.example.com` |
 
-An agency's verified [portal domain](/guides/white-label/#your-own-domain) is added to the `portal` service the same way, on port `8095`.
+An agency's verified [portal domain](../guides/white-label.mdx#your-own-domain) is added to the `portal` service the same way, on port `8095`.
 
 For a Git-based resource, use **Domains**, select the receiving service, and add its domain. For Docker Compose Empty, configure the domain in each service's settings. Labels and screen names vary between Coolify versions, but the service/port mapping above is the important part.
 
@@ -129,7 +129,7 @@ The frontend containers listen on port **80**, not `5173`/`5174`. All `/health` 
 
 Set `TRUSTED_PROXIES`, `TRACKING_TRUSTED_PROXIES`, and `FORMS_TRUSTED_PROXIES` to the actual comma-separated source IPs/CIDRs of your Coolify reverse proxy, then redeploy. Determine these from your server's Docker network configuration; there is no universal Coolify subnet. Never use `0.0.0.0/0` or `::/0`. Only a trusted proxy may supply the original visitor's forwarded address.
 
-The safe default trusts no forwarded addresses. Leaving it unset behind a proxy means visitors share the proxy's IP for rate limits, audit records, and tracking classification. See [network and proxy](/development/configuration/#network-and-proxy).
+The safe default trusts no forwarded addresses. Leaving it unset behind a proxy means visitors share the proxy's IP for rate limits, audit records, and tracking classification. See [network and proxy](./configuration.mdx#network-and-proxy).
 
 ## 4. Deploy and claim the instance
 
@@ -142,9 +142,9 @@ The safe default trusts no forwarded addresses. Leaving it unset behind a proxy 
    ```
 
 4. Open the single-use `https://app.example.com/setup?token=...` link it prints and create the owner account. Treat the link as a password. It expires after 24 hours; run the command again to replace a lost or expired link while the instance is unclaimed.
-5. In the backend terminal, run `warmblyctl status`. Review any findings rather than interpreting an HTTP health check as a complete mail-delivery check. For details, see [first run](/development/first-run/) and [instance health](/development/instance-health/).
+5. In the backend terminal, run `warmblyctl status`. Review any findings rather than interpreting an HTTP health check as a complete mail-delivery check. For details, see [first run](./first-run.mdx) and [instance health](./instance-health.mdx).
 
-The claim creates the initial platform admin; do not seed demo users into a real instance. After claiming, registration defaults to invitation-only. To access the admin panel, enroll a passkey or TOTP under **Settings > Security** and sign in again with that second factor. See [admin access](/development/admin-panel/).
+The claim creates the initial platform admin; do not seed demo users into a real instance. After claiming, registration defaults to invitation-only. To access the admin panel, enroll a passkey or TOTP under **Settings > Security** and sign in again with that second factor. See [admin access](./admin-panel.mdx).
 
 Confirm `https://api.example.com/health` responds successfully, the dashboard opens without a CORS error, and a worker appears in the admin fleet view. Then connect a mailbox and verify a controlled send and sync before using the instance for live campaigns. A healthy deployment alone does not prove your VPS can reach a mail provider.
 
@@ -152,15 +152,15 @@ Confirm `https://api.example.com/health` responds successfully, the dashboard op
 
 SMTP/IMAP mailbox connections require no Google or Microsoft app registration. Their TLS certificates are verified by this stack. Do not disable verification to work around provider settings.
 
-For OAuth mailbox connections, the file also passes `BOX_GOOGLE_CLIENT_ID`, `BOX_GOOGLE_CLIENT_SECRET`, `BOX_GOOGLE_OAUTH_CONNECT`, `BOX_OUTLOOK_CLIENT_ID`, and `BOX_OUTLOOK_CLIENT_SECRET` to the appropriate services. With the Google client set, the dashboard offers Google mailbox sign-in unless `BOX_GOOGLE_OAUTH_CONNECT=false`. Set up your own provider application and the callback URLs documented under [configuration](/development/configuration/), then redeploy. These are mailbox-connection clients, not sign-in-with-Google credentials.
+For OAuth mailbox connections, the file also passes `BOX_GOOGLE_CLIENT_ID`, `BOX_GOOGLE_CLIENT_SECRET`, `BOX_GOOGLE_OAUTH_CONNECT`, `BOX_OUTLOOK_CLIENT_ID`, and `BOX_OUTLOOK_CLIENT_SECRET` to the appropriate services. With the Google client set, the dashboard offers Google mailbox sign-in unless `BOX_GOOGLE_OAUTH_CONNECT=false`. Set up your own provider application and the callback URLs documented under [configuration](./configuration.mdx), then redeploy. These are mailbox-connection clients, not sign-in-with-Google credentials.
 
 ## Updates, backups, and existing data
 
 - **Update through Coolify**, not Warmbly's in-app updater. This stack sets `UPDATER_URL=none` and never mounts the Docker socket. Back up first, set a new published `WARMBLY_TAG` (or refresh the `prod` images), and deploy with fresh image pulls enabled in your Coolify version. Merely restarting an existing container does not pull a new release. Keep all eight application images on the same release.
 - **Keep the resource and its volumes.** The persistent volumes are `postgres_data`, `redis_data`, `nats_data`, `blobs`, and `worker_state`. Coolify/Compose may prefix their actual Docker names with a resource identifier. Ordinary redeploys reuse them; deleting volumes, recreating the resource under another identifier, or running `docker compose down -v` does not.
-- **Back up data and secrets together.** Take logical PostgreSQL backups, preserve the blob volume and encryption keys, and include Redis, NATS, and worker state in your recovery plan. A live copy of the PostgreSQL data directory is not a consistent database backup. For a coordinated whole-instance snapshot, stop application services first. See [data control](/development/data-control/).
+- **Back up data and secrets together.** Take logical PostgreSQL backups, preserve the blob volume and encryption keys, and include Redis, NATS, and worker state in your recovery plan. A live copy of the PostgreSQL data directory is not a consistent database backup. For a coordinated whole-instance snapshot, stop application services first. See [data control](./data-control.mdx).
 - **Do not assume automatic backups.** PostgreSQL here is a Compose service, not necessarily a Coolify-managed database with scheduled backups. Configure and test your backup/restore process explicitly.
-- **Existing installations are a migration, not a fresh deploy.** This resource creates its own volumes and does not discover an installer deployment's data. Keep the existing instance and keys intact, and use the [backup/move procedure](/development/data-control/) or [workspace export/import](/guides/workspace-export-import/). Copying only the database or generating new encryption keys is not sufficient. Database migrations run on startup, so restoring an older image is not a guaranteed database rollback.
+- **Existing installations are a migration, not a fresh deploy.** This resource creates its own volumes and does not discover an installer deployment's data. Keep the existing instance and keys intact, and use the [backup/move procedure](./data-control.mdx) or [workspace export/import](../guides/workspace-export-import.mdx). Copying only the database or generating new encryption keys is not sufficient. Database migrations run on startup, so restoring an older image is not a guaranteed database rollback.
 
 ## Troubleshooting
 
