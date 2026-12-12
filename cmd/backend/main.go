@@ -2648,6 +2648,13 @@ func main() {
 			credEncrypter,
 		).WithOrganizationKeys(cipherService).Start(ctx, 1*time.Minute)
 
+		// Finish deleting a workspace: remove the campaign attachments and
+		// email images it left in the blob store, recorded by the delete.
+		go jobs.NewWorkspaceObjectErasureJob(
+			repository.NewWorkspaceObjectErasureRepository(primaryDB),
+			s3,
+		).Start(ctx, 1*time.Minute)
+
 		// Workspace archives: export a whole organization to a portable file
 		// and import one back, so a workspace can move between instances.
 		// It needs both key domains — the instance credential key for mailbox
