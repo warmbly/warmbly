@@ -27,6 +27,7 @@ type memConnections struct {
 	unsealed  bool
 	mailboxes int
 	domains   int
+	attempts  map[string]*memAttempt
 }
 
 func (m *memConnections) CanSeal() bool { return !m.unsealed }

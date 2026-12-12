@@ -32,8 +32,27 @@ func (a adminBits) GetUserAdminPermissions(context.Context, uuid.UUID) (uint32, 
 // nopStoreRepo is a store repository nothing here reads.
 type nopStoreRepo struct{ repository.StoreRepository }
 
-// storeConns keeps a connection in memory and reports nothing live.
-type storeConns struct{ row *repository.StoreConnection }
+// storeConns keeps a connection and connect attempts in memory and reports nothing live.
+type storeConns struct {
+	row      *repository.StoreConnection
+	attempts map[string]*repository.StoreConnectAttempt
+}
+
+func (s *storeConns) PutConnectAttempt(_ context.Context, a repository.StoreConnectAttempt) error {
+	if s.attempts == nil {
+		s.attempts = map[string]*repository.StoreConnectAttempt{}
+	}
+	s.attempts[a.SessionID] = &a
+	return nil
+}
+
+func (s *storeConns) ClaimConnectAttempt(_ context.Context, id string) (*repository.StoreConnectAttempt, error) {
+	a := s.attempts[id]
+	delete(s.attempts, id)
+	return a, nil
+}
+
+func (s *storeConns) ReleaseConnectAttempt(context.Context, string) error { return nil }
 
 func (s *storeConns) CanSeal() bool { return true }
 func (s *storeConns) GetConnection(context.Context) (*repository.StoreConnection, error) {
