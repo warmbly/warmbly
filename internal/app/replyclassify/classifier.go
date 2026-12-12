@@ -29,16 +29,17 @@ import (
 
 // Reply class enum. These exact strings are the shared contract: they are stored
 // on campaign_contact_progress.reply_class and matched by the reply_* branch
-// conditions in the campaign editor. Keep in sync with migration 000027's CHECK
-// constraint and the frontend.
+// conditions in the campaign editor. Keep in sync with migrations 000027 and
+// 000433's CHECK constraint and the frontend.
 const (
-	ClassPositive    = "positive"
-	ClassNegative    = "negative"
-	ClassNeutral     = "neutral"
-	ClassAutoReply   = "auto_reply"
-	ClassOutOfOffice = "out_of_office"
-	ClassUnsubscribe = "unsubscribe"
-	ClassUnknown     = "unknown"
+	ClassPositive           = "positive"
+	ClassNegative           = "negative"
+	ClassNeutral            = "neutral"
+	ClassAutoReply          = "auto_reply"
+	ClassOutOfOffice        = "out_of_office"
+	ClassSenderVerification = "sender_verification"
+	ClassUnsubscribe        = "unsubscribe"
+	ClassUnknown            = "unknown"
 )
 
 // Source enum: which layer produced the verdict. Stored in
@@ -51,11 +52,13 @@ const (
 
 // Input is the minimal projection of an inbound reply the classifier needs.
 // Headers is the raw header map (canonical or lower-cased keys both tolerated);
-// Subject and BodyText are best-effort plain text (snippet is fine).
+// VerificationText carries the unquoted MIME projection from a worker.
 type Input struct {
-	Headers  map[string][]string
-	Subject  string
-	BodyText string
+	Headers          map[string][]string
+	Subject          string
+	BodyText         string
+	BodyHTML         string
+	VerificationText string
 	// OrganizationID and MessageID identify the stored message, so the typed
 	// model layer can reuse a verdict the inbox tagger already paid for.
 	// Optional; the offline layers never read them.
@@ -63,15 +66,19 @@ type Input struct {
 	MessageID      string
 	// Languages are the workspace's tagging languages, which add their
 	// vocabulary to the offline layers. Empty reads with the base set.
-	Languages []string
+	Languages    []string
+	Verification SenderVerification
 }
 
-// Result is the classifier verdict. Confidence is in [0,1]. Source names the
-// layer that decided.
+// Result is the classifier verdict. Source names the layer that decided.
+// VerificationURL and VerificationProvider are optional metadata on a
+// sender-verification challenge so a reader can offer the manual link.
 type Result struct {
-	Class      string
-	Confidence float64
-	Source     string
+	Class                string
+	Confidence           float64
+	Source               string
+	VerificationURL      string
+	VerificationProvider string
 }
 
 // Classify runs the layered pipeline. Layers 1-2 are pure/deterministic and
@@ -104,39 +111,56 @@ type ModelGate func() bool
 // gate == nil behaves exactly like the ungated pipeline (model allowed whenever
 // the model classifier is configured).
 func ClassifyGated(ctx context.Context, in Input, gate ModelGate) Result {
-	// Layer 1: headers (deterministic, offline). An automated message is decided
-	// here and never reaches the lexicon/model layers.
-	if r, ok := classifyHeaders(in); ok {
-		return r
+	auto, verification := MachineVerdict(in)
+	in.Verification = verification
+	automated := auto.Class != ""
+	if automated && (auto.Class == ClassSenderVerification || !in.Verification.At) {
+		return auto
 	}
 
 	// Layer 2: lexicon (deterministic, offline). An opt-out is a compliance
 	// verdict and always stands.
 	lex, lexOK := classifyLexicon(in)
-	if lexOK && lex.Class == ClassUnsubscribe {
+	if !automated && lexOK && lex.Class == ClassUnsubscribe {
 		return lex
 	}
 
-	// Layer 3: model (optional, provider-gated AND cost-gated), asked once.
 	modelAllowed := sync.OnceValue(func() bool { return gate == nil || gate() })
 
 	// The typed classifier (TypeSafe) outranks keyword sentiment: a substring
 	// such as "no need" or "not looking" cannot read a pricing question. Its
 	// stored verdict is free, so the gate only holds back a new question.
 	if r, ok := classifyTyped(ctx, in, modelAllowed); ok {
+		if r.Class == ClassSenderVerification {
+			r.VerificationURL, r.VerificationProvider = in.Verification.URL, in.Verification.Provider
+		}
+		if automated && r.Class != ClassSenderVerification {
+			return auto
+		}
 		return r
+	}
+	if (in.Verification.At || !lexOK) && modelAllowed() {
+		if r, ok := classifyModel(ctx, in); ok && (!automated || r.Class == ClassSenderVerification) {
+			return r
+		}
+	}
+	if automated {
+		return auto
 	}
 	if lexOK {
 		return lex
 	}
-	// The LLM one-word prompt is the fallback for a deployment without TypeSafe.
-	if modelAllowed() {
-		if r, ok := classifyModel(ctx, in); ok {
-			return r
-		}
-	}
+	return Result{Class: ClassUnknown}
+}
 
-	return Result{Class: ClassUnknown, Confidence: 0, Source: ""}
+// MachineVerdict separates definite machine mail from a candidate that needs a model.
+func MachineVerdict(in Input) (Result, SenderVerification) {
+	sv, ok := VerificationOf(in)
+	if ok {
+		return verificationResult(sv), sv
+	}
+	r, _ := classifyHeaders(in)
+	return r, sv
 }
 
 // ClassifyOffline runs only the deterministic, free layers (headers, then
@@ -144,7 +168,7 @@ func ClassifyGated(ctx context.Context, in Input, gate ModelGate) Result {
 // safe on every inbound message rather than only the ones with a campaign
 // behind them. An inconclusive verdict comes back as ClassUnknown.
 func ClassifyOffline(in Input) Result {
-	if r, ok := classifyHeaders(in); ok {
+	if r, _ := MachineVerdict(in); r.Class != "" {
 		return r
 	}
 	if r, ok := classifyLexicon(in); ok {
@@ -172,5 +196,13 @@ func WorthModeling(in Input) bool {
 // stop_on_reply and the plain "replied" branch condition must NOT treat these as
 // a human reply.
 func IsAutomated(class string) bool {
-	return class == ClassAutoReply || class == ClassOutOfOffice
+	return class == ClassAutoReply || class == ClassOutOfOffice || class == ClassSenderVerification
+}
+
+func verificationResult(sv SenderVerification) Result {
+	conf := 0.96
+	if sv.Reason != VerificationReasonHeader {
+		conf = 0.9
+	}
+	return Result{Class: ClassSenderVerification, Confidence: conf, Source: SourceHeader, VerificationURL: sv.URL, VerificationProvider: sv.Provider}
 }

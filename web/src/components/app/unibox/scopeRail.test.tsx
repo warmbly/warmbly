@@ -137,7 +137,7 @@ describe("ScopeRail sections", () => {
     mountRail();
     expect(screen.getByRole("button", { name: "Mail", expanded: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Views", expanded: true })).toBeTruthy();
-    for (const label of ["All mail", "Inbox", "Spam", "Trash", "Scheduled"]) {
+    for (const label of ["All mail", "Inbox", "Verify sender", "Spam", "Trash", "Scheduled"]) {
       expect(screen.getByText(label)).toBeTruthy();
     }
   });
@@ -439,11 +439,11 @@ describe("row order", () => {
 
     const order = useAppStore.getState().uniboxRailOrder.mail;
     expect(order.indexOf("folder:spam")).toBe(order.indexOf("folder:archive") - 1);
-    expect(screen.getByText("Spam moved to position 10 of 12")).toBeTruthy();
 
     // Checkboxes follow the new order.
     const names = screen.getAllByRole("checkbox").map((c) => c.textContent);
     expect(names.indexOf("Spam")).toBeLessThan(names.indexOf("Archive"));
+    expect(screen.getByText(`Spam moved to position ${names.indexOf("Spam") + 1} of ${names.length}`)).toBeTruthy();
   });
 
   it("moves a row with Alt+arrow outside edit mode, stepping over a hidden neighbour", () => {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/app/replyclassify"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/errs"
@@ -28,7 +29,8 @@ func (s *uniboxService) Peek(ctx context.Context, orgID, id uuid.UUID) (*models.
 func (s *uniboxService) getByID(ctx context.Context, orgID, id uuid.UUID, markSeen bool) (*models.EmailMessage, *errx.Error) {
 	var resp models.EmailMessage
 	var snippet string
-	var fixtureMessage bool
+	var fixtureMessage, inbound bool
+	var pending *bool
 
 	// The body's object-storage key is built from the mailbox owner and
 	// account, not the caller, who may be any teammate on the org-scoped read.
@@ -46,6 +48,7 @@ func (s *uniboxService) getByID(ctx context.Context, orgID, id uuid.UUID, markSe
 		}
 		ownerID = owner
 		accountID = msg.EmailID
+		inbound, pending = msg.MayBeInbound(), msg.VerificationPending
 
 		// Opening a conversation is what marks it read, org-scoped so any
 		// member clears the shared unread state. Relayed like any other read
@@ -95,7 +98,38 @@ func (s *uniboxService) getByID(ctx context.Context, orgID, id uuid.UUID, markSe
 	// the dashboard, so it is sanitized here rather than at each call site.
 	resp.BodyHTML = mailhtml.Sanitize(htmlBody)
 
+	if inbound && (pending == nil || *pending) {
+		resp.SenderVerification = detectSenderVerification(&resp, htmlBody, pending != nil)
+		if resp.SenderVerification != nil && resp.BodyTruncated {
+			resp.SenderVerification.URL = ""
+		}
+	}
+
 	return &resp, nil
+}
+
+func detectSenderVerification(msg *models.EmailMessage, rawHTML string, pending bool) *models.SenderVerification {
+	if msg == nil {
+		return nil
+	}
+	headers := replyclassify.FlagHeaders(msg.Flags)
+	if len(msg.From) > 0 {
+		headers["From"] = msg.From
+	}
+	sv, ok := replyclassify.VerificationOf(replyclassify.Input{
+		Headers:  headers,
+		Subject:  msg.Subject,
+		BodyText: msg.BodyPlain,
+		BodyHTML: rawHTML,
+	})
+	if !ok && !pending {
+		return nil
+	}
+	return &models.SenderVerification{
+		Pending:  pending,
+		Provider: sv.Provider,
+		URL:      sv.URL,
+	}
 }
 
 // storedBody reads a message's stored text and raw HTML. A missing blob is a

@@ -160,7 +160,14 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 				return_date = EXCLUDED.return_date,
 				status = 'complete',
 				updated_at = NOW()
-			RETURNING email_account_id, message_id, automated
+			RETURNING email_account_id, message_id, automated, kind, needs_review
+		), queued AS (
+			INSERT INTO unibox_sender_verifications (unibox_email_id)
+			SELECT ue.id FROM saved JOIN unibox_emails ue
+			  ON ue.email_id = saved.email_account_id AND ue.message_id = saved.message_id
+			WHERE saved.kind = 'sender_verification' AND NOT saved.needs_review AND saved.message_id <> ''
+			  AND ue.folder NOT IN ('sent','drafts') AND ue.provider_folder NOT IN ('sent','drafts')
+			ON CONFLICT DO NOTHING
 		)
 		UPDATE unibox_emails ue
 		SET automated = saved.automated

@@ -35,6 +35,9 @@ type UpdateUniboxEntry struct {
 }
 
 type UniboxRepository interface {
+	QueueSenderVerification(ctx context.Context, accountID, id uuid.UUID) error
+	PendingVerifications(ctx context.Context, orgID uuid.UUID, allowed []uuid.UUID, after time.Time, afterID uuid.UUID, limit int) (*models.MailSearchResult, error)
+	ResolveVerification(ctx context.Context, orgID, id uuid.UUID) (*uuid.UUID, error)
 	CreateEntry(ctx context.Context, userID uuid.UUID, e *models.EmailMessageStoreData) error
 	UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) error
 	GetIncoming(ctx context.Context, userID uuid.UUID, limit int, cursor string) (*models.MailSearchResult, error)
@@ -528,7 +531,7 @@ func (r *uniboxRepository) getMessage(ctx context.Context, userID, emailID, id u
 // behind it, and it belongs to the service.
 func (r *uniboxRepository) GetByIDForOrg(ctx context.Context, orgID, id uuid.UUID) (*models.EmailMessageStoreData, uuid.UUID, error) {
 	query := fmt.Sprintf(`
-		SELECT user_id, %s
+		SELECT user_id, %s, (SELECT resolved_at IS NULL FROM unibox_sender_verifications WHERE unibox_email_id=unibox_emails.id)
 		FROM unibox_emails
 		WHERE id = $2 AND email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
 	`, strings.Join(mailFieldsFull, ", "))
@@ -541,7 +544,7 @@ func (r *uniboxRepository) GetByIDForOrg(ctx context.Context, orgID, id uuid.UUI
 		&e.GmailID, &e.ParentID, &e.UID, &e.ModSeq,
 		&e.Flags, &e.BCC, &e.CC, &e.FromAddr, &e.InReplyTo, &e.ReplyTo,
 		&e.ToAddr, &e.Subject, &e.Size, &e.InternalDate, &e.SentDate,
-		&e.Snippet, &e.Seen, &e.UpdatedAt, &e.CreatedAt, &e.Folder, &e.ProviderFolder,
+		&e.Snippet, &e.Seen, &e.UpdatedAt, &e.CreatedAt, &e.Folder, &e.ProviderFolder, &e.VerificationPending,
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {

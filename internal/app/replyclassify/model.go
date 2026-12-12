@@ -7,27 +7,17 @@ import (
 	"time"
 )
 
-// Layer 3: the OPTIONAL model classifier. It rides the platform LLM provider
-// (M1) wired in from the app mains via SetModelClassifier, so it uses the same
-// OpenAI-first, self-hostable backend as every other AI feature. It is
-// platform-paid: this path never charges org credits (it settles only the
-// ambiguous sentiment middle the cheap deterministic layers can't). When no
-// provider is wired (no AI_PROVIDER) the layer is a pure
-// no-op that resolves the middle to "unknown" WITHOUT any network call.
-//
-// The model is constrained to the three nuanced sentiment classes the cheap
-// layers can't separate: positive | negative | neutral. Compliance (unsubscribe)
-// and automation (auto_reply / out_of_office) are already settled deterministically
-// upstream and are intentionally NOT in the model's output space.
-
 // modelTimeout bounds the single Layer-3 completion.
 const modelTimeout = 8 * time.Second
 
-const modelSystemPrompt = "You classify the sentiment of a reply to a cold sales email. " +
+const modelSystemPrompt = "You classify a reply to a cold sales email. " +
 	"Reply with exactly one lowercase word and nothing else: positive (interested, wants to talk, " +
 	"or asks about price or for more information), negative (rejection / not interested), " +
 	"or neutral (a deferral, or anything unclear). " +
 	"Do not explain."
+
+const verificationPrompt = "First decide if an anti-spam gateway is holding the sender’s email until the sender verifies their identity. " +
+	"Only for such a notice, answer sender_verification. Otherwise classify the reply as positive, negative, or neutral. Output just one label."
 
 // ModelClassifyFunc runs one platform LLM completion for Layer 3: given the
 // system + user prompt it returns the model's raw text. The app mains adapt
@@ -96,15 +86,20 @@ func classifyModel(ctx context.Context, in Input) (Result, bool) {
 	if user == "" {
 		return Result{}, false
 	}
-
 	cctx, cancel := context.WithTimeout(ctx, modelTimeout)
 	defer cancel()
 
-	out, err := fn(cctx, modelSystemPrompt, user)
+	prompt := modelSystemPrompt
+	if in.Verification.At {
+		prompt = verificationPrompt
+	}
+	out, err := fn(cctx, prompt, user)
 	if err != nil {
 		return Result{}, false
 	}
-
+	if in.Verification.At && strings.EqualFold(strings.TrimSpace(out), ClassSenderVerification) {
+		return Result{Class: ClassSenderVerification, Source: SourceModel, Confidence: 0.85, VerificationURL: in.Verification.URL, VerificationProvider: in.Verification.Provider}, true
+	}
 	switch normalizeModelLabel(out) {
 	case ClassPositive:
 		return Result{Class: ClassPositive, Confidence: 0.7, Source: SourceModel}, true

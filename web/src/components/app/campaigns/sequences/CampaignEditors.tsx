@@ -390,11 +390,13 @@ export function PathEditor({
                                     {isIntent
                                         ? "Routes when automatic inbox tagging read the contact's reply as this intent, at 70% confidence or more. Needs inbox tagging on; an untagged reply takes the otherwise path."
                                         : field === "reply_automated"
-                                        ? "Routes when the contact's reply is an auto-reply or out-of-office bounce, not a real human reply. Pair this with action steps (create deal, move stage, notify) to react."
+                                        ? "Routes automatic acknowledgements and out-of-office replies. Sender verification requests have their own path."
+                                        : field === "reply_verification"
+                                        ? "Routes when a recipient’s filter asks you to verify the sender. Review the request in Unibox and mark it resolved to release the hold."
                                         : "Routes when the contact's reply is classified this way. Chain action steps after it, for example create deal then move stage then notify."}
                                 </p>
                                 <p className="text-[10.5px] text-amber-600">
-                                    A reply triggers the reply path of the specific email it answers (matched by the reply's threading headers): the earlier email, not the latest step, and never both. It falls back to the latest step only when the reply can't be threaded. With stop-on-reply on, the sequence also pauses.
+                                    A reply triggers the reply path of the specific email it answers (matched by the reply's threading headers): the earlier email, not the latest step, and never both. It falls back to the latest step only when the reply can't be threaded. Only a human reply triggers stop-on-reply.
                                 </p>
                             </>
                         ) : (

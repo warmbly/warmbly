@@ -10,10 +10,6 @@ import (
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
-// The reply classifier's model layer, backed by TypeSafe: a stored tagging
-// verdict when the message has one, otherwise one three-way choice question
-// with a real confidence.
-
 // ReplyClassFor maps a tagging verdict onto the reply classifier's classes,
 // which are the contract campaign branching and stop_on_reply read.
 func ReplyClassFor(kind, intent string) string {
@@ -22,6 +18,8 @@ func ReplyClassFor(kind, intent string) string {
 		return replyclassify.ClassOutOfOffice
 	case KindAutoReplyTicket:
 		return replyclassify.ClassAutoReply
+	case KindSenderVerification:
+		return replyclassify.ClassSenderVerification
 	case KindHumanReply:
 	default:
 		return replyclassify.ClassUnknown
@@ -63,11 +61,16 @@ func ReplyClassifier(asker typesafe.Asker, repo repository.InboxTagRepository) r
 		if !HasContent(state) {
 			return replyclassify.Result{}, false
 		}
-		resp, err := asker.Ask(typesafe.WithUsage(ctx, "reply_classification", in.OrganizationID.String()), state, map[string]Question{
-			"sentiment": typesafe.Choice("How does this reply to a cold sales email read?", sentimentCriteria),
-		})
+		questions := map[string]Question{"sentiment": typesafe.Choice("How does this reply to a cold sales email read?", sentimentCriteria)}
+		if in.Verification.At {
+			questions[KindSenderVerification] = verificationQuestion()
+		}
+		resp, err := asker.Ask(typesafe.WithUsage(ctx, "reply_classification", in.OrganizationID.String()), state, questions)
 		if err != nil {
 			return replyclassify.Result{}, false
+		}
+		if a := resp.Answers[KindSenderVerification]; in.Verification.At && a.Choice == "yes" && a.Confidence >= ConfFloor {
+			return replyclassify.Result{Class: replyclassify.ClassSenderVerification, Confidence: a.Confidence, Source: replyclassify.SourceModel}, true
 		}
 		a, ok := resp.Answers["sentiment"]
 		if !ok || a.Confidence < ConfFloor {

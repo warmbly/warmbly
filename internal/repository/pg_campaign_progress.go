@@ -28,7 +28,7 @@ type CampaignContactProgress struct {
 	BouncedAt    *time.Time
 	ComplainedAt *time.Time
 	// ReplyClass is the layered classifier verdict for the contact's reply
-	// (positive | negative | neutral | auto_reply | out_of_office | unsubscribe |
+	// (positive | negative | neutral | auto_reply | out_of_office | sender_verification | unsubscribe |
 	// unknown; "" when no reply was classified). Read by the reply_* branch
 	// conditions. RepliedAt is set ONLY for human replies, so an automated reply
 	// can carry a ReplyClass here without ever tripping "replied"/stop_on_reply.
@@ -149,6 +149,7 @@ type ThreadParentState struct {
 
 // CampaignProgressRepository defines methods for campaign progress tracking
 type CampaignProgressRepository interface {
+	HoldForVerification(ctx context.Context, orgID, id, claim, campaignID, contactID uuid.UUID) error
 	// ReserveSend claims (campaign, contact, step) for one send BEFORE the
 	// command goes on the bus, which is what lets a later tick tell "dispatched,
 	// outcome unknown" apart from "never attempted". It also refuses a lead
@@ -475,7 +476,7 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 	// lock order between them and deadlock.
 	var held bool
 	err = tx.QueryRow(ctx, `
-		SELECT `+effectiveLeadHold("campaign_leads")+`
+		SELECT `+leadPauseSQL("campaign_leads")+`
 		FROM campaign_leads WHERE campaign_id = $1 AND contact_id = $2
 		FOR UPDATE
 	`, campaignID, contactID).Scan(&held)
@@ -491,7 +492,13 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 
 	// Refuse a campaign that stopped running after the task read it; Reorder locks this row and needs it stopped.
 	var active bool
-	err = tx.QueryRow(ctx, `SELECT status = 'active' FROM campaigns WHERE id = $1 FOR KEY SHARE`, campaignID).Scan(&active)
+	// Read verification rows in a fresh snapshot after acquiring the lead lock.
+	err = tx.QueryRow(ctx, `
+		SELECT status = 'active' AND NOT EXISTS (
+			SELECT 1 FROM unibox_sender_verifications
+			WHERE campaign_id = $1 AND contact_id = $2 AND resolved_at IS NULL
+		)
+		FROM campaigns WHERE id = $1 FOR KEY SHARE`, campaignID, contactID).Scan(&active)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return false, nil
@@ -2012,7 +2019,7 @@ func (r *campaignProgressRepository) RouteContact(ctx context.Context, campaignI
 		       ` + undeliverableClause("$1") + ` AS undeliverable,
 		       ` + routeSignalColumns + `
 		FROM campaign_leads cl
-		JOIN contacts c ON c.id = cl.contact_id` + routeSignalJoin + `
+		JOIN contacts c ON c.id = cl.contact_id` + verificationJoin + routeSignalJoin + `
 		LEFT JOIN LATERAL (
 			SELECT sequence_id, sent_at,
 			       CASE WHEN p.opened_machine THEN NULL ELSE p.opened_at END AS opened_at,
@@ -2689,7 +2696,7 @@ func (cr *campaignRouter) enteredAt(addedAt *time.Time) time.Time {
 func branchHasPositiveReplyCondition(b *models.Branch) bool {
 	for i := range b.Conditions {
 		switch b.Conditions[i].Field {
-		case "replied", "reply_positive", "reply_negative", "reply_neutral", "reply_automated", "social_replied":
+		case "replied", "reply_positive", "reply_negative", "reply_neutral", "reply_automated", "reply_verification", "social_replied":
 			return true
 		}
 	}
@@ -2964,11 +2971,8 @@ func (r *campaignProgressRepository) ResumeLead(ctx context.Context, campaignID,
 func (r *campaignProgressRepository) GetLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error) {
 	// Waiting for review reads as the lead's hold, ahead of whatever is in the slot.
 	hold, err := scanHold(resultDB(ctx, r.db).QueryRow(ctx, `
-		SELECT CASE WHEN `+reviewPendingSQL("cl")+` THEN cl.review_pending_at ELSE cl.paused_at END,
-		       CASE WHEN `+reviewPendingSQL("cl")+` THEN NULL::timestamptz ELSE cl.paused_until END,
-		       CASE WHEN `+reviewPendingSQL("cl")+` THEN '' ELSE COALESCE(cl.pause_reason, '') END,
-		       CASE WHEN `+reviewPendingSQL("cl")+` THEN 'review' ELSE COALESCE(cl.pause_source, '') END
-		FROM campaign_leads cl WHERE cl.campaign_id = $1 AND cl.contact_id = $2`,
+		SELECT `+leadHoldColumns+`
+		FROM campaign_leads cl `+verificationJoin+` WHERE cl.campaign_id = $1 AND cl.contact_id = $2`,
 		campaignID, contactID), time.Now())
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrLeadNotInCampaign
@@ -2984,7 +2988,7 @@ func (r *campaignProgressRepository) CountHeldLeads(ctx context.Context, campaig
 	var n int
 	err := resultDB(ctx, r.db).QueryRow(ctx, `
 		SELECT COUNT(*) FROM campaign_leads cl
-		WHERE cl.campaign_id = $1 AND (`+recoveryPausedLeadSQL("cl")+` OR ((`+reviewPendingSQL("cl")+` OR `+liveHold("cl")+`)
+		WHERE cl.campaign_id = $1 AND (`+recoveryPausedLeadSQL("cl")+` OR `+verificationPendingSQL("cl")+` OR ((`+reviewPendingSQL("cl")+` OR `+liveHold("cl")+`)
 		  -- Reached in another lead's thread: nothing is left to wait for.
 		  AND cl.pause_source IS DISTINCT FROM 'cc'))`,
 		campaignID).Scan(&n)
@@ -3011,7 +3015,7 @@ func routedLeadsQuery(order, extraWhere string) string {
 		       ` + leadHoldColumns + `,
 		       ` + routeSignalColumns + `
 		FROM campaign_leads cl
-		JOIN contacts c ON c.id = cl.contact_id` + routeSignalJoin + `
+		JOIN contacts c ON c.id = cl.contact_id` + verificationJoin + routeSignalJoin + `
 		LEFT JOIN LATERAL (
 			SELECT sequence_id, sent_at,
 			       CASE WHEN p.opened_machine THEN NULL ELSE p.opened_at END AS opened_at,

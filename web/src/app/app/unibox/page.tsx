@@ -15,6 +15,7 @@ import { useSearchParams } from "@/hooks/useSearchParams";
 import { ChevronLeftIcon, InboxIcon } from "lucide-react";
 
 import { ConversationList } from "@/components/app/unibox/ConversationList";
+import { VerificationList } from "@/components/app/unibox/VerificationList";
 import { ScheduledList } from "@/components/app/unibox/ScheduledList";
 import { ThreadView } from "@/components/app/unibox/ThreadView";
 import { ScopeRail, scopeKey, type UniboxScope } from "@/components/app/unibox/ScopeRail";
@@ -216,6 +217,8 @@ export default function UniboxPage() {
         return { kind: "agent_drafts" };
       case "snoozed":
         return { kind: "snoozed" };
+      case "verifications":
+        return { kind: "verifications" };
       case "scheduled":
         return { kind: "scheduled" };
       case "social":
@@ -387,6 +390,8 @@ export default function UniboxPage() {
         return "Agent drafts";
       case "snoozed":
         return "Snoozed";
+      case "verifications":
+        return "Verify sender";
       case "scheduled":
         return "Scheduled";
       case "social":
@@ -457,7 +462,9 @@ export default function UniboxPage() {
             <span className="w-px bg-slate-200 transition-[background-color,width] group-hover:bg-sky-400 group-active:bg-sky-500 group-focus-visible:w-0.5 group-focus-visible:bg-sky-500" />
           </div>
 
-          {scope.kind === "scheduled" ? (
+          {scope.kind === "verifications" ? (
+            <VerificationList onOpenScopeSheet={() => setScopeSheetOpen(true)} />
+          ) : scope.kind === "scheduled" ? (
             // Scheduled scope takes the full right side — a
             // queued send has no thread context to load.
             <div className="flex-1 min-w-0 flex flex-col overflow-hidden">

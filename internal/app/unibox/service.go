@@ -15,6 +15,8 @@ import (
 )
 
 type UniboxService interface {
+	PendingVerifications(ctx context.Context, orgID uuid.UUID, allowed []uuid.UUID, cursor string, limit int) (*models.MailSearchResult, *errx.Error)
+	ResolveVerification(ctx context.Context, orgID, id uuid.UUID) (*uuid.UUID, *errx.Error)
 	Search(
 		ctx context.Context,
 		orgID uuid.UUID,

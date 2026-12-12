@@ -7,10 +7,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/warmbly/warmbly/internal/app/replyclassify"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/emsg"
+	"github.com/warmbly/warmbly/internal/pkg/mailhtml"
 	"github.com/warmbly/warmbly/internal/pkg/nodeevidence"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -208,7 +210,12 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 		reportAbout = complaint.OriginalMessageID
 	}
 
-	// The consumer decodes NEW_EMAIL as JobEventNewEmail{user_id, message}.
+	if msg.BodyHTML != "" && data.MayBeInbound() {
+		plain := mailhtml.SearchText(msg.BodyPlain, "", config.MaxSearchBodyText)
+		if text := replyclassify.VerificationText(plain, capBody(msg.BodyHTML)); text != data.BodyText {
+			data.VerificationText = text
+		}
+	}
 	arrival := &models.JobEventNewEmail{
 		UserID:                  w.UserID,
 		Message:                 data,

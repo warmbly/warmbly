@@ -157,6 +157,7 @@ export const BRANCH_PATH_OPTIONS: SelectOption[] = [
     { value: "reply_negative", label: "if replied: negative", group: "Reply intent" },
     { value: "reply_neutral", label: "if replied: neutral", group: "Reply intent" },
     { value: "reply_automated", label: "if auto-reply / out of office", group: "Reply intent" },
+    { value: "reply_verification", label: "if verification request (email held)", group: "Reply intent" },
     { value: "reply_intent", label: "if reply intent is…", group: "Reply intent" },
     { value: "social_replied", label: "if replied on social", group: "Social" },
     { value: "not_social_replied", label: "if didn't reply on social", group: "Social" },

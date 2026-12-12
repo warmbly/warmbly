@@ -22,13 +22,14 @@ var branchConditionFields = map[string]bool{
 	"not_replied": true,
 	// Reply-classification branches (operator "ever", no Value). Read from
 	// campaign_contact_progress.reply_class. reply_automated == reply_class is
-	// auto_reply OR out_of_office. The plain "replied" field above intentionally
+	// auto_reply or out_of_office; a challenge has its own field. The plain "replied" field above intentionally
 	// EXCLUDES automated replies (only a human reply stamps replied_at), so these
 	// are the only way to route on an automated reply.
-	"reply_positive":  true,
-	"reply_negative":  true,
-	"reply_neutral":   true,
-	"reply_automated": true,
+	"reply_positive":     true,
+	"reply_negative":     true,
+	"reply_neutral":      true,
+	"reply_automated":    true,
+	"reply_verification": true,
 	// "random" routes a deterministic percentage of contacts down this branch
 	// (a random split / split-test). Pairs with operator "chance", Value = %.
 	"random": true,
@@ -189,7 +190,7 @@ func conditionState(cond models.BranchCondition, prog *CampaignContactProgress, 
 	// (no time window): the class is set when the reply arrives, so there is
 	// nothing to wait for. reply_automated folds auto_reply + out_of_office.
 	switch cond.Field {
-	case "reply_positive", "reply_negative", "reply_neutral", "reply_automated":
+	case "reply_positive", "reply_negative", "reply_neutral", "reply_automated", "reply_verification":
 		if replyClassMatches(cond.Field, prog.ReplyClass) {
 			return BranchMatch, time.Time{}
 		}
@@ -300,7 +301,8 @@ func conditionState(cond models.BranchCondition, prog *CampaignContactProgress, 
 }
 
 // replyClassMatches maps a reply_* branch field to the stored reply_class
-// string. reply_automated is the union of the two automated classes. Mirrors
+// string. reply_automated is the union of the two auto-reply classes and a
+// challenge has its own field, so an automation can tell them apart. Mirrors
 // replyclassify's class constants (kept as literals here so this package stays
 // free of an app-layer import).
 //
@@ -317,6 +319,8 @@ func replyClassMatches(field, class string) bool {
 		return class == "neutral"
 	case "reply_automated":
 		return class == "auto_reply" || class == "out_of_office"
+	case "reply_verification":
+		return class == "sender_verification"
 	default:
 		return false
 	}
@@ -342,7 +346,7 @@ func fieldBelongsToEvent(field, eventKind string) bool {
 		// carries a day window and the editor presents it as a step-boundary path
 		// with no instant toggle, so it must NOT instant-fire here (parity with the
 		// frontend's INSTANT_CAPABLE_FIELDS, which also excludes "replied").
-		case "reply_positive", "reply_negative", "reply_neutral", "reply_automated", "reply_intent":
+		case "reply_positive", "reply_negative", "reply_neutral", "reply_automated", "reply_verification", "reply_intent":
 			return true
 		}
 	case "open":

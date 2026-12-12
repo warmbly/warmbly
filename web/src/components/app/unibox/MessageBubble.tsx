@@ -25,6 +25,7 @@ import {
     ForwardIcon,
     InfoIcon,
 } from "lucide-react";
+import { VerificationNotice } from "./VerificationNotice";
 import EmailBody from "./EmailBody";
 import MessageDetails from "./MessageDetails";
 import useUniboxEmail from "@/lib/api/hooks/app/unibox/useUniboxEmail";
@@ -299,6 +300,9 @@ export function MessageBubble({
                     transition={{ duration: 0.16 }}
                     className="min-w-0"
                 >
+                    {!outbound && body.data?.sender_verification && (
+                        <VerificationNotice id={email.id} notice={body.data.sender_verification} />
+                    )}
                     <EmailBody html={body.data?.body_html} plain={body.data?.body_plain} blockRemote={!outbound} />
                     {body.data?.body_truncated && (
                         <p className="mt-2 flex items-center gap-1.5 text-[11.5px] text-amber-700">

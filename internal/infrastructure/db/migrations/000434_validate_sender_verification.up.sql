@@ -1,0 +1,1 @@
+ALTER TABLE campaign_contact_progress VALIDATE CONSTRAINT campaign_contact_progress_reply_class_chk;

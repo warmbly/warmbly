@@ -244,6 +244,7 @@ export const INBOX_TAG_LABELS = [
     "Legal threat",
     "Out of office",
     "Auto-reply",
+    "Verify sender",
     "Sales pitch",
     "Needs review",
 ];
@@ -253,6 +254,7 @@ export const INBOX_TAG_KINDS = [
     { value: "human_reply", label: "Human reply" },
     { value: "auto_reply_ooo", label: "Out of office" },
     { value: "auto_reply_ticket", label: "Auto-reply" },
+    { value: "sender_verification", label: "Verify sender" },
     { value: "cold_inbound", label: "Sales pitch" },
     { value: "internal", label: "Internal" },
 ];

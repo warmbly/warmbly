@@ -22,11 +22,15 @@ export type BranchField =
     // Reply-classification routes. The contact's most-recent inbound reply was
     // classified (see internal/app/replyclassify) and stored on
     // campaign_contact_progress.reply_class. Operator is "ever" (no value).
-    // reply_automated == reply_class is auto_reply OR out_of_office.
+    // reply_automated == reply_class is auto_reply or out_of_office; a
+    // sender_verification has its own field.
     | "reply_positive"
     | "reply_negative"
     | "reply_neutral"
     | "reply_automated"
+    // An anti-spam gateway held the email until its sender proves they are
+    // human. The sequence waits it out instead of stopping.
+    | "reply_verification"
     // The AI step that owns this branch stored this label for the contact
     // (campaign_contact_progress.ai_label). Operator is "is"; the label rides
     // in `label`. Only meaningful on branches out of an AI step.
@@ -72,6 +76,7 @@ export const REPLY_BRANCH_FIELDS: BranchField[] = [
     "reply_negative",
     "reply_neutral",
     "reply_automated",
+    "reply_verification",
 ];
 
 export function isReplyBranchField(field: BranchField): boolean {
@@ -89,10 +94,7 @@ export function isReplyBranchField(field: BranchField): boolean {
 // event-driven at all. `replied` is also excluded here because it carries a day
 // window in this canvas; use the reply_* intent fields for an instant reply path.
 export const INSTANT_CAPABLE_FIELDS: BranchField[] = [
-    "reply_positive",
-    "reply_negative",
-    "reply_neutral",
-    "reply_automated",
+    ...REPLY_BRANCH_FIELDS,
     "reply_intent",
     "opened",
     "clicked",
@@ -143,6 +145,7 @@ export const BRANCH_FIELD_LABELS: Record<BranchField, string> = {
     reply_negative: "replied: negative",
     reply_neutral: "replied: neutral",
     reply_automated: "auto-reply / out of office",
+    reply_verification: "verification request (email held)",
     ai_label: "AI label is",
     reply_intent: "reply intent is",
     social_replied: "replied on social",

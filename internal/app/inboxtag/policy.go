@@ -65,25 +65,27 @@ const BodyLimit = 4000
 
 // Kind is the mutually exclusive question: what this message IS.
 const (
-	KindBounceHard      = "bounce_hard"
-	KindBounceSoft      = "bounce_soft"
-	KindAutoReplyOOO    = "auto_reply_ooo"
-	KindAutoReplyTicket = "auto_reply_ticket"
-	KindHumanReply      = "human_reply"
-	KindColdInbound     = "cold_inbound"
-	KindNotification    = "notification"
-	KindInternal        = "internal"
+	KindBounceHard         = "bounce_hard"
+	KindBounceSoft         = "bounce_soft"
+	KindAutoReplyOOO       = "auto_reply_ooo"
+	KindAutoReplyTicket    = "auto_reply_ticket"
+	KindSenderVerification = "sender_verification"
+	KindHumanReply         = "human_reply"
+	KindColdInbound        = "cold_inbound"
+	KindNotification       = "notification"
+	KindInternal           = "internal"
 )
 
 var kindCriteria = map[string]string{
-	KindBounceHard:      "Permanent delivery failure; the address does not exist",
-	KindBounceSoft:      "Temporary delivery failure: mailbox full, greylisted, server busy",
-	KindAutoReplyOOO:    "Out-of-office or vacation autoresponder",
-	KindAutoReplyTicket: "Automated ticket receipt or \"we got your message\" acknowledgement",
-	KindHumanReply:      "A real person responding to our outreach",
-	KindColdInbound:     "Someone cold-pitching us; not a reply to our campaign",
-	KindNotification:    "Automated message from a service, platform or mailing list: security alerts, sign-in and verification codes, account, billing and system notices, receipts, newsletters",
-	KindInternal:        "From our own team or forwarded internally",
+	KindBounceHard:         "Permanent delivery failure; the address does not exist",
+	KindBounceSoft:         "Temporary delivery failure: mailbox full, greylisted, server busy",
+	KindAutoReplyOOO:       "Out-of-office or vacation autoresponder",
+	KindAutoReplyTicket:    "Automated ticket receipt or \"we got your message\" acknowledgement",
+	KindSenderVerification: "Automated anti-spam sender verification challenge asking the sender to confirm they are human so their email can be delivered",
+	KindHumanReply:         "A real person responding to our outreach",
+	KindColdInbound:        "Someone cold-pitching us; not a reply to our campaign",
+	KindNotification:       "Automated message from a service, platform or mailing list: security alerts, sign-in and verification codes, account, billing and system notices, receipts, newsletters",
+	KindInternal:           "From our own team or forwarded internally",
 }
 
 // Intent travels in the same request but is read only when the kind is a human
@@ -302,12 +304,13 @@ const LabelActionRequired = "Action required"
 // becomes a label, because it would sit on most threads and filter nothing.
 // Titles are what workspaces file under, so renaming one needs a migration.
 var labelTitles = map[string]string{
-	KindBounceHard:      "Bounced",
-	KindBounceSoft:      "Bounced",
-	KindAutoReplyOOO:    "Out of office",
-	KindAutoReplyTicket: "Auto-reply",
-	KindNotification:    "Notification",
-	KindColdInbound:     "Sales pitch",
+	KindBounceHard:         "Bounced",
+	KindBounceSoft:         "Bounced",
+	KindAutoReplyOOO:       "Out of office",
+	KindAutoReplyTicket:    "Auto-reply",
+	KindSenderVerification: "Verify sender",
+	KindNotification:       "Notification",
+	KindColdInbound:        "Sales pitch",
 
 	IntentAgreed:           "Interested",
 	IntentScheduling:       "Meeting",
@@ -333,11 +336,12 @@ func LabelFor(id string) string { return labelTitles[id] }
 // automatedKinds are the messages no person wrote. A conversation made only of
 // these leaves the inbox for the Automated view.
 var automatedKinds = map[string]bool{
-	KindBounceHard:      true,
-	KindBounceSoft:      true,
-	KindAutoReplyOOO:    true,
-	KindAutoReplyTicket: true,
-	KindNotification:    true,
+	KindBounceHard:         true,
+	KindBounceSoft:         true,
+	KindAutoReplyOOO:       true,
+	KindAutoReplyTicket:    true,
+	KindSenderVerification: true,
+	KindNotification:       true,
 }
 
 // IsAutomatedKind reports whether a kind is machine-sent mail.
@@ -499,3 +503,10 @@ var closedIntents = map[string]bool{
 // file decides what those words mean.
 func IsPositiveIntent(intent string) bool { return positiveIntents[intent] }
 func IsClosedIntent(intent string) bool   { return closedIntents[intent] }
+
+func verificationQuestion() Question {
+	return typesafe.Choice("Is an anti-spam gateway holding the message until its sender verifies their identity?", map[string]string{
+		"yes": kindCriteria[KindSenderVerification],
+		"no":  "Ordinary mail, account verification, or a discussion about filters",
+	})
+}
