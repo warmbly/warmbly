@@ -25284,7 +25284,7 @@
       "post": {
         "operationId": "mailbox_imports_preview",
         "summary": "Preview a mailbox import",
-        "description": "What an import of this input would do, row by row and domain by domain, without doing any of it. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "What an import of this input would do, row by row and domain by domain, without doing any of it. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25470,7 +25470,7 @@
       "post": {
         "operationId": "mailbox_imports_create",
         "summary": "Create a mailbox import",
-        "description": "Stores the rows and connects them in the background. Repeating it makes a second import, whose rows find the first one's mailboxes already connected. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Stores the rows and connects them in the background. Repeating it makes a second import, whose rows find the first one's mailboxes already connected. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25547,7 +25547,7 @@
       "get": {
         "operationId": "mailbox_imports_get",
         "summary": "Get a mailbox import",
-        "description": "One import with its counts and its failures grouped by cause. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "One import with its counts and its failures grouped by cause. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25781,7 +25781,7 @@
       "patch": {
         "operationId": "mailbox_imports_fix_row",
         "summary": "Fix a failed import row",
-        "description": "Corrects one failed row and queues it again. Refused for a row that is not failed. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Corrects one failed row and queues it again. Refused for a row that is not failed. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25888,7 +25888,7 @@
       "post": {
         "operationId": "mailbox_imports_retry",
         "summary": "Retry failed import rows",
-        "description": "Requeues failed rows. Only failed rows are requeued, so repeating it connects nothing twice. Possible for 7 days after the import finishes. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Requeues failed rows. Only failed rows are requeued, so repeating it connects nothing twice. Possible for 7 days after the import finishes. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25987,7 +25987,7 @@
       "post": {
         "operationId": "mailbox_imports_cancel",
         "summary": "Cancel a mailbox import",
-        "description": "Stops the rows not yet started; rows already connecting finish. Cancelling twice is a no-op. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Stops the rows not yet started; rows already connecting finish. Cancelling twice is a no-op. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26165,7 +26165,7 @@
       "get": {
         "operationId": "mailbox_vendors_catalog",
         "summary": "List supported inbox vendors",
-        "description": "The supported vendors, with the fields each one asks for. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The supported vendors, with the fields each one asks for. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26319,7 +26319,7 @@
       "post": {
         "operationId": "mailbox_vendors_create",
         "summary": "Connect an inbox vendor",
-        "description": "Checks the key with the vendor, then stores it sealed with the workspace's key. Repeating it makes a second connection. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Checks the key with the vendor, then stores it sealed with the workspace's key. Repeating it makes a second connection. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26396,7 +26396,7 @@
       "patch": {
         "operationId": "mailbox_vendors_update",
         "summary": "Update an inbox vendor connection",
-        "description": "Renames it, or replaces its fields after checking the new key with the vendor. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Renames it, or replaces its fields after checking the new key with the vendor. Safe to repeat. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26503,7 +26503,7 @@
       "delete": {
         "operationId": "mailbox_vendors_delete",
         "summary": "Delete an inbox vendor connection",
-        "description": "Forgets the key; the mailboxes it brought in stay connected. A repeat is a 404. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Forgets the key; the mailboxes it brought in stay connected. A repeat is a 404. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26685,7 +26685,7 @@
       "post": {
         "operationId": "mailbox_vendors_import",
         "summary": "Import a vendor account's mailboxes",
-        "description": "mailbox_ids or all, plus import options. A repeat with the same Idempotency-Key returns the first import for 24 hours. Without one, a repeat naming mailbox_ids creates a new import that finds the first run's mailboxes connected and updates (or skips) them; all selects only mailboxes not yet connected, so once every one is connected a repeat answers 400 `mailbox_import_empty`. Each mailbox's password is read from the vendor, so the body carries none: an API key or OAuth token that sends `options.shared_password`, or any other credential-named field (such as `password`, `api_key` or a name ending in `_password`, `_token` or `_secret`), is refused with `mailbox_vendor_import_credential_requires_session`. Scope WRITE_EMAILS, org permission manage_emails.",
+        "description": "mailbox_ids or all, plus import options. A repeat with the same Idempotency-Key returns the first import for 24 hours. Without one, a repeat naming mailbox_ids creates a new import that finds the first run's mailboxes connected and updates (or skips) them; all selects only mailboxes not yet connected, so once every one is connected a repeat answers 400 `mailbox_import_empty`. Each mailbox's password is read from the vendor, so the body carries none: an API key or OAuth token without CONNECT_EMAILS that sends `options.shared_password`, or any other credential-named field (such as `password`, `api_key` or a name ending in `_password`, `_token` or `_secret`), is refused with `mailbox_vendor_import_credential_requires_session`. Scope WRITE_EMAILS, org permission manage_emails.",
         "tags": [
           "mailboxes"
         ],
@@ -26916,7 +26916,7 @@
       "get": {
         "operationId": "mailbox_grants_config",
         "summary": "Get admin grant settings",
-        "description": "Whether this instance takes Google and Microsoft grants, what a Google administrator authorizes, and the settings still unset. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Whether this instance takes Google and Microsoft grants, what a Google administrator authorizes, and the settings still unset. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26983,7 +26983,7 @@
       "get": {
         "operationId": "mailbox_grants_list",
         "summary": "List admin grants",
-        "description": "The workspace's Google Workspace and Microsoft 365 grants. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The workspace's Google Workspace and Microsoft 365 grants. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27061,7 +27061,7 @@
       "get": {
         "operationId": "mailbox_grants_signin_migration",
         "summary": "List mailboxes on per-mailbox Google sign-in",
-        "description": "The workspace's mailboxes still connected with per-mailbox Google sign-in, which is being retired, grouped by domain with where each moves: an admin grant (workspace) or an app password (personal). Mailboxes whose sign-in Warmbly Cloud holds are not listed. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The workspace's mailboxes still connected with per-mailbox Google sign-in, which is being retired, grouped by domain with where each moves: an admin grant (workspace) or an app password (personal). Mailboxes whose sign-in Warmbly Cloud holds are not listed. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27134,7 +27134,7 @@
       "post": {
         "operationId": "mailbox_grants_google_start",
         "summary": "Start a Google Workspace grant",
-        "description": "Takes domain and admin_email (on that domain) and answers how this workspace proves it controls the domain: a Google sign-in as that administrator, or a TXT record at _warmbly.<domain>. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Takes domain and admin_email (on that domain) and answers how this workspace proves it controls the domain: a Google sign-in as that administrator, or a TXT record at _warmbly.<domain>. Safe to repeat. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27223,7 +27223,7 @@
       "post": {
         "operationId": "mailbox_grants_google_finish",
         "summary": "Finish a Google Workspace grant",
-        "description": "Records the grant once the domain is proved (the sign-in was admin_email on that domain, or the TXT record holds this workspace's value) and the directory lists admin_email as a super administrator. A state is single-use; repeating a DNS finish re-verifies and updates the same grant. Requires a user session token (not an API key) and the manage_emails organization permission. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
+        "description": "Records the grant once the domain is proved (the sign-in was admin_email on that domain, or the TXT record holds this workspace's value) and the directory lists admin_email as a super administrator. A state is single-use; repeating a DNS finish re-verifies and updates the same grant. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
         "tags": [
           "mailboxes"
         ],
@@ -27484,7 +27484,7 @@
       "get": {
         "operationId": "mailbox_grants_get",
         "summary": "Get an admin grant",
-        "description": "One grant with its covered domains, status and mailbox count. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "One grant with its covered domains, status and mailbox count. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27571,7 +27571,7 @@
       "delete": {
         "operationId": "mailbox_grants_delete",
         "summary": "Delete an admin grant",
-        "description": "Removes the grant; every mailbox it connected stops. A repeat is a 404. Requires a user session token (not an API key) and the manage_emails organization permission. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
+        "description": "Removes the grant; every mailbox it connected stops. A repeat is a 404. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
         "tags": [
           "mailboxes"
         ],
@@ -27653,7 +27653,7 @@
       "post": {
         "operationId": "mailbox_grants_check",
         "summary": "Check an admin grant",
-        "description": "Verifies the grant now, and restarts its stopped mailboxes when it passes. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Verifies the grant now, and restarts its stopped mailboxes when it passes. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27752,7 +27752,7 @@
       "get": {
         "operationId": "mailbox_grants_users",
         "summary": "List a grant's directory",
-        "description": "The granted directory, each user marked enabled and connected; upgrade marks a mailbox here on its own sign-in that connecting moves onto the grant. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The granted directory, each user marked enabled and connected; upgrade marks a mailbox here on its own sign-in that connecting moves onto the grant. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27862,7 +27862,7 @@
       "post": {
         "operationId": "mailbox_grants_connect",
         "summary": "Connect users through an admin grant",
-        "description": "user_ids or all (every enabled user not yet connected, plus every user marked upgrade), plus import options; runs as a background import. A user whose delegated mailbox is already in the workspace is relinked to this grant, and one on its own sign-in is moved onto the grant in place. Requires a user session token (not an API key) and the manage_emails organization permission. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
+        "description": "user_ids or all (every enabled user not yet connected, plus every user marked upgrade), plus import options; runs as a background import. A user whose delegated mailbox is already in the workspace is relinked to this grant, and one on its own sign-in is moved onto the grant in place. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
         "tags": [
           "mailboxes"
         ],
@@ -27961,7 +27961,7 @@
       "get": {
         "operationId": "sending_domains_list",
         "summary": "List sending domains",
-        "description": "Every domain the workspace sends from, with authentication, tracking hosts, the redirect, and vendor_domain when a connected inbox vendor account holds the domain. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Every domain the workspace sends from, with authentication, tracking hosts, the redirect, and vendor_domain when a connected inbox vendor account holds the domain. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28039,7 +28039,7 @@
       "post": {
         "operationId": "sending_domains_bulk_setup",
         "summary": "Set up many sending domains at once",
-        "description": "Sets link-style tracking hosts (<tracking_label>.<domain>) and a root redirect to one website on up to 100 domains. Each domain takes the easiest path: its inbox vendor writes the CNAME or forwards the root when its API can, otherwise the host or redirect is saved and waits for DNS. Every row reports its own outcome. Safe to retry: each setting is set, not added. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Sets link-style tracking hosts (<tracking_label>.<domain>) and a root redirect to one website on up to 100 domains. Each domain takes the easiest path: its inbox vendor writes the CNAME or forwards the root when its API can, otherwise the host or redirect is saved and waits for DNS. Every row reports its own outcome. Safe to retry: each setting is set, not added. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28167,7 +28167,7 @@
       "get": {
         "operationId": "sending_domains_tracking_suggestion",
         "summary": "Suggest a tracking host",
-        "description": "The tracking host to offer the domain and the CNAME target. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The tracking host to offer the domain and the CNAME target. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28255,7 +28255,7 @@
       "put": {
         "operationId": "sending_domains_set_tracking",
         "summary": "Set a domain's tracking host",
-        "description": "One tracking host for every mailbox on the domain; an empty host clears it. Idempotent. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "One tracking host for every mailbox on the domain; an empty host clears it. Idempotent. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28358,7 +28358,7 @@
       "put": {
         "operationId": "sending_domains_set_redirect",
         "summary": "Set a root redirect",
-        "description": "Records the redirect and checks it once: DNS, then a visit to the domain once DNS verifies, or Warmbly Cloud's verdict when Cloud serves it. Idempotent: a repeat keeps the same ownership value. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Records the redirect and checks it once: DNS, then a visit to the domain once DNS verifies, or Warmbly Cloud's verdict when Cloud serves it. Idempotent: a repeat keeps the same ownership value. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28484,7 +28484,7 @@
       "delete": {
         "operationId": "sending_domains_delete_redirect",
         "summary": "Delete a root redirect",
-        "description": "Stops serving the redirect. A repeat is a 404. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Stops serving the redirect. A repeat is a 404. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28565,7 +28565,7 @@
       "post": {
         "operationId": "sending_domains_verify_redirect",
         "summary": "Check a root redirect",
-        "description": "Checks DNS now. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Checks DNS now. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28663,7 +28663,7 @@
       "put": {
         "operationId": "sending_domains_vendor_forwarding",
         "summary": "Forward a domain through its inbox vendor",
-        "description": "The inbox vendor account holding the domain forwards its root to url. An empty url removes the forwarding where can_unforward. Idempotent. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The inbox vendor account holding the domain forwards its root to url. An empty url removes the forwarding where can_unforward. Idempotent. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28766,7 +28766,7 @@
       "post": {
         "operationId": "sending_domains_vendor_tracking",
         "summary": "Write a tracking record through the inbox vendor",
-        "description": "The inbox vendor holding the domain writes host's CNAME to this instance's tracking host, then every mailbox on the domain uses host. Safe to retry: the record is replaced, not added. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The inbox vendor holding the domain writes host's CNAME to this instance's tracking host, then every mailbox on the domain uses host. Safe to retry: the record is replaced, not added. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -45522,7 +45522,7 @@
       "post": {
         "operationId": "mailboxes_connect_smtp_imap",
         "summary": "Connect an SMTP/IMAP mailbox",
-        "description": "Connects one SMTP/IMAP mailbox with its server credentials, checks them against the servers through a worker, and starts its warmup when `warmup.enabled` is true. A warmup step that did not apply is reported in `warmup_note`; the mailbox stays connected. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Connects one SMTP/IMAP mailbox with its server credentials, checks them against the servers through a worker, and starts its warmup when `warmup.enabled` is true. A warmup step that did not apply is reported in `warmup_note`; the mailbox stays connected. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -45624,7 +45624,7 @@
       "post": {
         "operationId": "mailboxes_connect_smtp_imap_bulk",
         "summary": "Connect SMTP/IMAP mailboxes in bulk",
-        "description": "Connects 1 to 50 SMTP/IMAP mailboxes with one warmup setting. Always answers `200` with a status per row (`connected`, `skipped` or `failed`), so a repeated batch skips what already connected; a warmup step that did not apply on a connected row is in that row's `message`. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Connects 1 to 50 SMTP/IMAP mailboxes with one warmup setting. Always answers `200` with a status per row (`connected`, `skipped` or `failed`), so a repeated batch skips what already connected; a warmup step that did not apply on a connected row is in that row's `message`. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -45716,7 +45716,7 @@
       "post": {
         "operationId": "mailboxes_connect_oauth_grant",
         "summary": "Connect a mailbox from an OAuth sign-in",
-        "description": "Hands over a sign-in the workspace's own OAuth app already completed: either a `refresh_token`, or a `code` with the `redirect_uri` it was issued for (and `code_verifier` when PKCE was used). Answers `201` for a new mailbox, whose warmup starts when asked, and `200` with `renewed: true` when it replaced the token of a mailbox the workspace already had, whose warmup it leaves alone. No token is returned. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Hands over a sign-in the workspace's own OAuth app already completed: either a `refresh_token`, or a `code` with the `redirect_uri` it was issued for (and `code_verifier` when PKCE was used). Answers `201` for a new mailbox, whose warmup starts when asked, and `200` with `renewed: true` when it replaced the token of a mailbox the workspace already had, whose warmup it leaves alone. No token is returned. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -45838,7 +45838,7 @@
       "post": {
         "operationId": "mailboxes_connect_oauth_grant_bulk",
         "summary": "Connect mailboxes from OAuth sign-ins in bulk",
-        "description": "Hands over 1 to 50 sign-ins with one warmup setting. Always answers `200` with a status per sign-in (`connected`, `renewed` or `failed`, with the refusal's `code` and `message`). No token is returned. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Hands over 1 to 50 sign-ins with one warmup setting. Always answers `200` with a status per sign-in (`connected`, `renewed` or `failed`, with the refusal's `code` and `message`). No token is returned. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -45930,7 +45930,7 @@
       "post": {
         "operationId": "mailboxes_create_connect_link",
         "summary": "Create a sign-in link",
-        "description": "Creates a single-use link a mailbox owner opens to sign in one Google or Microsoft mailbox into the workspace. The `url` is returned in this response only (sent with `Cache-Control: no-store`); send an Idempotency-Key so a retry replays it instead of minting a second link. The sign-in client is checked before the link is issued. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Creates a single-use link a mailbox owner opens to sign in one Google or Microsoft mailbox into the workspace. The `url` is returned in this response only (sent with `Cache-Control: no-store`); send an Idempotency-Key so a retry replays it instead of minting a second link. The sign-in client is checked before the link is issued. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -46020,7 +46020,7 @@
       "get": {
         "operationId": "mailboxes_list_connect_links",
         "summary": "List sign-in links",
-        "description": "Lists the workspace's sign-in links newest first. A pending link past its expiry reads `expired`. The `url` is never included. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Lists the workspace's sign-in links newest first. A pending link past its expiry reads `expired`. The `url` is never included. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "name": "cursor",
@@ -46120,7 +46120,7 @@
       "get": {
         "operationId": "mailboxes_get_connect_link",
         "summary": "Get a sign-in link",
-        "description": "Returns one of the workspace's sign-in links, without its `url`. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Returns one of the workspace's sign-in links, without its `url`. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "name": "id",
@@ -46217,7 +46217,7 @@
       "delete": {
         "operationId": "mailboxes_revoke_connect_link",
         "summary": "Revoke a sign-in link",
-        "description": "Ends a link that has not connected its mailbox and answers with the link; a link that already connected is left as it is. Repeating it is safe. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Ends a link that has not connected its mailbox and answers with the link; a link that already connected is left as it is. Repeating it is safe. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -72834,7 +72834,7 @@
           "app_scopes": {
             "type": "integer",
             "format": "int64",
-            "description": "Bitmask an OAuth app may request. API_KEYS and CONNECT_EMAILS are never part of it."
+            "description": "Bitmask an OAuth app may request. API_KEYS and MANAGE_TEAM are never part of it."
           }
         }
       },

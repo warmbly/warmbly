@@ -39,7 +39,9 @@ These checks use existing grants on hosted and self-hosted instances and need no
 
 `PATCH /emails/:id` validates `warmup_start_time` and `warmup_end_time` together: the end must be later than the start on the same day. A partial time patch uses the other stored endpoint; an invalid pair returns `400`. Unrelated patches do not rewrite existing invalid hours. See [warmup hours](../guides/warmup.mdx).
 
-`POST /emails/bulk/delete`, `/emails/bulk/warmup` and `/emails/bulk/status` apply one action to up to 500 mailboxes through the same path as the single-mailbox routes and answer with a result per mailbox, so one failure does not stop the rest. Warmup and status calls set a state and are safe to retry; send an `Idempotency-Key` to replay a delete's first response. See [acting on many mailboxes](./reference/mailboxes.mdx#act-on-many-mailboxes).
+`POST /emails/bulk/delete`, `/emails/bulk/warmup`, `/emails/bulk/status` and `/emails/bulk/update` apply one action to up to 500 mailboxes through the same path as the single-mailbox routes and answer with a result per mailbox, so one failure does not stop the rest. `/emails/bulk/update` takes `email_ids` and `changes`, the same body as `PATCH /emails/:id`, applied to each mailbox. Its values are absolute, not deltas, so a retry lands on the same settings. Warmup, status and update calls set a state and are safe to retry; send an `Idempotency-Key` to replay a delete's first response. See [acting on many mailboxes](./reference/mailboxes.mdx#act-on-many-mailboxes).
+
+`GET /emails/:id/signin` shows how the mailbox [signs in and what it can switch to](../guides/mailboxes.mdx#changing-how-a-mailbox-signs-in). For session callers it needs **Manage mailboxes**. `method` is `google_signin`, `google_grant`, `app_password` or `other`; `full_mail_access` is `true` or `false` for a Google sign-in whose granted permissions are recorded, else `null`; `personal` marks a shared address such as `gmail.com`; `managed` a mailbox whose sign-in Warmbly Cloud holds. `options` lists only the switches that can succeed: `google_signin` (with the `client_id` a Workspace admin marks Trusted), `app_password`, `vendor` (`connection_id`, `vendor`, `label`) and `grant` (`id`, `domain`), each `null` or `false` when it cannot. `auto_switch` is `true` when the vendor will reconnect it on its own, and `switch` is the last vendor reconnect (`status`, `message`, `automatic`, `at`) or `null`. Read only.
 
 | Method | Path | API Permission |
 |--------|------|----------------|
@@ -50,6 +52,7 @@ These checks use existing grants on hosted and self-hosted instances and need no
 | POST | `/emails/bulk/delete` | `WRITE_EMAILS` |
 | POST | `/emails/bulk/warmup` | `WRITE_EMAILS` |
 | POST | `/emails/bulk/status` | `WRITE_EMAILS` |
+| POST | `/emails/bulk/update` | `WRITE_EMAILS` |
 | GET | `/emails/allowance` | `READ_EMAILS` |
 | GET | `/emails/partner` | `READ_EMAILS` |
 | POST | `/emails/client-links` | `WRITE_EMAILS` |
@@ -62,6 +65,7 @@ These checks use existing grants on hosted and self-hosted instances and need no
 | PATCH | `/emails/:id/direct-tracking` | `WRITE_EMAILS` |
 | GET | `/emails/:id/sync` | `READ_EMAILS` |
 | PUT | `/emails/:id/sync` | `WRITE_EMAILS` |
+| GET | `/emails/:id/signin` | `READ_EMAILS` |
 | GET | `/emails/:id/warmup-filter-tag` | `READ_EMAILS` |
 | PUT | `/emails/:id/warmup-filter-tag` | `WRITE_EMAILS` |
 | DELETE | `/emails/:id/warmup-filter-tag` | `WRITE_EMAILS` |
@@ -80,25 +84,138 @@ These checks use existing grants on hosted and self-hosted instances and need no
 | DELETE | `/emails/:id` | `WRITE_EMAILS` |
 | POST | `/emails/:id/send` | `SEND_CAMPAIGNS` |
 
-### Inbox vendor imports
+### Mailbox sources
 
-Set `options.settings.warmup` to `true` to start warmup as each mailbox connects. The import saves any supplied `warmup_start`, `warmup_max`, `warmup_increase` and `warmup_reply_rate` before starting. If that save fails, the row's `message` explains why warmup did not start. Omitting `warmup` leaves the mailbox's warmup state unchanged.
+The four route families below bring mailboxes into the workspace and set up the domains they send from: [mailbox imports](#mailbox-imports), [inbox vendors](#inbox-vendors), [administrator grants](#administrator-grants) and [sending domains](#sending-domains). They share these rules:
 
-These routes import mailboxes from an [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) connection the workspace already holds, and follow the import to the end. They take no credential: the vendor key stays sealed on the connection, and each mailbox's password is read from the vendor as its row is worked. Making, changing and removing the connection stays in the dashboard (see [JWT only](#jwt-only)). For session callers the matching organization permission is **Manage mailboxes**. A key limited to some mailboxes is refused with `403` `api_key_mailbox_limited`, because an import reaches the whole workspace.
+- For session callers each route needs **Manage mailboxes**.
+- They act across the whole workspace, so a key limited to some mailboxes is refused with `403` `api_key_mailbox_limited`.
+- A route that hands Warmbly a credential (a mailbox password, an inbox vendor key) or connects mailboxes from a grant takes `CONNECT_EMAILS`. An API key or an OAuth app can hold it; an agency key cannot.
+- Writes accept an `Idempotency-Key`, which replays the first answer for 24 hours. Without one, the retry behavior of each route is stated with it.
+- Changes to vendor connections, grants and redirects publish `AUDIT_CREATED` with `entity_type` `mailbox_vendor`, `mailbox_grant` or `domain_redirect`. Error codes are under [mailbox source refusals](./error-codes.mdx#mailbox-source-refusals) and [mailbox import refusals](./error-codes.mdx#mailbox-import-refusals).
+
+A few routes in these families stay in the dashboard: the failed rows file (`GET /emails/imports/:id/failed.csv`), the dashboard's own Microsoft consent (`POST /emails/grants/microsoft/start` and `/finish`) and linking GraphKit (`POST /emails/vendors/graphkit/link` and `/complete`). See [JWT only](#jwt-only).
+
+### Mailbox imports
+
+The [mailbox import](../guides/mailbox-import.mdx) routes under `/emails/imports`. Uploading rows and fixing one can carry passwords, so those take `CONNECT_EMAILS`.
 
 | Method | Path | API Permission |
 |--------|------|----------------|
-| GET | `/emails/vendors` | `WRITE_EMAILS` |
-| GET | `/emails/vendors/:id/mailboxes` | `WRITE_EMAILS` |
-| POST | `/emails/vendors/:id/import` | `WRITE_EMAILS` |
+| POST | `/emails/imports/preview` | `CONNECT_EMAILS` |
+| POST | `/emails/imports` | `CONNECT_EMAILS` |
 | GET | `/emails/imports` | `WRITE_EMAILS` |
+| GET | `/emails/imports/:id` | `READ_EMAILS` |
 | GET | `/emails/imports/:id/rows` | `WRITE_EMAILS` |
+| PATCH | `/emails/imports/:id/rows/:line` | `CONNECT_EMAILS` |
+| POST | `/emails/imports/:id/retry` | `WRITE_EMAILS` (`CONNECT_EMAILS` with a `password`) |
+| POST | `/emails/imports/:id/cancel` | `WRITE_EMAILS` |
+| POST | `/emails/imports/:id/dismiss` | `WRITE_EMAILS` |
 
-`POST /emails/vendors/:id/import` takes `mailbox_ids` or `all`, plus `options` (`on_existing`, `settings`, `tracking_domains`, `redirects`). An API key or OAuth token that sends `options.shared_password`, or any other credential-named field (such as `password`, `api_key` or a name ending in `_password`, `_token` or `_secret`), is refused with `403` `mailbox_vendor_import_credential_requires_session` and nothing is imported. Send an `Idempotency-Key` to replay the first answer for 24 hours. Without one, a repeat that names `mailbox_ids` creates a second import whose rows find the first run's mailboxes connected and update (or skip) them, so nothing is connected twice; `all` selects only mailboxes not yet connected, so once every one is connected a repeat answers `400` `mailbox_import_empty`. `GET /emails/imports/:id/rows` takes `status` (comma-separated) and `cause` to follow the rows still running or the ones that failed; for an API key or OAuth token each row's `fields` is `null`.
+- `POST /emails/imports/preview`: what an import of this input would do, row by row and domain by domain, without doing any of it
+- `POST /emails/imports`: store the rows and connect them in the background; answers `201` with the import
+- `GET /emails/imports`: the workspace's imports, newest first
+- `GET /emails/imports/:id`: one import with its counts and its failures grouped by `cause`
+- `GET /emails/imports/:id/rows`: an import's rows by line, filtered by `status` (comma-separated) and `cause`. For an API key or OAuth token each row's `fields` is `null`
+- `PATCH /emails/imports/:id/rows/:line`: correct one failed row, or give a row waiting for sign-in a password instead (`password`, `app_password`, `username`, `smtp`, `imap`), and queue it again
+- `POST /emails/imports/:id/retry`: requeue failed rows, all of them or those with one `cause` or the listed `lines`, optionally with one new `password` for all, which needs `CONNECT_EMAILS` from a key
+- `POST /emails/imports/:id/cancel`: stop the rows not yet started; rows already connecting finish
+- `POST /emails/imports/:id/dismiss`: hide the import from `GET /emails/imports` for the workspace, stopping it first when it is still running. Its rows and history stay, and `GET /emails/imports/:id` still reads it. Answers `204`; a repeat changes nothing
 
-### Mailbox connect (Partnership)
+Preview and create take `multipart/form-data`: `file` (CSV, TSV or XLSX up to 10 MB) or `text` (a pasted list), `mapping` (a JSON object of column index to field, such as `{"0":"email","1":"password"}`; omit it to use the automatic mapping) and `options` (JSON: `has_header`, `shared_password`, `on_existing` of `update` or `skip`, `save_mapping`, and `settings` applied to every mailbox). One import takes up to 5,000 rows. The two lists answer `data` plus `pagination` with `next_cursor` and `has_more`; `limit` is at most `100` for imports and `200` for rows, and a cursor that is not one this API issued returns `400` with `invalid_cursor`. Repeating a create without an `Idempotency-Key` makes a second import, whose rows find the first one's mailboxes already connected and update (or skip) them, so nothing is connected twice. A retry only requeues rows that failed, and a fix is refused for a row that neither failed nor waits for sign-in (a row its inbox vendor is still authorizing included), so repeating either connects nothing twice. Cancelling an import twice is a no-op. Progress is published as the realtime event `MAILBOX_IMPORT_PROGRESS`; see [realtime](./realtime.mdx).
 
-These routes connect mailboxes from the API and are part of the [Partnership plan](../guides/partnership.mdx): any other workspace gets `403` `partnership_plan_required`, except that `GET /emails/oauth-apps` takes no plan check and `PUT` and `DELETE /emails/oauth-apps/:provider` also admit a workspace that already has an app saved for that provider, so its mailboxes keep refreshing. They take mailbox credentials, so they need `CONNECT_EMAILS`, which the Full access preset leaves out and no OAuth app can hold. For session callers the matching organization permission is **Manage mailboxes**.
+Set `options.settings.warmup` to `true` to start warmup as each mailbox connects. The import saves any supplied `warmup_start`, `warmup_max`, `warmup_increase` and `warmup_reply_rate` before starting. If that save fails, the row's `message` explains why warmup did not start. Omitting `warmup` leaves the mailbox's warmup state unchanged.
+
+### Inbox vendors
+
+[Inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) connections under `/emails/vendors`, and imports from them. The vendor key is sealed on the server and no response ever returns it. Saving or replacing a key takes `CONNECT_EMAILS`. Importing from a connection takes only `WRITE_EMAILS`, because each mailbox's password is read from the vendor as its row is worked.
+
+| Method | Path | API Permission |
+|--------|------|----------------|
+| GET | `/emails/vendors/catalog` | `READ_EMAILS` |
+| GET | `/emails/vendors` | `WRITE_EMAILS` |
+| POST | `/emails/vendors` | `CONNECT_EMAILS` |
+| PATCH | `/emails/vendors/:id` | `CONNECT_EMAILS` |
+| PUT | `/emails/vendors/:id/auto-add` | `WRITE_EMAILS` |
+| DELETE | `/emails/vendors/:id` | `WRITE_EMAILS` |
+| GET | `/emails/vendors/:id/mailboxes` | `WRITE_EMAILS` |
+| POST | `/emails/vendors/:id/import` | `WRITE_EMAILS` (`CONNECT_EMAILS` to send a credential) |
+| POST | `/emails/vendors/:id/reconnect` | `WRITE_EMAILS` |
+| GET | `/emails/vendors/:id/reconnect` | `WRITE_EMAILS` |
+
+- `GET /emails/vendors/catalog`: the supported vendors, with each one's `fields` (key, label, secret, required, help) and `key_help_url`. Entries also carry `signs_in`, `true` for a vendor that can reconnect its Google mailboxes in place. GraphKit is listed with `link: true` and no `fields` when the instance is connected to GraphKit: it is [linked](../guides/mailbox-import.mdx#link-a-graphkit-workspace) from the dashboard, not given a key, so `POST /emails/vendors` refuses it
+- `GET /emails/vendors`: the workspace's vendor connections with `status`, `last_error`, mailbox count and `auto_add`
+- `POST /emails/vendors`: `vendor`, `label` and `fields`; the key is checked with the vendor first, answers `201`. Repeating it without an `Idempotency-Key` makes a second connection
+- `PATCH /emails/vendors/:id`: rename, or replace `fields` after checking the new key with the vendor. Safe to repeat
+- `PUT /emails/vendors/:id/auto-add`: `enabled`; for a GraphKit connection, whether new mailboxes in the linked workspace are imported on their own. Answers `200` with the connection. Safe to repeat
+- `DELETE /emails/vendors/:id`: forget the key; the mailboxes it brought in stay connected. On a GraphKit connection it also ends the link at GraphKit. A repeat is a `404`
+- `GET /emails/vendors/:id/mailboxes`: the vendor account's mailboxes, each marked `connected` when already in the workspace. A mailbox may carry `admin` (left out of a select-all) and `authorizing` (GraphKit is still authorizing it)
+- `POST /emails/vendors/:id/import`: `mailbox_ids` or `all`, plus `options` (`on_existing`, `settings`, `tracking_domains`, `redirects`); answers `201` with the import. An API key or OAuth token without `CONNECT_EMAILS` that sends `options.shared_password`, or any other credential-named field (such as `password`, `api_key` or a name ending in `_password`, `_token` or `_secret`), is refused with `403` `mailbox_vendor_import_credential_requires_session` and nothing is imported. Without an `Idempotency-Key`, a repeat that names `mailbox_ids` creates a second import whose rows find the first run's mailboxes connected and update (or skip) them, so nothing is connected twice; `all` selects only mailboxes not yet connected, so once every one is connected a repeat answers `400` `mailbox_import_empty`
+- `POST /emails/vendors/:id/reconnect`: optional `email_account_id`, or `email_account_ids` (up to `1000`, not both); has the vendor sign in again as those Google mailboxes, or every Google mailbox imported from the connection, renewing or converting each in place. Answers `202` with `data`, one `{email_account_id, email, status, message}` per mailbox, `status` one of `queued`, `trusting`, `signing_in`, `connected`, `failed`. Safe to repeat: a mailbox whose sign-in is still open at the vendor is never asked again
+- `GET /emails/vendors/:id/reconnect`: the same `data` for the connection's last reconnect, empty when there is none
+
+### Administrator grants
+
+[Admin grants](../guides/mailbox-import.mdx#connect-a-whole-google-workspace-domain) over whole Google Workspace domains and Microsoft 365 tenants, under `/emails/grants`. A grant reaches a whole domain's mail, so a session also needs a [recent confirmation](#actions-that-need-a-recent-confirmation) to record, use or remove one. An API key or OAuth token presents its credential on every call and passes that check.
+
+| Method | Path | API Permission |
+|--------|------|----------------|
+| GET | `/emails/grants/config` | `READ_EMAILS` |
+| GET | `/emails/grants` | `READ_EMAILS` |
+| GET | `/emails/grants/migration` | `READ_EMAILS` |
+| GET | `/emails/grants/:id` | `READ_EMAILS` |
+| GET | `/emails/grants/:id/users` | `READ_EMAILS` |
+| POST | `/emails/grants/google/start` | `CONNECT_EMAILS` |
+| POST | `/emails/grants/google/finish` | `CONNECT_EMAILS` |
+| POST | `/emails/grants/microsoft/consent-links` | `CONNECT_EMAILS` |
+| POST | `/emails/grants/:id/connect` | `CONNECT_EMAILS` |
+| POST | `/emails/grants/:id/check` | `WRITE_EMAILS` |
+| DELETE | `/emails/grants/:id` | `WRITE_EMAILS` |
+
+- `GET /emails/grants/config`: whether this instance takes Google and Microsoft grants, the Google `google_client_id` and `google_scopes` an administrator authorizes, and `google_missing` and `microsoft_missing`, the names of the instance settings still unset (empty when that provider is ready), and `google_mailbox_client_id`, the per-mailbox Google sign-in client a Workspace administrator marks Trusted (absent when the instance has no Google sign-in client)
+- `GET /emails/grants`, `GET /emails/grants/:id`: grants with their `provider`, `tenant`, covered `domains`, `status` and mailbox count
+- `GET /emails/grants/migration`: the workspace's mailboxes on per-mailbox Google sign-in that can [optionally switch connection methods](../guides/mailboxes.mdx#moving-off-per-mailbox-google-sign-in), grouped by domain: `data` is a list of `domain`, `kind` (`workspace`, which reconnects with the new Google sign-in, switches to an app password, or moves onto the domain's existing admin grant, or `personal`, a shared address such as `gmail.com`, which moves to an app password), `grant_id` when the workspace has an active Google grant covering the domain, and `mailboxes` (`id`, `email`, `name`, `status`, and `vendor_connection_id` with `vendor` when a healthy vendor connection can reconnect it); `total` counts the mailboxes. Only mailboxes without full mail access recorded are listed, and mailboxes whose sign-in Warmbly Cloud holds are not listed. Read only
+- `POST /emails/grants/google/start`: `domain` and `admin_email` (on that domain). With a grant service account configured (`google_new_grants` in `GET /emails/grants/config`), this and the finish below accept a new domain; without one they only re-prove a domain the workspace already holds a Google grant for, and any other domain is refused with `403` `google_delegation_retired`. Answers how this workspace proves it controls the domain: `method` `signin` with a Google sign-in `url` and `state` (valid for 15 minutes) when the instance has a Google sign-in app, else `method` `dns`. Both carry `txt_name` (`_warmbly.<domain>`) and `txt_value` (`warmbly-verify=...`, unique to the workspace and domain), because the DNS proof always works. Safe to repeat
+- `POST /emails/grants/google/finish`: either `state` and `code` from the Google sign-in, which must be `admin_email` itself on that domain, or `domain` and `admin_email` once the `TXT` record is published. From a script, the DNS proof is the one to use. The directory must list `admin_email` as a super administrator. Answers `201`. A `state` is single-use; repeating a DNS finish re-verifies and updates the same grant, one per domain
+- `POST /emails/grants/microsoft/consent-links`: `domain`, a domain of the Microsoft 365 tenant to connect. Answers `{"url": "...", "expires_at": "...", "consented": false}`: a single-use link, valid for one hour, for a Global Administrator or Privileged Role Administrator of that tenant. They need no Warmbly account. They approve Warmbly, sign in so Warmbly can confirm their role, and land on the workspace's sending domains page in the dashboard. When the workspace already has a working grant for that tenant it answers `{"url": null, "consented": true}` instead. Once they approve, the grant appears in `GET /emails/grants`; nothing changes before that. Each call mints a new link and an unused one simply expires. `400` `mailbox_grant_domain_mismatch` when `domain` is not a domain name, `400` `mailbox_grant_not_configured` when the instance has no Microsoft app for admin grants, `503` `mailbox_grant_unavailable` when Microsoft does not answer. See [import a whole Microsoft 365 tenant](../guides/mailbox-import.mdx#from-the-api)
+- `POST /emails/grants/:id/check`: verify now, and restart the grant's stopped mailboxes when it passes. Safe to repeat
+- `DELETE /emails/grants/:id`: remove the grant; every mailbox it connected stops. A repeat is a `404`
+- `GET /emails/grants/:id/users`: the granted directory, each user marked `enabled` and `connected`, with `email_account_id` when connected. `upgrade` is `true` for a user whose mailbox is already here on its own sign-in with the same provider (Google or Microsoft, not held by Warmbly Cloud): connecting it moves that mailbox onto the grant in place
+- `POST /emails/grants/:id/connect`: `user_ids` or `all` (every enabled user not yet connected, plus every user marked `upgrade`), plus import `options`; answers `201` with the import, which runs in the background like any other. Without an `Idempotency-Key` each call creates a new import; a repeat finds the first run's mailboxes connected and updates (or skips) them. A user whose mailbox is already here as a delegated mailbox is relinked to this grant, and one on its own sign-in is converted onto the grant in place, keeping its history, campaigns and warmup, without counting against the mailbox allowance
+
+### Sending domains
+
+[Sending domains](../guides/sending-domains.mdx) under `/emails/domains`. `:domain` is the bare domain. A setting covers every mailbox on the domain.
+
+| Method | Path | API Permission |
+|--------|------|----------------|
+| GET | `/emails/domains` | `READ_EMAILS` |
+| GET | `/emails/domains/:domain/tracking-suggestion` | `READ_EMAILS` |
+| POST | `/emails/domains/bulk` | `WRITE_EMAILS` |
+| PUT | `/emails/domains/:domain/tracking` | `WRITE_EMAILS` |
+| PUT | `/emails/domains/:domain/redirect` | `WRITE_EMAILS` |
+| POST | `/emails/domains/:domain/redirect/verify` | `WRITE_EMAILS` |
+| POST | `/emails/domains/:domain/redirect/website` | `WRITE_EMAILS` |
+| DELETE | `/emails/domains/:domain/redirect` | `WRITE_EMAILS` |
+| PUT | `/emails/domains/:domain/vendor-forwarding` | `WRITE_EMAILS` |
+| POST | `/emails/domains/:domain/vendor-tracking` | `WRITE_EMAILS` |
+
+- `GET /emails/domains`: every domain the workspace sends from, with mailbox count, mail hosts, SPF, DKIM and DMARC, tracking hosts in use and the redirect. When a connected [inbox vendor](../guides/sending-domains.mdx#domains-held-by-an-inbox-vendor) account holds the domain, `vendor_domain` carries `vendor`, `connection_id`, the current `forwarding` when the vendor reports it, `can_forward`, `can_unforward`, `forwarding_reviewed` (a change is applied later by the vendor's staff), `can_dns` and `dns_types`
+- `POST /emails/domains/bulk`: `domains` (1 to 100), `tracking_label` (one DNS label, such as `link`; each domain gets `<label>.<domain>`) and/or `redirect_url`, plus optional `tracking_hosts` and `redirect_urls` objects keyed by domain that give a listed domain its own host or website in place of the shared one. Each domain takes its vendor's path when the vendor's API can (writing the `CNAME`, forwarding the root) and is saved to wait for DNS otherwise. Optional `served_by` (`instance` or `cloud`) picks where a redirect no vendor forwards is served from; omitted keeps each domain's current choice. Answers `data`, one row per domain with `tracking` (`host`, `via` of `vendor` or `dns`, `verified`, `mailboxes`, `cname_target`, `note` when the vendor refused the record) and `redirect` (`target_url`, `via` of `vendor`, `dns` or `cloud`, `verified`, `reviewed`); a refused domain carries `error` and `code` on its row and never stops the others. Safe to retry: each setting is set, not added
+- `GET /emails/domains/:domain/tracking-suggestion`: the tracking `host` to offer, its `status` (`active`, `found` or `suggested`), the `cname_target`, and `vendor_domain` when a connected vendor account holds the domain
+- `PUT /emails/domains/:domain/tracking`: `host` for every mailbox on the domain (empty clears it); answers the verification result and the number of `mailboxes` changed. Idempotent
+- `PUT /emails/domains/:domain/redirect`: `target_url`, optional `include_www` (default `true`) and optional `served_by` (`instance`, or `cloud` on a self-hosted instance [linked to Warmbly Cloud](../guides/sending-domains.mdx#serve-it-from-warmbly-cloud); omitted keeps the current choice, and a new redirect is served by this instance). `target_url` must be on one of the workspace's own domains, a confirmed website included (`redirect_target_not_own_domain` otherwise; see [redirect destination refusals](./error-codes.mdx#redirect-destination-refusals)). Checks it once and answers the redirect with its `records`, `served_by`, `serve_host` (the tracking host that answers, which a proxy routes the domain to) and, once DNS verifies, `reach`: the last visit to the domain, with `status` (`ok`, `not_reaching`, `https_error` or `unreachable`), `hint` (`not_routed`, `host_header`, `wrong_target`, `certificate`, `no_listener`, `edge_record` when Cloudflare refuses the domain because its `A` or `AAAA` records point at Cloudflare's own addresses, `edge_inactive` when Cloudflare received the visit but has not activated the domain yet, or `settling` while the tracking service picks up a redirect that has just verified), a `detail` sentence, the `proxy` that answered when it named itself, and `checked_at`. A redirect served by this instance or Cloud for it also carries `target_active`, `false` with a `target_inactive_reason` when the saved `target_url` is no longer on the workspace's own domains and the domain answers as if it had no redirect. When the destination is the workspace's only through a [confirmed website](../guides/sending-domains.mdx#confirm-your-website), the redirect carries `website` with `domain`, `verified` and `record` (the `TXT` record to publish at the website's DNS); while it is not verified, `reach` is absent because the domain is not served. Idempotent: a repeat keeps the same ownership value, so the `TXT` record stays valid
+- `POST /emails/domains/:domain/redirect/verify`: check DNS and visit the domain now; for a redirect Warmbly Cloud serves, Cloud checks and the answer is its verdict. A destination's website is looked at too. Safe to repeat
+- `POST /emails/domains/:domain/redirect/website`: `target_url`. Looks for the workspace's `TXT` record on the destination's website now and answers `domain`, `verified` and, when the website is not already one of the workspace's mailbox, tracking or forms domains, `record` (`type`, `name`, `value`, `ok`). A found record confirms the website for the workspace. Safe to repeat
+- `DELETE /emails/domains/:domain/redirect`: stop serving it, on Warmbly Cloud too when Cloud serves it. A repeat is a `404`
+- `PUT /emails/domains/:domain/vendor-forwarding`: `url`; the vendor account holding the domain forwards its root there. An empty `url` removes the forwarding where `can_unforward`. Answers the updated `vendor_domain`. Idempotent
+- `POST /emails/domains/:domain/vendor-tracking`: `host`, a subdomain of the domain; the vendor writes its `CNAME` to this instance's tracking host, then every mailbox on the domain uses the host. Answers like `PUT .../tracking`. Safe to retry: the record is replaced, not added
+
+### Mailbox connect
+
+These routes connect mailboxes from the API, one at a time or in batches, and mint sign-in links for mailbox owners. They work on every plan. They take mailbox credentials, so they need `CONNECT_EMAILS`, which an API key or an OAuth app can hold and an agency key cannot. For session callers the matching organization permission is **Manage mailboxes**. The [Partnership plan guide](../guides/partnership.mdx) walks through them.
+
+The workspace's own OAuth apps under `/emails/oauth-apps` are part of the [Partnership plan](../guides/partnership.mdx#your-own-oauth-app). `PUT` and `DELETE /emails/oauth-apps/:provider` answer `403` `partnership_plan_required` in a workspace on any other plan, unless it already has an app saved for that provider, so its mailboxes keep refreshing. `GET /emails/oauth-apps` takes no plan check.
 
 | Method | Path | API Permission |
 |--------|------|----------------|
@@ -122,7 +239,7 @@ These routes connect mailboxes from the API and are part of the [Partnership pla
 
 `PUT /emails/oauth-apps/:provider` (`gmail` or `outlook`) takes `app_name`, `client_id`, `client_secret` and an optional `redirect_url`, checks the pair with the provider, and answers with the app; it states an absolute value, so a retry lands on the same state. An empty `client_secret` keeps the stored one for the same `client_id`. A different `client_id`, or `DELETE`, is refused with `409` `oauth_app_in_use` while mailboxes are signed in through the app. `GET /emails/oauth-apps` returns `data` (never the secrets) and `callbacks`, the redirect URI each provider must register.
 
-On the Partnership plan, `POST /emails/onboarding/oauth/start`, `POST /emails/onboarding/oauth/reauth/:id`, inbox-vendor sign-in and `POST /emails/grants/google/start`, `/emails/grants/microsoft/start` and `/emails/grants/:id/connect` answer `422` `partnership_oauth_app_required` unless the sign-in can go through the workspace's own app.
+On the Partnership plan, `POST /emails/onboarding/oauth/start`, `POST /emails/onboarding/oauth/reauth/:id`, inbox-vendor sign-in and `POST /emails/grants/google/start`, `/emails/grants/microsoft/start`, `/emails/grants/microsoft/consent-links` and `/emails/grants/:id/connect` answer `422` `partnership_oauth_app_required` unless the sign-in can go through the workspace's own app.
 
 ### Domains and mailboxes
 
@@ -310,12 +427,17 @@ Campaigns, steps and activity logs are scoped to the selected organization for s
 | POST | `/campaigns/:id/test-email` | `SEND_CAMPAIGNS` |
 | POST | `/campaigns/:id/start` | `SEND_CAMPAIGNS` |
 | POST | `/campaigns/:id/stop` | `SEND_CAMPAIGNS` |
+| POST | `/campaigns/bulk/start` | `SEND_CAMPAIGNS` + `BULK_CAMPAIGNS` |
+| POST | `/campaigns/bulk/stop` | `SEND_CAMPAIGNS` + `BULK_CAMPAIGNS` |
+| POST | `/campaigns/bulk/delete` | `WRITE_CAMPAIGNS` + `BULK_CAMPAIGNS` |
 | GET | `/campaigns/:id/placement-monitor` | `READ_CAMPAIGNS` |
 | PUT | `/campaigns/:id/placement-monitor` | `SEND_CAMPAIGNS` |
 | DELETE | `/campaigns/:id/placement-monitor` | `SEND_CAMPAIGNS` |
 | GET | `/campaigns/:id/leads/:contactId/hold` | `READ_CAMPAIGNS` |
 | POST | `/campaigns/:id/leads/:contactId/pause` | `WRITE_CAMPAIGNS` |
 | POST | `/campaigns/:id/leads/:contactId/resume` | `WRITE_CAMPAIGNS` |
+| POST | `/campaigns/:id/leads/bulk/pause` | `WRITE_CAMPAIGNS` + `BULK_CAMPAIGNS` |
+| POST | `/campaigns/:id/leads/bulk/resume` | `WRITE_CAMPAIGNS` + `BULK_CAMPAIGNS` |
 | GET | `/campaigns/:id/leads/:contactId/cc` | `READ_CAMPAIGNS` + `READ_CONTACTS` |
 | PUT | `/campaigns/:id/leads/:contactId/cc` | `WRITE_CAMPAIGNS` + `READ_CONTACTS` |
 | GET | `/campaigns/:id/leads/:contactId/cc/suggestions` | `READ_CAMPAIGNS` + `READ_CONTACTS` |
@@ -348,6 +470,14 @@ Campaigns, steps and activity logs are scoped to the selected organization for s
 With `CAMPAIGN_ATTACHMENT_DOWNLOAD_PROXY=true`, attachment responses keep the `url` field and return a 15-minute API download link. `GET /campaign-attachments/download/:token` accepts that file-scoped capability, checks the current attachment and campaign tenant, and returns bytes as an attachment with `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and a sandboxed CSP. The capability contains no dashboard session token and grants no list, upload or delete access. Deleting the attachment ends the link. Treat the link as private until it expires; changing the instance auth secret also ends outstanding links.
 
 `POST /campaigns/:id/copy-to` and `POST /templates/copy-to` copy a campaign's configuration (and any `template_ids` from the same workspace), or a list of templates, into up to 10 workspaces named in `organization_ids`, as drafts. The answer is `200` with one entry per workspace in `data`, each with a `status` of `copied`, `partial` or `failed`, the copies it made, the copied steps whose settings were cleared (`review`), any `warnings`, and an `error` with a stable `code` when that workspace got nothing. The caller needs view access in this workspace and the Manage campaigns permission, with access to the whole workspace, in each destination; a member restricted to selected resources cannot copy anything out and gets `403 member_access_restricted`. A key or OAuth token reaches one workspace, so it can copy only into its own and gets `403 cross_workspace_copy_requires_session` for any other; copy between workspaces from the dashboard or with a signed-in session. Send an `Idempotency-Key` to replay the first answer instead of copying again. See [Copy campaigns to a client](../guides/agencies.mdx#copy-campaigns-to-a-client).
+
+The bulk routes act on many campaigns, or many leads of one campaign, in one call. Each item goes through the single route's checks and answers in its own row, so one failure does not stop the rest. They answer `200` with `{"succeeded": n, "failed": n, "results": [{"id", "ok", "code", "message"}]}`, where `code` and `message` appear on a failed row and are what the single route would answer.
+
+- `POST /campaigns/bulk/start` takes `campaign_ids` (up to 100) and an optional `acknowledge_list_risk`, and starts each one exactly as `POST /campaigns/:id/start` does; a campaign already running answers in its row. `POST /campaigns/bulk/stop` takes `campaign_ids`; stopping is a state, so a retry converges. For session callers both need **Send campaigns**
+- `POST /campaigns/bulk/delete` takes `campaign_ids` (up to 100). For session callers it needs **Manage campaigns**. A campaign already gone answers `not_found` in its row
+- `POST /campaigns/:id/leads/bulk/pause` takes `contact_ids` (up to 500), an optional `until` (RFC 3339, or `null` for no end) and an optional `reason`. `POST /campaigns/:id/leads/bulk/resume` takes `contact_ids`. For session callers both need **Manage campaigns**. The hold is absolute, so a retry lands on the same rows
+
+Every bulk route also accepts an `Idempotency-Key` to replay the first answer.
 
 The `hold`, `pause` and `resume` calls under `/campaigns/:id/leads/:contactId/` hold one contact's flow inside one campaign: an out-of-office auto-reply writes one automatically, and a member can write one by hand. The contact stays subscribed and stays a lead, so this is not an unsubscribe and not a suppression. Both writes state an absolute hold rather than applying a delta, and replacing a live hold keeps its original start, so a retry lands on the same row and neither needs an `Idempotency-Key`. See [pause a lead](./reference/campaigns.mdx#pause-a-lead).
 
@@ -733,6 +863,37 @@ Reads are an analytics read of the workspace's sending posture. Applying or undo
 
 Apply and undo run the fix under the key's own scopes, and a key limited to certain mailboxes can only apply or undo a fix for one of them (`403` otherwise). Changing Advisor settings (`PATCH /advisor/settings`) is JWT only, alongside the rest of organization settings. Silencing checks for a whole workspace is governance, and no read scope should be able to do it. The same applies to `POST /advisor/recommendations/:id/agent-fix`, which is JWT only and needs `USE_AI`: it acts as a named member and spends credits, and no API scope should let a key rewrite a workspace's campaigns unattended.
 
+### Team
+
+Members, custom roles and invitations under `/organization`. Reading members and roles takes `READ_TEAM`, which any member may delegate. Everything else takes `MANAGE_TEAM`, and for session callers **Manage team**. No OAuth app and no agency key can hold `MANAGE_TEAM`, and a key holding it works only while the member who created it still holds **Manage team**; otherwise it answers `403`. A session also needs a [recent confirmation](#actions-that-need-a-recent-confirmation) to invite, remove, change a role or access scope, or write a custom role. An API key presents its credential on every call and passes that check. Changes publish `AUDIT_CREATED` with `entity_type` `organization_member`, `invitation` or `role`.
+
+Ownership transfer, leaving an agency, workspace settings, export and import, avatar, billing and the danger zone stay session-only (see [JWT only](#jwt-only)).
+
+| Method | Path | API Permission |
+|--------|------|----------------|
+| GET | `/organization/members` | `READ_TEAM` |
+| GET | `/organization/roles` | `READ_TEAM` |
+| POST | `/organization/members/invite` | `MANAGE_TEAM` |
+| PATCH | `/organization/members/:id` | `MANAGE_TEAM` |
+| DELETE | `/organization/members/:id` | `MANAGE_TEAM` |
+| GET | `/organization/members/:id/access` | `MANAGE_TEAM` |
+| PUT | `/organization/members/:id/access` | `MANAGE_TEAM` |
+| GET | `/organization/access/suggested-senders` | `MANAGE_TEAM` |
+| POST | `/organization/roles` | `MANAGE_TEAM` |
+| PATCH | `/organization/roles/:id` | `MANAGE_TEAM` |
+| DELETE | `/organization/roles/:id` | `MANAGE_TEAM` |
+| GET | `/organization/invitations` | `MANAGE_TEAM` |
+| DELETE | `/organization/invitations/:id` | `MANAGE_TEAM` |
+| GET | `/organization/invitations/:id/link` | `MANAGE_TEAM` |
+
+- `GET /organization/members` includes each member's `access_scope` (`workspace` or `restricted`) and `access` (`scope`, `campaign_folder_ids`, `campaign_ids`, `email_account_ids`)
+- `GET /organization/invitations` lists pending invitations, each with its `access`. With `?include_expired=true` it also lists the 50 most recently expired, each marked `"expired": true`, so they can be sent again by inviting the same address. Any other value returns `400`
+- `GET /organization/members/:id/access` and `PUT /organization/members/:id/access`: `:id` is the member's user id. The body is the whole scope, `{"scope": "restricted", "campaign_folder_ids": [], "campaign_ids": [], "email_account_ids": []}`, and replaces what was there, so a retry lands on the same state. `scope: "workspace"` clears the grants. Every id must belong to the workspace (`400` `invalid_access_resource`), at most 500 per list, the owner cannot be restricted (`403` `owner_access_unrestricted`), nobody can change their own access, and the caller must hold every permission the member's roles grant. Answers the member with `access`
+- `POST /organization/members/invite` accepts the same object as `access`, so an invitee joins already restricted. Ids are checked on invite and again on acceptance, which drops grants on anything deleted in between
+- `GET /organization/access/suggested-senders?campaign_ids=&campaign_folder_ids=`: the mailboxes those campaigns, and the campaigns in those folders, send from (explicit senders and sending-tag matches), each with the `campaign_ids` it sends for. A suggestion grants nothing
+
+See [team and roles](../guides/team-roles.mdx) for what each role and permission allows.
+
 ### API key self-service
 
 | Method | Path | API Permission |
@@ -981,61 +1142,12 @@ Alongside them, `api_url` is this API's own public base (for a copyable example 
 - `POST /auth/me/password/link` (emails the signed-in user a single-use link to set a password, on the same budget as `/auth/reset-password`. No `Idempotency-Key`: a repeat mails another link and spends the budget, which is the cap on retries)
 - `POST /emails/onboarding/oauth/start`, `POST /emails/onboarding/oauth/finish`, `POST /emails/onboarding/smtp-imap`. `oauth/start` accepts an optional `login_hint` (an email address) that preselects that mailbox in the provider's sign-in, which is how an import's **Sign in** rows open. For Google and Microsoft dashboard flows (`return: "web"`), the browser's `Origin` is validated against exact configured dashboard origins and bound to the OAuth state; an untrusted origin answers `400` `mailbox_oauth_return_origin`. Requests without an `Origin` retain primary-dashboard routing while their state is live
 - `POST /emails/onboarding/smtp-imap/bulk` (up to `50` SMTP/IMAP rows in `accounts`, answered `200` with a per-row `status` of `connected`, `skipped` or `failed` and a `code`; rows past the workspace's [mailbox allowance](../guides/mailboxes.mdx#mailbox-allowance) fail with `mailbox_allowance_reached` before any credential is dialled. Naturally retry-safe: an already connected mailbox is `skipped`, so it takes no `Idempotency-Key`)
-- The [mailbox import](../guides/mailbox-import.mdx) routes under `/emails/imports`, all with JWT permission `MANAGE_EMAILS`. They carry passwords, so like onboarding they never accept an API key. The two lists, `GET /emails/imports` and `GET /emails/imports/:id/rows`, also accept an API key (see [inbox vendor imports](#inbox-vendor-imports)):
-  - `POST /emails/imports/preview`: what an import of this input would do, row by row and domain by domain, without doing any of it
-  - `POST /emails/imports`: store the rows and connect them in the background; answers `201` with the import
-  - `GET /emails/imports`: the workspace's imports, newest first
-  - `GET /emails/imports/:id`: one import with its counts and its failures grouped by `cause`
-  - `GET /emails/imports/:id/rows`: an import's rows by line, filtered by `status` (comma-separated) and `cause`
-  - `PATCH /emails/imports/:id/rows/:line`: correct one failed row, or give a row waiting for sign-in a password instead (`password`, `app_password`, `username`, `smtp`, `imap`), and queue it again
-  - `POST /emails/imports/:id/retry`: requeue failed rows, all of them or those with one `cause` or the listed `lines`, optionally with one new `password` for all
-  - `POST /emails/imports/:id/cancel`: stop the rows not yet started; rows already connecting finish
-  - `POST /emails/imports/:id/dismiss`: hide the import from `GET /emails/imports` for the workspace, stopping it first when it is still running. Its rows and history stay, and `GET /emails/imports/:id` still reads it. Answers `204`; a repeat changes nothing
-  - `GET /emails/imports/:id/failed.csv`: every row that did not connect, as uploaded minus passwords, with `status`, `problem` and `how_to_fix`
-
-  Preview and create take `multipart/form-data`: `file` (CSV, TSV or XLSX up to 10 MB) or `text` (a pasted list), `mapping` (a JSON object of column index to field, such as `{"0":"email","1":"password"}`; omit it to use the automatic mapping) and `options` (JSON: `has_header`, `shared_password`, `on_existing` of `update` or `skip`, `save_mapping`, and `settings` applied to every mailbox). One import takes up to 5,000 rows. The two lists answer `data` plus `pagination` with `next_cursor` and `has_more`; `limit` is at most `100` for imports and `200` for rows, and a cursor that is not one this API issued returns `400` with `invalid_cursor`. None of these takes an `Idempotency-Key`. Repeating a create makes a second import, whose rows find the first one's mailboxes already connected and update (or skip) them, so nothing is connected twice. A retry only requeues rows that failed, and a fix is refused for a row that neither failed nor waits for sign-in (a row its inbox vendor is still authorizing included), so repeating either connects nothing twice. Cancelling an import twice is a no-op. Progress is published as the realtime event `MAILBOX_IMPORT_PROGRESS`; see [realtime](./realtime.mdx). Error codes are under [mailbox import refusals](./error-codes.mdx#mailbox-import-refusals)
-- [Inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) connections under `/emails/vendors`, JWT permission `MANAGE_EMAILS`. The key is sealed on the server and no response ever returns it. Listing connections and their mailboxes and importing from one also accept an API key, without a credential in the body (see [inbox vendor imports](#inbox-vendor-imports)):
-  - `GET /emails/vendors/catalog`: the supported vendors, with each one's `fields` (key, label, secret, required, help) and `key_help_url`
-  - `GET /emails/vendors`: the workspace's vendor connections with `status`, `last_error` and mailbox count
-  - `POST /emails/vendors`: `vendor`, `label` and `fields`; the key is checked with the vendor first, answers `201`. Repeating it makes a second connection
-  - `PATCH /emails/vendors/:id`: rename, or replace `fields` after checking the new key with the vendor. Safe to repeat
-  - `DELETE /emails/vendors/:id`: forget the key; the mailboxes it brought in stay connected. A repeat is a `404`
-  - `GET /emails/vendors/:id/mailboxes`: the vendor account's mailboxes, each marked `connected` when already in the workspace
-  - `POST /emails/vendors/:id/import`: `mailbox_ids` or `all`, plus the same `options` as a file import; answers `201` with the import. A repeat with the same `Idempotency-Key` replays the first answer for 24 hours. Without one, a repeat naming `mailbox_ids` creates a new import that finds the first run's mailboxes connected and updates (or skips) them; `all` selects only mailboxes not yet connected, so once every one is connected a repeat answers `400` `mailbox_import_empty`
-  - `GET /emails/vendors/catalog` entries also carry `signs_in`, `true` for a vendor that can reconnect its Google mailboxes in place
-  - `POST /emails/vendors/:id/reconnect`: optional `email_account_id`, or `email_account_ids` (up to `1000`, not both); has the vendor sign in again as those Google mailboxes, or every Google mailbox imported from the connection, renewing or converting each in place. Answers `202` with `data`, one `{email_account_id, email, status, message}` per mailbox, `status` one of `queued`, `trusting`, `signing_in`, `connected`, `failed`. Safe to repeat: a mailbox whose sign-in is still open at the vendor is never asked again
-  - `GET /emails/vendors/:id/reconnect`: the same `data` for the connection's last reconnect, empty when there is none
-  - `GET /emails/vendors/catalog` lists GraphKit with `link: true` and no `fields` when the instance is connected to GraphKit: it is [linked](../guides/mailbox-import.mdx#link-a-graphkit-workspace), not given a key, so `POST /emails/vendors` refuses it. Each mailbox under `/emails/vendors/:id/mailboxes` may carry `admin` (left out of a select-all) and `authorizing` (GraphKit is still authorizing it), and each connection carries `auto_add`
+- The [mailbox source](#mailbox-sources) routes that stay with a session, all with JWT permission `MANAGE_EMAILS`. Every other route under `/emails/imports`, `/emails/vendors`, `/emails/grants` and `/emails/domains` also accepts an API key:
+  - `GET /emails/imports/:id/failed.csv`: every row of a [mailbox import](../guides/mailbox-import.mdx) that did not connect, as uploaded minus passwords, with `status`, `problem` and `how_to_fix`. It repeats every other uploaded column, so it never answers an API key
+  - `POST /emails/grants/microsoft/start`: the admin consent `url` and `state` for a Global Administrator, valid for 15 minutes. The consent returns to the dashboard, which finishes it. A script uses [`POST /emails/grants/microsoft/consent-links`](#administrator-grants) instead
+  - `POST /emails/grants/microsoft/finish` (recent confirmation): `state` and `code` from the consent callback; answers `201`. The organization recorded is the one the administrator consented for, as the redeemed sign-in reports it. The `state` is single-use, so a repeat is refused with `mailbox_grant_state_invalid`. One grant per tenant: consenting again updates the same grant
   - `POST /emails/vendors/graphkit/link`: answers `200` with `{url, expires_at}`, GraphKit's page where the workspace is picked and Warmbly approved. It returns the browser to `/app/emails` with `mailbox_link_session` and `status` (`linked` or `cancelled`). Starting it again opens a new page; nothing changes until one completes. `503` `mailbox_vendor_graphkit_unavailable` without GraphKit
   - `POST /emails/vendors/graphkit/link/complete`: `session_id`, the returned `mailbox_link_session`; answers `200` with the connection, created with `auto_add` on, or the workspace's existing GraphKit connection updated. Safe to repeat. `400` `mailbox_vendor_graphkit_not_linked` for a session that did not link
-  - `PUT /emails/vendors/:id/auto-add`: `enabled`; for a GraphKit connection, whether new mailboxes in the linked workspace are imported on their own. Answers `200` with the connection. Safe to repeat
-  - `DELETE /emails/vendors/:id` on a GraphKit connection also ends the link at GraphKit
-- `GET /emails/:id/signin`, JWT permission `MANAGE_EMAILS`: how the mailbox [signs in and what it can switch to](../guides/mailboxes.mdx#changing-how-a-mailbox-signs-in). `method` is `google_signin`, `google_grant`, `app_password` or `other`; `full_mail_access` is `true` or `false` for a Google sign-in whose granted permissions are recorded, else `null`; `personal` marks a shared address such as `gmail.com`; `managed` a mailbox whose sign-in Warmbly Cloud holds. `options` lists only the switches that can succeed: `google_signin` (with the `client_id` a Workspace admin marks Trusted), `app_password`, `vendor` (`connection_id`, `vendor`, `label`) and `grant` (`id`, `domain`), each `null` or `false` when it cannot. `auto_switch` is `true` when the vendor will reconnect it on its own, and `switch` is the last vendor reconnect (`status`, `message`, `automatic`, `at`) or `null`. Read only
-- [Admin grants](../guides/mailbox-import.mdx#connect-a-whole-google-workspace-domain) under `/emails/grants`, JWT permission `MANAGE_EMAILS`. The four routes that record, use or remove a grant also need a [recent confirmation](#actions-that-need-a-recent-confirmation):
-  - `GET /emails/grants/config`: whether this instance takes Google and Microsoft grants, the Google `google_client_id` and `google_scopes` an administrator authorizes, and `google_missing` and `microsoft_missing`, the names of the instance settings still unset (empty when that provider is ready), and `google_mailbox_client_id`, the per-mailbox Google sign-in client a Workspace administrator marks Trusted (absent when the instance has no Google sign-in client)
-  - `GET /emails/grants`, `GET /emails/grants/:id`: grants with their `provider`, `tenant`, covered `domains`, `status` and mailbox count
-  - `GET /emails/grants/migration`: the workspace's mailboxes on per-mailbox Google sign-in that can [optionally switch connection methods](../guides/mailboxes.mdx#moving-off-per-mailbox-google-sign-in), grouped by domain: `data` is a list of `domain`, `kind` (`workspace`, which reconnects with the new Google sign-in, switches to an app password, or moves onto the domain's existing admin grant, or `personal`, a shared address such as `gmail.com`, which moves to an app password), `grant_id` when the workspace has an active Google grant covering the domain, and `mailboxes` (`id`, `email`, `name`, `status`, and `vendor_connection_id` with `vendor` when a healthy vendor connection can reconnect it); `total` counts the mailboxes. Only mailboxes without full mail access recorded are listed, and mailboxes whose sign-in Warmbly Cloud holds are not listed. Read only
-  - `POST /emails/grants/google/start`: `domain` and `admin_email` (on that domain). With a grant service account configured (`google_new_grants` in `GET /emails/grants/config`), this and the finish below accept a new domain; without one they only re-prove a domain the workspace already holds a Google grant for, and any other domain is refused with `403` `google_delegation_retired`. Answers how this workspace proves it controls the domain: `method` `signin` with a Google sign-in `url` and `state` (valid for 15 minutes) when the instance has a Google sign-in app, else `method` `dns`. Both carry `txt_name` (`_warmbly.<domain>`) and `txt_value` (`warmbly-verify=...`, unique to the workspace and domain), because the DNS proof always works. Safe to repeat
-  - `POST /emails/grants/google/finish` (recent confirmation): either `state` and `code` from the Google sign-in, which must be `admin_email` itself on that domain, or `domain` and `admin_email` once the `TXT` record is published. The directory must list `admin_email` as a super administrator. Answers `201`. A `state` is single-use; repeating a DNS finish re-verifies and updates the same grant, one per domain
-  - `POST /emails/grants/microsoft/start`: the admin consent `url` and `state` for a Global Administrator, valid for 15 minutes
-  - `POST /emails/grants/microsoft/finish` (recent confirmation): `state` and `code` from the consent callback; answers `201`. The organization recorded is the one the administrator consented for, as the redeemed sign-in reports it. The `state` is single-use, so a repeat is refused with `mailbox_grant_state_invalid`. One grant per tenant: consenting again updates the same grant
-  - `POST /emails/grants/:id/check`: verify now, and restart the grant's stopped mailboxes when it passes. Safe to repeat
-  - `DELETE /emails/grants/:id` (recent confirmation): remove the grant; every mailbox it connected stops. A repeat is a `404`
-  - `GET /emails/grants/:id/users`: the granted directory, each user marked `enabled` and `connected`, with `email_account_id` when connected. `upgrade` is `true` for a user whose mailbox is already here on its own sign-in with the same provider (Google or Microsoft, not held by Warmbly Cloud): connecting it moves that mailbox onto the grant in place
-  - `POST /emails/grants/:id/connect` (recent confirmation): `user_ids` or `all` (every enabled user not yet connected, plus every user marked `upgrade`), plus import `options`; answers `201` with the import. Each call creates a new import; a repeat finds the first run's mailboxes connected and updates (or skips) them. A user whose mailbox is already here as a delegated mailbox is relinked to this grant, and one on its own sign-in is converted onto the grant in place, keeping its history, campaigns and warmup, without counting against the mailbox allowance
-- [Sending domains](../guides/sending-domains.mdx) under `/emails/domains`, JWT permission `MANAGE_EMAILS`. `:domain` is the bare domain:
-  - `GET /emails/domains`: every domain the workspace sends from, with mailbox count, mail hosts, SPF, DKIM and DMARC, tracking hosts in use and the redirect. When a connected [inbox vendor](../guides/sending-domains.mdx#domains-held-by-an-inbox-vendor) account holds the domain, `vendor_domain` carries `vendor`, `connection_id`, the current `forwarding` when the vendor reports it, `can_forward`, `can_unforward`, `forwarding_reviewed` (a change is applied later by the vendor's staff), `can_dns` and `dns_types`
-  - `POST /emails/domains/bulk`: `domains` (1 to 100), `tracking_label` (one DNS label, such as `link`; each domain gets `<label>.<domain>`) and/or `redirect_url`, plus optional `tracking_hosts` and `redirect_urls` objects keyed by domain that give a listed domain its own host or website in place of the shared one. Each domain takes its vendor's path when the vendor's API can (writing the `CNAME`, forwarding the root) and is saved to wait for DNS otherwise. Optional `served_by` (`instance` or `cloud`) picks where a redirect no vendor forwards is served from; omitted keeps each domain's current choice. Answers `data`, one row per domain with `tracking` (`host`, `via` of `vendor` or `dns`, `verified`, `mailboxes`, `cname_target`, `note` when the vendor refused the record) and `redirect` (`target_url`, `via` of `vendor`, `dns` or `cloud`, `verified`, `reviewed`); a refused domain carries `error` and `code` on its row and never stops the others. Safe to retry: each setting is set, not added
-  - `GET /emails/domains/:domain/tracking-suggestion`: the tracking `host` to offer, its `status` (`active`, `found` or `suggested`), the `cname_target`, and `vendor_domain` when a connected vendor account holds the domain
-  - `PUT /emails/domains/:domain/tracking`: `host` for every mailbox on the domain (empty clears it); answers the verification result and the number of `mailboxes` changed. Idempotent
-  - `PUT /emails/domains/:domain/redirect`: `target_url`, optional `include_www` (default `true`) and optional `served_by` (`instance`, or `cloud` on a self-hosted instance [linked to Warmbly Cloud](../guides/sending-domains.mdx#serve-it-from-warmbly-cloud); omitted keeps the current choice, and a new redirect is served by this instance). `target_url` must be on one of the workspace's own domains, a confirmed website included (`redirect_target_not_own_domain` otherwise; see [redirect destination refusals](./error-codes.mdx#redirect-destination-refusals)). Checks it once and answers the redirect with its `records`, `served_by`, `serve_host` (the tracking host that answers, which a proxy routes the domain to) and, once DNS verifies, `reach`: the last visit to the domain, with `status` (`ok`, `not_reaching`, `https_error` or `unreachable`), `hint` (`not_routed`, `host_header`, `wrong_target`, `certificate`, `no_listener`, `edge_record` when Cloudflare refuses the domain because its `A` or `AAAA` records point at Cloudflare's own addresses, `edge_inactive` when Cloudflare received the visit but has not activated the domain yet, or `settling` while the tracking service picks up a redirect that has just verified), a `detail` sentence, the `proxy` that answered when it named itself, and `checked_at`. A redirect served by this instance or Cloud for it also carries `target_active`, `false` with a `target_inactive_reason` when the saved `target_url` is no longer on the workspace's own domains and the domain answers as if it had no redirect. When the destination is the workspace's only through a [confirmed website](../guides/sending-domains.mdx#confirm-your-website), the redirect carries `website` with `domain`, `verified` and `record` (the `TXT` record to publish at the website's DNS); while it is not verified, `reach` is absent because the domain is not served. Idempotent: a repeat keeps the same ownership value, so the `TXT` record stays valid
-  - `POST /emails/domains/:domain/redirect/verify`: check DNS and visit the domain now; for a redirect Warmbly Cloud serves, Cloud checks and the answer is its verdict. A destination's website is looked at too. Safe to repeat
-  - `POST /emails/domains/:domain/redirect/website`: `target_url`. Looks for the workspace's `TXT` record on the destination's website now and answers `domain`, `verified` and, when the website is not already one of the workspace's mailbox, tracking or forms domains, `record` (`type`, `name`, `value`, `ok`). A found record confirms the website for the workspace. Safe to repeat
-  - `DELETE /emails/domains/:domain/redirect`: stop serving it, on Warmbly Cloud too when Cloud serves it. A repeat is a `404`
-  - `PUT /emails/domains/:domain/vendor-forwarding`: `url`; the vendor account holding the domain forwards its root there. An empty `url` removes the forwarding where `can_unforward`. Answers the updated `vendor_domain`. Idempotent
-  - `POST /emails/domains/:domain/vendor-tracking`: `host`, a subdomain of the domain; the vendor writes its `CNAME` to this instance's tracking host, then every mailbox on the domain uses the host. Answers like `PUT .../tracking`. Safe to retry: the record is replaced, not added
-
-  None of these takes an `Idempotency-Key`; the retry behavior of each is stated above. Changes to vendor connections, grants and redirects publish `AUDIT_CREATED` with `entity_type` `mailbox_vendor`, `mailbox_grant` or `domain_redirect`. Error codes are under [mailbox source refusals](./error-codes.mdx#mailbox-source-refusals)
 - `POST /emails/onboarding/oauth/reauth/:id`, `PUT /emails/onboarding/smtp-imap/:id` (reconnect an existing mailbox after a credential change; JWT permission `MANAGE_EMAILS`)
 - `POST /emails/onboarding/smtp-imap/:id/certificates/check` and `POST /emails/onboarding/smtp-imap/:id/certificates/confirm` (JWT permission `MANAGE_EMAILS`), for an SMTP/IMAP mailbox that trusts a server on its own certificate. `check` runs a connection test and answers the shape of `GET /emails/:id/certificates` with `observed` filled in for each server; it stores nothing. `confirm` takes `{"smtp_pin": "...", "imap_pin": "..."}`, a SHA-256 fingerprint for each server the mailbox trusts on its own certificate, tests against exactly those, stores them and loads the mailbox back onto its worker, clearing a `TLS_CERTIFICATE_CHANGED` or `TLS_CERTIFICATE_UNCONFIRMED` error. `400` `mailbox_certificate_not_pinned` when neither server is trusted that way, `400` `invalid_tls_pin` for a missing or malformed fingerprint, and the connect errors (`mailbox_tls_failed` and friends) when the test fails. The body is the desired state, so it takes no `Idempotency-Key`. Publishes `AUDIT_CREATED` with `entity_type` `email_account`
 - `POST /emails/onboarding/app-password/:id` (JWT permission `MANAGE_EMAILS`): move a mailbox off per-mailbox Google sign-in onto Gmail's IMAP and SMTP with `app_password`, a 16-letter Google app password (spaces are ignored). The password is checked against Gmail's servers before anything is stored, with the same refusals as an SMTP/IMAP connect; on success the mailbox becomes `smtp_imap` in place, keeps its imported mail, campaigns and warmup, and answers `200` with the mailbox. `409` `mailbox_not_google_signin` for any other mailbox, including one already switched, so a repeat changes nothing and takes no `Idempotency-Key`; `400` `app_password_invalid` when the value is not 16 letters. Publishes `AUDIT_CREATED` with `entity_type` `email_account`
@@ -1050,11 +1162,7 @@ Alongside them, `api_url` is this API's own public base (for a copyable example 
   - `unibox_rail` saves a `layout` with `favorites`, `hidden`, `order` and `section_order`.
   - `mailbox_import` saves a `layout` with the optional fields `warmup`, `warmup_start`, `warmup_max`, `warmup_increase` and `warmup_reply_rate`. The dashboard uses these to prefill the [next import](../guides/mailbox-import.mdx#settings-for-every-mailbox). Saving preferences alone leaves all mailboxes unchanged.
 - `GET /invitations`, `POST /invitations/accept`
-- All of `/organization/*` (create, switch, members, invitations, transfer ownership, avatar, danger zone)
-  - `GET /organization/members` includes each member's `access_scope` (`workspace` or `restricted`) and `access` (`scope`, `campaign_folder_ids`, `campaign_ids`, `email_account_ids`); `GET /organization` carries the caller's own `access_scope` per workspace. `GET /organization/invitations` carries each invitation's `access`. It lists pending invitations; with `?include_expired=true` it also lists the 50 most recently expired, each marked `"expired": true`, so they can be sent again by inviting the same address. Any other value returns `400`
-  - `GET /organization/members/:id/access` and `PUT /organization/members/:id/access` (JWT permission `MANAGE_TEAM`; the `PUT` also needs a recent confirmation). `:id` is the member's user id. The body is the whole scope, `{"scope": "restricted", "campaign_folder_ids": [], "campaign_ids": [], "email_account_ids": []}`, and replaces what was there, so a retry lands on the same state and takes no `Idempotency-Key`. `scope: "workspace"` clears the grants. Every id must belong to the workspace (`400` `invalid_access_resource`), at most 500 per list, the owner cannot be restricted (`403` `owner_access_unrestricted`), nobody can change their own access, and the caller must hold every permission the member's roles grant. Answers the member with `access`, and publishes `AUDIT_CREATED` with `entity_type` `organization_member`
-  - `POST /organization/members/invite` accepts the same object as `access`, so an invitee joins already restricted. Ids are checked on invite and again on acceptance, which drops grants on anything deleted in between
-  - `GET /organization/access/suggested-senders?campaign_ids=&campaign_folder_ids=` (JWT permission `MANAGE_TEAM`): the mailboxes those campaigns, and the campaigns in those folders, send from (explicit senders and sending-tag matches), each with the `campaign_ids` it sends for. A suggestion grants nothing
+- `/organization/*` except the [team routes](#team) (create, switch, current workspace and its settings and limits, transfer ownership, leave an agency, avatar, export and import, danger zone). `GET /organization` carries the caller's own `access_scope` per workspace
 - `GET /website-tracking/settings`, `PATCH /website-tracking/settings`, `POST /website-tracking/settings/rotate-key` (the [website tracking](../guides/website-tracking.mdx) snippet's consent mode, location precision, allowed hosts and retention; JWT permission `MANAGE_SETTINGS`. The rotate is bodyless and safe to repeat, each call issues a new key)
 - All of `/subscription/*` (checkout, portal, cancel, change-plan, preview-change, premium-pool, enterprise-inquiry, discounts, etc.)
 - All of `/auth/cli/*` except the two handshake routes below (`GET /auth/cli/codes/:code`, `POST /auth/cli/codes/:code/approve`, `POST /auth/cli/codes/:code/deny`: the browser half of `warmbly auth login`, where a signed-in member reviews the code a CLI is showing and authorizes it. Approving mints an ordinary API key, so it requires the `MANAGE_API_KEYS` organization permission and a fresh authentication, is session-only (an API key must not be able to mint another one this way), and caps the key to the scopes the approver's role allows. Looking up, approving or denying a code is limited to 30 a minute for each signed-in member, and is refused with a retryable `503` when that budget cannot be checked. `GET /auth/cli/codes/:code?organization_id=` adds `granted_scopes` and `granted_scope_names`: what approving into that workspace would grant)

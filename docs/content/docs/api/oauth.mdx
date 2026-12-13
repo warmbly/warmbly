@@ -13,7 +13,7 @@ In the dashboard, open **Settings -> OAuth apps** and register an application. Y
 
 - a **name**, optional description, logo, and website (shown on the consent screen). The name follows the [naming rules](./error-codes.mdx#name-refusals) and cannot include Warmbly, spaced out or spelled with look-alike characters included, because people would take the app for Warmbly's own. An app that already had such a name keeps it until the name is changed,
 - one or more **redirect URIs** (where users are sent back after they approve), matched exactly and required to be HTTPS, except loopback URLs for native apps,
-- the **scopes** your app may request (any permission except `API_KEYS`, which stays with people and API keys),
+- the **scopes** your app may request (any permission except `API_KEYS` and `MANAGE_TEAM`, which stay with people and API keys because a key or a member an app created would outlast revoking it),
 - optionally, **allowed webhook domains** (see below).
 
 Managing apps (`/oauth/applications/*` and `/oauth/application-logo`) is for a signed-in member or an API key. An OAuth access token is refused there with `403` `oauth_token_not_allowed`, so an app can never register apps, rotate secrets, or read webhook secrets.
@@ -79,7 +79,7 @@ OAuth scopes are the same permissions as API keys, lowercased (for example `read
 
 - the scopes the app was registered with,
 - the scopes the authorize request asked for (all of the app's scopes when `scope` is empty),
-- the scopes the approving member's role covers, per the [role mapping](./permissions.mdx#what-a-role-can-delegate). `api_keys` is never granted to an app.
+- the scopes the approving member's role covers, per the [role mapping](./permissions.mdx#what-a-role-can-delegate). `api_keys` and `manage_team` are never granted to an app. `connect_emails` can be, and the consent screen says it adds mailboxes with their passwords.
 
 So an app asking a Viewer for `write_contacts` gets only the read scopes that Viewer holds. The consent screen lists what will be granted and, separately, what was asked for but is outside the member's role. The `scope` in the token response is the granted set, which may be narrower than what you asked for ([RFC 6749 section 3.3](https://www.rfc-editor.org/rfc/rfc6749#section-3.3)). When the member's role covers none of the requested scopes, the consent screen refuses with `access_denied`.
 

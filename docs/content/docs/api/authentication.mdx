@@ -65,7 +65,9 @@ Some changes ask a dashboard session to have confirmed the account holder in the
 
 ### Routes that take a credential
 
-Routes that take a mailbox password or an inbox vendor key answer only a dashboard session, so the secret is entered and sealed in the dashboard rather than held by a script or an agent. The [Partnership connect routes](./endpoints.mdx#mailbox-connect-partnership), under `CONNECT_EMAILS`, are the exception. Once an inbox vendor connection exists, importing from it takes no credential, so an API key or OAuth token with `WRITE_EMAILS` can list the connections and their mailboxes, import them and follow the import. A body that carries `options.shared_password` or another credential is refused with `403` `mailbox_vendor_import_credential_requires_session`. See [inbox vendor imports](./endpoints.mdx#inbox-vendor-imports).
+A route that takes a mailbox password or an inbox vendor key, or connects mailboxes from an admin grant, answers an API key or OAuth token only when it holds `CONNECT_EMAILS`. That covers the [mailbox connect](./endpoints.mdx#mailbox-connect) routes, uploading and fixing a [mailbox import](./endpoints.mdx#mailbox-imports), saving an [inbox vendor](./endpoints.mdx#inbox-vendors) key and the [administrator grant](./endpoints.mdx#administrator-grants) routes that prove a domain or connect its users. An OAuth app can request `CONNECT_EMAILS`; an agency key cannot hold it. Importing from an inbox vendor connection that already exists takes no credential, so `WRITE_EMAILS` is enough to list the connections and their mailboxes, import them and follow the import. A body that carries `options.shared_password` or another credential needs `CONNECT_EMAILS` as well; without it the request is refused with `403` `mailbox_vendor_import_credential_requires_session`.
+
+The file of an import's failed rows (`GET /emails/imports/:id/failed.csv`) repeats every uploaded column and answers only a dashboard session.
 
 ## Verifying a credential
 
@@ -282,7 +284,7 @@ A restricted key only reaches those mailboxes and their mail, and naming any oth
 - **Campaigns and analytics.** A sender pool (`senders` on `POST /campaigns`, `PUT /campaigns/:id/senders`) may only name listed mailboxes, `GET /analytics/accounts` lists only them, and `GET /analytics/accounts/:id` refuses any other. The key's campaigns use an explicit sender list (`sender_strategy` `explicit`): a pool resolved from mailbox tags, setting `email_tag_ids` or `email_tags`, or starting a campaign whose pool is not an explicit list of the key's mailboxes answers `403` with code `api_key_mailbox_limited`.
 - **Advisor.** Applying or undoing a fix is refused when the fix changes another mailbox.
 - **AI tools.** `/ai/tools` and `/mcp` act across the whole workspace, so a restricted key is refused there with code `api_key_mailbox_limited`. Use the REST endpoints, which apply the limit.
-- **Inbox vendor imports.** Importing from an inbox vendor connection and listing imports reach the whole workspace, so a restricted key is refused on [those routes](./endpoints.mdx#inbox-vendor-imports) with code `api_key_mailbox_limited`.
+- **Mailbox sources.** Mailbox imports, inbox vendors, admin grants and sending domains reach the whole workspace, so a restricted key is refused on [those routes](./endpoints.mdx#mailbox-sources) with code `api_key_mailbox_limited`.
 
 ## Key expiration
 

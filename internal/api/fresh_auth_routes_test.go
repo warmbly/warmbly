@@ -11,10 +11,10 @@ import (
 // Each of these changes who can get in or moves money or ownership, so its registration carries RequireFreshAuth.
 func TestRoutesThatNeedAFreshConfirmation(t *testing.T) {
 	want := map[string]bool{
-		"org DELETE /members/:id":                             false,
-		"org POST /roles":                                     false,
-		"org PATCH /roles/:id":                                false,
-		"org DELETE /roles/:id":                               false,
+		"team DELETE /members/:id":                            false,
+		"team POST /roles":                                    false,
+		"team PATCH /roles/:id":                               false,
+		"team DELETE /roles/:id":                              false,
 		"subscriptions POST /checkout":                        false,
 		"subscriptions POST /portal":                          false,
 		"subscriptions POST /cancel":                          false,
@@ -33,7 +33,7 @@ func TestRoutesThatNeedAFreshConfirmation(t *testing.T) {
 		"webhooks POST ":                                      false,
 		"webhooks PATCH /:id":                                 false,
 		"webhooks POST /:id/rotate-secret":                    false,
-		"org POST /members/invite":                            false,
+		"team POST /members/invite":                           false,
 		"org POST /transfer-ownership":                        false,
 		"org POST /current/danger-zone/delete":                false,
 		"adminRoutes POST /testers/:id/password":              false,

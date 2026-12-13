@@ -12,11 +12,11 @@ The Partnership plan is for a business that brings many mailboxes to Warmbly fro
 - Mailboxes warm in the Regular pool with no mailbox cap. Campaigns, the unified inbox and the other product pages are not part of the plan.
 - Google and Microsoft mailboxes sign in through **your own OAuth app**, never through Warmbly's. The owner signs in once, on your site, and your server [hands that sign-in to Warmbly](#google-and-microsoft-mailboxes-one-sign-in). A Google or Microsoft sign-in in a Partnership workspace without one is refused with `partnership_oauth_app_required`. Mailboxes connected with an app password or SMTP/IMAP need no OAuth app at all.
 - Placement tests are included, on your own seed inboxes and on Warmbly's shared panel.
-- The API routes on this page answer `403` `partnership_plan_required` in a workspace on any other plan.
+- The mailbox connect routes and sign-in links on this page work on every plan, for any key holding `CONNECT_EMAILS` (see [mailbox connect](../api/endpoints.mdx#mailbox-connect)). What belongs to this plan is your own OAuth app: saving one answers `403` `partnership_plan_required` in a workspace on any other plan. Handing over a sign-in (`POST /emails/connect/oauth`) needs that app, so it is for Partnership workspaces too.
 
 ## Set up an API key
 
-Create a key under **API keys** in the dashboard. The routes on this page need `CONNECT_EMAILS`, which the Full access preset leaves out on purpose, so tick it by hand. A typical Partnership key holds:
+Create a key under **API keys** in the dashboard. The routes on this page need `CONNECT_EMAILS`. The Full access preset includes it; if you pick permissions one by one, tick it. A typical Partnership key holds:
 
 | Permission | For |
 |------------|-----|
@@ -139,7 +139,7 @@ The answer carries `url`. It is returned only here, so store or send it straight
 - A connected link with `error_code` `connect_warmup_failed` connected its mailbox, but warmup did not start; the owner is told so, `return_url` gets `code=connect_warmup_failed`, and you start it with `POST /emails/:id/warmup/start`.
 - `connect_warmup_settings_failed` on a connected link means warmup is running on the default ramp because the link's ramp settings were refused; apply them with `PATCH /emails/:id`.
 - A link whose sign-in is being completed cannot be revoked until it finishes. A link left that way for 15 minutes can be revoked, but it never opens again: one link connects at most one mailbox, so create a new one.
-- A link only connects while the workspace is on the Partnership plan; otherwise it is refused with `partnership_plan_required`.
+- Links work on every plan. On the Partnership plan the owner signs in through your OAuth app; in a workspace on another plan, through Warmbly's.
 
 ## Your own OAuth app
 
@@ -283,7 +283,7 @@ Read the result with `GET /placement/tests/:id`. Tests on your own seed inboxes 
 
 | Code | Status | Meaning |
 |------|--------|---------|
-| `partnership_plan_required` | 403 | The workspace is not on the Partnership plan |
+| `partnership_plan_required` | 403 | Saving or removing your own OAuth app in a workspace that is not on the Partnership plan |
 | `partnership_oauth_app_required` | 422 | A Google or Microsoft sign-in needs your own OAuth app for that provider first |
 | `connect_grant_refused` | 422 | The provider refused the handed-over token or code, or it came from a different app than the one saved |
 | `connect_grant_offline` | 422 | The handed-over sign-in has no refresh token: ask for offline access |
@@ -296,4 +296,4 @@ The full list is in [error codes](../api/error-codes.mdx).
 
 ## Self-hosted instances
 
-A self-hosted instance has no plans, so the mailbox connect routes and sign-in links are open in every workspace there, and Google and Microsoft sign-ins use the instance's own OAuth apps (`BOX_GOOGLE_*`, `BOX_OUTLOOK_*`). A workspace's own OAuth app is a Partnership feature, and a self-hosted instance cannot save one. A workspace that brings one in an import can still replace its secret or remove it. See [configuration](../development/configuration.mdx).
+A self-hosted instance has no plans. The mailbox connect routes and sign-in links work in every workspace there, as they do on every plan, and Google and Microsoft sign-ins use the instance's own OAuth apps (`BOX_GOOGLE_*`, `BOX_OUTLOOK_*`). A workspace's own OAuth app is a Partnership feature, and a self-hosted instance cannot save one. A workspace that brings one in an import can still replace its secret or remove it. See [configuration](../development/configuration.mdx).

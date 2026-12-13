@@ -387,10 +387,10 @@ The key needs `READ_STORE` to read and `MANAGE_STORE` to change anything ([permi
 
 ## What needs the dashboard
 
-Three things the CLI deliberately does not do, because the API does not let a key do them:
+Three things the CLI has no command for:
 
-- **Connecting a mailbox.** It needs OAuth consent or a credential form in a browser. `warmbly browse mailboxes` opens the right page.
-- **Workspace administration.** Members, roles, invitations, workspace exports and the danger zone are session-only on the API: they depend on a human-bound session and refuse an API key. `warmbly browse members` and `warmbly browse settings` open them.
+- **Connecting a mailbox.** A Google or Microsoft sign-in needs a browser, and `warmbly browse mailboxes` opens the right page. A key holding `CONNECT_EMAILS` can still connect SMTP/IMAP mailboxes, import a file or ask for a Microsoft 365 consent link with `warmbly api`; see [mailbox connect](./endpoints.mdx#mailbox-connect) and [mailbox sources](./endpoints.mdx#mailbox-sources).
+- **Workspace administration.** Ownership transfer, workspace exports and the danger zone are session-only on the API: they depend on a human-bound session and refuse an API key. `warmbly browse members` and `warmbly browse settings` open them. Members, roles and invitations are reachable with `warmbly api` and a key holding `READ_TEAM` or `MANAGE_TEAM`; see [team](./endpoints.mdx#team).
 - **Billing.** Plans, checkout and the balance are session-only for the same reason. `warmbly browse billing`.
 
 `warmbly org view` still shows which workspace you are in, and `warmbly team`, `warmbly settings` and `warmbly audit` cover the workspace surface a key can reach.

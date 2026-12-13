@@ -117,6 +117,15 @@ func cleanConsentDomain(domain string) (string, bool) {
 // StartPurchasedMicrosoftConsent opens this app's admin consent in a purchased domain's tenant, ending at returnURL;
 // the administrator's sign-in after it is what binds the tenant to the workspace, recorded as made by userID.
 func (s *Service) StartPurchasedMicrosoftConsent(ctx context.Context, orgID, userID uuid.UUID, domain, returnURL string) (*MicrosoftConsent, *errx.Error) {
+	return s.startTenantConsent(ctx, orgID, userID, domain, returnURL, false)
+}
+
+// StartWorkspaceMicrosoftConsent is the same consent for a tenant the workspace brings itself, recorded as not purchased.
+func (s *Service) StartWorkspaceMicrosoftConsent(ctx context.Context, orgID, userID uuid.UUID, domain, returnURL string) (*MicrosoftConsent, *errx.Error) {
+	return s.startTenantConsent(ctx, orgID, userID, domain, returnURL, true)
+}
+
+func (s *Service) startTenantConsent(ctx context.Context, orgID, userID uuid.UUID, domain, returnURL string, owned bool) (*MicrosoftConsent, *errx.Error) {
 	if !s.microsoftEnabled() {
 		return nil, notConfigured("Microsoft 365")
 	}
@@ -143,7 +152,7 @@ func (s *Service) StartPurchasedMicrosoftConsent(ctx context.Context, orgID, use
 	if err != nil {
 		return nil, errx.InternalError()
 	}
-	st := ConsentState{OrgID: orgID, UserID: userID, Domain: domain, Tenant: tenant, ReturnURL: returnURL}
+	st := ConsentState{OrgID: orgID, UserID: userID, Domain: domain, Tenant: tenant, ReturnURL: returnURL, Owned: owned}
 	if err := s.states.Put(ctx, "mailbox_grant_state:"+state, st, PurchasedConsentTTL); err != nil {
 		return nil, errx.InternalError()
 	}
@@ -208,7 +217,7 @@ func (s *Service) chainConsentSignin(ctx context.Context, st ConsentState, in Co
 	if err != nil {
 		return consentReturnURL(st, ConsentError)
 	}
-	signin.Domain, signin.Tenant, signin.ReturnURL = st.Domain, st.Tenant, st.ReturnURL
+	signin.Domain, signin.Tenant, signin.ReturnURL, signin.Owned = st.Domain, st.Tenant, st.ReturnURL, st.Owned
 	if err := s.states.Put(ctx, "mailbox_grant_state:"+next, signin, stateTTL); err != nil {
 		return consentReturnURL(st, ConsentError)
 	}
@@ -224,12 +233,12 @@ func (s *Service) recordTenantConsent(ctx context.Context, st ConsentState, code
 	if !strings.EqualFold(tenant, st.Tenant) {
 		return errx.NewWithIdentifier(errx.Forbidden, ErrIDProof, "The administrator signed in to another organization than the one "+st.Domain+" belongs to.")
 	}
-	return s.finishTenantConsent(ctx, st.OrgID, st.UserID, st.Domain, st.Tenant)
+	return s.finishTenantConsent(ctx, st.OrgID, st.UserID, st.Domain, st.Tenant, !st.Owned)
 }
 
 // finishTenantConsent follows an administrator's consent in tenant: it waits for the app to work there, records the
 // workspace's grant for the tenant and wakes the connects waiting on it. Both the callback and the automatic consent end here.
-func (s *Service) finishTenantConsent(ctx context.Context, orgID, userID uuid.UUID, domain, tenant string) *errx.Error {
+func (s *Service) finishTenantConsent(ctx context.Context, orgID, userID uuid.UUID, domain, tenant string, purchased bool) *errx.Error {
 	if xerr := s.awaitTenantConsent(ctx, tenant); xerr != nil {
 		return xerr
 	}
@@ -241,7 +250,7 @@ func (s *Service) finishTenantConsent(ctx context.Context, orgID, userID uuid.UU
 	for _, d := range g.Domains {
 		domains[d] = true
 	}
-	g.Purchased = true
+	g.Purchased = purchased
 	if list, err := s.repo.List(ctx, orgID); err == nil {
 		for _, prev := range list {
 			if prev.Provider == models.GrantProviderMicrosoft && strings.EqualFold(prev.Tenant, tenant) {

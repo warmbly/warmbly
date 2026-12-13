@@ -214,7 +214,7 @@ The instance itself still has to be connected to GraphKit, once, by its operator
 - **A refused key marks the connection.** A key the vendor accepts but that reaches no workspace is refused with `mailbox_vendor_no_workspace`, since there is nothing to list. When the vendor stops accepting the key, the connection shows as invalid with the vendor's reason, and rows that needed it fail as `vendor_unauthorized` until the key is updated.
 - **Deleting the connection keeps the mailboxes.** They stay connected and keep sending; they are no longer reconnected automatically when the vendor rotates a password.
 - **An agency can hold the account for its clients.** A connection tagged **Agency** was made from an account [the agency holds](./agencies.mdx#vendor-accounts-held-by-the-agency). Only the agency's staff list or import its mailboxes, and its key is changed at the agency, not here.
-- **A script or agent can import once the connection exists.** Connect the vendor account in the dashboard once. After that, an API key or OAuth token with `WRITE_EMAILS` can list the connection's mailboxes, import them with `settings` such as `daily_limit`, `min_wait` and `warmup`, and follow the import, with no password in the request. A body that carries `shared_password` or any other credential is refused. See [inbox vendor imports](../api/endpoints.mdx#inbox-vendor-imports).
+- **A script or agent can connect and import.** An API key or OAuth app with `CONNECT_EMAILS` can save the vendor key itself (`POST /emails/vendors`). Once the connection exists, an API key or OAuth token with `WRITE_EMAILS` can list the connection's mailboxes, import them with `settings` such as `daily_limit`, `min_wait` and `warmup`, and follow the import, with no password in the request. A body that carries `shared_password` or any other credential also needs `CONNECT_EMAILS`. Linking GraphKit stays in the dashboard. See [inbox vendors](../api/endpoints.mdx#inbox-vendors).
 
 </Fold>
 
@@ -290,6 +290,34 @@ Test-ApplicationAccessPolicy -Identity alex@yourdomain.com -AppId <app id>
 Microsoft's newer RBAC for Applications does the same with a management scope and role assignments (`New-ManagementScope`, then `New-ManagementRoleAssignment -App <app id> -Role "Application Mail.ReadWrite"` and `"Application Mail.Send"` with `-CustomResourceScope`). Its scoped assignments add to what the consent grants, so remove the organization-wide `Mail.ReadWrite` and `Mail.Send` consent in Microsoft Entra when you move to it. A mailbox outside the policy is refused when it connects.
 
 Pick users from the directory, or connect every enabled one not yet in the workspace. Only users with a mail address are listed. A mailbox already here on its own Microsoft sign-in is marked as one to move, as with Google: connecting it puts it onto the grant in place, and connecting everyone includes it. Moving is optional for Microsoft mailboxes; their own sign-in keeps working. Each mailbox is checked against Microsoft Graph as it connects; a disabled account, or a user without an Exchange Online license, has no mailbox to connect and is refused. As with Google, no token is stored: the backend mints one each time a worker needs it. The grant is checked every hour, its mailboxes stop when the consent is withdrawn and restart when a check succeeds again, a check that gets no answer from Microsoft changes nothing, and deleting it stops every mailbox it connected.
+
+### From the API
+
+A script can import a whole Microsoft 365 organization with an API key or OAuth app that holds `CONNECT_EMAILS`. The administrator still approves Warmbly themselves, but needs no Warmbly account to do it.
+
+<Steps>
+
+<Step>
+
+Ask for a consent link with `POST /emails/grants/microsoft/consent-links` and `{"domain": "yourdomain.com"}`. The answer carries `url`, a single-use link valid for one hour.
+
+</Step>
+
+<Step>
+
+Send the link to a Global Administrator or Privileged Role Administrator of that organization. They approve Warmbly, sign in once so Warmbly can confirm their role, and land on the workspace's sending domains page.
+
+</Step>
+
+<Step>
+
+The grant then shows in `GET /emails/grants`. Read its `id`, then call `POST /emails/grants/:id/connect` with `{"all": true}`, or `user_ids` from `GET /emails/grants/:id/users`, to connect the organization's mailboxes. They connect as a background import; follow it with `GET /emails/imports/:id`.
+
+</Step>
+
+</Steps>
+
+When the workspace already has a working grant for the organization, the consent link call answers `consented: true` and no `url`, so go straight to the last step. On the Partnership plan the call is refused with `partnership_oauth_app_required`, since only Warmbly's own Microsoft app can hold an organization grant. See [administrator grants](../api/endpoints.mdx#administrator-grants) for every route.
 
 </Fold>
 
@@ -466,7 +494,9 @@ The saved column mappings and vendor connections travel with a [workspace export
 
 ## API
 
-The import is available to a signed-in session under `/emails/imports`, never to an API key, because it carries passwords. Making and changing vendor connections (`/emails/vendors`), admin grants (`/emails/grants`) and sending domains (`/emails/domains`) are session-only for the same reason. See [endpoints](../api/endpoints.mdx#jwt-only) for the routes. Importing from a vendor connection the workspace already holds takes no password, so an API key or OAuth token with `WRITE_EMAILS` can list the connections and their mailboxes, start the import and read the import list and its rows; see [inbox vendor imports](../api/endpoints.mdx#inbox-vendor-imports). `POST /emails/onboarding/smtp-imap/bulk` remains for connecting up to 50 SMTP and IMAP mailboxes in one synchronous call.
+Everything on this page is in the API under `/emails/imports`, `/emails/vendors` and `/emails/grants`, for a signed-in session or an API key. Uploading a file or list, fixing a row, saving a vendor key, proving a Google Workspace domain, asking for a Microsoft 365 consent link and connecting a grant's users carry or unlock credentials, so a key needs `CONNECT_EMAILS` for them. Reading an import takes `READ_EMAILS`, and retrying, cancelling or dismissing one takes `WRITE_EMAILS`. A key limited to some mailboxes is refused, because an import reaches the whole workspace. See [mailbox sources](../api/endpoints.mdx#mailbox-sources) for every route and its scope.
+
+Three things stay in the dashboard: the file of failed rows (it repeats every column you uploaded), linking GraphKit, and the **Whole organization** consent window. A script asks for a Microsoft 365 consent link instead; see [from the API](#from-the-api). The mailbox connect API (`POST /emails/connect/smtp-imap` and its bulk form) connects up to 50 SMTP and IMAP mailboxes in one synchronous call; see [mailbox connect](../api/endpoints.mdx#mailbox-connect).
 
 </Fold>
 
