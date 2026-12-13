@@ -278,11 +278,12 @@ func (e *gmailEngagement) file(ctx context.Context) error {
 	return errGmailIMAPNotFound
 }
 
-// moveToTrash trashes every visible copy; nothing outside the trash is the state asked for.
+// moveToTrash trashes every visible copy; finding none hands the delete to the API, since a copy can move between the two searches.
 func (e *gmailEngagement) moveToTrash(ctx context.Context) error {
 	if e.trash == "" || e.all == "" || e.junk == "" {
 		return errGmailIMAPCannot
 	}
+	moved := false
 	for _, name := range []string{e.all, e.junk} {
 		uid, err := e.s.FindUIDInFolder(ctx, name, e.id)
 		if err != nil {
@@ -291,13 +292,17 @@ func (e *gmailEngagement) moveToTrash(ctx context.Context) error {
 		if uid == 0 {
 			continue
 		}
-		moved, err := e.s.MoveToFolder(ctx, name, e.trash, uid)
+		ok, err := e.s.MoveToFolder(ctx, name, e.trash, uid)
 		if err != nil {
 			return err
 		}
-		if !moved {
+		if !ok {
 			return errGmailIMAPCannot
 		}
+		moved = true
+	}
+	if !moved {
+		return errGmailIMAPCannot
 	}
 	e.at.folder, e.at.uid = "", 0
 	return nil
