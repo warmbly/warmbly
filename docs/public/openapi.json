@@ -7799,6 +7799,130 @@
         }
       }
     },
+    "/campaigns/{id}/steps/reorder": {
+      "patch": {
+        "operationId": "campaigns_reorder_steps",
+        "summary": "Reorder a campaign's steps",
+        "description": "Moves the steps of a straight-through sequence into the order given. step_ids must name every step of the campaign exactly once. Refused with 409 step_order_branched when a step has a condition or is not connected to the next one in order, 409 step_order_campaign_active while the campaign is running, 409 step_order_started once a step has been sent, and 400 step_order_no_subject when the new first email has no subject of its own. Sending the current order again changes nothing, so a retry is safe. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "step_ids"
+                ],
+                "properties": {
+                  "step_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Every step id of the campaign, in the new order."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The step now first in the sequence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignStep"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_step_order or step_order_no_subject.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "step_order_branched, step_order_campaign_active or step_order_started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/campaign-template-preview": {
       "post": {
         "operationId": "campaigns_template_preview",
@@ -26239,6 +26363,189 @@
         }
       }
     },
+    "/emails/vendors/graphkit/link": {
+      "post": {
+        "operationId": "mailbox_vendors_graphkit_link_start",
+        "summary": "Start linking a GraphKit workspace",
+        "description": "Returns GraphKit's page where the workspace is picked and Warmbly approved. The browser comes back to /app/emails with mailbox_link_session and status (linked or cancelled). Nothing changes until a link completes. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "mailbox_vendor_graphkit_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/emails/vendors/graphkit/link/complete": {
+      "post": {
+        "operationId": "mailbox_vendors_graphkit_link_complete",
+        "summary": "Complete a GraphKit workspace link",
+        "description": "Creates the GraphKit vendor connection with auto_add on, or updates the workspace's existing one. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "session_id"
+                ],
+                "properties": {
+                  "session_id": {
+                    "type": "string",
+                    "description": "The mailbox_link_session the browser returned with."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "mailbox_vendor_graphkit_not_linked, or validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "mailbox_vendor_graphkit_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/emails/vendors": {
       "get": {
         "operationId": "mailbox_vendors_list",
@@ -26560,6 +26867,112 @@
           },
           "404": {
             "description": "Connection not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/emails/vendors/{id}/auto-add": {
+      "put": {
+        "operationId": "mailbox_vendors_set_auto_add",
+        "summary": "Turn automatic import on or off",
+        "description": "For a GraphKit connection, whether new mailboxes in the linked workspace are imported on their own. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
             "content": {
               "application/json": {
                 "schema": {
@@ -32275,6 +32688,252 @@
         }
       }
     },
+    "/integrations/companyenrich/{id}/query": {
+      "post": {
+        "operationId": "integrations_companyenrich_query",
+        "summary": "Query CompanyEnrich",
+        "description": "Runs one CompanyEnrich operation with the saved connection's key, which can spend its credits. Nothing is saved to Warmbly and the request is never retried. The body is limited to 256 KiB and unknown fields are refused. Scope INTEGRATIONS, org permission use_integrations.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyEnrichQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The provider's answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyEnrichResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "companyenrich_invalid_input, or a malformed body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection or contact not found, or companyenrich_not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "companyenrich_not_connected, companyenrich_key_rejected, companyenrich_forbidden, companyenrich_credits_required, companyenrich_request_rejected, companyenrich_invalid_response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited, here or at CompanyEnrich (companyenrich_rate_limited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CompanyEnrich is not available on this instance, or companyenrich_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/integrations/companyenrich/{id}/enrich-contact": {
+      "post": {
+        "operationId": "integrations_companyenrich_enrich_contact",
+        "summary": "Enrich a contact with CompanyEnrich",
+        "description": "Looks up one existing contact by its stored email or company domain and saves the returned name, company and CompanyEnrich custom fields. Email, consent, verification and campaign membership are never changed. Can spend provider credits. Scopes INTEGRATIONS and WRITE_CONTACTS, org permissions use_integrations and manage_contacts.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyEnrichContactRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved contact and the fields that changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyEnrichContactResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "companyenrich_invalid_input, or a malformed body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection or contact not found, or companyenrich_not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "companyenrich_contact_changed: the contact changed during enrichment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "companyenrich_not_connected, companyenrich_key_rejected, companyenrich_forbidden, companyenrich_credits_required, companyenrich_request_rejected, companyenrich_invalid_response or companyenrich_save_failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited, here or at CompanyEnrich (companyenrich_rate_limited).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CompanyEnrich is not available on this instance, or companyenrich_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/integrations/clay/{id}": {
       "get": {
         "operationId": "integrations_clay_get",
@@ -36730,7 +37389,31 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Custom-field keys, most used first, at most 200."
+                    },
+                    "filter_types": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "equal",
+                          "starts_with",
+                          "ends_with",
+                          "contains",
+                          "not_equal",
+                          "not_contains"
+                        ]
+                      },
+                      "description": "The custom-field filter types a client should offer. POST /contacts/search may accept more."
+                    }
+                  }
                 }
               }
             }
@@ -66062,6 +66745,14 @@
           "stop_on_reply": {
             "type": "boolean"
           },
+          "stop_on_meeting": {
+            "type": "boolean",
+            "description": "Stop a lead when they book a meeting."
+          },
+          "stop_on_company_reply": {
+            "type": "boolean",
+            "description": "Stop every lead on a company domain when anyone on that domain replies. Shared freemail domains never count as a company. Defaults to false."
+          },
           "open_tracking": {
             "type": "boolean"
           },
@@ -66254,6 +66945,10 @@
           "review_leads": {
             "type": "boolean",
             "description": "Each new lead waits for a member to approve it before its first email. Changed through PUT /campaigns/{id}/review."
+          },
+          "step_order_locked": {
+            "type": "boolean",
+            "description": "Present only on GET /campaigns/{id}: true once a step has been sent, after which PATCH /campaigns/{id}/steps/reorder refuses with step_order_started."
           }
         }
       },
@@ -66290,6 +66985,14 @@
           },
           "stop_on_reply": {
             "type": "boolean"
+          },
+          "stop_on_meeting": {
+            "type": "boolean",
+            "description": "Stop a lead when they book a meeting."
+          },
+          "stop_on_company_reply": {
+            "type": "boolean",
+            "description": "Stop every lead on a company domain when anyone on that domain replies. Shared freemail domains never count as a company. Defaults to false."
           },
           "open_tracking": {
             "type": "boolean"
@@ -66463,6 +67166,14 @@
           },
           "stop_on_reply": {
             "type": "boolean"
+          },
+          "stop_on_meeting": {
+            "type": "boolean",
+            "description": "Stop a lead when they book a meeting."
+          },
+          "stop_on_company_reply": {
+            "type": "boolean",
+            "description": "Stop every lead on a company domain when anyone on that domain replies. Shared freemail domains never count as a company. Defaults to false."
           },
           "open_tracking": {
             "type": "boolean"
@@ -69018,8 +69729,11 @@
               "equal",
               "starts_with",
               "ends_with",
-              "contains"
-            ]
+              "contains",
+              "not_equal",
+              "not_contains"
+            ],
+            "description": "not_equal and not_contains also match a contact that lacks the field."
           }
         }
       },
@@ -75011,13 +75725,15 @@
               "cal_com",
               "google_sheets",
               "apollo",
+              "companyenrich",
               "clay",
               "google_places",
               "foursquare",
               "outscraper",
               "jina",
               "millionverifier",
-              "cleanmylist"
+              "cleanmylist",
+              "mailveri"
             ]
           },
           "name": {
@@ -78798,6 +79514,10 @@
             "type": "string",
             "format": "uuid",
             "description": "Present when the connection was made from the agency's vendor account; only agency staff can browse or import through it, and its key is changed at the agency."
+          },
+          "auto_add": {
+            "type": "boolean",
+            "description": "Whether new mailboxes in a linked GraphKit workspace are imported as they appear. Only a GraphKit connection offers it."
           }
         }
       },
@@ -78844,6 +79564,14 @@
           "workspace": {
             "type": "string",
             "description": "The vendor workspace or organization holding the mailbox, when the vendor has them."
+          },
+          "admin": {
+            "type": "boolean",
+            "description": "The domain's administrator mailbox, where the vendor says. Omitted when false."
+          },
+          "authorizing": {
+            "type": "boolean",
+            "description": "The vendor is still authorizing Warmbly on this mailbox; it can be imported once that finishes. Omitted when false."
           },
           "connected": {
             "type": "boolean"
@@ -90782,6 +91510,117 @@
           "account_name",
           "status",
           "created_at"
+        ]
+      },
+      "CompanyEnrichQuery": {
+        "type": "object",
+        "required": [
+          "operation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "enrich_company",
+              "search_companies",
+              "similar_companies",
+              "search_people",
+              "lookup_person",
+              "workforce",
+              "enrich_company_properties",
+              "enrich_companies_batch",
+              "get_company",
+              "get_person",
+              "count_companies",
+              "count_similar"
+            ],
+            "description": "The CompanyEnrich endpoint to call; Warmbly fixes its host, method and path."
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "CompanyEnrich JSON body fields, in the provider's spelling."
+          },
+          "query": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "CompanyEnrich query parameters such as id, domain, expand or waitForEnrichment, where the operation supports them."
+          }
+        }
+      },
+      "CompanyEnrichResult": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "description": "The provider's JSON value unchanged: an object, an array or a number. Integers outside JavaScript's safe range are decimal strings."
+          },
+          "credits_consumed": {
+            "type": "number",
+            "description": "Present only when CompanyEnrich reports the charge; absent means unknown, not zero."
+          }
+        }
+      },
+      "CompanyEnrichContactRequest": {
+        "type": "object",
+        "required": [
+          "contact_id",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "person",
+              "company"
+            ]
+          },
+          "overwrite": {
+            "type": "boolean",
+            "default": false,
+            "description": "false fills blank fields only; true replaces mapped fields when the provider returned a nonempty value."
+          }
+        }
+      },
+      "CompanyEnrichContactResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CompanyEnrichResult"
+          },
+          {
+            "type": "object",
+            "required": [
+              "contact",
+              "updated_fields"
+            ],
+            "properties": {
+              "contact": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Contact"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "updated_fields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The profile fields this request saved."
+              }
+            }
+          }
         ]
       }
     }
