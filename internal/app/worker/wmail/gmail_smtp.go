@@ -5,7 +5,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/oauth2"
 
@@ -23,9 +22,7 @@ const (
 // gmailSMTPRetryAfter is how long a refused sign-in keeps warmup on the Gmail API before SMTP is tried again.
 const gmailSMTPRetryAfter = 6 * time.Hour
 
-// GmailSMTP submits a Google mailbox's warmup over smtp.gmail.com: Google
-// files mail submitted that way far less often as spam than the same
-// mailbox's mail sent through the Gmail API.
+// GmailSMTP submits a Google mailbox's warmup over smtp.gmail.com, the way a mail client sends, instead of through the Gmail API.
 type GmailSMTP struct {
 	client    *smtp.Client
 	refusedAt atomic.Int64
@@ -40,11 +37,6 @@ func NewGmailSMTP(email, firstName, lastName string, tokens oauth2.TokenSource) 
 		AuthType:  models.AuthOAuth2,
 		Oauth2:    &models.Oauth2Service{Host: gmailSMTPHost, Port: gmailSMTPPort, Token: tokens},
 	}}
-}
-
-// gmailSMTPArm holds half the Google mailboxes, chosen by id, so the two sending paths compare on the same pool.
-func gmailSMTPArm(id uuid.UUID) bool {
-	return id[15]%2 == 0
 }
 
 func (g *GmailSMTP) usable(now time.Time) bool {
@@ -72,7 +64,7 @@ func neverSubmitted(err *errx.MailError) bool {
 func (w *WMail) sendViaGmailSMTP(ctx context.Context, req *SendRequest, bodyHTML string) (*SendResult, bool) {
 	g := w.GoogleData.SMTP
 	now := time.Now()
-	if g == nil || !req.IsWarmup || !gmailSMTPArm(w.ID) || !g.usable(now) {
+	if g == nil || !req.IsWarmup || !g.usable(now) {
 		return nil, false
 	}
 	// No full mail consent means no SMTP sign-in either.
