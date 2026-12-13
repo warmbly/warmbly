@@ -35,7 +35,7 @@ type GoogleData struct {
 	LastHistoryID uint64
 	// IMAP carries warmup engagement; nil runs it through the Gmail API.
 	IMAP *GmailIMAP
-	// SMTP submits warmup for mailboxes in its arm; nil sends everything through the Gmail API.
+	// SMTP submits warmup with full mail access; nil sends everything through the Gmail API.
 	SMTP *GmailSMTP
 }
 

@@ -5,7 +5,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/oauth2"
 
@@ -23,9 +22,7 @@ const (
 // gmailSMTPRetryAfter is how long a refused sign-in keeps warmup on the Gmail API before SMTP is tried again.
 const gmailSMTPRetryAfter = 6 * time.Hour
 
-// GmailSMTP submits a Google mailbox's warmup over smtp.gmail.com: Google
-// files mail submitted that way far less often as spam than the same
-// mailbox's mail sent through the Gmail API.
+// GmailSMTP submits a Google mailbox's warmup over smtp.gmail.com, the way a mail client sends, instead of through the Gmail API.
 type GmailSMTP struct {
 	client    *smtp.Client
 	refusedAt atomic.Int64
@@ -42,11 +39,6 @@ func NewGmailSMTP(email, firstName, lastName string, tokens oauth2.TokenSource) 
 	}}
 }
 
-// gmailSMTPArm holds half the Google mailboxes, chosen by id, so the two sending paths compare on the same pool.
-func gmailSMTPArm(id uuid.UUID) bool {
-	return id[15]%2 == 0
-}
-
 func (g *GmailSMTP) usable(now time.Time) bool {
 	at := g.refusedAt.Load()
 	return at == 0 || now.Sub(time.Unix(0, at)) >= gmailSMTPRetryAfter
@@ -61,7 +53,7 @@ func neverSubmitted(err *errx.MailError) bool {
 		return true
 	}
 	switch err.Failure.Stage {
-	case smtp.PaceStage, "dial", "tls", "greeting", "auth":
+	case smtp.PaceStage, "dial", "tls", "starttls", "greeting", "ehlo", "oauth2 token", "auth":
 		return true
 	}
 	return false
@@ -72,7 +64,7 @@ func neverSubmitted(err *errx.MailError) bool {
 func (w *WMail) sendViaGmailSMTP(ctx context.Context, req *SendRequest, bodyHTML string) (*SendResult, bool) {
 	g := w.GoogleData.SMTP
 	now := time.Now()
-	if g == nil || !req.IsWarmup || !gmailSMTPArm(w.ID) || !g.usable(now) {
+	if g == nil || !req.IsWarmup || !g.usable(now) {
 		return nil, false
 	}
 	// No full mail consent means no SMTP sign-in either.
@@ -86,11 +78,12 @@ func (w *WMail) sendViaGmailSMTP(ctx context.Context, req *SendRequest, bodyHTML
 	_, merr := g.client.Send(ctx, req.FromName, req.To, req.Cc, req.Bcc, req.MessageID, req.Subject,
 		req.BodyPlain, bodyHTML, inReplyTo, nil, buildSendHeaders(req))
 	if merr != nil {
-		if !neverSubmitted(merr) {
+		// A cancelled send stays unsent rather than going out through the API.
+		if !neverSubmitted(merr) || ctx.Err() != nil {
 			return &SendResult{SentAt: now, Error: merr}, true
 		}
-		// A refused sign-in or token stands for a while; a network blip does not.
-		if merr.Failure == nil || merr.Failure.Stage == "auth" {
+		// Only a refused sign-in holds the mailbox on the API; a dropped connection or a failed token fetch does not.
+		if merr.Failure != nil && merr.Failure.Disposition == errx.SendAuth {
 			g.refusedAt.Store(now.UnixNano())
 		}
 		log.Warn().Str("email_id", w.ID.String()).Str("task_id", req.TaskID.String()).Str("reason", merr.Message).
