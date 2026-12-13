@@ -276,12 +276,12 @@ Scheduling an account deletion is refused with one of these codes, or with `orga
 
 #### Partnership refusals
 
-The [Partnership plan](../guides/partnership.mdx) routes under `/emails/connect` and `/emails/oauth-apps`, its sign-in links, and Google and Microsoft sign-in on that plan.
+The [mailbox connect](./endpoints.mdx#mailbox-connect) routes under `/emails/connect` and their sign-in links, the workspace's own OAuth apps under `/emails/oauth-apps`, and Google and Microsoft sign-in on the [Partnership plan](../guides/partnership.mdx).
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `partnership_plan_required` | 403 | The workspace is not on the Partnership plan, so the mailbox connect API, sign-in links and its own OAuth apps are not available |
-| `partnership_oauth_app_required` | 422 | On the Partnership plan, Google and Microsoft mailboxes sign in only through the workspace's own OAuth app, and it has none for this provider. Also returned for inbox-vendor sign-in and domain-wide grants, which only Warmbly's own apps can serve |
+| `partnership_plan_required` | 403 | `PUT` or `DELETE /emails/oauth-apps/:provider` in a workspace that is not on the Partnership plan and has no app saved for that provider. A workspace's own OAuth app is part of that plan. The mailbox connect API and sign-in links work on every plan |
+| `partnership_oauth_app_required` | 422 | On the Partnership plan, Google and Microsoft mailboxes sign in only through the workspace's own OAuth app, and it has none for this provider. Also returned for inbox-vendor sign-in and domain-wide grants (including `POST /emails/grants/microsoft/consent-links`), which only Warmbly's own apps can serve |
 | `connect_grant_app_required` | 422 | A handed-over sign-in (`POST /emails/connect/oauth`) needs the workspace's own OAuth app for that provider saved first |
 | `connect_grant_input` | 400 | Send either `refresh_token`, or `code` with the `redirect_uri` it was issued for |
 | `connect_grant_redirect_uri` | 400 | `redirect_uri` must be the `https` callback the code was issued for |
@@ -473,7 +473,7 @@ The [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) rou
 | `mailbox_vendor_unavailable` | 400 | The vendor answered with something unexpected, did not answer, or no longer has the mailbox. Try again shortly |
 | `mailbox_vendor_reconnect_unavailable` | 400 | `POST /emails/vendors/:id/reconnect` on an instance without Google sign-in for new mailboxes (`gmail_oauth_connect`), so no vendor can sign in for Warmbly |
 | `mailbox_vendor_reconnect_unsupported` | 400 | `POST /emails/vendors/:id/reconnect` for a vendor that cannot sign in to mailboxes through its API. InboxKit and Zapmail can |
-| `mailbox_vendor_import_credential_requires_session` | 403 | An API key or OAuth token sent `options.shared_password`, or any other password, key or token field, to `POST /emails/vendors/:id/import`. Each mailbox's password is read from the vendor, so leave it out. Nothing is imported |
+| `mailbox_vendor_import_credential_requires_session` | 403 | An API key or OAuth token without `CONNECT_EMAILS` sent `options.shared_password`, or any other password, key or token field, to `POST /emails/vendors/:id/import`. Each mailbox's password is read from the vendor, so leave it out, or use a key that holds `CONNECT_EMAILS`. Nothing is imported |
 | `mailbox_vendor_graphkit_unavailable` | 503 | `POST /emails/vendors/graphkit/link` on an instance that is not connected to GraphKit, so there is no workspace to link |
 | `mailbox_vendor_graphkit_not_linked` | 400 | `POST /emails/vendors/graphkit/link/complete` with a session GraphKit did not finish linking (cancelled, expired or unknown). Start the link again |
 | `mailbox_vendor_reconnect_none` | 404 | `POST /emails/vendors/:id/reconnect` found no Google mailbox imported from this vendor account, or `email_account_id` names a mailbox that is not one. Also answers `400` when one request names more than 1,000 mailboxes |
@@ -483,7 +483,7 @@ The [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) rou
 | `mailbox_grant_state_invalid` | 400 | The Google sign-in or Microsoft consent `state` expired (15 minutes), was already used, or was started by another member or workspace, or Google did not accept the sign-in. Start again |
 | `mailbox_grant_proof_missing` | 400 | The workspace has not proved it controls the Google Workspace domain: the `_warmbly.<domain>` `TXT` record does not hold this workspace's `warmbly-verify=` value yet, or the Google sign-in was not the admin address entered on that domain. Also returned when the directory does not list the admin address as a super administrator, and, with status `403`, for a Microsoft 365 consent signed in by someone without the Global Administrator or Privileged Role Administrator role. Publish the record (DNS can take a while to appear) or sign in as that administrator, then finish again |
 | `mailbox_grant_unavailable` | 503 | Google, Microsoft or the DNS lookup for the proof did not answer. Nothing was recorded or changed, and a grant's status is left as it was. Try again in a minute |
-| `mailbox_grant_domain_mismatch` | 400 | The admin address is not on the domain entered, or the mailbox is on a domain the grant does not cover |
+| `mailbox_grant_domain_mismatch` | 400 | The admin address is not on the domain entered, or the mailbox is on a domain the grant does not cover. Also returned by `POST /emails/grants/microsoft/consent-links` when `domain` is not a domain name |
 | `mailbox_grant_mailbox_unreachable` | 400 | Google or Microsoft has no mailbox for the account: it does not exist, is suspended or disabled, or has no Exchange Online license |
 | `mailbox_grant_inactive` | 400 | The grant failed its last check, so it connects nothing. Check the grant (`POST /emails/grants/:id/check`), then retry |
 | `mailbox_vendor_domain_not_found` | 404 | `PUT /emails/domains/:domain/vendor-forwarding` or `POST /emails/domains/:domain/vendor-tracking` on a domain none of the workspace's active vendor accounts holds |
@@ -593,7 +593,7 @@ A `400` without one of these codes is a malformed request: an unknown `panel` or
 | `oauth_token_not_allowed` | 403 | An OAuth app token called a route that manages credentials: creating, editing, revoking or deleting API keys, or anything under `/oauth/applications` and `/oauth/application-logo`. Use the dashboard or an API key |
 | `api_key_permissions_exceed_caller` | 403 | `POST /api-keys` or `PATCH /api-keys/{id}` would give a key more than its creator has: a permission the member's role does not cover, or, for an API key caller, a permission, mailbox or IP address the calling key does not have (a mailbox- or IP-limited key can only manage keys limited to a subset of its own). See [what a role can delegate](./permissions.mdx#what-a-role-can-delegate) |
 | `api_key_holder_left` | 401 | The member who created this API key is no longer in the workspace, so the key no longer works. Create a new key from a current member |
-| `api_key_mailbox_limited` | 403 | An API key limited to some mailboxes called a surface that acts across the workspace: `/ai/tools` or `/mcp`, the [inbox vendor import](./endpoints.mdx#inbox-vendor-imports) routes, a campaign sender pool resolved from mailbox tags, or starting a campaign whose pool is not an explicit list of the key's mailboxes with no mailbox tags. See [email account restrictions](./authentication.mdx#email-account-restrictions) |
+| `api_key_mailbox_limited` | 403 | An API key limited to some mailboxes called a surface that acts across the workspace: `/ai/tools` or `/mcp`, the [mailbox source](./endpoints.mdx#mailbox-sources) routes (imports, inbox vendors, admin grants and sending domains), a campaign sender pool resolved from mailbox tags, or starting a campaign whose pool is not an explicit list of the key's mailboxes with no mailbox tags. See [email account restrictions](./authentication.mdx#email-account-restrictions) |
 
 The OAuth consent and token endpoints answer in the [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) shape (`error`, `error_description`) instead. `access_denied` from `GET /oauth/authorize/details` or `POST /oauth/authorize` means the approving member's role covers none of the requested scopes. `invalid_grant` on a refresh means the token is unknown, expired, revoked, was already used (which also revokes the grant), or its member no longer holds any of its scopes. `400` `invalid_request` from `POST /oauth/token` or `POST /oauth/revoke` includes a form that sends any parameter more than once ([RFC 6749 section 3.2](https://www.rfc-editor.org/rfc/rfc6749#section-3.2)). A failure inside the server is `500` `server_error` with a fixed description and a `request_id`.
 
@@ -776,7 +776,7 @@ An [agency API key](./authentication.mdx#agency-api-keys) is refused with these 
 | `code` | Status | Meaning |
 |--------|--------|---------|
 | `agency_key_organization_required` | 400 | A workspace endpoint was called with an agency key and no valid client workspace id in the `Warmbly-Organization` header |
-| `invalid_agency_key_permissions` | 400 | `POST /agency/:agencyId/api-keys` with no permission, an unknown bit, `API_KEYS`, `REALTIME_SUBSCRIBE` or `CONNECT_EMAILS` |
+| `invalid_agency_key_permissions` | 400 | `POST /agency/:agencyId/api-keys` with no permission, an unknown bit, `API_KEYS`, `REALTIME_SUBSCRIBE`, `CONNECT_EMAILS` or `MANAGE_TEAM` |
 | `agency_key_holder_left` | 401 | The owner or admin who created the key is no longer an owner or admin of the agency, or no longer has a membership in the client workspace named. Create a new key |
 | `agency_key_not_client` | 403 | The workspace in `Warmbly-Organization` is not a client of the key's agency, including one that was detached |
 | `agency_key_not_allowed` | 403 | A route an agency key cannot call: session-only routes, agency billing and settings writes, workspace API key and OAuth app management, and the MCP server |

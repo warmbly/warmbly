@@ -259,6 +259,11 @@ func (h *Handler) RetryMailboxImport(c *gin.Context) {
 			return
 		}
 	}
+	// A password handed over on retry is a credential like any other.
+	if req.Password != "" && middleware.GetAuthType(c) != middleware.AuthTypeJWT && !models.HasAPIPermission(middleware.GetAPIKeyPermissions(c), models.APIPermConnectEmails) {
+		errx.Handle(c, errx.New(errx.Forbidden, "insufficient API key permissions"))
+		return
+	}
 	imp, xerr := h.MailboxImportService.Retry(c.Request.Context(), orgID, userID, id, req)
 	if xerr != nil {
 		errx.Handle(c, xerr)

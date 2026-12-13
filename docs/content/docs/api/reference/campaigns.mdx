@@ -935,6 +935,46 @@ Stop (pause) an active campaign. **Scope** `SEND_CAMPAIGNS` · **Org permission*
 { "status": "stopped" }
 ```
 
+## Start, stop or delete many campaigns
+
+`POST /campaigns/bulk/start` · `POST /campaigns/bulk/stop` · `POST /campaigns/bulk/delete`
+
+Applies one action to up to 100 campaigns in a single call. Each campaign goes through the same path as its single route ([start](#start-a-campaign), [stop](#stop-a-campaign), [delete](#delete-a-campaign)), with the same checks and side effects, and one campaign failing does not stop the others.
+
+- Start and stop: **Scope** `SEND_CAMPAIGNS` and `BULK_CAMPAIGNS` · **Org permission** `send_campaigns`.
+- Delete: **Scope** `WRITE_CAMPAIGNS` and `BULK_CAMPAIGNS` · **Org permission** `manage_campaigns`.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `campaign_ids` | string[] | yes | Campaign ids, 1 to 100. Duplicates are applied once. |
+| `acknowledge_list_risk` | boolean | no | `/bulk/start` only. Applied to every campaign, as on a single start. |
+
+```json
+{ "campaign_ids": ["8f1d6b2e-2b7a-4c9e-9a1f-0e6d4c3b2a10", "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"] }
+```
+
+Stopping sets a state, so a retry converges. A retried delete answers `not_found` for the campaigns the first attempt removed. Send an `Idempotency-Key` to replay the first response instead.
+
+### Response
+
+`200 OK` with one result per campaign, in request order. A failed row carries the `code` and `message` its single route would have answered with.
+
+```json
+{
+  "succeeded": 1,
+  "failed": 1,
+  "results": [
+    { "id": "8f1d6b2e-2b7a-4c9e-9a1f-0e6d4c3b2a10", "ok": true },
+    { "id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", "ok": false, "code": "empty_step_body", "message": "..." }
+  ]
+}
+```
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| `400` | `bad_request` | No ids, more than 100, or an id that is not a UUID. |
+| `404` | `not_found` | A campaign is outside a restricted member's grants. |
+
 ## Get a lead's hold
 
 `GET /campaigns/:id/leads/:contact_id/hold`
@@ -1030,6 +1070,24 @@ Resuming a lead that is not held succeeds and changes nothing, so a retry is saf
 | Status | Code | When |
 | --- | --- | --- |
 | `404` | `not_found` | The campaign is not the caller's organization's, or the contact is not a lead of it. |
+
+## Pause or resume many leads
+
+`POST /campaigns/:id/leads/bulk/pause` · `POST /campaigns/:id/leads/bulk/resume`
+
+Holds, or lifts the hold on, up to 500 leads of one campaign in a single call. Each lead goes through the same path as [pause a lead](#pause-a-lead) or [resume a lead](#resume-a-lead), and one lead failing does not stop the others. **Scope** `WRITE_CAMPAIGNS` and `BULK_CAMPAIGNS` · **Org permission** `manage_campaigns`.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `contact_ids` | string[] | yes | Contact ids, 1 to 500. Duplicates are applied once. |
+| `until` | string | no | `/bulk/pause` only. RFC 3339 time the hold lifts at, or `null` for a hold with no end. |
+| `reason` | string | no | `/bulk/pause` only. Note shown next to each hold. |
+
+```json
+{ "contact_ids": ["3a5e9c71-4f2b-4d88-9a0c-1b7e5d2f6c34"], "until": "2026-09-21T17:00:00Z", "reason": "Conference week" }
+```
+
+The hold is absolute, so a retry lands on the same rows. The answer has the same shape as [starting many campaigns](#start-stop-or-delete-many-campaigns): `succeeded`, `failed` and one `results` row per contact, a contact that is not a lead of the campaign answering `not_found` in its row.
 
 ## Get a lead's CC
 

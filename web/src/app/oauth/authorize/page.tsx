@@ -16,6 +16,11 @@ import getAuthorizeDetails from "@/lib/api/client/app/oauth/getAuthorizeDetails"
 import authorizeConsent from "@/lib/api/client/app/oauth/authorizeConsent";
 import type { OAuthConsentInfo } from "@/lib/api/models/app/oauth/OAuthApp";
 
+// Scopes whose name alone undersells what the member is agreeing to.
+const SCOPE_NOTES: Record<string, string> = {
+    CONNECT_EMAILS: "Add mailboxes to this workspace with their passwords or sign-ins, and import them in bulk. It can never read a password back.",
+};
+
 function errText(e: unknown, fallback: string): string {
     const o = e as { error_description?: string; message?: string };
     return o?.error_description ?? o?.message ?? fallback;
@@ -212,7 +217,10 @@ export default function OAuthConsentPage() {
                     {info.scopes.map((s) => (
                         <li key={s} className="flex items-start gap-2 text-[12.5px] text-slate-700">
                             <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                            <span className="capitalize">{s.replace(/_/g, " ")}</span>
+                            <span className="min-w-0">
+                                <span className="block capitalize">{s.replace(/_/g, " ")}</span>
+                                {SCOPE_NOTES[s] && <span className="block text-[11.5px] leading-relaxed text-slate-500">{SCOPE_NOTES[s]}</span>}
+                            </span>
                         </li>
                     ))}
                 </ul>

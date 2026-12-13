@@ -264,6 +264,14 @@ Redirects travel in a [workspace export](./workspace-export-import.mdx). They ar
 
 </Fold>
 
+<Fold>
+
+## From the API
+
+Everything on this page is also in the API under `/emails/domains`, for an API key as well as a signed-in session. Reading the domain list and a tracking suggestion takes `READ_EMAILS`. Setting tracking hosts, redirects, vendor forwarding and bulk setup takes `WRITE_EMAILS`. A setting covers every mailbox on the domain, so a key limited to some mailboxes is refused. See [sending domains](../api/endpoints.mdx#sending-domains) for every route.
+
+</Fold>
+
 ## Related guides
 
 <Cards>

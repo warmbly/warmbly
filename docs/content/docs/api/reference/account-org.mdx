@@ -5,7 +5,7 @@ description: Authentication, sessions, your profile and security settings, organ
 
 This group covers everything tied to a human account and the workspace it belongs to: signing in, managing sessions, editing your profile and security settings (notification preferences, two-factor authentication, passkeys), running an organization (members, invitations, custom roles), grouping members into teams, and billing.
 
-Almost every endpoint here is session only. They depend on a human-bound JWT and are never reachable with an API key. The two exceptions are the team endpoints, which accept either a JWT or an API key, and the public auth endpoints (login, register, refresh, password reset, passkey login, 2FA verify), which carry no session at all because they exist to create one. Each endpoint below states its auth explicitly.
+Almost every endpoint here is session only. They depend on a human-bound JWT and are never reachable with an API key. The exceptions are members, custom roles and invitations (under `READ_TEAM` and `MANAGE_TEAM`), the CRM team endpoints, which accept either a JWT or an API key, and the public auth endpoints (login, register, refresh, password reset, passkey login, 2FA verify), which carry no session at all because they exist to create one. Each endpoint below states its auth explicitly.
 
 All error responses use the shared envelope (`error`, `message`, `code`, `request_id`). See [Error codes](../error-codes.mdx).
 
@@ -1159,7 +1159,7 @@ Auth: Session only (not available to API keys).
 
 ## Organizations
 
-The organization is the workspace tenant. These endpoints handle creating and switching workspaces, the current workspace and its limits, members, custom roles, invitations, ownership transfer, avatar, and the workspace danger zone. All of `/organization/*` is session only. Mutations are gated by the caller's organization role, noted per endpoint.
+The organization is the workspace tenant. These endpoints handle creating and switching workspaces, the current workspace and its limits, members, custom roles, invitations, ownership transfer, avatar, and the workspace danger zone. Members, custom roles and invitations also accept an API key: listing members and roles takes `READ_TEAM`, and changing them takes `MANAGE_TEAM`, which works only while the member who created the key holds `manage_team`. No OAuth app and no agency key can hold `MANAGE_TEAM`. Every other `/organization/*` route is session only. Mutations are gated by the caller's organization role, noted per endpoint. See [team](../endpoints.mdx#team).
 
 ### Get the workspace sending posture
 
@@ -1378,7 +1378,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
 
 Returns the current organization's members, each hydrated with the user's email, display name, role, and effective permission bitmask.
 
-Auth: Session only (not available to API keys). Requires a selected organization.
+Auth: Session or API key. **Scope** `READ_TEAM`. Requires a selected organization.
 
 #### Response
 
@@ -1407,7 +1407,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
 
 Invites an email to the organization and emails an accept link. The invitee lands in the given role set. Returns `201 Created`.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 #### Request body
 
@@ -1448,7 +1448,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Replaces a member's assigned role set. Returns the updated member.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1475,7 +1475,7 @@ The updated member object (same shape as a list-members entry).
 
 Removes a member from the organization. The member's sessions stop selecting it at once, so their next request that needs a workspace answers `400` until they switch to another one. Every OAuth app authorization the member granted in the workspace is revoked. API keys stay, because they belong to the workspace rather than to the member who created them.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1493,7 +1493,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Returns the organization's custom roles (named permission sets). Listing is open to every member so role chips render on the roster.
 
-Auth: Session only (not available to API keys). Requires a selected organization.
+Auth: Session or API key. **Scope** `READ_TEAM`. Requires a selected organization.
 
 #### Response
 
@@ -1522,7 +1522,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
 
 Creates a custom role. Returns `201 Created` with the role.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 #### Request body
 
@@ -1549,7 +1549,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Edits a custom role. Edits propagate to every member assigned to it (permission readers stay JOIN-free).
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1573,7 +1573,7 @@ All fields optional; nil fields are left untouched.
 
 Removes a custom role. Returns `204 No Content`.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1585,7 +1585,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Returns the organization's outstanding invitations.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`.
 
 #### Response
 
@@ -1612,7 +1612,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Cancels a pending invitation.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1630,7 +1630,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Mints a shareable accept token for a pending invitation so a team manager can copy a real accept link. Invitation tokens are stored only as digests, so each call issues a new link token and the previously copied link stops working; the emailed link keeps working alongside it.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1894,7 +1894,7 @@ Exactly one of `token` or `invitation_id` is required.
 
 ## Teams
 
-Teams group existing organization members under a named, color-tagged label (used for CRM ownership and routing). Unlike the rest of this group, the team endpoints accept either a JWT or an API key, and all require a selected organization. Reads map to the CRM read scope and writes to the CRM write scope.
+Teams group existing organization members under a named, color-tagged label (used for CRM ownership and routing). The team endpoints accept either a JWT or an API key, and all require a selected organization. Reads map to the CRM read scope and writes to the CRM write scope.
 
 ### List teams
 

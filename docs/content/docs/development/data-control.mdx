@@ -163,7 +163,7 @@ A [mailbox import](../guides/mailbox-import.mdx) keeps each row's credentials in
 
 The column mappings an import saves (`mailbox_import_mappings`: which field each header of a file means, no values) are kept until the workspace is deleted, and travel in a [workspace export](../guides/workspace-export-import.mdx). Imports themselves do not.
 
-### Partnership sign-in links and OAuth apps
+### Sign-in links and workspace OAuth apps
 
 A [sign-in link](../guides/partnership.mdx#google-and-microsoft-mailboxes-sign-in-links) is a row in `mailbox_connect_links` holding the SHA-256 of its secret, never the secret, with its provider, the address it names, its warmup settings, its return page and its outcome. Links are kept until the workspace is deleted, and do not travel in a workspace export. The provider round trip a link starts lives in Redis for 15 minutes.
 

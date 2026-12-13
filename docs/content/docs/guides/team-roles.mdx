@@ -42,6 +42,7 @@ Press **Send invitations**.
 - A member with several roles gets the union of all of them.
 - A member limited to **Selected resources** has read-only access.
 - Inviting, re-roling and removing members needs the **Manage team** permission.
+- A script can manage the team with an API key: `READ_TEAM` lists members and roles, and `MANAGE_TEAM` does the rest. See [from the API](#from-the-api).
 
 <Fold>
 
@@ -236,6 +237,22 @@ Five rules keep this safe:
 - Up to 25 roles per workspace, including the seeded ones.
 
 Custom roles apply everywhere permissions do: API access checks, dashboard visibility, and which realtime events a member receives. For a member with a restricted [access scope](#access-scope), a role applies only inside their grants and only as far as [client roles](#client-roles) allow.
+
+</Fold>
+
+<Fold>
+
+## From the API
+
+Members, roles and invitations are in the API under `/organization`, for an API key as well as a signed-in session:
+
+- `READ_TEAM` lists members (`GET /organization/members`) and roles (`GET /organization/roles`). Any member can give it to a key.
+- `MANAGE_TEAM` invites and removes members, changes their roles and access scope, manages invitations and creates, edits and deletes custom roles. Only a member with **Manage team** can give it to a key, and the key stops working for these routes as soon as that member loses **Manage team**.
+- No OAuth app and no agency key can hold `MANAGE_TEAM`.
+- A key presents its credential on every call, so it needs no recent confirmation. In the dashboard, the same changes still ask you to confirm it is you.
+- Transferring ownership, leaving an agency, workspace settings, export and import, billing and deleting the workspace stay in the dashboard.
+
+See [team](../api/endpoints.mdx#team) for every route.
 
 </Fold>
 
