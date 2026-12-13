@@ -271,11 +271,20 @@ func (w *WorkerService) runGoogleWarmupActions(ctx context.Context, mail *wmail.
 		label = ""
 	}
 
+	// Every action goes over IMAP first; the API settles only what IMAP could not.
+	settled := w.runGmailIMAPEngagement(ctx, mail, action, rescue)
+	if settled[models.WarmupActionDelete] {
+		if err := w.dropWarmupBody(ctx, mail, action, action.GmailID); err != nil {
+			return err
+		}
+	}
+
 	// The delete for the sender's own copy carries no Gmail id: the map is
 	// keyed by the provider's id and the control plane only knows the
 	// Message-ID, so it is resolved here.
 	gmailID := action.GmailID
-	if (gmailID == "" || action.FilingID != "") && action.RFCMessageID != "" && (hasWarmupAction(action.Actions, models.WarmupActionDelete) || hasWarmupAction(action.Actions, models.WarmupActionFile)) {
+	unsettled := func(act string) bool { return hasWarmupAction(action.Actions, act) && !settled[act] }
+	if (gmailID == "" || action.FilingID != "") && action.RFCMessageID != "" && (unsettled(models.WarmupActionDelete) || unsettled(models.WarmupActionFile)) {
 		id, err := mail.GoogleData.Client.FindByRFCMessageID(ctx, action.RFCMessageID)
 		if err != nil {
 			return fmt.Errorf("search Gmail for the warmup message: %w", err)
@@ -283,8 +292,6 @@ func (w *WorkerService) runGoogleWarmupActions(ctx context.Context, mail *wmail.
 		gmailID = id
 	}
 
-	// Engagement goes over IMAP; filing, deletion and anything IMAP could not settle stay on the API.
-	settled := w.runGmailIMAPEngagement(ctx, mail, action, rescue)
 	if gmailID == "" && action.RFCMessageID != "" && unsettledEngagement(action.Actions, settled) {
 		// A mailbox that switched sign-in while this was queued has no Gmail id yet; the API needs one.
 		if id, err := mail.GoogleData.Client.FindByRFCMessageID(ctx, action.RFCMessageID); err == nil {

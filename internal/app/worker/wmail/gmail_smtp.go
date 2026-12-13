@@ -90,10 +90,6 @@ func (w *WMail) sendViaGmailSMTP(ctx context.Context, req *SendRequest, bodyHTML
 			Msg("gmail smtp: not submitted; sending warmup through the Gmail API")
 		return nil, false
 	}
-	result := &SendResult{Success: true, SentAt: now, MessageID: req.MessageID}
-	// Gmail keeps the Message-ID it was given; the sent copy's Gmail id is best effort, and retention finds it by Message-ID when empty.
-	if id, err := w.GoogleData.Client.FindByRFCMessageID(ctx, req.MessageID); err == nil {
-		result.ProviderMsgID = id
-	}
-	return result, true
+	// Gmail keeps the Message-ID it was given, and retention finds the sent copy by it.
+	return &SendResult{Success: true, SentAt: now, MessageID: req.MessageID}, true
 }
