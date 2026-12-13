@@ -35,6 +35,8 @@ type GoogleData struct {
 	LastHistoryID uint64
 	// IMAP carries warmup engagement; nil runs it through the Gmail API.
 	IMAP *GmailIMAP
+	// SMTP submits warmup for mailboxes in its arm; nil sends everything through the Gmail API.
+	SMTP *GmailSMTP
 }
 
 type GraphData struct {
@@ -276,6 +278,7 @@ func NewWMail(
 			imapTokens = data.IMAPTokenSource
 		}
 		mail.GoogleData.IMAP = NewGmailIMAP(mailCtx, data.Email, imapTokens)
+		mail.GoogleData.SMTP = NewGmailSMTP(data.Email, data.FirstName, data.LastName, imapTokens)
 		// The control plane knows the stored consent lacks full mail access, so IMAP is not even tried.
 		if f := data.Google.FullMailAccess; f != nil && !*f {
 			mail.GoogleData.IMAP.RefuseStanding(ErrGmailIMAPScope.Error())
