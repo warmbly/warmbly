@@ -61,7 +61,7 @@ func neverSubmitted(err *errx.MailError) bool {
 		return true
 	}
 	switch err.Failure.Stage {
-	case smtp.PaceStage, "dial", "tls", "greeting", "auth":
+	case smtp.PaceStage, "dial", "tls", "starttls", "greeting", "ehlo", "oauth2 token", "auth":
 		return true
 	}
 	return false
