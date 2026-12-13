@@ -66751,7 +66751,7 @@
           },
           "stop_on_company_reply": {
             "type": "boolean",
-            "description": "Stop every lead on a company domain when anyone on that domain replies. Shared freemail domains never count as a company. Defaults to false."
+            "description": "When someone on a company domain replies, stop the leads on that domain that already received an email from the receiving mailbox, or one whose Reply-To names it, before the reply arrived. A lead not yet emailed that way keeps going. Shared freemail domains never count as a company. Defaults to false."
           },
           "open_tracking": {
             "type": "boolean"
@@ -66948,7 +66948,7 @@
           },
           "step_order_locked": {
             "type": "boolean",
-            "description": "Present only on GET /campaigns/{id}: true once a step has been sent, after which PATCH /campaigns/{id}/steps/reorder refuses with step_order_started."
+            "description": "Present only on GET /campaigns/{id}, and left out when it could not be read: true once a step has been sent or reserved, after which PATCH /campaigns/{id}/steps/reorder refuses with step_order_started. While the campaign status is active, reorder refuses with step_order_campaign_active whatever this flag says."
           }
         }
       },
@@ -66992,7 +66992,7 @@
           },
           "stop_on_company_reply": {
             "type": "boolean",
-            "description": "Stop every lead on a company domain when anyone on that domain replies. Shared freemail domains never count as a company. Defaults to false."
+            "description": "When someone on a company domain replies, stop the leads on that domain that already received an email from the receiving mailbox, or one whose Reply-To names it, before the reply arrived. A lead not yet emailed that way keeps going. Shared freemail domains never count as a company. Defaults to false."
           },
           "open_tracking": {
             "type": "boolean"
@@ -67173,7 +67173,7 @@
           },
           "stop_on_company_reply": {
             "type": "boolean",
-            "description": "Stop every lead on a company domain when anyone on that domain replies. Shared freemail domains never count as a company. Defaults to false."
+            "description": "When someone on a company domain replies, stop the leads on that domain that already received an email from the receiving mailbox, or one whose Reply-To names it, before the reply arrived. A lead not yet emailed that way keeps going. Shared freemail domains never count as a company. Defaults to false."
           },
           "open_tracking": {
             "type": "boolean"
