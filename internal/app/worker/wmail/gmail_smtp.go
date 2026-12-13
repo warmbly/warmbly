@@ -82,8 +82,8 @@ func (w *WMail) sendViaGmailSMTP(ctx context.Context, req *SendRequest, bodyHTML
 		if !neverSubmitted(merr) || ctx.Err() != nil {
 			return &SendResult{SentAt: now, Error: merr}, true
 		}
-		// Only a refused sign-in or token holds the mailbox on the API; a dropped connection does not.
-		if merr.Failure == nil && merr.Type == errx.MailErrorCritical || merr.Failure != nil && merr.Failure.Disposition == errx.SendAuth {
+		// Only a refused sign-in holds the mailbox on the API; a dropped connection or a failed token fetch does not.
+		if merr.Failure != nil && merr.Failure.Disposition == errx.SendAuth {
 			g.refusedAt.Store(now.UnixNano())
 		}
 		log.Warn().Str("email_id", w.ID.String()).Str("task_id", req.TaskID.String()).Str("reason", merr.Message).
