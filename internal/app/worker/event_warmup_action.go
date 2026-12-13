@@ -271,10 +271,20 @@ func (w *WorkerService) runGoogleWarmupActions(ctx context.Context, mail *wmail.
 		label = ""
 	}
 
+	// The stored body of a sender's copy is keyed through its Gmail id, which a search excluding Trash can only find before the move.
+	bodyKey := action.GmailID
+	if bodyKey == "" && action.InternalID == "" && action.RFCMessageID != "" && hasWarmupAction(action.Actions, models.WarmupActionDelete) {
+		id, err := mail.GoogleData.Client.FindByRFCMessageID(ctx, action.RFCMessageID)
+		if err != nil {
+			return fmt.Errorf("search Gmail for the warmup message: %w", err)
+		}
+		bodyKey = id
+	}
+
 	// Every action goes over IMAP first; the API settles only what IMAP could not.
 	settled := w.runGmailIMAPEngagement(ctx, mail, action, rescue)
 	if settled[models.WarmupActionDelete] {
-		if err := w.dropWarmupBody(ctx, mail, action, action.GmailID); err != nil {
+		if err := w.dropWarmupBody(ctx, mail, action, bodyKey); err != nil {
 			return err
 		}
 	}
@@ -282,7 +292,7 @@ func (w *WorkerService) runGoogleWarmupActions(ctx context.Context, mail *wmail.
 	// The delete for the sender's own copy carries no Gmail id: the map is
 	// keyed by the provider's id and the control plane only knows the
 	// Message-ID, so it is resolved here.
-	gmailID := action.GmailID
+	gmailID := bodyKey
 	unsettled := func(act string) bool { return hasWarmupAction(action.Actions, act) && !settled[act] }
 	if (gmailID == "" || action.FilingID != "") && action.RFCMessageID != "" && (unsettled(models.WarmupActionDelete) || unsettled(models.WarmupActionFile)) {
 		id, err := mail.GoogleData.Client.FindByRFCMessageID(ctx, action.RFCMessageID)

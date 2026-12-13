@@ -262,12 +262,13 @@ func (e *gmailEngagement) file(ctx context.Context) error {
 		return nil
 	}
 	// The sender's copy is filed by the API, which can take it out of Sent; IMAP cannot remove that label.
-	if e.sentMail != "" {
-		if uid, err := e.s.FindUIDInFolder(ctx, e.sentMail, e.id); err != nil {
-			return err
-		} else if uid != 0 {
-			return errGmailIMAPCannot
-		}
+	if e.sentMail == "" {
+		return errGmailIMAPCannot
+	}
+	if uid, err := e.s.FindUIDInFolder(ctx, e.sentMail, e.id); err != nil {
+		return err
+	} else if uid != 0 {
+		return errGmailIMAPCannot
 	}
 	if uid, err := e.s.FindUIDInFolder(ctx, e.all, e.id); err != nil {
 		return err
@@ -279,13 +280,10 @@ func (e *gmailEngagement) file(ctx context.Context) error {
 
 // moveToTrash trashes every visible copy; nothing outside the trash is the state asked for.
 func (e *gmailEngagement) moveToTrash(ctx context.Context) error {
-	if e.trash == "" || e.all == "" {
+	if e.trash == "" || e.all == "" || e.junk == "" {
 		return errGmailIMAPCannot
 	}
 	for _, name := range []string{e.all, e.junk} {
-		if name == "" {
-			continue
-		}
 		uid, err := e.s.FindUIDInFolder(ctx, name, e.id)
 		if err != nil {
 			return err
