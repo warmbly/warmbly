@@ -78,11 +78,12 @@ func (w *WMail) sendViaGmailSMTP(ctx context.Context, req *SendRequest, bodyHTML
 	_, merr := g.client.Send(ctx, req.FromName, req.To, req.Cc, req.Bcc, req.MessageID, req.Subject,
 		req.BodyPlain, bodyHTML, inReplyTo, nil, buildSendHeaders(req))
 	if merr != nil {
-		if !neverSubmitted(merr) {
+		// A cancelled send stays unsent rather than going out through the API.
+		if !neverSubmitted(merr) || ctx.Err() != nil {
 			return &SendResult{SentAt: now, Error: merr}, true
 		}
-		// A refused sign-in or token stands for a while; a network blip does not.
-		if merr.Failure == nil || merr.Failure.Stage == "auth" {
+		// Only a refused sign-in or token holds the mailbox on the API; a dropped connection does not.
+		if merr.Failure == nil && merr.Type == errx.MailErrorCritical || merr.Failure != nil && merr.Failure.Disposition == errx.SendAuth {
 			g.refusedAt.Store(now.UnixNano())
 		}
 		log.Warn().Str("email_id", w.ID.String()).Str("task_id", req.TaskID.String()).Str("reason", merr.Message).
