@@ -76,9 +76,9 @@ export function useCheckout({
         (): Registrant =>
             registrantForForm(
                 status.registrant ??
-                    blankRegistrant({ first_name: user?.first_name ?? "", last_name: user?.last_name ?? "", email: user?.email ?? "", ...nonBlank(status.registrant_prefill) }),
+                    blankRegistrant({ first_name: user?.first_name ?? "", last_name: user?.last_name ?? "", ...nonBlank(status.registrant_prefill) }),
             ),
-        [status.registrant, status.registrant_prefill, user?.first_name, user?.last_name, user?.email],
+        [status.registrant, status.registrant_prefill, user?.first_name, user?.last_name],
     );
     const [registrant, setRegistrant] = React.useState<Registrant>(seed);
     const [registrantTouched, setRegistrantTouched] = React.useState(false);

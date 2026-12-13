@@ -467,12 +467,12 @@ func (s *Service) savedRegistrant(ctx context.Context, orgID uuid.UUID) (*Regist
 
 // prefill drafts a registrant from Stripe's billing details, the workspace and its owner.
 func (s *Service) prefill(ctx context.Context, orgID uuid.UUID) Registrant {
-	var first, last, email, workspace string
+	var first, last, workspace string
 	if s.People != nil {
 		if org, err := s.People.GetOrganization(ctx, orgID); err == nil && org != nil {
 			workspace = org.Name
 			if u, err := s.People.GetUser(ctx, org.OwnerUserID); err == nil && u != nil {
-				first, last, email = u.FirstName, u.LastName, u.Email
+				first, last = u.FirstName, u.LastName
 			}
 		}
 	}
@@ -482,7 +482,7 @@ func (s *Service) prefill(ctx context.Context, orgID uuid.UUID) Registrant {
 			b = d
 		}
 	}
-	return Prefill(b, first, last, email, workspace)
+	return Prefill(b, first, last, workspace)
 }
 
 // PrefillFor drafts a registrant with the signed-in user's name, for the checkout card.
@@ -491,9 +491,6 @@ func (s *Service) PrefillFor(ctx context.Context, orgID, userID uuid.UUID) Regis
 	if s.People != nil {
 		if u, err := s.People.GetUser(ctx, userID); err == nil && u != nil {
 			r.FirstName, r.LastName = u.FirstName, u.LastName
-			if r.Email == "" {
-				r.Email = u.Email
-			}
 		}
 	}
 	return r.Normalize()

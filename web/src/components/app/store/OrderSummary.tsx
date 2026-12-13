@@ -33,7 +33,7 @@ const REGISTRANT_AUTOCOMPLETE: Partial<Record<RegistrantField, string>> = {
     country: "country",
 };
 const REGISTRANT_PLACEHOLDER: Partial<Record<RegistrantField, string>> = { phone: PHONE_EXAMPLE };
-const WIDE: RegistrantField[] = ["organization", "email", "address1", "address2"];
+const WIDE: RegistrantField[] = ["organization", "address1", "address2"];
 
 interface Props {
     cart: Cart;
