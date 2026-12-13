@@ -66948,7 +66948,7 @@
           },
           "step_order_locked": {
             "type": "boolean",
-            "description": "Present only on GET /campaigns/{id}, and left out when it could not be read: true once a step has been sent or reserved, after which PATCH /campaigns/{id}/steps/reorder refuses with step_order_started. While the campaign status is active, reorder refuses with step_order_campaign_active whatever this flag says."
+            "description": "Present only on GET /campaigns/{id}, and left out when it could not be read: true while any step has a sent or reserved send, when PATCH /campaigns/{id}/steps/reorder refuses with step_order_started. A reservation walked back after a failed send no longer counts. While the campaign status is active, reorder refuses with step_order_campaign_active whatever this flag says."
           }
         }
       },
