@@ -49,11 +49,13 @@ The queue starts with new arrivals. Older messages can still show a manual link 
 
 ### What happens to follow-ups
 
-A request linked to a campaign lead holds that lead in the campaign it answers. Other leads and campaigns continue. A notice without a matching send can still appear in the queue. A request from a copied recipient does not park the primary lead.
+A request linked to a campaign lead holds that lead in the campaign it answers. Other leads and campaigns continue. If a message went to several recipients and Warmbly cannot tell whose filter sent the request, the notice stays in the queue without pausing the primary lead. The same applies to a notice without a matching send.
+
+On a self-hosted instance, upgrade all consumers and schedulers before relying on holds. During a rolling upgrade or rollback, older consumers can miss new requests. With migration `000435` in place, the database still blocks new sends for existing holds, even if an older scheduler tries to send. Use an upgraded Unibox to resolve them.
 
 After the last pending request for the lead in that campaign clears, normal scheduling resumes. Other pauses, approvals, sending windows and suppression rules still apply. The hold depends on the stored notice, so retain it until review. Permanently deleting it removes its queue entry and the associated hold.
 
-A request does not count as a human reply for **Stop on reply** or **Replied**. Choose **if verification request (email held)** to route on `reply_verification`. The `reply_automated` branch covers automatic acknowledgements and out-of-office replies. An instant action can notify your team while sending waits.
+A request does not count as a human reply for **Stop on reply** or **Replied**. The `reply_automated` branch covers automatic acknowledgements and out-of-office replies. Review verification requests in **Unibox → Verify sender**.
 
 ## Good to know
 

@@ -118,9 +118,14 @@ const modelBodyRunes = 4000
 // modelBody is the reply without its quoted history, capped. A reply written
 // below the quote strips to nothing, so it is read whole instead.
 func modelBody(in Input) string {
-	stripped := StripQuoted(in.BodyText, in.Languages...)
-	if strings.TrimSpace(stripped) == "" {
-		stripped = in.BodyText
+	var stripped string
+	if in.Verification.At {
+		stripped = in.VerificationWording()
+	} else {
+		stripped = StripQuoted(in.BodyText, in.Languages...)
+		if strings.TrimSpace(stripped) == "" {
+			stripped = in.BodyText
+		}
 	}
 	body := []rune(stripped)
 	if len(body) > modelBodyRunes {

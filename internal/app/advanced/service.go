@@ -736,6 +736,14 @@ func (s *service) unsubscribe(ctx context.Context, organizationID, campaignID, c
 	return nil
 }
 
+// A threaded notice from a gateway identifies the lead only on a single-recipient send.
+func verificationForLead(sender, lead string, recipients []string) bool {
+	if lead == "" || (len(recipients) > 0 && !strings.EqualFold(recipients[0], lead)) {
+		return false
+	}
+	return strings.EqualFold(sender, lead) || len(recipients) == 1
+}
+
 // isLeadCopy reports whether sender is one of the contacts copied on the
 // lead's emails rather than the lead answering from another address. A failed
 // read is an error, never "not a copy", which would charge the lead.
@@ -1425,8 +1433,8 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		return nil
 	}
 	var verdict replyclassify.Result
+	// A definite challenge or its stored queue entry takes precedence over legacy automatic tags.
 	if msg.VerificationPending != nil {
-		// Repair has the stored verdict, but only the search rendering of the body.
 		kind = inboxtag.KindSenderVerification
 		verdict = replyclassify.Result{Class: replyclassify.ClassSenderVerification, Confidence: 1, Source: replyclassify.SourceHeader}
 	}
@@ -1435,11 +1443,9 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	var tagged *repository.InboxTagResult
 	if s.inboxTags != nil && msg.MessageID != "" {
 		stored, tagErr := s.inboxTags.GetByMessageID(ctx, *account.OrganizationID, msg.MessageID)
-		if tagErr == nil {
+		if tagErr == nil && stored != nil && (kind != inboxtag.KindSenderVerification || stored.Kind == kind) {
 			tagged = stored
-		}
-		if tagErr == nil && stored != nil && stored.KindConfidence >= inboxtag.ConfFloor && stored.ReviewReason != "kind" {
-			if inboxtag.IsAutomatedKind(stored.Kind) {
+			if stored.KindConfidence >= inboxtag.ConfFloor && stored.ReviewReason != "kind" && inboxtag.IsAutomatedKind(stored.Kind) {
 				kind = stored.Kind
 				verdict = replyclassify.Result{
 					Class:      inboxtag.ReplyClassFor(stored.Kind, stored.Intent),
@@ -1506,6 +1512,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	// counts as the lead's reply, but the copy's own away message or opt-out
 	// is about the copy, not the lead.
 	var senderIsCopy bool
+	var sendRecipients []string
 
 	// First, try exact message threading via In-Reply-To, then References, so
 	// a colleague answering the lead's own reply still finds our send.
@@ -1565,6 +1572,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 			return toErrx(cerr)
 		}
 		senderIsCopy = isCopy
+		sendRecipients = task.SendRecipients
 		break
 	}
 
@@ -1689,9 +1697,16 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		// for every reply, so OOO/unsubscribe stay correct even when the gate
 		// skipped the model.
 		verdict = replyResult
-		if replyResult.Class == replyclassify.ClassSenderVerification && !senderIsCopy {
-			if err := s.campaignProgressRepo.HoldForVerification(ctx, *account.OrganizationID, msg.ID, replyClaimToken, cID, ctID); err != nil {
-				return toErrx(err)
+		if replyResult.Class == replyclassify.ClassSenderVerification {
+			// A gateway can answer for any To, CC or BCC recipient of the original send.
+			if !senderIsCopy && verificationForLead(sender, contactEmail, sendRecipients) {
+				if err := s.campaignProgressRepo.HoldForVerification(ctx, *account.OrganizationID, msg.ID, replyClaimToken, cID, ctID); err != nil {
+					return toErrx(err)
+				}
+			} else if s.uniboxRepo != nil {
+				if err := s.uniboxRepo.QueueSenderVerification(ctx, emailAccountID, msg.ID); err != nil {
+					return toErrx(err)
+				}
 			}
 		}
 		if err := s.campaignProgressRepo.RecordReplyClassification(ctx, cID, ctID, sID, replyResult.Class, replyResult.Source, replyResult.Confidence); err != nil {
@@ -1700,7 +1715,9 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		// The tagging verdict for this message was stored before this hook ran;
 		// copy a confident human-reply intent so reply_intent branches can route on
 		// it, ahead of the instant matcher below.
-		s.recordReplyIntent(ctx, *account.OrganizationID, msg.MessageID, replyResult.Class, cID, ctID, sID)
+		if replyResult.Class != replyclassify.ClassSenderVerification {
+			s.recordReplyIntent(ctx, *account.OrganizationID, msg.MessageID, replyResult.Class, cID, ctID, sID)
+		}
 
 		// OOO trap fix: only a HUMAN reply stamps replied_at. An auto_reply /
 		// out_of_office must NOT count as a reply, or it would (a) trip

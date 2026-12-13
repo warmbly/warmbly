@@ -1059,13 +1059,18 @@ func (h *Handler) ResolveSenderVerification(c *gin.Context) {
 		errx.Handle(c, xerr)
 		return
 	}
-	campaign, xerr := h.UniboxService.ResolveVerification(ctx, *orgID, id)
+	campaign, changed, xerr := h.UniboxService.ResolveVerification(ctx, *orgID, id)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
 	}
 	if campaign != nil {
 		h.CampaignService.WakeCampaigns(ctx, *orgID, []string{campaign.String()})
+	}
+	if changed {
+		h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityUnibox, &id, nil, map[string]string{
+			"action": "resolve_sender_verification",
+		})
 	}
 	c.Status(http.StatusNoContent)
 }

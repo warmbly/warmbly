@@ -11,8 +11,8 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
-// Branching condition vocabulary. Kept in one place so the shape validator
-// (write path) and the resolver (schedule path) agree exactly.
+// Writable fields must be understood by every supported rollback scheduler.
+// Keep reply_verification read-only until this release is the oldest supported reader.
 var branchConditionFields = map[string]bool{
 	"opened":      true,
 	"clicked":     true,
@@ -25,11 +25,10 @@ var branchConditionFields = map[string]bool{
 	// auto_reply or out_of_office; a challenge has its own field. The plain "replied" field above intentionally
 	// EXCLUDES automated replies (only a human reply stamps replied_at), so these
 	// are the only way to route on an automated reply.
-	"reply_positive":     true,
-	"reply_negative":     true,
-	"reply_neutral":      true,
-	"reply_automated":    true,
-	"reply_verification": true,
+	"reply_positive":  true,
+	"reply_negative":  true,
+	"reply_neutral":   true,
+	"reply_automated": true,
 	// "random" routes a deterministic percentage of contacts down this branch
 	// (a random split / split-test). Pairs with operator "chance", Value = %.
 	"random": true,

@@ -198,9 +198,26 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 	ws := s.workspace(ctx, m.OrganizationID)
 	facts := deterministicFacts(m, ws.languages)
 
-	state := BuildState(m.Subject, m.BodyText, m.PreviousMessage, m.Campaign, ws.languages...)
-	var custom []models.InboxTagQuestion
 	back, confirm := returnDateToConfirm(m, ws, facts.DeterministicKind, time.Now())
+	body, previous, campaign := m.BodyText, m.PreviousMessage, m.Campaign
+	if facts.DeterministicKind == KindAutoReplyOOO {
+		// Keep previous messages out of the return date and verification questions.
+		body, previous, campaign = m.holdBody(), "", ""
+	} else if strings.TrimSpace(m.BodyText) == "" {
+		// The general tagging call cannot confirm a date found only in the snippet.
+		confirm = false
+	}
+	state := BuildState(m.Subject, body, previous, campaign, ws.languages...)
+	if facts.VerificationCandidate {
+		in := replyclassify.Input{BodyText: m.holdBody(), VerificationText: m.VerificationText}
+		wording := trimTo(in.VerificationWording(), BodyLimit)
+		if confirm {
+			state.VerificationText = wording
+		} else {
+			state.Body = wording
+		}
+	}
+	var custom []models.InboxTagQuestion
 
 	var resp *Response
 	switch {
@@ -214,8 +231,7 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 		// 4. Send every question, the workspace's own included, in one request
 		// to avoid repeated state ingest.
 		questions := QuestionsFor(custom, ws.actionRequired)
-		// A phrase found only in the snippet is not in the body this call reads.
-		if confirm && strings.TrimSpace(m.BodyText) != "" {
+		if confirm {
 			state.ReturnPhrase = back.Phrase
 			questions[QReturnDate] = ReturnDateQuestion()
 		}
@@ -225,18 +241,16 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 			return Decision{}, err
 		}
 	case facts.DeterministicKind == KindAutoReplyOOO && (confirm || facts.VerificationCandidate):
-		// Keep previous messages out of the return date and verification questions.
-		ooo := BuildState(m.Subject, m.holdBody(), "", "", ws.languages...)
-		ooo.Language = LanguageHint(ws.languages)
+		state.Language = LanguageHint(ws.languages)
 		questions := map[string]Question{}
 		if confirm {
-			ooo.ReturnPhrase = back.Phrase
+			state.ReturnPhrase = back.Phrase
 			questions[QReturnDate] = ReturnDateQuestion()
 		}
 		if facts.VerificationCandidate {
 			questions[KindSenderVerification] = verificationQuestion()
 		}
-		resp, err = s.asker.Ask(ctx, ooo, questions)
+		resp, err = s.asker.Ask(ctx, state, questions)
 		if err != nil {
 			// The parser's date stands, as it did before the question existed.
 			log.Warn().Err(err).Str("message_id", m.MessageID).Msg("inbox tagging: retaining offline auto-reply verdict")
@@ -362,7 +376,7 @@ func deterministicFacts(m Message, langs []string) Facts {
 			facts.DeterministicKind = KindAutoReplyTicket
 		}
 	}
-	facts.VerificationCandidate = sv.At && sv.Reason == "" && facts.DeterministicKind != ""
+	facts.VerificationCandidate = sv.At && sv.Reason == ""
 	return facts
 }
 

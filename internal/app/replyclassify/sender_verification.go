@@ -56,12 +56,9 @@ func VerificationOf(in Input) (SenderVerification, bool) {
 		strings.Contains(strings.ToLower(h.first("Content-Type")), "multipart/report") {
 		return SenderVerification{}, false
 	}
-	body := in.VerificationText
-	if body == "" {
-		body = VerificationText(in.BodyText, in.BodyHTML)
-	}
+	body := in.verificationBody()
 	link := verificationLink(body)
-	text := foldAccents(plainURLRe.ReplaceAllString(body, " "))
+	text := foldAccents(verificationWording(body))
 	// A reply often inherits the subject of the original notice.
 	subject := foldAccents(in.Subject)
 	if inheritedSubject.MatchString(subject) || (text == "" && link == "") {
@@ -78,12 +75,12 @@ func VerificationOf(in Input) (SenderVerification, bool) {
 	switch {
 	case challengeHeader(h):
 		sv.Reason = VerificationReasonHeader
+	case (sv.At || gateway) && IsOptOut(subject, text):
+		return SenderVerification{}, false
 	case gateway && (link != "" || request || proof):
 		sv.Reason = VerificationReasonSender
 	case !sv.At:
 		return sv, false
-	case IsOptOut("", text):
-		return SenderVerification{}, false
 	case link != "" && (held || request || proof && directRequestPrefix.MatchString(text[:direct[0]])):
 		sv.Reason = VerificationReasonLink
 	case held && (proof || request && confirmAction.MatchString(text)):

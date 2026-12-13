@@ -66,9 +66,10 @@ func (r *uniboxRepository) PendingVerifications(ctx context.Context, orgID uuid.
 	return result, nil
 }
 
-func (r *uniboxRepository) ResolveVerification(ctx context.Context, orgID, id uuid.UUID) (*uuid.UUID, error) {
+func (r *uniboxRepository) ResolveVerification(ctx context.Context, orgID, id uuid.UUID) (*uuid.UUID, bool, error) {
 	var campaignID *uuid.UUID
-	// A duplicate confirmation succeeds without waking the campaign twice.
+	var changed bool
+	// Wake on each transition. Concurrent resolutions can each see the other request as pending.
 	err := r.db.QueryRow(ctx, `
 		WITH owned AS (
 			SELECT v.unibox_email_id
@@ -80,19 +81,14 @@ func (r *uniboxRepository) ResolveVerification(ctx context.Context, orgID, id uu
 			UPDATE unibox_sender_verifications v SET resolved_at = NOW()
 			FROM owned
 			WHERE v.unibox_email_id = owned.unibox_email_id AND v.resolved_at IS NULL
-			RETURNING v.campaign_id, v.contact_id
+			RETURNING v.unibox_email_id, v.campaign_id
 		)
-		SELECT (
-			SELECT c.id FROM resolved r
-			JOIN campaigns c ON c.id = r.campaign_id AND c.organization_id = $1
-			WHERE c.status = 'active' AND NOT EXISTS (
-				SELECT 1 FROM unibox_sender_verifications other
-				WHERE other.campaign_id = r.campaign_id AND other.contact_id = r.contact_id
-				  AND other.resolved_at IS NULL AND other.unibox_email_id <> $2
-			)
-		) FROM owned`, orgID, id).Scan(&campaignID)
+		SELECT c.id, r.unibox_email_id IS NOT NULL FROM owned
+		LEFT JOIN resolved r USING (unibox_email_id)
+		LEFT JOIN campaigns c ON c.id = r.campaign_id AND c.organization_id = $1 AND c.status = 'active'
+		`, orgID, id).Scan(&campaignID, &changed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrEmailNotFound
+		return nil, false, ErrEmailNotFound
 	}
-	return campaignID, err
+	return campaignID, changed, err
 }

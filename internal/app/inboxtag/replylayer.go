@@ -57,7 +57,11 @@ func ReplyClassifier(asker typesafe.Asker, repo repository.InboxTagRepository) r
 		if asker == nil || !mayAsk() {
 			return replyclassify.Result{}, false
 		}
-		state := BuildState(in.Subject, in.BodyText, "", "", in.Languages...)
+		body := in.BodyText
+		if in.Verification.At {
+			body = in.VerificationWording()
+		}
+		state := BuildState(in.Subject, body, "", "", in.Languages...)
 		if !HasContent(state) {
 			return replyclassify.Result{}, false
 		}

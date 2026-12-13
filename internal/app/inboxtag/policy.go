@@ -354,7 +354,7 @@ func Questions() map[string]Question {
 	q["kind"] = Question{
 		Type: QuestionChoice,
 		Instructions: "Classify what this inbound email is. Judge the message itself, " +
-			"not what a reply to it would say.",
+			"not what a reply to it would say. Use verification_text when present to identify sender verification requests.",
 		Criteria: kindCriteria,
 	}
 
@@ -505,7 +505,7 @@ func IsPositiveIntent(intent string) bool { return positiveIntents[intent] }
 func IsClosedIntent(intent string) bool   { return closedIntents[intent] }
 
 func verificationQuestion() Question {
-	return typesafe.Choice("Is an anti-spam gateway holding the message until its sender verifies their identity?", map[string]string{
+	return typesafe.Choice("Read verification_text if present, otherwise the body. Is an anti-spam gateway holding the message until its sender verifies their identity?", map[string]string{
 		"yes": kindCriteria[KindSenderVerification],
 		"no":  "Ordinary mail, account verification, or a discussion about filters",
 	})

@@ -37,11 +37,28 @@ func VerificationText(plain, rawHTML string) string {
 	body := plain + "\n" + rendered
 	// Do not copy every HTML link into the worker event.
 	link := verificationLink(body)
-	body = plainURLRe.ReplaceAllString(body, " ")
+	body = verificationWording(body)
 	if link != "" {
 		body += "\n<" + link + ">"
 	}
 	return body
+}
+
+// Remove the angle brackets around extracted hrefs, including markers from older workers.
+func verificationWording(body string) string {
+	return strings.TrimSpace(strings.ReplaceAll(plainURLRe.ReplaceAllString(body, " "), "< >", " "))
+}
+
+func (in Input) verificationBody() string {
+	if in.VerificationText != "" {
+		return in.VerificationText
+	}
+	return VerificationText(in.BodyText, in.BodyHTML)
+}
+
+// VerificationWording gives model questions the unquoted MIME alternatives without the action URL.
+func (in Input) VerificationWording() string {
+	return verificationWording(in.verificationBody())
 }
 
 func quoteContainer(t html.Token) bool {

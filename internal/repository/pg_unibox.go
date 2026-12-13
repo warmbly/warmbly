@@ -37,7 +37,7 @@ type UpdateUniboxEntry struct {
 type UniboxRepository interface {
 	QueueSenderVerification(ctx context.Context, accountID, id uuid.UUID) error
 	PendingVerifications(ctx context.Context, orgID uuid.UUID, allowed []uuid.UUID, after time.Time, afterID uuid.UUID, limit int) (*models.MailSearchResult, error)
-	ResolveVerification(ctx context.Context, orgID, id uuid.UUID) (*uuid.UUID, error)
+	ResolveVerification(ctx context.Context, orgID, id uuid.UUID) (campaignID *uuid.UUID, changed bool, err error)
 	CreateEntry(ctx context.Context, userID uuid.UUID, e *models.EmailMessageStoreData) error
 	UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) error
 	GetIncoming(ctx context.Context, userID uuid.UUID, limit int, cursor string) (*models.MailSearchResult, error)

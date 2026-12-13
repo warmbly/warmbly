@@ -29,9 +29,9 @@ func (r *verificationReader) PendingVerifications(_ context.Context, org uuid.UU
 	return &models.MailSearchResult{Data: []models.EmailMessageStoreDataPreview{}}, nil
 }
 
-func (r *verificationReader) ResolveVerification(_ context.Context, org, id uuid.UUID) (*uuid.UUID, *errx.Error) {
+func (r *verificationReader) ResolveVerification(_ context.Context, org, id uuid.UUID) (*uuid.UUID, bool, *errx.Error) {
 	r.org, r.id = org, id
-	return &r.campaign, nil
+	return &r.campaign, true, nil
 }
 
 type verificationCampaigns struct {

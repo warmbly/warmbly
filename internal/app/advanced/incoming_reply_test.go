@@ -318,7 +318,7 @@ func newIncomingReplyService(account *models.Email, senderContact *models.Contac
 		}},
 		emailRepo: incomingReplyEmailRepo{account: account},
 		taskRepo: incomingReplyTaskRepo{
-			task:     &repository.Task{ID: taskID, TaskType: "campaign", EmailAccountID: account.ID},
+			task:     &repository.Task{ID: taskID, TaskType: "campaign", EmailAccountID: account.ID, SendRecipients: []string{taskContactRecord.Email}},
 			campaign: &repository.CampaignTask{TaskID: taskID, CampaignID: &campaignID, ContactID: &taskContact, SequenceID: &sequenceID},
 		},
 		contactRepo: incomingReplyContactRepo{

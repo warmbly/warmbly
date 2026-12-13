@@ -29,13 +29,13 @@ func (s *uniboxService) PendingVerifications(ctx context.Context, orgID uuid.UUI
 	return page, nil
 }
 
-func (s *uniboxService) ResolveVerification(ctx context.Context, orgID, id uuid.UUID) (*uuid.UUID, *errx.Error) {
-	campaign, err := s.uniboxRepository.ResolveVerification(ctx, orgID, id)
+func (s *uniboxService) ResolveVerification(ctx context.Context, orgID, id uuid.UUID) (*uuid.UUID, bool, *errx.Error) {
+	campaign, changed, err := s.uniboxRepository.ResolveVerification(ctx, orgID, id)
 	if errors.Is(err, repository.ErrEmailNotFound) {
-		return nil, errx.New(errx.NotFound, "verification not found")
+		return nil, false, errx.New(errx.NotFound, "verification not found")
 	}
 	if err != nil {
-		return nil, errx.InternalError()
+		return nil, false, errx.InternalError()
 	}
-	return campaign, nil
+	return campaign, changed, nil
 }

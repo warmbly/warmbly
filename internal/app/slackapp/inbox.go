@@ -325,6 +325,7 @@ func (p *InboxPoster) describe(ctx context.Context, orgID uuid.UUID, acct *model
 		tags = append(tags, "Unsubscribe")
 	case replyclassify.ClassSenderVerification:
 		// Keep the one-time link in the mailbox.
+		info.Subject = "Sender verification requested"
 		info.Excerpt = quoteBlock("Review this sender verification request in Unibox.")
 		tags = append(tags, "Verify sender")
 	}

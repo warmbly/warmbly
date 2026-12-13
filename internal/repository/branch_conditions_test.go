@@ -28,8 +28,8 @@ func TestSenderVerificationRouting(t *testing.T) {
 		t.Run(tc.field+"/"+tc.class, func(t *testing.T) {
 			branch := models.Branch{TargetSequenceID: &target, Conditions: []models.BranchCondition{{Field: tc.field, Operator: "ever"}}}
 			bc := models.BranchConditions{Branches: []models.Branch{branch}}
-			if xerr := validateBranchConditions(&bc); xerr != nil {
-				t.Fatal(xerr)
+			if xerr := validateBranchConditions(&bc); (xerr != nil) != (tc.field == "reply_verification") {
+				t.Fatalf("unexpected branch write validation for %s: %v", tc.field, xerr)
 			}
 			progress := CampaignContactProgress{ReplyClass: tc.class}
 			now := time.Now()

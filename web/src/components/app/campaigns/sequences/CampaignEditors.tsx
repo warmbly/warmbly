@@ -390,7 +390,7 @@ export function PathEditor({
                                     {isIntent
                                         ? "Routes when automatic inbox tagging read the contact's reply as this intent, at 70% confidence or more. Needs inbox tagging on; an untagged reply takes the otherwise path."
                                         : field === "reply_automated"
-                                        ? "Routes automatic acknowledgements and out-of-office replies. Sender verification requests have their own path."
+                                        ? "Routes automatic acknowledgements and out-of-office replies. Review sender verification requests in Unibox."
                                         : field === "reply_verification"
                                         ? "Routes when a recipient’s filter asks you to verify the sender. Review the request in Unibox and mark it resolved to release the hold."
                                         : "Routes when the contact's reply is classified this way. Chain action steps after it, for example create deal then move stage then notify."}
