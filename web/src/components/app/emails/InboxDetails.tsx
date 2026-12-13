@@ -1005,7 +1005,7 @@ function OverviewTab({ status, loading, mailbox, warmup, warmupState, onOpenSign
     );
 }
 
-// The reply target is held over the last seven UTC days, so that window is the one to compare it with.
+// The reply target is held each UTC day; a week of them shows whether it holds without one day's noise.
 function weekReplyShare(warmup?: WarmupAnalytics): number | null {
     const since = utcDay(new Date(Date.now() - 6 * 86_400_000));
     let sent = 0, replied = 0;
@@ -1730,7 +1730,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                 {baseOverMax && (
                     <p className="text-[11px] text-rose-600 -mt-3">Starting volume can't exceed the maximum.</p>
                 )}
-                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies over the last 7 UTC days, when eligible mail is available. Anything below 50% aims at 50%, because providers junk a reply less often than a new thread. 0% turns replies off.">
+                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies each UTC day, when eligible mail is available. Anything below 50% aims at 50%, because providers junk a reply less often than a new thread. 0% turns replies off.">
                     <NumField value={form.warmup_reply_rate} onChange={(v) => update({ warmup_reply_rate: v })} suffix="%" min={cloudMin} />
                 </FieldShell>
                 {/* Warmbly Cloud writes its own content, so the segment only applies to warmup sent from here. */}
