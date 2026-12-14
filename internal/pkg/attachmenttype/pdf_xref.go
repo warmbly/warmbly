@@ -48,11 +48,18 @@ func (p *pdfReader) xref(offset int) (pdfDict, map[int]pdfEntry, bool) {
 	}
 	if supplement := trailer["XRefStm"]; supplement != nil {
 		at, ok := pdfInt(supplement)
-		if !ok || at <= 0 || at >= offset || p.sections[at] {
+		if !ok || at <= 0 || at >= offset {
 			return nil, nil, false
 		}
+		if p.supplements[at] {
+			return trailer, entries, true
+		}
+		// A copied XRefStm must be read with its original table, after newer entries win.
+		if prev, ok := pdfInt(trailer["Prev"]); ok && at < prev && prev < offset {
+			p.supplements[at] = false
+			return trailer, entries, true
+		}
 		// In a hybrid revision only the classic trailer's Prev links the tables.
-		p.sections[at] = true
 		d, ok := p.xrefStream(at, entries)
 		if !ok || d["Size"] != trailer["Size"] {
 			return nil, nil, false
@@ -63,6 +70,7 @@ func (p *pdfReader) xref(offset int) (pdfDict, map[int]pdfEntry, bool) {
 				return nil, nil, false
 			}
 		}
+		p.supplements[at] = true
 	}
 	return trailer, entries, true
 }

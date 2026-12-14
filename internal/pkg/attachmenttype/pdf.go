@@ -25,7 +25,7 @@ func (e pdfEntry) inUse() bool { return e.offset > 0 || e.stream > 0 }
 type pdfReader struct {
 	data         []byte
 	size         int
-	sections     map[int]bool
+	supplements  map[int]bool
 	entries      map[int]pdfEntry
 	objects      map[int]any
 	loading      map[int]bool
@@ -55,16 +55,17 @@ func validPDF(b []byte) bool {
 		return false
 	}
 	p := &pdfReader{
-		data: b, sections: map[int]bool{}, entries: map[int]pdfEntry{},
+		data: b, supplements: map[int]bool{}, entries: map[int]pdfEntry{},
 		objects: map[int]any{}, loading: map[int]bool{},
 	}
+	sections := map[int]bool{}
 	var root pdfRef
 	newerSize := maxPDFObjects
 	for revision := 0; ; revision++ {
-		if revision >= 32 || offset <= 0 || offset >= len(b) || p.sections[offset] {
+		if revision >= 32 || offset <= 0 || offset >= len(b) || sections[offset] {
 			return false
 		}
-		p.sections[offset] = true
+		sections[offset] = true
 		trailer, entries, ok := p.xref(offset)
 		if !ok {
 			return false
@@ -99,11 +100,16 @@ func validPDF(b []byte) bool {
 			return false
 		}
 	}
+	for _, read := range p.supplements {
+		if !read {
+			return false
+		}
+	}
 	for id, e := range p.entries {
 		if e.inUse() {
 			v, ok := p.object(pdfRef{id, e.gen})
 			// Each xref stream's trailer belongs to the revision already read at its offset.
-			if !ok || (!p.sections[e.offset] && !p.references(v)) {
+			if !ok || (!sections[e.offset] && !p.supplements[e.offset] && !p.references(v)) {
 				return false
 			}
 		}
