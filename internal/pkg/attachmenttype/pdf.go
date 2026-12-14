@@ -25,6 +25,7 @@ func (e pdfEntry) inUse() bool { return e.offset > 0 || e.stream > 0 }
 type pdfReader struct {
 	data         []byte
 	size         int
+	sections     map[int]bool
 	entries      map[int]pdfEntry
 	objects      map[int]any
 	loading      map[int]bool
@@ -53,15 +54,17 @@ func validPDF(b []byte) bool {
 	if err != nil {
 		return false
 	}
-	p := &pdfReader{data: b, entries: map[int]pdfEntry{}, objects: map[int]any{}, loading: map[int]bool{}}
-	seen := map[int]bool{}
-	var latest pdfDict
+	p := &pdfReader{
+		data: b, sections: map[int]bool{}, entries: map[int]pdfEntry{},
+		objects: map[int]any{}, loading: map[int]bool{},
+	}
+	var root pdfRef
 	newerSize := maxPDFObjects
 	for revision := 0; ; revision++ {
-		if revision >= 32 || offset <= 0 || offset >= len(b) || seen[offset] {
+		if revision >= 32 || offset <= 0 || offset >= len(b) || p.sections[offset] {
 			return false
 		}
-		seen[offset] = true
+		p.sections[offset] = true
 		trailer, entries, ok := p.xref(offset)
 		if !ok {
 			return false
@@ -81,27 +84,26 @@ func validPDF(b []byte) bool {
 		// Allocated object numbers remain in Size across incremental revisions.
 		newerSize = size
 		if revision == 0 {
-			latest = trailer
+			root, ok = trailer["Root"].(pdfRef)
+			if !ok {
+				return false
+			}
 			p.size = size
 		}
-		prev, exists := trailer["Prev"]
-		if !exists {
+		prev := trailer["Prev"]
+		if prev == nil {
 			break
 		}
-		var yes bool
-		offset, yes = pdfInt(prev)
-		if !yes {
+		offset, ok = pdfInt(prev)
+		if !ok {
 			return false
 		}
-	}
-	root, ok := latest["Root"].(pdfRef)
-	if !ok || !p.references(latest) {
-		return false
 	}
 	for id, e := range p.entries {
 		if e.inUse() {
 			v, ok := p.object(pdfRef{id, e.gen})
-			if !ok || !p.references(v) {
+			// Each xref stream's trailer belongs to the revision already read at its offset.
+			if !ok || (!p.sections[e.offset] && !p.references(v)) {
 				return false
 			}
 		}

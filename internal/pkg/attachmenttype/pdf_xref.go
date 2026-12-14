@@ -46,25 +46,20 @@ func (p *pdfReader) xref(offset int) (pdfDict, map[int]pdfEntry, bool) {
 	if !ok || !dict {
 		return nil, nil, false
 	}
-	if supplement, hybrid := trailer["XRefStm"]; hybrid {
+	if supplement := trailer["XRefStm"]; supplement != nil {
 		at, ok := pdfInt(supplement)
-		if !ok || at <= 0 || at >= offset {
+		if !ok || at <= 0 || at >= offset || p.sections[at] {
 			return nil, nil, false
 		}
-		// In a hybrid revision the stream supplements the table before following Prev.
+		// In a hybrid revision only the classic trailer's Prev links the tables.
+		p.sections[at] = true
 		d, ok := p.xrefStream(at, entries)
 		if !ok || d["Size"] != trailer["Size"] {
 			return nil, nil, false
 		}
-		if root, exists := d["Root"]; exists {
+		if root := d["Root"]; root != nil {
 			r, ok := root.(pdfRef)
 			if !ok || r != trailer["Root"] {
-				return nil, nil, false
-			}
-		}
-		if prev, exists := d["Prev"]; exists {
-			n, ok := pdfInt(prev)
-			if !ok || n != trailer["Prev"] {
 				return nil, nil, false
 			}
 		}
@@ -106,7 +101,7 @@ func (p *pdfReader) xrefStream(offset int, entries map[int]pdfEntry) (pdfDict, b
 		return nil, false
 	}
 	index := []any{0, size}
-	if ranges, exists := d["Index"]; exists {
+	if ranges := d["Index"]; ranges != nil {
 		index, ok = ranges.([]any)
 		if !ok || len(index) == 0 || len(index)%2 != 0 {
 			return nil, false
