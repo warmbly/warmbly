@@ -4,6 +4,9 @@ SET LOCAL lock_timeout = '10s';
 CREATE FUNCTION campaign_verification_dispatch_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF COALESCE(current_setting('warmbly.org_import', true), '') = 'on' THEN
+        RETURN NEW;
+    END IF;
     IF TG_OP = 'UPDATE' AND NEW.dispatched_at IS NOT DISTINCT FROM OLD.dispatched_at
        AND NEW.dispatch_task_id IS NOT DISTINCT FROM OLD.dispatch_task_id THEN
         RETURN NEW;
@@ -26,6 +29,9 @@ CREATE TRIGGER campaign_verification_dispatch_guard
 CREATE FUNCTION campaign_verification_executor_guard() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF COALESCE(current_setting('warmbly.org_import', true), '') = 'on' THEN
+        RETURN NEW;
+    END IF;
     IF TG_OP = 'UPDATE' AND OLD.send_executor_started_at IS NOT NULL THEN
         RETURN NEW;
     END IF;

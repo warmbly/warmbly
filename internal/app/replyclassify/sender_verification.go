@@ -31,7 +31,7 @@ type SenderVerification struct {
 }
 
 var (
-	gatewayLabel     = regexp.MustCompile(`^(?:anti-?spam|spamcontrol|challenge|quarant(?:ine|aine)|postauth|sender-?verification)\d*(?:-[a-z0-9]+)?$`)
+	gatewayLabel     = regexp.MustCompile(`^(?:anti-?spam|spamcontrol|challenge|invitations?|quarant(?:ine|aine)|postauth|sender-?verification)\d*(?:-[a-z0-9]+)?$`)
 	inheritedSubject = regexp.MustCompile(`^(?:re|fw|fwd|aw|sv|tr|答复|回复|转发)\s*[:：]`)
 	heldMail         = regexp.MustCompile(
 		`your (?:e-?mail|message) (?:is |has been |was )?(?:being )?(?:held|blocked|pending|awaiting)\b` +
@@ -45,7 +45,7 @@ var (
 		`\b(?:verify|confirm|prove|validate|demonstrate) (?:that )?you(?: are|'re) (?:a )?(?:human|real person|not a (?:robot|bot))\b` +
 			`|\b(?:verifi|confirm|conferm|prouv|bestatig|valid|comprov|bevestig)\w*\b.{0,42}\b(?:humain|humano|umano|mensch|mens|pas un robot|kein roboter|no es un robot|nao e um robo)\b` +
 			`|(?:确认|验证|確認|驗證).{0,8}(?:不是机器人|不是機器人|是真人|发件人身份|發件人身分)`)
-	directRequestPrefix = regexp.MustCompile(`(?:^|[.!?。！？]\s*)(?:please |kindly |bitte |veuillez |por favor[, ]+|请|請)?$`)
+	directRequestPrefix = regexp.MustCompile(`(?:^|[.!?。！？,\n]\s*)(?:please |kindly |bitte |veuillez |por favor[, ]+|请|請)?$`)
 	confirmAction       = regexp.MustCompile(`\b(?:verif\w*|confirm\w*|conferm\w*|valid\w*|authentif\w*|bestatig\w*|freigeb\w*|click|cliqu\w*)\b`)
 )
 
@@ -72,11 +72,12 @@ func VerificationOf(in Input) (SenderVerification, bool) {
 	direct := humanProof.FindStringIndex(text)
 	proof := direct != nil
 	sv := SenderVerification{URL: link, At: held || request || proof}
+	hasChallengeHeader := challengeHeader(h)
 	switch {
-	case challengeHeader(h):
-		sv.Reason = VerificationReasonHeader
-	case (sv.At || gateway) && IsOptOut(subject, text):
+	case (sv.At || gateway || hasChallengeHeader) && IsOptOut(subject, text):
 		return SenderVerification{}, false
+	case hasChallengeHeader:
+		sv.Reason = VerificationReasonHeader
 	case gateway && (link != "" || request || proof):
 		sv.Reason = VerificationReasonSender
 	case !sv.At:

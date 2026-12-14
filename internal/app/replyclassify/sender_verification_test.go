@@ -426,3 +426,138 @@ func TestVerificationPrefersTheUnquotedAction(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyGatedAutoReplyVerificationCandidate(t *testing.T) {
+	in := Input{
+		Headers: map[string][]string{
+			"From":           {"notice@mail.example.org"},
+			"Auto-Submitted": {"auto-replied"},
+		},
+		BodyText: "This filter asks that you prove you are human at https://verify.example.org/confirm?id=42",
+	}
+	if sv, ok := VerificationOf(in); ok || !sv.At || sv.URL != "https://verify.example.org/confirm?id=42" {
+		t.Fatalf("expected unproven candidate with URL, got %+v ok=%v", sv, ok)
+	}
+
+	auto, _ := MachineVerdict(in)
+	if auto.Class != ClassOutOfOffice {
+		t.Fatalf("expected automated header verdict %q, got %+v", ClassOutOfOffice, auto)
+	}
+
+	t.Run("typed classifier", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			typedClass  string
+			wantClass   string
+			wantHasLink bool
+		}{
+			{"positive keeps automated class", ClassPositive, auto.Class, false},
+			{"unknown keeps automated class", ClassUnknown, auto.Class, false},
+			{"sender_verification upgrades and preserves URL", ClassSenderVerification, ClassSenderVerification, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				SetTypedClassifier(func(context.Context, Input, func() bool) (Result, bool) {
+					return Result{Class: tc.typedClass, Source: SourceModel}, true
+				})
+				t.Cleanup(func() { SetTypedClassifier(nil) })
+
+				got := ClassifyGated(t.Context(), in, nil)
+				if got.Class != tc.wantClass {
+					t.Fatalf("Class = %q, want %q (%+v)", got.Class, tc.wantClass, got)
+				}
+				if tc.wantHasLink && got.VerificationURL != "https://verify.example.org/confirm?id=42" {
+					t.Errorf("VerificationURL = %q, want candidate URL", got.VerificationURL)
+				}
+				if !tc.wantHasLink && got.VerificationURL != "" {
+					t.Errorf("VerificationURL = %q, want empty", got.VerificationURL)
+				}
+			})
+		}
+	})
+
+	t.Run("model classifier", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			modelClass  string
+			wantClass   string
+			wantHasLink bool
+		}{
+			{"positive keeps automated class", ClassPositive, auto.Class, false},
+			{"unknown keeps automated class", ClassUnknown, auto.Class, false},
+			{"sender_verification upgrades and preserves URL", ClassSenderVerification, ClassSenderVerification, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				SetModelClassifier(func(context.Context, string, string) (string, error) {
+					return tc.modelClass, nil
+				})
+				t.Cleanup(func() { SetModelClassifier(nil) })
+
+				got := ClassifyGated(t.Context(), in, nil)
+				if got.Class != tc.wantClass {
+					t.Fatalf("Class = %q, want %q (%+v)", got.Class, tc.wantClass, got)
+				}
+				if tc.wantHasLink && got.VerificationURL != "https://verify.example.org/confirm?id=42" {
+					t.Errorf("VerificationURL = %q, want candidate URL", got.VerificationURL)
+				}
+				if !tc.wantHasLink && got.VerificationURL != "" {
+					t.Errorf("VerificationURL = %q, want empty", got.VerificationURL)
+				}
+			})
+		}
+	})
+}
+
+func TestVerificationRegressionFixes(t *testing.T) {
+	t.Run("opt-out takes precedence over challenge header", func(t *testing.T) {
+		in := Input{
+			Headers:  map[string][]string{"X-Challenge-Response": {"challenge"}},
+			BodyText: "Please unsubscribe me from your mailing list.",
+		}
+		if sv, ok := VerificationOf(in); ok || sv.At {
+			t.Fatalf("opt-out with challenge header matched verification: %+v", sv)
+		}
+		if got := ClassifyOffline(in); got.Class != ClassUnsubscribe {
+			t.Fatalf("Class = %q, want %q", got.Class, ClassUnsubscribe)
+		}
+	})
+
+	t.Run("invitations subdomain matches gateway sender", func(t *testing.T) {
+		in := Input{
+			Headers:  map[string][]string{"From": {"Gateway <noreply@invitations.example.org>"}},
+			BodyText: "Please confirm your message: https://invitations.example.org/confirm?token=abc",
+		}
+		sv, ok := VerificationOf(in)
+		if !ok || sv.Reason != VerificationReasonSender || sv.URL != "https://invitations.example.org/confirm?token=abc" {
+			t.Fatalf("unexpected verification result: %+v ok=%v", sv, ok)
+		}
+	})
+
+	t.Run("comma or newline greeting satisfies direct request prefix", func(t *testing.T) {
+		in := Input{
+			Headers:  map[string][]string{"From": {"notice@unknown.example"}},
+			BodyText: "Hello,\nYour message is being held until you prove you are human.",
+		}
+		if sv, ok := VerificationOf(in); !ok || sv.Reason != VerificationReasonWording {
+			t.Fatalf("unexpected verification result: %+v ok=%v", sv, ok)
+		}
+	})
+
+	t.Run("self-closing style, title and anchor tags do not swallow verification links", func(t *testing.T) {
+		html := `<style/><title/><a/><p>Your message is held.</p><a href="https://verify.example.org/confirm?id=9">Verify</a>`
+		projection := VerificationText("", html)
+		if !strings.Contains(projection, "https://verify.example.org/confirm?id=9") {
+			t.Fatalf("projection lost link after self-closing tags: %q", projection)
+		}
+	})
+
+	t.Run("root path with message key query is extracted", func(t *testing.T) {
+		in := Input{
+			Headers:  map[string][]string{"X-Sender-Verification": {"required"}},
+			BodyHTML: `<p>Verify your message.</p><a href="https://verify.example.org/?token=root123">Verify</a>`,
+		}
+		sv, ok := VerificationOf(in)
+		if !ok || sv.URL != "https://verify.example.org/?token=root123" {
+			t.Fatalf("unexpected verification result: %+v ok=%v", sv, ok)
+		}
+	})
+}

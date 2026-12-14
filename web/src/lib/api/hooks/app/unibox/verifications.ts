@@ -34,6 +34,7 @@ export function useResolveVerification(id: string) {
             toast.success("Verification marked as resolved");
             await Promise.all([
                 client.invalidateQueries({ queryKey: verificationsQuery.queryKey }),
+                client.invalidateQueries({ queryKey: ["unibox", "overview"] }),
                 client.invalidateQueries({ queryKey: ["unibox", "email", id] }),
                 client.invalidateQueries({ queryKey: ["contacts"] }),
                 client.invalidateQueries({ queryKey: ["campaigns"] }),

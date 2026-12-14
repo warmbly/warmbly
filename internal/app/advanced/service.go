@@ -1668,12 +1668,16 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		// not already classified. So one contact spamming replies costs at most a
 		// single model call, and trivial/boilerplate bodies never reach the model.
 		gate := func() bool {
-			if !replyclassify.WorthModeling(replyclassify.Input{BodyText: msg.Snippet}) {
+			if !replyclassify.WorthModeling(replyclassify.Input{BodyText: msg.Snippet, VerificationText: msg.VerificationText}) {
 				return false
 			}
 			if prior, perr := s.campaignProgressRepo.GetLatestReplyClass(ctx, ctID, cID); perr == nil &&
 				prior != "" && prior != replyclassify.ClassUnknown {
-				return false
+				// A prior OOO or generic auto-reply on an earlier step must not suppress a later verification candidate.
+				sv, _ := replyclassify.VerificationOf(input)
+				if !sv.At || (prior != replyclassify.ClassOutOfOffice && prior != replyclassify.ClassAutoReply) {
+					return false
+				}
 			}
 			return true
 		}

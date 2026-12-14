@@ -1,10 +1,15 @@
 package unibox
 
 import (
+	"context"
+	"encoding/base64"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/pkg/emsg"
+	"github.com/warmbly/warmbly/internal/repository"
 
 	"github.com/warmbly/warmbly/internal/app/replyclassify"
 	"github.com/warmbly/warmbly/internal/models"
@@ -89,5 +94,55 @@ func TestVerificationDetailOmitsTruncatedLink(t *testing.T) {
 	}
 	if sv := detail.SenderVerification; sv == nil || !sv.Pending || sv.URL != "" {
 		t.Errorf("preview promoted a partial link: %+v", sv)
+	}
+}
+
+type fakeVerificationRepo struct {
+	repository.UniboxRepository
+	gotLimit   int
+	resolveErr error
+}
+
+func (f *fakeVerificationRepo) PendingVerifications(_ context.Context, _ uuid.UUID, _ []uuid.UUID, _ time.Time, _ uuid.UUID, limit int) (*models.MailSearchResult, error) {
+	f.gotLimit = limit
+	return &models.MailSearchResult{Data: []models.EmailMessageStoreDataPreview{}}, nil
+}
+
+func (f *fakeVerificationRepo) ResolveVerification(_ context.Context, _, _ uuid.UUID) (*uuid.UUID, bool, error) {
+	return nil, false, f.resolveErr
+}
+
+func TestUniboxServicePendingAndResolveVerifications(t *testing.T) {
+	repo := &fakeVerificationRepo{}
+	svc := &uniboxService{uniboxRepository: repo}
+	orgID := uuid.New()
+
+	if _, xerr := svc.PendingVerifications(t.Context(), orgID, nil, "not-a-cursor", 10); xerr == nil || xerr.Code != errx.BadRequest {
+		t.Fatalf("malformed cursor err = %v, want BadRequest", xerr)
+	}
+
+	nilIDPayload := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano) + "|" + uuid.Nil.String()
+	nilIDCursor := "t1_" + base64.RawURLEncoding.EncodeToString([]byte(nilIDPayload))
+	if _, xerr := svc.PendingVerifications(t.Context(), orgID, nil, nilIDCursor, 10); xerr == nil || xerr.Code != errx.BadRequest {
+		t.Fatalf("zero-UUID cursor err = %v, want BadRequest", xerr)
+	}
+
+	if _, xerr := svc.PendingVerifications(t.Context(), orgID, nil, "", LimitMax+50); xerr != nil {
+		t.Fatalf("PendingVerifications(over max) err = %v", xerr)
+	}
+	if repo.gotLimit != LimitMax {
+		t.Errorf("clamped limit = %d, want %d", repo.gotLimit, LimitMax)
+	}
+
+	if _, xerr := svc.PendingVerifications(t.Context(), orgID, nil, "", 0); xerr != nil {
+		t.Fatalf("PendingVerifications(below min) err = %v", xerr)
+	}
+	if repo.gotLimit != DefaultLimit {
+		t.Errorf("default limit = %d, want %d", repo.gotLimit, DefaultLimit)
+	}
+
+	repo.resolveErr = repository.ErrEmailNotFound
+	if _, _, xerr := svc.ResolveVerification(t.Context(), orgID, uuid.New()); xerr == nil || xerr.Code != errx.NotFound {
+		t.Fatalf("ResolveVerification(not found) err = %v, want NotFound", xerr)
 	}
 }

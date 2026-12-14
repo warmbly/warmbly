@@ -12,8 +12,9 @@ CREATE TABLE unibox_sender_verifications (
     contact_id uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
     resolved_at timestamptz,
+    CHECK ((campaign_id IS NULL) = (contact_id IS NULL)),
     FOREIGN KEY (campaign_id, contact_id) REFERENCES campaign_leads(campaign_id, contact_id) ON DELETE SET NULL
 );
 
-CREATE INDEX idx_sender_verification_lead ON unibox_sender_verifications (campaign_id, contact_id, resolved_at);
+CREATE INDEX idx_sender_verification_lead ON unibox_sender_verifications (campaign_id, contact_id) WHERE resolved_at IS NULL AND campaign_id IS NOT NULL;
 CREATE INDEX idx_sender_verification_pending ON unibox_sender_verifications (unibox_email_id) WHERE resolved_at IS NULL;

@@ -240,14 +240,14 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 			release()
 			return Decision{}, err
 		}
-	case facts.DeterministicKind == KindAutoReplyOOO && (confirm || facts.VerificationCandidate):
+	case facts.DeterministicKind == KindAutoReplyOOO && (confirm || (facts.VerificationCandidate && HasContent(state))):
 		state.Language = LanguageHint(ws.languages)
 		questions := map[string]Question{}
 		if confirm {
 			state.ReturnPhrase = back.Phrase
 			questions[QReturnDate] = ReturnDateQuestion()
 		}
-		if facts.VerificationCandidate {
+		if facts.VerificationCandidate && HasContent(state) {
 			questions[KindSenderVerification] = verificationQuestion()
 		}
 		resp, err = s.asker.Ask(ctx, state, questions)
@@ -257,6 +257,7 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 			resp = nil
 		}
 	case facts.DeterministicKind == KindAutoReplyTicket && facts.VerificationCandidate && HasContent(state):
+		state.Language = LanguageHint(ws.languages)
 		resp, err = s.asker.Ask(ctx, state, map[string]Question{KindSenderVerification: verificationQuestion()})
 		if err != nil {
 			resp = nil
@@ -264,6 +265,7 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 	case facts.DeterministicKind == KindNotification && HasContent(state):
 		// A notice decided offline is still asked whether it needs acting on.
 		qs := NotificationQuestions(ws.questions, ws.actionRequired)
+		hadBaseQuestions := len(qs) > 0
 		if facts.VerificationCandidate {
 			qs[KindSenderVerification] = verificationQuestion()
 		}
@@ -271,7 +273,7 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 			custom = ws.questions
 			state.Language = LanguageHint(ws.languages)
 			resp, err = s.asker.Ask(ctx, state, qs)
-			if err != nil && !ws.actionRequired {
+			if err != nil && hadBaseQuestions && !ws.actionRequired {
 				release()
 				return Decision{}, err
 			}
@@ -415,6 +417,7 @@ func (s *Service) persist(ctx context.Context, m Message, d Decision, answers ma
 		Labels:           d.Labels,
 		Model:            model,
 		InputTokens:      tokens,
+		Historical:       m.historical,
 	})
 }
 

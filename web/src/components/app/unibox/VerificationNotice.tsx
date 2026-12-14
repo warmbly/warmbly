@@ -6,8 +6,12 @@ import type { UniboxEmailDetail } from "@/lib/api/models/app/unibox/UniboxEmail"
 
 function verificationDestination(raw?: string): URL | null {
     if (!raw || raw.length > 2048 || !/^https?:\/\//i.test(raw) || /[\s\\<>"\p{Cc}\p{Cf}]/u.test(raw)) return null;
-    if (!URL.canParse(raw)) return null;
-    const url = new URL(raw);
+    let url: URL;
+    try {
+        url = new URL(raw);
+    } catch {
+        return null;
+    }
     const labels = url.hostname.split(".");
     const suffix = labels.at(-1) ?? "";
     if (url.username || url.password || url.port === "0" || labels.length < 2 ||

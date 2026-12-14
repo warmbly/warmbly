@@ -238,3 +238,93 @@ func TestVerificationHoldPrecedesReplyCompletion(t *testing.T) {
 		})
 	}
 }
+
+type queuedVerificationUniboxRepo struct {
+	repository.UniboxRepository
+	accountID uuid.UUID
+	messageID uuid.UUID
+	calls     int
+	err       error
+}
+
+func (r *queuedVerificationUniboxRepo) QueueSenderVerification(_ context.Context, accountID, id uuid.UUID) error {
+	r.calls++
+	r.accountID, r.messageID = accountID, id
+	return r.err
+}
+
+func TestProcessIncomingReplyVerificationQueuesUniboxWhenNotOwnedByLead(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		recipients []string
+		fromAddr   string
+		copies     []models.CampaignLeadCC
+		queueErr   error
+	}{
+		{
+			name:       "multi-recipient original send queues without holding lead",
+			recipients: []string{"recipient@example.org", "colleague@example.org"},
+			fromAddr:   "relay@challenge.example.org",
+		},
+		{
+			name:       "copied sender queues without holding lead",
+			recipients: []string{"recipient@example.org"},
+			fromAddr:   "cc@example.org",
+			copies:     []models.CampaignLeadCC{{Email: "cc@example.org"}},
+		},
+		{
+			name:       "empty send recipients queues without holding lead",
+			recipients: nil,
+			fromAddr:   "relay@challenge.example.org",
+		},
+		{
+			name:       "queue failure leaves reply claim retryable",
+			recipients: []string{"recipient@example.org", "colleague@example.org"},
+			fromAddr:   "relay@challenge.example.org",
+			queueErr:   context.DeadlineExceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			org, contact := uuid.New(), uuid.New()
+			account := &models.Email{ID: uuid.New(), OrganizationID: &org, Email: "sender@example.org"}
+			s, progress := newIncomingReplyService(account, &models.Contact{ID: contact, Email: "recipient@example.org"}, contact)
+			progress.advanced.intentOff = true
+			progress.copies = tc.copies
+			taskRepo := s.taskRepo.(incomingReplyTaskRepo)
+			taskRepo.task.SendRecipients = tc.recipients
+			s.taskRepo = taskRepo
+			queueRepo := &queuedVerificationUniboxRepo{err: tc.queueErr}
+			s.uniboxRepo = queueRepo
+
+			msg := &models.EmailMessageStoreData{
+				ID:               uuid.New(),
+				EmailID:          account.ID,
+				Folder:           models.FolderInbox,
+				MessageID:        "<challenge@example.org>",
+				FromAddr:         []string{tc.fromAddr},
+				ToAddr:           []string{account.Email},
+				InReplyTo:        []string{"<step@example.org>"},
+				Flags:            []string{"X-Sender-Verification:required"},
+				VerificationText: replyclassify.VerificationText("", `<a href="https://verify.example.org/challenge?id=42">Verify</a>`),
+			}
+
+			err := s.ProcessIncomingReply(t.Context(), account.ID, msg)
+			if (err != nil) != (tc.queueErr != nil) {
+				t.Fatalf("ProcessIncomingReply() err = %v, wantErr=%v", err, tc.queueErr != nil)
+			}
+			if progress.verificationID != uuid.Nil {
+				t.Errorf("HoldForVerification called for %s, want not called", progress.verificationID)
+			}
+			if queueRepo.calls != 1 || queueRepo.accountID != account.ID || queueRepo.messageID != msg.ID {
+				t.Errorf("QueueSenderVerification calls=%d account=%s msg=%s", queueRepo.calls, queueRepo.accountID, queueRepo.messageID)
+			}
+			if tc.queueErr != nil {
+				if progress.completed != 0 {
+					t.Errorf("completed = %d, want 0 when QueueSenderVerification fails", progress.completed)
+				}
+			} else if progress.completed != 1 || progress.replied != 0 {
+				t.Errorf("completed=%d replied=%d, want 1 and 0", progress.completed, progress.replied)
+			}
+		})
+	}
+}

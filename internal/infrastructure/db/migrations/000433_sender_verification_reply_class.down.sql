@@ -1,4 +1,4 @@
-DROP TABLE unibox_sender_verifications;
+DROP TABLE IF EXISTS unibox_sender_verifications;
 
 UPDATE campaign_contact_progress
 SET reply_class = 'auto_reply'

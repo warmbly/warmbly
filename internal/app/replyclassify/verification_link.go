@@ -85,7 +85,7 @@ func verificationHTML(raw string) string {
 	const maxBytes = 16 << 10
 	inAnchor := false
 	for out.Len() < maxBytes {
-		switch z.Next() {
+		switch tt := z.Next(); tt {
 		case html.ErrorToken:
 			return out.String()
 		case html.TextToken:
@@ -102,17 +102,22 @@ func verificationHTML(raw string) string {
 				inAnchor = false
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
+			selfClosing := tt == html.SelfClosingTagToken
 			t := z.Token()
 			if quoteContainer(t) {
 				return out.String()
 			}
 			switch t.Data {
 			case "script", "style", "title":
-				z.Next()
+				if !selfClosing {
+					z.Next()
+				}
 			case "br", "p", "div", "tr", "li", "hr":
 				out.WriteByte('\n')
 			case "a":
-				inAnchor = true
+				if !selfClosing {
+					inAnchor = true
+				}
 				for _, a := range t.Attr {
 					if a.Key == "href" {
 						if link := SanitizeVerificationURL(a.Val); link != "" && len(link)+4 <= maxBytes-out.Len() {
@@ -150,7 +155,7 @@ func verificationLink(body string) string {
 		if messageKey.MatchString(u.RawQuery) {
 			if rank > 0 {
 				rank++
-			} else if opaquePath.MatchString(path) {
+			} else if path == "" || path == "/" || opaquePath.MatchString(path) {
 				rank = 1
 			}
 		}
