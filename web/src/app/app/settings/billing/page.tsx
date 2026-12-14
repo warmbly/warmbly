@@ -39,6 +39,8 @@ import usePreviewPlanChange from "@/lib/api/hooks/app/subscription/usePreviewPla
 import { useAppStore } from "@/stores";
 import useCurrentOrganization from "@/lib/api/hooks/app/organizations/useCurrentOrganization";
 import AgencyPlansSection from "@/components/app/billing/AgencyPlansSection";
+import useLeaveAgency from "@/lib/api/hooks/app/organizations/useLeaveAgency";
+import { useConfirm } from "@/hooks/context/confirm";
 import { currentPortal } from "@/lib/portal";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import type DiscountPreview from "@/lib/api/models/app/subscription/DiscountPreview";
@@ -80,6 +82,8 @@ function pathForTab(t: BillingTab): string {
 export default function BillingSettingsPage() {
     const access = useFeatureAccess();
     const canManageBilling = usePermission("MANAGE_BILLING");
+    const leaveAgency = useLeaveAgency();
+    const confirm = useConfirm();
     const currentOrg = useAppStore((s) => s.currentOrganization);
     const currentOrgData = useCurrentOrganization().data;
     const agencyOf = currentOrgData?.agency;
@@ -218,8 +222,32 @@ export default function BillingSettingsPage() {
                     <p className="text-[12px] text-slate-500 leading-relaxed mt-1 max-w-md">
                         This workspace's plan comes from the agency, and its campaign sends count toward the agency's
                         shared monthly pool. The agency's owner and admins manage the plan, top-ups and invoices.
+                        {access.isOwner && " To buy a plan for this workspace on its own, take it out of the agency."}
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
+                        {access.isOwner && (
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    confirm.show(
+                                        `Take this workspace out of ${agencyOf.name}? It keeps its mailboxes, warmup history, data and the members it added itself. It loses the agency's plan, and people the agency added lose access. You can then pick a plan for it here.`,
+                                        async () => {
+                                            try {
+                                                await leaveAgency.mutateAsync();
+                                                toast.success(`Left ${agencyOf.name}`);
+                                            } catch (err) {
+                                                toast.error(buildError(err as AppError));
+                                            }
+                                        },
+                                        undefined,
+                                        { title: "Leave agency", confirmLabel: "Leave agency" },
+                                    )
+                                }
+                                className="h-7 px-2.5 rounded-md bg-slate-900 text-white text-[12px] inline-flex items-center hover:bg-slate-800"
+                            >
+                                Leave agency and choose a plan
+                            </button>
+                        )}
                         <Link
                             to="/app/agency/billing"
                             className="h-7 px-2.5 rounded-md border border-slate-200 text-[12px] text-slate-700 inline-flex items-center hover:border-slate-300"

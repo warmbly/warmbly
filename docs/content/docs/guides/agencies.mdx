@@ -61,12 +61,12 @@ The pages that were tabs under `/app/agency/settings/` now have their own addres
 
 ## Clients
 
-Each client is a workspace. Add one under **Agency > Clients > Add client**:
+Each client is a workspace, and clients run on the agency's plan, so an agency adds clients only once it has one (agency plans have no free trial; a self-hosted instance that does not bill agencies needs none). Add one under **Agency > Clients > Add client**:
 
-- **New workspace** opens a workspace for the client. The agency owner owns it, and your staff are added to it straight away. While the agency has an active plan (and always on a self-hosted instance), a client workspace you open this way does not count toward the owner's workspace limit. Until the agency has one, it counts toward that limit like any other workspace the owner creates. The daily limit on creating workspaces applies either way.
-- **Existing workspace** brings in a workspace you own. It keeps its data and its members. A workspace that pays for its own plan has to cancel it first, so it is not billed twice.
+- **New workspace** opens a workspace for the client. The agency owner owns it, and your staff are added to it straight away. A client workspace you open this way does not count toward the owner's workspace limit. The daily limit on creating workspaces still applies.
+- **Existing workspace** brings in a workspace you own. It keeps its data and its members. A workspace that pays for its own plan has to cancel it first, so it is not billed twice. A workspace still on its own free trial cannot join: the free trial is for a workspace of your own, and an agency's clients run on the agency's plan, so open a new client workspace instead.
 
-A client workspace's plan comes from the agency. Its **Settings > Billing** page says **Billed through** and the agency's name instead of offering a checkout, and its own balance for AI usage stays where it was. When that runs out, it draws on the agency's [shared AI balance](#the-shared-ai-balance).
+A client workspace's plan comes from the agency. Its **Settings > Billing** page says **Billed through** and the agency's name instead of offering a checkout, and its own balance for AI usage stays where it was. When that runs out, it draws on the agency's [shared AI balance](#the-shared-ai-balance). The workspace's owner gets **Leave agency and choose a plan** there, to take it out and buy a plan for it directly.
 
 **Remove from agency** (in the row's menu) detaches a client. The workspace and everything in it stay, along with members it added itself. It loses the agency's plan and goes back to its own, and staff the agency added lose access to it. Select a client's row to open its workspace.
 
@@ -76,7 +76,7 @@ A client workspace's plan comes from the agency. Its **Settings > Billing** page
 
 The view only narrows what you are shown. Every request still runs with your own access, so a role can never show you more than you already have in that workspace, and what you change there is changed for real. It lasts for that browser tab: **Exit client view** returns you to your own view of the workspace, and the back button returns you to the agency view (to **Branding** when you came from there). Opening another workspace ends it too.
 
-A client can also take its workspace back. The workspace's owner opens **Settings > Danger zone** in that workspace and selects **Leave agency**, which has the same effect as **Remove from agency**. When the agency owner also owns the workspace (every workspace opened with **New workspace**), it is removed from the agency's side instead.
+A client can also take its workspace back. The workspace's owner opens **Settings > Danger zone** in that workspace and selects **Leave agency**, which has the same effect as **Remove from agency**. That includes an agency owner who also owns the workspace (every workspace opened with **New workspace**).
 
 A workspace belongs to at most one agency. The link to an agency, and the agency's record of the sends and AI the workspace took from it, do not travel in a [workspace export](./workspace-export-import.mdx): an imported workspace starts outside any agency.
 
