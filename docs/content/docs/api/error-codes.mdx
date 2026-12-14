@@ -760,13 +760,14 @@ The [agency](../guides/agencies.mdx) routes answer these codes.
 | `agency_client_taken` | 409 | The workspace already belongs to an agency |
 | `agency_vendor_managed` | 409 | `PATCH /emails/vendors/:id` on a connection made from an agency's vendor account. Its key is changed at the agency, with `PATCH /agency/:agencyId/vendors/:id` |
 | `agency_client_has_subscription` | 409 | The workspace pays for its own plan. Cancel it in the workspace's billing first |
+| `agency_plan_required` | 402 | `POST /agency/:agencyId/clients` or `/clients/attach` before the agency has a plan in force. Choose one under **Agency > Billing** first |
+| `agency_client_on_trial` | 409 | `POST /agency/:agencyId/clients/attach` on a workspace still on its own free trial. Open a new client workspace for the agency instead |
 | `agency_already_subscribed` | 409 | The agency already has a plan; switch it with `POST /agency/:agencyId/billing/change` |
 | `agency_no_payment_method` | 409 | An automatic top-up, of sends or of the AI balance, turned on for an agency with no saved card |
 | `agency_plan_unchanged` | 409 | A plan switch to the plan and billing period the agency is already on |
 | `agency_plan_preview_expired` | 409 | The preview a plan switch was confirmed from no longer holds: `proration_date` is more than 30 minutes old, in the future or before the current billing period, or the subscription is no longer on `from_price_id`. Preview the switch again |
 | `agency_pool_exceeds_plan` | 409 | A switch to a plan whose send pool, with this period's top-ups, is smaller than what the period has already used. Switch after the period renews |
-| `agency_billed` | 409 | `POST /subscription/checkout` on a client workspace, whose plan comes from its agency |
-| `agency_leave_agency_owner` | 409 | `POST /organization/agency/leave` on a workspace whose owner also owns the agency. Detach it with `DELETE /agency/:agencyId/clients/:orgId` instead |
+| `agency_billed` | 409 | `POST /subscription/checkout` on a client workspace, whose plan comes from its agency. Its owner can take it out with `POST /organization/agency/leave` first |
 | `agency_billing_disabled` | 503 | The instance does not bill agencies (`BILLING_PROVIDER=none`); every agency feature is already available. Also the answer to moving or buying AI balance where AI is not charged |
 
 #### Agency API key refusals
