@@ -62,14 +62,18 @@ func (p *pdfReader) decodeStream(d pdfDict, raw []byte, rowSize int) ([]byte, bo
 		if !ok {
 			return nil, false
 		}
-		if v, exists := options["Predictor"]; exists {
+		if v := options["Predictor"]; v != nil {
 			predictor, ok = pdfInt(v)
 			if !ok {
 				return nil, false
 			}
 		}
 		if predictor != 1 {
-			if rowSize == 0 || predictor < 10 || predictor > 15 || options["Columns"] != rowSize ||
+			columns := options["Columns"]
+			if columns == nil {
+				columns = 1
+			}
+			if rowSize == 0 || predictor < 10 || predictor > 15 || columns != rowSize ||
 				(options["Colors"] != nil && options["Colors"] != 1) ||
 				(options["BitsPerComponent"] != nil && options["BitsPerComponent"] != 8) {
 				return nil, false

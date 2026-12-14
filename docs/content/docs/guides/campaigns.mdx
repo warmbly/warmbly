@@ -552,7 +552,7 @@ Attach a file to one step in its composer, or upload a campaign-wide file throug
 
 Office packages share the ZIP limits. Each XML part is limited to 16 MiB after character decoding, 64 nesting levels and 200,000 tokens.
 
-PDF cross-reference and object streams can be uncompressed or use a single FlateDecode filter. Cross-reference streams can also use PNG predictors with one 8-bit component per column and one row per entry. Warmbly leaves images and page content in their original encoding.
+PDF cross-reference and object streams can be uncompressed or use a single FlateDecode filter. Each cross-reference stream must give its byte length directly as an integer in `/Length`. Cross-reference streams can also use PNG predictors with one 8-bit component per column and one row per entry. Warmbly leaves images and page content in their original encoding.
 
 Each decoded PDF object stream is limited to 16 MiB. PDF checks allow at most 100,000 object numbers, 32 revisions, 32 nesting levels, 32 indirect-reference steps, 200,000 values, 200,000 value-resolution steps and 64 MiB of parsing work, including structural stream decoding. Each revision's in-use entries must fit its declared object-number range, which cannot shrink in later revisions.
 
