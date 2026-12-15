@@ -9,30 +9,34 @@ import (
 
 // OrganizationPermission represents a bitmask of permissions for organization members.
 //
-// The DB column is SMALLINT (signed int16), but this type is uint16 so the
-// full 16-bit space is usable (RoleOwner == 0xFFFF). The Value/Scan pair
-// reinterprets the bits between int16 and uint16 so a high-bit-set value
-// like 0xFFFF round-trips as -1 on disk and back, without pgx rejecting
-// either direction.
-type OrganizationPermission uint16
+// The column is INTEGER; uint32 is the in-memory width. Values written before
+// migration 000434 were signed SMALLINT bits, so Scan still reads a negative
+// legacy value as the low 16 bits rather than as all 32 bits set.
+type OrganizationPermission uint32
 
-// Value implements driver.Valuer. Reinterpret the uint16 bits as int16 so
-// pgx accepts values > 32767 when writing into a SMALLINT column.
+// Value implements driver.Valuer.
 func (p OrganizationPermission) Value() (driver.Value, error) {
-	return int64(int16(p)), nil
+	return int64(p), nil
 }
 
-// Scan implements sql.Scanner. The SMALLINT column comes back as int (any
-// width depending on driver); reinterpret the low 16 bits as uint16 so a
-// stored -1 reads as 0xFFFF.
+// Scan implements sql.Scanner. Negative values come from pre-000434 rows that
+// stored uint16 bits as int16; mask them to the 16 bits that existed then.
 func (p *OrganizationPermission) Scan(src any) error {
 	switch v := src.(type) {
 	case nil:
 		*p = 0
 	case int64:
-		*p = OrganizationPermission(uint16(v))
+		if v < 0 {
+			*p = OrganizationPermission(uint16(v))
+		} else {
+			*p = OrganizationPermission(uint32(v))
+		}
 	case int32:
-		*p = OrganizationPermission(uint16(v))
+		if v < 0 {
+			*p = OrganizationPermission(uint16(v))
+		} else {
+			*p = OrganizationPermission(uint32(v))
+		}
 	case int16:
 		*p = OrganizationPermission(uint16(v))
 	default:
@@ -76,10 +80,14 @@ const (
 	// gates connecting/disconnecting and editing integration configuration.
 	PermUseIntegrations
 	// PermUseAI allows using the AI features (the dashboard assistant and AI
-	// drafting), all of which consume the org's shared credits. Bit 15 — the
-	// last bit of the 16-bit mask; migration 000073 backfilled it onto every
-	// existing role and member override.
+	// drafting), all of which consume the org's shared credits.
 	PermUseAI
+	// PermReviewCampaigns allows editing, rejecting and requesting revisions on
+	// control-plane drafts without granting campaign administration.
+	PermReviewCampaigns
+	// PermApproveCampaigns allows approving a draft for release. Approval is
+	// separate from review so a workspace can require a second person.
+	PermApproveCampaigns
 )
 
 // Role represents predefined permission sets
@@ -92,13 +100,13 @@ const (
 	RoleViewer  Role = "viewer"
 )
 
-// AllPermissions represents all permissions combined
-const AllPermissions OrganizationPermission = 0xFFFF
+// AllPermissions represents every defined permission bit.
+const AllPermissions OrganizationPermission = 0x3FFFF
 
 // RolePermissions maps roles to their default permissions
 var RolePermissions = map[Role]OrganizationPermission{
 	RoleOwner: AllPermissions,
-	RoleAdmin: AllPermissions ^ PermTransferOwnership ^ 0, // Admin gets all except transfer
+	RoleAdmin: AllPermissions &^ PermTransferOwnership, // Admin gets all except transfer
 	RoleManager: PermManageCampaigns | PermManageContacts | PermManageEmails |
 		PermSendCampaigns | PermManageSequences | PermViewAnalytics |
 		PermViewCampaigns | PermViewContacts | PermAccessUnibox |
@@ -127,10 +135,12 @@ func DefaultSeedRoles() []SeedRole {
 	allDefined := PermManageTeam | PermManageBilling | PermManageCampaigns | PermManageContacts |
 		PermManageEmails | PermViewAnalytics | PermSendCampaigns | PermAccessUnibox |
 		PermManageSequences | PermManageSettings | PermViewCampaigns | PermViewContacts |
-		PermManageAPIKeys | PermUseIntegrations | PermUseAI
+		PermManageAPIKeys | PermUseIntegrations | PermUseAI |
+		PermReviewCampaigns | PermApproveCampaigns
 	return []SeedRole{
 		{Name: "Admin", Description: "Everything except transferring ownership.", Color: "#8b5cf6", Permissions: allDefined},
 		{Name: "Manager", Description: "Runs campaigns, contacts, mailboxes, and integrations. No team, billing, or settings access.", Color: "#10b981", Permissions: GetRolePermissions(RoleManager)},
+		{Name: "Reviewer", Description: "Reviews and approves campaign email content before it sends.", Color: "#0ea5e9", Permissions: PermViewCampaigns | PermViewContacts | PermViewAnalytics | PermReviewCampaigns | PermApproveCampaigns},
 		{Name: "Viewer", Description: "Read-only access to campaigns, contacts, and reports.", Color: "#f59e0b", Permissions: GetRolePermissions(RoleViewer)},
 	}
 }

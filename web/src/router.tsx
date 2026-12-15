@@ -64,6 +64,7 @@ export const dashboardPages = {
     leads: () => import("./app/app/leads/page"),
     form: () => import("./app/app/forms/[id]/page"),
     campaigns: () => import("./app/app/campaigns/page"),
+    review: () => import("./app/app/review/page"),
     campaignLayout: () => import("./app/app/campaigns/[id]/layout"),
     campaign: () => import("./app/app/campaigns/[id]/page"),
     campaignLeads: () => import("./app/app/campaigns/[id]/leads/page"),
@@ -363,6 +364,7 @@ const formRoute = dash(formsRoute, "$id", dashboardPages.form, "Form", loaders.f
 
 const campaignsRoute = createRoute({ getParentRoute: () => appRoute, path: "campaigns" });
 const campaignsIndex = dash(campaignsRoute, "/", dashboardPages.campaigns, "Campaigns", loaders.campaignsLoader);
+const reviewRoute = dash(appRoute, "review", dashboardPages.review, "Review", loaders.reviewLoader);
 const campaignRoute = createRoute({
     getParentRoute: () => campaignsRoute,
     path: "$id",
@@ -540,8 +542,9 @@ const routeTree = rootRoute.addChildren([
         formsRoute.addChildren([formsIndex, formRoute]),
         campaignsRoute.addChildren([
             campaignsIndex,
-            campaignRoute.addChildren([campaignIndex, campaignLeads, campaignReview, campaignPreferences, campaignSchedule, campaignSteps]),
+            campaignRoute.addChildren([campaignIndex, campaignLeads, campaignPreferences, campaignSchedule, campaignSteps, campaignReview]),
         ]),
+        reviewRoute,
         analyticsRoute,
         reportsRoute.addChildren([reportsIndex, reportRoute]),
         deliverabilityRoute,

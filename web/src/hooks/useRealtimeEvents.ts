@@ -619,6 +619,10 @@ export function useRealtimeEvents() {
           // One lead paused or resumed inside one campaign: the Leads list and
           // its scope-chip counts move, and so does the contact drawer.
           campaign_lead: [['contacts'], ['campaigns']],
+          // A reviewed draft changed, was decided, or its campaign's review
+          // settings moved: the queue, the draft sheet and coverage follow.
+          controlplane_draft: [['controlplane']],
+          controlplane_settings: [['controlplane']],
           step: [['campaigns']],
           // ['emails'] rather than ['emails', 'list']: it prefix-matches the
           // per-mailbox detail reads too (['emails', id, 'behavior'] and its

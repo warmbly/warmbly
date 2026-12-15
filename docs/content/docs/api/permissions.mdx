@@ -1,6 +1,6 @@
 ---
 title: Permissions reference
-description: Complete reference for the 31 workspace and 5 agency API permissions available in Warmbly.
+description: Complete reference for the 39 workspace and 5 agency API permissions available in Warmbly.
 ---
 
 Warmbly uses a bitmask system for API permissions. Each permission is one bit in a `uint64`, so a single integer can express any combination of the permissions below.
@@ -49,6 +49,12 @@ These same permissions are the [OAuth](./oauth.mdx) scopes, lowercased: `READ_EM
 | `MANAGE_SOCIAL` | 35 | 34359738368 | write | Connect, configure and remove social accounts, upload voice notes, import leads and reply to conversations |
 | `READ_TEAM` | 36 | 68719476736 | read | View members and roles |
 | `MANAGE_TEAM` | 37 | 137438953472 | write | Invite and remove members, change their roles and access, manage invitations and custom roles |
+| `READ_CONTROL_PLANE_DRAFTS` | 38 | 274877906944 | read | Read recipient drafts, revisions and eligibility |
+| `WRITE_CONTROL_PLANE_DRAFTS` | 39 | 549755813888 | write | Create, edit, reject and request revisions on recipient drafts |
+| `APPROVE_CONTROL_PLANE_DRAFTS` | 40 | 1099511627776 | write | Approve a recipient draft for release |
+| `INGEST_CONTROL_PLANE_DRAFTS` | 41 | 2199023255552 | write | Ingest recipient drafts from an upstream system |
+| `MANAGE_CONTROL_PLANE_POLICIES` | 42 | 4398046511104 | write | Manage quality and risk policies for reviewed campaigns |
+| `MANAGE_ARTIFACTS` | 43 | 8796093022208 | write | Publish and revoke hosted review artifacts |
 
 Bits 26 to 29 and bit 31 exist only on [agency API keys](./authentication.mdx#agency-api-keys). A workspace key or OAuth app never holds them, and `POST /api-keys` refuses them as unknown bits.
 
@@ -59,6 +65,8 @@ Bits 26 to 29 and bit 31 exist only on [agency API keys](./authentication.mdx#ag
 `BULK_CAMPAIGNS` gates the bulk campaign routes, alongside the scope the single route takes: `POST /campaigns/bulk/start` and `/bulk/stop` with `SEND_CAMPAIGNS`, and `POST /campaigns/bulk/delete` and `/campaigns/:id/leads/bulk/pause` and `/resume` with `WRITE_CAMPAIGNS`. See [campaigns](./endpoints.mdx#campaigns-and-sequences).
 
 `READ_TEAM` and `MANAGE_TEAM` cover the [team routes](./endpoints.mdx#team): members, custom roles and invitations. `READ_TEAM` lists members and roles, and any member may delegate it. `MANAGE_TEAM` invites and removes members, changes their roles and access scope, manages invitations and writes custom roles. A key holding it works only while the member who created it still holds `manage_team`, checked on every request. An OAuth app and an agency key can never hold `MANAGE_TEAM`. Ownership transfer, workspace deletion, export and import, billing and workspace settings have no scope and stay with a signed-in session.
+
+`READ_CONTROL_PLANE_DRAFTS`, `WRITE_CONTROL_PLANE_DRAFTS`, `APPROVE_CONTROL_PLANE_DRAFTS`, `INGEST_CONTROL_PLANE_DRAFTS`, `MANAGE_CONTROL_PLANE_POLICIES` and `MANAGE_ARTIFACTS` gate Warmbly's recipient review queue. Approval is separate from editing, so integrations and reviewers can prepare drafts without being able to release them. Session members also need the matching workspace permission; see [review before sending](../guides/campaigns.mdx#review-before-sending).
 
 `MANAGE_REPORTS` covers creating and editing [client reports](../guides/client-reports.mdx), minting and revoking their public links and setting their email schedules. A report link shows analytics to anyone who holds it, so this is separate from `READ_ANALYTICS`, which is all that listing, reading and previewing a report takes.
 
@@ -123,6 +131,10 @@ An API key or an OAuth grant acts for a member of the workspace, so it never hol
 | `AI_RESEARCH` | `view_contacts` and `use_ai` |
 | `MANAGE_REPORTS` | `view_analytics` and `manage_campaigns` |
 | `MANAGE_TEAM` | `manage_team` |
+| `READ_CONTROL_PLANE_DRAFTS` | `view_campaigns` |
+| `WRITE_CONTROL_PLANE_DRAFTS`, `INGEST_CONTROL_PLANE_DRAFTS`, `MANAGE_ARTIFACTS` | `review_campaigns` |
+| `APPROVE_CONTROL_PLANE_DRAFTS` | `approve_campaigns` |
+| `MANAGE_CONTROL_PLANE_POLICIES` | `manage_campaigns` |
 | `REALTIME_SUBSCRIBE`, `READ_TEAM` | any member |
 
 An agency key acts for the agency owner or admin who created it, through the membership the agency gives them in each client workspace (Admin), so the same table bounds it there. The agency bits need that person to still be an owner or admin of the agency.
@@ -138,23 +150,24 @@ Where it applies:
 
 Both presets are returned by `GET /api-keys/permissions` for convenience. The same response carries `grantable`, the mask the caller may put on a key (its role's reach, or the calling key's own permissions), and `app_scopes`, the mask an OAuth app may request.
 
-### Read only (90195001375)
+### Read only (365072908319)
 
 All read permissions combined:
 
 ```
 READ_EMAILS | READ_CAMPAIGNS | READ_CONTACTS | READ_UNIBOX | READ_ANALYTICS
   | READ_TEMPLATES | READ_CRM | READ_AUDIT_LOGS | READ_STORE | READ_SOCIAL | READ_TEAM
-= 1 | 2 | 4 | 8 | 16 | 32768 | 131072 | 524288 | 4294967296 | 17179869184 | 68719476736
-= 90195001375
+  | READ_CONTROL_PLANE_DRAFTS
+= 1 | 2 | 4 | 8 | 16 | 32768 | 131072 | 524288 | 4294967296 | 17179869184 | 68719476736 | 274877906944
+= 365072908319
 ```
 
-### Full access (271723790335)
+### Full access (17589031927807)
 
 Every workspace permission, `CONNECT_EMAILS` and `MANAGE_TEAM` included:
 
 ```
-((1 << 26) - 1) | (1 << 30) | (1 << 32) | (1 << 33) | (1 << 34) | (1 << 35) | (1 << 36) | (1 << 37) = 271723790335
+((1 << 26) - 1) | (1 << 30) | (((1 << 12) - 1) << 32) = 17589031927807
 ```
 
 A key created from this preset can hand Warmbly mailbox passwords and change who is in the workspace. Pick the bits by hand for an integration that needs neither.
@@ -163,8 +176,8 @@ A key created from this preset can hand Warmbly mailbox passwords and change who
 
 `GET /agency/:agencyId/api-keys/permissions` returns the bits an agency key may hold, grouped as `workspace` and `agency`, with two presets:
 
-- **Read only (90530545695)**: the workspace read set plus `AGENCY_READ` and `AGENCY_READ_USAGE`, `90195001375 | 67108864 | 268435456`.
-- **Full access (137422166015)**: every bit an agency key may hold, which is every workspace bit except `API_KEYS`, `REALTIME_SUBSCRIBE`, `CONNECT_EMAILS` and `MANAGE_TEAM` (134268049407) plus the five agency bits (3154116608).
+- **Read only (365408452639)**: the workspace read set plus `AGENCY_READ` and `AGENCY_READ_USAGE`, `365072908319 | 67108864 | 268435456`.
+- **Full access (17454730303487)**: every bit an agency key may hold: all permissions except `API_KEYS`, `REALTIME_SUBSCRIBE`, `CONNECT_EMAILS` and `MANAGE_TEAM`.
 
 ## Working with bitmasks
 
@@ -192,7 +205,7 @@ hasPermission(16387, 64);    // false: WRITE_CAMPAIGNS missing
 
 ### Values above 2^31
 
-JavaScript's bitwise operators (`&`, `|`, `~`, `<<`) work on 32-bit integers, so they give wrong answers for `AGENCY_MIGRATE` (bit 31), `READ_STORE` (bit 32), `MANAGE_STORE` (bit 33), `READ_SOCIAL` (bit 34), `MANAGE_SOCIAL` (bit 35), `READ_TEAM` (bit 36), `MANAGE_TEAM` (bit 37) and any mask that contains them, such as the presets. Use `BigInt` for masks in JavaScript and TypeScript:
+JavaScript's bitwise operators (`&`, `|`, `~`, `<<`) work on 32-bit integers, so they give wrong answers for `AGENCY_MIGRATE` (bit 31), `READ_STORE` through `MANAGE_TEAM` (bits 32-37), the control-plane scopes (bits 38-43) and any mask that contains them, such as the presets. Use `BigInt` for masks in JavaScript and TypeScript:
 
 ```javascript
 const READ_STORE = 1n << 32n;    // 4294967296n
@@ -204,14 +217,14 @@ function hasPermission(permissions, required) {
   return (p & r) === r;
 }
 
-hasPermission(271723790335, MANAGE_STORE); // true: full access holds it
+hasPermission(17589031927807, MANAGE_STORE); // true: full access holds it
 ```
 
 Every value fits in a JSON number exactly (all are below 2^53), so only the arithmetic needs `BigInt`. Python and Go integers have no such limit.
 
 ### Rejecting unknown bits
 
-`POST /api-keys` rejects any request whose `permissions` field has bits outside the known set, so a stale client can't accidentally request a future permission. The current mask of valid bits is `271723790335`. `POST /agency/:agencyId/api-keys` does the same against `137422166015` and answers `400` `invalid_agency_key_permissions`.
+`POST /api-keys` rejects any request whose `permissions` field has bits outside the known set, so a stale client can't accidentally request a future permission. The current mask of valid bits is `17592186044415`. `POST /agency/:agencyId/api-keys` does the same against `17454730303487` and answers `400` `invalid_agency_key_permissions`.
 
 ## Common permission sets
 
@@ -313,6 +326,13 @@ export const Permissions = {
   // Team (workspace permissions)
   READ_TEAM: 68719476736,
   MANAGE_TEAM: 137438953472,
+  // Control-plane review (workspace permissions)
+  READ_CONTROL_PLANE_DRAFTS: 274877906944,
+  WRITE_CONTROL_PLANE_DRAFTS: 549755813888,
+  APPROVE_CONTROL_PLANE_DRAFTS: 1099511627776,
+  INGEST_CONTROL_PLANE_DRAFTS: 2199023255552,
+  MANAGE_CONTROL_PLANE_POLICIES: 4398046511104,
+  MANAGE_ARTIFACTS: 8796093022208,
 } as const;
 ```
 
@@ -366,6 +386,13 @@ class Permissions:
     # Team (workspace permissions)
     READ_TEAM = 68719476736
     MANAGE_TEAM = 137438953472
+    # Control-plane review (workspace permissions)
+    READ_CONTROL_PLANE_DRAFTS = 274877906944
+    WRITE_CONTROL_PLANE_DRAFTS = 549755813888
+    APPROVE_CONTROL_PLANE_DRAFTS = 1099511627776
+    INGEST_CONTROL_PLANE_DRAFTS = 2199023255552
+    MANAGE_CONTROL_PLANE_POLICIES = 4398046511104
+    MANAGE_ARTIFACTS = 8796093022208
 ```
 
 </Tab>
@@ -418,6 +445,13 @@ const (
     // Team (workspace permissions)
     APIPermReadTeam                             // 68719476736
     APIPermManageTeam                           // 137438953472
+    // Control-plane review (workspace permissions)
+    APIPermReadControlPlaneDrafts               // 274877906944
+    APIPermWriteControlPlaneDrafts              // 549755813888
+    APIPermApproveControlPlaneDrafts            // 1099511627776
+    APIPermIngestControlPlaneDrafts             // 2199023255552
+    APIPermManageControlPlanePolicies           // 4398046511104
+    APIPermManageArtifacts                      // 8796093022208
 )
 ```
 

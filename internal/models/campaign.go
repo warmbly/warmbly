@@ -683,6 +683,9 @@ type StartCampaignOptions struct {
 	// read the projection and takes the risk (the list may have been verified
 	// elsewhere).
 	AcknowledgeListRisk bool `json:"acknowledge_list_risk"`
+	// AcknowledgeGuardrail resumes a campaign the auto-pause guardrails
+	// stopped after the member read the alert.
+	AcknowledgeGuardrail bool `json:"acknowledge_guardrail"`
 	// Automatic marks a start the platform initiated (a resume after
 	// verification), which skips the member-facing cooldown.
 	Automatic bool `json:"-"`

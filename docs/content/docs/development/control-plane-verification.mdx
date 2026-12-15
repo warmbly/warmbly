@@ -1,0 +1,48 @@
+---
+title: "Control plane rollout status"
+description: "Implementation map and current production status for recipient-level review."
+---
+
+## Current status
+
+The control-plane implementation is in the local `riftweld/control-plane`
+working tree and is not deployed to Warmbly production. On 2026-12-15,
+`GET https://api.warmbly.com/health` returned `200`, the existing
+`GET /v1/campaigns` route returned `401` without credentials, and
+`GET /v1/controlplane/drafts` returned `404`. This confirms the production API
+does not currently expose the control-plane route. The review page URL alone
+does not establish that its API is deployed.
+
+No production draft writes, approvals, or email sends were performed while
+checking this status. The local changes remain uncommitted and require the
+normal repository checks and release process before rollout.
+
+## Implementation map
+
+| Requirement | Implementation |
+| --- | --- |
+| Approved copy matches the recipient and campaign delivery settings | `internal/tasks/campaign_task.go`, `internal/tasks/review_config.go`, `internal/app/controlplane/service.go` |
+| Upstream drafts target an enrolled campaign lead and matching email step | `IngestTarget` in `internal/repository/pg_controlplane.go` and `Ingest` in `internal/app/controlplane/service.go` |
+| Delivery settings are frozen before approval | `Materialize`, `Approve`, `ReleaseDecision`, and the send-task release gate |
+| Changed sender or delivery settings revoke the prior approval | `Materialize` creates a new immutable revision and returns the lead to review |
+| Review workflow, quality, verification, policies, artifacts, metrics and audit | `internal/app/controlplane`, `internal/tasks`, `internal/api/handler/controlplane.go`, and `web/src/app/app/review/` |
+| Upstream retries are idempotent | `source_system` and `source_external_id` on `/controlplane/ingest/drafts` |
+
+## Production rollout requirements
+
+1. Complete formatting, lint and frontend type checks for the local changes.
+2. Review the additive migrations and deploy the backend, worker and web changes
+   through Warmbly's normal release process.
+3. Confirm `/v1/controlplane/drafts` is present with an authenticated,
+   read-only request and that the review queue loads.
+4. Configure a workspace API key with only the ingestion scope and the required
+   review permission; store it in the research VM's secret store.
+5. Ingest one known campaign lead and confirm it is held for review before any
+   send can proceed.
+
+The research handoff requires a contact already enrolled in the selected
+campaign and a `sequence_id`/`step_index` pair matching one of that campaign's
+email steps. It creates review drafts only; Warmbly remains the sender and
+unibox. First-touch proposals use the personalized email copy that asks whether
+the recipient wants the proposal, so the local PDF is not claimed as an
+attachment.

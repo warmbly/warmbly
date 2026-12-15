@@ -89,6 +89,7 @@ type service struct {
 	// platform is the instance-wide paid client an operator configured for
 	// workspaces that bring no key of their own; nil when unset.
 	platform     *emailverify.MillionVerifier
+	bouncer      *emailverify.Bouncer
 	builtinReady bool
 
 	wake chan struct{}
@@ -134,6 +135,9 @@ type Options struct {
 	// PlatformMillionVerifierKey is the operator's own key, used for every
 	// workspace without a key of its own. Optional.
 	PlatformMillionVerifierKey string
+	// PlatformBouncerKeys are the operator's Bouncer keys. Bouncer wins over
+	// MillionVerifier when both are configured.
+	PlatformBouncerKeys []string
 }
 
 // NewService wires the verification service.
@@ -150,6 +154,9 @@ func NewService(repo repository.ContactRepository, opts Options) Service {
 	}
 	if k := strings.TrimSpace(opts.PlatformMillionVerifierKey); k != "" {
 		s.platform = emailverify.NewMillionVerifier(k, "")
+	}
+	if len(opts.PlatformBouncerKeys) > 0 {
+		s.bouncer = emailverify.NewBouncer(opts.PlatformBouncerKeys, "")
 	}
 	return s
 }
@@ -192,6 +199,9 @@ func (s *service) providerFor(ctx context.Context, orgID uuid.UUID) *Provider {
 		} else if p != nil {
 			return p
 		}
+	}
+	if s.bouncer != nil {
+		return &Provider{Name: emailverify.ProviderBouncer, Label: "Bouncer", Client: s.bouncer}
 	}
 	if s.platform != nil {
 		return &Provider{Name: emailverify.ProviderMillionVerifier, Label: "MillionVerifier", Client: s.platform}

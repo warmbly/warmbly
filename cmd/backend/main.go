@@ -65,6 +65,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/connectlink"
 	"github.com/warmbly/warmbly/internal/app/contact"
 	"github.com/warmbly/warmbly/internal/app/contactimport"
+	"github.com/warmbly/warmbly/internal/app/controlplane"
 	"github.com/warmbly/warmbly/internal/app/credits"
 	"github.com/warmbly/warmbly/internal/app/crm"
 	"github.com/warmbly/warmbly/internal/app/crmmode"
@@ -248,6 +249,7 @@ func main() {
 	var sequenceService sequence.SequenceService
 	var contactService contact.ContactService
 	var segmentService segment.Service
+	var controlPlaneService controlplane.Service
 	var formService form.Service
 	var connectLinkService *connectlink.Service
 	var clientReportService clientreport.Service
@@ -1535,6 +1537,7 @@ func main() {
 		contactService = contact.NewService(contactRepostory, featureGateService, streamingPublisher)
 		segmentRepository := repository.NewSegmentRepository(primaryDB)
 		segmentService = segment.NewService(segmentRepository, contactRepostory)
+		controlPlaneService = controlplane.NewService(repository.NewControlPlaneRepository(primaryDB))
 		// Imports write segment include overrides, and every contact-mutating
 		// path re-enrols the org's segment-linked campaigns.
 		if aware, ok := contactService.(contact.SegmentAware); ok {
@@ -2121,6 +2124,7 @@ func main() {
 			integrationServiceForHandler, // AutomationRunner for campaign run_automation steps
 		)
 		tasksService.SetUnsubscribeLinks(unsubSigner, unsubscribeLinkRepository)
+		tasksService.SetControlPlane(controlPlaneService)
 		mailboxConnectService = mailboxconnect.New(repository.NewMailboxConnectLinkRepository(primaryDB.Pool), emailService, tasksService,
 			organizationService, connectDescriber{orgs: organizationService, apps: mailboxOAuthAppService}, cache, oauthPublicBaseURL(apiCfg.Hostname))
 		// Sequence action nodes that pin a contact into or out of a segment,
@@ -2711,6 +2715,7 @@ func main() {
 			BuiltinReady:               emailVerifier.ProbeReady(),
 			Providers:                  integrationServiceForHandler,
 			PlatformMillionVerifierKey: os.Getenv("EMAIL_VERIFY_MILLIONVERIFIER_API_KEY"),
+			PlatformBouncerKeys:        strings.FieldsFunc(os.Getenv("BOUNCER_API_KEYS"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' }),
 		})
 		verificationEvidence := emailverifyapp.NewEvidence(repository.NewVerificationEvidenceRepository(primaryDB))
 		emailVerifyService.SetEvidence(verificationEvidence)
@@ -3029,6 +3034,7 @@ func main() {
 		RateLimitService:     rateLimitService,
 		ContactService:       contactService,
 		SegmentService:       segmentService,
+		ControlPlaneService:  controlPlaneService,
 		FormService:          formService,
 		ConnectLinkService:   connectLinkService,
 		ClientReportService:  clientReportService,

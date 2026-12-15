@@ -19,15 +19,18 @@ const (
 	AuditActionConnect AuditAction = "connect"
 
 	// Lifecycle / workflow actions
-	AuditActionStart      AuditAction = "start"
-	AuditActionStop       AuditAction = "stop"
-	AuditActionPause      AuditAction = "pause"
-	AuditActionResume     AuditAction = "resume"
-	AuditActionApprove    AuditAction = "approve"
-	AuditActionSend       AuditAction = "send"
-	AuditActionDuplicate  AuditAction = "duplicate"
-	AuditActionDisconnect AuditAction = "disconnect"
-	AuditActionRotate     AuditAction = "rotate"
+	AuditActionStart           AuditAction = "start"
+	AuditActionStop            AuditAction = "stop"
+	AuditActionPause           AuditAction = "pause"
+	AuditActionResume          AuditAction = "resume"
+	AuditActionApprove         AuditAction = "approve"
+	AuditActionReject          AuditAction = "reject"
+	AuditActionRequestRevision AuditAction = "request_revision"
+	AuditActionIngest          AuditAction = "ingest"
+	AuditActionSend            AuditAction = "send"
+	AuditActionDuplicate       AuditAction = "duplicate"
+	AuditActionDisconnect      AuditAction = "disconnect"
+	AuditActionRotate          AuditAction = "rotate"
 
 	// Membership / governance actions
 	AuditActionInvite   AuditAction = "invite"
@@ -104,6 +107,14 @@ const (
 	AuditEntitySubscription      AuditEntityType = "subscription"
 	AuditEntitySettings          AuditEntityType = "settings"
 	AuditEntitySuppression       AuditEntityType = "suppression"
+
+	// Control-plane review: drafts, per-campaign settings, policies, artifacts
+	// and risk overrides. One entity each so the audit filters stay useful.
+	AuditEntityControlPlaneDraft        AuditEntityType = "controlplane_draft"
+	AuditEntityControlPlaneSettings     AuditEntityType = "controlplane_settings"
+	AuditEntityControlPlanePolicy       AuditEntityType = "controlplane_policy"
+	AuditEntityControlPlaneArtifact     AuditEntityType = "controlplane_artifact"
+	AuditEntityControlPlaneRiskOverride AuditEntityType = "controlplane_risk_override"
 
 	// CRM entities
 	AuditEntityCRMPipeline AuditEntityType = "crm_pipeline"

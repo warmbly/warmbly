@@ -165,6 +165,8 @@ Every emailed link (password reset, invitation, the first-run claim link) is bui
 | `PHX_HOST` | The realtime service's own hostname | `localhost` | yes |
 | `TRACKING_DOMAIN` | The host that serves open pixels, click links and the unsubscribe pages for workspaces that verified their own domain against it, and the `CNAME` value those customers point their tracking subdomain at. Use a separate, neutral domain in production. Unset means campaign mail ships with no pixel and unwrapped links, no custom tracking domain can verify, and every opt-out is served from `API_PUBLIC_URL` | `localhost:3000` under compose, otherwise unset | no |
 | `TRACKING_SERVICE_URL` | Where the backend reaches the tracking service internally | unset | yes |
+| `CONTROL_PLANE_ENABLED` | Instance-wide kill switch for recipient-level review. `false`, `0` or `off` turns the gate off for every campaign without touching stored drafts or settings | enabled | yes |
+| `CONTROLPLANE_ARTIFACT_BASE_URL` | HTTPS origin for hosted review artifacts on a different registrable domain from the dashboard and configured browser origins. Invalid or same-domain values disable publishing; the endpoint returns `503` | unset | no (read when an artifact is published) |
 | `FORMS_DOMAIN` | The host hosted form pages and embeds are served on (`forms.example.com`, routed to the forms service). The backend builds share links and embed codes from it; unset leaves forms without a public URL | unset | no (read per request) |
 | `PORTAL_DOMAIN` | The shared address of the [portal service](#portal-service) (`portal.warmbly.com` on Warmbly Cloud), with a port if it has one. Every connect link and shared report of a workspace without a verified agency portal domain is built on it, and agency portal domains `CNAME` to its host. Set it on the backend and the portal service. Unset, connect links and report links are refused (`client_links_unavailable`, `report_links_unavailable`) and no portal domain can verify; forms and everything else are unaffected | unset | no (read per request) |
 
@@ -360,6 +362,7 @@ Before a campaign sends to an address, the backend can check it: syntax, then `M
 |---|---|---|---|
 | `EMAIL_VERIFY_HELO_HOST` | The hostname the probe announces in `EHLO`/`HELO`. Must be a public, fully-qualified name that belongs to this instance | the host of `APP_URL` | yes |
 | `EMAIL_VERIFY_MAIL_FROM` | The envelope sender the probe uses in `MAIL FROM` | `verify@` plus the `HELO` host | yes |
+| `BOUNCER_API_KEYS` | Comma-separated Bouncer API keys for instance-wide email verification. When set, Bouncer is used for workspaces without their own verification connection. Keys rotate per lookup | unset | yes |
 | `EMAIL_VERIFY_MILLIONVERIFIER_API_KEY` | An instance-wide [MillionVerifier](https://www.millionverifier.com/) key. Every workspace that has not connected its own key is checked through this one, spending its credits, instead of the built-in probe | unset | yes |
 
 <Callout type="warn" title="An unqualified HELO name gets the whole session rejected">

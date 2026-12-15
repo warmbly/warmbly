@@ -88,6 +88,9 @@ type TasksService interface {
 	// stops warmup sends from a domain that has been failing SPF/DMARC past
 	// the operator's grace window. Nil leaves the state observe-only.
 	SetDomainAuthPolicy(p DomainAuthPolicy)
+	// SetControlPlane wires the per-recipient release gate.
+	SetControlPlane(g ControlPlaneGate)
+
 	// SetUnsubscribeLinks wires the two halves of a per-recipient unsubscribe
 	// link (the List-Unsubscribe header and the link-mode footer): the signer
 	// that builds the address, and the store behind short tickets. A nil
@@ -104,6 +107,14 @@ type TasksService interface {
 	// task fails cleanly.
 	SetPlacement(repo repository.PlacementRepository)
 	HandlePlacementTask(task *proto.ProcessTask) *errx.Error
+}
+
+// ControlPlaneGate is the release check for campaign sends. Satisfied by the
+// controlplane service; nil leaves every campaign on Warmbly's normal path.
+type ControlPlaneGate interface {
+	ReleaseDecision(ctx context.Context, orgID, campaignID, contactID, sequenceID uuid.UUID, stepIndex int) (*models.ControlPlaneReleaseDecision, *errx.Error)
+	ReviewActive(ctx context.Context, orgID, campaignID uuid.UUID, stepIndex int) (bool, *errx.Error)
+	Materialize(ctx context.Context, orgID uuid.UUID, actorID *uuid.UUID, in *models.ControlPlaneDraftInput, footerProvided bool) (*models.ControlPlaneDraft, *errx.Error)
 }
 
 // CloudLinkReader reports whether Warmbly Cloud warms a mailbox.
@@ -189,6 +200,8 @@ type tasksService struct {
 	domainAuth DomainAuthPolicy
 	// cloudLink is nil on instances that are not linked to Warmbly Cloud.
 	cloudLink CloudLinkReader
+	// controlPlane is nil unless the review module is wired.
+	controlPlane ControlPlaneGate
 
 	// unsubLinks builds the per-recipient unsubscribe addresses. Nil or
 	// disabled means no link can be minted: the List-Unsubscribe header is
@@ -200,6 +213,11 @@ type tasksService struct {
 
 	// placementRepo backs the placement probe handler (SetPlacement).
 	placementRepo repository.PlacementRepository
+}
+
+// SetControlPlane wires the per-recipient release gate.
+func (s *tasksService) SetControlPlane(g ControlPlaneGate) {
+	s.controlPlane = g
 }
 
 // SetUnsubscribeLinks wires the unsubscribe link signer and ticket store.

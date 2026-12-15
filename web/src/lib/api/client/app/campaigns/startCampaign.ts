@@ -3,6 +3,7 @@ import Request from "../../Request";
 export interface StartCampaignOptions {
     // Launch past the bounce-risk gate after reading the projection.
     acknowledge_list_risk?: boolean;
+    acknowledge_guardrail?: boolean;
 }
 
 export interface StartCampaignResult {

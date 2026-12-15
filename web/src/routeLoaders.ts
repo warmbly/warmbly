@@ -57,6 +57,7 @@ import { formQuery, formsDomainQuery, formsListQuery } from "./lib/api/hooks/app
 import { reportPreviewQuery, reportQuery, reportsListQuery } from "./lib/api/hooks/app/reports";
 import { agencyBrandQuery, workspaceBrandQuery } from "./lib/api/hooks/app/brand";
 import { campaignsListQuery } from "./lib/api/hooks/app/campaigns/useCampaigns";
+import { controlPlaneDraftsQuery } from "./lib/api/hooks/app/controlplane";
 import { campaignQuery } from "./lib/api/hooks/app/campaigns/useCampaign";
 import { campaignSendersQuery } from "./lib/api/hooks/app/campaigns/useCampaignSenders";
 import { sequencesQuery } from "./lib/api/hooks/app/campaigns/sequences/useSequences";
@@ -253,6 +254,11 @@ export const campaignsLoader = pageLoader((qc) =>
           ]
         : [],
 );
+
+export const reviewLoader = pageLoader((qc) =>
+    can("VIEW_CAMPAIGNS") ? [qc.prefetchQuery(controlPlaneDraftsQuery({ limit: 2000 }))] : [],
+);
+
 
 // The layout's header; each tab's loader adds what the tab draws.
 export const campaignLoader = pageLoader((qc, { params }) => [!!params.id && qc.prefetchQuery(campaignQuery(params.id))]);

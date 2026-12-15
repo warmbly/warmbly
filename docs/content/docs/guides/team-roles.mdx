@@ -37,7 +37,7 @@ Press **Send invitations**.
 
 ## Good to know
 
-- Every workspace starts with **Admin**, **Manager** and **Viewer** roles, which you can edit, delete or add to.
+- Every workspace starts with **Admin**, **Manager**, **Reviewer** and **Viewer** roles, which you can edit, delete or add to.
 - **Owner** is a membership status, not a role, and there is exactly one per workspace.
 - A member with several roles gets the union of all of them.
 - A member limited to **Selected resources** has read-only access.
@@ -188,13 +188,14 @@ Existing unrestricted memberships retain workspace-wide access. These protection
 
 ## Roles
 
-Roles are workspace data. Every workspace starts with three seeded roles that are ordinary roles in every respect: rename, recolor, re-permission, or delete them, and add your own. **Owner is a membership status, not a role**, and there is exactly one per workspace.
+Roles are workspace data. Every workspace starts with four seeded roles that are ordinary roles in every respect: rename, recolor, re-permission, or delete them, and add your own. **Owner is a membership status, not a role**, and there is exactly one per workspace.
 
 | Role | Starts with |
 | --- | --- |
 | **Owner** (status) | Full control, including ownership transfer |
 | **Admin** | Everything except transferring ownership |
 | **Manager** | Day-to-day operator: campaigns, contacts, mailboxes, integrations. No team, billing, settings, or API keys |
+| **Reviewer** | Reads campaigns and contacts, and reviews and approves recipient drafts. No campaign, mailbox, team or billing administration |
 | **Viewer** | Read-only |
 
 ### Permissions
@@ -211,12 +212,14 @@ Roles are workspace data. Every workspace starts with three seeded roles that ar
 | | Transfer ownership | Hand ownership to another member |
 | **Sending** | Manage mailboxes | Connect, disconnect, configure senders |
 | | Send campaigns | Start, pause, resume |
+| | Review campaign copy | Edit, reject and request revisions on recipient drafts before they send |
+| | Approve campaign copy | Approve a recipient draft for release. A draft cannot be approved by the member who wrote it |
 | | Use unified inbox | Read and reply from the shared inbox |
 | **Workspace** | Manage settings | Workspace-wide settings, connecting integrations, building automations |
 | | Manage billing | Checkout, invoices, plan changes and cancellation |
 | | Manage API keys | Create and revoke workspace keys |
 
-How the seeded roles map: **Viewer** holds only the two view permissions plus analytics. **Manager** adds everything operational (manage campaigns, contacts, sequences, mailboxes, send, unibox, integrations, AI). **Admin** adds team, settings, billing, and API keys. **Owner** is Admin plus ownership transfer.
+How the seeded roles map: **Viewer** holds only the two view permissions plus analytics. **Reviewer** adds review and approve for recipient drafts. **Manager** adds everything operational (manage campaigns, contacts, sequences, mailboxes, send, unibox, integrations, AI). **Admin** adds team, settings, billing, and API keys. **Owner** is Admin plus ownership transfer.
 
 A role also bounds what its members hand to software. An API key a member creates, and an app a member authorizes over OAuth, only gets the [API permissions their role covers](../api/permissions.mdx#what-a-role-can-delegate), and an app's access shrinks with the member's role if it changes later. Members with **Manage API keys** or **Manage settings** can see every member's authorized apps under **Settings > OAuth apps > Authorized apps** and revoke any of them.
 

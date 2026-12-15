@@ -81,6 +81,15 @@ const (
 	// Team: members, roles and invitations. Ownership, billing and workspace deletion stay with sessions.
 	APIPermReadTeam
 	APIPermManageTeam
+
+	// Control-plane review, approvals, ingest and artifacts. Appended after the
+	// Store, Social and Team scopes already assigned to bits 32-37.
+	APIPermReadControlPlaneDrafts
+	APIPermWriteControlPlaneDrafts
+	APIPermApproveControlPlaneDrafts
+	APIPermIngestControlPlaneDrafts
+	APIPermManageControlPlanePolicies
+	APIPermManageArtifacts
 )
 
 // AgencyAPIPermissionsMask is every agency bit; a workspace key never holds one.
@@ -123,7 +132,10 @@ const AllAPIPermissionsMask uint64 = APIPermReadEmails | APIPermReadCampaigns |
 	APIPermImportTools |
 	APIPermReadStore | APIPermManageStore |
 	APIPermReadSocial | APIPermManageSocial |
-	APIPermReadTeam | APIPermManageTeam
+	APIPermReadTeam | APIPermManageTeam |
+	APIPermReadControlPlaneDrafts | APIPermWriteControlPlaneDrafts |
+	APIPermApproveControlPlaneDrafts | APIPermIngestControlPlaneDrafts |
+	APIPermManageControlPlanePolicies | APIPermManageArtifacts
 
 // Preset permission sets surfaced via GET /api-keys/permissions so a
 // caller can grant a sane default without picking bits by hand.
@@ -131,7 +143,8 @@ var (
 	APIPermReadOnly uint64 = APIPermReadEmails | APIPermReadCampaigns |
 		APIPermReadContacts | APIPermReadUnibox | APIPermReadAnalytics |
 		APIPermReadTemplates | APIPermReadCRM | APIPermReadAuditLogs |
-		APIPermReadStore | APIPermReadSocial | APIPermReadTeam
+		APIPermReadStore | APIPermReadSocial | APIPermReadTeam |
+		APIPermReadControlPlaneDrafts
 
 	APIPermFullAccess uint64 = APIPermReadOnly |
 		APIPermWriteEmails | APIPermWriteCampaigns | APIPermWriteContacts |
@@ -145,7 +158,10 @@ var (
 		APIPermManageReports |
 		APIPermImportTools |
 		APIPermManageStore | APIPermManageSocial |
-		APIPermConnectEmails | APIPermManageTeam
+		APIPermConnectEmails | APIPermManageTeam |
+		APIPermReadControlPlaneDrafts | APIPermWriteControlPlaneDrafts |
+		APIPermApproveControlPlaneDrafts | APIPermIngestControlPlaneDrafts |
+		APIPermManageControlPlanePolicies | APIPermManageArtifacts
 )
 
 type APIPermission struct {
@@ -189,6 +205,12 @@ var AllAPIPermissions = []APIPermission{
 	{"MANAGE_SOCIAL", APIPermManageSocial, "Connect, configure and remove social accounts, upload voice notes, import leads and reply to conversations", "write"},
 	{"READ_TEAM", APIPermReadTeam, "View members and roles", "read"},
 	{"MANAGE_TEAM", APIPermManageTeam, "Invite and remove members, change their roles and access, manage invitations and custom roles", "write"},
+	{"READ_CONTROL_PLANE_DRAFTS", APIPermReadControlPlaneDrafts, "Read recipient drafts, revisions and eligibility", "read"},
+	{"WRITE_CONTROL_PLANE_DRAFTS", APIPermWriteControlPlaneDrafts, "Create, edit, reject and request revisions on recipient drafts", "write"},
+	{"APPROVE_CONTROL_PLANE_DRAFTS", APIPermApproveControlPlaneDrafts, "Approve a recipient draft for release", "write"},
+	{"INGEST_CONTROL_PLANE_DRAFTS", APIPermIngestControlPlaneDrafts, "Ingest recipient drafts from an upstream system", "write"},
+	{"MANAGE_CONTROL_PLANE_POLICIES", APIPermManageControlPlanePolicies, "Manage quality and risk policies for reviewed campaigns", "write"},
+	{"MANAGE_ARTIFACTS", APIPermManageArtifacts, "Publish and revoke hosted review artifacts", "write"},
 }
 
 // HasAPIPermission reports whether the bitmask grants every bit in `required`.
@@ -234,10 +256,16 @@ var apiPermissionRoleNeeds = map[uint64]OrganizationPermission{
 	APIPermReadStore:   PermManageEmails,
 	APIPermManageStore: PermManageEmails,
 	// Seat charges and removals also hold the member to manage_billing.
-	APIPermReadSocial:   PermManageEmails,
-	APIPermManageSocial: PermManageEmails,
-	APIPermReadTeam:     0,
-	APIPermManageTeam:   PermManageTeam,
+	APIPermReadSocial:                 PermManageEmails,
+	APIPermManageSocial:               PermManageEmails,
+	APIPermReadTeam:                   0,
+	APIPermManageTeam:                 PermManageTeam,
+	APIPermReadControlPlaneDrafts:     PermViewCampaigns,
+	APIPermWriteControlPlaneDrafts:    PermReviewCampaigns,
+	APIPermApproveControlPlaneDrafts:  PermApproveCampaigns,
+	APIPermIngestControlPlaneDrafts:   PermReviewCampaigns,
+	APIPermManageControlPlanePolicies: PermManageCampaigns,
+	APIPermManageArtifacts:            PermReviewCampaigns,
 }
 
 // APIPermissionsForMember is the widest API scope set a member may delegate to a key or an app.
