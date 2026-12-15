@@ -1,52 +1,82 @@
+version: "2"
+
 run:
-  timeout: 5m
   modules-download-mode: readonly
 
 linters:
   # Minimal set targeted at "the code still compiles + is formatted".
-  # Larger sets keep catching legacy issues unrelated to this PR
-  # (deprecated pubsub usage, tautological comparisons in scheduler
-  # helpers, empty branches in event handlers, etc.). Tracking those
-  # for a dedicated cleanup pass.
-  disable-all: true
+  # Larger sets keep catching legacy issues unrelated to this PR.
+  default: none
   enable:
-    - govet
-    - typecheck
-    - gofmt
     - bodyclose
+    - govet
     - noctx
+  settings:
+    govet:
+      # Field alignment is intentional; these analyzers report legacy patterns
+      # in transaction blocks, defensive nil checks, and struct builders.
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+        - nilness
+        - unusedwrite
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      # Keep the pinned upstream reader tests byte-for-byte.
+      - path: ^internal/pkg/boundedcsv/reader_test\.go$
+        text: 'deepequalerrors: avoid using reflect\.DeepEqual with errors'
+        linters:
+          - govet
 
-linters-settings:
-  govet:
-    # Real-bug subset of govet. shadow + nilness + unusedwrite fire
-    # on legacy patterns (idiomatic err re-decl in tx blocks,
-    # defensive nil checks the analyzer reads as tautological,
-    # struct-builder writes to fields read later). Field-alignment
-    # is intentional for readability.
-    enable-all: true
-    disable:
-      - fieldalignment
-      - shadow
-      - nilness
-      - unusedwrite
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec
+          - noctx
+          - unparam
+
+      # These platform openers and local binary-version probes have no caller
+      # context to propagate; keep noctx active for request and worker paths.
+      - path: ^cmd/cli/device\.go$
+        text: os/exec\.Command must not be called
+        linters:
+          - noctx
+
+      - path: ^cmd/warmblyctl/pgclient\.go$
+        text: os/exec\.Command must not be called
+        linters:
+          - noctx
+
+      - path: ^internal/updater/compose\.go$
+        text: os/exec\.Command must not be called
+        linters:
+          - noctx
+
+      - path: cmd/
+        linters:
+          - unparam
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
 
 issues:
-  exclude-rules:
-    # Keep the pinned upstream reader tests byte-for-byte.
-    - path: ^internal/pkg/boundedcsv/reader_test\.go$
-      text: 'deepequalerrors: avoid using reflect\.DeepEqual with errors'
-      linters:
-        - govet
-
-    - path: _test\.go
-      linters:
-        - errcheck
-        - gosec
-        - unparam
-
-    - path: cmd/
-      linters:
-        - unparam
-
   max-issues-per-linter: 50
   max-same-issues: 10
+
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
