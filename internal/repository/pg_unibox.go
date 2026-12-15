@@ -2068,6 +2068,9 @@ func overviewSQL(limited bool) string {
 			(SELECT COUNT(*) FROM ai_thread_drafts d
 				WHERE d.organization_id = $1 AND d.status = 'pending' AND d.email_account_id IN (SELECT id FROM mb)),
 			COUNT(*) FILTER (WHERE t.has_draft),
+			(SELECT COUNT(*) FROM unibox_sender_verifications v
+				JOIN raw r ON r.id = v.unibox_email_id
+				WHERE v.resolved_at IS NULL),
 			(SELECT COALESCE(json_agg(json_build_object('folder', f.folder, 'unread', f.unread, 'total', f.total)), '[]')
 				FROM (SELECT folder, COUNT(*) FILTER (WHERE unread) AS unread, COUNT(*) AS total
 					FROM folder_threads GROUP BY folder) f),
@@ -2145,6 +2148,7 @@ func (r *uniboxRepository) overview(ctx context.Context, orgID uuid.UUID, accoun
 		&overview.AwaitingReply,
 		&overview.AwaitingAgentDraft,
 		&overview.Drafts,
+		&overview.PendingVerifications,
 		&folders, &mailboxes, &tags, &categories,
 	)
 	if err != nil {

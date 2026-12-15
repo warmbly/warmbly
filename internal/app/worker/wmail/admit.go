@@ -212,7 +212,7 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 
 	if msg.BodyHTML != "" && data.MayBeInbound() {
 		plain := mailhtml.SearchText(msg.BodyPlain, "", config.MaxSearchBodyText)
-		if text := replyclassify.VerificationText(plain, capBody(msg.BodyHTML)); text != data.BodyText {
+		if text := replyclassify.VerificationText(plain, capBody(msg.BodyHTML)); text != data.BodyText && text != replyclassify.VerificationText(data.BodyText, "") {
 			data.VerificationText = text
 		}
 	}

@@ -34,14 +34,43 @@ func VerificationText(plain, rawHTML string) string {
 	if rendered == plain && plain != "" {
 		return plain
 	}
-	body := plain + "\n" + rendered
 	// Do not copy every HTML link into the worker event.
-	link := verificationLink(body)
-	body = verificationWording(body)
+	link := verificationLink(plain + "\n" + rendered)
+	body := mergeVerificationWording(verificationWording(plain), verificationWording(rendered))
 	if link != "" {
-		body += "\n<" + link + ">"
+		if body != "" {
+			body += "\n<" + link + ">"
+		} else {
+			body = "<" + link + ">"
+		}
 	}
 	return body
+}
+
+// mergeVerificationWording drops duplicate prose across text/plain and text/html
+// while preserving genuinely distinct MIME alternatives.
+func mergeVerificationWording(plain, rendered string) string {
+	switch {
+	case plain == "":
+		return rendered
+	case rendered == "":
+		return plain
+	}
+	np, nr := normalizeSpaces(plain), normalizeSpaces(rendered)
+	switch {
+	case np == nr:
+		return plain
+	case strings.Contains(nr, np):
+		return rendered
+	case strings.Contains(np, nr):
+		return plain
+	default:
+		return plain + "\n" + rendered
+	}
+}
+
+func normalizeSpaces(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // Remove the angle brackets around extracted hrefs, including markers from older workers.

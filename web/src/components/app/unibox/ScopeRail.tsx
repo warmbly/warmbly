@@ -319,7 +319,13 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
       data?.awaiting_agent_draft,
       { accent: !!data?.awaiting_agent_draft },
     ),
-    scopeRow({ kind: "verifications" }, "Verify sender", <ShieldQuestionIcon className={ICON} />, undefined),
+    scopeRow(
+      { kind: "verifications" },
+      "Verify sender",
+      <ShieldQuestionIcon className={ICON} />,
+      data?.pending_verifications,
+      { accent: !!data?.pending_verifications },
+    ),
     scopeRow({ kind: "snoozed" }, "Snoozed", <MoonIcon className={ICON} />, data?.snoozed),
     ...MAIL_FOLDERS.slice(0, 2).map((f) => folderRow(f.folder, f.label, f.icon)),
     scopeRow(

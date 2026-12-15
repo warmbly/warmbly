@@ -66,3 +66,51 @@ func TestSenderVerificationMIMEArrival(t *testing.T) {
 		t.Fatalf("arrival: %+v", sv)
 	}
 }
+
+func TestOrdinaryMultipartHTMLOmitsDuplicateVerificationText(t *testing.T) {
+	var events []captured
+	w := newTestWMail(t, models.InboxProviderSMTPIMAP, &events)
+
+	ordinary := &models.EmailMessageData{
+		From:      []string{"alice@prospect.example"},
+		MessageID: "<ordinary-1@prospect.example>",
+		Subject:   "Re: Demo",
+		Folder:    models.FolderInbox,
+		BodyPlain: "Sounds great, let's meet Tuesday at 10am.",
+		BodyHTML:  "<p>Sounds great,</p><p>let's meet Tuesday at 10am.</p>",
+	}
+	if err := w.imapStore(t.Context(), ordinary); err != nil {
+		t.Fatal(err)
+	}
+	arrivals := newEmails(events)
+	if len(arrivals) != 1 {
+		t.Fatalf("got %d arrivals", len(arrivals))
+	}
+	if got := arrivals[0].Message.VerificationText; got != "" {
+		t.Fatalf("ordinary multipart HTML set VerificationText = %q, want empty", got)
+	}
+
+	events = nil
+	notice := &models.EmailMessageData{
+		From:      []string{"antispam@mailinblack.com"},
+		MessageID: "<challenge-2@mailinblack.com>",
+		Subject:   "Demande d'authentification",
+		Folder:    models.FolderInbox,
+		BodyPlain: "Votre message est en attente.",
+		BodyHTML:  `<p>Votre message est en attente.</p><a href="https://protect.mailinblack.com/invitation?token=tok9">Valider</a>`,
+	}
+	if err := w.imapStore(t.Context(), notice); err != nil {
+		t.Fatal(err)
+	}
+	arrivals = newEmails(events)
+	if len(arrivals) != 1 {
+		t.Fatalf("got %d arrivals", len(arrivals))
+	}
+	vt := arrivals[0].Message.VerificationText
+	if strings.Count(vt, "Votre message est en attente.") != 1 {
+		t.Fatalf("VerificationText duplicated plain and html prose: %q", vt)
+	}
+	if !strings.Contains(vt, "<https://protect.mailinblack.com/invitation?token=tok9>") {
+		t.Fatalf("VerificationText lost verification link: %q", vt)
+	}
+}

@@ -561,3 +561,41 @@ func TestVerificationRegressionFixes(t *testing.T) {
 		}
 	})
 }
+
+func TestVerificationTextDeduplicatesAlternatives(t *testing.T) {
+	t.Run("identical prose across plain and html is kept once", func(t *testing.T) {
+		got := VerificationText(
+			"Hi Bob, let's meet Tuesday at 10am.",
+			"<p>Hi Bob,</p><p>let's meet Tuesday at 10am.</p>",
+		)
+		if got != "Hi Bob, let's meet Tuesday at 10am." {
+			t.Fatalf("got %q, want single copy without duplication", got)
+		}
+	})
+
+	t.Run("html superset with action button replaces plain copy and appends link once", func(t *testing.T) {
+		got := VerificationText(
+			"Your email is being held.",
+			`<p>Your email is being held.</p><a href="https://verify.example.org/confirm?token=abc">Confirm</a>`,
+		)
+		if strings.Count(got, "Your email is being held.") != 1 {
+			t.Fatalf("duplicated prose in %q", got)
+		}
+		if !strings.Contains(got, "<https://verify.example.org/confirm?token=abc>") {
+			t.Fatalf("missing extracted link in %q", got)
+		}
+	})
+
+	t.Run("distinct plain and html alternatives are both retained", func(t *testing.T) {
+		got := VerificationText(
+			"Please enable HTML to view this notice.",
+			`<p>Votre message est en attente.</p><a href="https://verify.example.org/confirm?token=xyz">Valider</a>`,
+		)
+		if !strings.Contains(got, "Please enable HTML to view this notice.") || !strings.Contains(got, "Votre message est en attente.") {
+			t.Fatalf("lost distinct alternative in %q", got)
+		}
+		if !strings.Contains(got, "<https://verify.example.org/confirm?token=xyz>") {
+			t.Fatalf("missing extracted link in %q", got)
+		}
+	})
+}

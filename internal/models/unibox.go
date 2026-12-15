@@ -526,8 +526,10 @@ type UniboxOverview struct {
 	// waiting for human review (M10).
 	AwaitingAgentDraft int64 `json:"awaiting_agent_draft"`
 	// Drafts counts each visible thread once across mailbox and pending agent drafts.
-	Drafts           int64 `json:"drafts"`
-	ScheduledPending int64 `json:"scheduled_pending"`
+	Drafts int64 `json:"drafts"`
+	// PendingVerifications counts unresolved sender verification notices across accessible mailboxes.
+	PendingVerifications int64 `json:"pending_verifications"`
+	ScheduledPending     int64 `json:"scheduled_pending"`
 	// ScheduledPendingMax is the hard cap on pending scheduled email
 	// tasks per workspace. The dashboard shows current/max so the user
 	// sees how close they are to the limit before hitting it.

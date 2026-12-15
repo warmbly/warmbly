@@ -35,6 +35,7 @@ const overview = vi.hoisted(() => ({
     automated_unread: 0,
     awaiting_agent_draft: 0,
     drafts: undefined as number | undefined,
+    pending_verifications: undefined as number | undefined,
     scheduled_pending: 0,
     scheduled_pending_max: 100,
     folders: [
@@ -1165,6 +1166,24 @@ it("keeps the mailbox Drafts count when connected to an older backend", () => {
     mountRail();
     const rows = Array.from(document.querySelectorAll("[data-rail-row]")).map((r) => r.textContent ?? "");
     expect(rows.find((r) => r.startsWith("Drafts"))).toBe("Drafts1");
+  } finally {
+    overview.data = saved;
+  }
+});
+
+it("shows the pending sender verifications badge and omits it when absent or zero", () => {
+  const saved = overview.data;
+  try {
+    overview.data = { ...saved, pending_verifications: 4 };
+    const { unmount } = mountRail();
+    let rows = Array.from(document.querySelectorAll("[data-rail-row]")).map((r) => r.textContent ?? "");
+    expect(rows.find((r) => r.startsWith("Verify sender"))).toBe("Verify sender4");
+    unmount();
+
+    overview.data = { ...saved, pending_verifications: undefined };
+    mountRail();
+    rows = Array.from(document.querySelectorAll("[data-rail-row]")).map((r) => r.textContent ?? "");
+    expect(rows.find((r) => r.startsWith("Verify sender"))).toBe("Verify sender");
   } finally {
     overview.data = saved;
   }
