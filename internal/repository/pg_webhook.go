@@ -26,6 +26,7 @@ import (
 var (
 	ErrWebhookEndpointNotFound = errors.New("webhook endpoint not found")
 	ErrWebhookDeliveryNotFound = errors.New("webhook delivery not found")
+	ErrWebhookDeliveryPaused   = errors.New("webhook delivery paused")
 )
 
 type WebhookRepository interface {
@@ -42,7 +43,6 @@ type WebhookRepository interface {
 	// subscribe to the given event type. Firehose events match only when listed
 	// explicitly (never via the empty-filter wildcard).
 	MatchingEndpoints(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType) ([]models.WebhookEndpoint, error)
-	GrantAllowsDelivery(ctx context.Context, endpoint *models.WebhookEndpoint, event models.WebhookEventType) (bool, error)
 
 	// App-materialized endpoints (OAuth app-level webhook subscriptions). One row
 	// per (app, org); reconciliation upserts them from the app config + grants.
@@ -54,7 +54,7 @@ type WebhookRepository interface {
 	ListDeliveriesByApp(ctx context.Context, appID uuid.UUID, filter models.WebhookDeliveryFilter) ([]models.WebhookDelivery, bool, error)
 
 	// Verification + ownership / auto-disable bookkeeping.
-	ArmVerification(ctx context.Context, orgID, endpointID uuid.UUID, token string) error
+	ArmVerification(ctx context.Context, orgID, endpointID uuid.UUID, token string, grantID *uuid.UUID) error
 	MarkVerified(ctx context.Context, endpointID uuid.UUID, challenge string, ownershipConfirmed bool) error
 	GetVerificationToken(ctx context.Context, endpointID uuid.UUID) (string, error)
 	DisableEndpoint(ctx context.Context, endpointID uuid.UUID, challenge, reason string) error
@@ -229,23 +229,19 @@ func (r *webhookRepository) CreateEndpoint(ctx context.Context, endpoint *models
 	return err
 }
 
-func (r *webhookRepository) GrantAllowsDelivery(ctx context.Context, endpoint *models.WebhookEndpoint, event models.WebhookEventType) (bool, error) {
-	if endpoint.OAuthApplicationID == nil || *endpoint.OAuthApplicationID != models.GraphKitOAuthApplicationID ||
-		endpoint.OAuthGrantID == nil || !endpoint.Enabled {
-		return false, nil
-	}
-	repo := oauthRepository{db: r.db}
-	g, err := repo.usableGrant(ctx, "id = $1 AND organization_id = $2 AND application_id = $3 AND "+grantIsLive,
-		*endpoint.OAuthGrantID, endpoint.OrganizationID, *endpoint.OAuthApplicationID)
-	if err != nil || g == nil || g.Holder.IsRestricted() {
-		return false, err
-	}
-	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
-	if scopes != models.GraphKitOAuthScopes {
-		return false, nil
-	}
-	return event == models.WebhookEventEndpointTest ||
-		(endpoint.OwnershipConfirmed && endpoint.Subscribes(event) && models.EventAllowedByScopes(event, scopes)), nil
+// Recheck the grant in the same statement that arms, reads or restores the callback.
+const activeConnectionGrant = `EXISTS (
+	SELECT 1 FROM oauth_access_grants
+	WHERE id = webhook_endpoints.oauth_grant_id AND organization_id = webhook_endpoints.organization_id
+	AND application_id = $1 AND scopes = $2 AND ` + grantIsLive + grantHolderNotBanned + grantAppIsUsable + `
+	AND EXISTS (SELECT 1 FROM organization_members m
+	    WHERE m.organization_id = oauth_access_grants.organization_id AND m.user_id = oauth_access_grants.user_id
+	    AND (m.role = 'owner' OR (m.access_scope = 'workspace' AND (m.permissions & $3::smallint) = $3)))
+)`
+
+func connectionGrantArgs(args ...any) []any {
+	return append([]any{models.GraphKitOAuthApplicationID, models.GraphKitOAuthScopes,
+		models.RequiredMemberPermissions(models.GraphKitOAuthScopes)}, args...)
 }
 
 func (r *webhookRepository) UpdateEndpoint(ctx context.Context, endpoint *models.WebhookEndpoint) error {
@@ -254,7 +250,7 @@ func (r *webhookRepository) UpdateEndpoint(ctx context.Context, endpoint *models
 	cmd, err := r.db.Exec(ctx, `
 		UPDATE webhook_endpoints
 		SET url = $1, description = $2, event_types = $3, enabled = $4, updated_at = $5
-		WHERE id = $6 AND organization_id = $7
+		WHERE id = $6 AND organization_id = $7 AND oauth_grant_id IS NULL
 	`,
 		endpoint.URL, endpoint.Description, endpoint.EventTypes, endpoint.Enabled,
 		endpoint.UpdatedAt, endpoint.ID, endpoint.OrganizationID,
@@ -332,13 +328,14 @@ func (r *webhookRepository) GetEndpointByID(ctx context.Context, endpointID uuid
 
 func (r *webhookRepository) GetDeliveryTarget(ctx context.Context, endpoint *models.WebhookEndpoint, challenge string) (*WebhookDeliveryTarget, error) {
 	var secret string
+	var enabled bool
 	err := r.db.QueryRow(ctx, `
-		SELECT secret FROM webhook_endpoints WHERE id = $1 AND organization_id = $2
-		AND oauth_grant_id IS NOT DISTINCT FROM $3
-		AND (oauth_grant_id IS NULL OR (enabled AND
-		    (($4 <> '' AND verification_token = $4) OR ($4 = '' AND verified_at IS NOT NULL AND ownership_confirmed))))`,
-		endpoint.ID, endpoint.OrganizationID, endpoint.OAuthGrantID, challenge,
-	).Scan(&secret)
+		SELECT secret, enabled FROM webhook_endpoints WHERE id = $4 AND organization_id = $5
+		AND oauth_grant_id IS NOT DISTINCT FROM $6
+		AND (oauth_grant_id IS NULL OR ((enabled OR auto_disabled_at IS NOT NULL) AND `+activeConnectionGrant+`
+		    AND (($7 <> '' AND verification_token = $7) OR ($7 = '' AND verified_at IS NOT NULL AND ownership_confirmed))))`,
+		connectionGrantArgs(endpoint.ID, endpoint.OrganizationID, endpoint.OAuthGrantID, challenge)...,
+	).Scan(&secret, &enabled)
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -346,6 +343,9 @@ func (r *webhookRepository) GetDeliveryTarget(ctx context.Context, endpoint *mod
 		return nil, err
 	}
 
+	if endpoint.OAuthGrantID != nil && !enabled && challenge == "" {
+		return nil, ErrWebhookDeliveryPaused
+	}
 	plain, legacy := r.openSecret(secret)
 	if plain == "" && secret != "" {
 		return nil, errors.New("webhook signing secret is unreadable under this instance's key; rotate it")
@@ -384,13 +384,20 @@ func (r *webhookRepository) GetVerificationToken(ctx context.Context, endpointID
 	return token, err
 }
 
-// The connection trigger retains proof for a verified, immutable GraphKit destination across API versions.
-func (r *webhookRepository) ArmVerification(ctx context.Context, orgID, endpointID uuid.UUID, token string) error {
-	cmd, err := r.db.Exec(ctx, `
+func (r *webhookRepository) ArmVerification(ctx context.Context, orgID, endpointID uuid.UUID, token string, grantID *uuid.UUID) error {
+	query := `
 		UPDATE webhook_endpoints
 		SET verification_token = $1, verified_at = NULL, ownership_confirmed = false, updated_at = NOW()
-		WHERE id = $2 AND organization_id = $3
-	`, token, endpointID, orgID)
+		WHERE id = $2 AND organization_id = $3 AND oauth_grant_id IS NULL`
+	args := []any{token, endpointID, orgID}
+	if grantID != nil {
+		// The sealed destination is immutable, so a recheck preserves its existing proof.
+		query = `UPDATE webhook_endpoints SET verification_token = $4, updated_at = NOW()
+			WHERE id = $5 AND organization_id = $6 AND oauth_grant_id = $7
+			AND (enabled OR auto_disabled_at IS NOT NULL) AND ` + activeConnectionGrant
+		args = connectionGrantArgs(token, endpointID, orgID, *grantID)
+	}
+	cmd, err := r.db.Exec(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -401,24 +408,34 @@ func (r *webhookRepository) ArmVerification(ctx context.Context, orgID, endpoint
 }
 
 func (r *webhookRepository) MarkVerified(ctx context.Context, endpointID uuid.UUID, challenge string, ownershipConfirmed bool) error {
-	_, err := r.db.Exec(ctx, `
+	cmd, err := r.db.Exec(ctx, `
 		UPDATE webhook_endpoints
 		SET verified_at = COALESCE(verified_at, NOW()),
-		    ownership_confirmed = ownership_confirmed OR $2,
+		    ownership_confirmed = ownership_confirmed OR $5,
+		    enabled = enabled OR oauth_grant_id IS NOT NULL,
+		    verification_token = CASE WHEN oauth_grant_id IS NULL THEN verification_token ELSE '' END,
 		    auto_disabled_at = NULL,
 		    disabled_reason = NULL,
+		    last_success_at = NOW(),
+		    consecutive_failures = 0,
+		    last_failure_reason = NULL,
 		    first_failure_at = NULL,
 		    updated_at = NOW()
-		WHERE id = $1 AND verification_token = $3 AND $3 <> ''
-	`, endpointID, ownershipConfirmed, challenge)
+		WHERE id = $4 AND verification_token = $6 AND $6 <> ''
+		AND (oauth_grant_id IS NULL OR ($5 AND (enabled OR auto_disabled_at IS NOT NULL) AND `+activeConnectionGrant+`))
+	`, connectionGrantArgs(endpointID, ownershipConfirmed, challenge)...)
+	if err == nil && cmd.RowsAffected() == 0 {
+		return ErrWebhookEndpointNotFound
+	}
 	return err
 }
 
 func (r *webhookRepository) DisableEndpoint(ctx context.Context, endpointID uuid.UUID, challenge, reason string) error {
 	_, err := r.db.Exec(ctx, `
 		UPDATE webhook_endpoints
-		SET enabled = false, auto_disabled_at = NOW(), disabled_reason = $2, updated_at = NOW()
-		WHERE id = $1 AND ($3 = '' OR verification_token = $3)
+		SET enabled = false, auto_disabled_at = NOW(), disabled_reason = $2, updated_at = NOW(),
+		    verification_token = CASE WHEN oauth_grant_id IS NULL THEN verification_token ELSE '' END
+		WHERE id = $1 AND ($3 = '' OR verification_token = $3) AND (oauth_grant_id IS NULL OR enabled)
 	`, endpointID, reason, challenge)
 	return err
 }
@@ -639,12 +656,17 @@ func scanDelivery(row pgx.Row, d *models.WebhookDelivery) error {
 func (r *webhookRepository) ClaimDueDeliveries(ctx context.Context, limit int) ([]models.WebhookDelivery, error) {
 	rows, err := r.db.Query(ctx, `
 		WITH claimed AS (
-			SELECT id FROM webhook_deliveries
+			SELECT id FROM webhook_deliveries d
 			WHERE status IN ('pending', 'grant_pending')
 			  AND next_attempt_at <= NOW()
+			  AND (status = 'pending' OR event_type = $4 OR NOT EXISTS (
+			      SELECT 1 FROM webhook_endpoints
+			      WHERE id = d.endpoint_id AND organization_id = d.organization_id
+			        AND NOT enabled AND auto_disabled_at IS NOT NULL AND `+activeConnectionGrant+`
+			  ))
 			ORDER BY next_attempt_at ASC
-			FOR UPDATE SKIP LOCKED
-			LIMIT $1
+			FOR UPDATE OF d SKIP LOCKED
+			LIMIT $5
 		)
 		UPDATE webhook_deliveries d
 		SET status = 'in_flight',
@@ -658,7 +680,7 @@ func (r *webhookRepository) ClaimDueDeliveries(ctx context.Context, limit int) (
 		          d.next_attempt_at, d.last_attempt_at,
 		          d.response_status, d.response_body_excerpt, d.error_reason,
 		          d.created_at, d.updated_at
-	`, limit)
+	`, connectionGrantArgs(models.WebhookEventEndpointTest, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -832,7 +854,7 @@ func (r *webhookRepository) UpdateEndpointHealthOnSuccess(ctx context.Context, e
 		    first_failure_at = NULL,
 		    last_failure_reason = NULL,
 		    updated_at = NOW()
-		WHERE id = $1 AND ($2 = '' OR verification_token = $2)
+		WHERE id = $1 AND ($2 = '' OR verification_token = $2) AND (oauth_grant_id IS NULL OR enabled)
 	`, endpointID, challenge)
 	return err
 }

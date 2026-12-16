@@ -198,7 +198,7 @@ Auth: **Scope** `WEBHOOKS` · **Org permission** `manage_settings`.
 
 `POST /webhooks/:id/verify`
 
-New endpoints start **unverified** and do not receive real events until they pass a reachability check. Calling this endpoint sends a single signed challenge request to the target URL. It is also useful as a "send a test event" button after the endpoint is already verified.
+New endpoints start **unverified** and do not receive real events until they pass a reachability check. Calling this endpoint sends a single signed challenge request to the target URL. It is also useful as a "send a test event" button after the endpoint is already verified. Only the owning [GraphKit connection](#graphkit-connection-webhooks) can request a challenge for its managed webhook.
 
 Auth: **Scope** `WEBHOOKS` · **Org permission** `manage_settings`.
 
@@ -464,7 +464,7 @@ Deliveries are enqueued and drained asynchronously, so the dispatching API call 
 - Backoff doubles each retry starting at 30 seconds: 30s, 1m, 2m, 4m, 8m, 16m, 32m. Subsequent waits are capped at 1 hour.
 - The default `max_attempts` is 8. Once attempts are exhausted the delivery is marked `abandoned`.
 - Both `4xx` and `5xx` responses are retried up to the attempt cap. A `4xx` may be a transient validation flap.
-- Endpoints that fail continuously over a sustained window are auto-disabled to protect third parties. Re-enable them in Settings once your receiver is stable.
+- Endpoints that fail continuously over a sustained window are auto-disabled to protect third parties. Re-enable ordinary endpoints in Settings once your receiver is stable. For a [GraphKit connection](#graphkit-connection-webhooks), request verification from GraphKit.
 
 Make your handler idempotent. Dedupe on `X-Warmbly-Event-Id` since the same event id can arrive more than once across retries.
 
@@ -647,9 +647,11 @@ The built-in [GraphKit connection](../../guides/integrations.mdx#connect-warmbly
 
 Each grant has one callback. GraphKit saves its signing secret before requesting the signed challenge. If the registration response is lost, retrying with the same unverified destination replaces the secret on that endpoint. Only the current challenge can verify the registration or change its health. Rechecking an already verified callback keeps its existing verification and queued deliveries.
 
-Each delivery requires an active grant and a member who still has workspace-wide access and all six GraphKit permissions. Revoking one grant removes its callback and leaves other connections in place. Suspending GraphKit removes its callbacks and their queued deliveries across the instance. After an operator lifts the suspension, choose **Register automatically** in the connection's **Webhook** tab in GraphKit.
+If repeated failures cause Warmbly to disable the endpoint, its queued deliveries pause without using up attempts. Warmbly does not queue new events for a disabled endpoint. In GraphKit, open the connection's **Webhook** tab and choose **Verify webhook**. Only this connection can request a new signed challenge. Warmbly resumes delivery when GraphKit echoes the current challenge successfully. The endpoint ID, signing secret and delivery history stay in place.
 
-These endpoints include `managed_by: "graphkit"` and omit the private query string from `url`. You can inspect verification and delivery history under **Settings → Webhooks**. Manage registration and signing secrets in GraphKit by registering the webhook again. Direct endpoint edits and manual secret rotation are unavailable.
+Each delivery requires an active grant and a member who still has workspace-wide access and all six GraphKit permissions. Revoking one grant removes its callback and leaves other connections in place. Suspending GraphKit removes its callbacks and their queued deliveries across the instance. After an operator lifts the suspension, choose **Verify webhook** to register a replacement.
+
+These endpoints include `managed_by: "graphkit"` and omit the private query string from `url`. You can inspect verification and delivery history under **Settings → Webhooks**. GraphKit manages the signing secret. Direct endpoint edits and manual secret rotation are unavailable.
 
 ## OAuth app-level subscriptions
 

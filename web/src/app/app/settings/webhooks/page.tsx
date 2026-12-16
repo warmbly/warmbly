@@ -724,10 +724,16 @@ function OverviewTab({ endpoint }: { endpoint: WebhookEndpoint }) {
             {endpoint.managed_by === "graphkit" ? (
                 <div className="space-y-1 border-t border-slate-200 pt-4 text-[12px] leading-relaxed text-slate-600">
                     <p className="font-medium text-slate-900">Managed by GraphKit</p>
-                    <p>{endpoint.verified_at ? "GraphKit verified this connection." : "Waiting for GraphKit to verify this connection."}</p>
                     <p>
-                        To register the webhook again or disconnect it, open this connection in GraphKit under Integrations → Email.
-                        You can also revoke access in Warmbly under Settings → OAuth apps → Authorized apps.
+                        {endpoint.auto_disabled_at
+                            ? "Delivery is paused. Choose Verify webhook in GraphKit to resume queued events."
+                            : !endpoint.enabled
+                                ? "This webhook is disabled."
+                                : endpoint.verified_at ? "GraphKit verified this connection." : "Waiting for GraphKit to verify this connection."}
+                    </p>
+                    <p>
+                        To verify or disconnect, open the connection in GraphKit under Integrations → Email → Webhook.
+                        You can also revoke access in Warmbly under Settings → Security → Authorized apps.
                     </p>
                 </div>
             ) : (

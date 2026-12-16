@@ -47,17 +47,24 @@ BEGIN
             RETURN NULL;
         END IF;
     END IF;
-    -- A new challenge for an unchanged, verified connection keeps its existing proof.
-    IF OLD.verified_at IS NOT NULL AND NEW.verified_at IS NULL THEN
-        NEW.verified_at := OLD.verified_at;
-        NEW.ownership_confirmed := OLD.ownership_confirmed;
+    -- Grant-owned challenges change only the token. Workspace edits cannot re-arm or enable a connection.
+    IF NEW.secret IS NOT DISTINCT FROM OLD.secret THEN
+        IF NEW.verification_token IS DISTINCT FROM OLD.verification_token AND NEW.verification_token <> '' THEN
+            RETURN NULL;
+        END IF;
+        IF NEW.enabled IS DISTINCT FROM OLD.enabled AND
+           ((NEW.enabled AND (OLD.auto_disabled_at IS NULL OR NEW.auto_disabled_at IS NOT NULL
+             OR NOT NEW.ownership_confirmed OR OLD.verification_token = '' OR NEW.verification_token <> ''))
+           OR (NOT NEW.enabled AND NEW.auto_disabled_at IS NULL)) THEN
+            RETURN NULL;
+        END IF;
     END IF;
     RETURN NEW;
 END;
 $$;
 
 CREATE TRIGGER protect_connection_callback
-    BEFORE UPDATE OF url, oauth_callback_hash, oauth_grant_id, secret, event_types, verification_token ON webhook_endpoints
+    BEFORE UPDATE OF url, oauth_callback_hash, oauth_grant_id, secret, event_types, verified_at, enabled ON webhook_endpoints
     FOR EACH ROW WHEN (OLD.oauth_grant_id IS NOT NULL) EXECUTE FUNCTION protect_connection_callback();
 
 CREATE FUNCTION retire_oauth_grant_endpoints() RETURNS trigger LANGUAGE plpgsql AS $$

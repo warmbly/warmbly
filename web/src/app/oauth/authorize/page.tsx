@@ -27,6 +27,8 @@ const SCOPE_NOTES: Record<string, string> = {
     webhooks: "Manage endpoints for event notifications.",
 };
 
+const REVIEW_UNAVAILABLE = "Warmbly can’t confirm the workspace right now. Review the request again in a moment.";
+
 function errText(e: unknown, fallback: string): string {
     const o = e as { error_description?: string; message?: string };
     return o?.error_description ?? o?.message ?? fallback;
@@ -91,7 +93,8 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
         getAuthorizeDetails(params)
             .then((i) => {
                 if (!cancelled) {
-                    if (review.workspace && i.organization_id && i.organization_id !== review.workspace) {
+                    if (!i.organization_id || !i.issuer) throw new Error(REVIEW_UNAVAILABLE);
+                    if (review.workspace && i.organization_id !== review.workspace) {
                         throw new Error("Your workspace changed. Review the request again.");
                     }
                     setInfo(i);
@@ -144,12 +147,13 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
         if (!info || submitting || nothingToGrant || missingPermissions) return;
         setSubmitting(true);
         try {
-            // An empty scope asks older servers for defaults. Always name a launch-only approval.
+            // Name a launch-only approval explicitly.
             const scopes = grantLaunch && (!info.self_registered || !info.scopes.length)
                 ? [...info.scopes, "send_campaigns"]
                 : info.scopes;
             const { redirect_url } = await authorizeConsent({
                 organization_id: info.organization_id,
+                issuer: info.issuer,
                 response_type: params.response_type ?? "code",
                 client_id: params.client_id ?? "",
                 redirect_uri: params.redirect_uri ?? "",
@@ -164,15 +168,17 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
                 setSubmitting(false);
                 return;
             }
+            if (new URL(redirect_url).searchParams.get("iss") !== info.issuer) {
+                setError(REVIEW_UNAVAILABLE);
+                setSubmitting(false);
+                return;
+            }
             window.location.href = redirect_url;
         } catch (e) {
             setSubmitting(false);
             if (e instanceof Error && e.message === "cancelled") return;
-            if (info.self_registered && !info.scopes.length && grantLaunch && (e as { error?: string })?.error === "invalid_scope") {
-                setError("Launch-only access needs an updated Warmbly server. Review the request again after the upgrade.");
-                return;
-            }
-            setError(errText(e, "Could not complete authorization."));
+            const message = errText(e, "Could not complete authorization.");
+            setError(message === "response_type must be 'code'" ? REVIEW_UNAVAILABLE : message);
         }
     };
 
@@ -180,7 +186,7 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
         if (info?.redirect_uri && isSafeRedirect(info.redirect_uri)) {
             const u = new URL(info.redirect_uri);
             u.searchParams.set("error", "access_denied");
-            if (info.issuer) u.searchParams.set("iss", info.issuer);
+            u.searchParams.set("iss", info.issuer);
             if (info.state) u.searchParams.set("state", info.state);
             window.location.href = u.toString();
         } else {

@@ -56,8 +56,8 @@ export interface OAuthApplicationInput {
 
 // The consent screen payload (GET /oauth/authorize/details).
 export interface OAuthConsentInfo {
-    issuer?: string;
-    organization_id?: string;
+    issuer: string;
+    organization_id: string;
     client_id: string;
     name: string;
     description: string;

@@ -404,33 +404,48 @@ func (h *Handler) OAuthAuthorize(c *gin.Context) {
 		errx.JSON(c, errx.ErrUnauthorized)
 		return
 	}
-	var body struct {
-		OrganizationID      *uuid.UUID `json:"organization_id"`
-		ResponseType        string     `json:"response_type"`
-		ClientID            string     `json:"client_id"`
-		RedirectURI         string     `json:"redirect_uri"`
-		Scope               string     `json:"scope"`
-		State               string     `json:"state"`
-		CodeChallenge       string     `json:"code_challenge"`
-		CodeChallengeMethod string     `json:"code_challenge_method"`
+	type consentFields struct {
+		ResponseType        string `json:"response_type"`
+		ClientID            string `json:"client_id"`
+		RedirectURI         string `json:"redirect_uri"`
+		Scope               string `json:"scope"`
+		State               string `json:"state"`
+		CodeChallenge       string `json:"code_challenge"`
+		CodeChallengeMethod string `json:"code_challenge_method"`
 		// LaunchCampaigns is the consent screen's launch choice; absent from an older dashboard, which takes the default.
 		LaunchCampaigns *bool `json:"launch_campaigns"`
+	}
+	var body struct {
+		consentFields                 // Flat requests from the previous dashboard.
+		OrganizationID *uuid.UUID     `json:"organization_id"`
+		Issuer         string         `json:"issuer"`
+		Consent        *consentFields `json:"consent"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		errx.JSON(c, errx.InvalidBody(err))
 		return
 	}
+	issuer := publicAPIBaseURL(c)
+	fields := body.consentFields
+	// Only servers that understand the reviewed workspace can read the nested request.
+	if body.Consent != nil || body.OrganizationID != nil || body.Issuer != "" {
+		if body.Consent == nil || body.OrganizationID == nil || body.Issuer != issuer || body.ResponseType != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "Review the workspace and permissions again."})
+			return
+		}
+		fields = *body.Consent
+	}
 	req := oauth.AuthorizeRequest{
 		ReviewedOrganizationID: body.OrganizationID,
-		Issuer:                 publicAPIBaseURL(c),
-		ResponseType:           body.ResponseType,
-		ClientID:               body.ClientID,
-		RedirectURI:            body.RedirectURI,
-		Scope:                  body.Scope,
-		State:                  body.State,
-		CodeChallenge:          body.CodeChallenge,
-		CodeChallengeMethod:    body.CodeChallengeMethod,
-		LaunchCampaigns:        body.LaunchCampaigns,
+		Issuer:                 issuer,
+		ResponseType:           fields.ResponseType,
+		ClientID:               fields.ClientID,
+		RedirectURI:            fields.RedirectURI,
+		Scope:                  fields.Scope,
+		State:                  fields.State,
+		CodeChallenge:          fields.CodeChallenge,
+		CodeChallengeMethod:    fields.CodeChallengeMethod,
+		LaunchCampaigns:        fields.LaunchCampaigns,
 	}
 	member, xerr := h.callerMember(c)
 	if xerr != nil {

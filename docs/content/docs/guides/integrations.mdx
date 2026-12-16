@@ -35,7 +35,9 @@ Start in **Integrations → Email** in GraphKit. You can also start from its **E
 
 1. For Warmbly Cloud, choose **Connect** beside Warmbly. For a self-hosted instance, open Warmbly's agent menu in the header and choose **Copy URL**. In GraphKit, choose **Self-hosted**, paste the URL and select **Continue to Warmbly**.
 2. Sign in to Warmbly if needed. Check the workspace, the permissions and the return address (`api.graphkit.com`). If you belong to several workspaces, select the one you want to connect.
-3. Choose **Authorize**. Warmbly may ask you to confirm your identity. GraphKit saves the connection and registers a signed webhook for replies, bounces and unsubscribes. If setup is interrupted, open the connection's **Webhook** tab in GraphKit and choose **Register automatically**.
+3. Choose **Authorize**. Warmbly may ask you to confirm your identity. GraphKit saves the connection and registers a signed webhook for replies, bounces and unsubscribes.
+
+If setup is interrupted or Warmbly pauses delivery, open the connection's **Webhook** tab in GraphKit and choose **Verify webhook**. Check **Settings → Webhooks** in Warmbly for the result. A successful check resumes queued deliveries on the same webhook. If the webhook was removed, GraphKit registers a new one.
 
 You need workspace-wide access in Warmbly and a role that can read and manage campaigns and contacts and manage workspace settings. GraphKit can update campaigns and work with contacts in bulk, including removing them. This connection cannot launch campaigns, send mail or manage API keys. You do not need to register an app or create a key.
 

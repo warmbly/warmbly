@@ -231,7 +231,7 @@ func (d Deps) verifyWebhook(ctx context.Context, inv Invocation, args json.RawMe
 	if err != nil {
 		return "", err
 	}
-	if verr := d.Webhooks.VerifyEndpoint(ctx, inv.OrgID, wid); verr != nil {
+	if verr := d.Webhooks.VerifyEndpoint(ctx, inv.OrgID, wid, nil); verr != nil {
 		return "", verr
 	}
 	return jsonResult(map[string]any{"ok": true, "webhook_id": wid.String()})

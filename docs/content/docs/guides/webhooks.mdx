@@ -48,6 +48,7 @@ Answer Warmbly's test request with any `2xx` to verify the endpoint, and real ev
 - Check the `X-Warmbly-Signature` header on every delivery against the raw request body.
 - A failed delivery is retried for up to 8 attempts, then marked abandoned.
 - Every attempt is logged on the endpoint's **Deliveries** tab, where a failed one can be redelivered.
+- [GraphKit connections](./integrations.mdx#connect-warmbly-to-graphkit) manage their own webhook and signing secret. You can check delivery status and history here.
 
 <Fold>
 
@@ -184,6 +185,8 @@ If your endpoint returns a non-`2xx` response (or times out), Warmbly retries wi
 Redirects are never followed. `3xx` responses are treated as failures.
 
 If an endpoint fails continuously over a sustained window, Warmbly auto-disables it to protect both your downstream systems and any third-party receiving infrastructure. Re-enable it in Settings once the receiver is healthy, then use the delivery log to redeliver any abandoned events you need to recover.
+
+For a webhook marked **Managed by GraphKit**, open the connection under **Integrations → Email** in GraphKit. On the **Webhook** tab, choose **Verify webhook**. A successful response resumes pending deliveries on the original endpoint. Warmbly does not queue new events during the pause.
 
 </Fold>
 

@@ -61,6 +61,12 @@ func (h *Handler) ScopeConnectionWebhooks(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.Forbidden, "This operation is unavailable for this connection."))
 		return
 	}
+	member := middleware.GetAuthMember(c)
+	if !remove && (member == nil || member.IsRestricted() || !models.HasAPIPermission(middleware.GetAPIKeyPermissions(c), models.GraphKitOAuthScopes)) {
+		c.Abort()
+		errx.JSON(c, errx.New(errx.Forbidden, "GraphKit needs workspace-wide access to campaigns, contacts and webhooks."))
+		return
+	}
 	if create {
 		c.Next()
 		return
@@ -233,9 +239,7 @@ func (h *Handler) RotateWebhookSecret(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"secret": secret})
 }
 
-// VerifyWebhookEndpoint (re)sends the signed challenge / test request to the
-// endpoint so it can prove it accepts our deliveries. Doubles as "send a test
-// event": a 2xx verifies the endpoint and starts the event stream.
+// VerifyWebhookEndpoint sends a signed challenge. App endpoints must echo it.
 //
 // POST /webhooks/:id/verify
 func (h *Handler) VerifyWebhookEndpoint(c *gin.Context) {
@@ -248,7 +252,7 @@ func (h *Handler) VerifyWebhookEndpoint(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.BadRequest, "invalid endpoint id"))
 		return
 	}
-	if err := h.WebhookService.VerifyEndpoint(c.Request.Context(), orgID, endpointID); err != nil {
+	if err := h.WebhookService.VerifyEndpoint(c.Request.Context(), orgID, endpointID, middleware.GetOAuthGrantID(c)); err != nil {
 		errx.JSON(c, webhookError(err))
 		return
 	}

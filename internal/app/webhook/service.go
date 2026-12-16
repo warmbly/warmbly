@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,7 +122,7 @@ type Service interface {
 
 	// VerifyEndpoint (re)arms ownership verification and enqueues a single signed
 	// challenge/test request to the endpoint URL. Doubles as "send test event".
-	VerifyEndpoint(ctx context.Context, orgID, endpointID uuid.UUID) error
+	VerifyEndpoint(ctx context.Context, orgID, endpointID uuid.UUID, grantID *uuid.UUID) error
 
 	// Deliveries.
 	ListDeliveries(ctx context.Context, orgID uuid.UUID, filter models.WebhookDeliveryFilter) (*models.WebhookDeliveriesResult, error)
@@ -398,7 +399,7 @@ func (s *service) UpdateEndpoint(ctx context.Context, orgID, endpointID uuid.UUI
 	// the challenge so we never stream events to a freshly-pointed, unproven URL.
 	if !sameHost(existing.URL, rawURL) {
 		if token, terr := generateChallenge(); terr == nil {
-			if err := s.repo.ArmVerification(ctx, orgID, endpointID, token); err == nil {
+			if err := s.repo.ArmVerification(ctx, orgID, endpointID, token, nil); err == nil {
 				updated, _ := s.repo.GetEndpoint(ctx, orgID, endpointID)
 				if updated != nil {
 					_ = s.enqueueChallenge(ctx, updated, token)
@@ -444,19 +445,19 @@ func (s *service) ListEndpoints(ctx context.Context, orgID uuid.UUID) ([]models.
 	return endpoints, err
 }
 
-func (s *service) VerifyEndpoint(ctx context.Context, orgID, endpointID uuid.UUID) error {
+func (s *service) VerifyEndpoint(ctx context.Context, orgID, endpointID uuid.UUID, grantID *uuid.UUID) error {
 	endpoint, err := s.repo.GetEndpoint(ctx, orgID, endpointID)
 	if err != nil {
 		return err
 	}
-	if endpoint == nil {
+	if endpoint == nil || (endpoint.OAuthGrantID != nil && (grantID == nil || *endpoint.OAuthGrantID != *grantID)) {
 		return repository.ErrWebhookEndpointNotFound
 	}
 	token, err := generateChallenge()
 	if err != nil {
 		return err
 	}
-	if err := s.repo.ArmVerification(ctx, orgID, endpointID, token); err != nil {
+	if err := s.repo.ArmVerification(ctx, orgID, endpointID, token, endpoint.OAuthGrantID); err != nil {
 		return err
 	}
 	return s.enqueueChallenge(ctx, endpoint, token)
@@ -890,16 +891,10 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 		w.fail(ctx, d, nil, "endpoint missing", "")
 		return
 	}
-	if endpoint.OAuthGrantID != nil {
-		allowed, err := w.repo.GrantAllowsDelivery(ctx, endpoint, models.WebhookEventType(d.EventType))
-		if err != nil {
-			w.fail(ctx, d, nil, "webhook authorization unavailable", "")
-			return
-		}
-		if !allowed {
-			_ = w.repo.MarkAbandoned(ctx, d.ID, "webhook authorization no longer applies")
-			return
-		}
+	if endpoint.OAuthGrantID != nil && challenge == "" && (!slices.Contains(endpoint.EventTypes, d.EventType) ||
+		!models.EventAllowedByScopes(models.WebhookEventType(d.EventType), models.GraphKitOAuthScopes)) {
+		_ = w.repo.MarkAbandoned(ctx, d.ID, "webhook event is outside this connection's subscription")
+		return
 	}
 
 	// Re-check the app-scoped domain allowlist at delivery time (it may have been
@@ -923,6 +918,11 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 	}
 
 	target, err := w.repo.GetDeliveryTarget(ctx, endpoint, challenge)
+	if errors.Is(err, repository.ErrWebhookDeliveryPaused) {
+		// The endpoint paused after this batch was claimed. Leave the unsent attempt queued.
+		_ = w.repo.DeferDelivery(ctx, d.ID, time.Now().UTC())
+		return
+	}
 	if err != nil {
 		w.fail(ctx, d, nil, fmt.Sprintf("load secret: %v", err), "")
 		return
@@ -973,14 +973,17 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 	// caller's fault (still retried briefly in case of a transient flap). 5xx =
 	// retry.
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		// Verification/test deliveries flip the endpoint to verified on a 2xx.
-		if d.EventType == string(models.WebhookEventEndpointTest) {
-			w.settleVerification(ctx, endpoint, challenge, bodyExcerpt, respHeaderEcho)
+		if challenge != "" {
+			if err := w.settleVerification(ctx, endpoint, challenge, bodyExcerpt, respHeaderEcho); err != nil {
+				w.fail(ctx, d, &resp.StatusCode, err.Error(), "")
+				return
+			}
+		} else {
+			_ = w.repo.UpdateEndpointHealthOnSuccess(ctx, d.EndpointID, challenge)
 		}
 		if err := w.repo.MarkDelivered(ctx, d.ID, resp.StatusCode); err != nil {
 			log.Warn().Err(err).Msg("Failed to mark webhook delivered")
 		}
-		_ = w.repo.UpdateEndpointHealthOnSuccess(ctx, d.EndpointID, challenge)
 		return
 	}
 	w.fail(ctx, d, &resp.StatusCode, fmt.Sprintf("non-2xx response: %d", resp.StatusCode), bodyExcerpt)
@@ -989,17 +992,19 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 // settleVerification marks an endpoint verified after a successful challenge. A
 // 2xx proves reachability (enough for org-level endpoints); echoing the
 // challenge proves URL control and is REQUIRED for app-scoped endpoints.
-func (w *DeliveryWorker) settleVerification(ctx context.Context, endpoint *models.WebhookEndpoint, token, bodyExcerpt, headerEcho string) {
+func (w *DeliveryWorker) settleVerification(ctx context.Context, endpoint *models.WebhookEndpoint, token, bodyExcerpt, headerEcho string) error {
 	echoed := token != "" && (strings.Contains(bodyExcerpt, token) || headerEcho == token)
 	if endpoint.OAuthApplicationID != nil && !echoed {
-		// App endpoints must prove ownership by echoing — reachability alone is
-		// not enough, so leave the endpoint unverified.
-		log.Info().Str("endpoint_id", endpoint.ID.String()).Msg("App webhook endpoint responded but did not echo the challenge; staying unverified")
-		return
+		if endpoint.OAuthGrantID != nil {
+			return errors.New("connection did not echo the webhook challenge")
+		}
+		return w.repo.UpdateEndpointHealthOnSuccess(ctx, endpoint.ID, token)
 	}
 	if err := w.repo.MarkVerified(ctx, endpoint.ID, token, echoed); err != nil {
 		log.Warn().Err(err).Msg("Failed to mark webhook endpoint verified")
+		return errors.New("could not confirm the webhook challenge")
 	}
+	return nil
 }
 
 func (w *DeliveryWorker) fail(ctx context.Context, d *models.WebhookDelivery, status *int, reason, bodyExcerpt string) {
