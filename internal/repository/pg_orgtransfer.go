@@ -58,9 +58,7 @@ type OrgTransferRepository interface {
 
 	// ---- export ----
 
-	// StreamScoped calls fn once per row with that row as a JSON object. The
-	// slice is only valid for the duration of the call.
-	StreamScoped(ctx context.Context, table, scope string, orgID uuid.UUID, fn func(row []byte) error) error
+	WithExportSnapshot(ctx context.Context, orgID uuid.UUID, export func(ExportStream) error) error
 	OrganizationRow(ctx context.Context, orgID uuid.UUID) ([]byte, error)
 	ArchiveMembers(ctx context.Context, orgID uuid.UUID) ([]models.OrgArchiveUser, error)
 
@@ -107,7 +105,7 @@ type OrgTransferRepository interface {
 	GetExportJob(ctx context.Context, orgID, id uuid.UUID) (*models.OrgExportJob, error)
 	ListExportJobs(ctx context.Context, orgID uuid.UUID, limit int) ([]models.OrgExportJob, error)
 	UpdateExportProgress(ctx context.Context, id uuid.UUID, percent int, stage string) error
-	CompleteExportJob(ctx context.Context, id uuid.UUID, key string, size int64, sha string, counts map[string]int64, expiresAt time.Time) error
+	CompleteExportJob(ctx context.Context, id uuid.UUID, key string, size int64, sha string, counts map[string]int64, format int, expiresAt time.Time) error
 	FailExportJob(ctx context.Context, id uuid.UUID, reason string) error
 	DeleteExportJob(ctx context.Context, orgID, id uuid.UUID) (string, error)
 	ListExpiredExports(ctx context.Context, now time.Time, limit int) ([]models.OrgExportJob, error)
@@ -365,21 +363,26 @@ func (r *orgTransferRepository) ForeignKeys(ctx context.Context, table string) (
 
 // ---------- export ----------
 
-// StreamScoped reads a table with to_jsonb so every column type is rendered by
-// Postgres itself. It runs inside a transaction with the statement timeout
-// lifted: the pool sets a 60s default, and a full inbox export legitimately
-// runs longer than that.
-func (r *orgTransferRepository) StreamScoped(ctx context.Context, table, scope string, orgID uuid.UUID, fn func(row []byte) error) error {
-	tx, err := r.DB.Begin(ctx)
+// ExportStream passes one JSON row at a time to fn within the current snapshot.
+type ExportStream func(table, scope string, fn func(row []byte) error) error
+
+func (r *orgTransferRepository) WithExportSnapshot(ctx context.Context, orgID uuid.UUID, export func(ExportStream) error) error {
+	tx, err := r.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// A full inbox export may outlast the pool's statement timeout.
 	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = 0`); err != nil {
 		return fmt.Errorf("lift statement timeout: %w", err)
 	}
+	return export(func(table, scope string, fn func([]byte) error) error {
+		return streamScoped(ctx, tx, table, scope, orgID, fn)
+	})
+}
 
+func streamScoped(ctx context.Context, tx pgx.Tx, table, scope string, orgID uuid.UUID, fn func([]byte) error) error {
 	q := `SELECT to_jsonb(` + quoteIdent(table) + `) FROM public.` + quoteIdent(table) + ` WHERE ` + scope
 	rows, err := tx.Query(ctx, q, orgID)
 	if err != nil {
@@ -686,7 +689,7 @@ func (r *orgTransferRepository) InsertBatch(
 	      SELECT ` + quoted + `
 	        FROM jsonb_populate_recordset(NULL::public.` + quoteIdent(table) + `, $1::jsonb) AS incoming`
 	if table == "mailbox_message_bodies" {
-		// An inbox row can be skipped on conflict or removed while the archive is being written.
+		// Lock the matching destination row through commit, including on conflict.
 		q += ` WHERE EXISTS (SELECT 1 FROM unibox_emails u JOIN email_accounts a ON a.id=u.email_id
 			WHERE u.id=incoming.id AND u.email_id=incoming.email_id AND a.organization_id=incoming.organization_id
 			FOR SHARE OF u)`
@@ -1073,9 +1076,9 @@ func (r *orgTransferRepository) CreateExportJob(ctx context.Context, j *models.O
 	return r.DB.QueryRow(ctx, `
 		INSERT INTO org_export_jobs (organization_id, requested_by, groups, include_secrets, format_version)
 		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, status, created_at, updated_at
-	`, j.OrganizationID, j.RequestedBy, fromGroups(j.Groups), j.IncludeSecrets, models.OrgTransferFormatVersion,
-	).Scan(&j.ID, &j.Status, &j.CreatedAt, &j.UpdatedAt)
+		RETURNING id, status, created_at, updated_at, format_version
+	`, j.OrganizationID, j.RequestedBy, fromGroups(j.Groups), j.IncludeSecrets, models.OrgTransferFormatVersionBase,
+	).Scan(&j.ID, &j.Status, &j.CreatedAt, &j.UpdatedAt, &j.FormatVersion)
 }
 
 func (r *orgTransferRepository) GetExportJob(ctx context.Context, orgID, id uuid.UUID) (*models.OrgExportJob, error) {
@@ -1116,7 +1119,7 @@ func (r *orgTransferRepository) UpdateExportProgress(ctx context.Context, id uui
 	return err
 }
 
-func (r *orgTransferRepository) CompleteExportJob(ctx context.Context, id uuid.UUID, key string, size int64, sha string, counts map[string]int64, expiresAt time.Time) error {
+func (r *orgTransferRepository) CompleteExportJob(ctx context.Context, id uuid.UUID, key string, size int64, sha string, counts map[string]int64, format int, expiresAt time.Time) error {
 	raw, err := json.Marshal(counts)
 	if err != nil {
 		return err
@@ -1125,9 +1128,9 @@ func (r *orgTransferRepository) CompleteExportJob(ctx context.Context, id uuid.U
 		UPDATE org_export_jobs
 		   SET status = 'completed', progress_percent = 100, progress_stage = 'done',
 		       archive_key = $2, archive_bytes = $3, archive_sha256 = $4,
-		       row_counts = $5, expires_at = $6, completed_at = NOW(), updated_at = NOW()
+		       row_counts = $5, format_version = $6, expires_at = $7, completed_at = NOW(), updated_at = NOW()
 		 WHERE id = $1
-	`, id, key, size, sha, raw, expiresAt)
+	`, id, key, size, sha, raw, format, expiresAt)
 	return err
 }
 

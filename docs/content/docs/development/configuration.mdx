@@ -405,13 +405,15 @@ The attachment download proxy works with filesystem and S3-compatible stores and
 
 ### Switch message bodies to Postgres
 
-1. Apply the additive migration through the usual upgrade process. Keep `MESSAGE_BODY_STORE=blob` while the previous release can run. Upgrade the backend, then consumers, workers and any separate `warmblyctl` installation used for workspace moves.
-2. Wait until all running and rollback versions can read both formats and the workers have advertised send protocol 3. This also applies before importing a workspace archive that contains Postgres originals, even when new writes still use blobs. Check database disk, write capacity and backup space for the extra data.
-3. Set `MESSAGE_BODY_STORE=postgres` on the backend, consumers and workers, then restart them. Refresh the environment of joined nodes. Workers use the internal API and need no database credentials. Leave the blob provider configured for attachments, images and earlier messages.
+1. Leave `MESSAGE_BODY_STORE` unset or set to `blob`. Apply migration `000433` through the usual upgrade process. It adds empty tables and triggers without rewriting existing messages. Upgrade the backend, then consumers, workers and any separate `warmblyctl` used for workspace moves.
+2. Keep the default until every running service and every image you may roll back to can read both formats. Check database disk, write capacity and backup space. Keep the blob provider configured for earlier messages, attachments and images.
+3. Set `MESSAGE_BODY_STORE=postgres` on the backend and consumers, then on workers. Restart each service and refresh the environment of joined nodes. Workers use the internal API and need no database credentials. Check that their heartbeats now advertise send protocol 3. Until then, sends to protocol 2 workers still use blobs.
 
-The switch affects new writes. Every supported body size uses the same store. A send to an older worker still uses a blob. A worker configured to store arrivals in Postgres retries if the backend cannot acknowledge both the body and its mapping. Existing objects stay in place and the inbox reads both stores.
+The switch affects new writes of every supported size. An upgraded worker that finds the Postgres arrival endpoint unavailable (HTTP 404 or 405) can store the body as a blob and request a durable receipt through the previous endpoint. A timeout, server error or missing receipt leaves the arrival unacknowledged. Existing objects stay in place and the inbox reads both stores.
 
-To switch new writes back, restore `MESSAGE_BODY_STORE=blob` and restart the same services. Keep the schema, organization keys, blob store and a version with both readers for as long as Postgres bodies or queued references exist. An older binary cannot read those records. See [message storage and backups](./data-control.mdx#message-bodies).
+**Rolling back before activation.** If the database is clean at `000433` and you need to run the previous backend (v0.9.26), keep the upgraded Compose definition and set `DB_MIGRATIONS_ON_START=false` on that backend. Its startup migrator only knows versions through `000432`. With startup migrations disabled it checks that the database is ready and accepts the newer schema. If you use an older Compose file, pass the variable explicitly in the backend's `environment`. Restore the self-host default of `true` for the next upgrade unless you run a separate migration job. Never force a migration version or downgrade the schema.
+
+**Rolling back after activation.** Switch new writes back with `MESSAGE_BODY_STORE=blob` and restart the same services. This leaves existing Postgres bodies and queued references in place. Once you have written or imported any, keep a release that reads both formats, the schema, organization keys and blob store. v0.9.26 cannot read those originals. See [message storage and backups](./data-control.mdx#message-bodies).
 
 ## Event bus
 

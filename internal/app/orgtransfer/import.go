@@ -84,6 +84,10 @@ func (s *service) ImportFrom(
 		return nil, err
 	}
 	result.SecretsApplied = archiveKey != nil
+	groups := NormalizeGroups(opts.Groups)
+	if err := manifest.checkMailboxBodyImport(groups, archiveKey != nil); err != nil {
+		return nil, err
+	}
 	switch {
 	case manifest.Secrets != nil && archiveKey == nil:
 		result.Warnings = append(result.Warnings,
@@ -113,7 +117,6 @@ func (s *service) ImportFrom(
 			"%s has no account on this instance; their rows were reassigned to you.", u.Email))
 	}
 
-	groups := NormalizeGroups(opts.Groups)
 	selected := map[models.OrgDataGroup]bool{}
 	for _, g := range groups {
 		selected[g] = true
@@ -163,6 +166,9 @@ func (s *service) ImportFrom(
 		}
 		entry, ok := entries[dataPath(t.Name)]
 		if !ok {
+			if t.Name == mailboxBodiesTable {
+				return nil, errors.New("the archive is missing its original inbox messages")
+			}
 			continue
 		}
 
@@ -257,6 +263,9 @@ func (s *service) importTable(
 		return 0, nil, fmt.Errorf("inspect %s: %w", t.Name, err)
 	}
 	if len(destCols) == 0 {
+		if t.Name == mailboxBodiesTable {
+			return 0, nil, errors.New("upgrade the destination database before importing original inbox messages")
+		}
 		return 0, []string{fmt.Sprintf(
 			"This instance has no %s table, so those %d rows were skipped.", t.Name, mt.Rows)}, nil
 	}
@@ -340,6 +349,13 @@ func (s *service) importTable(
 			}
 		}
 	}
+	if t.Name == mailboxBodiesTable {
+		for _, required := range []string{"organization_id", "email_id", "id", "payload"} {
+			if !slices.Contains(insertCols, required) {
+				return 0, nil, fmt.Errorf("original inbox messages require column %s", required)
+			}
+		}
+	}
 	if len(insertCols) == 0 {
 		return 0, []string{fmt.Sprintf("No column of %s matched this instance, so it was skipped.", t.Name)}, nil
 	}
@@ -384,7 +400,7 @@ func (s *service) importTable(
 	reader := bufio.NewReaderSize(rc, 256*1024)
 	batch := make([]json.RawMessage, 0, importBatchRows)
 	batchBytes := 0
-	var total int64
+	var total, rowsRead int64
 
 	flush := func() error {
 		if len(batch) == 0 {
@@ -433,6 +449,7 @@ func (s *service) importTable(
 	for {
 		line, err := readLine(reader)
 		if len(line) > 0 {
+			rowsRead++
 			row, terr := s.importRow(ctx, orgID, t, line, refs, ic)
 			if terr != nil {
 				return 0, nil, terr
@@ -451,6 +468,9 @@ func (s *service) importTable(
 			}
 			return 0, nil, fmt.Errorf("read %s from archive: %w", t.Name, err)
 		}
+	}
+	if t.Name == mailboxBodiesTable && rowsRead != mt.Rows {
+		return 0, nil, errors.New("original inbox message count does not match the archive manifest")
 	}
 	if err := flush(); err != nil {
 		return 0, nil, err

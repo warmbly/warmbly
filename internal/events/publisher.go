@@ -121,6 +121,9 @@ func NewPublisher(bus eventbus.EventBus, storageClient storage.Store, c codec.Co
 	}
 }
 
+// ErrDispatchNotStored means no reference was submitted to the event bus.
+var ErrDispatchNotStored = errors.New("dispatch body was not prepared")
+
 // PublishSendEmail persists the immutable payload before publishing its reference.
 func (p *publisher) PublishSendEmail(ctx context.Context, workerID uuid.UUID, params *SendEmailParams) error {
 	if p.bus == nil {
@@ -141,15 +144,18 @@ func (p *publisher) PublishSendEmail(ctx context.Context, workerID uuid.UUID, pa
 	var bodyKey string
 	if config.PostgresMessageBodies() {
 		if p.bodies == nil {
-			return errors.New("message body repository unavailable")
+			return fmt.Errorf("%w: message body repository unavailable", ErrDispatchNotStored)
 		}
 		bodyKey, err = p.bodies.StoreDispatch(ctx, params.OrgID, params.EmailID, params.TaskID, workerID, body)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrDispatchNotStored, err)
+		}
 	}
-	if err == nil && bodyKey == "" {
+	if bodyKey == "" {
 		bodyKey, err = p.storeBlob(ctx, params.TaskID, params.OrgID, body)
-	}
-	if err != nil {
-		return fmt.Errorf("failed to store email body: %w", err)
+		if err != nil {
+			return fmt.Errorf("failed to store email body: %w", err)
+		}
 	}
 
 	// Encrypt subject

@@ -1280,7 +1280,7 @@ var ExcludedTables = map[string]string{
 	"client_connect_link_uses":         "Which mailboxes each client connect link connected. They follow client_connect_links, which does not travel; the mailboxes themselves do.",
 }
 
-// TableByName indexes Tables for lookup during import.
+// TableByName indexes the transfer registry.
 var TableByName = func() map[string]*Table {
 	m := make(map[string]*Table, len(Tables))
 	for i := range Tables {

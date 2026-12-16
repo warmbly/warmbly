@@ -1426,7 +1426,9 @@ func (r *uniboxRepository) Delete(ctx context.Context, userID, id uuid.UUID) err
 	if _, err := tx.Exec(ctx, `WITH removed AS (
 		DELETE FROM unibox_pending_emails WHERE user_id=$1 AND id=$2 RETURNING email_account_id,id
 	) DELETE FROM mailbox_message_bodies b USING removed r, email_accounts a
-		WHERE a.id=r.email_account_id AND b.organization_id=a.organization_id AND b.email_id=a.id AND b.id=r.id`, userID, id); err != nil {
+		WHERE a.id=r.email_account_id AND b.organization_id=a.organization_id AND b.email_id=a.id AND b.id=r.id
+		  AND b.unfiled_since IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM sync_arrival_outbox o WHERE o.user_id=a.user_id AND o.email_id=b.email_id AND o.id=b.id AND o.stage=0)`, userID, id); err != nil {
 		return err
 	}
 	// Take a fresh snapshot after waiting for any pending-to-visible transition.
@@ -1470,7 +1472,9 @@ func (r *uniboxRepository) DeleteByFolderPaths(ctx context.Context, emailID uuid
 		DELETE FROM unibox_pending_emails WHERE email_account_id=$1 AND payload->'message'->>'folder_path'=ANY($2)
 		RETURNING email_account_id,id
 	) DELETE FROM mailbox_message_bodies b USING removed r, email_accounts a
-		WHERE a.id=r.email_account_id AND b.organization_id=a.organization_id AND b.email_id=a.id AND b.id=r.id`, emailID, folderPaths); err != nil {
+		WHERE a.id=r.email_account_id AND b.organization_id=a.organization_id AND b.email_id=a.id AND b.id=r.id
+		  AND b.unfiled_since IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM sync_arrival_outbox o WHERE o.user_id=a.user_id AND o.email_id=b.email_id AND o.id=b.id AND o.stage=0)`, emailID, folderPaths); err != nil {
 		return 0, err
 	}
 	tag, err := tx.Exec(ctx, `DELETE FROM unibox_emails WHERE email_id = $1 AND folder_path = ANY($2)`, emailID, folderPaths)

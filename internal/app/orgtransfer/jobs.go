@@ -139,7 +139,7 @@ func (s *service) runExport(ctx context.Context, job *models.OrgExportJob, passp
 		counts[t.Name] = t.Rows
 	}
 	return s.repo.CompleteExportJob(ctx, job.ID, key, counter.n,
-		hex.EncodeToString(digest.Sum(nil)), counts, time.Now().Add(models.OrgExportRetention))
+		hex.EncodeToString(digest.Sum(nil)), counts, manifest.FormatVersion, time.Now().Add(models.OrgExportRetention))
 }
 
 func (s *service) GetExport(ctx context.Context, orgID, id uuid.UUID) (*models.OrgExportJob, *errx.Error) {
@@ -247,6 +247,9 @@ func (s *service) Preflight(
 		out.Warnings = append(out.Warnings, "Enter the export passphrase to bring mailbox credentials across; without it every mailbox will need reconnecting.")
 	case !s.carriesMailboxCredentials():
 		out.Warnings = append(out.Warnings, "This instance has no CREDENTIALS_ENCRYPTION_KEY, so mailbox credentials cannot be stored here.")
+	}
+	if err := manifest.checkMailboxBodyImport(manifest.Groups, out.SecretsUnsealed); err != nil {
+		out.Warnings = append(out.Warnings, err.Error())
 	}
 
 	// Who lands where.
@@ -406,13 +409,17 @@ func (s *service) RequestImport(
 		}
 	}
 
+	groups := NormalizeGroups(req.Groups)
+	if err := manifest.checkMailboxBodyImport(groups, manifest.Secrets != nil && req.Passphrase != ""); err != nil {
+		return nil, errx.New(errx.BadRequest, err.Error())
+	}
 	size := archive.Size()
 	job := &models.OrgImportJob{
 		OrganizationID:   orgID,
 		RequestedBy:      userID,
 		ArchiveBytes:     &size,
 		SourceManifest:   manifest.Info(),
-		Groups:           NormalizeGroups(req.Groups),
+		Groups:           groups,
 		ConflictStrategy: req.ConflictStrategy,
 	}
 
@@ -437,7 +444,6 @@ func (s *service) RequestImport(
 		actor = *userID
 	}
 	passphrase := req.Passphrase
-	groups := job.Groups
 	conflict := job.ConflictStrategy
 
 	go func() {

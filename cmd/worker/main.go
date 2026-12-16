@@ -260,8 +260,13 @@ func newNodeAgent(workerID uuid.UUID, bindIP string, controlPlane nodebackend.Ba
 	if reportedIP == "" && bindIP != "default route" {
 		reportedIP = bindIP
 	}
+	// A worker can always drain either format. Only opted-in workers request new Postgres dispatches.
+	protocol := 2
+	if config.PostgresMessageBodies() {
+		protocol = 3
+	}
 	return nodeagent.New(nodeagent.Config{
-		WarmupSendProtocol: 3,
+		WarmupSendProtocol: protocol,
 		SyncWakeProtocol:   1,
 		NodeID:             workerID,
 		Role:               models.NodeRoleWorker,

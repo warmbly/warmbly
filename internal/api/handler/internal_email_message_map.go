@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/api/middleware"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -28,16 +29,21 @@ func (h *Handler) admitEmailArrival(c *gin.Context, withBody bool) {
 		Pending *repository.PendingArrival `json:"pending"`
 		Body    *repository.ArrivalBody    `json:"body,omitempty"`
 	}
-	limit, proof := int64(4<<20), "1"
+	limit, proof, refusal := int64(4<<20), "1", http.StatusNotFound
 	if withBody {
-		limit, proof = 6<<20, "2"
+		limit, proof, refusal = 6<<20, "2", http.StatusForbidden
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit)).Decode(&p); err != nil || p.Pending == nil || (p.Body != nil) != withBody {
 		c.Status(http.StatusBadRequest)
 		return
 	}
 	p.Pending.Body = p.Body
-	if user, mailbox := mapScope(p.Map.UserID, p.Map.EmailID); !h.nodeMailbox(c, "email_message_map.arrival", http.StatusNotFound, user, mailbox) {
+	if user, mailbox := mapScope(p.Map.UserID, p.Map.EmailID); !h.nodeMailbox(c, "email_message_map.arrival", refusal, user, mailbox) {
+		return
+	}
+	if withBody && !config.PostgresMessageBodies() {
+		// During a rolling switch a worker may still have the previous storage setting.
+		c.Status(http.StatusNotFound)
 		return
 	}
 	repo, ok := h.EmailMessageMap.(repository.ArrivalAdmission)

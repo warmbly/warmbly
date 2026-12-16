@@ -117,6 +117,7 @@ services:
       <<: *server-env
       API_HOST: "0.0.0.0:8080"
       GIN_MODE: release
+      DB_MIGRATIONS_ON_START: ${DB_MIGRATIONS_ON_START:-true}
       ENCRYPTED_KEYS_PROVIDER: postgres
       SECRET_KEY_BASE: ${SECRET_KEY_BASE:?}
       PORTAL_EDGE_TOKEN: ${PORTAL_EDGE_TOKEN:-}

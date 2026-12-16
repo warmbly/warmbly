@@ -158,7 +158,7 @@ type EmailMessageStoreData struct {
 	Seen           bool      `json:"seen" avro:"seen"`
 	// BodyText is a bounded plain-text rendering of the message, carried on the
 	// new-email event so the consumer can make the message findable by what it
-	// says. The full body goes to object storage, never here.
+	// says. The full body stays in its configured store.
 	BodyText  string    `json:"body_text,omitempty" avro:"body_text"`
 	UpdatedAt time.Time `json:"updated_at" avro:"updated_at"`
 	CreatedAt time.Time `json:"created_at" avro:"created_at"`

@@ -649,7 +649,7 @@ func (w *WorkerService) runImapWarmupActions(ctx context.Context, mail *wmail.WM
 // dropWarmupBody runs after the provider confirms removal, including a retry that finds the copy gone.
 func (w *WorkerService) dropWarmupBody(ctx context.Context, mail *wmail.WMail, action models.WarmupEmailAction, providerKey string) error {
 	internalID, _ := uuid.Parse(action.InternalID)
-	if remover, ok := mail.EmailMessageMapRepository.(repository.WarmupBodyRemover); ok && (internalID != uuid.Nil || action.RFCMessageID != "") {
+	if remover, ok := mail.EmailMessageMapRepository.(repository.WarmupBodyRemover); config.PostgresMessageBodies() && ok && (internalID != uuid.Nil || action.RFCMessageID != "") {
 		worker, err := uuid.Parse(w.ID)
 		if err != nil {
 			return err
@@ -663,11 +663,7 @@ func (w *WorkerService) dropWarmupBody(ctx context.Context, mail *wmail.WMail, a
 		return nil
 	}
 	if internalID == uuid.Nil && providerKey != "" && mail.EmailMessageMapRepository != nil {
-		m, err := mail.EmailMessageMapRepository.Get(ctx, mail.UserID, mail.ID, providerKey)
-		if err != nil {
-			return err
-		}
-		if m != nil {
+		if m, err := mail.EmailMessageMapRepository.Get(ctx, mail.UserID, mail.ID, providerKey); err == nil && m != nil {
 			internalID, _ = uuid.Parse(m.ID)
 		}
 	}

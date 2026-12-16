@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/pkg/nodeauth"
 )
 
@@ -82,7 +81,7 @@ func (r *httpEmailMessageMapRepository) RemoveWarmupBody(ctx context.Context, re
 		return false, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound && !config.PostgresMessageBodies() {
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 		return false, nil
 	}
 	if resp.StatusCode != http.StatusNoContent {
@@ -150,17 +149,26 @@ func (r *httpEmailMessageMapRepository) AdmitArrival(ctx context.Context, data E
 		return fmt.Errorf("arrival admission: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.Request == nil || resp.Request.URL.String() != req.URL.String() || resp.Request.Method != req.Method {
+		return ErrArrivalAdmissionUnconfirmed
+	}
+	acks := resp.Header.Values("X-Warmbly-Arrival-Durable")
+	if len(acks) == 1 && acks[0] == "" {
+		acks = nil
+	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		if len(acks) != 0 || len(resp.Header.Values("X-Warmbly-Arrival-Ownership-Lost")) != 0 {
+			return ErrArrivalAdmissionUnconfirmed
+		}
 		return ErrArrivalOutboxUnsupported
 	}
-	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("X-Warmbly-Arrival-Durable") == "" &&
-		resp.Request != nil && resp.Request.URL.String() == req.URL.String() && resp.Request.Method == req.Method {
+	if resp.StatusCode == http.StatusServiceUnavailable && len(acks) == 0 {
 		markers := resp.Header.Values("X-Warmbly-Arrival-Ownership-Lost")
 		if mailbox, parseErr := uuid.Parse(data.EmailID); parseErr == nil && mailbox != uuid.Nil && len(markers) == 1 && markers[0] == mailbox.String() {
 			return ErrArrivalMailboxOwnershipLost
 		}
 	}
-	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-Warmbly-Arrival-Durable") != proof {
+	if resp.StatusCode != http.StatusNoContent || len(acks) != 1 || acks[0] != proof || len(resp.Header.Values("X-Warmbly-Arrival-Ownership-Lost")) != 0 {
 		return &ControlPlaneHTTPError{Status: resp.StatusCode}
 	}
 	return nil

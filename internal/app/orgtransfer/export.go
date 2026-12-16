@@ -106,34 +106,7 @@ func (s *service) ExportTo(
 		blobs.addURL(url, "organizations", "avatar_url")
 	}
 
-	for i, t := range tables {
-		if t.Name == mailboxBodiesTable && archiveKey == nil {
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-		}
-
-		// Table coverage is compiled in, but an instance mid-migration may not
-		// have it yet. Skipping beats failing the whole export.
-		cols, err := s.repo.TableColumns(ctx, t.Name)
-		if err != nil {
-			return nil, fmt.Errorf("inspect %s: %w", t.Name, err)
-		}
-		if len(cols) == 0 {
-			continue
-		}
-
-		report(5+(i*80)/len(tables), "exporting "+t.Name)
-
-		entry, err := zw.Create(dataPath(t.Name))
-		if err != nil {
-			return nil, err
-		}
-		buf := bufio.NewWriterSize(entry, 256*1024)
-
+	writeTable := func(stream repository.ExportStream, t *Table, cols []repository.ColumnInfo) error {
 		mt := ManifestTable{
 			Name:  t.Name,
 			Group: t.Group,
@@ -155,7 +128,15 @@ func (s *service) ExportTo(
 		passthrough := len(t.Secrets) == 0 && len(t.Blobs) == 0 && len(t.ExcludeOnExport) == 0 && len(t.ExcludeJSONOnExport) == 0
 		bytea := byteaColumns(cols)
 
-		err = s.repo.StreamScoped(ctx, t.Name, t.Scope, orgID, func(row []byte) error {
+		var buf *bufio.Writer
+		err := stream(t.Name, t.Scope, func(row []byte) error {
+			if buf == nil {
+				entry, err := zw.Create(dataPath(t.Name))
+				if err != nil {
+					return err
+				}
+				buf = bufio.NewWriterSize(entry, 256*1024)
+			}
 			out := row
 			if !passthrough {
 				transformed, terr := s.exportRow(ctx, t, row, bytea, archiveKey, orgCipher, blobs)
@@ -174,14 +155,62 @@ func (s *service) ExportTo(
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if err := buf.Flush(); err != nil {
-			return nil, err
+		if buf == nil {
+			// Leave older archive layouts untouched when there are no sealed originals.
+			if t.Name == mailboxBodiesTable {
+				return nil
+			}
+			if _, err := zw.Create(dataPath(t.Name)); err != nil {
+				return err
+			}
+		} else if err := buf.Flush(); err != nil {
+			return err
 		}
 		manifest.Tables = append(manifest.Tables, mt)
-		if t.Name == oauthAppsTable && mt.Rows > 0 {
-			manifest.FormatVersion = models.OrgTransferFormatVersion
+		if mt.Rows > 0 {
+			switch t.Name {
+			case oauthAppsTable:
+				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionOAuthApps)
+			case mailboxBodiesTable:
+				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionMailboxBodies)
+			}
+		}
+		return nil
+	}
+
+	var originalCols []repository.ColumnInfo
+	if archiveKey != nil && slices.Contains(groups, models.OrgDataGroupInbox) {
+		originalCols, err = s.repo.TableColumns(ctx, mailboxBodiesTable)
+		if err != nil {
+			return nil, fmt.Errorf("inspect %s: %w", mailboxBodiesTable, err)
+		}
+	}
+	for i, t := range tables {
+		if t.Name == mailboxBodiesTable {
+			continue
+		}
+		cols, err := s.repo.TableColumns(ctx, t.Name)
+		if err != nil {
+			return nil, fmt.Errorf("inspect %s: %w", t.Name, err)
+		}
+		if len(cols) == 0 {
+			continue
+		}
+		report(5+(i*80)/len(tables), "exporting "+t.Name)
+		err = s.repo.WithExportSnapshot(ctx, orgID, func(stream repository.ExportStream) error {
+			if err := writeTable(stream, t, cols); err != nil {
+				return err
+			}
+			// A concurrent deletion must affect both the inbox row and its sealed original together.
+			if t.Name == "unibox_emails" && len(originalCols) > 0 {
+				return writeTable(stream, TableByName[mailboxBodiesTable], originalCols)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 

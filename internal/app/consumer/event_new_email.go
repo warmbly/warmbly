@@ -45,15 +45,6 @@ func (s *JobsService) HandleNewEmail(ctx context.Context, e *models.JobEventNewE
 
 var errWarmupVerification = errors.New("warmup verification unavailable")
 
-func (s *JobsService) discardArrivalBody(ctx context.Context, e *models.JobEventNewEmail) error {
-	if bodies, ok := s.ArrivalOutbox.(interface {
-		DiscardArrivalBody(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error
-	}); ok {
-		return bodies.DiscardArrivalBody(ctx, e.UserID, e.Message.EmailID, e.Message.ID)
-	}
-	return nil
-}
-
 func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewEmail) error {
 	// Drop malformed events rather than dereferencing nil: this handler runs on
 	// the shared consumer, so one bad payload would otherwise panic the process
@@ -101,26 +92,26 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 	if report, err := s.isWarmupReport(ctx, e); err != nil {
 		return fmt.Errorf("%w: %w", errWarmupVerification, err)
 	} else if report {
-		return s.discardArrivalBody(ctx, e)
+		return nil
 	}
 
 	// A placement test's copies are the seeds' business; the sender's own
 	// sent copy of each stays out of its unibox.
 	if s.PlacementRepo != nil && e.Message.Folder == models.FolderSent && e.Message.MessageID != "" {
 		if probe, perr := s.PlacementRepo.IsProbeSentCopy(ctx, e.Message.EmailID, e.Message.MessageID); perr == nil && probe {
-			return s.discardArrivalBody(ctx, e)
+			return nil
 		}
 	}
 
 	if s.isExternalWarmup(ctx, e) {
-		return s.discardArrivalBody(ctx, e)
+		return nil
 	}
 
 	// A pool-linked mailbox is warmup-only: everything else is dropped unread.
 	if s.PoolLinkRepo != nil {
 		if linked, lerr := s.PoolLinkRepo.GetMailboxByAccount(ctx, e.Message.EmailID); lerr == nil && linked != nil {
 			log.Debug().Str("email_account_id", e.Message.EmailID.String()).Msg("dropping non-warmup mail for pool-linked mailbox")
-			return s.discardArrivalBody(ctx, e)
+			return nil
 		}
 	}
 

@@ -3,6 +3,7 @@ package wmail
 import (
 	"bytes"
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/config"
@@ -10,6 +11,9 @@ import (
 )
 
 func (c *WMail) StoreBody(ctx context.Context, emailMessageID uuid.UUID, data *emsg.EmailBlob) error {
+	if c.Storage == nil {
+		return errors.New("mailbox body storage unavailable")
+	}
 	bytedata, err := data.EncodeBinary()
 	if err != nil {
 		return err

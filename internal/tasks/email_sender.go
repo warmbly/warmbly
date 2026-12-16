@@ -35,9 +35,7 @@ type EmailMessage struct {
 	Tracking       *models.TrackingInfo
 	WarmupToken    string
 	UnsubscribeURL string
-	// Attachments are file refs (S3 key + metadata). The worker fetches the
-	// bytes from object storage at send time. Refs travel inside the S3 body
-	// blob, never the Avro Kafka event.
+	// Only references travel in the body payload. Attachment bytes stay in object storage.
 	Attachments []models.AttachmentRef
 	// ManualPlanAllowance is the workspace's plan-based unibox recipients in
 	// 24 hours; 0 means no plan bound.
@@ -76,6 +74,8 @@ var ErrWorkerUnconfirmed = errors.New("the mailbox's sending worker could not be
 var ErrSendDispatchUnknown = errors.New("the send was not confirmed as queued and may already be on its way to a worker")
 
 var ErrWarmupDispatchDeferred = errors.New("the warmup send was not published and has already been rescheduled")
+
+var errDispatchReleased = errors.New("the unpublished dispatch reservation was released")
 
 type emailSender struct {
 	emailRepo repository.EmailRepository
@@ -206,6 +206,18 @@ func (s *emailSender) Send(ctx context.Context, taskID uuid.UUID, msg EmailMessa
 
 	// Publish send email event to worker
 	if err := s.publisher.PublishSendEmail(ctx, *workerID, params); err != nil {
+		if errors.Is(err, events.ErrDispatchNotStored) {
+			// Warmup settles preparation failures through its existing atomic refund path.
+			if msg.IsWarmup {
+				return err
+			}
+			releaseCtx, cancel := failurePathContext(ctx)
+			defer cancel()
+			if releaseErr := s.admission.CancelOutbound(releaseCtx, taskID, account.ID, *workerID, nonce, err); releaseErr != nil {
+				return fmt.Errorf("%w: release unpublished reservation: %v", ErrSendDispatchUnknown, releaseErr)
+			}
+			return fmt.Errorf("%w: %w", errDispatchReleased, err)
+		}
 		return fmt.Errorf("%w: %v", ErrSendDispatchUnknown, err)
 	}
 

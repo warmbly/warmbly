@@ -104,16 +104,6 @@ func (r *MessageBodyRepository) MailboxBody(ctx context.Context, org, mailbox, m
 	return emsg.DecodeBinary(bytes.NewReader(plain))
 }
 
-// DiscardArrivalBody releases an intentionally ignored arrival without removing a visible copy on replay.
-func (r *pgEmailMessageMapRepository) DiscardArrivalBody(ctx context.Context, user, mailbox, message uuid.UUID) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM mailbox_message_bodies b USING email_accounts a
-		WHERE a.user_id=$1 AND a.id=$2 AND b.organization_id=a.organization_id AND b.email_id=a.id AND b.id=$3
-		AND b.unfiled_since IS NOT NULL
-		AND NOT EXISTS (SELECT 1 FROM unibox_emails u WHERE u.email_id=b.email_id AND u.id=b.id)
-		AND NOT EXISTS (SELECT 1 FROM warmup_received wr WHERE wr.email_account_id=b.email_id AND wr.internal_id=b.id)`, user, mailbox, message)
-	return err
-}
-
 func sentMessageDigest(raw string) []byte {
 	id := strings.Trim(strings.TrimSpace(raw), "<>")
 	if id == "" {
@@ -143,7 +133,7 @@ func (r *pgEmailMessageMapRepository) RemoveWarmupBody(ctx context.Context, req 
 	return tag.RowsAffected() > 0, err
 }
 
-// Hidden copies can outlive a provider move, a lost removal command or their delivery evidence.
+// Ignored arrivals and hidden copies stay recoverable until their last replay retires.
 func (r *warmupRepository) pruneUnfiledBodies(ctx context.Context, mailDays int) (int64, error) {
 	return DeleteInBatches(ctx, r.db, "mailbox_message_bodies", `
 		SELECT b.ctid FROM email_accounts a
@@ -156,5 +146,6 @@ func (r *warmupRepository) pruneUnfiledBodies(ctx context.Context, mailDays int)
 				AND NOT EXISTS (SELECT 1 FROM sync_arrival_outbox o WHERE o.user_id=a.user_id AND o.email_id=a.id AND o.id=m.id AND o.stage=0)
 			LIMIT $1
 		) b
+		WHERE EXISTS (SELECT 1 FROM mailbox_message_bodies WHERE unfiled_since IS NOT NULL)
 		LIMIT $1`, mailDays)
 }

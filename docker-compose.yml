@@ -410,6 +410,7 @@ services:
       <<: *selfhost-env
       API_HOST: "0.0.0.0:8080"
       GIN_MODE: release
+      DB_MIGRATIONS_ON_START: ${DB_MIGRATIONS_ON_START:-true}
       # To reach Warmbly from another machine, set PUBLIC_HOST=<ip-or-domain> in
       # .env and every URL below derives from it. Or set each URL explicitly.
       APP_URL: ${APP_URL:-http://${PUBLIC_HOST:-localhost}:5173}
