@@ -53,7 +53,7 @@ Realtime fanout is a separate channel: backend and consumer publish JSON events 
 
 Mailbox sync is pull-based with push as a shortcut. Each worker runs a sync loop per mailbox it holds and gives it a full check of every followed folder every 15 to 60 minutes, scaled by how many mailboxes the workspace holds against its plan. When the provider announces changes, the worker is woken instead: an IMAP mailbox holds its INBOX in `IDLE` on a second connection inside the worker, Microsoft Graph posts change notifications to the backend, and Gmail publishes watch notifications to Cloud Pub/Sub, which pushes them to the backend (or, where Pub/Sub cannot reach the backend, the consumer pulls them). The backend or consumer then sends `SYNC_WAKE` on the holding worker's `w.<uuid>` topic and within seconds the worker checks the folders a change signal covers (inbox and junk, or the Gmail history); the other folders wait for the timed pass. A mailbox with no live signal gets the same narrow check every 5 minutes. The full check stays on as the safety net. See [realtime mailbox sync](./mailbox-push.mdx).
 
-Message bodies use the EMSG format. The [storage setting](./configuration.mdx#switch-message-bodies-to-postgres) selects the blob store or Postgres for new bodies. Selecting Postgres also starts an automatic [copy of existing inbox originals](./data-control.mdx#copy-existing-inbox-messages). Attachments, images and source files stay in the blob store.
+Warmbly stores text and HTML in EMSG format. New installations use Postgres immediately. On upgrades, the elected backend [copies existing inbox originals](./data-control.mdx#copy-existing-inbox-messages) in the background. New writes [switch automatically](./configuration.mdx#switch-message-bodies-to-postgres) once the preceding release can read both stores. Attachments, images and source files stay in the blob store.
 
 ### Background loops across replicas
 
@@ -69,9 +69,9 @@ A single backend wins the lock at boot and runs everything, as before. During a 
 
 | Store | Purpose |
 |-------|---------|
-| Postgres | Users, organizations, campaigns, mailboxes, workers, credentials, warmup state, per-organization encrypted DEKs, message-ID maps, Gmail history IDs and optional message bodies |
+| Postgres | Users, organizations, campaigns, mailboxes, workers, credentials, warmup state, per-organization encrypted DEKs, message-ID maps, Gmail history IDs and encrypted message bodies |
 | Redis | Caching (including decrypted DEKs), rate limiting, realtime bridge, ephemeral state |
-| Blob store | Attachments, images and default message storage on the filesystem or in an S3-compatible bucket |
+| Blob store | Attachments, images, file-backed messages and retained originals on the filesystem or in an S3-compatible bucket |
 | Master key | Root of trust for envelope encryption; local AES key or AWS KMS |
 
 ## Encryption model
@@ -97,7 +97,7 @@ The fleet is pull-based. A node joins by running one command with the instance j
 3. The backend returns a node id, the config rendered from its own environment, and the version to run. The script writes `/etc/warmbly/node.env`, installs a systemd service and an update timer, and starts the node container.
 4. The node subscribes to the event bus topic named for its id and heartbeats, pacing its own beat at a third of `models.NodeLivenessWindow` from the value the server returns.
 
-The heartbeat reply carries one instruction: what to run. That is `desired_version`, optionally pinned to an image by `desired_digest`, and `env_revision`, the revision of the env the control plane would render for the node now. The node writes them to files and a systemd timer pulls and restarts, so the process being replaced is never the process doing the replacing. An empty `desired_version` means "no opinion", never "downgrade to nothing".
+The heartbeat reply tells the worker whether to store new message bodies in Postgres. It also carries `desired_version`, optionally pinned to an image by `desired_digest`, and `env_revision`, the revision of the env the control plane would render for the node now. The node writes them to files and a systemd timer pulls and restarts, so the process being replaced is never the process doing the replacing. An empty `desired_version` means "no opinion", never "downgrade to nothing".
 
 The machine needs no inbound port, no SSH key and no cloud account. A worker does need outbound access to mail servers on `465`, `587` and `993` (and `143` where a mailbox uses STARTTLS IMAP). Many cloud providers block outbound `25` and `465` on new servers until asked; a worker that learns its `465` is blocked reports it on every heartbeat, and it shows on the worker's page in the admin panel (the **Has node error** filter finds it). There is no restart, logs, reboot or uninstall action in the dashboard, because nothing reaches into a machine. The operator surface is `warmblyctl fleet` (join-token, list, show, remove, pin, version, channel, rollout, env-status) and the admin panel's Fleet section.
 

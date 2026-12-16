@@ -18,8 +18,23 @@ func KMSProvider() string { return providerOr("KMS_PROVIDER", "aws") }
 // Default s3.
 func BlobProvider() string { return providerOr("BLOB_PROVIDER", "s3") }
 
-// PostgresMessageBodies enables database writes and the inbox backfill. Both formats remain readable.
-func PostgresMessageBodies() bool { return providerOr("MESSAGE_BODY_STORE", "blob") == "postgres" }
+// Auto uses the shared rollout decision. Workers learn it from the backend heartbeat.
+var messageBodiesReady atomic.Bool
+
+func SetMessageBodiesReady(ready bool) { messageBodiesReady.Store(ready) }
+
+func MessageBodyStore() string { return providerOr("MESSAGE_BODY_STORE", "auto") }
+
+// A worker can advertise support and a backend can copy history before database-only writes.
+func SupportsPostgresMessageBodies() bool {
+	mode := MessageBodyStore()
+	return mode == "auto" || mode == "postgres"
+}
+
+func PostgresMessageBodies() bool {
+	mode := MessageBodyStore()
+	return mode == "postgres" || (mode == "auto" && messageBodiesReady.Load())
+}
 
 // EventBusProvider returns the selected event bus ("kafka" | "nats").
 // Default kafka.

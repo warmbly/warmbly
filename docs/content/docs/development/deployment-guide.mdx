@@ -765,7 +765,7 @@ Nothing else in the config needs a credential either. An instance running `KMS_P
 
 `/etc/warmbly/node.local.env`, next to the generated file, is created once and never rewritten, and the container reads it second. Anything you add there survives a re-join and wins over the generated value.
 
-`BLOB_PROVIDER=filesystem` does not survive a fleet. A worker reads the message body the backend wrote, so the two need the same storage with permissions that let both reach it, and a node on another machine has neither. The join script creates and mounts `BLOB_FS_ROOT` so the node starts, and warns you, but sends will fail when the worker cannot read the body. Use `BLOB_PROVIDER=s3` with a bucket both sides can reach before running nodes off-host.
+Before running workers off-host, set `BLOB_PROVIDER=s3` with a bucket the control plane can reach. Workers need shared access to attachments, file-backed messages and sends still in flight, even when new bodies use Postgres. The join script warns if you use `filesystem` and mounts `BLOB_FS_ROOT` locally. That directory only works if it points to the same files with the right permissions on every machine.
 
 <Mermaid
   chart={`
@@ -881,7 +881,7 @@ docker compose -p warmbly exec -T postgres pg_dump -U warmbly warmbly_dev > back
 ```
 
 1. **Postgres**, with the command above
-2. **The `blobs` volume**, which holds uploads and stored message bodies on the filesystem provider
+2. **The `blobs` volume**, which holds uploads and file-backed originals on the filesystem provider
 3. **Your `.env`**, above all the two encryption keys
 
 <Callout type="warn" title="A database backup without the keys is unreadable">

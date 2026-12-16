@@ -34,14 +34,15 @@ import (
 const DefaultInterval = 90 * time.Second
 
 type Config struct {
-	LogToken           string
-	WarmupSendProtocol int
-	SyncWakeProtocol   int
-	NodeID             uuid.UUID
-	Role               models.NodeRole
-	Name               string
-	Region             string
-	Address            string
+	LogToken             string
+	WarmupSendProtocol   int
+	OnMessageBodiesReady func(bool)
+	SyncWakeProtocol     int
+	NodeID               uuid.UUID
+	Role                 models.NodeRole
+	Name                 string
+	Region               string
+	Address              string
 	// CapacityTarget is meaningful for workers only. Zero leaves the control
 	// plane's stored/default target unchanged.
 	CapacityTarget float64
@@ -292,6 +293,9 @@ func (a *Agent) beatWith(ctx context.Context, booted, stopping bool, missing []u
 		return nil
 	}
 	a.reloadsByID.Store(reply.ReloadsByID)
+	if !stopping && a.cfg.OnMessageBodiesReady != nil {
+		a.cfg.OnMessageBodiesReady(reply.PostgresMessageBodies)
+	}
 	a.applyTarget(reply.DesiredVersion)
 	a.applyDigest(reply.DesiredVersion, reply.DesiredDigest)
 	a.applyEnvRevision(reply.EnvRevision)

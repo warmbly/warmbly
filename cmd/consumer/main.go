@@ -41,6 +41,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/pipedrive"
 	"github.com/warmbly/warmbly/internal/app/replyclassify"
 	"github.com/warmbly/warmbly/internal/app/salesforce"
+	"github.com/warmbly/warmbly/internal/app/settings"
 	warmupapp "github.com/warmbly/warmbly/internal/app/warmup"
 	"github.com/warmbly/warmbly/internal/app/webhook"
 	workerapp "github.com/warmbly/warmbly/internal/app/worker"
@@ -111,6 +112,7 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Println("Database schema ready")
+	settings.StartMessageBodies(ctx, primaryDB)
 
 	// Redis
 	primaryRedis, err := cfg.LoadPrimaryRedisEndpoint(ctx)

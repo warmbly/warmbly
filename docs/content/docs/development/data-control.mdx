@@ -19,8 +19,8 @@ Every store's location is one variable in `.env`. Compose reads a source startin
 
 | Variable | Holds | Default |
 |---|---|---|
-| `WARMBLY_PG_DATA` | Organizations, users, mailboxes, contacts, campaigns, audit trail and optional Postgres message bodies | `<data root>/postgres` |
-| `WARMBLY_BLOBS` | Attachments, avatars, logos, email body images and bodies stored with the default provider | `<data root>/blobs` |
+| `WARMBLY_PG_DATA` | Organizations, users, mailboxes, contacts, campaigns, audit trail and encrypted message bodies | `<data root>/postgres` |
+| `WARMBLY_BLOBS` | Attachments, avatars, logos, email body images and file-backed messages | `<data root>/blobs` |
 | `WARMBLY_NATS_DATA` | The event bus's JetStream state | `<data root>/nats` |
 | `WARMBLY_REDIS_DATA` | Cache and rate-limit counters. Disposable | `<data root>/redis` |
 | `WARMBLY_WORKER_STATE` | A worker's own id and sync cursors. Disposable | `<data root>/worker` |
@@ -61,18 +61,18 @@ A remote worker cannot see files on the control-plane host's local disk. Use sha
 
 ### Message bodies
 
-By default the blob provider holds the full plain-text and HTML parts. With [`MESSAGE_BODY_STORE=postgres`](./configuration.mdx#switch-message-bodies-to-postgres), the primary database holds new originals encrypted under the workspace data key. Sync keeps up to 512 KiB per part in either store. Large supported messages stay in Postgres. Attachments, images and existing objects keep their original locations.
+New installations store plain text and HTML in Postgres, encrypted under the workspace data key. On upgrades, [automatic storage selection](./configuration.mdx#switch-message-bodies-to-postgres) keeps new writes compatible with the previous release while copying inbox history. Sync keeps up to 512 KiB per part in either store. Attachments, images and existing files stay in the blob store.
 
 - `outbound_message_bodies` holds one payload per send reservation. Warmbly removes the payload when the attempt settles or the reservation ends. An uncertain outcome keeps its payload through reconciliation.
-- `mailbox_message_bodies` holds each synchronized copy separately from the inbox preview and searchable text. The backend saves it with the provider mapping and delivery event in one transaction. Finishing delivery leaves the original available for reading and forwarding. Removing an inbox row removes its Postgres body. Hidden and ignored copies remain protected during delivery and verification retries. The retention sweep removes unfiled originals after the mailbox's warmup mail retention period and the last pending retry.
+- `mailbox_message_bodies` holds each synchronized copy separately from the inbox preview and searchable text. The backend saves it with the provider mapping and delivery event in one transaction. Finishing delivery leaves the original available for reading and forwarding. Removing an inbox row deletes its Postgres body unless delivery or verification can still replay it. Hidden and ignored copies remain protected during delivery and verification retries. The retention sweep removes unfiled originals after the mailbox's warmup mail retention period and the last pending retry.
 
 Back up the database, keys and blob store together, even after switching. New Postgres bodies have no duplicate in the blob store. A [workspace archive](../guides/workspace-export-import.mdx) can carry visible Postgres originals in the Inbox group when you include credentials and supply an export passphrase. Pending delivery, hidden warmup copies, live dispatches and the copy queue stay on the source instance.
 
 ### Copy existing inbox messages
 
-When you [enable Postgres storage](./configuration.mdx#switch-message-bodies-to-postgres), one backend automatically copies existing inbox originals from the filesystem or bucket. It validates each file, encrypts the original text and HTML under the workspace key and leaves the source file untouched. It never resends mail, calls an AI model or recreates missing originals from previews. Attachments, images, temporary unfiled copies and sends already in flight keep their existing storage and lifetimes.
+On the first upgrade in [automatic mode](./configuration.mdx#switch-message-bodies-to-postgres), the elected backend copies existing inbox originals from the filesystem or bucket. It validates each file, encrypts the original text and HTML under the workspace key and leaves the source file untouched. It never resends mail, calls an AI model or recreates missing originals from previews. Attachments, images, temporary unfiled copies and sends already in flight keep their existing storage and lifetimes.
 
-The backend processes up to 32 entries at a time and saves its place after each page. A restart or a change of leader resumes the scan. Messages that arrive as blobs during the switch or a pause join a local queue, even after the initial scan finishes. Switching the backend back to `blob` pauses the job. Keep enough space for both copies, database write-ahead logs and backups. Budget for one object read per original plus retries.
+The backend processes up to 32 entries at a time and saves its place after each page. A restart or a change of leader resumes the scan. Messages that arrive as blobs during the switch or a pause join a local queue, even after the initial scan finishes. Setting `MESSAGE_BODY_STORE=blob` pauses the job. Returning to `auto` resumes it. Keep enough space for both copies, database write-ahead logs and backups. Budget for one object read per original plus retries.
 
 Look for `mailbox body migration progress` in the backend logs. To check the scan and outstanding work, run these read-only queries on the primary database.
 

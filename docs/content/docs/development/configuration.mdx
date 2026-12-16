@@ -390,7 +390,7 @@ An empty `CREDENTIALS_ENCRYPTION_KEY` does not fail at boot. It disables sealing
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
 | `BLOB_PROVIDER` | `filesystem`, `s3`, or `brokered` (hold no bucket credential and ask the control plane to sign each operation; the bytes still travel directly). A joining node is given `brokered` automatically wherever the instance runs `s3` | `filesystem` under compose, `s3` for a bare binary | yes |
-| `MESSAGE_BODY_STORE` | `blob` uses the configured blob provider. `postgres` stores new plain-text and HTML bodies in the primary database and automatically copies existing inbox originals. See [the rollout order](#switch-message-bodies-to-postgres) | `blob` | yes |
+| `MESSAGE_BODY_STORE` | `auto` copies inbox history and switches new text and HTML writes to Postgres when rollback supports it. `blob` pauses copying and keeps new writes in file storage. `postgres` overrides the compatibility check. See [the upgrade sequence](#switch-message-bodies-to-postgres) | `auto` | Only for a manual override |
 | `BLOB_FS_ROOT` | Directory for file-backed bodies, attachments, avatars and email body images. The backend, the consumer and every worker on the host must share it | `/data/blobs` | yes |
 | `BLOB_BUCKET` | Bucket name when `BLOB_PROVIDER=s3` | unset | yes |
 | `BLOB_PUBLIC_BASE_URL` | Public base for the backend's `/public` route. Images placed in an email body are served from here, so it has to be an address a recipient's mail client can reach | derived | yes |
@@ -405,17 +405,21 @@ The attachment download proxy works with filesystem and S3-compatible stores and
 
 ### Switch message bodies to Postgres
 
-1. Leave `MESSAGE_BODY_STORE` unset or set to `blob`. The hosted migration job or the default self-host backend startup applies migration `000435` automatically. It adds empty tables and triggers without copying messages. Upgrade the backend, then consumers, workers and any separate `warmblyctl` used for workspace moves.
-2. Keep the default until every running service and every image you may roll back to can read both formats. Check database disk, write capacity and backup space for both existing and incoming mail. Keep the blob provider configured for earlier messages, attachments and images.
-3. Set `MESSAGE_BODY_STORE=postgres` on the backend and consumers, then on workers. Restart each service and refresh the environment of joined nodes. Workers use the internal API and need no database credentials. Check that their heartbeats now advertise send protocol 3. Until then, sends to protocol 2 workers still use blobs.
+Leave `MESSAGE_BODY_STORE` unset or use `auto`. The hosted migration job or the default self-host startup applies migration `000435`. The migration creates the schema. The elected backend [copies existing inbox originals](./data-control.mdx#copy-existing-inbox-messages) separately, without removing source files. Allow space for both copies, database write-ahead logs and backups.
 
-The elected backend starts the [background copy](./data-control.mdx#copy-existing-inbox-messages) automatically when it runs with `postgres`. No separate command is needed. The inbox reads both stores throughout. The copy leaves source objects in place.
+- **New installation.** When Warmbly initializes a database with no migration history, it uses Postgres immediately.
+- **First upgrade from blob storage.** Upgrade the backend, consumers, workers and any separate `warmblyctl`. New mail still has a file copy that the preceding release can read. The elected backend records its release once it is listening. Restarting it, adding replicas or rerunning the migration does not switch writes.
+- **Next stable upgrade.** Once a newer stable backend confirms that the last registered backend also ran as the elected reader, it switches new writes automatically. Processes already running pick up the decision within a minute. Workers learn it on their next heartbeat. No environment refresh or mailbox reconnect is needed.
+
+If Warmbly cannot identify a previous compatible release, including after a rollback to a blob-only backend or on unstamped builds, it keeps writing blobs and copying inbox history. The automatic path assumes a rolling deployment with one previous release available for rollback. For longer rollback windows or mixed custom builds, keep `blob` until every reader and rollback image supports both stores.
+
+Workers only use the internal API. The backend records send protocol 3 when both ends can use Postgres. Protocol 2 workers still receive blob references. The inbox can read either store. Wait for Postgres writes before importing protected originals from a workspace archive.
 
 An upgraded worker that finds the Postgres arrival endpoint unavailable (HTTP 404 or 405) can store the body as a blob and request a durable receipt through the previous endpoint. A timeout, server error or missing receipt leaves the arrival unacknowledged.
 
 **Rolling back before activation.** If the database is clean at `000435` and you need to run v0.9.26 or v0.9.27, keep the upgraded Compose definition and set `DB_MIGRATIONS_ON_START=false` on that backend. Their startup migrators know versions through `000432` and `000433` respectively. With startup migrations disabled, both check that the database is ready and accept the newer schema. If you use an older Compose file, pass the variable explicitly in the backend's `environment`. Restore the self-host default of `true` for the next upgrade unless you run a separate migration job. Never force a migration version or downgrade the schema.
 
-**Rolling back after activation.** Set `MESSAGE_BODY_STORE=blob` and restart the same services to pause copying and send new writes to the blob store. The checkpoint, pending work, Postgres bodies and queued references survive. Switching back to `postgres` resumes the copy. Keep a release that reads both formats, the schema, organization keys and blob store. Releases through v0.9.27 cannot read Postgres-only originals. See [message storage and backups](./data-control.mdx#message-bodies).
+**After activation**, keep a release that reads both formats, the schema, organization keys and blob store. Releases through v0.9.27 cannot read Postgres-only originals. To pause copying and write new bodies to files, set `MESSAGE_BODY_STORE=blob` across backend, consumer and workers and restart those services. The checkpoint, pending work, stored bodies and queued references survive. Returning to `auto` resumes copying. Use `postgres` only if you have verified every running and rollback image can read both formats. See [message storage and backups](./data-control.mdx#message-bodies).
 
 ## Event bus
 

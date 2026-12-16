@@ -100,7 +100,7 @@ type WMail struct {
 
 	Cache                     *cache.Cache
 	Storage                   storage.Store
-	postgresBodies            bool
+	usePostgresBodies         func() bool
 	EmailMessageMapRepository repository.EmailMessageMapRepository
 	SyncContext               repository.SyncContextRepository
 	CipherService             cipher.CipherService
@@ -196,7 +196,7 @@ func NewWMail(
 
 		Cache:                     cache,
 		Storage:                   storage,
-		postgresBodies:            config.PostgresMessageBodies(),
+		usePostgresBodies:         config.PostgresMessageBodies,
 		EmailMessageMapRepository: emailMessageMapRepository,
 		SyncContext:               syncContext,
 		CipherService:             cipherService,

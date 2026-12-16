@@ -18,7 +18,7 @@ func (m *Manifest) checkMailboxBodyImport(groups []models.OrgDataGroup, unlocked
 	}
 	for _, table := range m.Tables {
 		if table.Name == mailboxBodiesTable && table.Rows > 0 {
-			return errors.New("To restore original inbox messages, enable Postgres message storage on the destination after upgrading all readers. You can also leave Inbox out of the import.")
+			return errors.New("This destination still writes message bodies to the blob store. Retry once it switches to Postgres, or leave Inbox out of the import.")
 		}
 	}
 	return nil

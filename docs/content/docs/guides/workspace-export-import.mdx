@@ -95,9 +95,9 @@ The data is split into groups. Every export includes **Workspace**; the rest are
 
 [CompanyEnrich](./companyenrich.mdx) connections travel with integrations, and their encrypted API keys travel only when credentials are included. The contact fields filled by enrichment travel with contacts. On-demand queries add no saved import or background job to restart.
 
-To move full text and HTML stored in [Postgres](../development/data-control.mdx#message-bodies), select **Inbox**, include credentials and enter the same passphrase on import. The destination must have [Postgres message storage enabled](../development/configuration.mdx#switch-message-bodies-to-postgres) to restore these originals. You can omit Inbox or import without credentials to keep using blob storage. Without the passphrase, previews and searchable text still travel.
+To move full text and HTML stored in [Postgres](../development/data-control.mdx#message-bodies), select **Inbox**, include credentials and enter the same passphrase on import. Wait until the destination [switches to Postgres automatically](../development/configuration.mdx#switch-message-bodies-to-postgres) before restoring these originals. To import sooner, omit Inbox or import without credentials. Without the passphrase, previews and searchable text still travel.
 
-If you recently switched to Postgres, [check the background copy](../development/data-control.mdx#copy-existing-inbox-messages) before exporting. The archive includes only originals already in Postgres when the export starts. The copy queue stays on the source instance. Any remaining file-backed originals require the source blob store or a full-instance backup.
+If you recently upgraded, [check the background copy](../development/data-control.mdx#copy-existing-inbox-messages) before exporting. The archive includes only originals already in Postgres when the export starts. The copy queue stays on the source instance. Any remaining file-backed originals require the source blob store or a full-instance backup.
 
 An archive containing sealed Postgres originals uses format version 3. Older releases refuse it before writing any rows. An archive without these originals keeps format 1, or format 2 if it carries the workspace's OAuth apps.
 

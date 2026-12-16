@@ -65,6 +65,15 @@ BEGIN
         IF NOT FOUND AND EXISTS (SELECT 1 FROM admin_settings WHERE key = 'unibox.mailbox_body_backfill') THEN
             INSERT INTO mailbox_body_backfill(id) VALUES (NEW.id) ON CONFLICT DO NOTHING;
         END IF;
+    ELSIF EXISTS (SELECT 1 FROM sync_arrival_outbox o
+                  WHERE o.user_id = OLD.user_id AND o.email_id = OLD.email_id AND o.id = OLD.id AND o.stage = 0)
+       OR EXISTS (SELECT 1 FROM unibox_pending_emails p
+                  WHERE p.email_account_id = OLD.email_id AND p.id = OLD.id) THEN
+        -- Replaying delivery can refile the same message without supplying its original again.
+        UPDATE mailbox_message_bodies b SET unfiled_since = now()
+        FROM email_accounts a
+        WHERE b.email_id = OLD.email_id AND b.id = OLD.id
+          AND a.id = b.email_id AND a.organization_id = b.organization_id;
     ELSE
         DELETE FROM mailbox_message_bodies b USING email_accounts a
         WHERE b.email_id = OLD.email_id AND b.id = OLD.id

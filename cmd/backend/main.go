@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/leadreview"
 	"github.com/warmbly/warmbly/internal/app/mailpush"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -446,6 +447,7 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	serving := make(chan struct{})
 
 	{
 
@@ -1333,10 +1335,12 @@ func main() {
 		// Idle unless a staged rollout was started; every replica may run it.
 		go fleetNodeService.RunRolloutLoop(ctx, 30*time.Second)
 		settingsRegistrar := settings.NewRegistrar(storageBackendRepo)
+		bodyReader := settings.PrepareMessageBodies(ctx, primaryDB, s3.Name())
+		settings.StartMessageBodies(ctx, primaryDB)
 		if err := settingsRegistrar.RegisterAll(ctx, []settings.Backend{
 			{Kind: "kms", Provider: kms.Name(), Display: kms.Name(), ReadOnly: true},
 			{Kind: "encrypted_keys", Provider: encryptedKeys.Name(), Display: encryptedKeys.Name(), ReadOnly: true},
-			{Kind: "blob", Provider: s3.Name(), Display: s3.Name(), ReadOnly: true},
+			{Kind: "blob", Provider: s3.Name(), Display: s3.Name(), Config: bodyReader, ReadOnly: true},
 			{Kind: "eventbus", Provider: "kafka", Display: "kafka", ReadOnly: true},
 		}); err != nil {
 			errs.CaptureException(err)
@@ -2553,7 +2557,10 @@ func main() {
 		// before bodies were indexed, so search covers the whole archive and not
 		// just new mail. Walks the table once, then returns.
 		elector.Go("unibox_body_backfill", uniboxService.StartBodyTextBackfill)
-		if config.PostgresMessageBodies() {
+		elector.Go("message_body_reader", func(ctx context.Context) {
+			settings.RecordMessageBodyReader(ctx, primaryDB, serving)
+		})
+		if config.SupportsPostgresMessageBodies() {
 			elector.Go("mailbox_body_backfill", uniboxService.StartMailboxBodyBackfill)
 		}
 
@@ -3264,6 +3271,10 @@ func main() {
 		log.Fatalf("TLS listener: %v", err)
 	}
 	servers := []*http.Server{srv}
+	srv.BaseContext = func(net.Listener) context.Context {
+		close(serving)
+		return context.Background()
+	}
 	if tlsSrv != nil {
 		servers = append(servers, tlsSrv)
 		if exp := servetls.Expiry(tlsSrv.TLSConfig); time.Until(exp) < 30*24*time.Hour {

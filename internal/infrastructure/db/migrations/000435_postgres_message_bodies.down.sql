@@ -8,7 +8,7 @@ $$;
 
 DROP TRIGGER sync_inbox_message_body ON unibox_emails;
 DROP FUNCTION sync_inbox_message_body();
-DELETE FROM admin_settings WHERE key = 'unibox.mailbox_body_backfill';
+DELETE FROM admin_settings WHERE key IN ('unibox.mailbox_body_backfill', 'unibox.message_body_rollout');
 DROP TABLE mailbox_body_backfill;
 DROP TRIGGER retire_outbound_message_body ON tasks;
 DROP FUNCTION retire_outbound_message_body();

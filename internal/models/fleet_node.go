@@ -182,4 +182,6 @@ type NodeHeartbeatReply struct {
 	EnvRevision string `json:"env_revision,omitempty"`
 	// ReloadsByID says this backend re-ships the mailboxes a beat names in MissingMailboxes.
 	ReloadsByID bool `json:"reloads_by_id,omitempty"`
+	// Omitted by blob-only backends, including during rollback.
+	PostgresMessageBodies bool `json:"postgres_message_bodies,omitempty"`
 }
