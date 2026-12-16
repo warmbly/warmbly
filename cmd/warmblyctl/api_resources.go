@@ -66,6 +66,7 @@ var apiSpecs = []apiSpec{
 	{name: "campaign stop", summary: "Stop the campaign", method: "POST", path: "/campaigns/{id}/stop"},
 	{name: "campaign logs", summary: "The campaign's send log", method: "GET", path: "/campaigns/{id}/logs", query: []string{"limit", "cursor"}},
 	{name: "campaign plan", summary: "Today's sending plan and every limit that decided it", method: "GET", path: "/campaigns/{id}/send-plan"},
+	{name: "campaign timezones", summary: "The campaign's leads by timezone", method: "GET", path: "/campaigns/{id}/lead-timezones"},
 	// Per-lead hold: park ONE contact's flow in THIS campaign without
 	// unsubscribing them or removing them from it. --data carries
 	// {"until": "<RFC 3339>", "reason": "..."}; no until holds with no end.
@@ -127,7 +128,7 @@ var apiSpecs = []apiSpec{
 	{name: "mailbox release", summary: "Put a held mailbox back into campaign sending", method: "POST", path: "/emails/{id}/release"},
 
 	// Unified inbox.
-	{name: "inbox list", summary: "List inbox messages", method: "GET", path: "/unibox", query: []string{"limit", "cursor", "address", "direction", "folder", "from", "subject", "unseen", "awaiting_reply", "since", "until"}},
+	{name: "inbox list", summary: "List inbox messages", method: "GET", path: "/unibox", query: []string{"limit", "cursor", "address", "direction", "folder", "from", "subject", "unseen", "awaiting_reply", "campaign_id", "contact_id", "since", "until"}},
 	{name: "inbox count", summary: "The unseen message count", method: "GET", path: "/unibox/count"},
 	{name: "inbox overview", summary: "Per-mailbox and per-tag inbox rollup", method: "GET", path: "/unibox/overview"},
 	{name: "inbox thread", summary: "One conversation thread", method: "GET", path: "/unibox/thread", query: []string{"thread_id", "email_id", "limit", "cursor"}},

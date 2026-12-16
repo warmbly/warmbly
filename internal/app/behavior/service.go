@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/warmbly/warmbly/internal/bitmask"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -165,6 +166,9 @@ type Resolved struct {
 	svc       *service
 	ctx       context.Context
 	cache     map[string]models.DailyPlan
+	// sent memoizes send counts per range for this Resolved's lifetime (one scheduling pass).
+	sent       map[[2]int64]int
+	warmupDays int
 }
 
 // PlanOn returns the plan for a local day. Today's plan is read from (and
@@ -172,6 +176,19 @@ type Resolved struct {
 // are rolled on the fly, since persisting a plan for a day the mailbox has not
 // reached yet would only freeze settings the customer may still change.
 func (r Resolved) PlanOn(day time.Time) models.DailyPlan {
+	if r.warmupDays > 0 {
+		cold := r
+		cold.warmupDays = 0
+		plan := cold.PlanOn(day)
+		if !bitmask.HasWeekday(uint8(r.warmupDays), day.Weekday()) {
+			plan.IsWorkingDay = false
+		} else if !plan.IsWorkingDay {
+			b := r.Behavior
+			b.Weekdays = r.warmupDays
+			plan = RollPlan(b, day)
+		}
+		return plan
+	}
 	key := day.Format("2006-01-02")
 	if r.cache == nil {
 		// A Resolved built without the constructor (NewStandalone, or a zero
@@ -211,6 +228,14 @@ func NewStandalone(b models.SendingBehavior, loc *time.Location) Resolved {
 	return Resolved{Enabled: b.Enabled, Behavior: b, Loc: loc, accountID: b.EmailAccountID}
 }
 
+// ForWarmup keeps the plan's hours and breaks while honoring explicitly chosen warmup days.
+func (r Resolved) ForWarmup(days int) Resolved {
+	if r.Enabled {
+		r.warmupDays = days
+	}
+	return r
+}
+
 // NextOpen is Resolved's binding of the package-level window search.
 func (r Resolved) NextOpen(from time.Time) (time.Time, models.DailyPlan, bool) {
 	return NextOpen(from, r.Loc, r.PlanOn)
@@ -223,6 +248,7 @@ func (s *service) Resolve(ctx context.Context, account *models.Email) Resolved {
 		svc:       s,
 		ctx:       ctx,
 		cache:     map[string]models.DailyPlan{},
+		sent:      map[[2]int64]int{},
 	}
 
 	b, err := s.profileFor(ctx, account.ID)
@@ -277,6 +303,7 @@ func (s *service) ResolveMany(ctx context.Context, accounts []models.Email) map[
 			svc:       s,
 			ctx:       ctx,
 			cache:     map[string]models.DailyPlan{},
+			sent:      map[[2]int64]int{},
 		}
 	}
 	return out
@@ -296,13 +323,20 @@ func (s *service) countSends(ctx context.Context, accountID uuid.UUID, from, to 
 	return s.behaviorRepo.CountSendsBetween(ctx, accountID, "campaign", from, to)
 }
 
-func (s *service) sentInRange(ctx context.Context, accountID uuid.UUID, from, to time.Time) int {
-	n, err := s.countSends(ctx, accountID, from, to)
+func (s *service) sentInRange(ctx context.Context, r Resolved, from, to time.Time) int {
+	key := [2]int64{from.UnixNano(), to.UnixNano()}
+	if n, ok := r.sent[key]; ok {
+		return n
+	}
+	n, err := s.countSends(ctx, r.accountID, from, to)
 	if err != nil {
 		// Fail closed on the count: an unknown spend is treated as the budget
 		// being fully consumed, which delays a send rather than over-sending
 		// from a mailbox whose real usage we could not read.
 		return unlimited
+	}
+	if r.sent != nil {
+		r.sent[key] = n
 	}
 	return n
 }
@@ -316,7 +350,7 @@ func (s *service) RemainingToday(ctx context.Context, r Resolved, at time.Time) 
 		return 0
 	}
 	from, to := s.localDayRange(at, r.Loc)
-	remaining := plan.DailyLimit - s.sentInRange(ctx, r.accountID, from, to)
+	remaining := plan.DailyLimit - s.sentInRange(ctx, r, from, to)
 	if remaining < 0 {
 		return 0
 	}
@@ -332,7 +366,7 @@ func (s *service) RemainingThisHour(ctx context.Context, r Resolved, at time.Tim
 		return 0
 	}
 	from, to := HourWindow(at, r.Loc)
-	remaining := plan.HourlyLimit - s.sentInRange(ctx, r.accountID, from, to)
+	remaining := plan.HourlyLimit - s.sentInRange(ctx, r, from, to)
 	if remaining < 0 {
 		return 0
 	}

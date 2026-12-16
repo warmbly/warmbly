@@ -1,0 +1,215 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Icon from '../components/Icon.astro';
+import CTA from '../components/CTA.astro';
+import SectionIntro from '../components/page/SectionIntro.astro';
+import Rule from '../components/page/Rule.astro';
+import Faq from '../components/page/Faq.astro';
+import Mark from '../components/scenes/social/Mark.astro';
+import FlowHeroScene from '../components/scenes/social/FlowHeroScene.astro';
+import AccountsScene from '../components/scenes/social/AccountsScene.astro';
+import LeadSearchScene from '../components/scenes/social/LeadSearchScene.astro';
+import ConversationScene from '../components/scenes/social/ConversationScene.astro';
+import LimitsScene from '../components/scenes/social/LimitsScene.astro';
+import { consentBases, socialActions, socialBranches, socialChannels, socialFaq, socialPrice } from '../lib/addons';
+
+// Behaviour and prices from docs/content/docs/guides/social.mdx, through lib/addons.ts.
+
+const searchFacts: [string, string][] = [
+  ['Start from a search you have', 'Paste a LinkedIn or Sales Navigator search address and its filters come with it.'],
+  ['Or describe who you want', 'The AI search builder turns a sentence into filters you can review. Each build is charged to the AI balance.'],
+  ['See who you already know', 'Every result shows the contact it matches, the campaigns they are in, and whether you have messaged them or they replied.'],
+  ['Emails, only when they verify', 'LinkedIn gives no address, so Find work emails looks one up. Only an address that verifies is charged and used.'],
+];
+
+const signIn: { t: string; d: string }[] = [
+  { t: 'Nothing you type is kept', d: 'A password, cookie, phone number or code goes to GraphKit, the partner that runs the connection, once, to sign in. Warmbly never stores it or writes it to a request log.' },
+  { t: 'A QR code where the network has one', d: 'WhatsApp and Telegram connect by scanning a code from the phone. LinkedIn, Instagram and Facebook sign in with a password or the account’s session cookie.' },
+  { t: 'A sign-in that fails costs nothing', d: 'If connecting fails, is cancelled or expires, the first month it charged is refunded in full. Reconnecting an account a network signed out is never charged.' },
+];
+
+const prices = [
+  { v: `$${socialPrice.standard}`, k: 'per account a month, on any channel' },
+  { v: `$${socialPrice.agency}`, k: 'per account on the Agency plan' },
+  { v: `$${socialPrice.agencyPro}`, k: 'per account on Agency Pro' },
+];
+
+const eyebrow = 'text-[34px] md:text-[44px] font-light tracking-[-0.04em] leading-none text-slate-400';
+const h2 = 'mt-5 text-[30px] md:text-[44px] font-medium tracking-[-0.04em] leading-[1.05] text-slate-900';
+const lead = 'mt-4 max-w-xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500';
+const fine = 'mt-4 max-w-xl text-[15px] leading-[1.6] text-slate-400';
+const link = 'group mt-5 inline-flex items-center gap-2 text-[17px] md:text-[18px] text-[color:var(--brand)] hover:text-[color:var(--brand-strong)]';
+---
+<Layout
+  title="LinkedIn Outreach and Cold Email in One Campaign | Warmbly"
+  description="Run LinkedIn, Instagram, WhatsApp, Telegram and Facebook steps in the same campaigns as your cold email, with every reply in one inbox. $49 per account."
+  markdown="/social.md"
+  breadcrumbs={[{ name: 'LinkedIn and social', href: '/social/' }]}
+>
+  <!-- HERO: copy, then a campaign canvas with social steps beside its emails. -->
+  <section class="container-page pt-14 md:pt-24">
+    <div class="text-[14px] text-slate-500">LinkedIn and social</div>
+    <h1 class="mt-4 max-w-4xl text-[40px] sm:text-[56px] md:text-[68px] font-medium tracking-[-0.05em] leading-[1.0] text-slate-900">
+      LinkedIn and email, in one sequence.
+    </h1>
+    <p class="mt-6 max-w-2xl text-[17px] md:text-[20px] leading-[1.5] text-slate-500">
+      Connect the accounts your team already prospects with and add social steps to the same campaign as your emails. A connection request after the first email, a message when it is accepted, and one inbox for every reply.
+    </p>
+    <div class="mt-9 flex flex-wrap items-center gap-3">
+      <a href="https://app.warmbly.com/auth/register" class="inline-flex h-11 items-center gap-2 rounded-full bg-slate-900 px-5 text-[15px] font-medium text-white transition-colors hover:bg-slate-800">
+        Get started <Icon name="arrowRight" size={14} />
+      </a>
+      <a href="https://docs.warmbly.com/guides/social/" class="inline-flex h-11 items-center rounded-full border border-slate-200 px-5 text-[15px] text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50">
+        Read the guide
+      </a>
+    </div>
+    <ul class="mt-8 flex flex-wrap items-center gap-2" aria-label="Supported channels">
+      {socialChannels.map((c) => (
+        <li class="inline-flex h-8 items-center gap-2 rounded-full pl-2 pr-3 text-[14px] text-slate-700 ring-1 ring-slate-200"><Mark channel={c.id} size={16} />{c.name}</li>
+      ))}
+    </ul>
+    <div class="mt-12 md:mt-16">
+      <FlowHeroScene />
+    </div>
+    <p class="mt-5 text-[14px] text-slate-400">Each step runs from an account on its own channel, and a contact stays on one account per channel for the whole campaign.</p>
+  </section>
+
+  <!-- STEPS: every action a step can run, and what a campaign can branch on. -->
+  <section class="container-page py-20 md:py-32">
+    <div class="grid gap-6 lg:grid-cols-[1fr_1fr] lg:items-end lg:gap-16">
+      <SectionIntro lead="Steps." title="Ten things an account can do for you." />
+      <p class="max-w-xl text-[16px] md:text-[18px] leading-[1.6] text-slate-500">A social step sits in the flow like an email does, with its own wait, its own versions to test and its own place in the analytics. Each channel offers the actions it supports.</p>
+    </div>
+    <dl class="mt-12 md:mt-14 grid gap-x-10 border-t border-slate-200 sm:grid-cols-2">
+      {socialActions.map(([k, v]) => (
+        <div class="grid gap-1 border-b border-slate-200 py-4 sm:grid-cols-[170px_1fr] sm:gap-5">
+          <dt class="text-[15px] font-medium text-slate-900">{k}</dt>
+          <dd class="text-[15px] leading-[1.55] text-slate-500">{v}</dd>
+        </div>
+      ))}
+    </dl>
+    <div class="mt-8 flex flex-wrap items-center gap-2">
+      <span class="mr-1 text-[14px] text-slate-400">Branch on</span>
+      {socialBranches.map((b) => (
+        <span class="inline-flex h-7 items-center rounded-full bg-emerald-50 px-3 text-[13.5px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200/80">{b}</span>
+      ))}
+    </div>
+    <a href="https://docs.warmbly.com/guides/sequences/#social-steps" class={link}>How social steps work<Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
+  </section>
+
+  <!-- ACCOUNTS: scene left, copy right. -->
+  <Rule />
+  <section class="container-page py-20 md:py-32">
+    <div class="grid items-end gap-10 lg:grid-cols-2 lg:gap-16">
+      <div class="lg:order-2 lg:pb-2">
+        <div class={eyebrow}>01</div>
+        <h2 class={h2}>Every account, with what it did today</h2>
+        <p class={lead}>Settings lists each connected account with its status, today’s invites, messages and visits against its limits, and what it is billed. When a network signs one out, it says so and reconnects without a charge.</p>
+        <p class={fine}>Already run accounts in GraphKit? Link that workspace instead. Its accounts appear here, your GraphKit plan bills them, and Warmbly charges nothing for them.</p>
+        <a href="https://docs.warmbly.com/guides/social/#connect-an-account" class={link}>Connecting an account<Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
+      </div>
+      <div class="lg:order-1"><AccountsScene /></div>
+    </div>
+  </section>
+
+  <!-- LEAD SEARCH: copy left, scene right. -->
+  <Rule />
+  <section class="container-page py-20 md:py-32">
+    <div class="grid items-end gap-10 lg:grid-cols-2 lg:gap-16">
+      <div class="lg:pb-2">
+        <div class={eyebrow}>02</div>
+        <h2 class={h2}>Search LinkedIn without leaving the lead finder</h2>
+        <p class={lead}>Choose LinkedIn as the source and search classic people search, Sales Navigator leads and accounts, or Recruiter, with the filters each one offers. Lead search is included with every LinkedIn account.</p>
+        <a href="https://docs.warmbly.com/guides/social/#search-linkedin-for-leads" class={link}>About LinkedIn search<Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
+      </div>
+      <div><LeadSearchScene /></div>
+    </div>
+    <div class="mt-14 grid gap-8 sm:grid-cols-2 lg:grid-cols-4 lg:gap-10">
+      {searchFacts.map(([t, d]) => (
+        <div class="border-t border-slate-200 pt-5">
+          <h3 class="text-[17px] font-medium tracking-[-0.01em] text-slate-900">{t}</h3>
+          <p class="mt-2 text-[15px] leading-[1.6] text-slate-500">{d}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <!-- CONVERSATIONS: scene left, copy right. -->
+  <Rule />
+  <section class="container-page py-20 md:py-32">
+    <div class="grid items-end gap-10 lg:grid-cols-2 lg:gap-16">
+      <div class="lg:order-2 lg:pb-2">
+        <div class={eyebrow}>03</div>
+        <h2 class={h2}>A LinkedIn reply stops the emails too</h2>
+        <p class={lead}>Messages from every connected account land in the unified inbox under Social, matched to the contact who has that handle. A reply on any channel counts as the contact’s reply: it is labelled like an email, and with Stop on reply on it ends their sequence on every channel.</p>
+        <p class={fine}>The same reply fires your reply branches, the team notification and the campaign.reply_received webhook, with the channel it came on. Message content is encrypted at rest with your workspace’s key.</p>
+        <a href="/inbox/" class={link}>The unified inbox<Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
+      </div>
+      <div class="lg:order-1"><ConversationScene /></div>
+    </div>
+  </section>
+
+  <!-- LIMITS: copy left, scene right, then the plain statement about risk. -->
+  <Rule />
+  <section class="container-page py-20 md:py-32">
+    <div class="grid items-end gap-10 lg:grid-cols-2 lg:gap-16">
+      <div class="lg:pb-2">
+        <div class={eyebrow}>04</div>
+        <h2 class={h2}>Each account keeps its own pace</h2>
+        <p class={lead}>Set a daily limit for every action a channel offers, a weekly invite limit on LinkedIn, and the hours and days the account works in its own time zone. A new account starts below its limits and ramps up over a few weeks.</p>
+        <p class={fine}>A limit above what the network tolerates for the account is refused. Automating an account still carries a risk of the network restricting it, and Warmbly asks you to accept that before an account connects. No setting removes it.</p>
+        <a href="https://docs.warmbly.com/guides/social/#account-settings" class={link}>Account settings<Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
+      </div>
+      <div><LimitsScene /></div>
+    </div>
+  </section>
+
+  <!-- CONSENT AND SIGN-IN: who a step may reach, and what happens to what you type. -->
+  <Rule />
+  <section class="container-page py-20 md:py-28">
+    <div class="grid gap-10 lg:grid-cols-[1fr_1.1fr] lg:gap-16">
+      <div>
+        <SectionIntro lead="Consent." title="WhatsApp, Telegram and Facebook reach only people who agreed." text="Before a step on one of those channels runs for a contact, the contact needs a consent basis recorded on that channel. One without it is passed over, or leaves the campaign, as the step says. LinkedIn and Instagram need none." />
+      </div>
+      <dl class="divide-y divide-slate-200 border-y border-slate-200 self-start">
+        {consentBases.map(([k, v]) => (
+          <div class="grid gap-1 py-3.5 sm:grid-cols-[190px_1fr] sm:gap-6">
+            <dt class="text-[15px] font-medium text-slate-900">{k}</dt>
+            <dd class="text-[15px] leading-[1.55] text-slate-500">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+    <div class="mt-16 grid gap-8 md:grid-cols-3 md:gap-10">
+      {signIn.map((s) => (
+        <div class="border-t border-slate-200 pt-5">
+          <h3 class="text-[17px] font-medium tracking-[-0.01em] text-slate-900">{s.t}</h3>
+          <p class="mt-2 text-[15px] leading-[1.6] text-slate-500">{s.d}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <!-- PRICE: one number per account, by plan. -->
+  <Rule />
+  <section class="container-page py-20 md:py-28">
+    <div class="grid gap-6 lg:grid-cols-[1.1fr_1fr] lg:items-end lg:gap-16">
+      <SectionIntro lead="Price." title="One price per account, whatever the channel." />
+      <p class="max-w-xl text-[16px] md:text-[18px] leading-[1.6] text-slate-500">Social accounts are an add-on to any plan. The first month is paid when you connect, and later months are collected with your purchased mailboxes in one charge. Removing an account stops its next charge.</p>
+    </div>
+    <div class="mt-12 grid grid-cols-1 gap-px border-y border-slate-200 bg-slate-200 sm:grid-cols-3">
+      {prices.map((p, i) => (
+        <div class={`bg-white py-6 pr-5 ${i ? 'sm:pl-5' : ''}`}>
+          <p class="text-[32px] md:text-[40px] font-light leading-none tracking-[-0.03em] text-slate-900 tabular-nums">{p.v}</p>
+          <p class="mt-3 max-w-[30ch] text-[14px] leading-snug text-slate-500">{p.k}</p>
+        </div>
+      ))}
+    </div>
+    <a href="/pricing/" class={link}>See every plan<Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
+  </section>
+
+  <Rule />
+  <Faq items={socialFaq} title="Social outreach, answered." />
+
+  <CTA photo="sheer-lavender" title="Add LinkedIn to the sequence you already run." description="Connect an account from Settings, add a social step, and every reply lands in the same inbox as your email." />
+</Layout>

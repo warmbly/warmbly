@@ -127,9 +127,9 @@ type projectedSender struct {
 	state    string
 	held     bool
 	heldTill *time.Time
-	cap      int // mailbox cap after the campaign limit and workspace risk
-	capLoss  int // sends the campaign limit took from the mailbox cap
-	riskLoss int
+	cap      int                 // mailbox cap after the campaign limit
+	capLoss  int                 // sends the campaign limit took from the mailbox cap
+	risk     models.OrgRiskState // workspace risk, applied after the ramp and graduation as stagedCap does
 	cold     repository.ColdRampState
 	hasCold  bool
 	health   models.WarmupHealthState
@@ -139,14 +139,23 @@ type projectedSender struct {
 	sentAll  int
 }
 
+// riskCut is what workspace risk takes from a cap, as stagedCap rounds it.
+func (p *projectedSender) riskCut(c int) int {
+	if m := p.risk.CapMultiplier(); m < 1 {
+		return max(0, c-max(1, int(float64(c)*m+0.5)))
+	}
+	return 0
+}
+
 // senderDay is one mailbox's day with the clamps that shaped it.
 type senderDay struct {
-	sends, warmup                                          int
-	graduation, other, health, spacing, behaviorLoss, held int
+	sends, warmup                                                      int
+	ramp, graduation, risk, other, health, spacing, behaviorLoss, held int
 }
 
 // warmupOnDay is the warmup mail a mailbox sends on its local day, while it
-// backs a live campaign or not, and the spans it is spread over.
+// backs this campaign or not, and the spans it is spread over. Only an
+// Automatic mailbox changes with the campaign.
 func warmupOnDay(p *projectedSender, localNoon time.Time, inCampaign bool) (int, []span) {
 	a := p.acct
 	if !a.IsWarmingActive() || p.state == models.EstimateSenderHealthHold {
@@ -155,16 +164,33 @@ func warmupOnDay(p *projectedSender, localNoon time.Time, inCampaign bool) (int,
 	if a.WarmupDays > 0 && !bitmask.HasWeekday(uint8(a.WarmupDays), localNoon.Weekday()) {
 		return 0, nil
 	}
+	bhv := p.bhv.ForWarmup(a.WarmupDays)
+	if bhv.Enabled && !bhv.PlanOn(behavior.PlanDateFor(localNoon, bhv.Loc)).IsWorkingDay {
+		return 0, nil
+	}
 	days := 0
 	if a.Warmup != nil {
 		days = max(0, int(localNoon.Sub(*a.Warmup).Hours()/24))
 	}
-	n := warmupramp.Target(true, a.WarmupBase, a.WarmupIncrease, a.WarmupMax, days, inCampaign)
+	n := warmupramp.Target(a.WarmupBase, a.WarmupIncrease, a.WarmupMax, days)
+	if inCampaign && a.WarmupAuto() {
+		// The cap already holds the other campaigns' share; a sending plan's daily target lowers it.
+		campaign := p.cap
+		if p.bhv.Enabled {
+			if cold := p.bhv.PlanOn(behavior.PlanDateFor(localNoon, p.bhv.Loc)); cold.IsWorkingDay && cold.DailyLimit < campaign {
+				campaign = cold.DailyLimit
+			}
+		}
+		n = warmupramp.Share(n, warmupramp.Load{CampaignPerDay: campaign, Slots: warmupramp.SlotsFor(&a, warmupPlan(bhv, localNoon))})
+	}
 	n = warmupramp.Apply(n, warmupramp.HealthVolumeMultiplier(p.health))
 	startMin, endMin := parseTimeOfDay(a.WarmupStartTime), parseTimeOfDay(a.WarmupEndTime)
-	if p.bhv.Enabled {
-		plan := p.bhv.PlanOn(behavior.PlanDateFor(localNoon, p.bhv.Loc))
-		startMin, endMin = plan.WorkStartMinute, plan.WorkEndMinute
+	if bhv.Enabled {
+		plan := bhv.PlanOn(behavior.PlanDateFor(localNoon, bhv.Loc))
+		startMin, endMin = max(startMin, plan.WorkStartMinute), min(endMin, plan.WorkEndMinute)
+		if endMin <= startMin {
+			return 0, nil
+		}
 	}
 	if startMin == 0 && endMin <= startMin {
 		startMin, endMin = defaultWarmupStartMinute, defaultWarmupEndMinute
@@ -184,8 +210,9 @@ func warmupOnDay(p *projectedSender, localNoon time.Time, inCampaign bool) (int,
 // projectSenderDay walks one mailbox through one campaign day. spans is the
 // campaign's sending time that day, already clipped to the start; rampStart is
 // when the mailbox's cold ramp starts climbing if it has not yet; today marks
-// the day that already has sends on the ledger.
-func projectSenderDay(p *projectedSender, spans []span, midnight, rampStart time.Time, today bool) senderDay {
+// the day that already has sends on the ledger; rampCap is the campaign ramp's
+// level that day, negative when the campaign has no ramp.
+func projectSenderDay(p *projectedSender, spans []span, midnight, rampStart time.Time, today bool, rampCap int) senderDay {
 	var d senderDay
 	noon := midnight.Add(12 * time.Hour)
 	// Warmup keeps running on the side, on every warmup day, on the same
@@ -198,14 +225,20 @@ func projectSenderDay(p *projectedSender, spans []span, midnight, rampStart time
 	c := p.cap
 	if p.held {
 		if p.heldTill == nil || !p.heldTill.Before(spans[len(spans)-1].to) {
-			d.held = c
+			d.risk = p.riskCut(c)
+			d.held = c - d.risk
 			return d
 		}
 		spans = clipSpans(spans, *p.heldTill)
 	}
 
+	if rampCap >= 0 && rampCap < c {
+		d.ramp = c - rampCap
+		c = rampCap
+	}
+
 	// Graduation: a warmed mailbox climbs from its starting volume.
-	if p.hasCold && p.cold.WarmupStartedAt != nil {
+	if p.hasCold && p.cold.CeilingApplies() {
 		start := rampStart
 		if p.cold.ColdRampStartedAt != nil {
 			start = *p.cold.ColdRampStartedAt
@@ -216,6 +249,8 @@ func projectSenderDay(p *projectedSender, spans []span, midnight, rampStart time
 			c = g
 		}
 	}
+	d.risk = p.riskCut(c)
+	c -= d.risk
 
 	// The mailbox's own clock: a behaviour profile's workday, or the 8am-8pm
 	// band in its own timezone when that differs from the campaign's.
@@ -300,7 +335,7 @@ func projectSenderDay(p *projectedSender, spans []span, midnight, rampStart time
 func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProjectionInput) (*models.CampaignEstimateResult, error) {
 	campaign := in.Campaign
 	if campaign == nil {
-		campaign = &models.Campaign{}
+		campaign = &models.Campaign{WarmupGraduation: true}
 	}
 	now := time.Now()
 	out := &models.CampaignEstimateResult{
@@ -326,7 +361,6 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 		}
 	}
 
-	riskMul := pass.risk.CapMultiplier()
 	senders := make([]*projectedSender, 0, len(in.Accounts))
 	otherPerDay := 0.0
 	for _, acct := range in.Accounts {
@@ -337,15 +371,9 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 			p.capLoss = p.cap - campaign.DailyLimit
 			p.cap = campaign.DailyLimit
 		}
-		if riskMul < 1 {
-			r := max(1, int(float64(p.cap)*riskMul+0.5))
-			if r < p.cap {
-				p.riskLoss = p.cap - r
-				p.cap = r
-			}
-		}
+		p.risk = pass.risk
 		p.cold = pass.coldRamp[acct.ID].WithKnownWarmup(acct.Warmup)
-		p.hasCold = p.cold.WarmupStartedAt != nil
+		p.hasCold = campaign.WarmupGraduation && p.cold.CeilingApplies()
 		h := s.healthFor(ctx, pass, acct.ID)
 		if h.known {
 			p.health = h.state
@@ -436,6 +464,15 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 		}
 		return total
 	}
+	// The campaign ramp advances once per sending day from today's settled
+	// level; rampSpent is whether that level has been sent at yet.
+	rampLevel, rampSpent := campaign.RampLevel, false
+	if campaign.RampEnabled {
+		usage := s.rampUsage(ctx, campaign)
+		settled := *campaign
+		projectRampLevel(&settled, now, usage)
+		rampLevel, rampSpent = settled.RampLevel, usage.SentToday
+	}
 	firstFull := -1
 	var lossOrg int
 	for i := 0; i < projectionExactDays; i++ {
@@ -453,21 +490,31 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 				everySpans = clipSpans(everySpans, start)
 			}
 		}
+		rampCap := -1
+		if campaign.RampEnabled {
+			if sendingExact[i] {
+				if rampSpent && !isToday {
+					rampLevel = nextRampLevel(rampLevel, campaign.RampStart, campaign.RampIncrement, campaign.RampCeiling)
+				}
+				rampSpent = true
+			}
+			rampCap = campaignRampCeiling(true, campaign.RampStart, campaign.RampIncrement, campaign.RampCeiling, rampLevel)
+		}
 		row := make([]senderDay, len(senders))
 		total, open, every := 0, 0, 0
 		for j, p := range senders {
-			row[j] = projectSenderDay(p, spans, mid, startDay, isToday)
+			row[j] = projectSenderDay(p, spans, mid, startDay, isToday, rampCap)
 			total += row[j].sends
 			warmupExact[i] += row[j].warmup
 			if p.hasCold {
 				unramped := *p
 				unramped.hasCold = false
-				open += projectSenderDay(&unramped, spans, mid, startDay, isToday).sends
+				open += projectSenderDay(&unramped, spans, mid, startDay, isToday, rampCap).sends
 			} else {
 				open += row[j].sends
 			}
 			if len(everySpans) > 0 {
-				every += projectSenderDay(p, everySpans, mid, startDay, isToday).sends
+				every += projectSenderDay(p, everySpans, mid, startDay, isToday, rampCap).sends
 			}
 		}
 		if room := roomOn(i); !pass.risk.BlocksSending() && room >= 0 && total > room && firstFull < 0 && !isToday && sendingExact[i] {
@@ -518,7 +565,8 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 			d := exact[firstFull][j]
 			first = d.sends
 			losses[models.EstimateBottleneckCampaignLimit] += p.capLoss
-			losses[models.EstimateBottleneckWorkspaceRisk] += p.riskLoss
+			losses[models.EstimateBottleneckCampaignRamp] += d.ramp
+			losses[models.EstimateBottleneckWorkspaceRisk] += d.risk
 			losses[models.EstimateBottleneckGraduation] += d.graduation
 			losses[models.EstimateBottleneckOtherCampaigns] += d.other
 			losses[models.EstimateBottleneckHealth] += d.health
@@ -568,7 +616,7 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 	biggest := 0
 	for _, kind := range []string{
 		models.EstimateBottleneckWorkspaceRisk, models.EstimateBottleneckHeld, models.EstimateBottleneckCampaignLimit,
-		models.EstimateBottleneckGraduation, models.EstimateBottleneckOtherCampaigns, models.EstimateBottleneckHealth,
+		models.EstimateBottleneckCampaignRamp, models.EstimateBottleneckGraduation, models.EstimateBottleneckOtherCampaigns, models.EstimateBottleneckHealth,
 		models.EstimateBottleneckSendingBehavior, models.EstimateBottleneckSpacing, models.EstimateBottleneckOrgDailyLimit,
 	} {
 		if losses[kind] > biggest {
@@ -651,7 +699,7 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 
 func fullCapacityEvidenceKnown(senders []*projectedSender) bool {
 	for _, p := range senders {
-		if p.hasCold && p.cold.WarmupStartedAt != nil && coldCeilingFor(p.cold, p.cap) < p.cap {
+		if p.hasCold && coldCeilingFor(p.cold, p.cap) < p.cap {
 			return false
 		}
 	}

@@ -1,0 +1,132 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import Icon from '../../components/Icon.astro';
+import CTA from '../../components/CTA.astro';
+import Rule from '../../components/page/Rule.astro';
+import Faq from '../../components/page/Faq.astro';
+import SectionIntro from '../../components/page/SectionIntro.astro';
+import { CHECKED_ON, CHECKED_ON_ISO, alternativesFor, competitor, competitors, warmbly, type Tool } from '../../lib/competitors';
+
+const tools: Tool[] = [warmbly, ...competitors];
+const shortRows: { key: keyof Tool['short']; label: string }[] = [
+  { key: 'from', label: 'Paid plans from' },
+  { key: 'pricedBy', label: 'Priced by' },
+  { key: 'mailboxes', label: 'Mailboxes' },
+  { key: 'warmup', label: 'Warmup' },
+  { key: 'openSource', label: 'Open source' },
+];
+
+const faq: [string, string][] = [
+  [
+    'What is the best cold email software?',
+    'It depends on what you need most. Warmbly suits teams that want open source, self-hosting, unlimited mailboxes and warmup with published pool rules, and agencies that want no per-client fee. Instantly and Saleshandy suit teams that want a large built-in B2B lead database. lemlist suits sequences that mix email with LinkedIn, calls and WhatsApp. Smartlead and Woodpecker suit agencies that want a long-established white-label setup. MailReach suits teams that only want warmup on top of their current tool.',
+  ],
+  [
+    'Is there an open-source alternative to Instantly or Smartlead?',
+    'Yes. Warmbly is open source under Apache 2.0. You can use the hosted service or self-host it with one command (curl -fsSL https://warmbly.com/install.sh | sh). Instantly, Smartlead, lemlist, Saleshandy, Woodpecker and MailReach are hosted only.',
+  ],
+  [
+    'Which cold email tools include unlimited mailboxes and warmup?',
+    'Warmbly, Instantly, Smartlead and Saleshandy include unlimited mailboxes and warmup on their paid plans (Smartlead tiers its warmup network by plan). lemlist includes lemwarm and unlimited senders on its Email plan. Woodpecker includes unlimited mailboxes and three warmups. MailReach charges per mailbox warmed.',
+  ],
+  [
+    'Which cold email tool is cheapest to start with?',
+    `Of these, Warmbly has the lowest entry price for a full cold email platform at $29 a month (or $23 billed yearly). The tools price on different units, emails a day or emails a month, contacts or users, so compare at the volume you actually plan to send. Prices checked on ${CHECKED_ON}.`,
+  ],
+];
+
+const pageJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'CollectionPage',
+  name: 'Cold email software compared',
+  url: 'https://warmbly.com/compare/',
+  dateModified: CHECKED_ON_ISO,
+  isPartOf: { '@id': 'https://warmbly.com#website' },
+  mainEntity: {
+    '@type': 'ItemList',
+    itemListElement: competitors.map((c, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      name: `Warmbly vs ${c.name}`,
+      url: `https://warmbly.com/compare/warmbly-vs-${c.slug}/`,
+    })),
+  },
+};
+---
+<Layout
+  title="Cold Email Software Compared for 2026 | Warmbly"
+  description="Warmbly, Instantly, Smartlead, lemlist, Saleshandy, Woodpecker and MailReach compared on price, mailboxes, warmup and self-hosting."
+  jsonLd={pageJsonLd}
+  markdown="/compare.md"
+  breadcrumbs={[{ name: 'Compare', href: '/compare/' }]}
+>
+  <section class="container-page pt-14 md:pt-24">
+    <div class="grid gap-8 lg:grid-cols-[1.2fr_1fr] lg:items-end lg:gap-16">
+      <div>
+        <div class="text-[14px] text-slate-500">Compare</div>
+        <h1 class="mt-4 text-[40px] sm:text-[52px] md:text-[64px] font-medium tracking-[-0.05em] leading-[1.02] text-slate-900">
+          Cold email software, compared.
+        </h1>
+      </div>
+      <p class="lg:pb-2 text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
+        How Warmbly stacks up against Instantly, Smartlead, lemlist, Saleshandy, Woodpecker and MailReach on what they charge for, what they include, and where each one is the better pick. Every competitor detail is from its own pages, checked on {CHECKED_ON}.
+      </p>
+    </div>
+  </section>
+
+  <Rule class="mt-20 md:mt-28" />
+  <section class="container-page py-20 md:py-28">
+    <SectionIntro lead="At a glance." title="Seven tools, five questions." />
+    <div class="-mx-4 mt-12 overflow-x-auto px-4 md:mx-0 md:px-0">
+      <table class="w-full min-w-[880px] border-collapse text-left">
+        <caption class="sr-only">Cold email and warmup tools compared</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="px-3 pb-4 text-[13px] font-normal text-slate-400"><span class="sr-only">Fact</span></th>
+            {tools.map((t, i) => (
+              <th scope="col" class={`px-3 pb-4 align-bottom text-[15px] font-medium text-slate-900 ${i === 0 ? 'bg-slate-50 rounded-t-[6px] pt-4' : ''}`}>
+                {t.slug === 'warmbly' ? t.name : <a href={`/compare/warmbly-vs-${t.slug}/`} class="underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900">{t.name}</a>}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {shortRows.map((r) => (
+            <tr>
+              <th scope="row" class="border-t border-slate-200 px-3 py-3.5 align-top text-[13.5px] font-normal text-slate-500">{r.label}</th>
+              {tools.map((t, i) => (
+                <td class={`border-t border-slate-200 px-3 py-3.5 align-top text-[14px] leading-[1.5] ${i === 0 ? 'bg-slate-50 text-slate-900' : 'text-slate-700'}`}>{t.short[r.key]}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    <p class="mt-5 max-w-3xl text-[13.5px] leading-[1.6] text-slate-400">Entry prices are the lowest paid plan billed monthly, in US dollars. Prices change; each comparison links to the vendor’s own pricing page.</p>
+  </section>
+
+  <Rule />
+  <section class="container-page py-20 md:py-28">
+    <SectionIntro lead="One by one." title="Head-to-head comparisons." />
+    <div class="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {competitors.map((c) => (
+        <a href={`/compare/warmbly-vs-${c.slug}/`} class="group flex flex-col rounded-[6px] border border-slate-200 p-6 transition-colors hover:border-slate-300 hover:bg-slate-50">
+          <h2 class="text-[19px] font-medium tracking-[-0.02em] text-slate-900">Warmbly vs {c.name}</h2>
+          <p class="mt-2 text-[14.5px] leading-[1.55] text-slate-500">{c.name} is the better pick for: {c.bestFor.charAt(0).toLowerCase() + c.bestFor.slice(1)}</p>
+          <span class="mt-auto pt-5 inline-flex items-center gap-1.5 text-[14px] text-[color:var(--brand)]">Read the comparison <Icon name="arrowRight" size={13} class="transition-transform group-hover:translate-x-0.5" /></span>
+        </a>
+      ))}
+    </div>
+    <div class="mt-10 text-[14px] text-slate-500">Looking for alternatives instead?</div>
+    <ul class="mt-4 flex flex-wrap gap-2">
+      {alternativesFor.map((slug) => (
+        <li><a href={`/alternatives/${slug}/`} class="inline-flex h-9 items-center rounded-full border border-slate-200 px-4 text-[14px] text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50">{competitor(slug).name} alternatives</a></li>
+      ))}
+    </ul>
+  </section>
+
+  <Rule />
+  <Faq items={faq} lead="Questions." title="Choosing a cold email tool." />
+
+  <CTA photo="sheer-blue" />
+</Layout>

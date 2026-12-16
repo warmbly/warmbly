@@ -74,6 +74,8 @@ type emailSendService struct {
 	trackedLinkRepo repository.TrackedLinkRepository
 	// replyObserver hears about queued replies in an inbox thread. Optional.
 	replyObserver ReplyObserver
+	// threadDrafts resolves the agent's pending draft on a thread a reply was queued into. Optional.
+	threadDrafts ThreadDraftSettler
 	// suppression refuses a suppressed recipient before the send is queued.
 	// Optional: admission still refuses it at send time.
 	suppression SuppressionLookup
@@ -108,6 +110,22 @@ type ReplyObserverAware interface {
 // WireReplyObserver attaches the reply observer (the Slack inbox mirror).
 func (s *emailSendService) WireReplyObserver(o ReplyObserver) {
 	s.replyObserver = o
+}
+
+// ThreadDraftSettler resolves the pending agent draft on a thread once a reply on it is
+// queued, so no draft stays pending for a conversation already answered. It must not block.
+type ThreadDraftSettler interface {
+	SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string)
+}
+
+// ThreadDraftsAware is the optional capability the caller uses to attach one.
+type ThreadDraftsAware interface {
+	WireThreadDrafts(s ThreadDraftSettler)
+}
+
+// WireThreadDrafts attaches the agent-draft settler.
+func (s *emailSendService) WireThreadDrafts(d ThreadDraftSettler) {
+	s.threadDrafts = d
 }
 
 // WireTrackedLinks attaches the click-ticket store. Off the constructor for the
@@ -378,6 +396,9 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 		}
 	}
 
+	if s.threadDrafts != nil && req.ThreadID != "" && req.Forward == nil {
+		s.threadDrafts.SettleThreadDraft(ctx, orgID, userID, req.ThreadID, bodyPlain)
+	}
 	if s.replyObserver != nil && req.ThreadID != "" && req.Forward == nil {
 		s.replyObserver.ReplyQueued(ctx, orgID, userID, req.ThreadID, bodyPlain, scheduledAt)
 	}

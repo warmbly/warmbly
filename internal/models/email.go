@@ -3,6 +3,7 @@ package models
 import (
 	"net"
 	"net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,10 @@ type Email struct {
 	// VendorConnectionID and Vendor name the inbox vendor account a mailbox was imported from.
 	VendorConnectionID *uuid.UUID `json:"vendor_connection_id,omitempty"`
 	Vendor             string     `json:"vendor,omitempty"`
+	// Purchased is a mailbox bought in the store; the dashboard shows it as such.
+	Purchased bool `json:"purchased,omitempty"`
+	// PurchaseCancelledAt is when a purchased mailbox's subscription ended; nil while it is live.
+	PurchaseCancelledAt *time.Time `json:"purchase_cancelled_at,omitempty"`
 	// AvatarURL is the mailbox's own profile photo, empty when its provider or vendor has none we can read.
 	AvatarURL string `json:"avatar_url"`
 
@@ -124,9 +129,17 @@ type Email struct {
 	WarmupReplyRate int        `json:"warmup_reply_rate"`
 	WarmupTag       string     `json:"warmup_tag"`
 	WarmupPoolType  string     `json:"warmup_pool_type"`
+	// WarmupTopAdmittedAt is when the mailbox took a Premium pool slot; nil when it holds none.
+	WarmupTopAdmittedAt *time.Time `json:"premium_pool_admitted_at,omitempty"`
+	// WarmupTopPreference is the owner's say over the slot: auto, prefer or never.
+	WarmupTopPreference string `json:"premium_pool_preference"`
+	// WarmupTier is the pool the mailbox warms in, as customers name it.
+	WarmupTier      WarmupTier `json:"warmup_tier,omitempty"`
 	WarmupStartTime string     `json:"warmup_start_time"`
 	WarmupEndTime   string     `json:"warmup_end_time"`
 	WarmupDays      int        `json:"warmup_days"`
+	// WarmupVolumeMode is resolved on read, never empty from a full mailbox read.
+	WarmupVolumeMode WarmupVolumeMode `json:"warmup_volume_mode"`
 
 	// WarmupPlacement and WarmupFolder decide where warmup mail ends up in the
 	// customer's real mail client: see WarmupFiling. An empty WarmupFolder
@@ -151,6 +164,9 @@ type Email struct {
 	// RelayFolderMoves makes Archive, Delete and Move to inbox in the unibox
 	// move the message in the mailbox too. On by default.
 	RelayFolderMoves bool `json:"relay_folder_moves"`
+
+	// ExternalWarmup is the owner saying another service warms this mailbox; only the Advisor reads it.
+	ExternalWarmup bool `json:"external_warmup"`
 
 	Tags []string `json:"tags"`
 
@@ -182,6 +198,36 @@ func (e *Email) IsWarmingActive() bool {
 // far less sender trust than a Google Workspace or Microsoft 365 mailbox.
 func (e *Email) ConsumerMailbox() bool {
 	return e != nil && ConsumerMailboxHost(e.MailHost, e.Provider, e.Email)
+}
+
+// WarmupVolumeMode is who decides a mailbox's warmup volume.
+type WarmupVolumeMode string
+
+const (
+	// WarmupVolumeAuto runs the recommended ramp and yields send slots to live campaigns.
+	WarmupVolumeAuto WarmupVolumeMode = "auto"
+	// WarmupVolumeManual follows the mailbox's own ramp numbers, campaign or not.
+	WarmupVolumeManual WarmupVolumeMode = "manual"
+)
+
+// Valid reports whether m is a mode a client may set.
+func (m WarmupVolumeMode) Valid() bool {
+	return m == WarmupVolumeAuto || m == WarmupVolumeManual
+}
+
+// WarmupAuto reports whether Warmbly manages this mailbox's warmup volume.
+func (e *Email) WarmupAuto() bool {
+	return e != nil && e.WarmupVolumeMode == WarmupVolumeAuto
+}
+
+// RecommendedWarmupRamp is the start, daily increase and ceiling Automatic
+// mode runs a mailbox on. A free Gmail or Outlook.com account tops out lower.
+func (e *Email) RecommendedWarmupRamp() (base, increase, ceiling int) {
+	ceiling = config.WarmupMaxDefault
+	if e.ConsumerMailbox() {
+		ceiling = config.ConsumerWarmupMaxDefault
+	}
+	return config.WarmupBaseDefault, config.WarmupIncreaseDefault, ceiling
 }
 
 // ConsumerMailboxHost is ConsumerMailbox for a mailbox not yet stored.
@@ -661,6 +707,22 @@ type NewOauthAccount struct {
 	ExpiresAt    time.Time
 	// MailHost is stored as given; "" when unknown.
 	MailHost string
+	// GrantedScopes is what the provider says it granted; nil when it did not say.
+	GrantedScopes []string
+	// OAuthAppID is the workspace client that issued the grant; nil is this deployment's own.
+	OAuthAppID *uuid.UUID
+}
+
+// GoogleFullMailScope is the Google consent that lets a token sign in over IMAP.
+const GoogleFullMailScope = "https://mail.google.com/"
+
+// FullMailAccess reads recorded scopes for GoogleFullMailScope; nil when none were recorded.
+func FullMailAccess(scopes []string) *bool {
+	if scopes == nil {
+		return nil
+	}
+	has := slices.Contains(scopes, GoogleFullMailScope)
+	return &has
 }
 
 // NewDelegatedAccount is a Gmail or Outlook mailbox reached through an
@@ -675,6 +737,8 @@ type NewDelegatedAccount struct {
 	GrantID        uuid.UUID
 	// Subject is who tokens are minted for: the address (Google) or the Graph user id (Microsoft).
 	Subject string
+	// Purchased: see NewSMTPIMAPAccount.
+	Purchased bool
 }
 
 // DelegatedMailbox is what minting a token for a delegated mailbox needs.
@@ -698,10 +762,13 @@ type EmailRef struct {
 	Managed bool `json:"managed"`
 }
 
-// SigninRetiring is a mailbox connected with per-mailbox Google sign-in, the
-// method being retired; it moves to an administrator's grant or an app password.
-func (r EmailRef) SigninRetiring() bool {
-	return InboxProvider(r.Provider) == InboxProviderGoogle && r.AuthMethod == MailAuthOAuth && !r.Managed
+// GoogleSwitchable is a Google mailbox on its own sign-in or on a grant, which another credential can take over in place.
+func (r EmailRef) GoogleSwitchable() bool {
+	switch r.AuthMethod {
+	case MailAuthOAuth, MailAuthDelegated:
+		return InboxProvider(r.Provider) == InboxProviderGoogle && !r.Managed
+	}
+	return false
 }
 
 // Movable is a per-mailbox sign-in an administrator's grant for provider can take over in place.
@@ -712,6 +779,8 @@ func (r EmailRef) Movable(provider InboxProvider) bool {
 type NewSMTPIMAPAccount struct {
 	OrganizationID         *uuid.UUID
 	DisableSendingBehavior bool `json:"-"`
+	// Purchased is a mailbox bought in the store: it is billed per mailbox, so the plan's mailbox allowance does not bound it.
+	Purchased bool `json:"-"`
 	// Allowance: see NewOauthAccount.
 	Allowance *MailboxAllowance
 	Name      string
@@ -740,6 +809,36 @@ type EmailOnboardingState struct {
 	// code intercepted anywhere between the provider and this backend is not
 	// redeemable. A state without one is refused.
 	CodeVerifier string `json:"code_verifier,omitempty"`
+	// OAuthAppID is the workspace client the round trip started with; nil is this deployment's own.
+	OAuthAppID *uuid.UUID `json:"oauth_app_id,omitempty"`
+}
+
+// VendorConsentRequest names the import row, or the existing mailbox, an inbox vendor is asked to sign in for.
+type VendorConsentRequest struct {
+	OrganizationID uuid.UUID
+	UserID         uuid.UUID
+	ImportID       uuid.UUID
+	Line           int
+	ConnectionID   uuid.UUID
+	Email          string
+	// EmailAccountID re-authorizes this mailbox in place instead of connecting a new one.
+	EmailAccountID *uuid.UUID
+}
+
+// VendorConsentState is a Google sign-in an inbox vendor completes for one import
+// row with no Warmbly session. It lives server-side, single use, under its own key.
+type VendorConsentState struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	UserID         uuid.UUID `json:"user_id"`
+	ImportID       uuid.UUID `json:"import_id"`
+	Line           int       `json:"line"`
+	ConnectionID   uuid.UUID `json:"connection_id"`
+	// Email is the only mailbox the sign-in may connect.
+	Email        string    `json:"email"`
+	CodeVerifier string    `json:"code_verifier"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	// EmailAccountID is the existing mailbox the sign-in renews or converts in place; nil connects a new one.
+	EmailAccountID *uuid.UUID `json:"email_account_id,omitempty"`
 }
 
 // EmailOnboardingStartResponse is returned from POST /emails/onboarding/oauth/start.
@@ -827,6 +926,8 @@ type UpdateEmail struct {
 	WarmupStartTime *string `json:"warmup_start_time"`
 	WarmupEndTime   *string `json:"warmup_end_time"`
 	WarmupDays      *int    `json:"warmup_days"`
+	// WarmupVolumeMode "auto" writes the recommended ramp; "manual" keeps the numbers sent.
+	WarmupVolumeMode *WarmupVolumeMode `json:"warmup_volume_mode"`
 
 	// WarmupPlacement is "folder", "inbox" or "archive"; WarmupFolder names the
 	// destination for "folder" and is cleared back to the instance default by
@@ -850,13 +951,34 @@ type UpdateEmail struct {
 	// RelayFolderMoves turns the unibox's filing relay to the mailbox on or off.
 	RelayFolderMoves *bool `json:"relay_folder_moves"`
 
+	// ExternalWarmup marks the mailbox as warmed by another service.
+	ExternalWarmup *bool `json:"external_warmup"`
+
 	Tags []string `json:"tags"`
+}
+
+// ApplyWarmupVolumeMode keeps the mode and the ramp in agreement: choosing
+// Automatic writes the recommended ramp, and changing a ramp number by hand
+// switches the mailbox to Manual.
+func (u *UpdateEmail) ApplyWarmupVolumeMode(current *Email) {
+	if u.WarmupVolumeMode != nil {
+		if *u.WarmupVolumeMode == WarmupVolumeAuto {
+			base, increase, ceiling := current.RecommendedWarmupRamp()
+			u.WarmupBase, u.WarmupIncrease, u.WarmupMax = &base, &increase, &ceiling
+		}
+		return
+	}
+	changed := func(v *int, was int) bool { return v != nil && *v != was }
+	if changed(u.WarmupBase, current.WarmupBase) || changed(u.WarmupIncrease, current.WarmupIncrease) || changed(u.WarmupMax, current.WarmupMax) {
+		manual := WarmupVolumeManual
+		u.WarmupVolumeMode = &manual
+	}
 }
 
 // ChangesWarmupHours reports whether the patch touches anything the parked warmup slot was placed under.
 func (u *UpdateEmail) ChangesWarmupHours() bool {
 	return u.WarmupStartTime != nil || u.WarmupEndTime != nil || u.WarmupDays != nil || u.Timezone != nil ||
-		u.MinWaitTime != nil || u.WarmupBase != nil || u.WarmupMax != nil || u.WarmupIncrease != nil
+		u.MinWaitTime != nil || u.WarmupBase != nil || u.WarmupMax != nil || u.WarmupIncrease != nil || u.WarmupVolumeMode != nil
 }
 
 // ChangesSendingHours reports whether the patch touches anything a parked campaign wakeup was placed under.

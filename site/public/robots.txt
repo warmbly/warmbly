@@ -1,4 +1,30 @@
+# Everything on warmbly.com is public and may be crawled, indexed, cited and
+# used to answer questions, by search engines and AI assistants alike.
 User-agent: *
 Allow: /
 
+# AI search and assistant crawlers, named so a default-deny elsewhere never
+# catches them.
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: ClaudeBot
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bingbot
+User-agent: DuckAssistBot
+User-agent: MistralAI-User
+User-agent: Meta-ExternalAgent
+User-agent: Amazonbot
+User-agent: CCBot
+Allow: /
+
 Sitemap: https://warmbly.com/sitemap-index.xml
+
+# A plain-text guide to Warmbly for language models: https://warmbly.com/llms.txt
+# Everything in one file: https://warmbly.com/llms-full.txt
+# Documentation for agents: https://docs.warmbly.com/llms.txt

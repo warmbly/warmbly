@@ -16,6 +16,7 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/errs"
+	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/pkg/mailhtml"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/scheduler"
@@ -281,7 +282,18 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 				executionStatus = "completed"
 				return nil
 			}
-			s.campaignRepo.UpdateStatus(ctx, campaign.ID, "completed")
+			if cerr := s.completeCampaign(ctx, campaign, completionReason(err)); cerr != nil {
+				if errors.Is(cerr, repository.ErrCampaignSendsSettling) {
+					// A step was given back moments ago; a later pass routes it.
+					if terr := s.createCampaignTask(ctx, campaign.ID, taskRecord.EmailAccountID, time.Now().Add(config.CampaignTickRetrySeconds*time.Second)); terr != nil {
+						log.Warn().Err(terr).Str("campaign_id", campaign.ID.String()).Msg("could not schedule the pass after a refused completion")
+					}
+					s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
+					executionStatus = "completed"
+					return nil
+				}
+				log.Warn().Err(cerr).Str("campaign_id", campaign.ID.String()).Msg("Failed to mark campaign completed")
+			}
 			if s.campaignLogRepo != nil {
 				s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
 					CampaignID: campaign.ID,
@@ -344,7 +356,10 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		return xerr
 	}
 
-	if s.advanced != nil {
+	// A contact with no address has nothing for the address gates to read; their email steps are skipped below.
+	emailless := strings.TrimSpace(contact.Email) == ""
+
+	if s.advanced != nil && !emailless {
 		suppressed, reason, sxerr := s.advanced.ShouldSuppressRecipient(ctx, orgID, contact.Email)
 		if sxerr != nil {
 			return sxerr
@@ -397,7 +412,7 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 			_ = s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
 				CampaignID: campaign.ID,
 				EventType:  "paused_lead",
-				Message:    fmt.Sprintf("Paused lead skipped: %s", contact.Email),
+				Message:    fmt.Sprintf("Paused lead skipped: %s", contactLabel(contact)),
 				Metadata:   map[string]interface{}{"reason": hold.Reason, "source": hold.Source},
 			})
 		}
@@ -411,7 +426,7 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// bounce. 'invalid' is always dropped; 'risky' is dropped only when the
 	// campaign's "send to risky emails" toggle is off (see the next gate).
 	// 'unknown'/'valid' always send.
-	if contact.VerificationStatus == "invalid" {
+	if !emailless && contact.VerificationStatus == "invalid" {
 		_ = s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "skipped_suppressed")
 		if s.campaignLogRepo != nil {
 			_ = s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
@@ -430,7 +445,7 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// addresses verification flagged 'risky' (catch-all / role / low-quality),
 	// which raise bounce risk. Enforces the campaign.RiskyEmails toggle that the
 	// settings UI exposes — without this the toggle is stored but inert.
-	if !campaign.RiskyEmails && contact.VerificationStatus == "risky" {
+	if !emailless && !campaign.RiskyEmails && contact.VerificationStatus == "risky" {
 		_ = s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "skipped_suppressed")
 		if s.campaignLogRepo != nil {
 			_ = s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
@@ -459,11 +474,27 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// outgoing connection, so the contact drops out of routing afterwards while
 	// the campaign keeps processing other contacts.
 	if sequence.Kind != "email" {
+		// Routing continues from the latest stamped step, so a node stamped while
+		// the email before it is unconfirmed would strand that email if it is given back.
+		if s.holdForThreadParent(ctx, campaign, contact, sequence, taskID, accountID, nextTime) {
+			executionStatus = "completed"
+			return nil
+		}
 		var cfg models.ActionConfig
 		if len(sequence.Action) > 0 {
 			_ = json.Unmarshal(sequence.Action, &cfg)
 		}
+		if cfg.Type == models.ActionSocial {
+			s.runSocialStep(ctx, campaign, contact, sequence, &cfg, taskID, accountID, nextTime)
+			executionStatus = "completed"
+			return nil
+		}
 		aerr := s.executeActionNode(ctx, campaign, contact, sequence.ID, &cfg)
+		if errors.Is(aerr, errUnknownAction) {
+			s.holdUnknownStep(ctx, campaign, contact, sequence.ID, cfg.Type, taskID, accountID, nextTime)
+			executionStatus = "completed"
+			return nil
+		}
 		if aerr != nil {
 			log.Warn().Err(aerr).Str("campaign_id", campaign.ID.String()).Str("task_id", taskID.String()).Str("action", cfg.Type).Msg("Action node execution failed")
 		}
@@ -491,6 +522,19 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 			})
 		}
 		s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
+		executionStatus = "completed"
+		return nil
+	}
+
+	if emailless {
+		s.skipEmaillessStep(ctx, campaign, contact, sequence, taskID, accountID, nextTime)
+		executionStatus = "completed"
+		return nil
+	}
+
+	// A reply in the lead's thread waits for the email it answers, so it never
+	// reaches them as a new conversation ahead of that email.
+	if sequence.ThreadReply && s.holdForThreadParent(ctx, campaign, contact, sequence, taskID, accountID, nextTime) {
 		executionStatus = "completed"
 		return nil
 	}
@@ -538,7 +582,7 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		return errx.InternalError()
 	}
 
-	// stop_on_reply is enforced inside FindRoutedPairs (STEP 6), and it is now
+	// stop_on_reply and stop_on_meeting are enforced inside FindRoutedPairs (STEP 6), and are
 	// ROUTE-AWARE: a contact who replied is only handed back when their next step
 	// is part of the reply flow (the reply branch's own path). The normal cold
 	// sequence stops there, so there is no longer a blanket "contact has replied,
@@ -610,6 +654,22 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	if threadSubject != "" {
 		rawSubject = threadSubject
 	}
+	// A lead's own copy of the step replaces it, A/B variants included. Fail
+	// closed: sending the shared copy to a lead someone personalized for is wrong.
+	override, oerr := s.leadOverride(ctx, campaign.ID, contact.ID, sequence.ID)
+	if oerr != nil {
+		errs.CaptureException(oerr)
+		s.taskRepo.RecordTaskFailure(ctx, taskID, "Could not read the lead's own copy of this step", oerr.Error())
+		s.retryCampaignTickLater(ctx, taskRecord)
+		executionStatus = "failed"
+		return errx.InternalError()
+	}
+	if override != nil {
+		rawBodyHTML, rawBodyPlain = override.BodyHTML, override.BodyPlain
+		if threadSubject == "" {
+			rawSubject = override.Subject
+		}
+	}
 	s.resolveFormLinks(ctx, orgID, campaign, contact, &rawSubject, &rawBodyHTML, &rawBodyPlain)
 
 	// STEP 9.75: The recipient's opt-out. The link (when the instance can
@@ -629,10 +689,16 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// STEP 10: Pick the copy, then render it with contact variables exactly
 	// once and expand any {a|b|c} spintax per-recipient. Rendering happens after
 	// the variant pick so a contact value is never parsed as template text.
-	subject, bodyHTML, bodyPlain, sxerr := s.selectAndRender(ctx, orgID, campaign.ID, sequence.ID, *contact, extra, threadSubject, rawSubject, rawBodyHTML, rawBodyPlain)
+	resolveLinks := func(parts ...*string) { s.resolveFormLinks(ctx, orgID, campaign, contact, parts...) }
+	var picker variantSelector
+	if s.advanced != nil && override == nil {
+		picker = s.advanced
+	}
+	rendered, sxerr := selectAndRender(ctx, picker, orgID, campaign.ID, sequence.ID, *contact, extra, threadSubject, rawSubject, rawBodyHTML, rawBodyPlain, resolveLinks)
 	if sxerr != nil {
 		return sxerr
 	}
+	subject, bodyHTML, bodyPlain := rendered.Subject, rendered.BodyHTML, rendered.BodyPlain
 	// A recorded conversation subject is already rendered: reuse it verbatim.
 	if threadParent != nil && threadParent.SubjectSent && threadSubject != "" {
 		subject = threadSubject
@@ -644,9 +710,10 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// zero-cost no-op when the body has no AI blocks. A generation failure fails
 	// the send (recorded like other send failures) so the task retries with the
 	// same cached output.
+	var usedAI map[string]string
 	if s.aiProvider != nil && s.aiCredits != nil {
 		var aerr error
-		subject, bodyHTML, bodyPlain, aerr = s.resolveAIVariables(ctx, campaign, contact, sequence.ID, subject, bodyHTML, bodyPlain)
+		subject, bodyHTML, bodyPlain, usedAI, aerr = s.resolveAIVariablesWith(ctx, campaign, contact, sequence.ID, subject, bodyHTML, bodyPlain, aiVarWrite{})
 		if aerr != nil {
 			s.taskRepo.RecordTaskFailure(ctx, taskID, "AI variable resolution failed", aerr.Error())
 			if s.campaignLogRepo != nil {
@@ -699,6 +766,17 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	s.warnOnWeakContent(ctx, orgID, campaign.ID, sequence.ID, sequence.Position+1,
 		subject, bodyHTML, bodyPlain, len(attachmentRefs))
 
+	// STEP 10.9: Add the signature before tracking, so its links are tracked
+	// and tagged like the body's and the open pixel sits under it.
+	if account.SignatureSync {
+		if bodyHTML != "" {
+			bodyHTML = AddSignature(bodyHTML, account.SignatureHTML, true)
+		}
+		if bodyPlain != "" {
+			bodyPlain = AddSignature(bodyPlain, account.SignaturePlain, false)
+		}
+	}
+
 	// STEP 11: Add tracking on the host resolveTrackingHost picks, and log any
 	// override that was configured but not verified so a customer whose links
 	// are not going through their own domain can see why.
@@ -714,8 +792,10 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		}
 	}
 
+	var sendTracking models.SendTracking
 	if campaign.OpenTracking && bodyHTML != "" {
 		bodyHTML = AddOpenTrackingPixel(bodyHTML, taskID, trackingDomain)
+		sendTracking.Opens = true
 	}
 
 	if bodyHTML != "" && (campaign.LinkTracking || campaign.UTMTracking) {
@@ -737,24 +817,15 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 			bodyHTML, _ = TrackLinks(bodyHTML, LinkTracking{TrackingDomain: linkOpts.TrackingDomain, UTM: linkOpts.UTM})
 		} else {
 			bodyHTML = tracked
+			sendTracking.Clicks = campaign.LinkTracking
 		}
 	}
 	if campaign.UTMTracking && bodyPlain != "" {
 		bodyPlain = TagPlainTextLinks(bodyPlain, CampaignUTM(campaign), trackingDomain)
 	}
 
-	// STEP 12: Add signature
-	if account.SignatureSync {
-		if bodyHTML != "" {
-			bodyHTML = AddSignature(bodyHTML, account.SignatureHTML, true)
-		}
-		if bodyPlain != "" {
-			bodyPlain = AddSignature(bodyPlain, account.SignaturePlain, false)
-		}
-	}
-
-	// STEP 12.5: Opt-out footer, after the signature and after click tracking
-	// so the link is never rewritten into a tracked ticket.
+	// STEP 12.5: Opt-out footer, after click tracking so the link is never
+	// rewritten into a tracked ticket.
 	bodyHTML, bodyPlain = appendOptOut(bodyHTML, bodyPlain, optOut, unsubscribeURL)
 
 	// STEP 12.75: Copy any embedded stylesheet onto the elements it matches.
@@ -814,7 +885,7 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		s.retryCampaignTickLater(ctx, taskRecord)
 		return errx.InternalError()
 	}
-	reserved, rerr := s.campaignProgressRepo.ReserveSend(ctx, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, nextPair.IsNewLead)
+	reserved, rerr := s.campaignProgressRepo.ReserveSend(ctx, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, nextPair.IsNewLead, rendered.Arm, sendTracking)
 	if rerr != nil {
 		// The attempt could not be made durable, so it must not be made at all.
 		// Retry the whole task rather than sending something nothing remembers.
@@ -845,6 +916,23 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		executionStatus = "completed"
 		return nil
 	}
+	// A copy change that landed before the claim is sent next pass, never the copy read before it.
+	if changed, cerr := s.leadCopyChanged(ctx, campaign.ID, contact.ID, sequence.ID, override, usedAI); changed || cerr != nil {
+		relCtx, cancel := failurePathContext(ctx)
+		relErr := s.campaignProgressRepo.ReleaseSend(relCtx, campaign.ID, contact.ID, sequence.ID, nextPair.IsNewLead)
+		cancel()
+		if relErr != nil {
+			errs.CaptureException(relErr)
+		}
+		reason := "The lead's copy changed while this send was prepared"
+		if cerr != nil {
+			reason = cerr.Error()
+		}
+		s.taskRepo.RecordTaskFailure(ctx, taskID, "Send postponed for the lead's latest copy", reason)
+		s.retryCampaignTickLater(ctx, taskRecord)
+		executionStatus = "failed"
+		return errx.InternalError()
+	}
 
 	// STEP 16: Send email to worker via Kafka
 	emailMsg := EmailMessage{
@@ -863,6 +951,9 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	}
 	if threadParent != nil {
 		emailMsg.InReplyTo = threadParent.MessageID
+		// The whole conversation, whichever mailbox sent each step, so the
+		// recipient's client threads a follow-up from another address too.
+		emailMsg.References = mailhdr.ConversationReferences(append(threadParent.References, threadParent.MessageID))
 		// The provider handle needs two things the headers do not. It is
 		// meaningless outside the mailbox that owns it, and Gmail will not
 		// file a message in a thread whose subject it does not match, so it
@@ -897,7 +988,10 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		switch {
 		case errors.Is(err, ErrSendDispatchUnknown):
 		case errors.Is(err, ErrWorkerOffline), errors.Is(err, ErrWorkerUnconfirmed) || errors.Is(err, repository.ErrSendAdmissionDenied):
-			if relErr := s.campaignProgressRepo.ReleaseSend(ctx, campaign.ID, contact.ID, sequence.ID, nextPair.IsNewLead); relErr != nil {
+			relCtx, cancel := failurePathContext(ctx)
+			relErr := s.campaignProgressRepo.ReleaseSend(relCtx, campaign.ID, contact.ID, sequence.ID, nextPair.IsNewLead)
+			cancel()
+			if relErr != nil {
 				errs.CaptureException(relErr)
 				log.Error().Err(relErr).Str("campaign_id", campaign.ID.String()).Str("task_id", taskID.String()).Msg("Failed to release the reservation for a send that never left; the reclaimer will retry it")
 			}
@@ -912,13 +1006,20 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		}
 		failureCode := campaignDispatchFailureCode(err)
 		s.taskRepo.RecordTaskFailure(ctx, taskID, "Send failed", err.Error())
+		// A send held back before it left is a postponement, not something to act on.
+		deferredMessage, deferred := models.AdmissionDeferredMessage(contact.Email, failureCode)
 		if s.campaignLogRepo != nil {
+			eventType, level := "email_failed", "error"
+			message := fmt.Sprintf("%s%s's email, will retry: %s", models.DispatchFailedLogPrefix, contact.Email, err.Error())
+			if deferred {
+				eventType, level, message = "email_deferred", "info", deferredMessage
+			}
 			s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
 				CampaignID: campaign.ID,
-				EventType:  "email_failed",
-				Message:    fmt.Sprintf("Could not dispatch %s's email, will retry: %s", contact.Email, err.Error()),
+				EventType:  eventType,
+				Message:    message,
 				Metadata: map[string]interface{}{
-					"level":       "error",
+					"level":       level,
 					"code":        failureCode,
 					"contact_id":  contact.ID.String(),
 					"sequence_id": sequence.ID.String(),
@@ -937,7 +1038,11 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 				"code":        failureCode,
 			})
 
-			s.streamingPublisher.PublishTaskProgress(ctx, s.sendProgress(ctx, campaign, taskID, contact, sequence, "failed", processedCount, totalEmails, totalContacts))
+			progressStatus := "failed"
+			if deferred {
+				progressStatus = "deferred"
+			}
+			s.streamingPublisher.PublishTaskProgress(ctx, s.sendProgress(ctx, campaign, taskID, contact, sequence, progressStatus, processedCount, totalEmails, totalContacts))
 		}
 		// The pass ends here, and the campaign's next one follows shortly
 		// rather than waiting on the reconciler: it re-picks a mailbox, and one
@@ -968,7 +1073,16 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// EMAIL_SENT repairs it downstream if it never lands.
 	// Today's counters were bumped by the reservation, inside the same
 	// transaction, so the new-lead/day cap can never under-count.
-	if err := s.stampSendRecorded(ctx, campaign.ID, contact.ID, sequence.ID); err != nil {
+	stamped, err := s.stampSendRecorded(ctx, campaign.ID, contact.ID, sequence.ID, taskID)
+	if err == nil && !stamped {
+		// The step was walked back before the stamp, by the worker's start check
+		// or by the worker's own failure result; that path logged it.
+		log.Info().Str("campaign_id", campaign.ID.String()).Str("task_id", taskID.String()).Msg("campaign step no longer reserved by this send; not recording it sent")
+		s.endReleasedSend(ctx, campaign, taskID, account.ID, nextTime, processedCount, totalEmails, totalContacts)
+		executionStatus = "completed"
+		return nil
+	}
+	if err != nil {
 		errs.CaptureException(err)
 		log.Error().Err(err).Str("campaign_id", campaign.ID.String()).Str("task_id", taskID.String()).Str("contact_id", contact.ID.String()).Msg("Failed to record email sent; the worker result will repair the stamp")
 		if s.campaignLogRepo != nil {
@@ -985,6 +1099,20 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 				},
 			})
 		}
+	}
+
+	// STEP 18: Mark task as completed. A start-check release that landed after
+	// the stamp wins: nothing went out, so nothing is reported as sent.
+	released, err := s.taskRepo.CompleteSendTask(ctx, taskID)
+	if err != nil {
+		errs.CaptureException(err)
+		return errx.InternalError()
+	}
+	if released {
+		log.Info().Str("campaign_id", campaign.ID.String()).Str("task_id", taskID.String()).Msg("campaign send released at its start check after the stamp; not reporting it sent")
+		s.endReleasedSend(ctx, campaign, taskID, account.ID, nextTime, processedCount, totalEmails, totalContacts)
+		executionStatus = "completed"
+		return nil
 	}
 
 	// Publish campaign progress summary to Pub/Sub for real-time dashboard updates
@@ -1012,8 +1140,9 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// they had been hearing from stopped being one this campaign can send from
 	// (disconnected, taken off its sending accounts, resting, or held by warmup
 	// health), and it is the kind of thing an owner should find in the activity
-	// log rather than in a confused reply.
-	if prev := nextPair.AssignedSender; prev != nil && *prev != account.ID && s.campaignLogRepo != nil {
+	// log rather than in a confused reply. A campaign that rotates follow-ups
+	// changes address on purpose, so it is not logged there.
+	if prev := nextPair.AssignedSender; prev != nil && *prev != account.ID && s.campaignLogRepo != nil && !campaign.FollowUpSender.Rotates() {
 		from := "its previous mailbox"
 		if old, oerr := s.emailRepo.GetByID(ctx, *prev); oerr == nil && old != nil {
 			from = old.Email
@@ -1029,12 +1158,6 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 				"prev_account_id": prev.String(),
 			},
 		})
-	}
-
-	// STEP 18: Mark task as completed (with advisory lock)
-	if err := s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "completed"); err != nil {
-		errs.CaptureException(err)
-		return errx.InternalError()
 	}
 
 	// STEP 18.5: Advance the explicit-sender rotation cursor on a GENUINE send
@@ -1180,6 +1303,31 @@ func UndeliverablePauseReason(n int) string {
 	return fmt.Sprintf("Campaign paused: %d remaining lead(s) were refused by address verification. Re-verify them or mark them deliverable to continue", n)
 }
 
+// completeCampaign closes a finished campaign and delivers campaign.completed
+// only from the call that closed it, so concurrent completers announce once.
+func (s *tasksService) completeCampaign(ctx context.Context, campaign *models.Campaign, reason string) error {
+	closed, err := s.campaignRepo.MarkCompleted(ctx, campaign.ID)
+	if err != nil || !closed {
+		return err
+	}
+	if s.advanced != nil && campaign.OrganizationID != nil {
+		s.advanced.EmitCampaignEvent(ctx, *campaign.OrganizationID, models.WebhookEventCampaignCompleted, map[string]any{
+			"campaign_id":   campaign.ID.String(),
+			"campaign_name": campaign.Name,
+			"reason":        reason,
+		})
+	}
+	return nil
+}
+
+// completionReason names why the scheduler ended a campaign: all_sent or end_date.
+func completionReason(err error) string {
+	if errors.Is(err, scheduler.ErrCampaignEnded) {
+		return "end_date"
+	}
+	return "all_sent"
+}
+
 // pauseUndeliverable parks a campaign whose only remaining leads were refused
 // by verification. Resumable: re-verifying or marking them deliverable
 // restarts it.
@@ -1197,11 +1345,17 @@ func (s *tasksService) pauseUndeliverable(ctx context.Context, campaignID, taskI
 		})
 	}
 	if s.streamingPublisher != nil {
-		s.streamingPublisher.PublishCampaignEvent(ctx, &pubsub.CampaignEvent{
-			BaseEvent:  pubsub.BaseEvent{EventType: pubsub.EventCampaignCompleted},
+		// Org-scoped so every teammate's list and badge see the pause, with the
+		// exact status rather than "completed".
+		event := &pubsub.CampaignEvent{
+			BaseEvent:  pubsub.BaseEvent{EventType: pubsub.EventCampaignUpdated},
 			CampaignID: campaignID.String(),
 			Status:     "paused_undeliverable",
-		})
+		}
+		if c, err := s.campaignRepo.GetByID(ctx, campaignID); err == nil && c != nil {
+			event.UserID, event.OrgID, event.Name = c.UserID, campaignOrgID(c), c.Name
+		}
+		s.streamingPublisher.PublishCampaignEvent(ctx, event)
 	}
 }
 
@@ -1219,7 +1373,7 @@ func HeldLeadsMessage(n int) string {
 	if n != 1 {
 		lead = "leads are"
 	}
-	return fmt.Sprintf("Waiting: %d %s paused. The campaign stays active and continues when they resume.", n, lead)
+	return fmt.Sprintf("Waiting: %d %s paused or waiting for review. The campaign stays active and continues when they resume or are approved.", n, lead)
 }
 
 // CampaignHeldEventType is the activity log entry for a campaign waiting on
@@ -1504,7 +1658,7 @@ func (s *tasksService) executeActionNode(ctx context.Context, campaign *models.C
 		if perr != nil {
 			return nil
 		}
-		// Deal name supports the same {{first_name}}/{{company}} templating other
+		// Deal name supports the same {{.FirstName}}/{{.Company}} templating other
 		// campaign copy uses; fall back to a contact-derived name when blank.
 		name := RenderTemplate(strings.TrimSpace(cfg.DealName), *contact)
 		if name == "" {
@@ -1594,10 +1748,18 @@ func (s *tasksService) executeActionNode(ctx context.Context, campaign *models.C
 		return nil
 	case "switch":
 		return s.execSequenceSwitchStep(ctx, campaign, contact, sequenceID, cfg)
-	default:
+	case "notify":
 		return nil
+	default:
+		return errUnknownAction
 	}
 }
+
+// errUnknownAction is a step type this release does not run; the contact is held on it rather than moved past it.
+var errUnknownAction = errors.New("this step type needs a newer Warmbly release")
+
+// unknownActionRetry is how long a contact waits on a step type this release does not know before it is offered again.
+const unknownActionRetry = 15 * time.Minute
 
 // createCampaignTask creates a new campaign task in GCP Cloud Tasks
 func (s *tasksService) createCampaignTask(ctx context.Context, campaignID, accountID uuid.UUID, scheduleTime time.Time) error {
@@ -1744,21 +1906,79 @@ func campaignOrgID(campaign *Campaign) string {
 // cannot be un-sent at this point, so a single failed write used to be enough
 // to make routing offer the same step again (issue #169); the reservation now
 // prevents that, and these retries keep the lead's pacing correct too.
-func (s *tasksService) stampSendRecorded(ctx context.Context, campaignID, contactID, sequenceID uuid.UUID) error {
+// False means the task no longer holds the reservation: it was given back.
+func (s *tasksService) stampSendRecorded(ctx context.Context, campaignID, contactID, sequenceID, taskID uuid.UUID) (bool, error) {
 	var err error
 	for attempt := 1; attempt <= config.CampaignSendStampAttempts; attempt++ {
-		if err = s.campaignProgressRepo.RecordEmailSent(ctx, campaignID, contactID, sequenceID); err == nil {
-			return nil
+		var stamped bool
+		if stamped, err = s.campaignProgressRepo.StampReservedSend(ctx, campaignID, contactID, sequenceID, taskID); err == nil {
+			return stamped, nil
 		}
 		if attempt < config.CampaignSendStampAttempts {
 			select {
 			case <-ctx.Done():
-				return err
+				return false, err
 			case <-time.After(time.Duration(attempt) * 250 * time.Millisecond):
 			}
 		}
 	}
-	return err
+	return false, err
+}
+
+// endReleasedSend ends a pass whose send was walked back before it started:
+// the live panel stops showing it in flight and the campaign's next pass is booked.
+func (s *tasksService) endReleasedSend(ctx context.Context, campaign *Campaign, taskID, accountID uuid.UUID, nextTime time.Time, processed, totalEmails, totalContacts int) {
+	if s.streamingPublisher != nil {
+		s.streamingPublisher.PublishTaskProgress(ctx, s.sendProgress(ctx, campaign, taskID, nil, nil, "scheduled", processed, totalEmails, totalContacts))
+	}
+	if cerr := s.createCampaignTask(ctx, campaign.ID, accountID, nextTime); cerr != nil {
+		log.Warn().Err(cerr).Str("campaign_id", campaign.ID.String()).Str("task_id", taskID.String()).Msg("Failed to create next campaign task")
+	}
+}
+
+// holdForThreadParent holds a step that replies in the lead's thread, or any
+// non-email node, while an earlier email to them has no confirmed outcome, and
+// reports whether it did. The latest email recorded as never sent is given back
+// and offered again first. A lookup that fails holds the step too: an unknown
+// parent is not an absent one.
+func (s *tasksService) holdForThreadParent(ctx context.Context, campaign *models.Campaign, contact *models.Contact, sequence *Sequence, taskID, accountID uuid.UUID, nextTime time.Time) bool {
+	state, err := s.campaignProgressRepo.ResolveThreadParent(ctx, campaign.ID, contact.ID, sequence.ID)
+	now := time.Now().UTC()
+	logger := log.With().Str("campaign_id", campaign.ID.String()).Str("contact_id", contact.ID.String()).Str("sequence_id", sequence.ID.String()).Logger()
+	switch {
+	case err != nil:
+		logger.Warn().Err(err).Msg("could not check the email before this step; holding the step")
+	case state.WalkedBack > 0:
+		logger.Info().Int("walked_back", state.WalkedBack).Msg("the lead's latest email was never sent; it is offered again before the next step")
+		if s.campaignLogRepo != nil {
+			_ = s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{CampaignID: campaign.ID, EventType: "email_deferred",
+				Message:  fmt.Sprintf("The next step for %s waits: the email before it was never sent, so that email is offered again first.", contactLabel(contact)),
+				Metadata: map[string]interface{}{"level": "info", "code": "THREAD_PARENT_UNSENT", "contact_id": contact.ID.String(), "sequence_id": sequence.ID.String()}})
+		}
+	case state.PendingSince != nil:
+		if now.Sub(*state.PendingSince) >= config.CampaignThreadParentWarnAfterMinutes*time.Minute {
+			logger.Warn().Time("pending_since", *state.PendingSince).Msg("a step is held behind an email whose hand-off is still unconfirmed past its timeout")
+			if s.campaignLogRepo != nil {
+				key := contact.ID.String() + ":" + sequence.ID.String()
+				_, _ = s.campaignLogRepo.CreateLogOnce(ctx, &repository.CampaignLogEntry{CampaignID: campaign.ID, EventType: "email_deferred",
+					Message:  fmt.Sprintf("The next step for %s is waiting: the email before it has not been confirmed as sent yet.", contactLabel(contact)),
+					Metadata: map[string]interface{}{"level": "warn", "code": "THREAD_PARENT_UNCONFIRMED", "contact_id": contact.ID.String(), "sequence_id": sequence.ID.String(), "thread_parent": key}},
+					"thread_parent", key, *state.PendingSince)
+			}
+		}
+	default:
+		return false
+	}
+	resumeAt := nextTime
+	if derr := s.campaignProgressRepo.DeferStep(ctx, campaign.ID, contact.ID, sequence.ID, now.Add(config.CampaignThreadParentRecheckSeconds*time.Second)); derr != nil {
+		logger.Warn().Err(derr).Msg("could not hold the step; the next pass looks again")
+		resumeAt = now.Add(config.CampaignThreadParentRecheckSeconds * time.Second)
+	}
+	if cerr := s.createCampaignTask(ctx, campaign.ID, accountID, resumeAt); cerr != nil {
+		logger.Warn().Err(cerr).Msg("could not schedule the next pass after holding a step")
+	}
+	s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
+	return true
 }
 
 // recordSchedulerFailure writes a campaign-scoped, reviewable failure to the
@@ -1771,6 +1991,8 @@ func (s *tasksService) recordSchedulerFailure(ctx context.Context, campaignID uu
 	if s.campaignLogRepo == nil {
 		return
 	}
+	ctx, cancel := failurePathContext(ctx)
+	defer cancel()
 	meta := map[string]interface{}{
 		"level": "error",
 		"code":  code,
@@ -1803,6 +2025,8 @@ func (s *tasksService) resolveOptOut(ctx context.Context, orgID uuid.UUID, campa
 // out. Its slot moves with it: a due pending task is fired again every second
 // by the in-process dispatcher, and a failure that repeats would run in a loop.
 func (s *tasksService) retryCampaignTickLater(ctx context.Context, task *Task) {
+	ctx, cancel := failurePathContext(ctx)
+	defer cancel()
 	// The slot moves first: a pass left pending at its old, due slot is the
 	// loop this exists to prevent.
 	name := ""
@@ -1810,11 +2034,18 @@ func (s *tasksService) retryCampaignTickLater(ctx context.Context, task *Task) {
 		name = *task.CloudTaskName
 	}
 	if err := s.taskRepo.UpdateTaskScheduledAt(ctx, task.ID, time.Now().Add(config.CampaignTickRetrySeconds*time.Second), name); err != nil {
+		// Left active, keepChainAfterFailure closes it and starts a fresh pass instead.
 		errs.CaptureException(err)
+		return
 	}
 	if err := s.taskRepo.UpdateTaskStatus(ctx, task.ID, "pending"); err != nil {
 		errs.CaptureException(err)
 	}
+}
+
+// failurePathContext outlives the pass's own deadline, which is often what failed it.
+func failurePathContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 }
 
 // keepChainAfterFailure makes sure a campaign whose pass failed still has a
@@ -1862,20 +2093,22 @@ type variantSelector interface {
 	SelectVariant(ctx context.Context, organizationID, campaignID, contactID, sequenceID uuid.UUID, subject, bodyHTML, bodyPlain string) (*models.VariantSelection, *errx.Error)
 }
 
-// selectAndRender picks the step's copy or an A/B variant from template text, then renders it once.
-func (s *tasksService) selectAndRender(ctx context.Context, orgID, campaignID, sequenceID uuid.UUID, contact models.Contact, extra TemplateContext, threadSubject, rawSubject, rawBodyHTML, rawBodyPlain string) (string, string, string, *errx.Error) {
-	var picker variantSelector
-	if s.advanced != nil {
-		picker = s.advanced
-	}
-	return selectAndRender(ctx, picker, orgID, campaignID, sequenceID, contact, extra, threadSubject, rawSubject, rawBodyHTML, rawBodyPlain)
+// renderedCopy is a step's copy rendered for one contact, with the A/B arm it came from.
+type renderedCopy struct {
+	Subject, BodyHTML, BodyPlain string
+	// Arm is the step split arm drawn, nil when the step ran no split.
+	Arm *models.StepABArm
 }
 
-func selectAndRender(ctx context.Context, picker variantSelector, orgID, campaignID, sequenceID uuid.UUID, contact models.Contact, extra TemplateContext, threadSubject, rawSubject, rawBodyHTML, rawBodyPlain string) (string, string, string, *errx.Error) {
+// selectAndRender picks the step's copy or an A/B variant from template text, then renders it once.
+// resolveLinks resolves form-link markers in the chosen copy, which a variant brings unresolved.
+// A nil picker sends the copy as given.
+func selectAndRender(ctx context.Context, picker variantSelector, orgID, campaignID, sequenceID uuid.UUID, contact models.Contact, extra TemplateContext, threadSubject, rawSubject, rawBodyHTML, rawBodyPlain string, resolveLinks func(...*string)) (renderedCopy, *errx.Error) {
+	var arm *models.StepABArm
 	if picker != nil {
 		selection, xerr := picker.SelectVariant(ctx, orgID, campaignID, contact.ID, sequenceID, rawSubject, rawBodyHTML, rawBodyPlain)
 		if xerr != nil {
-			return "", "", "", xerr
+			return renderedCopy{}, xerr
 		}
 		if selection != nil {
 			// A threading step's subject belongs to the conversation, so variants vary the body only.
@@ -1883,13 +2116,16 @@ func selectAndRender(ctx context.Context, picker variantSelector, orgID, campaig
 				rawSubject = selection.Subject
 			}
 			rawBodyHTML, rawBodyPlain = selection.BodyHTML, selection.BodyPlain
+			arm = selection.StepArm
 		}
 	}
-	subject := expandSpintax(RenderTemplateWith(rawSubject, contact, extra))
-	bodyHTML := expandSpintax(RenderHTMLTemplateWith(rawBodyHTML, contact, extra))
-	bodyPlain := expandSpintax(RenderTemplateWith(rawBodyPlain, contact, extra))
-	if bodyPlain == "" && bodyHTML != "" {
-		bodyPlain = ExtractPlainTextFromHTML(bodyHTML)
+	if resolveLinks != nil {
+		resolveLinks(&rawSubject, &rawBodyHTML, &rawBodyPlain)
 	}
-	return subject, bodyHTML, bodyPlain, nil
+	out := renderedCopy{Arm: arm}
+	out.Subject, out.BodyHTML, out.BodyPlain = renderLeadCopy(campaignID, sequenceID, contact, extra, rawSubject, rawBodyHTML, rawBodyPlain)
+	if out.BodyPlain == "" && out.BodyHTML != "" {
+		out.BodyPlain = ExtractPlainTextFromHTML(out.BodyHTML)
+	}
+	return out, nil
 }

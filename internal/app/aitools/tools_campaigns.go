@@ -9,7 +9,24 @@ import (
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
+	"github.com/warmbly/warmbly/internal/utils/validate"
 )
+
+// mergeVarsHelp is how campaign copy names contact and sender data, for every tool that writes copy.
+const mergeVarsHelp = "Merge variables are Go template actions with a leading dot: {{.FirstName}}, {{.LastName}}, {{.Email}}, {{.Company}}, {{.Phone}}, " +
+	"and the sending mailbox as {{.Sender.FirstName}} or {{.Sender.Name}}. A contact custom field is {{.key}} with the key exactly as stored; keys are case-sensitive. " +
+	"Built-in fields also accept first_name, firstName and firstname spellings, but not other casings such as {{.FIRSTNAME}}. " +
+	"{{.Company | default \"your team\"}} sets a fallback for an empty field. read_doc guides/expressions covers conditions and helpers."
+
+// campaignNameProp and campaignDescriptionProp carry the bounds validate.CampaignName enforces.
+func campaignNameProp(desc string) map[string]any {
+	return strLenProp(fmt.Sprintf("%s %d to %d bytes; a non-ASCII character counts as more than one.", desc, validate.CampaignNameMin, validate.CampaignNameMax),
+		validate.CampaignNameMin, validate.CampaignNameMax)
+}
+
+func campaignDescriptionProp(desc string) map[string]any {
+	return strLenProp(fmt.Sprintf("%s At most %d bytes.", desc, validate.CampaignDescriptionMax), 0, validate.CampaignDescriptionMax)
+}
 
 func (d Deps) registerCampaignTools(r *Registry) {
 	r.Register(Tool{
@@ -55,6 +72,19 @@ func (d Deps) registerCampaignTools(r *Registry) {
 	})
 
 	r.Register(Tool{
+		Name:        "remove_campaign_lead",
+		Description: "Remove one contact from one campaign: no further steps are sent to them there. The contact itself is kept, and a segment linked to the campaign does not enrol them afterwards, including a member not enrolled yet. To pause instead, use set_lead_hold.",
+		InputSchema: objectSchema(map[string]any{
+			"campaign_id": strProp("The campaign's UUID."),
+			"contact_id":  strProp("The contact's UUID."),
+		}, "campaign_id", "contact_id"),
+		Risk:            generation.RiskWrite,
+		RequiredOrgPerm: models.PermManageContacts,
+		RequiredAPIPerm: models.APIPermWriteContacts,
+		Handler:         d.removeCampaignLead,
+	})
+
+	r.Register(Tool{
 		Name:        "set_campaign_status",
 		Description: "Start (activate) or stop (pause) a campaign. Starting resumes sending to remaining leads; stopping pauses all sending. Requires user approval.",
 		InputSchema: objectSchema(map[string]any{
@@ -87,13 +117,13 @@ func (d Deps) registerCampaignTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "create_campaign_draft",
-		Description: "Create a new DRAFT campaign with optional starter email steps. The campaign is never started; the user opens it in the sequence editor to review and launch. Returns a link to open it.",
+		Description: "Create a new DRAFT campaign with optional starter email steps. The campaign is never started; the user opens it in the sequence editor to review and launch. Returns a link to open it. " + mergeVarsHelp,
 		InputSchema: objectSchema(map[string]any{
-			"name":        strProp("Campaign name (required)."),
-			"description": strProp("Optional description."),
+			"name":        campaignNameProp("Campaign name (required)."),
+			"description": campaignDescriptionProp("Optional description."),
 			"steps": arrProp("Optional email steps to seed the sequence.", objectSchema(map[string]any{
-				"subject":   strProp("Email subject (may contain {{merge}} vars). Follow-ups reply in the first email's thread and carry its subject, so only the first step's subject is used."),
-				"body":      strProp("Email body text (may contain {{merge}} vars)."),
+				"subject":   strProp("Email subject; may contain merge variables. Follow-ups reply in the first email's thread and carry its subject, so only the first step's subject is used."),
+				"body":      strProp("Email body text; may contain merge variables."),
 				"wait_days": intProp("Days to wait before this step (0 for the first)."),
 			}, "subject", "body")),
 		}, "name"),
@@ -104,8 +134,9 @@ func (d Deps) registerCampaignTools(r *Registry) {
 	})
 
 	r.Register(Tool{
-		Name:        "get_campaign",
-		Description: "Get one campaign's full configuration (settings, schedule, tracking, ramp).",
+		Name: "get_campaign",
+		Description: "Get one campaign's full configuration (settings, schedule, tracking, ramp). effective_timezone is the zone the schedule is read in " +
+			"and sending_schedule the weekly windows it sends on, by weekday.",
 		InputSchema: objectSchema(map[string]any{
 			"campaign_id": strProp("The campaign's UUID."),
 		}, "campaign_id"),
@@ -116,14 +147,16 @@ func (d Deps) registerCampaignTools(r *Registry) {
 	})
 
 	r.Register(Tool{
-		Name:        "update_campaign",
-		Description: "Update a campaign's settings. Only provided fields change. Editing a draft is safe; changing an active campaign takes effect on the next sends.",
-		InputSchema: objectSchema(map[string]any{
+		Name: "update_campaign",
+		Description: "Update a campaign's settings. Only provided fields change. Editing a draft is safe; changing an active campaign takes effect on the next sends. " +
+			"The schedule is timezone plus either days with start_time and end_time (one window a day) or schedule_windows (per-day windows).",
+		InputSchema: objectSchema(mergeProps(map[string]any{
 			"campaign_id":        strProp("The campaign's UUID."),
-			"name":               strProp("New name."),
-			"description":        strProp("New description."),
+			"name":               campaignNameProp("New name."),
+			"description":        campaignDescriptionProp("New description."),
 			"daily_limit":        intProp("Per-day send cap for the campaign."),
 			"stop_on_reply":      boolProp("Stop sequencing a lead once they reply."),
+			"stop_on_meeting":    boolProp("Stop sequencing a lead once they book a meeting."),
 			"open_tracking":      boolProp("Track opens."),
 			"link_tracking":      boolProp("Track link clicks."),
 			"utm_tracking":       boolProp("Tag every link with UTM parameters automatically."),
@@ -137,9 +170,12 @@ func (d Deps) registerCampaignTools(r *Registry) {
 			"ramp_start":         intProp("Ramp starting volume."),
 			"ramp_increment":     intProp("Ramp daily increment."),
 			"ramp_ceiling":       intProp("Ramp ceiling."),
+			"warmup_graduation":  boolProp("Start mailboxes leaving warmup at 5 a day and raise them as campaign recipients reply. Off sends up to each mailbox's daily limit, or the ramp when it is on."),
 			"entry_delay_minutes": intProp(
 				"Minutes to wait before a contact's FIRST email, counted from when they entered the campaign. 0 sends it as soon as the schedule allows; max 129600 (90 days)."),
-		}, "campaign_id"),
+			"stop_on_company_reply": boolProp(
+				"Also stop a lead when someone else at its company (same email domain, never a free mail provider like gmail.com) writes a new email to the mailbox that emailed it. Off by default."),
+		}, scheduleProps()), "campaign_id"),
 		Risk:            generation.RiskWrite,
 		RequiredOrgPerm: models.PermManageCampaigns,
 		RequiredAPIPerm: models.APIPermWriteCampaigns,
@@ -228,30 +264,65 @@ func (d Deps) getCampaign(ctx context.Context, inv Invocation, args json.RawMess
 	if xerr != nil {
 		return "", fromErrx(xerr)
 	}
-	return jsonResult(camp)
+	return withFields(camp, map[string]any{
+		"sending_schedule": scheduleSummary(camp),
+		"days_help":        "days is a bitmask with bit 0 Monday to bit 6 Sunday; sending_schedule is what the campaign sends on, in effective_timezone.",
+	})
+}
+
+func (d Deps) removeCampaignLead(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
+	in, err := decodeArgs[struct {
+		CampaignID string `json:"campaign_id"`
+		ContactID  string `json:"contact_id"`
+	}](args)
+	if err != nil {
+		return "", err
+	}
+	cid, err := parseUUIDArg(in.CampaignID)
+	if err != nil {
+		return "", err
+	}
+	contactID, err := parseUUIDArg(in.ContactID)
+	if err != nil {
+		return "", err
+	}
+	if _, xerr := d.Contacts.BulkUpdate(ctx, inv.UserID.String(), inv.OrgID, &models.BulkEditContactsData{
+		ContactSelection: models.ContactSelection{Contacts: []string{contactID.String()}},
+		RemoveCampaigns:  []string{cid.String()},
+		// A linked-segment member not enrolled yet stays out too.
+		HoldOutListed: true,
+	}); xerr != nil {
+		return "", fromErrx(xerr)
+	}
+	d.logAudit(ctx, inv, models.AuditActionRemove, models.AuditEntityCampaign, &cid, map[string]string{"contact_id": contactID.String()})
+	return jsonResult(map[string]any{"ok": true, "campaign_id": cid.String(), "contact_id": contactID.String()})
 }
 
 func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	in, err := decodeArgs[struct {
-		CampaignID        string  `json:"campaign_id"`
-		Name              *string `json:"name"`
-		Description       *string `json:"description"`
-		DailyLimit        *int    `json:"daily_limit"`
-		StopOnReply       *bool   `json:"stop_on_reply"`
-		OpenTracking      *bool   `json:"open_tracking"`
-		LinkTracking      *bool   `json:"link_tracking"`
-		UTMTracking       *bool   `json:"utm_tracking"`
-		UTMSource         *string `json:"utm_source"`
-		UTMMedium         *string `json:"utm_medium"`
-		UTMCampaign       *string `json:"utm_campaign"`
-		TextOnly          *bool   `json:"text_only"`
-		UnsubscribeHeader *bool   `json:"unsubscribe_header"`
-		UnsubscribeMode   *string `json:"unsubscribe_mode"`
-		RampEnabled       *bool   `json:"ramp_enabled"`
-		RampStart         *int    `json:"ramp_start"`
-		RampIncrement     *int    `json:"ramp_increment"`
-		RampCeiling       *int    `json:"ramp_ceiling"`
-		EntryDelayMinutes *int    `json:"entry_delay_minutes"`
+		CampaignID         string  `json:"campaign_id"`
+		Name               *string `json:"name"`
+		Description        *string `json:"description"`
+		DailyLimit         *int    `json:"daily_limit"`
+		StopOnReply        *bool   `json:"stop_on_reply"`
+		StopOnMeeting      *bool   `json:"stop_on_meeting"`
+		StopOnCompanyReply *bool   `json:"stop_on_company_reply"`
+		OpenTracking       *bool   `json:"open_tracking"`
+		LinkTracking       *bool   `json:"link_tracking"`
+		UTMTracking        *bool   `json:"utm_tracking"`
+		UTMSource          *string `json:"utm_source"`
+		UTMMedium          *string `json:"utm_medium"`
+		UTMCampaign        *string `json:"utm_campaign"`
+		TextOnly           *bool   `json:"text_only"`
+		UnsubscribeHeader  *bool   `json:"unsubscribe_header"`
+		UnsubscribeMode    *string `json:"unsubscribe_mode"`
+		RampEnabled        *bool   `json:"ramp_enabled"`
+		RampStart          *int    `json:"ramp_start"`
+		RampIncrement      *int    `json:"ramp_increment"`
+		RampCeiling        *int    `json:"ramp_ceiling"`
+		WarmupGraduation   *bool   `json:"warmup_graduation"`
+		EntryDelayMinutes  *int    `json:"entry_delay_minutes"`
+		scheduleArgs
 	}](args)
 	if err != nil {
 		return "", err
@@ -261,31 +332,40 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		return "", err
 	}
 	upd := &models.UpdateCampaign{
-		Name:              in.Name,
-		Description:       in.Description,
-		DailyLimit:        in.DailyLimit,
-		StopOnReply:       in.StopOnReply,
-		OpenTracking:      in.OpenTracking,
-		LinkTracking:      in.LinkTracking,
-		UTMTracking:       in.UTMTracking,
-		UTMSource:         in.UTMSource,
-		UTMMedium:         in.UTMMedium,
-		UTMCampaign:       in.UTMCampaign,
-		TextOnly:          in.TextOnly,
-		UnsubscribeHeader: in.UnsubscribeHeader,
-		UnsubscribeMode:   in.UnsubscribeMode,
-		RampEnabled:       in.RampEnabled,
-		RampStart:         in.RampStart,
-		RampIncrement:     in.RampIncrement,
-		RampCeiling:       in.RampCeiling,
-		EntryDelayMinutes: in.EntryDelayMinutes,
+		Name:               in.Name,
+		Description:        in.Description,
+		DailyLimit:         in.DailyLimit,
+		StopOnReply:        in.StopOnReply,
+		StopOnMeeting:      in.StopOnMeeting,
+		StopOnCompanyReply: in.StopOnCompanyReply,
+		OpenTracking:       in.OpenTracking,
+		LinkTracking:       in.LinkTracking,
+		UTMTracking:        in.UTMTracking,
+		UTMSource:          in.UTMSource,
+		UTMMedium:          in.UTMMedium,
+		UTMCampaign:        in.UTMCampaign,
+		TextOnly:           in.TextOnly,
+		UnsubscribeHeader:  in.UnsubscribeHeader,
+		UnsubscribeMode:    in.UnsubscribeMode,
+		RampEnabled:        in.RampEnabled,
+		RampStart:          in.RampStart,
+		RampIncrement:      in.RampIncrement,
+		RampCeiling:        in.RampCeiling,
+		WarmupGraduation:   in.WarmupGraduation,
+		EntryDelayMinutes:  in.EntryDelayMinutes,
+	}
+	if err := in.scheduleArgs.apply(ctx, d, inv.OrgID.String(), in.CampaignID, upd); err != nil {
+		return "", err
 	}
 	camp, xerr := d.Campaigns.Update(ctx, inv.OrgID.String(), in.CampaignID, upd)
 	if xerr != nil {
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCampaign, &cid, nil)
-	return jsonResult(camp)
+	if camp == nil {
+		return jsonResult(camp)
+	}
+	return withFields(camp, map[string]any{"sending_schedule": scheduleSummary(camp)})
 }
 
 func (d Deps) deleteCampaign(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {

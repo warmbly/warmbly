@@ -45,6 +45,9 @@ func MailboxUpdate(u *models.UpdateEmail) *errx.Error {
 			return errx.ErrEmail
 		}
 	}
+	if u.WarmupVolumeMode != nil && !u.WarmupVolumeMode.Valid() {
+		return errx.ErrEmailWarmupVolumeMode
+	}
 	// Starting volume must not exceed the ceiling when both arrive together.
 	if u.WarmupBase != nil && u.WarmupMax != nil && *u.WarmupBase > *u.WarmupMax {
 		return errx.ErrEmailWarmupBase

@@ -21,6 +21,12 @@ var ErrCampaignDailyLimit = fmt.Errorf("%w: campaign daily limit reached for thi
 
 var ErrMailboxSendingPlan = fmt.Errorf("%w: mailbox's current sending plan has no capacity", ErrSendAdmissionDenied)
 
+// ErrSendNotDue refuses a send whose start falls outside its mailbox's calendar or pacing.
+var ErrSendNotDue = fmt.Errorf("%w: send is outside its mailbox's sending hours or spacing", ErrSendAdmissionDenied)
+
+// ErrSendNotStarted is a send released before its executor started, for a reason other than an admission rule.
+var ErrSendNotStarted = errors.New("send was released before it started")
+
 var ErrManualSendLimit = fmt.Errorf("%w: manual send fair-use limit reached for this mailbox", ErrSendAdmissionDenied)
 
 // ManualSendLimitError names the fair-use bound a manual send ran into.
@@ -58,6 +64,10 @@ func SendAdmissionCode(err error) string {
 		return "MANUAL_SEND_LIMIT_REACHED"
 	case errors.Is(err, ErrRecipientSuppressed):
 		return "RECIPIENT_SUPPRESSED"
+	case errors.Is(err, ErrSendNotDue):
+		return "SEND_NOT_DUE"
+	case errors.Is(err, ErrSendNotStarted):
+		return "SEND_NOT_STARTED"
 	case errors.Is(err, ErrSendAdmissionDenied):
 		return "SEND_ADMISSION_DENIED"
 	default:
@@ -82,7 +92,8 @@ type OutboundAdmissionRepository interface {
 	InspectOutbound(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*WarmupDispatchState, error)
 	BeginOutbound(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) (*WarmupDispatchState, error)
 	FinishOutbound(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, models.SendEmailResult) error
-	CancelOutbound(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) error
+	// CancelOutbound releases a send that never started; reason is what the campaign log records.
+	CancelOutbound(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, error) error
 }
 
 func recipientOccurrences(in []string) ([]string, error) {
@@ -121,13 +132,12 @@ func sendAuthority(ctx context.Context, tx pgx.Tx, task, mailbox, org, worker uu
 	var lane string
 	var allowed bool
 	err := tx.QueryRow(ctx, `SELECT t.task_type, ea.status='active' AND ea.organization_id=$3 AND ea.provider::text=$5
-	 AND o.risk_state<>'suspended'
+	 AND o.risk_state<>'suspended' AND `+partnerLaneSQL("ea", "t.task_type::text")+`
 	 AND (NOT ea.send_recovery_hold OR ($6 AND ea.send_recovery_reason='unknown' AND ea.send_recovery_task_id=t.id))
 	 AND (ea.send_cooldown_until IS NULL OR ea.send_cooldown_until<=NOW())
-	 AND (($4<>`+nilUUIDSQL+` AND ea.worker_id=$4 AND NOT `+instanceExecutedSQL("ea.id")+`
-	  AND EXISTS(SELECT 1 FROM fleet_nodes n WHERE n.id=$4 AND n.warmup_send_protocol>=2 AND n.active AND n.last_seen_at>NOW()-INTERVAL '10 minutes'))
-	  OR ($4=`+nilUUIDSQL+` AND t.task_type='warmup' AND `+selfExecutionLiveSQL("ea.id")+`))
-	 AND (t.task_type NOT IN ('warmup','placement','cloud_warmup') OR ea.test_mode IS NULL OR ea.test_mode='legacy' OR ea.test_mode='diagnostic' AND ea.test_send_enabled)
+	 AND ea.worker_id=$4 AND NOT `+instanceExecutedSQL("ea.id")+`
+	 AND EXISTS(SELECT 1 FROM fleet_nodes n WHERE n.id=$4 AND n.warmup_send_protocol>=2 AND n.active AND n.last_seen_at>NOW()-INTERVAL '10 minutes')
+	 AND (t.task_type NOT IN ('warmup','placement') OR ea.test_mode IS NULL OR ea.test_mode='legacy' OR ea.test_mode='diagnostic' AND ea.test_send_enabled)
 	 AND t.send_result_applied_at IS NULL AND ((NOT $6 AND t.status='active') OR ($6 AND t.status='completed'))
 	 AND t.campaign_send_isolated_at IS NULL
 	 FROM tasks t JOIN email_accounts ea ON ea.id=t.email_account_id JOIN organizations o ON o.id=ea.organization_id
@@ -135,7 +145,8 @@ func sendAuthority(ctx context.Context, tx pgx.Tx, task, mailbox, org, worker uu
 	if err != nil {
 		return "", err
 	}
-	if !allowed {
+	// A lane outside these, such as a leftover cloud_warmup task, is never sent.
+	if !allowed || lane != "warmup" && lane != "campaign" && lane != "email" && lane != "placement" {
 		return "", ErrSendAdmissionDenied
 	}
 	return lane, nil
@@ -182,14 +193,6 @@ func (r *taskRepository) ReserveOutbound(ctx context.Context, in OutboundReserva
 	lane, err := sendAuthority(ctx, tx, in.TaskID, in.MailboxID, in.OrganizationID, in.WorkerID, string(in.Provider), warmupNonce != nil)
 	if err != nil {
 		return uuid.Nil, err
-	}
-	if lane != "warmup" && lane != "campaign" && lane != "email" && lane != "placement" && lane != TaskTypeCloudWarmup {
-		return uuid.Nil, ErrSendAdmissionDenied
-	}
-	if lane == TaskTypeCloudWarmup {
-		if err = checkCloudSendCommand(ctx, tx, in.TaskID, in.MailboxID); err != nil {
-			return uuid.Nil, err
-		}
 	}
 	if err = checkSendRecipients(ctx, tx, in.TaskID, in.OrganizationID, lane, recipients); err != nil {
 		return uuid.Nil, err
@@ -248,7 +251,7 @@ func (r *taskRepository) ReserveOutbound(ctx context.Context, in OutboundReserva
 	}
 	// Manual (unibox) mail is a conversation, not outreach: it spends none of
 	// these allocations and was held to its own fair use above.
-	if lane != "email" && (max(dayTotal, attemptedToday+reservedAttemptsToday) >= sharedCap || occurrences+len(recipients) > rollingCap || lane == "campaign" && dayCold >= campaignCap || (lane == "warmup" || lane == "placement" || lane == TaskTypeCloudWarmup) && dayDiagnostic >= warmupCap) {
+	if lane != "email" && (max(dayTotal, attemptedToday+reservedAttemptsToday) >= sharedCap || occurrences+len(recipients) > rollingCap || lane == "campaign" && dayCold >= campaignCap || (lane == "warmup" || lane == "placement") && dayDiagnostic >= warmupCap) {
 		return uuid.Nil, ErrSendAdmissionDenied
 	}
 	if lane == "campaign" {
@@ -256,6 +259,9 @@ func (r *taskRepository) ReserveOutbound(ctx context.Context, in OutboundReserva
 			return uuid.Nil, err
 		}
 		if err = checkMailboxSendingPlan(ctx, tx, in.TaskID, in.MailboxID); err != nil {
+			return uuid.Nil, err
+		}
+		if err = checkPartnerDailyCap(ctx, tx, in.TaskID, in.MailboxID); err != nil {
 			return uuid.Nil, err
 		}
 	}
@@ -272,7 +278,7 @@ func (r *taskRepository) ReserveOutbound(ctx context.Context, in OutboundReserva
 		nonce = *warmupNonce
 	}
 	_, err = tx.Exec(ctx, `UPDATE tasks SET send_reserved_at=NOW(),send_business_day=(NOW() AT TIME ZONE $2)::date,send_recipients=$3,
-	 send_released_at=NULL,send_executor_nonce=$4,send_executor_worker=NULLIF($5::uuid,`+nilUUIDSQL+`),send_executor_started_at=NULL,send_executor_result=NULL,
+	 send_released_at=NULL,send_executor_nonce=$4,send_executor_worker=$5,send_executor_started_at=NULL,send_executor_result=NULL,
 	 send_result_state='unknown',status='completed',completed_at=CASE WHEN $6 THEN COALESCE(completed_at,NOW()) ELSE NOW() END WHERE id=$1`, in.TaskID, timezone, recipients, nonce, in.WorkerID, lane == "warmup")
 	if err != nil {
 		return uuid.Nil, err
@@ -377,20 +383,21 @@ func checkSendRecipients(ctx context.Context, tx pgx.Tx, task, org uuid.UUID, la
 	return &RecipientSuppressedError{Address: match}
 }
 
+// checkMailboxSendingPlan reads today's plan in the mailbox's current timezone, as the scheduler does, never the zone it was rolled in.
 func checkMailboxSendingPlan(ctx context.Context, tx pgx.Tx, task, mailbox uuid.UUID) error {
 	var allowed bool
 	err := tx.QueryRow(ctx, `SELECT NOT COALESCE(b.enabled,false) OR (p.email_account_id IS NOT NULL
 	 AND p.is_working_day
-	 AND EXTRACT(EPOCH FROM (NOW() AT TIME ZONE p.timezone)::time)/60>=p.work_start_minute
-	 AND EXTRACT(EPOCH FROM (NOW() AT TIME ZONE p.timezone)::time)/60<p.work_end_minute
-	 AND (p.lunch_start_minute IS NULL OR EXTRACT(EPOCH FROM (NOW() AT TIME ZONE p.timezone)::time)/60<p.lunch_start_minute
-	 OR EXTRACT(EPOCH FROM (NOW() AT TIME ZONE p.timezone)::time)/60>=p.lunch_end_minute)
-	 AND (SELECT COUNT(*)<p.daily_limit AND COUNT(*) FILTER(WHERE t.completed_at>=date_trunc('hour',NOW() AT TIME ZONE p.timezone) AT TIME ZONE p.timezone)<p.hourly_limit
+	 AND m.minute>=p.work_start_minute AND m.minute<p.work_end_minute
+	 AND (p.lunch_start_minute IS NULL OR m.minute<p.lunch_start_minute OR m.minute>=p.lunch_end_minute)
+	 AND (SELECT COUNT(*)<p.daily_limit AND COUNT(*) FILTER(WHERE t.completed_at>=date_trunc('hour',NOW() AT TIME ZONE z.zone) AT TIME ZONE z.zone)<p.hourly_limit
 	 FROM tasks t WHERE t.email_account_id=ea.id AND t.id<>$2 AND t.task_type IN ('campaign','placement') AND `+taskConsumesSendBudget+`
-	 AND (t.completed_at AT TIME ZONE p.timezone)::date=p.plan_date AND `+taskDispatchedEmail+`))
+	 AND (t.completed_at AT TIME ZONE z.zone)::date=p.plan_date AND `+taskDispatchedEmail+`))
 	 FROM email_accounts ea JOIN organizations o ON o.id=ea.organization_id
+	 CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC') AS zone) z
+	 CROSS JOIN LATERAL (SELECT EXTRACT(EPOCH FROM (NOW() AT TIME ZONE z.zone)::time)/60 AS minute) m
 	 LEFT JOIN email_account_behavior b ON b.email_account_id=ea.id
-	 LEFT JOIN email_account_daily_plan p ON p.email_account_id=ea.id AND p.plan_date=(NOW() AT TIME ZONE COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC'))::date
+	 LEFT JOIN email_account_daily_plan p ON p.email_account_id=ea.id AND p.plan_date=(NOW() AT TIME ZONE z.zone)::date
 	 WHERE ea.id=$1`, mailbox, task).Scan(&allowed)
 	if err != nil {
 		return err
@@ -503,9 +510,6 @@ func (r *taskRepository) BeginOutbound(ctx context.Context, task, mailbox, worke
 	if err == nil && lane == "campaign" {
 		err = checkMailboxSendingPlan(ctx, tx, task, mailbox)
 	}
-	if err == nil && lane == TaskTypeCloudWarmup {
-		err = checkCloudSendCommand(ctx, tx, task, mailbox)
-	}
 	if err != nil {
 		if !errors.Is(err, ErrSendAdmissionDenied) {
 			return nil, err
@@ -530,7 +534,7 @@ func (r *taskRepository) BeginOutbound(ctx context.Context, task, mailbox, worke
 			if err = tx.Commit(ctx); err != nil {
 				return nil, err
 			}
-			if err = r.CancelOutbound(ctx, task, mailbox, worker, nonce); err != nil {
+			if err = r.CancelOutbound(ctx, task, mailbox, worker, nonce, nil); err != nil {
 				return nil, err
 			}
 			return &WarmupDispatchState{State: "denied"}, nil
@@ -597,18 +601,24 @@ func (r *taskRepository) FinishOutbound(ctx context.Context, task, mailbox, work
 	return tx.Commit(ctx)
 }
 
-func (r *taskRepository) CancelOutbound(ctx context.Context, task, mailbox, worker, nonce uuid.UUID) error {
-	return r.cancelOutbound(ctx, task, mailbox, worker, nonce, nil)
+func (r *taskRepository) CancelOutbound(ctx context.Context, task, mailbox, worker, nonce uuid.UUID, reason error) error {
+	return r.cancelOutbound(ctx, task, mailbox, worker, nonce, reason)
 }
 
 func (r *taskRepository) cancelOutbound(ctx context.Context, task, mailbox, worker, nonce uuid.UUID, reason error) error {
+	_, err := r.releaseOutbound(ctx, task, mailbox, worker, nonce, reason)
+	return err
+}
+
+// releaseOutbound walks back a reservation that never started and returns its task type, or "" when there was none to release.
+func (r *taskRepository) releaseOutbound(ctx context.Context, task, mailbox, worker, nonce uuid.UUID, reason error) (string, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer tx.Rollback(ctx)
 	if err = lockSend(ctx, tx, task, mailbox); err != nil {
-		return err
+		return "", err
 	}
 	var lane string
 	err = tx.QueryRow(ctx, `UPDATE tasks SET send_released_at=NOW(),send_result_state='failed',send_result_applied_at=NOW(),status='cancelled'
@@ -616,51 +626,108 @@ func (r *taskRepository) cancelOutbound(ctx context.Context, task, mailbox, work
 	 AND (task_type<>'warmup' OR EXISTS(SELECT 1 FROM warmup_tasks w WHERE w.task_id=tasks.id AND w.dispatch_nonce=$4
 	 AND w.dispatch_worker_id=$3 AND w.dispatch_started_at IS NULL AND w.dispatch_result IS NULL)) RETURNING task_type`, task, mailbox, worker, nonce).Scan(&lane)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if lane == "campaign" {
 		var c, contact, sequence uuid.UUID
 		var newLead bool
-		err = tx.QueryRow(ctx, `SELECT ct.campaign_id,ct.contact_id,ct.sequence_id,NOT EXISTS(SELECT 1 FROM campaign_contact_progress p WHERE p.campaign_id=ct.campaign_id AND p.contact_id=ct.contact_id AND p.sent_at IS NOT NULL) FROM campaign_tasks ct WHERE ct.task_id=$1`, task).Scan(&c, &contact, &sequence, &newLead)
+		// The step's own stamp is excluded: it is about to be cleared.
+		err = tx.QueryRow(ctx, `SELECT ct.campaign_id,ct.contact_id,ct.sequence_id,NOT EXISTS(SELECT 1 FROM campaign_contact_progress p WHERE p.campaign_id=ct.campaign_id AND p.contact_id=ct.contact_id AND p.sequence_id<>ct.sequence_id AND p.sent_at IS NOT NULL) FROM campaign_tasks ct WHERE ct.task_id=$1`, task).Scan(&c, &contact, &sequence, &newLead)
 		if err != nil {
-			return err
+			return "", err
 		}
+		// Whether the campaign task already recorded this send as sent, read before the walk-back clears it.
+		var recordedSent bool
+		if err = tx.QueryRow(ctx, `SELECT sent_at IS NOT NULL FROM campaign_contact_progress WHERE campaign_id=$1 AND contact_id=$2 AND sequence_id=$3 AND dispatch_task_id=$4 FOR UPDATE`,
+			c, contact, sequence, task).Scan(&recordedSent); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+		// The executor never started, so nothing left: the step goes back whole, sent stamp included.
 		inner := context.WithValue(ctx, sendResultKey{}, sendResultContext{tx: tx, taskID: task})
-		if err = NewCampaignProgressRepository(r.db).ReleaseSend(inner, c, contact, sequence, newLead); err != nil {
-			return err
+		var walked bool
+		walked, err = (&campaignProgressRepository{db: r.db}).releaseUnstartedSend(inner, c, contact, sequence, newLead)
+		if err != nil {
+			return "", err
 		}
-		if reason != nil {
-			if _, err = tx.Exec(ctx, `INSERT INTO task_failures(task_id,title,message) VALUES($1,'Send admission denied',$2)
-			 ON CONFLICT(task_id) DO UPDATE SET title=EXCLUDED.title,message=EXCLUDED.message`, task, reason.Error()); err != nil {
-				return err
-			}
-			metadata := map[string]any{"level": "error", "code": SendAdmissionCode(reason), "contact_id": contact.String(), "sequence_id": sequence.String(), "account_id": mailbox.String(), "task_id": task.String(), "error": reason.Error(), "will_retry": true}
-			if _, err = tx.Exec(ctx, `INSERT INTO campaign_logs(campaign_id,event_type,message,metadata) VALUES($1,'email_failed',$2,$3)`, c, "Send admission denied before worker execution, will retry: "+reason.Error(), metadata); err != nil {
-				return err
+		if walked {
+			if err = logReleasedCampaignSend(ctx, tx, task, mailbox, c, contact, sequence, reason, recordedSent); err != nil {
+				return "", err
 			}
 		}
 	}
 	if lane == "warmup" {
 		if err = refundWarmupCharge(ctx, tx, task, mailbox); err != nil {
-			return err
+			return "", err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM warmup_tokens WHERE task_id=$1`, task); err != nil {
-			return err
+			return "", err
+		}
+	}
+	if lane == "email" {
+		// The outcome is known now: nothing was sent.
+		if err = resolveSendDeadLetter(ctx, tx, task); err != nil {
+			return "", err
 		}
 	}
 	if err = refreshUnknownSendHold(ctx, tx, mailbox, task); err != nil {
+		return "", err
+	}
+	return lane, tx.Commit(ctx)
+}
+
+// logReleasedCampaignSend reopens the campaign and records why a walked-back step did not go out.
+func logReleasedCampaignSend(ctx context.Context, tx pgx.Tx, task, mailbox, campaign, contact, sequence uuid.UUID, reason error, recordedSent bool) error {
+	// The row lock orders this release against MarkCompleted: a completion that
+	// commits first is reopened here, one that waits sees this walk-back.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM campaigns WHERE id=$1 FOR NO KEY UPDATE`, campaign); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE campaigns SET status='active',last_status_change_at=NOW(),updated_at=NOW() WHERE id=$1 AND status='completed'`, campaign); err != nil {
+		return err
+	}
+	// A release with no admission reason (unknown-send recovery) is a send that never started.
+	if reason == nil || !errors.Is(reason, ErrSendAdmissionDenied) {
+		reason = ErrSendNotStarted
+	}
+	title := "Send admission denied"
+	if errors.Is(reason, ErrSendNotStarted) {
+		title = "Send released before it started"
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO task_failures(task_id,title,message) VALUES($1,$2,$3)
+	 ON CONFLICT(task_id) DO UPDATE SET title=EXCLUDED.title,message=EXCLUDED.message`, task, title, reason.Error()); err != nil {
+		return err
+	}
+	code := SendAdmissionCode(reason)
+	metadata := map[string]any{"level": "error", "code": code, "contact_id": contact.String(), "sequence_id": sequence.String(), "account_id": mailbox.String(), "task_id": task.String(), "error": reason.Error(), "will_retry": true}
+	eventType, msg := "email_failed", models.AdmissionDeniedLogPrefix+", will retry: "+reason.Error()
+	// Nothing left Warmbly and the send is retried, so a postponement is not something to act on.
+	var recipient string
+	if err := tx.QueryRow(ctx, `SELECT email FROM contacts WHERE id=$1`, contact).Scan(&recipient); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if recipient == "" {
+		recipient = "the recipient"
+	}
+	if deferred, ok := models.AdmissionDeferredMessage(recipient, code); ok {
+		eventType, msg = "email_deferred", deferred
+		metadata["level"] = "info"
+	}
+	if recordedSent {
+		msg += " " + models.ReleasedAfterSentNote
+		metadata["recorded_sent"] = true
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO campaign_logs(campaign_id,event_type,message,metadata) VALUES($1,$2,$3,$4)`, campaign, eventType, msg, metadata)
+	return err
 }
 
 func checkWarmupRecipientReservation(ctx context.Context, tx pgx.Tx, task, sender uuid.UUID) error {
 	var recipient uuid.UUID
 	var pool string
-	if err := tx.QueryRow(ctx, `SELECT wt.recipient_account_id,wp.pool_type FROM warmup_tokens wt JOIN warmup_pool_participants wpp ON wpp.email_account_id=wt.sender_account_id JOIN warmup_pools wp ON wp.id=wpp.pool_id WHERE wt.task_id=$1 AND wt.sender_account_id=$2`, task, sender).Scan(&recipient, &pool); err != nil {
+	var reply bool
+	if err := tx.QueryRow(ctx, `SELECT wt.recipient_account_id,wp.pool_type,COALESCE(w.parent_task_id IS NOT NULL,false) FROM warmup_tokens wt JOIN warmup_pool_participants wpp ON wpp.email_account_id=wt.sender_account_id JOIN warmup_pools wp ON wp.id=wpp.pool_id LEFT JOIN warmup_tasks w ON w.task_id=wt.task_id WHERE wt.task_id=$1 AND wt.sender_account_id=$2`, task, sender).Scan(&recipient, &pool, &reply); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,273))`, recipient.String()); err != nil {
@@ -673,36 +740,17 @@ func checkWarmupRecipientReservation(ctx context.Context, tx pgx.Tx, task, sende
 	if !receiving {
 		return ErrSendAdmissionDenied
 	}
+	// A reply answers mail the recipient sent, so its own sending bounds it; the cap and tier shares hold back new threads.
+	if reply {
+		return nil
+	}
 	var allowed bool
 	// The send's own token is already counted, so it needs no extra room.
-	err := tx.QueryRow(ctx, warmupInboxRoomSQL, recipient, inboundSharePercent(pool), 0).Scan(&allowed)
+	err := tx.QueryRow(ctx, warmupInboxRoomSQL, recipient, inboundSharePercent(pool)).Scan(&allowed)
 	if err != nil {
 		return err
 	}
 	if !allowed {
-		return ErrSendAdmissionDenied
-	}
-	return nil
-}
-
-// checkCloudSendCommand admits a cloud_warmup send only on the live Cloud
-// command that created it, for a mailbox this instance executes.
-func checkCloudSendCommand(ctx context.Context, tx pgx.Tx, task, mailbox uuid.UUID) error {
-	var a cloudCommandAdmission
-	var executor *string
-	err := tx.QueryRow(ctx, `SELECT c.executor,k.kind,k.state,k.admit_until FROM cloud_link_commands k
-	 LEFT JOIN cloud_link_mailboxes c ON c.email_account_id=k.email_account_id AND c.instance_id=k.instance_id
-	 WHERE k.task_id=$1 AND k.email_account_id=$2`, task, mailbox).Scan(&executor, &a.Kind, &a.State, &a.AdmitUntil)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrSendAdmissionDenied
-	}
-	if err != nil {
-		return err
-	}
-	if executor != nil {
-		a.Linked, a.Executor = true, models.PoolLinkExecutor(*executor)
-	}
-	if !cloudSendAdmitted(a, time.Now()) {
 		return ErrSendAdmissionDenied
 	}
 	return nil

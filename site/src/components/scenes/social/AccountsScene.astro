@@ -1,0 +1,118 @@
+---
+import ScaledStage from '../../ScaledStage.astro';
+import Mark from './Mark.astro';
+import { WINDOW, FLOAT, EYEBROW } from '../../../lib/scene';
+import { socialPrice, type SocialChannelId } from '../../../lib/addons';
+
+/**
+ * Settings > Social accounts (web/src/app/app/settings/social/page.tsx): each
+ * account with its status, today's usage against its limits and what it is
+ * billed, and the connect window's price step (ConnectDialog.tsx) over it.
+ */
+const price = `$${socialPrice.standard}/mo`;
+type Meter = [string, number, number];
+const rows: { who: string; sub: string; initials: string; channel: SocialChannelId; chip?: string; status: 'active' | 'reconnect'; meters: Meter[]; billing: string }[] = [
+  { who: 'Dana Reyes', sub: 'Head of Sales at Northwind', initials: 'DR', channel: 'linkedin', chip: 'Sales Navigator', status: 'active', meters: [['Invites', 12, 25], ['Messages', 31, 80], ['InMail', 4, 20], ['Visits', 38, 100]], billing: `Paid through Jan 8 · ${price}` },
+  { who: 'Northwind Sales', sub: '+1 415 555 0134', initials: 'NS', channel: 'whatsapp', status: 'reconnect', meters: [['Messages', 0, 40]], billing: `Paid through Jan 8 · ${price}` },
+  { who: 'Alex Kim', sub: 'Account Executive at Northwind', initials: 'AK', channel: 'linkedin', chip: 'Premium', status: 'active', meters: [['Invites', 9, 20], ['Messages', 22, 60]], billing: `Paid through Jan 8 · ${price}` },
+  { who: 'northwind.hq', sub: '@northwind.hq', initials: 'N', channel: 'instagram', status: 'active', meters: [['Messages', 9, 40], ['Follows', 14, 50]], billing: `Paid through Jan 8 · ${price}` },
+];
+const filters: { label: string; n: number; channel?: SocialChannelId }[] = [
+  { label: 'All', n: 4 },
+  { label: 'LinkedIn', n: 2, channel: 'linkedin' },
+  { label: 'Instagram', n: 1, channel: 'instagram' },
+  { label: 'WhatsApp', n: 1, channel: 'whatsapp' },
+];
+---
+<ScaledStage w={760} h={570} photo="sheer-cream">
+  <div class={`${WINDOW} left-[40px] top-[40px] w-[900px] h-[560px]`}>
+    <div class="px-6 pt-5 pb-4 flex items-start gap-4 border-b border-slate-200/70">
+      <div>
+        <div class="text-[16px] font-semibold text-slate-900 tracking-tight">Social accounts</div>
+        <div class="text-[12.5px] text-slate-500 mt-0.5">{price} per account on any channel · Standard pricing</div>
+      </div>
+    </div>
+    <div class="px-6 pt-4">
+      <div class={EYEBROW}>Accounts</div>
+      <div class="mt-0.5 text-[12px] text-slate-500">1 account needs attention.</div>
+      <div class="mt-3 flex items-center gap-1.5">
+        {filters.map((f, i) => (
+          <span class={`h-7 shrink-0 px-2.5 rounded-md border text-[12px] inline-flex items-center gap-1.5 ${i === 0 ? 'border-sky-200 bg-sky-50 text-sky-700 font-medium' : 'border-slate-200 bg-white text-slate-600'}`}>
+            {f.channel && <Mark channel={f.channel} size={12} />}{f.label}<span class="tabular-nums opacity-60">{f.n}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+    <div class="mt-3 h-9 border-y border-slate-200 flex items-center pl-6 text-[10px] uppercase tracking-[0.14em] text-slate-400">
+      <span class="w-[250px]">Account</span><span class="w-[130px]">Status</span><span class="w-[272px]">Today</span><span>Billing</span>
+    </div>
+    {rows.map((r) => (
+      <div class="h-16 border-b border-slate-200/60 flex items-center pl-6">
+        <div class="w-[250px] flex items-center gap-2.5 pr-3">
+          <span class="relative inline-flex size-[34px] shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-medium text-slate-500 ring-1 ring-slate-200">
+            {r.initials}
+            <span class="absolute -bottom-0.5 -right-0.5 rounded-[5px] bg-white p-px"><Mark channel={r.channel} size={13} /></span>
+          </span>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="truncate text-[12.5px] font-medium text-slate-900">{r.who}</span>
+              {r.chip && <span class="inline-flex h-[18px] shrink-0 items-center rounded bg-sky-50 px-1.5 text-[10.5px] font-medium text-sky-700">{r.chip}</span>}
+            </div>
+            <div class="truncate text-[11.5px] text-slate-500">{r.sub}</div>
+          </div>
+        </div>
+        <div class="w-[130px]">
+          {r.status === 'active' ? (
+            <span class="inline-flex items-center gap-1.5 h-5 px-1.5 rounded-full ring-1 text-[11px] font-medium bg-emerald-50 text-emerald-700 ring-emerald-200"><span class="size-1.5 rounded-full bg-emerald-500"></span>Active</span>
+          ) : (
+            <div>
+              <span class="inline-flex items-center gap-1.5 h-5 px-1.5 rounded-full ring-1 text-[11px] font-medium bg-amber-50 text-amber-800 ring-amber-200"><span class="sa-dot size-1.5 rounded-full bg-amber-500"></span>Reconnect needed</span>
+              <div class="mt-0.5 text-[11px] text-amber-700 font-medium">Reconnect</div>
+            </div>
+          )}
+        </div>
+        <div class="w-[272px] pr-6">
+          <div class="grid w-[248px] grid-cols-2 gap-x-4 gap-y-2">
+            {r.meters.map(([label, used, cap], i) => (
+              <div>
+                <div class="flex items-baseline justify-between text-[10.5px]"><span class="text-slate-500">{label}</span><span class="tabular-nums text-slate-700">{used}<span class="text-slate-400">/{cap}</span></span></div>
+                <div class="mt-1 h-1 overflow-hidden rounded-full bg-slate-100"><div class="enter-grow-x h-full rounded-full bg-sky-500" style={`width:${(used / cap) * 100}%; --d:${i * 90}ms`}></div></div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div class="whitespace-nowrap text-[11px] text-slate-500">{r.billing}</div>
+      </div>
+    ))}
+  </div>
+
+  <!-- The connect window, on its price step. -->
+  <div class={`${FLOAT} left-[420px] top-[376px] w-[314px] overflow-hidden`}>
+    <div class="h-11 px-4 border-b border-slate-200 flex items-center gap-2.5">
+      <span class="inline-flex size-5 items-center justify-center rounded bg-slate-100"><Mark channel="linkedin" size={12} /></span>
+      <span class={EYEBROW}>Social accounts</span>
+      <span class="h-4 w-px bg-slate-200"></span>
+      <span class="text-[12.5px] font-medium text-slate-900">Connect LinkedIn</span>
+    </div>
+    <div class="m-3 overflow-hidden rounded-lg border border-slate-200">
+      <div class="px-3.5 py-2.5 flex items-center gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-[12.5px] font-medium text-slate-900">One LinkedIn account</div>
+          <div class="text-[11.5px] text-slate-500">Then {price}, from your balance first</div>
+        </div>
+        <span class="text-[12.5px] font-medium tabular-nums text-slate-900">${socialPrice.standard}.00</span>
+      </div>
+    </div>
+    <div class="px-4 py-3 border-t border-slate-200 flex items-center justify-end gap-2 bg-slate-50/60">
+      <span class="h-7 px-3 rounded-md border border-slate-200 bg-white text-slate-700 text-[12.5px] font-medium inline-flex items-center">Cancel</span>
+      <span class="sa-pay h-7 px-3 rounded-md bg-sky-600 text-white text-[12.5px] font-medium inline-flex items-center gap-1.5">Pay ${socialPrice.standard}.00 and continue</span>
+    </div>
+  </div>
+</ScaledStage>
+
+<style>
+  .sa-dot { animation: sa-blink 1.8s ease-in-out infinite; }
+  @keyframes sa-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .sa-pay { animation: sa-pay 4.5s ease-in-out infinite; }
+  @keyframes sa-pay { 0%, 100% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0); } 50% { box-shadow: 0 0 0 4px rgba(2, 132, 199, 0.18); } }
+</style>

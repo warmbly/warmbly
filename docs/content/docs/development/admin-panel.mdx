@@ -3,7 +3,7 @@ title: Admin panel
 description: The operator surface on :5174, page by page, with the platform admin bit each one needs.
 ---
 
-The admin panel is the operator's view of an instance: every worker, user, organization, mailbox and background loop, across every workspace. It is a separate app from the customer dashboard, it holds nothing a customer needs, and every page in it is gated on a [platform admin bit](/development/accounts-and-access/#platform-admins) rather than a workspace role.
+The admin panel is the operator's view of an instance: every worker, user, organization, mailbox and background loop, across every workspace. It is a separate app from the customer dashboard, it holds nothing a customer needs, and every page in it is gated on a [platform admin bit](./accounts-and-access.mdx#platform-admins) rather than a workspace role.
 
 ## Reaching it
 
@@ -36,6 +36,7 @@ The sidebar lists sections. A section with more than one page shows its pages as
 | **Warmup** | Pool (the Warmup page below), Appeals, Content, Seed panel |
 | **Sending** | Campaigns, Sends |
 | **Organizations** | Organizations, Limit requests |
+| **Store** | Store (the [Store](#store) page below), with a page per workspace |
 | **Growth** | Promo codes, Outreach |
 | **Admins** | Admins, Testers |
 | **Activity** | Audit log, Live events, Jobs |
@@ -48,11 +49,11 @@ The panel is dark by default. The account menu at the bottom of the sidebar (you
 
 ## Overview
 
-The landing page. Instance-wide counters and their trends, acquisition by channel, and a strip of open instance problems at the top, which is the same list as the Findings tab of [Setup and health](/development/instance-health/).
+The landing page. Instance-wide counters and their trends, acquisition by channel, and a strip of open instance problems at the top, which is the same list as the Findings tab of [Setup and health](./instance-health.mdx).
 
 **Operational monitoring** adds recorded failure evidence, unverified recovery, safety restrictions, missing telemetry and measured backlogs. Positive Kafka lag or JetStream pending/ack-pending/redelivered counts stay visible separately, even when their backend condition is unknown. These are observations, not proof of an outage or provider delivery. Counts are per metric and can overlap; the attention count is a count of signals, not customers or failed messages.
 
-The strip displays coverage gaps, stale sources and unknown/no-recent-evidence sources, rather than hiding a failed request behind an empty panel. **All operational details** opens Setup and health's Operations tab. The snapshot and each investigation link require their own admin permission; hidden sections cannot be recovered by changing tabs. See [monitoring permissions and evidence](/development/instance-health/#operational-monitoring).
+The strip displays coverage gaps, stale sources and unknown/no-recent-evidence sources, rather than hiding a failed request behind an empty panel. **All operational details** opens Setup and health's Operations tab. The snapshot and each investigation link require their own admin permission; hidden sections cannot be recovered by changing tabs. See [monitoring permissions and evidence](./instance-health.mdx#operational-monitoring).
 
 Relative ages use your browser's current clock when a snapshot arrives, with periodic updates between requests. A genuinely future-dated observation still has unknown age; it is not fresh evidence of sending or recovery.
 
@@ -63,17 +64,17 @@ Relative ages use your browser's current clock when a snapshot arrives, with per
 | **Workers** | Every worker, its heartbeat, region and the mailboxes placed on it, with a **Has node error** filter for any standing problem a node reports, such as its network blocking outbound port `465`. Detail pages carry stats, the assigned mailbox list, and reassignment |
 | **Fleet** | Capacity per worker with utilization, the control loops' decision log (what the placement and rotation loops did and why), and isolated-egress reservations, with reserve and release |
 | **Mailboxes** | Every connected mailbox across every workspace, with its state and the worker it sits on |
-| **Sync** | The platform copy of each mailbox's backfill progress and fair-use throttle, with clear-throttle and restart-backfill. The budgets it enforces are the four `sync.*` values under [Configuration > Settings](/development/configuration/#settings-stored-in-the-database); the worker-side engine is the sync governor described under [anti-abuse layers](/development/architecture/#anti-abuse-layers) |
+| **Sync** | The platform copy of each mailbox's backfill progress and fair-use throttle, with clear-throttle and restart-backfill. The budgets it enforces are the four `sync.*` values under [Configuration > Settings](./configuration.mdx#settings-stored-in-the-database); the worker-side engine is the sync governor described under [anti-abuse layers](./architecture.mdx#anti-abuse-layers) |
 | **Warmup** | The pools, the blocked list, and the block and unblock history |
 | **Warmup appeals** | Appeals from blocked mailboxes, to approve or reject |
-| **Warmup content** | The generated and reviewed [warmup conversation bank](/development/warmup-generation/), effective generation controls, library and generation jobs. Changing effective controls requires `manage_settings`; existing library reads still require `view_warmup_pool` |
-| **Seed panel** | The instance's placement seed inboxes by provider, adding and removing them, every workspace's recent [placement tests](/guides/placement-tests/) with their results, and an operator test that counts against no allowance |
+| **Warmup content** | The generated and reviewed [warmup conversation bank](./warmup-generation.mdx), effective generation controls, library and generation jobs. Changing effective controls requires `manage_settings`; existing library reads still require `view_warmup_pool` |
+| **Seed panel** | The instance's placement seed inboxes by provider, adding and removing them, every workspace's recent [placement tests](../guides/placement-tests.mdx) with their results, and an operator test that counts against no allowance |
 | **Campaigns** | Every campaign on the instance with its state and owner |
-| **Sends** | In-flight reservations no worker has answered, and the reclaimer that resolves them after 30 minutes; mailboxes held from sending, with a [resolve action](/development/send-safety/#from-the-admin-panel); dead letters with replay limited to non-sending campaign wakeups; task failures; customer webhook delivery health, with reclaim |
+| **Sends** | In-flight reservations no worker has answered, and the reclaimer that resolves them after 30 minutes; mailboxes held from sending, with a [resolve action](./send-safety.mdx#from-the-admin-panel); dead letters with replay limited to non-sending campaign wakeups; task failures; customer webhook delivery health, with reclaim |
 
 The Sync page's **Stalled** filter, row indicator and summary count only active mailboxes with a running backfill unchanged for over an hour and no active fair-use hold. Inactive and revoked backfill states remain in the **Backfilling** history count, without a current stalled warning. Reactivating a mailbox does not reset its backfill state.
 
-Mailbox diagnostic participation, sender/recipient flags and shared/rolling limits are organization-scoped mailbox fields, not new admin-panel switches. Use the existing authorized mailbox PATCH; no new UI is implied. An operator-reviewed `send_recovery_resolution` binds the current held task/reason and definite repair/provider evidence, never an unknown send. See [send safety](/development/send-safety/).
+Mailbox diagnostic participation, sender/recipient flags and shared/rolling limits are organization-scoped mailbox fields, not new admin-panel switches. Use the existing authorized mailbox PATCH; no new UI is implied. An operator-reviewed `send_recovery_resolution` binds the current held task/reason and definite repair/provider evidence, never an unknown send. See [send safety](./send-safety.mdx).
 
 ## Accounts
 
@@ -81,21 +82,42 @@ Mailbox diagnostic participation, sender/recipient flags and shared/rolling limi
 |---|---|
 | **Users** | Every account, with ban and unban, ban history and rate-limit overrides |
 | **Organizations** | Every workspace, with its members, plan, abuse posture, API keys, webhooks and transfer tabs |
+| **Agencies** | Every agency, with its plan, staff, client workspaces, shared send pool and shared AI balance. Give an agency a plan, a pool or AI allowance of its own, extra sends or AI balance, and attach or release client workspaces; see [agencies](#agencies) |
 | **Limit requests** | Customer requests for a higher allowance, to approve or decline |
 | **Developer apps** | Every OAuth app on the instance, its community directory listing, and who may build apps. Suspend an app, revoke its tokens, remove its logo, feature or hide a listing, and block a workspace or a person from building apps |
 | **Promo codes** | Every discount code on the instance, who has redeemed each one, and the builder that creates them |
 | **Outreach** | Mail an operator sends from the instance to a user, a workspace or an address, and the delivery state of each message sent so far |
 | **Admins** | Who holds platform admin bits, and grant and revoke by preset or per bit. This replaces the CLI-only path; `warmblyctl user grant-admin` still works |
 
-### Plan, offers and the Cloud link on an organization
+### Plan and offers on an organization
 
-An organization's page has three cards that decide what the workspace may buy and run, beside its abuse posture.
+An organization's page has two cards that decide what the workspace may buy, beside its abuse posture.
 
-- **Managed plan** puts the workspace on a plan without Stripe; see [plans granted by an operator](/guides/billing/#plans-granted-by-an-operator).
-- **Plan offers** lets the workspace buy a private plan. Pick a private plan, give a reason, and optionally an end date (the end of that day in your timezone). The workspace then sees the plan on its billing overview and can check out; the generic checkout and plan change refuse a private plan to any workspace without an open offer (`plan_offer_required`). Offering the same plan again renews it with the new reason and end date, and **Withdraw** closes it. Neither touches a subscription the workspace already bought. Withdrawing stops new checkouts; a Stripe checkout page the customer already opened stays usable until it lapses, which is at most 24 hours and never past the offer's end date by more than Stripe's 30-minute minimum. The Warmup plan has its own checkout and is not offered here.
-- **Credential-free Cloud warmup** lets the workspace's linked self-hosted instances enroll mailboxes by address and keep every credential on their own server, as [Warmbly Cloud](/guides/warmbly-cloud/) describes. Buying a plan does not grant it. Grant it with a reason and an optional end date; revoking it, or letting it lapse, stops new credential-free enrollment and pauses warmup for the mailboxes the instances already run until it is granted again. Below the grant, a table lists each of those mailboxes with how far Cloud trusts its placement reports (`trusted`, `probation` or `untrusted`), the samples behind that reading, how far its reports diverge from what Cloud observes itself, and when its instance last collected work. A backend that predates the table shows the grant alone.
+- **Managed plan** puts the workspace on a plan without Stripe; see [plans granted by an operator](../guides/billing.mdx#plans-granted-by-an-operator).
+- **Plan offers** lets the workspace buy a private plan. Pick a private plan, give a reason, and optionally an end date (the end of that day in your timezone). The workspace then sees the plan on its billing overview and can check out; the generic checkout and plan change refuse a private plan to any workspace without an open offer (`plan_offer_required`). Offering the same plan again renews it with the new reason and end date, and **Withdraw** closes it. Neither touches a subscription the workspace already bought. Withdrawing stops new checkouts; a Stripe checkout page the customer already opened stays usable until it lapses, which is at most 24 hours and never past the offer's end date by more than Stripe's 30-minute minimum. The Warmup plan is no longer sold and cannot be offered.
 
-Each grant, renewal, withdrawal and revocation is written to the **Audit log** with the reason. Reading the cards needs `view_organizations`; changing them needs `manage_organizations`.
+Each grant, renewal and withdrawal is written to the **Audit log** with the reason. Reading the cards needs `view_organizations`; changing them needs `manage_organizations`.
+
+### Partners
+
+**Partners** lists the resellers that run workspaces through the [partner API](./partners.mdx), which is off until one exists. **New partner** adds one. Its page sets the display name its workspaces show, its allowed hosts, webhook and token callback addresses, wholesale prices and rate limit; issues and revokes live and test keys, each shown once; creates or rotates the webhook signing secret, shown once; stores the token callback key; suspends or resumes the partner; shows its **Statement** for any month (enabled mailbox-days per workspace at its wholesale prices, the running month at today's prices, a closed month as it was written); and lists every workspace it manages with its state. Reading needs `view_organizations`; every change needs `manage_organizations` and a recent confirmation of your identity, and is written to the **Audit log**.
+
+### Agencies
+
+An [agency](../guides/agencies.mdx) is not a workspace: it is one billing account over many client workspaces, and one account can own up to five agencies and be staff in any number of them. So an agency's plan is set on the agency, under **Agencies**, and its client workspaces receive it. The **Managed plan** card on a workspace leaves agency plans out and the API refuses one there (`agency_plan_needs_agency`). A workspace that is a client shows **Client of** and its agency on its own page.
+
+An agency's page has these controls:
+
+- **Give a plan** puts the agency on an agency plan without Stripe, for a negotiated deal, a partner or a support gesture. Pick the plan, give a reason, and optionally an end date; with none the plan has no end. Every client workspace receives the plan at once and keeps it until the plan ends. While it is in force it is the plan that applies, even beside a subscription the agency pays for, and **End plan** hands the agency back to that subscription, or to no plan. The pool of an agency with no subscription renews on the first of each month, UTC. A plan that has lapsed stays on the page as lapsed, with its reason.
+- **Custom pool and AI allowance** replaces the plan's shared sends a month, its monthly AI allowance, or both, for this agency alone. This is how Agency Scale and other custom volumes are set: give or sell the agency a plan, then set its pool. Leave a field empty to use the plan's own value. The pool takes 1 to 100,000,000 sends and the allowance $0 to $100,000 a month, and neither applies while the agency has no plan in force. A new pool applies at once. A new AI allowance is what the balance refills to from the next period, so use **Add AI balance** for the current one.
+- **Add sends** adds 1 to 10,000,000 sends to the current period only, like a top-up pack nobody paid for. They are gone when the period renews.
+- **Add AI balance** adds $0.01 to $100,000 to the shared AI balance. It does not expire, and it needs a recent confirmation of your identity. It is hidden on an instance that does not charge for AI.
+- **Attach workspace** brings a workspace under the agency, and **Release** on a client row takes it out. Attaching gives the agency's staff access to the workspace, so it needs a recent confirmation of your identity and is refused unless the workspace's owner is already on the agency's staff (`agency_client_owner_not_staff`), when the workspace belongs to another agency, or while it pays for its own plan. A released workspace keeps its data and loses the agency's plan and staff.
+- **New agency**, on the list, opens an agency for an existing account by its email address.
+
+A reason is required on every one of these and is written to the **Audit log** with the change. Reading the pages needs `view_organizations`; changing anything needs `manage_organizations`.
+
+A client workspace is still a workspace: its own **Managed plan**, overrides and abuse posture work as they do anywhere else, and a plan an operator gives one client takes precedence over the agency's for that client.
 
 #### Pricing the Partnership plan
 
@@ -144,11 +166,39 @@ Three tabs.
 - **Remove logo** clears a logo that should not be shown, and deletes the image.
 - **Block workspace** and **Block person** stop that workspace, or that person in any workspace, from registering and publishing apps. The block can also suspend the apps they already have.
 
-**Directory** is the community directory. A workspace that publishes an [OAuth app](/api/oauth/#publish-to-the-community-directory) creates a link-only listing: it opens from its link and stays out of every workspace's directory. It is listed when you **Feature** it, or on its own once it is installed in 25 workspaces other than the publisher's, each at least two weeks old. Before featuring, check that the install URL, website and description belong to the same product, that the permissions fit what it claims to do, and that it does not borrow another product's name or logo. Any later edit to the listing, or to its app's name, logo, website or permissions, removes the feature. **Hide** takes a listing down everywhere, link included, and needs a note the developer sees; **Restore** returns it to link only.
+**Directory** is the community directory. A workspace that publishes an [OAuth app](../api/oauth.mdx#publish-to-the-community-directory) creates a link-only listing: it opens from its link and stays out of every workspace's directory. It is listed when you **Feature** it, or on its own once it is installed in 25 workspaces other than the publisher's, each at least two weeks old. Before featuring, check that the install URL, website and description belong to the same product, that the permissions fit what it claims to do, and that it does not borrow another product's name or logo. Any later edit to the listing, or to its app's name, logo, website or permissions, removes the feature. **Hide** takes a listing down everywhere, link included, and needs a note the developer sees; **Restore** returns it to link only.
 
 **Blocked** lists every block with its reason and who set it. **Unblock** lets them build apps again; apps suspended with the block stay suspended until you unsuspend each one.
 
 Reading the tabs needs `view_organizations`; every action needs `manage_organizations`.
+
+## Store
+
+**Store** is the operator side of the [domain and mailbox store](../guides/buy-mailboxes.mdx): whether it is working, what every workspace bought, the actions that repair an order, a domain or a mailbox, and what the store earns. It reads from Warmbly's own records and from GraphKit, the store's supplier; it is turned on by connecting GraphKit under **Setup and health > Integrations**, or by `GRAPHKIT_API_KEY` (see [configuration](./configuration.mdx#domain-and-mailbox-store)). When the store is off, the page says so and nothing else.
+
+| Tab | What it answers |
+|---|---|
+| **Health** | Whether the store runs against GraphKit's live service, its sandbox, or the built-in simulator (development only), and whether workspaces are charged. The GraphKit account balance against its low-balance threshold, when the last webhook arrived, and the reconciler's and the billing pass's last run, lag and last error. Counts of open, stuck and recently failed orders, failed connects, mailboxes behind on payment, failed renewals and domains expiring within 30 days, and the recent `store.unavailable` [operator alerts](./operator-notifications.mdx) |
+| **Orders** | Every order on the instance, filtered by status, workspace, failure code or **Stuck only**, or searched by order id or workspace name. An order opens a drawer with its lines, its setup steps, what was charged and refunded, and whether it was placed with GraphKit |
+| **Domains** | Every purchased and connected domain, filtered by status, workspace, auto-renew, expiry within some days or a failed renewal, or searched by name |
+| **Mailboxes** | Every purchased mailbox, filtered by status, workspace, connect state (waiting, connecting, connected, failed) or a failed monthly payment, or searched by address |
+| **Economics** | What each mailbox and domain costs from GraphKit against what the instance charges for it: per mailbox provider the wholesale and retail monthly price, the margin, any scheduled wholesale change and how many are live; per domain extension the wholesale and retail registration and renewal prices; and the instance's monthly retail, wholesale and margin totals |
+
+Any workspace name opens that workspace's store page: whether it has a store account and a saved registrant, whether its plan is active, whether a partner manages it, its balance and monthly store spend, and its latest orders, its domains and its mailboxes, with the same actions.
+
+### Store actions
+
+| Where | Action | What it does |
+|---|---|---|
+| Order | **Refresh** | Re-reads the order from GraphKit and applies what it says |
+| Order | **Retry placing** | Places an order that was charged but never reached GraphKit, under its original key, so it can never be placed twice |
+| Order | **Refund** | Refunds one line's charge, or an amount with a reason, to the workspace balance |
+| Domain | **Refresh**, **Force renewal**, **Auto-renew** | Re-reads the domain, renews it now, or turns its auto-renew on or off |
+| Mailbox | **Refresh**, **Retry connect**, **Cancel**, **Resume** | Re-reads the mailbox, retries a failed connect now (resetting its attempts), cancels it at the end of its paid month, or undoes that |
+
+Every action is written to the **Audit log** (`store_order_refresh`, `store_order_place`, `store_order_refund`, `store_mailbox_refresh`, `store_mailbox_connect`, `store_mailbox_cancel`, `store_mailbox_resume`, `store_domain_refresh`, `store_domain_renew` and `store_domain_auto_renew`), and every action is safe to repeat: a second **Retry placing** on a placed order answers `409` `store_state_conflict`, and a line refunded once refunds nothing more. A refund by amount needs an `Idempotency-Key` (`400` `idempotency_key_required` without one, and the panel sends one), is capped at what was charged less what was already refunded (`422` `refund_exceeds_charge`), and is refused with `409` `store_unmetered` on an instance that charges workspaces nothing. Errors use Warmbly codes; GraphKit's wording never appears.
+
+Reading the Store pages needs `view_organizations`; every action needs `manage_organizations`. Like every admin route, both need a session that verified a second factor. The API behind them is `/admin/store/*` (`health`, `economics`, `orders`, `domains`, `mailboxes` and `workspaces/:orgId`), with lists in the usual `data` and `pagination` shape, `limit` 1 to 100 (50 by default).
 
 ## Activity
 
@@ -162,8 +212,8 @@ Reading the tabs needs `view_organizations`; every action needs `manage_organiza
 
 | Page | What it answers |
 |---|---|
-| **Setup and health** | Three tabs. **Findings** is the [instance health](/development/instance-health/) check list, and the sidebar badge counts its errors and warnings, not operational signals. **Services** holds scoped service reachability probes and the platform mail card. **Operations** holds read-only measurements, coverage, affected counts, evidence age, waits and permission-gated investigation links |
-| **Configuration** | Five tabs. **Settings** is the database-backed settings document; **Notifications** is the [operator notification](/development/operator-notifications/) channels; **Environment** is the read-only [configuration reference](/development/configuration/) view of what the backend resolved; **Effective limits** lists the compiled pacing constants; **Keys** shows whether a [key rotation](/development/configuration/#rotate-instance-keys) can be finished: sealed values still opening only under a read key or under no key, open overlap windows for previous tokens and unsubscribe secrets, and live nodes that have not applied the current env. It is read only; rotation runs where the keys are stored |
+| **Setup and health** | Four tabs. **Findings** is the [instance health](./instance-health.mdx) check list, and the sidebar badge counts its errors and warnings, not operational signals. **Services** holds scoped service reachability probes and the platform mail card. **Operations** holds read-only measurements, coverage, affected counts, evidence age, waits and permission-gated investigation links. **Integrations**, shown with `manage_settings`, holds the **Domains and mailboxes (GraphKit)** card that turns the [store](#store) on. While nothing is connected it leads with **Connect GraphKit** (with a **Sandbox (test key)** choice), which sends you to GraphKit to approve the instance and brings you back with the key saved and the webhook registered; **Paste an API key instead** opens the form for the GraphKit API key, optional webhook secret and API URL, with **Test connection**, **Save** and **Disconnect**, and the webhook URL. Secrets are write-only, a changed API URL needs the API key entered again, a replaced webhook secret keeps verifying for 24 hours, every change needs a recent confirmation of your identity, and the card is read-only when `GRAPHKIT_*` in the environment configures the store. See [connecting GraphKit](./configuration.mdx#connecting-graphkit) |
+| **Configuration** | Five tabs. **Settings** is the database-backed settings document; **Notifications** is the [operator notification](./operator-notifications.mdx) channels; **Environment** is the read-only [configuration reference](./configuration.mdx) view of what the backend resolved; **Effective limits** lists the compiled pacing constants; **Keys** shows whether a [key rotation](./configuration.mdx#rotate-instance-keys) can be finished: sealed values still opening only under a read key or under no key, open overlap windows for previous tokens and unsubscribe secrets, and live nodes that have not applied the current env. It is read only; rotation runs where the keys are stored |
 | **Transfers** | Workspace export and import for any organization, from the operator side, with the same archives as `warmblyctl org export` and `org import`. A whole-instance backup stays `warmblyctl backup` and `restore` |
 
 ## Permission per page
@@ -176,21 +226,21 @@ Reading the tabs needs `view_organizations`; every action needs `manage_organiza
 | Warmup, Warmup content, Seed panel | `view_warmup_pool` (changing seeds or running a test needs `manage_warmup_bans`) |
 | Warmup appeals | `review_appeals` |
 | Campaigns, Sends | `view_campaigns` |
-| Organizations, Limit requests, Developer apps, Promo codes, Outreach, Transfers | `view_organizations` |
+| Organizations, Agencies, Limit requests, Developer apps, Promo codes, Outreach, Transfers, Store | `view_organizations` (Store actions need `manage_organizations`) |
 | Admins | `grant_admin_access` |
 | Audit log | `view_audit_logs` |
 | Jobs, Setup and health | `view_analytics` |
 | Configuration | `manage_settings` |
 
-Detail pages need the same bit as the list they open from. Actions inside a page can need more than the page itself: replaying a dead letter or resolving a send hold on **Sends** needs `stop_campaigns`; reading an organization's abuse posture or the Outreach list needs `view_organizations`, while changing a posture or sending outreach needs `manage_organizations`, as [accounts and access](/development/accounts-and-access/#workspace-abuse-posture) lists.
+Detail pages need the same bit as the list they open from. Actions inside a page can need more than the page itself: replaying a dead letter or resolving a send hold on **Sends** needs `stop_campaigns`; reading an organization's abuse posture or the Outreach list needs `view_organizations`, while changing a posture or sending outreach needs `manage_organizations`, as [accounts and access](./accounts-and-access.mdx#workspace-abuse-posture) lists.
 
-On a user's detail page, `manage_testers` also allows turning **Skip emailed sign-in code** on or off for that account, for an App Store or OAuth reviewer; see [excusing one account](/development/accounts-and-access/#excusing-one-account).
+On a user's detail page, `manage_testers` also allows turning **Skip emailed sign-in code** on or off for that account, for an App Store or OAuth reviewer; see [excusing one account](./accounts-and-access.mdx#excusing-one-account).
 
-On **Admins > Testers**, `manage_testers` allows creating or revoking reviewer accounts, and **Issue new password** on a tester row (which also needs a recent confirmation of your identity). An issued password is valid for at most 48 hours, cannot be extended, is shown once and must be changed at first sign-in; see [initial passwords](/development/accounts-and-access/#initial-passwords). The same permission allows adding [sample data](/development/accounts-and-access/#adding-sample-data) to active dedicated Test workspaces. The confirmation lists what will be added; a seeded row shows its timestamp. It never creates a mailbox or sends email, and it cannot populate a customer workspace that a tester joined.
+On **Admins > Testers**, `manage_testers` allows creating or revoking reviewer accounts, and **Issue new password** on a tester row (which also needs a recent confirmation of your identity). An issued password is valid for at most 48 hours, cannot be extended, is shown once and must be changed at first sign-in; see [initial passwords](./accounts-and-access.mdx#initial-passwords). The same permission allows adding [sample data](./accounts-and-access.mdx#adding-sample-data) to active dedicated Test workspaces. The confirmation lists what will be added; a seeded row shows its timestamp. It never creates a mailbox or sends email, and it cannot populate a customer workspace that a tester joined.
 
 ## See also
 
-- [Accounts and access](/development/accounts-and-access/) for the presets and the shell commands
-- [Instance health](/development/instance-health/) for every finding the Setup and health page can show
-- [Configuration reference](/development/configuration/) for what the Environment and Settings tabs hold
-- [warmblyctl](/development/warmblyctl/) for the operator commands the panel mirrors
+- [Accounts and access](./accounts-and-access.mdx) for the presets and the shell commands
+- [Instance health](./instance-health.mdx) for every finding the Setup and health page can show
+- [Configuration reference](./configuration.mdx) for what the Environment and Settings tabs hold
+- [warmblyctl](./warmblyctl.mdx) for the operator commands the panel mirrors

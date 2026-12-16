@@ -6,18 +6,11 @@ import {
     listCloudWorkspaceMailboxes,
     getCloudLinkStatus,
     listCloudLinkMailboxes,
-    pollCloudLinkConnect,
     setCloudLinkMailboxLifecycle,
-    startCloudLinkConnect,
     unenrollCloudLinkMailbox,
 } from "@/lib/api/client/app/cloudlink/cloudLink";
 import {
-    approvePoolLinkCode,
-    denyPoolLinkCode,
-    describePoolLinkCode,
-    getPoolLinkOffer,
     listPoolLinkInstances,
-    startPoolLinkCheckout,
     revokePoolLinkInstance,
 } from "@/lib/api/client/app/cloudlink/poolLink";
 
@@ -26,9 +19,10 @@ import { SENDING_DOMAINS_KEY } from "@/lib/api/hooks/app/emails/useSendingDomain
 import { useInstanceAdmin } from "@/hooks/usePermission";
 import { CLOUD_MAILBOX_PICKER_EVENT, CLOUD_MAILBOX_PICKER_OPENED } from "@/lib/cloudMailboxConnect";
 import type { AppError } from "@/lib/api/client/normalizeError";
-import type { CloudLinkExecutor, CloudLinkMailboxRow } from "@/lib/api/models/app/cloudlink/CloudLink";
+import type { CloudLinkMailboxRow } from "@/lib/api/models/app/cloudlink/CloudLink";
+import { CLOUD_LINK_KEY, cloudLinkScope, invalidateWarmupReports, mirroredSettingsStale } from "./warmupReports";
 
-export const CLOUD_LINK_KEY = ["cloud-link"];
+export { CLOUD_LINK_KEY } from "./warmupReports";
 export const POOL_LINK_KEY = ["pool-link"];
 
 // Self-hosted side.
@@ -36,25 +30,24 @@ export const POOL_LINK_KEY = ["pool-link"];
 // Each read asks Warmbly Cloud, so a surface that only needs the redirect offer can take a longer staleTime.
 export function useCloudLinkStatus(enabled = true, staleTime = 10_000) {
     const organization = useCurrentOrganization();
-    return useQuery({ queryKey: [...CLOUD_LINK_KEY, organization.data?.id, "status"], queryFn: getCloudLinkStatus, enabled: enabled && !!organization.data?.id, staleTime });
+    return useQuery({ queryKey: [...CLOUD_LINK_KEY, organization.data?.id, "status"], queryFn: getCloudLinkStatus, enabled: enabled && !!organization.data?.id, staleTime, refetchOnWindowFocus: true, refetchOnReconnect: true });
 }
 
 export function useCloudLinkMailboxes(enabled = true) {
     const organization = useCurrentOrganization();
-    return useQuery({ queryKey: [...CLOUD_LINK_KEY, organization.data?.id, "mailboxes"], queryFn: listCloudLinkMailboxes, enabled: enabled && !!organization.data?.id, staleTime: 10_000 });
-}
-
-export function useStartCloudLinkConnect() {
-    return useMutation({ mutationFn: (cloudUrl?: string) => startCloudLinkConnect(cloudUrl) });
-}
-
-export function usePollCloudLinkConnect() {
     const qc = useQueryClient();
-    return useMutation({
-        mutationFn: () => pollCloudLinkConnect(),
-        onSuccess: (res) => {
-            if (res.status === "approved") void qc.invalidateQueries({ queryKey: CLOUD_LINK_KEY });
+    return useQuery({
+        queryKey: [...CLOUD_LINK_KEY, organization.data?.id, "mailboxes"],
+        queryFn: async () => {
+            const rows = await listCloudLinkMailboxes();
+            // A missed settings event would otherwise leave the drawer's ramp behind the report it just mirrored.
+            if (mirroredSettingsStale(qc, rows)) void qc.invalidateQueries({ queryKey: ["emails"] });
+            return rows;
         },
+        enabled: enabled && !!organization.data?.id,
+        staleTime: 10_000,
+        refetchOnWindowFocus: true,
+        refetchOnReconnect: true,
     });
 }
 
@@ -76,7 +69,8 @@ export function useEnrollCloudLinkMailbox() {
     const organization = useCurrentOrganization();
     const admin = useInstanceAdmin();
     return useMutation({
-        mutationFn: async (input: string | { id: string; executor?: CloudLinkExecutor }) => {
+        onMutate: () => cloudLinkScope(qc),
+        mutationFn: async (input: string | { id: string; executor?: "cloud" }) => {
             const { id, executor } = typeof input === "string" ? { id: input, executor: undefined } : input;
             try {
                 return await enrollCloudLinkMailbox(id, executor);
@@ -92,8 +86,8 @@ export function useEnrollCloudLinkMailbox() {
                 throw { ...failure, code: CLOUD_MAILBOX_PICKER_OPENED } satisfies AppError;
             }
         },
-        onSuccess: () => {
-            void qc.invalidateQueries({ queryKey: CLOUD_LINK_KEY });
+        onSettled: (_data, _error, _id, scope) => {
+            void invalidateWarmupReports(qc, scope ?? cloudLinkScope(qc));
             void qc.invalidateQueries({ queryKey: ["emails"] });
         },
     });
@@ -102,9 +96,10 @@ export function useEnrollCloudLinkMailbox() {
 export function useUnenrollCloudLinkMailbox() {
     const qc = useQueryClient();
     return useMutation({
+        onMutate: () => cloudLinkScope(qc),
         mutationFn: (id: string) => unenrollCloudLinkMailbox(id),
-        onSuccess: () => {
-            void qc.invalidateQueries({ queryKey: CLOUD_LINK_KEY });
+        onSettled: (_data, _error, _id, scope) => {
+            void invalidateWarmupReports(qc, scope ?? cloudLinkScope(qc));
             void qc.invalidateQueries({ queryKey: ["emails"] });
         },
     });
@@ -113,8 +108,9 @@ export function useUnenrollCloudLinkMailbox() {
 export function useCloudLinkMailboxLifecycle() {
     const qc = useQueryClient();
     return useMutation({
+        onMutate: () => cloudLinkScope(qc),
         mutationFn: ({ id, action }: { id: string; action: "pause" | "resume" }) => setCloudLinkMailboxLifecycle(id, action),
-        onSuccess: () => void qc.invalidateQueries({ queryKey: CLOUD_LINK_KEY }),
+        onSettled: (_data, _error, _action, scope) => invalidateWarmupReports(qc, scope ?? cloudLinkScope(qc)),
     });
 }
 
@@ -136,27 +132,6 @@ export function useAdoptCloudMailbox() {
 
 // Cloud side.
 
-export function usePoolLinkCode(code: string) {
-    return useQuery({
-        queryKey: [...POOL_LINK_KEY, "code", code],
-        queryFn: () => describePoolLinkCode(code),
-        enabled: code.replace(/[^A-Za-z0-9]/g, "").length === 8,
-        retry: 0,
-    });
-}
-
-export function useApprovePoolLinkCode() {
-    const qc = useQueryClient();
-    return useMutation({
-        mutationFn: ({ code, organizationId }: { code: string; organizationId: string }) => approvePoolLinkCode(code, organizationId),
-        onSuccess: () => void qc.invalidateQueries({ queryKey: POOL_LINK_KEY }),
-    });
-}
-
-export function useDenyPoolLinkCode() {
-    return useMutation({ mutationFn: (code: string) => denyPoolLinkCode(code) });
-}
-
 export function usePoolLinkInstances(enabled = true) {
     const organization = useCurrentOrganization();
     return useQuery({ queryKey: [...POOL_LINK_KEY, organization.data?.id, "instances"], queryFn: listPoolLinkInstances, enabled: enabled && !!organization.data?.id, staleTime: 10_000 });
@@ -173,10 +148,3 @@ export function useRevokePoolLinkInstance() {
     });
 }
 
-export function usePoolLinkOffer(enabled = true) {
-    return useQuery({ queryKey: [...POOL_LINK_KEY, "offer"], queryFn: getPoolLinkOffer, enabled, staleTime: 60_000 });
-}
-
-export function useStartPoolLinkCheckout() {
-    return useMutation({ mutationFn: (interval: "month" | "year") => startPoolLinkCheckout(interval) });
-}

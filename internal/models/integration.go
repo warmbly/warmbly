@@ -34,18 +34,28 @@ const (
 	IntegrationCalCom   IntegrationProvider = "cal_com"
 
 	// Data
-	IntegrationGoogleSheets IntegrationProvider = "google_sheets"
-	IntegrationApollo       IntegrationProvider = "apollo"
-	IntegrationClay         IntegrationProvider = "clay"
+	IntegrationGoogleSheets  IntegrationProvider = "google_sheets"
+	IntegrationApollo        IntegrationProvider = "apollo"
+	IntegrationCompanyEnrich IntegrationProvider = "companyenrich"
+	IntegrationClay          IntegrationProvider = "clay"
+
+	// Lead finder place providers; a connection holds the workspace's own key.
+	IntegrationGooglePlaces IntegrationProvider = "google_places"
+	IntegrationFoursquare   IntegrationProvider = "foursquare"
+	IntegrationOutscraper   IntegrationProvider = "outscraper"
+	// IntegrationJina is a Jina AI key: the lead finder reads blocked sites and
+	// searches the web through it.
+	IntegrationJina IntegrationProvider = "jina"
 
 	// Verification
 	IntegrationMillionVerifier IntegrationProvider = "millionverifier"
 	IntegrationCleanMyList     IntegrationProvider = "cleanmylist"
+	IntegrationMailVeri        IntegrationProvider = "mailveri"
 )
 
 // VerificationProviders are the providers that verify contact addresses. A
 // connection to one of these makes a built-in verdict worth re-checking.
-var VerificationProviders = []IntegrationProvider{IntegrationMillionVerifier, IntegrationCleanMyList}
+var VerificationProviders = []IntegrationProvider{IntegrationMillionVerifier, IntegrationCleanMyList, IntegrationMailVeri}
 
 // AllIntegrationProviders lists every provider the dashboard exposes. The
 // order here is the catalog order users see.
@@ -63,9 +73,15 @@ var AllIntegrationProviders = []IntegrationProvider{
 	IntegrationCalCom,
 	IntegrationGoogleSheets,
 	IntegrationApollo,
+	IntegrationCompanyEnrich,
 	IntegrationClay,
+	IntegrationGooglePlaces,
+	IntegrationFoursquare,
+	IntegrationOutscraper,
+	IntegrationJina,
 	IntegrationMillionVerifier,
 	IntegrationCleanMyList,
+	IntegrationMailVeri,
 }
 
 func IsValidIntegrationProvider(s string) bool {

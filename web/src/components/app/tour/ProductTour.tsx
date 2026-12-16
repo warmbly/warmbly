@@ -30,7 +30,7 @@ import { RemieCard, SlideCopy } from "./TourCopy";
 import { CloudCallout, PlanChoose, PlanCompare, PlanIncluded } from "./PlanSlides";
 import { TOUR_SLIDES, type FlatSlide } from "./tourSteps";
 import { SHOTS } from "./tourShots";
-import { CLOUD_DOCS, PRIMARY, SECONDARY, billingPreview, hostedPlanURL } from "./tourUi";
+import { PRIMARY, SECONDARY, billingPreview, hostedPlanURL } from "./tourUi";
 
 const CLOSE =
     "h-7 pl-2 pr-2.5 rounded-full inline-flex items-center gap-1 bg-white/85 text-[12px] text-slate-500 ring-1 ring-slate-900/[0.06] backdrop-blur-sm transition-colors hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
@@ -67,9 +67,9 @@ export default function ProductTour() {
     const preview = useMemo(billingPreview, []);
     const access =
         preview === "free"
-            ? { ...real, billing: true, paid: false, warmupOnly: false, locked: true, isOwner: true }
+            ? { ...real, billing: true, paid: false, warmupOnly: false, partnership: false, locked: true, isOwner: true }
             : preview === "paid"
-              ? { ...real, billing: true, paid: true, warmupOnly: false, locked: false, isOwner: true, plan: "grow" as const }
+              ? { ...real, billing: true, paid: true, warmupOnly: false, partnership: false, locked: false, isOwner: true, plan: "grow" as const }
               : real;
     const upgrade = useUpgradeDialog();
     const flow = useUpgradeFlow();
@@ -235,8 +235,8 @@ export default function ProductTour() {
               lead: jumped ? "Before you go." : "Your plan.",
               title: `You're on ${planName}.`,
               body: productPaid
-                  ? "Everything in this tour is already on for your workspace. Need more sending or AI credits? Change plan any time, and the difference is prorated."
-                  : "Your mailboxes warm in the premium pool. Choose a plan to start sending and to turn on the inbox, the CRM, automations and Remie.",
+                  ? "Everything in this tour is already on for your workspace. Need more sending or AI usage? Change plan any time, and the difference is prorated."
+                  : "Your mailboxes warm in the Regular pool. Choose a plan to start sending and to turn on the inbox, the CRM, automations and Remie.",
           };
     const choosePlan = async (id: PlanID) => {
         if (preview) {
@@ -244,12 +244,12 @@ export default function ProductTour() {
             return;
         }
         if (id === "enterprise") {
-            act("choose_plan", () => upgrade.open({ feature: "Enterprise", minPlan: "enterprise" }));
+            act("choose_plan", () => upgrade.open({ feature: "Enterprise", title: "Choose a plan", minPlan: "enterprise" }));
             return;
         }
         const outcome = await flow.upgrade(id, { interval: billingInterval, returnTo: window.location.pathname + window.location.search });
         if (outcome === "redirect" || outcome === "changed" || outcome === "portal") finish("choose_plan");
-        else if (outcome === "contact") act("choose_plan", () => upgrade.open({ feature: "Enterprise", minPlan: "enterprise" }));
+        else if (outcome === "contact") act("choose_plan", () => upgrade.open({ feature: "Enterprise", title: "Choose a plan", minPlan: "enterprise" }));
     };
     const mailboxAction = canMailboxes
         ? { label: "Connect a mailbox", outcome: "add_mailbox" as Outcome, run: () => profile.setAddEmail(true) }
@@ -399,10 +399,7 @@ export default function ProductTour() {
                                                 hrefFor={hostedPlanURL}
                                                 onOpen={(id) => capture("product_tour_hosted_plan", { plan: id })}
                                             >
-                                                <CloudCallout
-                                                    docs={CLOUD_DOCS}
-                                                    onLink={canSettings ? () => act("link_cloud", () => navigate({ to: "/app/settings/warmbly-cloud" })) : undefined}
-                                                />
+                                                <CloudCallout />
                                             </PlanChoose>
                                         ) : (
                                             <PlanChoose
@@ -417,7 +414,11 @@ export default function ProductTour() {
                                                 note={
                                                     access.paid
                                                         ? undefined
-                                                        : "Only warming for now? Free keeps up to 10 mailboxes warming, no card needed, and the Warmup plan puts every mailbox in the premium pool for $15 a month."
+                                                        : access.trial
+                                                        ? "Your trial warms up to 2 mailboxes in the free pool and sends 20 a day. Every paid plan warms them in the Regular pool."
+                                                        : access.keptFreeWarmup
+                                                        ? "Only warming for now? Your free plan keeps up to 10 mailboxes warming. Every paid plan puts them in the Regular pool."
+                                                        : "Mailboxes and warmup start with a plan. Every paid plan warms them in the Regular pool."
                                                 }
                                             />
                                         )

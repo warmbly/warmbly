@@ -20,7 +20,7 @@ func ColdStart(_ int) int {
 
 // ColdCeiling is a graduating mailbox's cold cap for today: its starting volume
 // plus ColdRampIncrement per clean day since its first cold send, clamped to
-// the mailbox's own cap. Placements freeze the climb through the same Days()
+// the mailbox's own cap. Ramp holds freeze the climb through the same Days()
 // union the warmup ramp uses. A zero rampStart means it has not sent cold mail
 // yet, so it gets its starting volume.
 func ColdCeiling(warmupDays int, rampStart time.Time, placements []time.Time, now time.Time, mailboxCap int, confirmedReplies ...int) int {

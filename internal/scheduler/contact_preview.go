@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,6 +34,9 @@ const (
 	// ConstraintLeadHold is this one lead parked: an out-of-office auto-reply
 	// holding the contact until they are back, or a member pausing them.
 	ConstraintLeadHold ContactSendConstraint = "lead_hold"
+	// ConstraintRecipientHours is a recipient-local campaign waiting for the
+	// sending window to open on the lead's own clock.
+	ConstraintRecipientHours ContactSendConstraint = "recipient_hours"
 )
 
 // ContactSendPreview is a read-only "what happens next" for one contact in
@@ -50,6 +54,9 @@ type ContactSendPreview struct {
 	ScheduledAt *time.Time
 	NotBefore   *time.Time
 	Constraint  ContactSendConstraint
+	// RecipientTimezone is the lead's zone when a recipient-local campaign
+	// places them on it.
+	RecipientTimezone string
 }
 
 // ContactSendPreviewer is satisfied by the scheduler service.
@@ -101,7 +108,7 @@ func (s *schedulerService) PreviewContactSend(ctx context.Context, campaignID, c
 		return pv, nil
 	}
 
-	projectRampLevel(campaign, time.Now())
+	projectRampLevel(campaign, time.Now(), s.rampUsage(ctx, campaign))
 
 	accounts, meta, err := s.campaignSenders(ctx, campaign)
 	if err != nil {
@@ -139,7 +146,7 @@ func (s *schedulerService) PreviewContactSend(ctx context.Context, campaignID, c
 			slot = *route.DueAt
 		}
 		pv.NotBefore = &slot
-		pv.Constraint = s.deferralConstraint(ctx, campaign, route)
+		pv.Constraint, pv.RecipientTimezone = s.deferralConstraint(ctx, campaign, route, contactID)
 		// The pool is not the gate here, one mailbox is: say which, rather than
 		// blaming "no mailbox can take it" while two others sit idle.
 		if errors.Is(perr, ErrSenderBusy) && pv.Constraint == ConstraintCapacity {
@@ -167,43 +174,69 @@ func (s *schedulerService) PreviewContactSend(ctx context.Context, campaignID, c
 // step, the campaign's entry delay), the campaign start date, the sending
 // window, today's new-lead cap, and otherwise the mailbox pool (daily caps,
 // spacing, health, rest).
-func (s *schedulerService) deferralConstraint(ctx context.Context, campaign *models.Campaign, route *repository.ContactRoute) ContactSendConstraint {
+func (s *schedulerService) deferralConstraint(ctx context.Context, campaign *models.Campaign, route *repository.ContactRoute, contactID uuid.UUID) (ContactSendConstraint, string) {
 	grace := time.Now().Add(config.CampaignNotDueGraceSeconds * time.Second)
+	clock := loadLocation(campaign.ClockTimezone())
+	leadZone := ""
+	if campaign.SendsInRecipientTimezone() && s.contactRepo != nil {
+		if contact, err := s.contactRepo.GetByID(ctx, contactID); err == nil {
+			if loc, ok := models.RecipientLocation(contact); ok {
+				clock, leadZone = loc, loc.String()
+			}
+		}
+	}
 	if route.DueAt != nil && route.DueAt.After(grace) {
 		// A first step's wait is the campaign's entry delay, not a step wait —
 		// the drawer words the two differently.
 		if route.IsNewLead {
-			return ConstraintEntryDelay
+			return ConstraintEntryDelay, ""
 		}
-		return ConstraintStepWait
+		return ConstraintStepWait, ""
 	}
 	if campaign.StartDate != nil && campaign.StartDate.After(grace) {
-		return ConstraintStartDate
+		return ConstraintStartDate, ""
 	}
-	if nextScheduleSlot(time.Now(), effectiveWindows(campaign), loadLocation(campaign.ClockTimezone())).After(grace) {
-		return ConstraintSendingWindow
+	if nextScheduleSlot(time.Now(), effectiveWindows(campaign), clock).After(grace) {
+		if leadZone != "" {
+			return ConstraintRecipientHours, leadZone
+		}
+		return ConstraintSendingWindow, ""
 	}
 	if route.IsNewLead && campaign.MaxNewLeadsPerDay > 0 {
 		if n, err := s.campaignRepo.CountNewLeadsStartedToday(ctx, campaign.ID); err == nil && n >= campaign.MaxNewLeadsPerDay {
-			return ConstraintNewLeadCap
+			return ConstraintNewLeadCap, ""
 		}
 	}
-	return ConstraintCapacity
+	return ConstraintCapacity, ""
 }
 
-// projectRampLevel applies today's ramp advance in memory, mirroring
+// projectRampLevel applies today's ramp settle in memory, mirroring
 // campaignRepo.AdvanceRampLevel, so a preview on a new UTC day budgets with
 // the level the next real pass will persist instead of yesterday's.
-func projectRampLevel(c *models.Campaign, now time.Time) {
+func projectRampLevel(c *models.Campaign, now time.Time, u repository.CampaignRampUsage) {
 	if !c.RampEnabled {
 		return
 	}
 	today := now.UTC().Truncate(24 * time.Hour)
-	if c.RampLevelDate != nil && !c.RampLevelDate.UTC().Truncate(24*time.Hour).Before(today) {
+	stale := c.RampLevelDate == nil || c.RampLevelDate.UTC().Truncate(24*time.Hour).Before(today)
+	if !stale && c.RampLevel <= c.RampStart+c.RampIncrement*u.SentDays {
 		return
 	}
-	c.RampLevel = min(c.RampCeiling, max(c.RampLevel, c.RampStart)+c.RampIncrement)
+	c.RampLevel = settleRampLevel(c.RampLevel, c.RampStart, c.RampIncrement, c.RampCeiling, stale, u)
 	c.RampLevelDate = &today
+}
+
+// rampUsage reads what spends a campaign's ramp level. A draft with no row has
+// sent nothing; a failed read assumes the level was spent and bounds nothing.
+func (s *schedulerService) rampUsage(ctx context.Context, c *models.Campaign) repository.CampaignRampUsage {
+	if !c.RampEnabled || c.ID == uuid.Nil {
+		return repository.CampaignRampUsage{}
+	}
+	u, err := s.campaignRepo.RampUsage(ctx, c.ID)
+	if err != nil {
+		return repository.CampaignRampUsage{SentDays: math.MaxInt32, SentSinceLevel: true}
+	}
+	return u
 }
 
 // campaignWakeup is when the campaign's chain next runs: the earliest pending

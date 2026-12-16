@@ -5,7 +5,7 @@
 import React from "react";
 import toast from "react-hot-toast/headless";
 import { CheckIcon, ChevronRightIcon, Loader2Icon, UploadIcon, XIcon } from "lucide-react";
-import type { MailboxImport, MailboxImportSettings, OnExisting } from "@/lib/api/models/app/emails/MailboxImport";
+import type { MailboxImport, OnExisting } from "@/lib/api/models/app/emails/MailboxImport";
 import type { SourceImportOptions } from "@/lib/api/models/app/emails/MailboxSources";
 import useMailboxAllowance from "@/lib/api/hooks/app/emails/useMailboxAllowance";
 import { useSendingDomains, useTrackingSuggestions } from "@/lib/api/hooks/app/emails/useSendingDomains";
@@ -19,6 +19,7 @@ import { Banner, SectionLabel, StatCard } from "./parts";
 import PickTable, { type PickItem } from "./PickTable";
 import RunStep from "./RunStep";
 import { OnExistingChoice, SettingsSection } from "./SettingsSection";
+import useImportSettings from "./useImportSettings";
 import { DomainChoicesSection } from "./DomainChoices";
 import { dnsFollowUps, domainChoiceIssue, domainOptions, emptyPicks, picksTouched, type DomainInfo, type DomainPicks } from "./domainChoiceRules";
 import { PrimaryButton, Stepper, WizardFooter, WizardPanes, type WizardStep } from "./wizard";
@@ -52,6 +53,8 @@ export interface SourceImportWizardProps {
     onStartOver?: () => void;
     /** Changing it clears the picked mailboxes. */
     sourceKey: string | null;
+    /** Opens on the picker, for a source chosen before the wizard opened (a linked workspace returning). */
+    startOnPick?: boolean;
     /** The first step holds typed input nobody has submitted. */
     sourceDirty?: boolean;
     /** Above the picker, e.g. how Microsoft mailboxes sign in. */
@@ -84,6 +87,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
         renderSource,
         sourceIssue = null,
         sourceKey,
+        startOnPick,
         goRef,
         onStartOver,
         sourceDirty,
@@ -115,12 +119,13 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
     ];
     const firstKey = setup[0]?.key ?? "pick";
 
-    const [step, setStep] = React.useState<StepKey>(firstKey);
+    const [step, setStep] = React.useState<StepKey>(startOnPick && sourceKey ? "pick" : firstKey);
     const [direction, setDirection] = React.useState<1 | -1>(1);
     const [nudged, setNudged] = React.useState(false);
     const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
     const [onExisting, setOnExisting] = React.useState<OnExisting>("update");
-    const [settings, setSettings] = React.useState<MailboxImportSettings>({});
+    const batch = useImportSettings();
+    const { settings } = batch;
     const [domainPicks, setDomainPicks] = React.useState<DomainPicks>(emptyPicks);
     const [dnsLeft, setDnsLeft] = React.useState(0);
     const [importId, setImportId] = React.useState<string | null>(null);
@@ -132,7 +137,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
     }, [sourceKey]);
 
     const dirty =
-        !importId && (selected.size > 0 || Object.keys(settings).length > 0 || picksTouched(domainPicks) || !!sourceDirty);
+        !importId && (selected.size > 0 || batch.edited || picksTouched(domainPicks) || !!sourceDirty);
     React.useEffect(() => {
         onDirtyChange?.(dirty);
     }, [dirty, onDirtyChange]);
@@ -182,6 +187,8 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
             return null;
         }
         if (key === "settings") {
+            if (batch.loading) return "Loading your warmup preferences.";
+            if (batch.issue) return batch.issue;
             if (importCount === 0) return "Every picked mailbox is already connected. Choose Update, or pick others.";
             if (allowanceFull && onExisting === "skip") return "Your mailbox allowance is full. Request more first.";
             return domainChoiceIssue(domainInfos, domainPicks);
@@ -235,6 +242,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
                 picked.map((i) => i.id),
                 { on_existing: onExisting, settings, ...domainOptions(domainInfos, domainPicks) },
             );
+            batch.remember();
             setDnsLeft(dnsFollowUps(domainInfos, domainPicks));
             setImportId(job.id);
             go("run");
@@ -250,7 +258,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
     function startOver() {
         setSelected(new Set());
         setOnExisting("update");
-        setSettings({});
+        batch.startOver();
         setDomainPicks(emptyPicks());
         setDnsLeft(0);
         setImportId(null);
@@ -260,7 +268,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
 
     const pickable = (items ?? []).filter((i) => !i.disabledReason);
     // What "select all" means: every mailbox not here yet, and every one here that moves onto this source.
-    const toConnect = pickable.filter((i) => !i.connected || i.upgrade);
+    const toConnect = pickable.filter((i) => !i.skipByDefault && (!i.connected || i.upgrade));
     const selectionBar =
         current === "pick" && picked.length > 0 ? (
             <div className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white shadow-[0_6px_20px_-4px_rgba(15,23,42,0.12),0_2px_4px_rgba(15,23,42,0.04)] px-2 py-1.5 whitespace-nowrap">
@@ -382,7 +390,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
                             capped={Math.max(0, pickedDomains.length - MAX_CHOICE_DOMAINS)}
                         />
 
-                        <SettingsSection settings={settings} setSettings={setSettings} />
+                        <SettingsSection batch={batch} />
                     </div>
                 )}
                 {current === "run" && importId && (

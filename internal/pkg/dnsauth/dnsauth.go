@@ -526,6 +526,20 @@ func dmarcTag(record, tag string) string {
 // verdict is. Only SPF and DMARC can be reported missing: a DKIM probe that
 // found nothing is unverified, so calling it missing sends an owner whose DKIM
 // is fine hunting for a record that is already there.
+// ConfirmDKIMOnDelivery records a key a receiver verified on mail the domain
+// sent, which proves signing where selector guessing found nothing.
+func (r *Result) ConfirmDKIMOnDelivery(selector string) {
+	if r.DKIMFound {
+		return
+	}
+	r.DKIMFound, r.DKIMStatus = true, DKIMStatusFound
+	if selector != "" {
+		r.DKIMSelectors = []string{selector}
+	}
+	r.AllAligned = r.SPFFound && r.DKIMFound && r.DMARCFound
+	r.Summary = summarize(*r)
+}
+
 func summarize(r Result) string {
 	// A transient failure is not a verdict. This string is persisted as
 	// auth_reason and shown in the drawer, the CLI and the notification body,

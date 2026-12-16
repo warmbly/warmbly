@@ -150,7 +150,9 @@ func DefaultWarmupGenerationSettings() WarmupGenerationSettings {
 			{PoolType: "premium", Enabled: true, TargetActiveThreads: 200, Segments: []string{""}},
 		},
 		Engagement: WarmupEngagementSettings{
-			SpamRescueRate:    85,
+			// Every spam landing is moved out: a pair whose last message was
+			// left in spam junks the next about five times as often.
+			SpamRescueRate:    100,
 			MarkImportantRate: 30,
 			MarkReadRate:      95,
 			StarRate:          20,

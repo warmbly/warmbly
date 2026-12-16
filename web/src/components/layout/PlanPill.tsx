@@ -12,13 +12,13 @@ import { usePermission } from "@/hooks/usePermission";
 import { PLAN_ACCENT_CLASSES, getPlan } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores";
+import { cloudAddsNeedSubscription } from "@/lib/cloudPlan";
 
 export function PlanPill() {
     const access = useFeatureAccess();
     const pool = useCloudPool();
-    // The Warmbly Cloud page is manage-settings gated; everyone else lands
-    // on their profile rather than on a "no access" screen.
-    const cloudTo = usePermission("MANAGE_SETTINGS") ? "/app/settings/warmbly-cloud" : "/app/settings/profile";
+    // The Warmbly Cloud page is manage-settings gated and only exists for a linked instance; everyone else lands on their profile.
+    const cloudTo = usePermission("MANAGE_SETTINGS") && pool.connected ? "/app/settings/warmbly-cloud" : "/app/settings/profile";
     const isTest = useAppStore((s) => s.currentOrganization?.category === "test");
     if (isTest) {
         return (
@@ -48,11 +48,13 @@ export function PlanPill() {
                     to={cloudTo}
                     className={premium ? "bg-sky-50 text-sky-700 border-sky-100" : "bg-slate-100 text-slate-600 border-slate-200"}
                     dot={premium ? "bg-sky-500" : "bg-slate-400"}
-                    label={premium ? "Cloud · Premium" : "Cloud · Free"}
+                    label={premium ? "Cloud · Regular" : "Cloud · Free"}
                     title={
                         premium
-                            ? "Warmbly Cloud Premium: better deliverability for every mailbox"
-                            : `Warmbly Cloud: ${pool.plan.enrolled} of ${pool.plan.mailbox_limit ?? 10} free pool mailboxes used`
+                            ? "Warmbly Cloud: every mailbox warms in the Regular pool"
+                            : cloudAddsNeedSubscription(pool.plan)
+                              ? `Warmbly Cloud: ${pool.plan.enrolled} mailboxes keep warming. Subscribe to add more`
+                              : `Warmbly Cloud: ${pool.plan.enrolled} of ${pool.plan.mailbox_limit ?? 10} free pool mailboxes used`
                     }
                     icon={premium}
                 />
@@ -64,7 +66,7 @@ export function PlanPill() {
                 className="bg-indigo-50 text-indigo-700 border-indigo-100"
                 dot="bg-indigo-500"
                 label="Self-hosted"
-                title="Self-hosted: every feature is unlocked. Warm your mailboxes in the Warmbly pool"
+                title="Self-hosted: every feature is unlocked, with no support from Warmbly"
                 icon
             />
         );
@@ -97,7 +99,8 @@ export function PlanPill() {
 
     const plan = getPlan(access.plan);
     const accent = PLAN_ACCENT_CLASSES[plan.accent];
-    const label = access.status === "trialing" ? `${plan.label} · Trial` : plan.label;
+    const name = access.planLabel ?? plan.label;
+    const label = access.status === "trialing" && !access.managed ? `${name} · Trial` : name;
     const dest = access.isOwner ? "/app/settings/billing" : "/app/settings/roles";
 
     return (
@@ -106,7 +109,7 @@ export function PlanPill() {
             className={accent.pill}
             dot={accent.dot}
             label={label}
-            title={`Workspace plan: ${plan.label}${access.isOwner ? " — manage" : ""}`}
+            title={`Workspace plan: ${name}${access.isOwner ? " (manage)" : ""}`}
             icon={plan.id === "enterprise" || plan.id === "business"}
         />
     );

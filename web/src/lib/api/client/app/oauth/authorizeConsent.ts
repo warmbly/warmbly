@@ -8,6 +8,8 @@ export interface AuthorizeConsentInput {
     state: string;
     code_challenge: string;
     code_challenge_method: string;
+    // The member's launch choice; an older backend ignores it.
+    launch_campaigns?: boolean;
 }
 
 // Approves consent and returns the redirect URL (redirect_uri?code=...&state=...)

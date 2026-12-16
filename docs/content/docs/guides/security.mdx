@@ -47,7 +47,7 @@ Review **Sessions** now and then, and sign out anything unfamiliar.
 
 ## Where these settings live
 
-Everything here lives under **Settings > Security** and concerns signing in to Warmbly. For authenticating the domains you send from (SPF, DKIM, DMARC), see [Deliverability](/guides/deliverability/).
+Everything here lives under **Settings > Security** and concerns signing in to Warmbly. For authenticating the domains you send from (SPF, DKIM, DMARC), see [Deliverability](./deliverability.mdx).
 
 </Fold>
 
@@ -65,6 +65,8 @@ A first sign-in with a new address via Google or Apple creates your account, wor
 
 If the address already has a Warmbly account with a password, the first Google, Apple or single sign-on with it asks for that password before the provider is attached to the account. The provider confirms the address is yours; the password confirms the account is. Once linked, later sign-ins with that provider go straight through. An account that never set a password (created through a provider or an invitation) is linked on the first sign-in.
 
+In the iOS app, the email and password fields offer a password you saved for the Warmbly Cloud dashboard in Apple Passwords or another password manager, so you can sign in with the same one you use on the web.
+
 Accounts created through an external sign-in provider have no password initially. Trying password sign-in returns the same invalid-credentials response as an incorrect password. Continue with your provider, or set a password: while signed in, open **Settings > Security** and choose **Email me a link** under **Password**, or use **Forgot password** on the sign-in page. A reset link works once and only for the password it was requested against: changing your password by any route, including using another reset link, makes every earlier link invalid before it expires.
 
 ### Move from Google or Apple sign-in to email sign-in
@@ -81,7 +83,7 @@ Warmbly never removes your last way in. A provider or passkey can only be remove
 
 The address on the account does not change, so it must keep receiving mail (a forward is fine): sign-in codes and password reset links are sent there. If you signed up with Apple's **Hide My Email**, the address is an `@privaterelay.appleid.com` relay that only forwards while Warmbly stays connected to your Apple ID, so do not disconnect Warmbly on Apple's side. With any other address, you can also disconnect Warmbly in your Apple ID or Google account settings after removing the provider here.
 
-Signing in to Warmbly is separate from any Gmail, Workspace or iCloud mailbox you connected for sending; removing a sign-in method does not affect it, and retiring that mailbox affects its sending and sync, not your sign-in. See [mailboxes](/guides/mailboxes/).
+Signing in to Warmbly is separate from any Gmail, Workspace or iCloud mailbox you connected for sending; removing a sign-in method does not affect it, and retiring that mailbox affects its sending and sync, not your sign-in. See [mailboxes](./mailboxes.mdx).
 
 <Callout type="info" title="Passwordless by design">
 A passkey is tied to your device and unlocked with biometrics or a PIN, so it already proves both something you have and something you are or know. That is why it skips the emailed code. Warmbly requires that unlock: a security key with no PIN set cannot be added, and cannot sign in, until you set one on the key.
@@ -110,6 +112,10 @@ Once 2FA is on, the Security page shows when it was enabled and how many recover
 At sign-in, the code submits automatically once six digits are in. Without your authenticator, choose **Use a recovery code**.
 
 Each code works once. An authenticator code stays valid for about a minute so a slow connection still works, but once it has signed you in, that same code is spent and cannot be used again.
+
+The website and admin panel on the same instance share your authenticator enrollment and the single-use rule. After using a code on one, wait for the next code before using the other. A self-host and Warmbly Cloud have separate enrollments, even when you use the same email address. Choose the authenticator entry for the instance you are signing in to, and keep your device's date and time automatic.
+
+An authenticator step at or before the last accepted step answers `two_fa_code_used` with instructions to wait for a new code. Reauthentication can also succeed with a valid password when a supplied authenticator step is used or superseded. The website and admin confirmation dialogs show that guidance and distinguish unavailable verification from a mismatch. A verification service failure answers a server error with a request ID rather than saying the code did not match. The instance's operator can use that ID to investigate and run `warmblyctl keys status` to check whether its configured keys can open existing enrollments. Preserve the existing MFA key and any read keys when upgrading.
 
 Wrong codes are limited three ways: five per sign-in attempt, after which you sign in again from the start; twenty per network address in fifteen minutes; and ten per account in fifteen minutes, however many times the password is entered in between. A correct code clears the account count.
 
@@ -146,7 +152,7 @@ Some changes ask you to confirm it is you even though you are already signed in:
 - adding or removing a passkey
 - turning on two-factor authentication
 - inviting or removing a member, changing a member's role, or creating, editing or deleting a custom role
-- starting a checkout, opening the billing portal, changing or cancelling the plan, buying AI credits or changing AI spend controls
+- starting a checkout, opening the billing portal, changing or cancelling the plan, adding money to the balance, saving a card, changing automatic reload or changing AI spend controls
 - exporting or importing a whole workspace
 - approving a self-hosted instance's warmup pool link
 - revealing or rotating a webhook or OAuth app signing secret
@@ -192,7 +198,7 @@ Sign out the session, change your password, and make sure 2FA is on. Signing out
 
 Delete your account from **Settings > Danger zone** in the dashboard, or from **Profile > Delete account** in the iOS app. Type your email address to confirm, then confirm it is you (see [Confirming sensitive changes](#confirming-sensitive-changes)).
 
-Deleting your account also deletes every workspace you own. Nothing is removed straight away: the account stays as it is for 30 days, with reminder emails along the way, and you can cancel from the same place at any time before then. After the 30 days it is removed for good and cannot be recovered. Export a workspace first if you want to keep its data (see [Workspace export and import](/guides/workspace-export-import/)).
+Deleting your account also deletes every workspace you own. What you added to a workspace someone else owns, such as contact notes, CRM tasks and invitations you sent, stays with that workspace without your name on it. Deletion cannot be scheduled while you still have mailboxes, contacts, campaigns, campaign attachments, reply templates, API keys, apps or shared assistant conversations in a workspace you do not own, or while a workspace or [agency](./agencies.mdx) you own has a subscription that will renew: remove those, or cancel the subscription, first. If one of them comes back during the 30 days, the deletion waits and is checked again daily, and nothing is removed until it completes. Nothing is removed straight away: the account stays as it is for 30 days, with reminder emails along the way, and you can cancel from the same place at any time before then. After the 30 days it is removed for good and cannot be recovered. Export a workspace first if you want to keep its data (see [Workspace export and import](./workspace-export-import.mdx)).
 
 </Fold>
 
@@ -212,7 +218,7 @@ Repeated wrong passwords are counted per account, not just per device, so guessi
 
 ## Names
 
-Your name and your workspace's name appear in emails Warmbly sends to other people, such as invitations. They are plain text only: a name that contains a link, a web address, an email address or invisible formatting characters is refused, and the field tells you why. The full rules are in [Name refusals](/api/error-codes/#name-refusals).
+Your name and your workspace's name appear in emails Warmbly sends to other people, such as invitations. They are plain text only: a name that contains a link, a web address, an email address or invisible formatting characters is refused, and the field tells you why. The full rules are in [Name refusals](../api/error-codes.mdx#name-refusals).
 
 </Fold>
 
@@ -274,7 +280,7 @@ Individually, every abuse control watches one thing: a rate limit watches one ac
 
 A nightly sweep looks at the group instead. It groups workspaces that were opened from the same address, or by the same email identity once plus-tags and Gmail dots are collapsed, and notices a workspace that connects an unusual number of mailboxes at once.
 
-Findings are recorded as evidence on the [workspace posture](/guides/deliverability/), never acted on alone:
+Findings are recorded as evidence on the [workspace posture](./deliverability.mdx), never acted on alone:
 
 - **Three workspaces is the floor.** Two sharing an address is a coincidence.
 - **Private and loopback addresses are ignored**, since every self-hosted install signs up over a LAN.

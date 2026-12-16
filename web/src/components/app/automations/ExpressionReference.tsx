@@ -7,6 +7,7 @@ import toast from "react-hot-toast/headless";
 import { CircleHelpIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { PopoverMenu, PopoverMenuTrigger, PopoverMenuContent } from "@/components/ui/popover-menu";
 
+import HelpLink from "@/components/shared/HelpLink";
 interface Entry {
     code: string;
     label: string;
@@ -26,7 +27,7 @@ const SECTIONS: Section[] = [
         title: "Variables",
         blurb: "Email: dotted PascalCase. Automations: the event key with a leading dot ({{.key}}).",
         entries: [
-            { code: "{{.FirstName}}", label: "Contact field (email)", note: "Standard: .FirstName .LastName .Email .Company .Phone. Lowercase {{.firstname}} does NOT work for email merge fields." },
+            { code: "{{.FirstName}}", label: "Contact field (email)", note: "Standard: .FirstName .LastName .Email .Company .Phone. Campaign email also accepts first_name, firstName and firstname spellings." },
             { code: "{{.role}}", label: "Custom field by key", note: "Any key works, including names with spaces or dashes (e.g. {{.job title}}), in {{if}} and helpers too." },
             { code: "{{.contact_email}}", label: "Automation event variable", note: "Standard dotted field access — the leading dot is required. Unknown keys render empty." },
             { code: "{{.confidence}}", label: "Reply confidence (reply trigger)", note: "Stays numeric in both conditions and action values, so native gt/lt/eq work. Use gtf only when a value might arrive as text." },
@@ -173,14 +174,13 @@ export function ExpressionReference({ label = "Reference" }: { label?: string })
                     </div>
                 </div>
 
-                <a
+                <HelpLink
                     href="https://docs.warmbly.com/learn/personalization/"
-                    target="_blank"
-                    rel="noopener noreferrer"
                     className="mt-3 inline-flex items-center gap-1 border-t border-slate-100 pt-2.5 text-[11px] font-medium text-sky-600 hover:text-sky-700"
+                    portalLabel={<>Get help <ExternalLinkIcon className="w-3 h-3" /></>}
                 >
                     Full guide &amp; examples <ExternalLinkIcon className="w-3 h-3" />
-                </a>
+                </HelpLink>
             </PopoverMenuContent>
         </PopoverMenu>
     );

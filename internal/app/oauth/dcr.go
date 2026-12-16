@@ -47,11 +47,10 @@ type DCRResponse struct {
 	Scope                   string   `json:"scope"`
 }
 
-// MCPRegistrableScopes is the widest scope set a self-registered client may hold.
-// It excludes SEND_CAMPAIGNS (a self-registered assistant must never be able to
-// send real mail) and API_KEYS (never let it mint further credentials). The human
-// still narrows this at consent, and the MCP endpoint drops send-class tools
-// regardless — this is the outer, structural cap.
+// MCPRegistrableScopes is the widest scope set a self-registered client may request.
+// It excludes SEND_CAMPAIGNS, which only the approving member adds at consent, and
+// API_KEYS (never let it mint further credentials). The human still narrows this
+// at consent, and the MCP endpoint drops send-class tools regardless.
 func MCPRegistrableScopes() uint64 {
 	return models.AllAPIPermissionsMask &^ (models.APIPermSendCampaigns | models.APIPermAPIKeys)
 }

@@ -2,6 +2,7 @@ package errx
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/warmbly/warmbly/internal/config"
 )
@@ -90,6 +91,10 @@ var (
 	ErrPasswordChangeRequired = NewWithIdentifier(Forbidden, "password_change_required",
 		"This account still has the password it was issued, which has to be replaced first. Sign in with your email and password to choose your own.")
 
+	// ErrInitialPasswordWebOnly answers an issued initial password from an app build that cannot take the change step.
+	ErrInitialPasswordWebOnly = NewWithIdentifier(Forbidden, "initial_password_web_only",
+		"This account still has the temporary password it was given. Finish your first sign-in on the web, where you choose your own password, then sign in here with that password.")
+
 	// ErrPasswordChangeExpired ends a choose-your-password step that is unknown, expired, already used, or whose issued password ran out.
 	ErrPasswordChangeExpired = NewWithIdentifier(BadRequest, "password_change_expired",
 		"That sign-in request expired or was already used. Sign in again.")
@@ -168,6 +173,10 @@ var (
 	// hits this.
 	ErrEmailOnboardGoogleOAuthDisabled = NewWithIdentifier(Forbidden, "mailbox_gmail_oauth_disabled",
 		"New Gmail mailboxes connect with an app password over IMAP and SMTP on this deployment, not with Google sign-in. Mailboxes already connected with Google sign-in keep working and can still be re-authorized. See https://docs.warmbly.com/guides/mailboxes/#gmail-and-google-workspace")
+	// Raised when a Google sign-in start hints a personal gmail.com or
+	// googlemail.com address; those connect with an app password.
+	ErrEmailOnboardGooglePersonal = NewWithIdentifier(BadRequest, "google_personal_app_password",
+		"Personal Gmail addresses (gmail.com, googlemail.com) connect with an app password over IMAP and SMTP, not with Google sign-in. Turn on 2-Step Verification on the Google account, create an app password, and connect the mailbox with it. See https://docs.warmbly.com/guides/mailboxes/#personal-gmail")
 	ErrEmailOnboardState         = New(BadRequest, "Invalid or expired onboarding state.")
 	ErrEmailOnboardReturnOrigin  = NewWithIdentifier(BadRequest, "mailbox_oauth_return_origin", "This dashboard origin is not allowed for mailbox OAuth. Add its exact origin to CORS_ALLOW_ORIGINS.")
 	ErrEmailOnboardCode          = New(BadRequest, "Authorization code is missing or invalid.")
@@ -211,6 +220,7 @@ var (
 	ErrEmailWarmupBase             = New(BadRequest, "Warmup base must be between 0 and 100.")
 	ErrEmailWarmupMax              = New(BadRequest, "Warmup max amount must be between 0 and 100.")
 	ErrEmailWarmupIncrease         = New(BadRequest, "Warmup increase amount must be between 0 and 100.")
+	ErrEmailWarmupVolumeMode       = New(BadRequest, "Warmup volume mode must be auto or manual.")
 	ErrEmailReplyRate              = New(BadRequest, "Warmup reply rate must be between 0 and 100.")
 	ErrEmailWarmupPlacement        = New(BadRequest, "Warmup filing must be one of: folder, inbox, archive.")
 	ErrEmailWarmupFolder           = New(BadRequest, fmt.Sprintf("Warmup folder must be at most %d characters and contain no folder separators or control characters.", config.WarmupFolderMaxLen))
@@ -256,6 +266,16 @@ var (
 	ErrSequenceKind      = New(BadRequest, "Step kind must be email, action, or wait.")
 	ErrSequenceAction    = New(BadRequest, "Invalid action configuration for this step.")
 	ErrSequenceWaitAfter = New(BadRequest, fmt.Sprintf("Step wait must be between 0 and %d days.", config.SequenceWaitAfterMax))
+	ErrSequenceOrder     = NewWithIdentifier(BadRequest, "invalid_step_order",
+		"The step order must include every step in the campaign exactly once.")
+	ErrSequenceOrderBranched = NewWithIdentifier(Conflict, "step_order_branched",
+		"Steps can only be moved in a sequence that runs straight through, with no conditions and every step connected in order.")
+	ErrSequenceOrderStarted = NewWithIdentifier(Conflict, "step_order_started",
+		"This campaign has already sent, so moving steps would change what contacts partway through receive next. Duplicate the campaign to send them in another order.")
+	ErrSequenceOrderActive = NewWithIdentifier(Conflict, "step_order_campaign_active",
+		"This campaign is running, so a send may already be on its way to the current first step. Pause the campaign to reorder its steps, then resume it.")
+	ErrSequenceOrderSubject = NewWithIdentifier(BadRequest, "step_order_no_subject",
+		"The first email needs a subject of its own. Give that step a subject before moving it to the front.")
 
 	// Contact
 	ErrContactSerialize = New(BadRequest, "Failed to serialize contact.")
@@ -318,12 +338,26 @@ var (
 // workspace holds its whole allowance. The identifier is stable so the
 // dashboard can open the request-more flow instead of showing the text.
 func MailboxAllowanceReached(used, allowance int, paid bool) *Error {
+	if !paid && allowance == 0 {
+		return NewWithIdentifier(Forbidden, "mailbox_allowance_reached",
+			"Connecting and warming mailboxes needs a plan. Choose one to add a mailbox.")
+	}
 	if !paid {
 		return NewWithIdentifier(Forbidden, "mailbox_allowance_reached",
 			fmt.Sprintf("A free workspace holds up to %d mailboxes. Choose a plan to add more.", allowance))
 	}
 	return NewWithIdentifier(Forbidden, "mailbox_allowance_reached",
 		fmt.Sprintf("This workspace holds %d of its %d mailboxes. Request an increase, or move to a plan with more daily sends.", used, allowance))
+}
+
+// ContactLimitReachedCode identifies ContactLimitReached.
+const ContactLimitReachedCode = "contact_limit_reached"
+
+// ContactLimitReached refuses new contacts that would take the workspace past its contact limit.
+func ContactLimitReached(have, limit, adding int) *Error {
+	return NewWithIdentifier(Forbidden, ContactLimitReachedCode,
+		fmt.Sprintf("Adding %d contacts would take this workspace past its limit of %d (it has %d). Remove contacts, request an increase, or upgrade your plan.",
+			adding, limit, have))
 }
 
 // StorageLimitReached is the refusal for an upload or copy (an attachment, or
@@ -334,4 +368,14 @@ func StorageLimitReached(usedBytes, limitBytes, addingBytes int64) *Error {
 	return NewWithIdentifier(BadRequest, "storage_limit_reached",
 		fmt.Sprintf("Storage limit reached: %d MB of %d MB used, %d MB to add. Remove attachments or images, or upgrade your plan.",
 			usedBytes/mb, limitBytes/mb, addingBytes/mb))
+}
+
+// InvalidTemplate refuses campaign copy that would not render as written; the
+// message is the validator's own, naming the field, the line and the variable.
+func InvalidTemplate(err error) *Error {
+	msg := err.Error()
+	if msg != "" {
+		msg = strings.ToUpper(msg[:1]) + msg[1:]
+	}
+	return NewWithIdentifier(BadRequest, "invalid_template", msg+".")
 }

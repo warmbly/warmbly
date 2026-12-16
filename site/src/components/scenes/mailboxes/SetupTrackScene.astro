@@ -1,0 +1,87 @@
+---
+import ScaledStage from '../../ScaledStage.astro';
+import Glyph from '../Glyph.astro';
+import { WINDOW, FLOAT, EYEBROW } from '../../../lib/scene';
+
+/**
+ * An order after payment (web/src/components/app/store/SetupTrack.tsx, steps
+ * from web/src/lib/buy/track.ts): three steps done, the mailboxes being
+ * created, two to come. The card lists the mail records step three published.
+ */
+type State = 'done' | 'running' | 'waiting';
+const steps: { title: string; sub: string; state: State }[] = [
+  { title: 'Registered getacme.com', sub: 'Done at 3:42 PM', state: 'done' },
+  { title: 'DNS is set up', sub: 'Done at 3:43 PM', state: 'done' },
+  { title: 'SPF, DKIM and DMARC published', sub: 'Done at 3:44 PM', state: 'done' },
+  { title: 'Creating 3 mailboxes', sub: 'Real Google Workspace or Microsoft 365 accounts, one per address.', state: 'running' },
+  { title: 'Connect your mailboxes to Warmbly', sub: 'No passwords to copy and no sign-in prompts.', state: 'waiting' },
+  { title: 'Start warming up', sub: 'Warmup starts slowly and ramps on its own.', state: 'waiting' },
+];
+const NODE: Record<State, string> = {
+  done: 'bg-sky-600 border-sky-600 text-white',
+  running: 'bg-white border-sky-500',
+  waiting: 'bg-white border-slate-200',
+};
+const TITLE: Record<State, string> = {
+  done: 'text-slate-800',
+  running: 'text-slate-900 font-medium',
+  waiting: 'text-slate-400',
+};
+---
+<ScaledStage w={760} h={570} photo="paint-aqua">
+  <div class={`${WINDOW} left-[40px] top-[40px] w-[900px] h-[560px]`}>
+    <div class="h-12 px-5 flex items-center gap-3 border-b border-slate-200">
+      <span class="text-[11.5px] text-slate-500">Orders</span>
+      <span class="h-4 w-px bg-slate-200"></span>
+      <span class={EYEBROW}>Order</span>
+    </div>
+    <div class="ml-8 mt-6 w-[520px] rounded-2xl border border-slate-200 bg-white px-7 py-6 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_16px_40px_-24px_rgba(15,23,42,0.28)]">
+      <div class="flex items-center gap-3">
+        <span class={EYEBROW}>Setup</span>
+        <span class="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100"><span class="enter-grow-x block h-full w-1/2 rounded-full bg-sky-500"></span></span>
+        <span class="text-[11.5px] tabular-nums text-slate-500">3 of 6</span>
+      </div>
+      <div class="mt-4 text-[20px] font-semibold tracking-[-0.02em] text-slate-900">Creating 3 mailboxes…</div>
+      <p class="mt-1 text-[12.5px] text-slate-500">You can leave this page. We will tell you when the order is ready.</p>
+
+      <ol class="mt-5">
+        {steps.map((s, i) => (
+          <li class="flex gap-3.5">
+            <div class="flex flex-col items-center">
+              <span class={`relative inline-flex size-7 shrink-0 items-center justify-center rounded-full border-2 ${NODE[s.state]} ${s.state === 'running' ? 'st-run' : ''}`}>
+                {s.state === 'done' && <Glyph name="check" size={13} />}
+                {s.state === 'running' && <span class="size-2 rounded-full bg-sky-500"></span>}
+              </span>
+              {i < steps.length - 1 && <span class={`w-0.5 flex-1 ${s.state === 'done' ? 'bg-sky-500' : 'bg-slate-200'}`}></span>}
+            </div>
+            <div class="pb-3.5 pt-0.5">
+              <div class={`text-[13px] leading-5 ${TITLE[s.state]}`}>{s.title}</div>
+              <div class={`text-[11.5px] ${s.state === 'waiting' ? 'text-slate-300' : 'text-slate-500'}`}>{s.sub}</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </div>
+
+  <!-- The mail records the third step published, none of them typed by hand. -->
+  <div class={`${FLOAT} left-[552px] top-[176px] w-[184px] overflow-hidden`}>
+    <div class="border-b border-slate-200/70 px-3.5 pt-3 pb-2.5">
+      <div class={EYEBROW}>Mail records</div>
+      <div class="mt-0.5 text-[12px] font-medium text-slate-900">getacme.com</div>
+    </div>
+    <div class="divide-y divide-slate-100 px-3.5">
+      {['MX', 'SPF', 'DKIM', 'DMARC'].map((r) => (
+        <div class="flex items-center py-2">
+          <span class="font-mono text-[11px] text-slate-600">{r}</span>
+          <span class="ml-auto inline-flex h-[18px] items-center gap-1 rounded-full border border-emerald-100 bg-emerald-50 px-1.5 text-[10px] font-medium text-emerald-700"><Glyph name="check" size={9} />Published</span>
+        </div>
+      ))}
+    </div>
+  </div>
+</ScaledStage>
+
+<style>
+  .st-run { animation: st-run 1.8s ease-in-out infinite; }
+  @keyframes st-run { 0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); } 50% { box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.25); } }
+</style>

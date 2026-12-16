@@ -176,9 +176,7 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		return
 	}
 	p.email, p.importID = w.Email, w.ImportID
-	var batch models.MailboxImportSettings
-	_ = json.Unmarshal(w.Settings, &batch)
-	settings := mergeSettings(batch, p.Settings)
+	settings := workSettings(w, p)
 	userID := w.CreatedBy.String()
 	orgID := w.OrgID
 
@@ -212,6 +210,29 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		}
 	}
 
+	// A brokered vendor row has no credentials at all: its vendor gets the domain onto a grant, or it waits.
+	if p.VendorConnectionID != nil && p.VendorBrokered && p.GrantID == nil {
+		cause := causeMicrosoftSignin
+		if p.VendorProvider == models.GrantProviderGoogle {
+			cause = causeGoogleSignin
+		}
+		auth := s.authorizeVendorRow(rowCtx, w, p, cause, existing == nil)
+		switch {
+		case auth.GrantID != nil:
+			p.GrantID, p.AuthMethod, p.Signin = auth.GrantID, models.MailAuthDelegated, false
+		case auth.Pending:
+			s.finish(ctx, w, models.ImportRowNeedsSignin, cause, causeVendorAuthorizing, authorizingMessage(auth, cause, domainOf(w.Email)), nil, true)
+			return
+		default:
+			msg := auth.Message
+			if msg == "" {
+				msg = "Waiting for someone to sign in as this mailbox."
+			}
+			s.finish(ctx, w, models.ImportRowNeedsSignin, cause, cause, msg, nil, true)
+			return
+		}
+	}
+
 	// A vendor row learns its credentials only now, and is judged like a file row.
 	if p.VendorConnectionID != nil && p.SMTP == nil && !p.Signin && p.GrantID == nil {
 		resolved, cause, problem := s.resolveVendorRow(rowCtx, w, p)
@@ -220,7 +241,7 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			_ = s.repo.SetRowMailHost(ctx, w.ImportID, w.Line, resolved.MailHost)
 		}
 		if cause == causeMicrosoftSignin || cause == causeGoogleSignin {
-			auth := s.authorizeVendorDomain(rowCtx, w, *p.VendorConnectionID, cause)
+			auth := s.authorizeVendorRow(rowCtx, w, p, cause, existing == nil)
 			switch {
 			case auth.GrantID != nil:
 				resolved.GrantID, resolved.AuthMethod, resolved.Signin = auth.GrantID, models.MailAuthDelegated, false
@@ -413,17 +434,38 @@ func (s *Service) link(ctx context.Context, p payload, accountID uuid.UUID) {
 	}
 }
 
-// authorizeVendorDomain asks the row's vendor to authorize Warmbly on its domain; signinCause names the provider.
-func (s *Service) authorizeVendorDomain(ctx context.Context, w repository.ImportWorkRow, connectionID uuid.UUID, signinCause string) VendorAuthorization {
+// authorizeVendorRow asks the row's vendor to get its mailbox connected with no
+// sign-in here; signinCause names the provider, and consent allows the vendor to sign in as the mailbox.
+func (s *Service) authorizeVendorRow(ctx context.Context, w repository.ImportWorkRow, p payload, signinCause string, consent bool) VendorAuthorization {
 	az, ok := s.vendors.(VendorAuthorizer)
-	if !ok || w.CreatedBy == nil {
+	if !ok || w.CreatedBy == nil || p.VendorConnectionID == nil {
 		return VendorAuthorization{}
 	}
 	provider := models.GrantProviderMicrosoft
 	if signinCause == causeGoogleSignin {
 		provider = models.GrantProviderGoogle
 	}
-	return az.AuthorizeDomain(ctx, w.OrgID, *w.CreatedBy, connectionID, w.Email, provider)
+	return az.AuthorizeMailbox(ctx, VendorAuthorizeRequest{
+		OrgID: w.OrgID, UserID: *w.CreatedBy, ConnectionID: *p.VendorConnectionID, ImportID: w.ImportID, Line: w.Line,
+		Email: w.Email, Provider: provider, VendorMailboxID: p.VendorMailboxID, Consent: consent,
+	})
+}
+
+// VendorConsentWanted reports whether an import row of the organization still waits on a sign-in as email.
+func (s *Service) VendorConsentWanted(ctx context.Context, orgID, importID uuid.UUID, line int, email string) bool {
+	imp, err := s.repo.Get(ctx, orgID, importID)
+	if err != nil || imp == nil || imp.Status == models.ImportCancelled {
+		return false
+	}
+	row, _, err := s.repo.GetRow(ctx, orgID, importID, line)
+	return err == nil && row != nil && row.Status == models.ImportRowNeedsSignin && strings.EqualFold(strings.TrimSpace(row.Email), strings.TrimSpace(email))
+}
+
+// VendorConsentSettled hands how a vendor's sign-in ended to the vendor side; the next upkeep pass moves the row on.
+func (s *Service) VendorConsentSettled(ctx context.Context, orgID, connectionID uuid.UUID, email, reason string) {
+	if az, ok := s.vendors.(VendorAuthorizer); ok {
+		az.ConsentSettled(ctx, orgID, connectionID, email, reason)
+	}
 }
 
 // grantForHost is the workspace's grant covering an address on a Google or Microsoft host, nil when none.
@@ -495,6 +537,28 @@ func authorizingMessage(auth VendorAuthorization, signinCause, domain string) st
 	if vendor == "" {
 		vendor = "Your inbox vendor"
 	}
+	switch {
+	case auth.SigningIn:
+		msg := "Signing in: " + vendor + " is signing in to this mailbox to approve Warmbly"
+		if auth.Stage != "" {
+			msg += " (" + vendor + " status: " + auth.Stage + ")"
+		}
+		msg += "."
+		if auth.Note != "" {
+			msg += " " + auth.Note
+		}
+		return msg + " The mailbox connects on its own when it is done. To connect it sooner, use Sign in on this row. If it is not done within 6 hours, the row switches to Sign in."
+	case auth.Trusting:
+		msg := "Authorizing: " + vendor + " is adding Warmbly as a trusted app on " + domain
+		if auth.Stage != "" {
+			msg += " (" + vendor + " status: " + auth.Stage + ")"
+		}
+		msg += ". Then it signs in to each mailbox to approve Warmbly."
+		if auth.Note != "" {
+			msg += " " + auth.Note
+		}
+		return msg + " The mailbox connects on its own. To connect it sooner, use Sign in on this row. If the domain is not done within 2 hours, the row switches to Sign in."
+	}
 	msg := vendor + " is authorizing Warmbly on " + domain
 	if auth.Stage != "" {
 		msg += " (" + vendor + " status: " + auth.Stage + ")"
@@ -539,8 +603,11 @@ func (s *Service) resumeVendorAuthorizations(ctx context.Context) {
 		k := domainKey{w.OrgID, *p.VendorConnectionID, w.Code, domainOf(w.Email)}
 		auth, seen := settled[k]
 		if !seen {
-			auth = s.authorizeVendorDomain(ctx, w, *p.VendorConnectionID, w.Code)
-			settled[k] = auth
+			auth = s.authorizeVendorRow(ctx, w, p, w.Code, true)
+			// A per-mailbox answer says nothing about the domain's other rows.
+			if auth.Domain {
+				settled[k] = auth
+			}
 		}
 		if auth.Pending {
 			waiting = append(waiting, w)
@@ -660,6 +727,13 @@ func (s *Service) refineCause(ctx context.Context, fallback, host, detail string
 	return out
 }
 
+// workSettings is what a claimed row applies: its import's batch settings with the row's own laid over them.
+func workSettings(w repository.ImportWorkRow, p payload) models.MailboxImportSettings {
+	var batch models.MailboxImportSettings
+	_ = json.Unmarshal(w.Settings, &batch)
+	return mergeSettings(batch, p.Settings)
+}
+
 func (s *Service) finish(ctx context.Context, w repository.ImportWorkRow, status, code, cause, message string, accountID *uuid.UUID, keepPayload bool) {
 	if err := s.repo.FinishRow(ctx, w.ImportID, w.Line, w.Attempts, status, code, cause, message, accountID, keepPayload); err != nil {
 		log.Error().Err(err).Str("import_id", w.ImportID.String()).Int("line", w.Line).Msg("mailbox import: recording a row failed")
@@ -682,7 +756,6 @@ func (s *Service) applySettings(ctx context.Context, orgID uuid.UUID, userID str
 func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID string, accountID uuid.UUID, p payload, st models.MailboxImportSettings, rename bool) string {
 	upd := models.UpdateEmail{
 		CampaignLimit: st.DailyLimit, MinWaitTime: st.MinWait, ReplyTo: st.ReplyTo, Timezone: st.Timezone,
-		WarmupBase: st.WarmupStart, WarmupMax: st.WarmupMax, WarmupIncrease: st.WarmupIncrease, WarmupReplyRate: st.WarmupReplyRate,
 	}
 	if rename && p.NameGiven && p.Name != "" {
 		upd.Name = &p.Name
@@ -703,9 +776,23 @@ func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID stri
 			upd.Tags = union(current.Tags, tagIDs)
 		}
 	}
-	if !emptyUpdate(upd) {
+	if upd.Name != nil || upd.SignaturePlain != nil || upd.CampaignLimit != nil || upd.MinWaitTime != nil ||
+		upd.ReplyTo != nil || upd.Timezone != nil || upd.Tags != nil {
 		if _, xerr := s.emails.Update(ctx, orgID.String(), userID, accountID.String(), &upd); xerr != nil {
-			notes = append(notes, "Settings not applied: "+xerr.Message)
+			notes = append(notes, settingsFailure("Mailbox settings could not be saved.", xerr))
+		}
+	}
+	// Save the ramp independently so an unrelated field cannot discard it.
+	if st.WarmupStart != nil || st.WarmupMax != nil || st.WarmupIncrease != nil || st.WarmupReplyRate != nil {
+		warmup := models.UpdateEmail{
+			WarmupBase: st.WarmupStart, WarmupMax: st.WarmupMax,
+			WarmupIncrease: st.WarmupIncrease, WarmupReplyRate: st.WarmupReplyRate,
+		}
+		if _, xerr := s.emails.Update(ctx, orgID.String(), userID, accountID.String(), &warmup); xerr != nil {
+			notes = append(notes, settingsFailure("Warmup settings could not be saved.", xerr))
+			if st.Warmup != nil && *st.Warmup {
+				return strings.Join(append(notes, "The import did not start warmup."), " ")
+			}
 		}
 	}
 	if st.Warmup != nil {
@@ -715,19 +802,24 @@ func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID stri
 		}
 		if _, xerr := s.emails.SetWarmupLifecycle(ctx, orgID.String(), accountID.String(), action); xerr != nil {
 			if *st.Warmup {
-				notes = append(notes, "Warmup not started: "+xerr.Message)
+				notes = append(notes, settingsFailure("Warmup could not start.", xerr))
+			} else {
+				notes = append(notes, settingsFailure("Warmup could not be turned off.", xerr))
 			}
 		} else if *st.Warmup && s.warmup != nil {
-			_ = s.warmup.EnsureWarmupScheduled(ctx, accountID)
+			if err := s.warmup.EnsureWarmupScheduled(ctx, accountID); err != nil {
+				log.Warn().Err(err).Str("account_id", accountID.String()).Msg("mailbox import: scheduling warmup failed")
+			}
 		}
 	}
 	return strings.Join(notes, " ")
 }
 
-func emptyUpdate(u models.UpdateEmail) bool {
-	return u.Name == nil && u.SignaturePlain == nil && u.CampaignLimit == nil && u.MinWaitTime == nil &&
-		u.ReplyTo == nil && u.Timezone == nil && u.WarmupBase == nil && u.WarmupMax == nil &&
-		u.WarmupIncrease == nil && u.WarmupReplyRate == nil && u.Tags == nil
+func settingsFailure(message string, xerr *errx.Error) string {
+	if xerr.Code == errx.Internal && !xerr.Public {
+		return message
+	}
+	return joinNote(message, xerr.Message)
 }
 
 // resolveTags turns tag names from the file into the workspace's tag ids,
@@ -800,9 +892,7 @@ func (s *Service) ResolveSignin(ctx context.Context, orgID uuid.UUID, email stri
 			if ciph, err := s.cipher.Cipher(ctx, orgID); err == nil {
 				if p, xerr := unseal(ctx, ciph, w.Payload); xerr == nil {
 					p.email, p.importID = w.Email, w.ImportID
-					var batch models.MailboxImportSettings
-					_ = json.Unmarshal(w.Settings, &batch)
-					if note := s.applySettings(ctx, orgID, w.CreatedBy.String(), accountID, p, mergeSettings(batch, p.Settings), false); note != "" {
+					if note := s.applySettings(ctx, orgID, w.CreatedBy.String(), accountID, p, workSettings(w, p), false); note != "" {
 						_ = s.repo.FinishRow(ctx, w.ImportID, w.Line, 0, models.ImportRowConnected, "", "", note, &accountID, false)
 					}
 				}

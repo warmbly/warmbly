@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
@@ -55,6 +56,7 @@ const WarmupContentRepeatWindow = 30 * 24 * time.Hour
 // WarmupContentRepository is the data access for the warmup content bank,
 // offline generation jobs, generation settings, and content-cohort analytics.
 type WarmupContentRepository interface {
+	WarmupCampaignCopyRepository
 	// Conversation bank
 	InsertConversation(ctx context.Context, c *models.WarmupConversation) error
 	// SeedStaticConversations inserts library rows that are missing and never revives one an admin archived.
@@ -67,6 +69,14 @@ type WarmupContentRepository interface {
 	GetConversation(ctx context.Context, id uuid.UUID) (*models.WarmupConversation, error)
 	ListConversations(ctx context.Context, f ConversationFilter) ([]models.WarmupConversation, int, error)
 	SetConversationStatus(ctx context.Context, id uuid.UUID, status string) error
+	// RejectedForRereview lists AI threads of these versions rejected before
+	// `before` and not looked at since, newest first.
+	RejectedForRereview(ctx context.Context, scenarioVersion, renderingVersion string, before time.Time, n int) ([]models.WarmupConversation, error)
+	// ResolveRereview records a second review of the row as selected at seen
+	// (its updated_at): approve activates the thread unless an approved one
+	// shares its subject or opening (ErrWarmupConversationDuplicate);
+	// otherwise it stays rejected. A row changed since selection is left alone.
+	ResolveRereview(ctx context.Context, id uuid.UUID, seen time.Time, approve bool) error
 	// RefreshUnusedConversations replaces unused stock without retiring active threads.
 	RefreshUnusedConversations(ctx context.Context, poolType, segment string, n int) (int, error)
 	RetireRiskyConversations(ctx context.Context, since time.Time, minSends, minSpamPlacements int, maxSpamRate float64) (int, error)
@@ -106,6 +116,12 @@ type warmupContentRepository struct {
 
 var ErrWarmupConversationDuplicate = errors.New("warmup subject or opening is already in the conversation library")
 
+// ErrScheduledGenerationInFlight: the library segment already has a scheduled batch pending or running.
+var ErrScheduledGenerationInFlight = errors.New("a scheduled warmup batch for this library segment is already in flight")
+
+// scheduledGenerationInFlightIndex is the unique index from migration 000077.
+const scheduledGenerationInFlightIndex = "idx_warmup_generation_jobs_one_scheduled_inflight"
+
 // NewWarmupContentRepository creates a new warmup content repository.
 func NewWarmupContentRepository(db *pgxpool.Pool) WarmupContentRepository {
 	return &warmupContentRepository{db: db}
@@ -125,18 +141,8 @@ func (r *warmupContentRepository) InsertConversation(ctx context.Context, c *mod
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if c.SemanticReview == "passed" {
-		// Serialize approved inserts so simultaneous batches cannot admit identical content.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('warmbly:approved-warmup-content',0))`); err != nil {
+		if err := lockApprovedDuplicate(ctx, tx, c.ID, c.Subject, c.Description); err != nil {
 			return err
-		}
-		var duplicate bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM warmup_conversations WHERE id<>$3 AND semantic_review='passed' AND (
- lower(btrim(regexp_replace(subject,'\s+',' ','g')))=lower(btrim(regexp_replace($1::text,'\s+',' ','g'))) OR
- lower(btrim(regexp_replace(description,'\s+',' ','g')))=lower(btrim(regexp_replace($2::text,'\s+',' ','g')))))`, c.Subject, c.Description, c.ID).Scan(&duplicate); err != nil {
-			return err
-		}
-		if duplicate {
-			return ErrWarmupConversationDuplicate
 		}
 	}
 	query := `
@@ -150,6 +156,80 @@ func (r *warmupContentRepository) InsertConversation(ctx context.Context, c *mod
 		msgs, c.Status, c.LintPassed, c.ReplyEligible, c.UsageCount, c.GeneratedByJob, c.ScenarioVersion, c.RenderingVersion, c.SemanticReview,
 	)
 	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// lockApprovedDuplicate serializes approvals so two writers cannot admit the
+// same subject or opening, and refuses one an approved thread already has.
+func lockApprovedDuplicate(ctx context.Context, tx pgx.Tx, id uuid.UUID, subject, description string) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('warmbly:approved-warmup-content',0))`); err != nil {
+		return err
+	}
+	var duplicate bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM warmup_conversations WHERE id<>$3 AND semantic_review='passed' AND (
+ lower(btrim(regexp_replace(subject,'\s+',' ','g')))=lower(btrim(regexp_replace($1::text,'\s+',' ','g'))) OR
+ lower(btrim(regexp_replace(description,'\s+',' ','g')))=lower(btrim(regexp_replace($2::text,'\s+',' ','g')))))`, subject, description, id).Scan(&duplicate); err != nil {
+		return err
+	}
+	if duplicate {
+		return ErrWarmupConversationDuplicate
+	}
+	return nil
+}
+
+func (r *warmupContentRepository) RejectedForRereview(ctx context.Context, scenarioVersion, renderingVersion string, before time.Time, n int) ([]models.WarmupConversation, error) {
+	rows, err := r.db.Query(ctx, `SELECT `+conversationCols+` FROM warmup_conversations
+		WHERE source = 'ai' AND semantic_review = 'rejected' AND scenario_version = $1 AND rendering_version = $2
+		  AND created_at < $3 AND updated_at < $3
+		ORDER BY created_at DESC LIMIT $4`, scenarioVersion, renderingVersion, before, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.WarmupConversation
+	for rows.Next() {
+		c, err := scanConversation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *c)
+	}
+	return out, rows.Err()
+}
+
+func (r *warmupContentRepository) ResolveRereview(ctx context.Context, id uuid.UUID, seen time.Time, approve bool) error {
+	// Touching updated_at is what marks a rejected row as looked at again.
+	const keep = `UPDATE warmup_conversations SET updated_at = NOW() WHERE id = $1 AND semantic_review = 'rejected' AND updated_at = $2`
+	if !approve {
+		_, err := r.db.Exec(ctx, keep, id, seen)
+		return err
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var subject, description string
+	if err := tx.QueryRow(ctx, `SELECT subject, description FROM warmup_conversations WHERE id = $1`, id).Scan(&subject, &description); err != nil {
+		return err
+	}
+	if err := lockApprovedDuplicate(ctx, tx, id, subject, description); err != nil {
+		if !errors.Is(err, ErrWarmupConversationDuplicate) {
+			return err
+		}
+		if _, kerr := tx.Exec(ctx, keep, id, seen); kerr != nil {
+			return kerr
+		}
+		if kerr := tx.Commit(ctx); kerr != nil {
+			return kerr
+		}
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE warmup_conversations
+		SET status = 'active', semantic_review = 'passed', reply_eligible = true, updated_at = NOW()
+		WHERE id = $1 AND semantic_review = 'rejected' AND updated_at = $2`, id, seen); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -507,6 +587,10 @@ func (r *warmupContentRepository) CreateGenerationJob(ctx context.Context, j *mo
 		j.ID, j.RequestedBy, j.Trigger, j.Mode, j.PoolType, j.Segment, j.Theme, j.Model, j.RequestedCount, j.Status,
 		j.BatchID, j.BatchInputFileID, j.BatchOutputFileID, j.BatchStatus, j.CompletionWindow, j.ContentVersion, j.MaxMessagesPerThread,
 	)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == scheduledGenerationInFlightIndex {
+		return ErrScheduledGenerationInFlight
+	}
 	if err != nil {
 		return err
 	}

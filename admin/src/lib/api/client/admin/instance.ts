@@ -120,6 +120,16 @@ export interface InstanceSettings {
         backfill_messages: number;
         daily_messages_per_mailbox: number;
         daily_messages_per_org: number;
+        // Bounds of the full check interval in minutes; absent from a backend
+        // older than the setting.
+        full_check_min_minutes?: number;
+        full_check_max_minutes?: number;
+    };
+    // Campaigns one organization may create per UTC day, duplicates and copies
+    // included. Instance-wide, never per organization. Optional so an older
+    // backend that does not send the section reads as the compiled 20.
+    campaigns?: {
+        daily_new_per_org: number;
     };
     // How long event-level history is kept. Every window bounds personal data:
     // opens and clicks carry a client, a device and a location, funnel events
@@ -135,6 +145,11 @@ export interface InstanceSettings {
         // second. The daily warmup statistics are never pruned.
         warmup_mail_days: number;
         warmup_event_days: number;
+        // History shown in the product: a campaign's activity feed, in-app
+        // notifications, and each webhook endpoint's delivery log.
+        campaign_log_days: number;
+        notification_days: number;
+        webhook_delivery_days: number;
     };
     // How soon after a send an open or click is recorded as automated. The
     // clock starts at dispatch to the worker, so the window also covers the
@@ -161,17 +176,29 @@ export interface InstanceSettings {
         enforce_domain_auth: boolean;
         auth_grace_hours: number;
     };
+    // Whether an inbox vendor that can sign in for Warmbly reconnects its
+    // Google mailboxes without full mail access on its own. Optional so an
+    // older backend that does not send the section reads as on, its default.
+    mailbox_signin?: {
+        auto_vendor_reconnect: boolean;
+    };
+    // Opens the Premium pool: the admission sweep runs and workspaces on
+    // Stripe billing may buy a size. Optional so an older backend that does
+    // not send the section reads as off, its default.
+    warmup?: {
+        premium_pool_enabled: boolean;
+    };
     // Inbox placement tests. The monthly allowances count tests on the
     // instance and cloud panels only, and a self-hosted instance does not
-    // meter at all. Zero or negative on write resolves to the default, except
-    // credits_per_test, where zero turns paid tests off.
+    // meter at all. Zero or negative on write resolves to the default. A test
+    // past the allowance is priced by the placement_test unit under usage.
     placement: {
         tests_per_month_trial: number;
         tests_per_month_paid: number;
         seeds_per_test: number;
         spacing_seconds: number;
-        /** Credits a test past the monthly allowance costs; 0 turns paid tests off. */
-        credits_per_test: number;
+        /** Legacy credit price, read by older backends; the form no longer sends it. */
+        credits_per_test?: number;
         /** Most senders one placement batch may hold. */
         batch_senders_max: number;
         /** A workspace's batch senders sending probes at the same time. */
@@ -191,6 +218,54 @@ export interface InstanceSettings {
     notifications?: {
         channels: NotifyChannel[];
     };
+    // What a workspace's balance is charged for usage: the provider price
+    // below plus the markup. Absent on a backend from before the balance.
+    usage?: UsageSettings;
+    // Retail prices for domains and mailboxes bought in the dashboard. Absent
+    // on a backend from before the store.
+    store?: StoreSettings;
+}
+
+export interface StoreSettings {
+    /** What a workspace pays per mailbox per month, any provider, on every plan but the agency ones, in micro-USD. */
+    mailbox_monthly_micros: number;
+    /** The same price on the Agency plan and its client workspaces. Absent from an older backend. */
+    mailbox_agency_micros?: number;
+    /** The same price on the Agency Pro plan and its client workspaces. */
+    mailbox_agency_pro_micros?: number;
+    /** Added to the wholesale domain price, as a whole percent. */
+    domain_markup_percent: number;
+    /** Added to every domain price after the percent, in micro-USD. */
+    domain_markup_fixed_micros: number;
+    /** Days before a workspace's billing day its mailbox months are collected, 2 to 10. */
+    mailbox_bill_lead_days?: number;
+    /** The least a store charge puts on a card, topping the balance up, in micro-USD. */
+    min_card_charge_micros?: number;
+    /** A connected social account's monthly price, on any channel, on every plan but the agency ones, in micro-USD. Absent from an older backend. */
+    social_seat_monthly_micros?: number;
+    /** The same price on the Agency plan and its client workspaces. */
+    social_seat_agency_micros?: number;
+    /** The same price on the Agency Pro plan and its client workspaces. */
+    social_seat_agency_pro_micros?: number;
+    /** New domain and mailbox purchases are refused; what is already bought keeps renewing. Absent from an older backend. */
+    sales_paused?: boolean;
+}
+
+export interface UsageSettings {
+    /** Added on top of every provider price, 0 to 500. */
+    markup_percent: number;
+    /** Matched on the model name: exact, then longest prefix, then "*". */
+    models: ModelPrice[];
+    /** Dollars per unit before the markup, keyed by unit (web_search, placement_test). */
+    units: Record<string, number>;
+}
+
+export interface ModelPrice {
+    model: string;
+    /** Dollars per million input tokens, before the markup. */
+    input_per_mtok: number;
+    /** Dollars per million output tokens, before the markup. */
+    output_per_mtok: number;
 }
 
 export type NotifyChannelType = "discord" | "slack" | "webhook" | "email";

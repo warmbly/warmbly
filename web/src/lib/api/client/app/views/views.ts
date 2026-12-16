@@ -7,16 +7,16 @@ import Request from "../../Request";
 
 // GET /me/views/:view — the caller's saved layout for one list, or the empty
 // layout when none is saved. Scoped to the current workspace by the org header.
-export async function getViewPreferences(view: ViewName): Promise<ViewPreferencesEnvelope> {
-    return await Request<ViewPreferencesEnvelope>({
+export async function getViewPreferences<V extends ViewName>(view: V): Promise<ViewPreferencesEnvelope<V>> {
+    return await Request<ViewPreferencesEnvelope<V>>({
         method: "GET",
         url: `/me/views/${view}`,
         authorization: true,
     });
 }
 
-export async function updateViewPreferences(view: ViewName, body: UpdateViewPreferences): Promise<ViewPreferencesEnvelope> {
-    return await Request<ViewPreferencesEnvelope>({
+export async function updateViewPreferences<V extends ViewName>(view: V, body: UpdateViewPreferences<V>): Promise<ViewPreferencesEnvelope<V>> {
+    return await Request<ViewPreferencesEnvelope<V>>({
         method: "PUT",
         url: `/me/views/${view}`,
         data: body,

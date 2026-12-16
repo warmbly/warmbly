@@ -3,10 +3,10 @@ import { z } from "zod";
 export const browseString = z.string();
 export const browseBoolean = z.boolean();
 export const analyticsRange = z.enum(["7d", "30d", "90d"]);
-export const mailboxTab = z.enum(["overview", "deliverability", "analytics", "warmup", "sending", "settings"]);
+export const mailboxTab = z.enum(["overview", "deliverability", "analytics", "warmup", "sending", "settings", "signin"]);
 export type MailboxTab = z.infer<typeof mailboxTab>;
 export const domainTab = z.enum(["overview", "tracking", "redirect"]);
-export const domainFilter = z.enum(["all", "attention", "vendor"]);
+export const domainFilter = z.enum(["all", "attention", "vendor", "purchased"]);
 export const mailboxSort = z.strictObject({
     by: z.enum(["mailbox", "status", "sent", "warmup", "inbox", "health"]),
     reverse: z.boolean(),

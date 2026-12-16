@@ -150,7 +150,7 @@ export default function OfferedPlanDialog({
                             </div>
                             <p className="mt-1.5 text-[12.5px] text-slate-500 leading-snug">
                                 {offer.warmup_only
-                                    ? "Offered to this workspace by Warmbly: the premium warmup pool for every mailbox, with no mailbox cap."
+                                    ? "Offered to this workspace by Warmbly: the Regular warmup pool for every mailbox, with no mailbox cap."
                                     : "Offered to this workspace by Warmbly."}
                             </p>
 

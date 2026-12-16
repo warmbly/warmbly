@@ -14,6 +14,7 @@ import (
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/dsn"
 	"github.com/warmbly/warmbly/internal/pkg/emailverify"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -96,10 +97,6 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 			if err := s.PlacementRepo.SetProbeMessageIDByTask(ctx, task.ID, result.MessageID); err != nil {
 				log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("could not record a placement probe's message id")
 			}
-		}
-	case repository.TaskTypeCloudWarmup:
-		if s.CloudExec != nil {
-			return s.CloudExec.SendResolved(ctx, task.ID, result)
 		}
 	case "warmup":
 		// Without this the recipient has nothing to match a warmup email
@@ -205,6 +202,11 @@ func (s *JobsService) applyEmailFailed(ctx context.Context, result models.SendEm
 	}
 
 	reason, code := sendFailureReason(result)
+	if kind := pauseOf(result); kind != errx.SendPauseNone && kind != errx.SendPauseRetry {
+		// The mailbox's sending just paused; open drawers and lists refetch.
+		accountID := task.EmailAccountID
+		repository.AfterSendResultCommit(ctx, func(ctx context.Context) { s.publishAccountSynced(ctx, accountID) })
+	}
 	if task.TaskType == "warmup" {
 		return s.failWarmupSend(ctx, task, reason)
 	}
@@ -220,10 +222,6 @@ func (s *JobsService) applyEmailFailed(ctx context.Context, result models.SendEm
 	case "placement":
 		if s.PlacementRepo != nil {
 			return s.PlacementRepo.FailProbeByTask(ctx, task.ID, reason)
-		}
-	case repository.TaskTypeCloudWarmup:
-		if s.CloudExec != nil {
-			return s.CloudExec.SendResolved(ctx, task.ID, result)
 		}
 	}
 	return nil
@@ -278,20 +276,14 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 	// spending one of the lead's attempts, and bring the domain's re-check
 	// forward so the send gate stops choosing that mailbox. Another mailbox in
 	// the campaign's pool picks the lead up on the next tick.
-	if code == string(errx.MailErrorCodeDomainAuthRejected) {
+	domainAuth := code == string(errx.MailErrorCodeDomainAuthRejected)
+	if domainAuth {
 		s.recheckSendingDomainAuth(ctx, task.EmailAccountID)
-		if ct.ContactID != nil && ct.SequenceID != nil && s.CampaignProgressRepo != nil {
-			if relErr := s.CampaignProgressRepo.ReleaseSend(ctx, campaignID, *ct.ContactID, *ct.SequenceID, false); relErr != nil {
-				log.Warn().Err(relErr).Str("campaign_id", campaignID.String()).Msg("could not release a domain-auth refusal for retry")
-			}
-		}
-		s.logCampaignSendFailure(ctx, campaignID, ct, recipient, reason, code, 0, false, true, false)
-		return nil
 	}
 
 	// Only permanent recipient refusals are bounce evidence; deferrals may use the same wording.
-	if s.Evidence != nil && ct.ContactID != nil && ct.SequenceID != nil && !copyRefused &&
-		code != string(errx.MailErrorCodeServerUnreachable) && emailverify.NamesRecipient(reason) {
+	if s.Evidence != nil && ct.ContactID != nil && ct.SequenceID != nil && !copyRefused && !domainAuth &&
+		code != string(errx.MailErrorCodeServerUnreachable) && code != models.ServerPacingCode && code != models.SenderPausedCode && emailverify.NamesRecipient(reason) {
 		s.Evidence.RecordEvidence(ctx, *ct.ContactID, models.Step(&campaignID, ct.SequenceID), "bounced_recipient", "send:"+ct.SequenceID.String(), reason)
 	}
 
@@ -307,7 +299,7 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 
 	attempts, exhausted, rolledBack := 0, false, false
 	if ct.ContactID != nil && ct.SequenceID != nil && s.CampaignProgressRepo != nil {
-		if copyExcluded || code == models.MailboxLoadingCode {
+		if copyExcluded || domainAuth || code == models.MailboxLoadingCode || code == models.ServerPacingCode || code == models.SenderPausedCode {
 			attempts, exhausted, rolledBack, err = s.CampaignProgressRepo.WalkBackSend(ctx, campaignID, *ct.ContactID, *ct.SequenceID, reason, false)
 		} else {
 			attempts, exhausted, rolledBack, err = s.CampaignProgressRepo.RecordSendFailure(ctx, campaignID, *ct.ContactID, *ct.SequenceID, reason)
@@ -336,17 +328,17 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 		}
 	}
 
-	// A recipient the mail server refused at RCPT is a hard bounce that simply
-	// arrived synchronously. Retrying it from the same mailbox only spends
-	// reputation, so it goes through the bounce pipeline (progress, optional
-	// suppression, guardrails, warmup health, webhooks) and the lead is
-	// dropped as bounced instead of being offered again.
+	// A recipient the mail server refused at RCPT is a bounce that simply
+	// arrived synchronously, so it goes through the bounce pipeline (progress,
+	// optional suppression, guardrails, warmup health, webhooks). The lead is
+	// dropped as bounced only when the refusal blames the address; a kept lead
+	// takes the retry path below, which reopens a campaign that completed.
 	if rolledBack && !copyRefused && code == string(errx.MailErrorCodeRecipientRejected) {
-		recorded, err := s.recordSynchronousBounce(ctx, task, ct, campaign, recipient, reason)
+		recorded, kept, err := s.recordSynchronousBounce(ctx, task, ct, campaign, recipient, reason)
 		if err != nil {
 			return err
 		}
-		if recorded {
+		if recorded && !kept {
 			s.logCampaignSendFailure(ctx, campaignID, ct, recipient, reason, code, attempts, false, false, false)
 			s.publishCampaignUpdated(ctx, campaign, campaignID, "")
 			log.Info().Str("task_id", task.ID.String()).Str("campaign_id", campaignID.String()).Msg("campaign send refused at RCPT; recorded as bounce")
@@ -355,7 +347,8 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 	}
 
 	reopened := false
-	if rolledBack && !exhausted && campaign != nil && campaign.Status == "completed" && s.CampaignRepo != nil {
+	// Decided under the campaign row lock, not from the status read before the walk-back.
+	if rolledBack && !exhausted && s.CampaignRepo != nil {
 		if ok, rerr := s.CampaignRepo.ReopenAfterSendFailure(ctx, campaignID); rerr != nil {
 			log.Warn().Err(rerr).Str("campaign_id", campaignID.String()).Msg("could not reopen campaign after send failure")
 		} else {
@@ -384,12 +377,12 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 }
 
 // recordSynchronousBounce feeds a RCPT-refused send into the deliverability
-// pipeline as a bounce. Returns false when the bounce could not be attributed
-// (no org, no recipient), in which case the caller falls back to the retry
-// path.
-func (s *JobsService) recordSynchronousBounce(ctx context.Context, task *repository.Task, ct *repository.CampaignTask, campaign *models.Campaign, recipient, reason string) (bool, error) {
+// pipeline as a bounce, and reports whether ingestion kept the address.
+// Returns false when the bounce could not be attributed (no org, no
+// recipient), in which case the caller falls back to the retry path.
+func (s *JobsService) recordSynchronousBounce(ctx context.Context, task *repository.Task, ct *repository.CampaignTask, campaign *models.Campaign, recipient, reason string) (recorded, kept bool, err error) {
 	if s.AdvancedService == nil || campaign == nil || campaign.OrganizationID == nil || recipient == "" {
-		return false, nil
+		return false, false, nil
 	}
 	taskID := task.ID
 	req := &models.IngestDeliverabilityEventRequest{
@@ -404,9 +397,9 @@ func (s *JobsService) recordSynchronousBounce(ctx context.Context, task *reposit
 	}
 	if xerr := s.AdvancedService.IngestDeliverabilityEvent(ctx, *campaign.OrganizationID, req); xerr != nil {
 		log.Warn().Str("task_id", taskID.String()).Str("error", xerr.Message).Msg("could not record refused recipient as a bounce")
-		return false, xerr
+		return false, false, xerr
 	}
-	return true, nil
+	return true, req.AddressKept, nil
 }
 
 // recordRefusedCopy feeds a copied address the server refused at RCPT into
@@ -484,7 +477,7 @@ func (s *JobsService) logCampaignSendFailure(ctx context.Context, campaignID uui
 	}
 	var msg string
 	switch {
-	case code == string(errx.MailErrorCodeRecipientRejected):
+	case code == string(errx.MailErrorCodeRecipientRejected) && !rolledBack:
 		msg = fmt.Sprintf("The mail server refused %s (hard bounce): %s", who, reason)
 	case code == string(errx.MailErrorCodeDomainAuthRejected):
 		msg = fmt.Sprintf("The receiving server refused the message because your sending domain failed its authentication checks, not because of %s. Fix the domain's SPF, DKIM and DMARC records: %s", who, reason)
@@ -504,7 +497,7 @@ func (s *JobsService) logCampaignSendFailure(ctx context.Context, campaignID uui
 		"error":        reason,
 		"attempts":     attempts,
 		"max_attempts": config.CampaignSendMaxAttempts,
-		"will_retry":   rolledBack && !exhausted && code != string(errx.MailErrorCodeRecipientRejected),
+		"will_retry":   rolledBack && !exhausted,
 		"task_id":      ct.TaskID.String(),
 	}
 	if ct.ContactID != nil {
@@ -522,6 +515,24 @@ func (s *JobsService) logCampaignSendFailure(ctx context.Context, campaignID uui
 		meta["level"] = "info"
 		meta["mailbox_loading_retry"] = true
 		msg = fmt.Sprintf("Sending to %s was delayed while the mailbox reconnected. An automatic retry was scheduled.", who)
+	}
+	// A mailbox still loading is deferred only on its own evidence, above.
+	if rolledBack && !exhausted && code != models.MailboxLoadingCode && !strings.HasPrefix(reason, models.MailboxNotLoadedPrefix) {
+		if deferred, ok := models.TransientSendRetryMessage(who, code, attempts, config.CampaignSendMaxAttempts); ok {
+			eventType, msg = "email_deferred", deferred
+			meta["level"] = "info"
+		}
+	}
+	if code == models.ServerPacingCode && rolledBack && !exhausted {
+		eventType = "email_deferred"
+		meta["level"] = "info"
+		msg = fmt.Sprintf("Sending to %s was delayed because the mailbox's mail server is limiting connections from Warmbly's sending address. Nothing was sent yet; an automatic retry was scheduled.", who)
+	}
+	if code == models.SenderPausedCode && rolledBack && !exhausted {
+		eventType = "email_deferred"
+		meta["level"] = "info"
+		meta["sender_paused"] = true
+		msg = fmt.Sprintf("Sending to %s was delayed because the provider paused this mailbox's sending (a sending limit or a temporary restriction), not because of %s. Nothing was sent and no attempt was counted; the mailbox rests until the provider's limit resets and the step is retried: %s", who, who, reason)
 	}
 	_ = s.CampaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
 		CampaignID: campaignID,
@@ -548,6 +559,18 @@ func (s *JobsService) notifyUserSendFailed(ctx context.Context, task *repository
 	})
 }
 
+// notifyManualSendUnsent tells the owner of a manual send that recovery released before any worker started it.
+func (s *JobsService) notifyManualSendUnsent(ctx context.Context, taskID uuid.UUID) {
+	if s.TaskRepo == nil {
+		return
+	}
+	task, err := s.TaskRepo.GetTask(ctx, taskID)
+	if err != nil || task == nil {
+		return
+	}
+	s.notifyUserSendFailed(ctx, task, "it never reached its sending worker, so nothing was sent. Send it again.")
+}
+
 // sendFailureReason picks the most useful human-readable reason and the
 // machine code out of a worker result.
 func sendFailureReason(result models.SendEmailResult) (reason, code string) {
@@ -556,6 +579,12 @@ func sendFailureReason(result models.SendEmailResult) (reason, code string) {
 		reason = strings.TrimSpace(result.Error.Message)
 		if reason == "" {
 			reason = strings.TrimSpace(result.Error.UserMessage)
+		}
+		// The enhanced status is what decides whether a refusal blames the address.
+		if f := result.Error.Failure; f != nil && len(f.EnhancedStatus) <= 11 && !strings.Contains(reason, f.EnhancedStatus) {
+			if _, ok := dsn.StatusIn(f.EnhancedStatus); ok {
+				reason = strings.TrimSpace(reason + "; enhanced status " + f.EnhancedStatus)
+			}
 		}
 	}
 	if reason == "" {
@@ -573,10 +602,32 @@ func sendFailureReason(result models.SendEmailResult) (reason, code string) {
 			code = models.MailboxLoadingCode
 		}
 	}
+	if f := failureOf(result); f != nil && f.Protocol == "smtp" && f.Cause == errx.SendCauseServerPacing && f.Disposition == errx.SendRetry &&
+		code == string(errx.MailErrorCodeServerUnreachable) {
+		code = models.ServerPacingCode
+	}
+	if code != models.ServerPacingCode && pauseOf(result).SparesLead(failureOf(result)) {
+		code = models.SenderPausedCode
+	}
 	if code == "" {
 		code = "SEND_FAILED"
 	}
 	return reason, code
+}
+
+func failureOf(result models.SendEmailResult) *errx.SendFailure {
+	if result.Error == nil {
+		return nil
+	}
+	return result.Error.Failure
+}
+
+// pauseOf is what the failure does to the sending mailbox, the same reading the send-result transaction stores.
+func pauseOf(result models.SendEmailResult) errx.SendPause {
+	if result.Error == nil {
+		return errx.SendPauseNone
+	}
+	return errx.ClassifySendPause(result.Error.Code, result.Error.Failure)
 }
 
 // campaignOrgID returns the campaign's organization id for org-scoped

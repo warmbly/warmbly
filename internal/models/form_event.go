@@ -1,16 +1,14 @@
 package models
 
 import (
-	"regexp"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/pkg/tmplvars"
 )
 
-// FormLinkMarkerRE matches the {{form_link:<public_id>}} marker the campaign
-// editor inserts; the send pipeline resolves it per recipient. Keep in sync
-// with FORM_LINK_RE in web/src/lib/templateVars.ts.
-var FormLinkMarkerRE = regexp.MustCompile(`\{\{\s*form_link:([a-z0-9]{1,64})\s*\}\}`)
+// FormLinkMarkerRE matches the {{form_link:<public_id>}} marker; see tmplvars.FormLinkMarker.
+var FormLinkMarkerRE = tmplvars.FormLinkMarker
 
 // FormLink is a per-contact form URL ticket: the row id is the opaque token
 // in ?t=, so possession of the link identifies the contact (same posture as
@@ -152,4 +150,6 @@ type FormsDomainStatus struct {
 	// FormsHostUnresolvable reports that the install's own forms host does not
 	// resolve, which is an operator problem and not the customer's typo.
 	FormsHostUnresolvable bool `json:"forms_host_unresolvable"`
+	// EdgeRecords are the TXT records the edge provider in front of the forms service still needs before it serves the domain over HTTPS.
+	EdgeRecords []DNSRecord `json:"edge_records,omitempty"`
 }

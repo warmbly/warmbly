@@ -6,16 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math/rand"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
+	"github.com/warmbly/warmbly/internal/pkg/dsn"
 	"github.com/warmbly/warmbly/internal/pkg/emailverify"
+	"github.com/warmbly/warmbly/internal/pkg/freemail"
+	"github.com/warmbly/warmbly/internal/pkg/tmplvars"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
 	"github.com/warmbly/warmbly/internal/utils/validate"
 
@@ -38,6 +43,8 @@ import (
 )
 
 type Service interface {
+	// ProcessSocialReply runs an inbound social message through the reply path.
+	ProcessSocialReply(ctx context.Context, in models.SocialReply) *errx.Error
 	GetOrganizationSettings(ctx context.Context, organizationID uuid.UUID) (*models.AdvancedOutreachSettings, *errx.Error)
 	UpdateOrganizationSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, settings *models.AdvancedOutreachSettings) *errx.Error
 
@@ -94,6 +101,8 @@ type Service interface {
 
 	ProcessIncomingReply(ctx context.Context, emailAccountID uuid.UUID, msg *models.EmailMessageStoreData) *errx.Error
 	GetABWinnerAnalysis(ctx context.Context, organizationID, campaignID uuid.UUID) (*models.ABWinnerAnalysis, *errx.Error)
+	// PromoteStepWinners applies auto_promote_winner to every running step split; returns how many it promoted.
+	PromoteStepWinners(ctx context.Context) (int, *errx.Error)
 
 	// CreateContactTask creates a CRM task for a contact, used by the campaign
 	// "create task" action node. createdBy is the campaign owner; the task's
@@ -361,6 +370,12 @@ func (s *service) CreateABVariant(ctx context.Context, campaignID uuid.UUID, req
 	if req == nil || strings.TrimSpace(req.Name) == "" {
 		return nil, errx.New(errx.BadRequest, "variant name is required")
 	}
+	if models.VariantSendsOwnCopy(req.SequenceID, req.IsControl) {
+		if err := checkVariantCopy(req.Subject, req.BodyHTML, req.BodyPlain); err != nil {
+			return nil, errx.InvalidTemplate(err)
+		}
+	}
+	tmplvars.CanonicalizeAll(&req.Subject, &req.BodyHTML, &req.BodyPlain)
 	out, err := s.repo.CreateABVariant(ctx, campaignID, req)
 	if err != nil {
 		return nil, toErrx(err)
@@ -369,11 +384,66 @@ func (s *service) CreateABVariant(ctx context.Context, campaignID uuid.UUID, req
 }
 
 func (s *service) UpdateABVariant(ctx context.Context, campaignID, variantID uuid.UUID, req *models.UpdateCampaignABVariantRequest) (*models.CampaignABVariant, *errx.Error) {
+	if req != nil && (req.Subject != nil || req.BodyHTML != nil || req.BodyPlain != nil || req.IsControl != nil || req.IsActive != nil) {
+		merged, xerr := s.mergedVariant(ctx, campaignID, variantID, req)
+		if xerr != nil {
+			return nil, xerr
+		}
+		if models.VariantSendsOwnCopy(merged.SequenceID, merged.IsControl) {
+			if err := checkVariantCopy(merged.Subject, merged.BodyHTML, merged.BodyPlain); err != nil {
+				return nil, errx.InvalidTemplate(err)
+			}
+		}
+		tmplvars.CanonicalizeAll(req.Subject, req.BodyHTML, req.BodyPlain)
+	}
 	out, err := s.repo.UpdateABVariant(ctx, campaignID, variantID, req)
 	if err != nil {
 		return nil, toErrx(err)
 	}
 	return out, nil
+}
+
+func checkVariantCopy(subject, bodyHTML, bodyPlain string) error {
+	return tmplvars.CheckCopy(
+		tmplvars.Part{Name: "variant subject", Text: subject},
+		tmplvars.Part{Name: "variant body", Text: bodyHTML, HTML: true},
+		tmplvars.Part{Name: "variant plain-text body", Text: bodyPlain},
+	)
+}
+
+// mergedVariant is the stored variant with req applied, the copy it would send
+// once the update lands; a variant not found is empty, and the update reports the miss.
+func (s *service) mergedVariant(ctx context.Context, campaignID, variantID uuid.UUID, req *models.UpdateCampaignABVariantRequest) (models.CampaignABVariant, *errx.Error) {
+	variants, err := s.repo.ListABVariants(ctx, campaignID)
+	if err != nil {
+		return models.CampaignABVariant{}, toErrx(err)
+	}
+	var v models.CampaignABVariant
+	for _, row := range variants {
+		if row.ID == variantID {
+			v = row
+			break
+		}
+	}
+	for _, f := range []struct {
+		dst *string
+		src *string
+	}{{&v.Subject, req.Subject}, {&v.BodyHTML, req.BodyHTML}, {&v.BodyPlain, req.BodyPlain}} {
+		if f.src != nil {
+			*f.dst = *f.src
+		}
+	}
+	if req.IsControl != nil {
+		v.IsControl = *req.IsControl
+	}
+	return v, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func (s *service) DeleteABVariant(ctx context.Context, campaignID, variantID uuid.UUID) *errx.Error {
@@ -904,6 +974,16 @@ func pickVariantDeterministic(variants []models.CampaignABVariant, seed string) 
 }
 
 func (s *service) SelectVariant(ctx context.Context, organizationID, campaignID, contactID, sequenceID uuid.UUID, subject, bodyHTML, bodyPlain string) (*models.VariantSelection, *errx.Error) {
+	return s.selectVariant(ctx, organizationID, campaignID, contactID, sequenceID, subject, bodyHTML, bodyPlain, true)
+}
+
+// PeekVariant is SelectVariant without recording a campaign-level assignment,
+// for a preview: a contact with none yet is shown the step's own copy.
+func (s *service) PeekVariant(ctx context.Context, organizationID, campaignID, contactID, sequenceID uuid.UUID, subject, bodyHTML, bodyPlain string) (*models.VariantSelection, *errx.Error) {
+	return s.selectVariant(ctx, organizationID, campaignID, contactID, sequenceID, subject, bodyHTML, bodyPlain, false)
+}
+
+func (s *service) selectVariant(ctx context.Context, organizationID, campaignID, contactID, sequenceID uuid.UUID, subject, bodyHTML, bodyPlain string, assign bool) (*models.VariantSelection, *errx.Error) {
 	settings, xerr := s.effectiveSettings(ctx, organizationID, campaignID)
 	if xerr != nil {
 		return nil, xerr
@@ -916,42 +996,39 @@ func (s *service) SelectVariant(ctx context.Context, organizationID, campaignID,
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	// Partition active variants into step-scoped (this step) and campaign-level.
-	var stepVariants, campaignVariants []models.CampaignABVariant
+	// Partition variants into this step's rows (paused ones too: a paused
+	// Original takes the step's own copy out of the split) and active campaign-level ones.
+	var stepRows, campaignVariants []models.CampaignABVariant
 	for _, v := range variants {
-		if !v.IsActive {
-			continue
-		}
 		if v.SequenceID != nil {
 			if *v.SequenceID == sequenceID {
-				stepVariants = append(stepVariants, v)
+				stepRows = append(stepRows, v)
 			}
-		} else {
+		} else if v.IsActive {
 			campaignVariants = append(campaignVariants, v)
 		}
 	}
 
 	var selected *models.CampaignABVariant
-	if len(stepVariants) > 0 {
-		// Step-scoped: the step's own content is the control arm. Contacts split
-		// across the original PLUS the active variants by weight, deterministically
-		// per (contact, step). The original's share is the weight of its is_control
-		// row when the user has set one, otherwise the default control weight. The
-		// control arm carries the zero id (or an is_control row, whose content is
-		// ignored); if it wins we send the step's own content.
-		controlWeight := abControlWeight
-		arms := make([]models.CampaignABVariant, 0, len(stepVariants))
-		for _, v := range stepVariants {
-			if v.IsControl {
-				controlWeight = v.Weight
-				continue
-			}
-			arms = append(arms, v)
-		}
-		pool := append([]models.CampaignABVariant{{Weight: controlWeight}}, arms...)
-		selected = pickVariantDeterministic(pool, contactID.String()+":"+sequenceID.String())
-		if selected != nil && (selected.ID == uuid.Nil || selected.IsControl) {
+	var stepArm *models.StepABArm
+	if pool, handled := stepSplitPool(stepRows); handled {
+		// Step-scoped: the step's own content is the control arm (zero id).
+		// Contacts split across the Original plus the active variants by weight,
+		// deterministically per (contact, step). The arm is reported only when
+		// two or more arms are in the draw, so a promoted step stops counting.
+		if len(pool) == 0 {
 			return &models.VariantSelection{Subject: subject, BodyHTML: bodyHTML, BodyPlain: bodyPlain}, nil
+		}
+		selected = pickVariantDeterministic(pool, contactID.String()+":"+sequenceID.String())
+		if selected != nil && len(pool) > 1 {
+			stepArm = &models.StepABArm{}
+			if selected.ID != uuid.Nil {
+				id := selected.ID
+				stepArm.VariantID = &id
+			}
+		}
+		if selected == nil || selected.ID == uuid.Nil {
+			return &models.VariantSelection{Subject: subject, BodyHTML: bodyHTML, BodyPlain: bodyPlain, StepArm: stepArm}, nil
 		}
 	} else if len(campaignVariants) > 0 {
 		// Campaign-level (legacy): keep the assignment-based selection so a
@@ -962,7 +1039,7 @@ func (s *service) SelectVariant(ctx context.Context, organizationID, campaignID,
 		}
 		if assigned != nil && assigned.IsActive && assigned.SequenceID == nil {
 			selected = assigned
-		} else {
+		} else if assign {
 			selected = pickVariantWeightedRandom(campaignVariants)
 			if selected != nil {
 				_ = s.repo.AssignVariant(ctx, campaignID, contactID, selected.ID)
@@ -991,6 +1068,7 @@ func (s *service) SelectVariant(ctx context.Context, organizationID, campaignID,
 		Subject:   finalSubject,
 		BodyHTML:  finalHTML,
 		BodyPlain: finalPlain,
+		StepArm:   stepArm,
 	}, nil
 }
 
@@ -1042,6 +1120,69 @@ func messageAddressesMailbox(msg *models.EmailMessageStoreData, account *models.
 
 func cleanMessageID(mid string) string {
 	return strings.TrimSpace(strings.Trim(mid, "<>"))
+}
+
+// stopCompanyLeads stamps a human message from domain as the reply of every
+// lead on that domain whose campaign stops on a company reply, except skip,
+// so their follow-ups end. The caller holds the message's claim.
+func (s *service) stopCompanyLeads(ctx context.Context, account *models.Email, emailAccountID uuid.UUID, msg *models.EmailMessageStoreData, sender, domain string, skip *repository.CopiedLeadRef) error {
+	var after repository.CopiedLeadRef
+	for {
+		leads, err := s.campaignProgressRepo.CompanyReplyLeads(ctx, *account.OrganizationID, domain, emailAccountID, msg.InternalDate, after)
+		if err != nil {
+			return err
+		}
+		for _, lead := range leads {
+			after = lead
+			if skip != nil && lead.CampaignID == skip.CampaignID && lead.ContactID == skip.ContactID {
+				continue
+			}
+			accepted, err := s.campaignProgressRepo.RecordEmailReplied(ctx, lead.CampaignID, lead.ContactID, lead.SequenceID, emailAccountID, msg.ID)
+			if err != nil {
+				return err
+			}
+			// The message stopped being inbound, so it stops nobody.
+			if !accepted {
+				return nil
+			}
+			if s.realtime != nil {
+				s.realtime.PublishEmailReplied(ctx, account.OrganizationID.String(), account.UserID, lead.CampaignID.String(), lead.ContactID.String(), sender, lead.SequenceID.String())
+			}
+		}
+		if len(leads) < repository.CompanyReplyLeadsBatch {
+			return nil
+		}
+	}
+}
+
+// maxThreadParents bounds how many ancestors of one reply are looked up.
+const maxThreadParents = 20
+
+// threadParentIDs is every Message-ID an inbound message answers: its
+// In-Reply-To, then its References from the newest back.
+func threadParentIDs(msg *models.EmailMessageStoreData) []string {
+	if msg == nil {
+		return nil
+	}
+	var refs []string
+	for _, v := range replyclassify.FlagHeaders(msg.Flags)["References"] {
+		refs = append(refs, strings.Fields(strings.ReplaceAll(v, ",", " "))...)
+	}
+	slices.Reverse(refs)
+	seen := map[string]bool{}
+	var out []string
+	for _, mid := range append(append([]string{}, msg.InReplyTo...), refs...) {
+		id := cleanMessageID(mid)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) == maxThreadParents {
+			break
+		}
+	}
+	return out
 }
 
 // buildReplyHeaders synthesizes the header map the reply classifier's Layer 1
@@ -1110,6 +1251,28 @@ func automatedIntent(r replyclassify.Result) (models.ReplyIntentType, float64) {
 		return models.ReplyIntentOutOfOffice, r.Confidence
 	}
 	return models.ReplyIntentAutomated, r.Confidence
+}
+
+// verdictIntent maps a reply classifier verdict onto the recorded intent
+// vocabulary. ok is false when no layer decided. A model verdict too unsure
+// to name a class is neutral, matching the Needs review the inbox shows.
+func verdictIntent(r replyclassify.Result) (models.ReplyIntentType, float64, bool) {
+	switch r.Class {
+	case replyclassify.ClassPositive:
+		return models.ReplyIntentPositive, r.Confidence, true
+	case replyclassify.ClassNegative, replyclassify.ClassUnsubscribe:
+		return models.ReplyIntentNegative, r.Confidence, true
+	case replyclassify.ClassNeutral:
+		return models.ReplyIntentNeutral, r.Confidence, true
+	case replyclassify.ClassOutOfOffice, replyclassify.ClassAutoReply:
+		intent, conf := automatedIntent(r)
+		return intent, conf, true
+	case replyclassify.ClassUnknown:
+		if r.Source == replyclassify.SourceModel {
+			return models.ReplyIntentNeutral, r.Confidence, true
+		}
+	}
+	return "", 0, false
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -1300,7 +1463,8 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	// when an out-of-office hold lifts, for the notification to name.
 	replyClaimToken := uuid.Nil
 	replyClaimCompleted := false
-
+	// heldOthers is a reply that held the contact in their other campaigns.
+	heldOthers := false
 	var campaignID *uuid.UUID
 	var sequenceID *uuid.UUID
 	var contactID *uuid.UUID
@@ -1319,12 +1483,10 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	// is about the copy, not the lead.
 	var senderIsCopy bool
 
-	// First, try exact message threading via In-Reply-To.
-	for _, mid := range msg.InReplyTo {
-		candidate := cleanMessageID(mid)
-		if candidate == "" {
-			continue
-		}
+	// First, try exact message threading via In-Reply-To, then References, so
+	// a colleague answering the lead's own reply still finds our send.
+	parents := threadParentIDs(msg)
+	for _, candidate := range parents {
 		task, err := s.taskRepo.GetTaskByMessageID(ctx, candidate)
 		if err != nil || task == nil || task.TaskType != "campaign" {
 			continue
@@ -1412,7 +1574,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	// lead, or the one its Reply-To named, is the evidence, and the reply is
 	// the lead's. A fresh message with
 	// no parent is not a reply to anything and credits nobody.
-	if campaignID == nil && contactID != nil && !referencesCampaignThread && len(msg.InReplyTo) > 0 {
+	if campaignID == nil && contactID != nil && !referencesCampaignThread && len(parents) > 0 {
 		ref, err := s.campaignProgressRepo.LeadForCopiedReply(ctx, *contactID, emailAccountID)
 		if err != nil {
 			return toErrx(err)
@@ -1428,6 +1590,47 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 				contactEmail = strings.TrimSpace(lead.Email)
 				senderIsCopy = true
 			}
+		}
+	}
+
+	// A fresh message from someone at a lead's company stops that lead where
+	// the campaign asks for it, alongside the sender's own campaign. A
+	// consumer mail domain names no company.
+	var companyDomain string
+	if !referencesCampaignThread && len(parents) == 0 {
+		companyDomain = freemail.CompanyDomain(sender)
+	}
+	if campaignID == nil && companyDomain != "" {
+		leads, err := s.campaignProgressRepo.CompanyReplyLeads(ctx, *account.OrganizationID, companyDomain, emailAccountID, msg.InternalDate, repository.CopiedLeadRef{})
+		if err != nil {
+			return toErrx(err)
+		}
+		if len(leads) > 0 && verdict.Class == "" {
+			verdict = replyclassify.ClassifyKnown(ctx, replyclassify.Input{
+				Headers:        buildReplyHeaders(msg),
+				Subject:        msg.Subject,
+				BodyText:       firstNonEmpty(msg.BodyText, msg.Snippet),
+				OrganizationID: *account.OrganizationID,
+				MessageID:      msg.MessageID,
+				Languages:      settings.InboxTagging.Languages,
+			})
+		}
+		if len(leads) > 0 && !replyclassify.IsAutomated(verdict.Class) {
+			claimToken, err := s.campaignProgressRepo.ClaimIncomingReply(ctx, emailAccountID, msg.ID)
+			if err != nil {
+				return toErrx(err)
+			}
+			if claimToken == uuid.Nil {
+				return nil
+			}
+			if err := s.stopCompanyLeads(ctx, account, emailAccountID, msg, sender, companyDomain, nil); err != nil {
+				return toErrx(err)
+			}
+			if err := s.campaignProgressRepo.CompleteIncomingReply(ctx, emailAccountID, msg.ID, claimToken); err != nil {
+				return toErrx(err)
+			}
+			replyClaimToken = claimToken
+			replyClaimCompleted = true
 		}
 	}
 
@@ -1462,9 +1665,10 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		replyResult := verdict
 		if replyResult.Class == "" {
 			replyResult = replyclassify.ClassifyGated(ctx, replyclassify.Input{
-				Headers:  buildReplyHeaders(msg),
-				Subject:  msg.Subject,
-				BodyText: msg.Snippet,
+				Headers: buildReplyHeaders(msg),
+				Subject: msg.Subject,
+				// The whole reply, so an opt-out past the preview is read.
+				BodyText: firstNonEmpty(msg.BodyText, msg.Snippet),
 				// The typed layer answers from the tagger's stored verdict for
 				// this message, so a reply is judged once.
 				OrganizationID: *account.OrganizationID,
@@ -1482,7 +1686,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		// The tagging verdict for this message was stored before this hook ran;
 		// copy a confident human-reply intent so reply_intent branches can route on
 		// it, ahead of the instant matcher below.
-		s.recordReplyIntent(ctx, *account.OrganizationID, msg.MessageID, cID, ctID, sID)
+		s.recordReplyIntent(ctx, *account.OrganizationID, msg.MessageID, replyResult.Class, cID, ctID, sID)
 
 		// OOO trap fix: only a HUMAN reply stamps replied_at. An auto_reply /
 		// out_of_office must NOT count as a reply, or it would (a) trip
@@ -1501,6 +1705,20 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 					return toErrx(err)
 				}
 				return nil
+			}
+			// Before the processed marker, so a failed hold leaves the reply to be retried.
+			if settings.ReplyIntent.Enabled && settings.ReplyIntent.StopAllCampaignsOnReply {
+				held, err := s.holdOtherCampaigns(ctx, ctID, cID)
+				if err != nil {
+					return toErrx(err)
+				}
+				heldOthers = held
+			}
+			if companyDomain != "" {
+				own := repository.CopiedLeadRef{CampaignID: cID, ContactID: ctID}
+				if err := s.stopCompanyLeads(ctx, account, emailAccountID, msg, sender, companyDomain, &own); err != nil {
+					return toErrx(err)
+				}
 			}
 		}
 		if s.evidence != nil {
@@ -1580,11 +1798,13 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	// address. The header and lexicon layers are free, so answer "is this a
 	// human" for every inbound message; only the model layer is worth gating.
 	if verdict.Class == "" {
-		verdict = replyclassify.ClassifyOffline(replyclassify.Input{
-			Headers:   buildReplyHeaders(msg),
-			Subject:   msg.Subject,
-			BodyText:  firstNonEmpty(msg.BodyText, msg.Snippet),
-			Languages: settings.InboxTagging.Languages,
+		verdict = replyclassify.ClassifyKnown(ctx, replyclassify.Input{
+			Headers:        buildReplyHeaders(msg),
+			Subject:        msg.Subject,
+			BodyText:       firstNonEmpty(msg.BodyText, msg.Snippet),
+			OrganizationID: *account.OrganizationID,
+			MessageID:      msg.MessageID,
+			Languages:      settings.InboxTagging.Languages,
 		})
 	}
 	if replyClaimToken == uuid.Nil && !replyClaimCompleted {
@@ -1598,13 +1818,12 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		replyClaimToken = claimToken
 	}
 
-	intent, confidence := classifyReply(text, settings.ReplyIntent)
-	// The layered classifier reads auto-reply headers and a multilingual
-	// out-of-office vocabulary the workspace's own keyword list does not, so
-	// its verdict settles the case the keywords missed. Only the automated
-	// classes are folded in: sentiment stays the keyword list's call.
-	if replyclassify.IsAutomated(verdict.Class) {
-		intent, confidence = automatedIntent(verdict)
+	// The recorded intent is the classifier's verdict, so a webhook, the
+	// timeline and a CRM task agree with the campaign's reply counts; the
+	// workspace's keyword lists decide only a reply nothing else decided.
+	intent, confidence, decided := verdictIntent(verdict)
+	if !decided {
+		intent, confidence = classifyReply(text, settings.ReplyIntent)
 	}
 	if !replyClaimCompleted {
 		if err := s.campaignProgressRepo.CompleteIncomingReply(ctx, emailAccountID, msg.ID, replyClaimToken); err != nil {
@@ -1618,9 +1837,16 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	}
 
 	actionTaken := ""
+	if heldOthers {
+		actionTaken = "held_other_campaigns"
+	}
 	if settings.ReplyIntent.AutoPauseOnNegative && intent == models.ReplyIntentNegative && campaignID != nil {
 		_ = s.campaignRepo.UpdateStatus(ctx, *campaignID, "paused")
-		actionTaken = "paused_campaign"
+		if actionTaken == "" {
+			actionTaken = "paused_campaign"
+		} else {
+			actionTaken += ",paused_campaign"
+		}
 	}
 
 	// Reply-based opt-out is what makes the plain "just reply and I'll stop"
@@ -1758,6 +1984,11 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	}
 	addTagVerdict(payload, tagged)
 	s.emit(ctx, *account.OrganizationID, models.WebhookEventCampaignReplyReceived, payload)
+	if !models.IsAutomatedIntent(intent) && s.answersWorkspaceSend(ctx, msg, *account.OrganizationID) {
+		inbox := maps.Clone(payload)
+		inbox["trigger"] = "inbox_reply"
+		s.emit(ctx, *account.OrganizationID, models.WebhookEventInboxReplyReceived, inbox)
+	}
 	if intent == models.ReplyIntentNegative {
 		// Negative/unsubscribe-leaning replies also fire the unsubscribe event
 		// only when we actually suppressed; otherwise the reply event is enough.
@@ -1771,6 +2002,10 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		cat := models.NotifInboundReply
 		title := "New reply from " + sender
 		body := msg.Subject
+		if intent == models.ReplyIntentPositive {
+			cat = models.NotifInboundPositiveReply
+			title = "Positive reply from " + sender
+		}
 		if models.IsAutomatedIntent(intent) {
 			// The "out-of-office detected" preference is what someone mutes to
 			// stop hearing about auto-responders, so every machine reply goes
@@ -1793,6 +2028,26 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	}
 
 	return nil
+}
+
+// answersWorkspaceSend reports whether the message's In-Reply-To names a
+// campaign step or composed email one of the organization's mailboxes sent.
+func (s *service) answersWorkspaceSend(ctx context.Context, msg *models.EmailMessageStoreData, orgID uuid.UUID) bool {
+	for _, mid := range msg.InReplyTo {
+		candidate := cleanMessageID(mid)
+		if candidate == "" {
+			continue
+		}
+		task, err := s.taskRepo.GetTaskByMessageID(ctx, candidate)
+		if err != nil || task == nil || (task.TaskType != "campaign" && task.TaskType != "email") {
+			continue
+		}
+		sender, xerr := s.emailRepo.GetByID(ctx, task.EmailAccountID)
+		if xerr == nil && sender != nil && sender.OrganizationID != nil && *sender.OrganizationID == orgID {
+			return true
+		}
+	}
+	return false
 }
 
 // holdForOutOfOffice parks the contact's next step until they are back: the
@@ -1853,6 +2108,19 @@ func (s *service) holdForOutOfOffice(ctx context.Context, orgID, contactID uuid.
 
 func ptrTime(t time.Time) *time.Time {
 	return &t
+}
+
+// holdOtherCampaigns parks a contact who replied in every other campaign they
+// are a lead of, as a dated automatic hold a member resumes from the Leads tab.
+// Idempotent, so a failure is returned and the unprocessed reply is retried.
+func (s *service) holdOtherCampaigns(ctx context.Context, contactID, answered uuid.UUID) (bool, error) {
+	until := time.Now().UTC().AddDate(0, 0, models.ReplyHoldOtherCampaignsDays)
+	held, err := s.campaignProgressRepo.HoldLeadElsewhere(ctx, contactID, answered, &until,
+		"replied to another campaign", models.LeadHoldSourceInboxTagging)
+	if err != nil {
+		return false, err
+	}
+	return len(held) > 0, nil
 }
 
 // verifyEventOwnership refuses a deliverability event whose campaign, contact
@@ -1949,30 +2217,45 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 		provider = "manual"
 	}
 
-	// A bounce reason that does not name the recipient is classified so a
-	// reputation or policy block is not held against the address. The verdict
-	// goes in metadata only: the reason text is the contract downstream
-	// classifiers read. One call per ambiguous bounce, no cache.
-	var verdict *bounceclass.Verdict
-	if eventType == models.DeliverabilityEventBounce && s.bounceJudge != nil &&
-		strings.TrimSpace(req.Reason) != "" && !emailverify.NamesRecipient(req.Reason) {
-		// Bounded: a bounce storm must not queue behind a rate-limited judge.
-		jctx, cancel := context.WithTimeout(typesafe.WithUsage(ctx, "bounce_classification", organizationID.String()), bounceJudgeTimeout)
-		v, vErr := bounceclass.Classify(jctx, s.bounceJudge, req.Reason)
-		cancel()
-		switch {
-		case vErr != nil:
-			log.Debug().Err(vErr).Str("recipient", req.RecipientEmail).Msg("bounce reason not classified")
-		case v != nil:
-			verdict = v
+	// A bounce's status code and wording decide first whether the address is
+	// what failed; the judge only classifies a reason they cannot place. The
+	// cause goes in metadata only: the reason text is the contract downstream
+	// classifiers read. One judge call per ambiguous bounce, no cache.
+	var cause string
+	addressFine, namesAddress := false, false
+	if eventType == models.DeliverabilityEventBounce {
+		// The cause is ours to decide; a caller-supplied one never stands.
+		for _, k := range []string{"bounce_cause", "bounce_cause_source", "bounce_cause_confidence"} {
+			delete(req.Metadata, k)
+		}
+		rule := dsn.Blame(req.Reason)
+		cause, addressFine, namesAddress = string(rule), rule.AddressIsFine(), rule.NamesAddress()
+		source := "rule"
+		if rule == dsn.CauseUnknown && s.bounceJudge != nil && strings.TrimSpace(req.Reason) != "" {
+			// Bounded: a bounce storm must not queue behind a rate-limited judge.
+			jctx, cancel := context.WithTimeout(typesafe.WithUsage(ctx, "bounce_classification", organizationID.String()), bounceJudgeTimeout)
+			v, vErr := bounceclass.Classify(jctx, s.bounceJudge, req.Reason)
+			cancel()
+			switch {
+			case vErr != nil:
+				log.Debug().Err(vErr).Str("recipient", req.RecipientEmail).Msg("bounce reason not classified")
+			case v.Confident() && v.Cause != bounceclass.CauseOther:
+				cause, addressFine, namesAddress, source = v.Cause, v.AddressIsFine(), v.NamesAddress(), "judge"
+				if req.Metadata == nil {
+					req.Metadata = map[string]interface{}{}
+				}
+				req.Metadata["bounce_cause_confidence"] = v.Confidence
+			}
+		}
+		if cause != "" {
 			if req.Metadata == nil {
 				req.Metadata = map[string]interface{}{}
 			}
-			req.Metadata["bounce_cause"] = v.Cause
-			req.Metadata["bounce_cause_confidence"] = v.Confidence
+			req.Metadata["bounce_cause"] = cause
+			req.Metadata["bounce_cause_source"] = source
 		}
 	}
-	addressFine := verdict.AddressIsFine()
+	req.AddressKept = addressFine
 
 	if err := s.repo.CreateDeliverabilityEvent(ctx, &models.DeliverabilityEvent{
 		OrganizationID: organizationID,
@@ -1998,16 +2281,20 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 		(eventType == models.DeliverabilityEventComplaint && settings.BouncePipeline.AutoSuppressOnComplaint) ||
 		(eventType == models.DeliverabilityEventUnsubscribe && settings.BouncePipeline.AutoSuppressOnUnsubscribe)
 
-	// The address is not what failed: record the bounce, feed the breaker and
-	// mailbox health below, but keep the recipient sendable.
-	if shouldSuppress && addressFine {
+	// Only clear evidence that the address cannot receive mail suppresses it.
+	// A bounce nothing places (a bare 550 included) stops this lead below but
+	// leaves the address sendable, since a wrong suppression is silent and permanent.
+	if shouldSuppress && eventType == models.DeliverabilityEventBounce && !namesAddress {
 		shouldSuppress = false
+		msg := "bounce not placed; recipient not suppressed"
+		if addressFine {
+			msg = "bounce not about the address; recipient not suppressed and lead kept"
+		}
 		log.Info().
 			Str("organization_id", organizationID.String()).
 			Str("recipient", req.RecipientEmail).
-			Str("bounce_cause", verdict.Cause).
-			Float64("confidence", verdict.Confidence).
-			Msg("bounce classified as not about the address; recipient not suppressed and lead kept")
+			Str("bounce_cause", cause).
+			Msg(msg)
 	}
 
 	if shouldSuppress {
@@ -2032,6 +2319,7 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 	// Record bounces + complaints in campaign progress so analytics and the
 	// breaker work correctly. Complaints were previously never recorded, which
 	// is why complaint-rate auto-pause could never fire.
+	pulseSequence := ""
 	if req.CampaignID != nil && req.ContactID != nil && req.TaskID != nil &&
 		(eventType == models.DeliverabilityEventBounce || eventType == models.DeliverabilityEventComplaint) {
 		campaignTask, cErr := s.taskRepo.GetCampaignTask(ctx, *req.TaskID)
@@ -2062,7 +2350,21 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 					return toErrx(err)
 				}
 			}
+			pulseSequence = campaignTask.SequenceID.String()
 		}
+	}
+
+	// Every teammate's campaign numbers move on a bounce or complaint, including
+	// one with no contact (a CC or BCC), and only once it is committed.
+	if req.CampaignID != nil && s.realtime != nil &&
+		(eventType == models.DeliverabilityEventBounce || eventType == models.DeliverabilityEventComplaint) {
+		rt, org, campaign, contact, recipient := s.realtime, organizationID.String(), req.CampaignID.String(), "", req.RecipientEmail
+		if req.ContactID != nil {
+			contact = req.ContactID.String()
+		}
+		repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
+			rt.PublishEmailBounced(ctx, org, "", campaign, contact, recipient, pulseSequence)
+		})
 	}
 
 	if req.CampaignID != nil &&
@@ -2070,10 +2372,12 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 		s.evaluateCampaignBreaker(ctx, organizationID, *req.CampaignID, settings)
 	}
 
-	// Trigger warmup health re-evaluation on bounce or complaint events.
-	// This connects deliverability signals to the warmup pool health system.
-	if s.warmupService != nil && req.TaskID != nil &&
-		(eventType == models.DeliverabilityEventBounce || eventType == models.DeliverabilityEventComplaint) {
+	// Trigger warmup health re-evaluation on bounce or complaint events. A full
+	// mailbox or a temporary failure says nothing about the sender, so it is
+	// not reported against it.
+	chargesSender := eventType == models.DeliverabilityEventComplaint ||
+		eventType == models.DeliverabilityEventBounce && cause != string(dsn.CauseMailboxFull) && cause != string(dsn.CauseTransient)
+	if s.warmupService != nil && req.TaskID != nil && chargesSender {
 		task, tErr := s.taskRepo.GetTask(ctx, *req.TaskID)
 		if tErr == nil && task != nil {
 			if _, err := s.warmupService.ApplySpamReport(ctx, task.EmailAccountID, task.EmailAccountID, req.IdempotencyKey, string(eventType)); err != nil {
@@ -2119,7 +2423,7 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 				title := "Bounce: " + req.RecipientEmail
 				// A reputation block is about the mailbox, not the lead, so
 				// the title says who refused rather than who bounced.
-				if addressFine && verdict.Cause == bounceclass.CauseReputationBlock {
+				if addressFine && cause == bounceclass.CauseReputationBlock {
 					title = "Provider refused mail from " + displayname.DisplayableOr(camp.Name, "a campaign")
 				}
 				if eventType == models.DeliverabilityEventComplaint {
@@ -2184,6 +2488,15 @@ func (s *service) evaluateCampaignBreaker(ctx context.Context, orgID, campaignID
 	pauseComplaint := complaintThresh > 0 && complaintRate >= complaintThresh
 	if pauseBounce || pauseComplaint {
 		if err := s.campaignRepo.UpdateStatus(ctx, campaignID, "paused"); err == nil {
+			if s.realtime != nil {
+				rt, userID, name := s.realtime, "", ""
+				if c, cerr := s.campaignRepo.GetByID(ctx, campaignID); cerr == nil && c != nil {
+					userID, name = c.UserID, c.Name
+				}
+				repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
+					rt.PublishCampaignPaused(ctx, orgID.String(), userID, campaignID.String(), name)
+				})
+			}
 			s.emit(ctx, orgID, models.WebhookEventCampaignPaused, map[string]any{
 				"campaign_id":    campaignID.String(),
 				"reason":         "deliverability_auto_pause",
@@ -2671,6 +2984,11 @@ func (s *service) GetABWinnerAnalysis(ctx context.Context, organizationID, campa
 		Variants:    stats,
 		WinningRule: settings.ABTesting.DefaultWinningRule,
 	}
+	steps, err := s.stepAnalyses(ctx, campaignID, settings)
+	if err != nil {
+		return nil, toErrx(err)
+	}
+	analysis.Steps = steps
 
 	if len(stats) == 0 {
 		analysis.Confidence = "none"

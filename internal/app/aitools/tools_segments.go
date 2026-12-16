@@ -19,7 +19,7 @@ func (d Deps) registerSegmentTools(r *Registry) {
 	// Shared by create, update and preview.
 	conditionItem := objectSchema(map[string]any{
 		"field":    strProp("Field name from list_segment_fields, or \"custom.<key>\" for a custom field."),
-		"operator": strProp("An operator that field's kind accepts, from list_segment_fields."),
+		"operator": strProp("An operator that field's kind accepts, from list_segment_fields. eq, ne, ge and le are accepted as equals, not_equals, gte and lte, and stored conditions always read back under those full names."),
 		"value":    strProp("The value, for scalar operators. A date field takes YYYY-MM-DD; within_days takes a whole number of days."),
 		"values":   arrProp("The values, for the list operators in / not_in.", map[string]any{"type": "string"}),
 	}, "field", "operator")

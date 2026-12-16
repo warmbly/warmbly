@@ -4,9 +4,10 @@
 
 import type { ReactNode } from "react";
 import { StatusBadge } from "@/components/ui/kit";
+import { warmupPoolLabel, warmupPoolTone } from "@/lib/warmupPools";
 
 export function PoolBadge({ pool }: { pool: string }) {
-    return <StatusBadge tone={pool === "premium" ? "strong" : "neutral"}>{pool}</StatusBadge>;
+    return <StatusBadge tone={warmupPoolTone(pool)}>{warmupPoolLabel(pool)}</StatusBadge>;
 }
 
 export function ModeBadge({ mode }: { mode: string | null | undefined }) {

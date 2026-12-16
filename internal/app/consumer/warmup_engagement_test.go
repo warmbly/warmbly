@@ -200,15 +200,15 @@ func TestRecoveryEngagementOnlyRaises(t *testing.T) {
 	if high.MarkReadRate != 100 || high.MarkImportantRate != 80 {
 		t.Fatalf("recovery engagement lowered a configured rate: %+v", high)
 	}
-	// Nearly every spam landing is rescued, but the persona bias keeps some mailboxes below every time.
+	// Every spam landing is rescued, whatever the persona bias.
 	rescued := 0
 	for i := 0; i < 4000; i++ {
 		if actions, _ := engagementPlan(uuid.New(), got); slices.Contains(actions, models.WarmupActionRescueFromSpam) {
 			rescued++
 		}
 	}
-	if rescued < 3400 || rescued == 4000 {
-		t.Fatalf("rescued %d of 4000; want most but not all", rescued)
+	if rescued != 4000 {
+		t.Fatalf("rescued %d of 4000; want all", rescued)
 	}
 }
 
@@ -218,7 +218,7 @@ func TestRecoveryReplyChance(t *testing.T) {
 		recovering bool
 		want       int
 	}{
-		{30, false, 30},
+		{30, false, 50},
 		{30, true, recoveryReplyRate},
 		{80, true, 80},
 		{0, true, 0},

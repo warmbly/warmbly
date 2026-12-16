@@ -30,7 +30,19 @@ export function getPageMarkdown(page: InferPageType<typeof source>) {
 export async function getLLMText(page: InferPageType<typeof source>) {
   const processed = await page.data.getText('processed');
 
+  const url = `https://docs.warmbly.com${page.url.endsWith('/') ? page.url : `${page.url}/`}`;
+
   return `# ${page.data.title}
 
-${processed}`;
+Source: ${url}
+
+${absoluteLinks(processed, page)}`;
+}
+
+// The Markdown mirror is read away from the site, so links to other pages become absolute docs URLs.
+function absoluteLinks(text: string, page: InferPageType<typeof source>) {
+  return text.replace(/\]\((\.{1,2}\/[^)\s]+?\.mdx(?:#[^)\s]*)?)\)/g, (match, href: string) => {
+    const resolved = source.resolveHref(href.startsWith('../') ? `./${href}` : href, page);
+    return resolved.startsWith('/') ? `](https://docs.warmbly.com${resolved.replace(/^([^#]*?)\/?(#|$)/, '$1/$2')})` : match;
+  });
 }

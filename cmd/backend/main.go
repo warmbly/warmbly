@@ -5,6 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/warmbly/warmbly/internal/app/fleetjoin"
+	"github.com/warmbly/warmbly/internal/app/fleetmetrics"
+	"github.com/warmbly/warmbly/internal/app/fleetscale"
+	"github.com/warmbly/warmbly/internal/app/leadreview"
+	"github.com/warmbly/warmbly/internal/app/mailpush"
 	"log"
 	"net/http"
 	"net/url"
@@ -29,11 +34,14 @@ import (
 	"github.com/warmbly/warmbly/internal/app/appattest"
 	"github.com/warmbly/warmbly/internal/app/attachmentdownload"
 	"github.com/warmbly/warmbly/internal/app/unsublink"
+	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/observability/errs"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/warmbly/warmbly/internal/app/admindevice"
 	"github.com/warmbly/warmbly/internal/app/advisor"
+	"github.com/warmbly/warmbly/internal/app/agency"
+	"github.com/warmbly/warmbly/internal/app/agencyhome"
 	"github.com/warmbly/warmbly/internal/app/aiagent"
 	"github.com/warmbly/warmbly/internal/app/aitools"
 	"github.com/warmbly/warmbly/internal/app/analytics"
@@ -42,25 +50,31 @@ import (
 	"github.com/warmbly/warmbly/internal/app/appdirectory"
 	"github.com/warmbly/warmbly/internal/app/audit"
 	"github.com/warmbly/warmbly/internal/app/auth"
+	"github.com/warmbly/warmbly/internal/app/balance"
 	behaviorapp "github.com/warmbly/warmbly/internal/app/behavior"
 	"github.com/warmbly/warmbly/internal/app/bootstrap"
+	"github.com/warmbly/warmbly/internal/app/brandkit"
 	"github.com/warmbly/warmbly/internal/app/campaign"
 	"github.com/warmbly/warmbly/internal/app/cipher"
 	"github.com/warmbly/warmbly/internal/app/clay"
 	"github.com/warmbly/warmbly/internal/app/cliauth"
+	"github.com/warmbly/warmbly/internal/app/clientreport"
 	"github.com/warmbly/warmbly/internal/app/cloudlink"
+	"github.com/warmbly/warmbly/internal/app/companyenrich"
 	"github.com/warmbly/warmbly/internal/app/compose"
+	"github.com/warmbly/warmbly/internal/app/connectlink"
 	"github.com/warmbly/warmbly/internal/app/contact"
 	"github.com/warmbly/warmbly/internal/app/contactimport"
 	"github.com/warmbly/warmbly/internal/app/credits"
-	"github.com/warmbly/warmbly/internal/app/creditwatch"
 	"github.com/warmbly/warmbly/internal/app/crm"
 	"github.com/warmbly/warmbly/internal/app/crmmode"
+	"github.com/warmbly/warmbly/internal/app/crossorgcopy"
 	"github.com/warmbly/warmbly/internal/app/customhost"
 	"github.com/warmbly/warmbly/internal/app/dailythrottle"
 	"github.com/warmbly/warmbly/internal/app/dangerzone"
 	"github.com/warmbly/warmbly/internal/app/delegation"
 	"github.com/warmbly/warmbly/internal/app/discount"
+	"github.com/warmbly/warmbly/internal/app/edgehost"
 	"github.com/warmbly/warmbly/internal/app/email"
 	"github.com/warmbly/warmbly/internal/app/emailsend"
 	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
@@ -80,8 +94,10 @@ import (
 	"github.com/warmbly/warmbly/internal/app/instancesettings"
 	"github.com/warmbly/warmbly/internal/app/integration"
 	"github.com/warmbly/warmbly/internal/app/keystatus"
+	"github.com/warmbly/warmbly/internal/app/leadfinder"
 	"github.com/warmbly/warmbly/internal/app/leadsync"
 	"github.com/warmbly/warmbly/internal/app/mailboxavatar"
+	"github.com/warmbly/warmbly/internal/app/mailboxconnect"
 	"github.com/warmbly/warmbly/internal/app/mailboximport"
 	"github.com/warmbly/warmbly/internal/app/mailcred"
 	"github.com/warmbly/warmbly/internal/app/mcp"
@@ -91,17 +107,22 @@ import (
 	"github.com/warmbly/warmbly/internal/app/nodescope"
 	"github.com/warmbly/warmbly/internal/app/notification"
 	"github.com/warmbly/warmbly/internal/app/oauth"
+	"github.com/warmbly/warmbly/internal/app/oauthapp"
 	"github.com/warmbly/warmbly/internal/app/oidcauth"
 	"github.com/warmbly/warmbly/internal/app/opsnotify"
 	"github.com/warmbly/warmbly/internal/app/organization"
 	orgrisk "github.com/warmbly/warmbly/internal/app/orgrisk"
 	"github.com/warmbly/warmbly/internal/app/orgtransfer"
 	"github.com/warmbly/warmbly/internal/app/owndomain"
+	"github.com/warmbly/warmbly/internal/app/partner"
+	"github.com/warmbly/warmbly/internal/app/partners"
 	"github.com/warmbly/warmbly/internal/app/passkey"
 	"github.com/warmbly/warmbly/internal/app/pipedrive"
 	"github.com/warmbly/warmbly/internal/app/placement"
 	"github.com/warmbly/warmbly/internal/app/planoffer"
 	"github.com/warmbly/warmbly/internal/app/poollink"
+	"github.com/warmbly/warmbly/internal/app/portalhandoff"
+	"github.com/warmbly/warmbly/internal/app/premiumpool"
 	"github.com/warmbly/warmbly/internal/app/ratelimit"
 	"github.com/warmbly/warmbly/internal/app/referral"
 	"github.com/warmbly/warmbly/internal/app/releases"
@@ -114,14 +135,17 @@ import (
 	"github.com/warmbly/warmbly/internal/app/settings"
 	"github.com/warmbly/warmbly/internal/app/skills"
 	"github.com/warmbly/warmbly/internal/app/slackapp"
+	"github.com/warmbly/warmbly/internal/app/social"
 	"github.com/warmbly/warmbly/internal/app/socialauth"
 	"github.com/warmbly/warmbly/internal/app/socket"
+	"github.com/warmbly/warmbly/internal/app/store"
 	"github.com/warmbly/warmbly/internal/app/stripe"
 	"github.com/warmbly/warmbly/internal/app/subscription"
 	"github.com/warmbly/warmbly/internal/app/sysstatus"
 	"github.com/warmbly/warmbly/internal/app/team"
 	"github.com/warmbly/warmbly/internal/app/template"
 	"github.com/warmbly/warmbly/internal/app/token"
+	"github.com/warmbly/warmbly/internal/app/toolmigrate"
 	"github.com/warmbly/warmbly/internal/app/trial"
 	"github.com/warmbly/warmbly/internal/app/twofa"
 	"github.com/warmbly/warmbly/internal/app/tz"
@@ -150,12 +174,14 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/storage"
 	"github.com/warmbly/warmbly/internal/jobrun"
 	"github.com/warmbly/warmbly/internal/jobs"
+	"github.com/warmbly/warmbly/internal/leader"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/notify"
 	"github.com/warmbly/warmbly/internal/observability"
 	productanalytics "github.com/warmbly/warmbly/internal/observability/analytics"
 	"github.com/warmbly/warmbly/internal/pkg/appleauth"
 	"github.com/warmbly/warmbly/internal/pkg/captcha"
+	"github.com/warmbly/warmbly/internal/pkg/cfsaas"
 	"github.com/warmbly/warmbly/internal/pkg/domainproof"
 	"github.com/warmbly/warmbly/internal/pkg/emailverify"
 	"github.com/warmbly/warmbly/internal/pkg/encrypt"
@@ -166,6 +192,7 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/mailvendor"
 	"github.com/warmbly/warmbly/internal/pkg/servetls"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
+	"github.com/warmbly/warmbly/internal/pkg/webread"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/scheduler"
 	"github.com/warmbly/warmbly/internal/tasks"
@@ -182,6 +209,7 @@ func main() {
 	// nothing, and a forged token signed with the default AUTH_SECRET is
 	// accepted by the realtime service.
 	insecureDefaultsInUse := checkSecrets()
+	checkPortalEdgeToken()
 
 	var addr string
 	var ginMode string
@@ -202,6 +230,8 @@ func main() {
 	var emailService email.EmailService
 	var mailboxImportService *mailboximport.Service
 	var contactImportService *contactimport.Service
+	var toolMigrationService *toolmigrate.Service
+	var toolMigrations toolmigrate.API
 	var hubspotService *hubspot.Service
 	var pipedriveService *pipedrive.Service
 	var crmModes *crmmode.Registry
@@ -212,12 +242,15 @@ func main() {
 	var cloudLinkService cloudlink.Service
 	var cliAuthService cliauth.Service
 	var campaignService campaign.CampaignService
+	var leadReviewService *leadreview.Service
 	var analyticsService analytics.AnalyticsService
 	var rateLimitService ratelimit.RateLimitService
 	var sequenceService sequence.SequenceService
 	var contactService contact.ContactService
 	var segmentService segment.Service
 	var formService form.Service
+	var connectLinkService *connectlink.Service
+	var clientReportService clientreport.Service
 	var websiteTrackingService websitetracking.Service
 	var socketService socket.SocketService
 	var uniboxService unibox.UniboxService
@@ -240,11 +273,16 @@ func main() {
 	var creditRepository repository.CreditRepository
 	var aiSettingsRepository repository.AISettingsRepository
 	var creditService credits.CreditService
+	var balanceService *balance.Service
+	var storeService *store.Service
 	var aiDraftRepo repository.AIDraftRepository
 	var writingGenerator generation.WritingGenerator
 	var aiProvider generation.Provider
 	var aiSearch generation.SearchClient
+	var webReader webread.Reader
 	var aiToolRegistry *aitools.Registry
+	// Set once the partner and store services exist; the AI tools read it per call.
+	var aiMailboxLock func(ctx context.Context, orgID, accountID uuid.UUID) *errx.Error
 	var aiAgentService aiagent.Service
 	var slackService *slackapp.Service
 	var researchService research.Service
@@ -262,6 +300,7 @@ func main() {
 	var crmService crm.CRMService
 	var teamService team.TeamService
 	var apiKeyService apikey.APIKeyService
+	var agencyKeyService *apikey.AgencyKeyService
 	var idempotencyService idempotencyapp.Service
 
 	// New services for trial, feature gates, and worker assignment
@@ -271,14 +310,18 @@ func main() {
 	var subscriptionService subscription.SubscriptionService
 	var stripeService stripe.StripeService
 	var discountService discount.DiscountService
-	var referralService referral.Service
 	var organizationService organization.OrganizationService
-	// Private plan offers and the credential-free Cloud warmup grant; selfExecutionGrants is shared with the pool link.
+	// Private plan offers an operator grants one workspace.
 	var planOfferService planoffer.Service
-	var selfExecutionGrants repository.SelfExecutionGrantRepository
+	// The Partnership tools: a workspace's own OAuth apps and the mailbox connect API.
+	var mailboxOAuthAppService oauthapp.Service
+	var mailboxConnectService *mailboxconnect.Service
+	var agencyService *agency.Service
+	var agencyHomeService *agencyhome.Service
 
 	// Email send & templates
 	var templateService template.TemplateService
+	var crossOrgCopyService *crossorgcopy.Service
 	var emailSendService emailsend.EmailSendService
 	var composeService compose.Service
 
@@ -329,6 +372,7 @@ func main() {
 		adminSyncRepo         repository.AdminSyncRepository
 		adminSendsRepo        repository.AdminSendsRepository
 		adminFleetRepo        repository.AdminFleetRepository
+		fleetScale            *fleetscale.Service
 		adminInsightRepo      repository.AdminInsightRepository
 		jobRunRepo            repository.JobRunRepository
 		webhookRepoForHandler repository.WebhookRepository
@@ -339,6 +383,8 @@ func main() {
 
 	// Pub/Sub for realtime streaming
 	var streamingPublisher *pubsub.StreamingPublisher
+	var mailPushSettings *mailpush.Settings
+	var mailPushWaker *mailpush.Waker
 
 	// Surfaced into the handler for avatar uploads and other direct
 	// repository / object-storage needs. Declared up here so they
@@ -352,13 +398,24 @@ func main() {
 	var warmupDispatchRepository repository.WarmupDispatchRepository
 	var trackedLinkRepository repository.TrackedLinkRepository
 	var inboxTagRepository repository.InboxTagRepository
+	var warmupFilterTagRepository *repository.WarmupFilterTagRepository
 	var typeSafeClient *typesafe.Client
 	var unsubscribeLinkRepository repository.UnsubscribeLinkRepository
 	var customDomainRepository repository.CustomDomainRepository
 	var customHosts *customhost.Checker
+	// brandService resolves workspace and agency brands for every public page.
+	var brandService *brandkit.Service
+	// A portal session is held to its agency's clients; sign-in on the main address hands a portal its session.
+	var portalHandoffService *portalhandoff.Service
+	// partnerService runs the reseller API; it does nothing until an operator creates a partner.
+	var partnerService *partner.Service
+	var portalClients middleware.PortalClients
+	// agencyMembers holds keyed requests on agency routes to the agency's staff.
+	var agencyMembers middleware.AgencyMembers
 	// instanceSettings and the health registry are built after the handler
 	// dependencies, so the pool is hoisted out of the connection block.
 	var instanceSettings instancesettings.Service
+	var premiumPoolService *premiumpool.Service
 	// opsNotifier fans instance-wide operator alerts out to the Discord/Slack/
 	// webhook/email channels an admin configured. Nil-safe everywhere: a
 	// deployment with no channels simply never delivers anything.
@@ -382,6 +439,9 @@ func main() {
 	var leadSyncServiceForHandler leadsync.Service
 	var salesforceServiceForHandler *salesforce.Service
 	var apolloServiceForHandler *apollo.Service
+	var leadFinderServiceForHandler *leadfinder.Service
+	var companyEnrichServiceForHandler *companyenrich.Service
+	var socialServiceForHandler *social.Service
 	var clayServiceForHandler *clay.Service
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -525,9 +585,9 @@ func main() {
 		}
 		// Once, not per warmup tick: the pools are fixed rows, and their absence
 		// (a data-only restore, a manual delete) otherwise fails every tick quietly.
-		if n, perr := instancecheck.CountSeededWarmupPools(ctx, primaryDB.Pool); perr == nil && n != 2 {
-			errs.CaptureException(fmt.Errorf("warmup pools missing: %d of 2 present; see the warmup_pools_missing health check", n))
-			log.Printf("WARNING: only %d of the 2 warmup pools exist; warmup cannot place any mailbox until they are restored", n)
+		if n, perr := instancecheck.CountSeededWarmupPools(ctx, primaryDB.Pool); perr == nil && n != 3 {
+			errs.CaptureException(fmt.Errorf("warmup pools missing: %d of 3 present; see the warmup_pools_missing health check", n))
+			log.Printf("WARNING: only %d of the 3 warmup pools exist; warmup cannot place any mailbox until they are restored", n)
 		}
 
 		primaryRedis, err := cfg.LoadPrimaryRedisEndpoint(ctx)
@@ -709,9 +769,14 @@ func main() {
 		emailMessageMapForHandler = repository.NewEmailMessageMapRepository(primaryDB)
 		trackedLinkRepository = repository.NewTrackedLinkRepository(primaryDB.Pool)
 		inboxTagRepository = repository.NewInboxTagRepository(primaryDB.Pool)
+		warmupFilterTagRepository = repository.NewWarmupFilterTagRepository(primaryDB.Pool)
 		if key := config.TypeSafeAPIKey(); key != "" {
 			// One TypeSafe client for every typed judgment in this process.
-			typeSafeClient = typesafe.NewClient(key, typesafe.WithBillingRedis(cache.Client))
+			endpoint, err := config.TypeSafeEndpoint()
+			if err != nil {
+				log.Fatal(err)
+			}
+			typeSafeClient = typesafe.NewClient(key, typesafe.WithBillingRedis(cache.Client), typesafe.WithEndpoint(endpoint))
 		}
 		unsubscribeLinkRepository = repository.NewUnsubscribeLinkRepository(primaryDB.Pool)
 		customDomainRepository = repository.NewCustomDomainRepository(primaryDB.Pool)
@@ -775,11 +840,10 @@ func main() {
 		// (Serper/SearXNG) backs search_web.
 		aiProviderName := strings.ToLower(strings.TrimSpace(cfg.GetStringOptional(ctx, "AI_PROVIDER", "ai_provider", "")))
 		aiKey := cfg.GetSecretOptional(ctx, "AI_API_KEY", "ai_api_key", "")
-		aiSearch = generation.NewSearchClient(
-			cfg.GetStringOptional(ctx, "SEARCH_PROVIDER", "search/provider", ""),
-			cfg.GetStringOptional(ctx, "SEARCH_API_URL", "search/api_url", ""),
-			cfg.GetSecretOptional(ctx, "SEARCH_API_KEY", "search/api_key", ""),
-		)
+		aiSearch = generation.SearchFromConfig(cfg.Lookup(ctx))
+		// Reader services (Crawl4AI, Jina Reader, DDGS) fetch pages a site turned
+		// a direct visit away from, for the lead finder and fetch_url.
+		webReader = webread.FromConfig(cfg.Lookup(ctx))
 		if cfgAI, rerr := generation.Resolve(generation.ProviderSettings{
 			Provider:   aiProviderName,
 			APIKey:     aiKey,
@@ -818,9 +882,9 @@ func main() {
 			writingGenerator = generation.NewAnthropicClient(aiKey)
 		}
 		creditRepository = repository.NewCreditRepository(primaryDB)
-		creditAutoTopUpAttemptRepository := repository.NewCreditAutoTopUpAttemptRepository(primaryDB)
+		savedCardChargeRepository := repository.NewSavedCardChargeRepository(primaryDB)
 		aiSettingsRepository = repository.NewAISettingsRepository(primaryDB)
-		creditService = credits.NewService(creditRepository, aiSettingsRepository, cache)
+		creditService = credits.NewService(creditRepository, aiSettingsRepository, instanceSettings, cache)
 		webhookRepository := repository.NewWebhookRepositorySealed(primaryDB.Pool, credEncrypter)
 		webhookService := webhook.NewService(webhookRepository)
 		webhookServiceForHandler = webhookService
@@ -862,6 +926,8 @@ func main() {
 			Cache:      cache,
 			AppDomains: oauthService.AllowedWebhookDomains,
 		})
+		// An enqueue in any process wakes the worker, so an idle queue's slower poll never delays a delivery.
+		go webhookWorker.Listen(ctx, primaryDB.ConnectSession)
 		go webhookWorker.Run(ctx)
 		campaignProgressRepository := repository.NewCampaignProgressRepository(primaryDB.Pool)
 		warmupService = warmupapp.NewService(warmupRepository)
@@ -873,7 +939,7 @@ func main() {
 		// Initialize new services for trial, feature gates, and worker assignment.
 		// The trial service seeds the free plan's monthly AI-credit allowance at
 		// trial start (planRepo + creditService, both already constructed above).
-		trialService = trial.NewService(subscriptionRepository, userRepostory, planRepository, creditService)
+		trialService = trial.NewService(subscriptionRepository, planRepository, creditService)
 		featureGateService = feature.NewService(subscriptionRepository, planRepository)
 		// An approved daily-send increase must raise what is enforced, not
 		// only what the dashboard shows.
@@ -882,10 +948,11 @@ func main() {
 		}); ok {
 			g.WireLimitOverrides(organizationRepository)
 		}
+		// Mailboxes bought in the store keep their inbox when the plan lapses.
+		featureGateService = feature.WithPurchasedMailboxes(featureGateService, feature.StoreMailboxes{Repo: repository.NewStoreRepository(primaryDB)})
 		workerAssignmentService = worker.NewAssignmentService(workerRepository, subscriptionRepository, planRepository)
 		subscriptionService = subscription.NewService(subscriptionRepository, planRepository)
-		selfExecutionGrants = repository.NewSelfExecutionGrantRepository(primaryDB.Pool)
-		planOfferService = planoffer.New(repository.NewPlanOfferRepository(primaryDB.Pool), selfExecutionGrants, planRepository)
+		planOfferService = planoffer.New(repository.NewPlanOfferRepository(primaryDB.Pool), planRepository)
 		// dailyThrottleService needs the cache that's constructed
 		// earlier in main; instantiate up here so org create can use it.
 		if dailyThrottleService == nil {
@@ -913,10 +980,15 @@ func main() {
 				errs.CaptureFatal(err)
 				log.Fatal(err)
 			}
-			stripeService = stripe.NewService(stripeCfg, subscriptionRepository, planRepository, workerAssignmentService, discountService, creditAutoTopUpAttemptRepository)
+			stripeService = stripe.NewService(stripeCfg, subscriptionRepository, planRepository, workerAssignmentService, discountService, savedCardChargeRepository)
 		} else {
 			stripeService = stripe.NewDisabledService()
 		}
+		var premiumPoolBilling premiumpool.Billing
+		if config.BillingProvider() == "stripe" {
+			premiumPoolBilling = stripeService
+		}
+		premiumPoolService = premiumpool.NewService(repository.NewPremiumPoolRepository(primaryDB.Pool), subscriptionRepository, planRepository, instanceSettings, premiumPoolBilling)
 
 		tokenService = token.NewService(primaryDB, tokenRepostory, cache, geoloc, authCfg.AuthSecret)
 		if os.Getenv("CAMPAIGN_ATTACHMENT_DOWNLOAD_PROXY") == "true" {
@@ -937,6 +1009,34 @@ func main() {
 			return nil
 		})
 		organizationService.WireMemberRemoval(oauthService.RevokeMemberGrants)
+
+		// Agencies: staff mirrored into client workspaces, the shared send pool and agency billing.
+		agencyService = agency.NewService(repository.NewAgencyRepository(primaryDB.Pool), organizationService, userRepostory, subscriptionRepository, planRepository)
+		agencyService.WireMemberRemoval(func(ctx context.Context, orgID, userID uuid.UUID) error {
+			if xerr := tokenService.LeaveOrganization(ctx, userID, orgID); xerr != nil {
+				return xerr
+			}
+			return nil
+		})
+		agencyService.WireMemberRemoval(oauthService.RevokeMemberGrants)
+		agencyService.WireAIBalance(repository.NewAgencyAIRepository(primaryDB), creditService != nil && !creditService.Unmetered())
+		// A charge that drew on an agency's shared AI balance checks its automatic top-up at once.
+		if hook, ok := creditService.(interface{ SetAgencyMonitor(func(uuid.UUID)) }); ok {
+			hook.SetAgencyMonitor(agencyService.OnAgencyAISpend)
+		}
+		if workerAssignmentService != nil {
+			agencyService.WireIsolatedEgress(workerAssignmentService)
+		}
+		if g, ok := featureGateService.(interface{ WireAgencyPool(feature.AgencyPool) }); ok {
+			g.WireAgencyPool(agencyService)
+		}
+		if o, ok := organizationService.(interface{ WireAgencyPool(feature.AgencyPool) }); ok {
+			o.WireAgencyPool(agencyService)
+		}
+		if w, ok := stripeService.(interface{ WireAgency(stripe.AgencyWebhooks) }); ok {
+			w.WireAgency(agencyService)
+		}
+		go jobrun.Loop(ctx, "agency_sync", 10*time.Minute, false, agencyService.Sweep)
 
 		// A login ban has to end the sessions the person already holds, or it
 		// does nothing until their tokens expire twelve hours later. Wired here
@@ -960,6 +1060,10 @@ func main() {
 		// Bridge audited mutations to typed customer webhooks (campaign/contact/
 		// template/CRM/team/role/settings/subscription .created/.updated/.deleted).
 		auditService.WireWebhookDispatcher(webhookService)
+		// Grant revocations no member asked for (refresh reuse, the app itself) reach the activity log.
+		if oauthService != nil {
+			oauthService.WireAudit(auditService)
+		}
 
 		// Wire AI-credit grants into the Stripe webhook flow: monthly allowance
 		// reset on invoice.paid and top-up fulfillment on checkout.session.completed
@@ -967,11 +1071,13 @@ func main() {
 		// views refresh live via the spine.
 		stripeService.WireCredits(creditService, auditService)
 
-		// Credit watch: after every fresh debit it fires the low-balance alert
-		// (once per day) and, when enabled, buys the configured pack off-session
-		// (auto top-up). Runs detached so charges are never slowed.
-		creditWatch := creditwatch.New(aiSettingsRepository, creditRepository, cache, streamingPublisher, stripeService)
-		creditService.SetMonitor(creditWatch.OnBalanceChanged)
+		// Balance: after every fresh debit it sends the low and empty balance
+		// notices and starts an automatic reload on the saved card. Runs
+		// detached so charges are never slowed; a sweep resumes retries.
+		balanceService = balance.New(creditService, aiSettingsRepository, savedCardChargeRepository, subscriptionRepository,
+			stripeService, cache, streamingPublisher, nil, auditService)
+		creditService.SetMonitor(balanceService.OnBalanceChanged)
+		stripeService.WireBalance(balanceService)
 
 		authService = auth.NewService(
 			authRepostory,
@@ -1085,6 +1191,18 @@ func main() {
 		// Where a signup came from, written onto the new org once it exists.
 		authService.WireAcquisition(organizationRepository)
 
+		// Partner program on Dub: hosted-only, off unless DUB_API_KEY is set.
+		if partnerProgram := partners.New(cfg.GetSecretOptional(ctx, "DUB_API_KEY", "dub/api_key", ""), repository.NewPartnerReferralRepository(primaryDB.Pool)); partnerProgram != nil {
+			authService.WirePartners(partnerProgram)
+			if w, ok := stripeService.(interface {
+				WirePartners(stripe.PartnerAttribution)
+			}); ok {
+				w.WirePartners(partnerProgram)
+			}
+			go partnerProgram.Start(ctx, 10*time.Minute)
+			log.Printf("Partner program: Dub attribution on")
+		}
+
 		// Server-side product analytics. Nil (and therefore off) unless the
 		// operator set POSTHOG_KEY, which no self-host does: the events are
 		// only useful to whoever runs the hosted service. The client is
@@ -1149,22 +1267,17 @@ func main() {
 			GoogleIOSClientID: authCfg.GoogleIOSClientID,
 		}
 
-		// Referral program. Wired bidirectionally with Stripe (webhooks reward and
-		// claw back; the earnings ledger nets onto the referrer's customer balance)
-		// and into auth so a signup carrying ?ref= is attributed to its referrer.
-		referralRepository := repository.NewReferralRepository(primaryDB.Pool)
-		referralService = referral.NewService(
-			referralRepository,
-			discountCodeRepository,
+		// Referrals already attributed are still rewarded and clawed back by the
+		// Stripe webhooks, onto the referrer's customer balance.
+		referralService := referral.NewService(
+			repository.NewReferralRepository(primaryDB.Pool),
 			planRepository,
 			subscriptionRepository,
 			userRepostory,
 			auditService,
-			os.Getenv("APP_URL"),
 		)
 		stripeService.WireReferral(referralService)
 		referralService.WireBalancer(stripeService)
-		authService.WireReferral(referralService)
 		var passkeyErr error
 		passkeyService, passkeyErr = passkey.New(passkey.Deps{
 			Repo:          webauthnRepository,
@@ -1206,6 +1319,7 @@ func main() {
 		// Fan platform events (replies, bounces, warmup health, booked meetings)
 		// out to integration actions alongside customer webhooks.
 		webhookService.WireDispatchSink(integrationServiceForHandler.DispatchAny)
+		integrationServiceForHandler.SetEvents(webhookService)
 
 		// Reflect the active infrastructure backends into storage_backends so
 		// the admin UI can display what's running. Read-only entries — they
@@ -1281,10 +1395,16 @@ func main() {
 			UpdaterToken: getenvDefault("UPDATER_TOKEN", os.Getenv("INTERNAL_API_TOKEN")),
 		})
 		updatesService.Start(ctx)
+		// The worker Auto Scaling Group scales on this; unset on every other deployment.
+		if fleet := fleetmetrics.FleetName(); fleet != "" {
+			go func() {
+				if err := fleetmetrics.Run(ctx, primaryDB, fleet); err != nil {
+					log.Printf("Warning: fleet utilization metric disabled: %v", err)
+				}
+			}()
+		}
 
-		// Warmup for a mailbox a linked instance runs is queued for that instance instead of a worker.
-		eventsPublisher := poollink.NewSelfExecutionPublisher(events.NewPublisher(bus, s3, codecImpl, cipherService),
-			repository.NewPoolLinkRepository(primaryDB.Pool, primaryDB.ConnectSession), cipherService)
+		eventsPublisher := events.NewPublisher(bus, s3, codecImpl, cipherService)
 
 		// apiCfg.Hostname is the bind address, not a reachable base. Building
 		// the mailbox-connect redirect_uri from it sends the provider
@@ -1309,8 +1429,16 @@ func main() {
 		// (fair use for paid plans, the free cap otherwise).
 		emailService.WireMailboxAllowance(organizationService)
 		emailService.WireMailboxCredentials(mailboxCredentials)
+		// A workspace's own Google and Microsoft apps carry its sign-ins; the Partnership plan uses no other.
+		mailboxOAuthAppService = oauthapp.New(repository.NewMailboxOAuthAppRepository(primaryDB.Pool), cipherService, &oauth2Cfg.InboxAuthorization)
+		emailService.WireOAuthApps(mailboxOAuthAppService, featureGateService)
 		// Seed Graph delta cursors when the reconciler reloads mailboxes.
 		emailService.WireGraphDelta(repository.NewEmailGraphDeltaRepository(primaryDB))
+		// Provider push: Graph webhooks and Gmail watches wake the worker holding the mailbox.
+		mailPushRepository := repository.NewMailboxPushRepository(primaryDB)
+		mailPushSettings = mailpush.NewSettings(authCfg.AuthSecret, mailPushRepository)
+		mailPushWaker = mailpush.NewWaker(mailPushRepository, eventsPublisher, cache)
+		emailService.WirePush(mailPushSettings)
 		// The Gmail equivalent: without it a reloaded mailbox re-bootstraps its
 		// history cursor and skips everything that arrived since the last sync.
 		emailService.WireEmailHistoryID(repository.NewEmailHistoryIDRepository(primaryDB))
@@ -1354,7 +1482,7 @@ func main() {
 		// codes and runs enrolled mailboxes as warmup-only accounts; the
 		// self-hosted side keeps the link and mirrors the cloud's state.
 		poolLinkRepository := repository.NewPoolLinkRepository(primaryDB.Pool, primaryDB.ConnectSession)
-		poolLinkService = poollink.NewService(poolLinkRepository, emailRepostory, emailService, analyticsService, warmupRepository, featureGateService, organizationService, planRepository)
+		poolLinkService = poollink.NewService(poolLinkRepository, emailRepostory, emailService, analyticsService, warmupRepository, featureGateService, organizationService)
 		emailService.WirePoolLink(poolLinkRepository)
 		if g, ok := featureGateService.(interface{ WirePoolLink(feature.PoolLinkReader) }); ok {
 			g.WirePoolLink(poolLinkService)
@@ -1365,24 +1493,9 @@ func main() {
 		if w, ok := poolLinkService.(interface{ WireCampaigns(poollink.CampaignUsage) }); ok {
 			w.WireCampaigns(campaignRepostory)
 		}
-		if w, ok := poolLinkService.(interface {
-			WireSelfExecution(poollink.SelfExecutionDeps)
-		}); ok && selfExecutionGrants != nil {
-			deps := poollink.SelfExecutionDeps{Grants: selfExecutionGrants, Cipher: cipherService, Jobs: poollink.NewJobPublisher(bus, codecImpl), Workers: eventsPublisher}
-			if r, ok := emailRepostory.(poollink.CredentialRestorer); ok {
-				deps.Restorer = r
-			}
-			if opsNotifier != nil {
-				deps.Notifier = opsNotifier
-			}
-			w.WireSelfExecution(deps)
-		}
 		cloudLinkRepository := repository.NewCloudLinkRepository(primaryDB.Pool, credEncrypter, primaryDB.ConnectSession)
 		emailService.WireCloudLink(cloudLinkRepository)
 		cloudLinkService = cloudlink.NewService(cloudLinkRepository, emailRepostory, emailService)
-		if w, ok := cloudLinkService.(cloudlink.ExecutionWirer); ok {
-			w.WireExecution(repository.NewCloudLinkExecRepository(primaryDB.Pool))
-		}
 		cloudLinkService.OnStandingChange(func(ctx context.Context, change models.CloudLinkStandingChange) {
 			state, cloudUnknown, err := warmupRepository.GetKnownHealthState(ctx, change.EmailAccountID)
 			// A missing Cloud report is no verdict; only a real hold beside it moves the band.
@@ -1419,7 +1532,7 @@ func main() {
 		rateLimitRepository := repository.NewRateLimitRepository(primaryDB)
 		rateLimitService = ratelimit.NewService(cache, rateLimitRepository)
 		sequenceService = sequence.NewService(sequenceRepostory)
-		contactService = contact.NewService(contactRepostory, subscriptionRepository, planRepository, streamingPublisher)
+		contactService = contact.NewService(contactRepostory, featureGateService, streamingPublisher)
 		segmentRepository := repository.NewSegmentRepository(primaryDB)
 		segmentService = segment.NewService(segmentRepository, contactRepostory)
 		// Imports write segment include overrides, and every contact-mutating
@@ -1456,8 +1569,33 @@ func main() {
 		formService.SetOwnDomains(ownDomains)
 		go jobs.NewFormEventsRetentionJob(formEventRepository).WireRetention(instanceSettings).Start(ctx, 12*time.Hour)
 		formService.SetCustomHosts(customHosts)
-		go jobs.NewFormsDomainSweep(organizationRepoForHandler, customHosts).Start(ctx, time.Hour)
+		// White-label: a workspace's brand, else its agency's, else the deployment's.
+		brandRepository := repository.NewBrandRepository(primaryDB.Pool)
+		brandService = brandkit.NewService(brandRepository,
+			brandkit.NewDBResolver(brandRepository, brandkit.PlanEntitlements{Subs: subscriptionRepository, Plans: planRepository}),
+			planRepository, customHosts)
+		// Verified agency portal domains serve the dashboard: CORS, OAuth returns and SSO trust exactly those.
+		portals := brandkit.NewPortals(brandRepository)
+		brandService.WirePortals(portals)
+		config.SetPortalHosts(portals.Verified)
+		tokenService.WirePortalResolver(portals.Binding)
+		portalHandoffService = portalhandoff.NewService(portalhandoff.RedisStore{Cache: cache}, portals, tokenService, userRepostory)
+		portalClients = middleware.NewPortalClientCache(repository.NewAgencyRepository(primaryDB.Pool))
+		agencyMembers = repository.NewAgencyRepository(primaryDB.Pool)
+		go jobs.NewFormsDomainSweep(organizationRepoForHandler, customHosts).WithPortals(brandRepository, brandService).Start(ctx, time.Hour)
+		// Behind a Cloudflare for SaaS zone of their own, verified agency portal domains are registered there as they verify.
+		portalEdge := edgehost.Open(repository.NewEdgeHostnameRepository(primaryDB.Pool, repository.EdgePortal),
+			cfsaas.Config{ZoneID: config.CloudflareSaaSPortalZoneID(), APIToken: config.CloudflareSaaSPortalAPIToken(),
+				Origin: config.CloudflareSaaSPortalOrigin(), Worker: config.CloudflareSaaSPortalWorker()},
+			func() []string {
+				return []string{config.PortalCNAMETarget(), config.FormsHostname(), config.TrackingHostname()}
+			})
+		if portalEdge.Enabled() {
+			brandService.WireEdge(portalEdge)
+			go portalEdge.Start(ctx)
+		}
 		go jobs.NewContactMailHostSweep(contactRepoForHandler, cache, streamingPublisher).Start(ctx)
+		go jobs.NewContactLocationSweep(contactRepoForHandler, cache, streamingPublisher).Start(ctx)
 		// A visibly bad import is filed on the workspace's posture. On its own
 		// it can only reach `watch`, which changes nothing.
 		if aware, ok := contactService.(contact.OrgRiskAware); ok && orgRiskService != nil {
@@ -1471,8 +1609,9 @@ func main() {
 		leadSyncServiceForHandler = leadsync.NewService(leadSyncRepository, integrationServiceForHandler, contactService)
 
 		apiKeyService = apikey.NewService(cache, apiKeyRepository)
+		agencyKeyService = apikey.NewAgencyKeyService(repository.NewAgencyAPIKeyRepository(primaryDB.Pool), repository.NewAgencyRepository(primaryDB.Pool), cache)
 		// A password change or reset can also end the user's app grants and the API keys they created.
-		authService.WireCredentialRevokers(oauthService, apiKeyService)
+		authService.WireCredentialRevokers(oauthService, apiKeyService, agencyKeyService)
 		// `warmbly auth login`: the browser approval mints an ordinary API key
 		// through the service above, so it has to be built after it.
 		cliAuthService = cliauth.NewService(repository.NewCLIAuthRepository(primaryDB.Pool), apiKeyService, organizationService, userService, organizationRepository)
@@ -1519,6 +1658,10 @@ func main() {
 		if aware, ok := schedulerService.(scheduler.BehaviorAware); ok {
 			aware.WireBehavior(behaviorService)
 		}
+		// The mailbox drawer's warmup target reads the same sending plan the scheduler does.
+		if aware, ok := analyticsService.(analytics.BehaviorAware); ok {
+			aware.WireBehavior(behaviorService)
+		}
 		// The sending-domain authentication gate. Nil settings (no primary DB)
 		// leaves the persisted auth state observe-only, which is the safe
 		// direction: a missing policy must never block a send.
@@ -1549,6 +1692,10 @@ func main() {
 		if aware, ok := campaignService.(campaign.AudienceAware); ok {
 			aware.WireAudience(campaignAudienceRepository)
 		}
+		// A start checks the copy of every active A/B variant, not only the steps.
+		if aware, ok := campaignService.(campaign.VariantAware); ok {
+			aware.WireVariants(advancedRepository)
+		}
 		// A start with nothing left to send says whether verification is why.
 		if aware, ok := campaignService.(campaign.ProgressAware); ok {
 			aware.WireProgress(campaignProgressRepository)
@@ -1563,8 +1710,20 @@ func main() {
 		if aware, ok := campaignService.(campaign.SegmentAware); ok {
 			aware.WireSegments(segmentService)
 		}
+		// A start counts against the organization's own active-campaign limit, overrides included.
+		if aware, ok := campaignService.(campaign.LimitsAware); ok {
+			aware.WireLimits(organizationService)
+		}
 		if aware, ok := campaignService.(campaign.CustomHostsAware); ok {
 			aware.WireCustomHosts(customHosts)
+		}
+		// Create and duplicate read the operator's daily new-campaign ceiling.
+		var campaignCeiling dailythrottle.CampaignCeiling
+		if instanceSettings != nil {
+			campaignCeiling = instanceSettings
+		}
+		if aware, ok := campaignService.(campaign.CreationCeilingAware); ok {
+			aware.WireCreationCeiling(campaignCeiling)
 		}
 		// Delete drops attachment objects and duplicate copies them, so the
 		// campaign service needs the store the attachment handler writes to.
@@ -1576,6 +1735,18 @@ func main() {
 		if aware, ok := sequenceService.(sequence.AttachmentAware); ok {
 			aware.WireAttachments(attachmentRepoForHandler, s3ForHandler)
 		}
+		crossOrgCopyService = crossorgcopy.NewService(crossorgcopy.Deps{
+			Orgs:        organizationService,
+			Campaigns:   campaignRepostory,
+			Templates:   templateRepository,
+			Attachments: attachmentRepoForHandler,
+			Images:      emailImageRepoForHandler,
+			Storage:     s3ForHandler,
+			Limits:      featureGateService,
+			Throttle:    dailyThrottleService,
+			Ceiling:     campaignCeiling,
+			Logs:        campaignLogRepository,
+		})
 		// Attaching a lead to a running campaign has to wake that campaign's
 		// parked send chain, or the lead sits queued until the chain's next
 		// tick. Wired here because contactService is built before the scheduler
@@ -1619,6 +1790,10 @@ func main() {
 		// Read and unread in the unibox are carried out to the mailbox itself,
 		// so a thread read here is read in Gmail too.
 		uniboxService.WireProviderRelay(eventsPublisher)
+		// The agency home and cross-client inbox read each client through the caller's membership in it.
+		if agencyService != nil {
+			agencyHomeService = agencyhome.NewService(agencyService, repository.NewAgencyHomeRepository(primaryDB.Pool), organizationService, uniboxService, featureGateService)
+		}
 
 		// Org AI skills (playbooks): CRUD for settings + prompt injection + the
 		// load_skill tool source.
@@ -1652,36 +1827,72 @@ func main() {
 			aware.WireAttachments(attachmentRepoForHandler)
 		}
 
+		// Migrations from other outreach tools; the mailbox importer is wired once it exists.
+		toolMigrationDeps := toolmigrate.Deps{
+			Repo:       repository.NewToolMigrationRepository(primaryDB),
+			Registry:   toolmigrate.Registry(),
+			Sealer:     credEncrypter,
+			Contacts:   contactService,
+			Campaigns:  campaignService,
+			Steps:      sequenceService,
+			Outreach:   advancedService,
+			Categories: contactRepostory,
+			Members:    organizationService,
+			Auditor:    auditService,
+		}
+		if agencyService != nil {
+			toolMigrationDeps.Agencies = agencyService
+			toolMigrationDeps.AgencyClients = repository.NewAgencyHomeRepository(primaryDB.Pool)
+		}
+		toolMigrationService = toolmigrate.NewService(toolMigrationDeps)
+		toolMigrations = toolMigrationService
+
 		// Shared AI tool registry: every tool calls a service-layer function as
 		// the invoking user, so the dashboard agent (M3) and MCP server (M8) can
 		// never exceed the caller's permissions. Built once here with the same
 		// service instances the HTTP handlers use.
 		aiToolRegistry = aitools.BuildRegistry(aitools.Deps{
-			Contacts:     contactService,
-			CRM:          crmService,
-			Campaigns:    campaignService,
-			Analytics:    analyticsService,
-			Unibox:       uniboxService,
-			Automations:  integrationServiceForHandler,
-			Audit:        auditService,
-			Search:       aiSearch,
-			Cache:        cache,
-			Emails:       emailService,
-			EmailSend:    emailSendService,
-			Compose:      composeService,
-			Warmup:       warmupService,
-			Sequences:    sequenceService,
-			Org:          organizationService,
-			APIKeys:      apiKeyService,
-			Webhooks:     webhookServiceForHandler,
-			Subscription: subscriptionService,
-			Segments:     segmentService,
-			Forms:        formService,
-			Advanced:     advancedService,
-			Suppressions: advancedService,
-			FeatureGate:  featureGateService,
-			Skills:       skillsService,
-			AppBaseURL:   cfg.GetStringOptional(ctx, "APP_BASE_URL", "app_base_url", ""),
+			MailboxLock: &aiMailboxLock,
+			AdvisorRefresh: func(orgID uuid.UUID) {
+				if advisorService != nil {
+					advisor.RefreshNow(advisorService, orgID, "change")
+				}
+			},
+			Contacts:    contactService,
+			CRM:         crmService,
+			Campaigns:   campaignService,
+			Analytics:   analyticsService,
+			Unibox:      uniboxService,
+			Automations: integrationServiceForHandler,
+			Audit:       auditService,
+			Search:      aiSearch,
+			Reader:      webReader,
+			WorkspaceSearch: func(ctx context.Context, orgID uuid.UUID) generation.SearchClient {
+				if leadFinderServiceForHandler == nil {
+					return nil
+				}
+				return leadFinderServiceForHandler.WorkspaceWebSearch(ctx, orgID)
+			},
+			Cache:          cache,
+			Emails:         emailService,
+			EmailSend:      emailSendService,
+			Compose:        composeService,
+			Warmup:         warmupService,
+			Sequences:      sequenceService,
+			Org:            organizationService,
+			APIKeys:        apiKeyService,
+			Webhooks:       webhookServiceForHandler,
+			Subscription:   subscriptionService,
+			Segments:       segmentService,
+			Forms:          formService,
+			Advanced:       advancedService,
+			Suppressions:   advancedService,
+			FeatureGate:    featureGateService,
+			ToolMigrations: toolMigrations,
+			Skills:         skillsService,
+			ReplyDrafts:    repository.NewAIDraftRepository(primaryDB.Pool),
+			DraftReady:     streamingPublisher.PublishAIDraftReady,
+			AppBaseURL:     cfg.GetStringOptional(ctx, "APP_BASE_URL", "app_base_url", ""),
 			// tasksService is built later in boot, so it is read at call time.
 			WarmupScheduler: func(ctx context.Context, accountID uuid.UUID) error {
 				if tasksService == nil {
@@ -1761,6 +1972,13 @@ func main() {
 
 		// Apollo list imports and enrichment, and Clay's inbound rows; both run
 		// through the contact importer.
+		companyEnrichServiceForHandler = companyenrich.NewService(companyenrich.Deps{
+			Integrations: integrationServiceForHandler,
+			Contacts:     repository.NewCompanyEnrichContactRepository(primaryDB, contactRepostory),
+			Importer:     contactService,
+		})
+		integrationServiceForHandler.SetCredentialCheck(models.IntegrationCompanyEnrich, companyEnrichServiceForHandler.CredentialCheck)
+
 		apolloServiceForHandler = apollo.NewService(apollo.Deps{
 			Repo:         repository.NewApolloRepository(primaryDB.Pool),
 			Integrations: integrationServiceForHandler,
@@ -1808,6 +2026,10 @@ func main() {
 		}
 		notificationService.WirePush(pushSender, repository.NewDeviceTokenRepository(primaryDB.Pool), cache.Client)
 		advancedService.WireNotifier(notificationService)
+		agencyService.WireNotifier(notificationService)
+		if balanceService != nil {
+			balanceService.WireNotifier(notificationService)
+		}
 		// New-device sign-in alerts: the token service fires this on session
 		// creation from an unrecognized device, delivered as a security
 		// notification (in-app + email per the user's channels).
@@ -1826,6 +2048,10 @@ func main() {
 			inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
 		}
 		advancedService.WireInboxAgent(inboxAgentService)
+		// A reply queued on a thread resolves its pending agent draft, whichever path sent it.
+		if aware, ok := emailSendService.(emailsend.ThreadDraftsAware); ok {
+			aware.WireThreadDrafts(&inboxagent.DraftSettler{Drafts: aiDraftRepo, Audit: auditService})
+		}
 		// Slack app: the assistant, the inbox mirror's actions and notifications.
 		// Built here because it needs the agent, the tool registry and the drafts.
 		var slackRedis *redis.Client
@@ -1857,11 +2083,6 @@ func main() {
 			advancedService.WireBounceJudge(typeSafeClient)
 		}
 		emailSender := tasks.NewEmailSender(emailRepostory, eventsPublisher)
-		if x, ok := poolLinkService.(tasks.SelfExecution); ok {
-			if w, ok := emailSender.(interface{ WireSelfExecution(tasks.SelfExecution) }); ok {
-				w.WireSelfExecution(x)
-			}
-		}
 		if aware, ok := emailSender.(interface {
 			WireSendAdmission(repository.OutboundAdmissionRepository)
 		}); ok {
@@ -1900,6 +2121,8 @@ func main() {
 			integrationServiceForHandler, // AutomationRunner for campaign run_automation steps
 		)
 		tasksService.SetUnsubscribeLinks(unsubSigner, unsubscribeLinkRepository)
+		mailboxConnectService = mailboxconnect.New(repository.NewMailboxConnectLinkRepository(primaryDB.Pool), emailService, tasksService,
+			organizationService, connectDescriber{orgs: organizationService, apps: mailboxOAuthAppService}, cache, oauthPublicBaseURL(apiCfg.Hostname))
 		// Sequence action nodes that pin a contact into or out of a segment,
 		// both on the scheduled path (tasks) and the instant reply path (advanced).
 		if aware, ok := tasksService.(tasks.SegmentAware); ok {
@@ -1916,6 +2139,46 @@ func main() {
 		// ledger as the automation AI nodes. Nil provider leaves them
 		// returning a clean "not available".
 		tasksService.SetAI(aiProvider, creditService)
+
+		// The Review tab, and the per-lead copies the send path reads.
+		campaignReviewRepository := repository.NewCampaignReviewRepository(primaryDB.Pool)
+		if aware, ok := tasksService.(tasks.LeadReviewAware); ok {
+			aware.WireLeadReview(campaignReviewRepository)
+		}
+		if emails, ok := tasksService.(tasks.LeadEmailsService); ok {
+			leadReviewService = &leadreview.Service{
+				Campaigns:     campaignService,
+				Contacts:      leadreview.RepoContacts{Repo: contactRepoForHandler},
+				Repo:          campaignReviewRepository,
+				Emails:        emails,
+				Steps:         tasksService,
+				Undeliverable: campaignProgressRepository,
+			}
+		}
+
+		// Client connect links: a client connects mailboxes into a workspace through the same connect paths.
+		connectLinkService = connectlink.New(connectlink.Deps{
+			Repo:       repository.NewClientConnectLinkRepository(primaryDB),
+			Mailboxes:  emailService,
+			Workspaces: organizationService,
+			Warmup:     tasksService,
+			Notifier:   notificationService,
+			Captcha:    captcha,
+			Redis:      cache.Client,
+			Brands:     brandService.Resolver(),
+			BaseURL:    brandService.PortalBaseURL,
+		})
+
+		// Client reports: shared by link on the public page host and emailed on a schedule.
+		clientReportService = clientreport.New(clientreport.Deps{
+			Repo:      repository.NewClientReportRepository(primaryDB.Pool),
+			Analytics: analyticsService,
+			Brands:    brandService.Resolver(),
+			Hosts:     brandService,
+			Mail:      emailNotificationService,
+			LinkKey:   clientreport.EmailLinkKey(authCfg.AuthSecret),
+		})
+		go clientReportService.Start(ctx, time.Minute)
 
 		// Mailbox imports: files and pasted lists connected in the background,
 		// with each domain's mail host detected from its DNS.
@@ -1940,17 +2203,25 @@ func main() {
 				Scopes: []string{"openid", "email"}, Endpoint: g.Endpoint,
 			}
 		}
+		var googleMailboxClientID string
+		// Named only when the client can complete a sign-in, so the dashboard offers no Google reconnect that cannot work.
+		if g := oauth2Cfg.InboxAuthorization.Google; g != nil && g.ClientSecret != "" {
+			googleMailboxClientID = g.ClientID
+		}
 		delegationService = delegation.NewService(delegation.Deps{
 			Repo:              repository.NewDomainGrantRepository(primaryDB),
 			Mailboxes:         emailService,
 			Store:             emailRepostory,
 			Cache:             cache,
 			GoogleKey:         config.GoogleDelegationKey(),
+			GoogleGrantKey:    config.GoogleGrantKey(),
 			MicrosoftClientID: outlookApp.ClientID,
 			MicrosoftSecret:   outlookApp.ClientSecret,
 			MicrosoftRedirect: outlookApp.RedirectURL,
 			GoogleSignin:      googleSignin,
 			Prover:            domainProver,
+
+			GoogleMailboxClientID: googleMailboxClientID,
 		})
 		if w, ok := poolLinkService.(interface {
 			WireDelegation(poollink.DelegatedTokenBroker)
@@ -1958,6 +2229,87 @@ func main() {
 			w.WireDelegation(delegationService)
 		}
 		go delegationService.StartHealth(ctx)
+
+		// The store: domains and mailboxes bought through GraphKit. GRAPHKIT_* wins; otherwise the API key saved in the admin panel turns it on.
+		storeCfg := config.LoadGraphKit()
+		if err := storeCfg.Validate(); err != nil {
+			errs.CaptureFatal(err)
+			log.Fatal("Store: ", err)
+		}
+		storeDeps := store.Deps{
+			Repo: repository.NewStoreRepository(primaryDB), Credits: creditService, Retail: instanceSettings,
+			Billing:   store.StripeBilling{Subs: subscriptionRepository, Customers: stripeService},
+			People:    store.Directory{Users: userRepostory, Orgs: organizationRepository},
+			Delegator: delegationService, Mailboxes: emailService, Publisher: streamingPublisher,
+			// Buying needs a paid plan; the gate answers yes on a self-host.
+			Plans: featureGateService, Ops: opsNotifier,
+			// A mailbox is priced by the plan the workspace pays at.
+			Subscriptions: subscriptionRepository,
+			// Mailbox photos are private objects; a new domain forwards to the workspace's brand website by default.
+			Blobs: s3ForHandler, Websites: brandRepository,
+			// Only a self-host shows an unconfigured store as locked; hosted keeps it hidden until the key is added.
+			SelfHosted: config.SelfHosted(),
+		}
+		if balanceService != nil {
+			storeDeps.Cards = balanceService
+		}
+		if notificationService != nil {
+			storeDeps.Notifier = notificationService
+		}
+		storeService = store.New(storeDeps)
+		storeService.WireConnectionSettings(repository.NewStoreConnectionRepository(primaryDB.Pool, credEncrypter), storeCfg)
+		if connectLinkService != nil {
+			// Purchased Google mailboxes connect by the mail vendor's sign-in through single-mailbox connect links.
+			storeService.WireSignIns(connectLinkService, repository.NewStoreSignInLinkRepository(primaryDB.Pool))
+			connectLinkService.WirePartnerLinks(storeService.SignInLinks())
+		}
+		// Social accounts ride the store's GraphKit connection; its seats are billed in the store's run.
+		socialServiceForHandler = social.New(social.Deps{
+			Store: storeService, Repo: repository.NewSocialRepository(primaryDB), Credits: creditService,
+			Subscriptions: subscriptionRepository, Publisher: streamingPublisher, Contacts: contactService, Cipher: cipherService,
+			Replies: advancedService, Campaigns: campaignService, CampaignLogs: campaignLogRepository,
+		})
+		storeService.WireSocial(socialServiceForHandler)
+		// Social steps in campaigns: queued by the task handler, scheduled without a mailbox when a campaign has none.
+		if aware, ok := tasksService.(tasks.SocialAware); ok {
+			aware.WireSocial(socialServiceForHandler)
+		}
+		if aware, ok := schedulerService.(scheduler.SocialAware); ok {
+			aware.WireSocial(repository.NewSocialRepository(primaryDB))
+		}
+		delegationService.WirePurchasedTokens(storeService)
+		delegationService.WireConsentWaker(storeService.WakeMicrosoftConsent)
+		// A card saved after a refused store charge pays what is unpaid at once.
+		if cs, ok := stripeService.(interface {
+			WireCardSaved(func(context.Context, uuid.UUID))
+		}); ok {
+			cs.WireCardSaved(func(ctx context.Context, orgID uuid.UUID) {
+				if err := storeService.RetryUnpaid(ctx, orgID); err != nil {
+					log.Printf("Store: retrying unpaid charges after a card update failed: %v", err)
+				}
+			})
+		}
+		storeService.Start(ctx)
+		if storeCfg.Enabled() {
+			if err := storeService.Connect(storeCfg, store.SourceEnvironment); err != nil {
+				errs.CaptureFatal(err)
+				log.Fatal("Store: ", err)
+			}
+			if storeCfg.Fake() {
+				log.Printf("Store: using the in-process GraphKit simulator")
+			}
+		} else if err := storeService.LoadConnection(ctx); err != nil {
+			log.Printf("Store: reading the GraphKit connection saved in the admin panel failed: %v", err)
+		}
+		go storeService.WatchConnection(ctx)
+		aitools.RegisterStoreTools(aiToolRegistry, storeService, auditService)
+		if storeService.Enabled() {
+			log.Printf("Store: on (%s, from the %s)", storeService.Mode(), storeService.Source())
+		} else if live, err := storeService.PurchasesWithoutConnection(ctx, nil); err == nil && live != nil {
+			log.Printf("WARNING Store: GraphKit is not configured, but %d purchased mailboxes and %d domains bought here are still live. "+
+				"Their renewals, monthly billing and Google mailbox connections are paused until GraphKit is configured: set GRAPHKIT_API_KEY "+
+				"or add the API key under Setup and health > Integrations in the admin panel.", live.Mailboxes, live.Domains)
+		}
 
 		// Inbox vendor accounts: keys sealed per workspace, mailboxes imported by API.
 		var sandboxVendors func(string, map[string]string) (mailvendor.Client, error)
@@ -1973,9 +2325,22 @@ func main() {
 			Mailboxes: emailRepostory,
 			Reconnect: emailService,
 			Grants:    delegationService,
+			Consent:   emailService,
 			Cache:     cache,
 			NewClient: sandboxVendors,
 		})
+		// A linked GraphKit workspace is a vendor that runs on the store's GraphKit connection.
+		vendorConnService.WireGraphKit(storeService)
+		storeService.WireLinkedMailboxes(vendorConnService)
+		delegationService.WirePurchasedTokens(partner.TokenRouter{Linked: vendorConnService, Fallback: storeService})
+		// A client names its own vendor account on a connect link.
+		if connectLinkService != nil {
+			connectLinkService.WireVendors(vendorConnService)
+		}
+		// An agency holds a vendor account once and uses it in any client workspace.
+		if agencyService != nil {
+			vendorConnService.WireAgencies(repository.NewAgencyVendorRepository(primaryDB), agencyService, repository.NewAgencyHomeRepository(primaryDB.Pool), credEncrypter)
+		}
 
 		// Sending domains: tracking host per domain and the bare-domain redirect.
 		sendingDomainService = sendingdomain.NewService(repository.NewDomainRedirectRepository(primaryDB), emailRepostory, nil, domainProver)
@@ -1984,6 +2349,14 @@ func main() {
 		ownDomains.WireWebsites(repository.NewWebsiteDomainRepository(primaryDB), domainProver, nil)
 		sendingDomainService.WireOwnDomains(ownDomains)
 		sendingDomainService.WireCustomHosts(customHosts)
+		// Behind a Cloudflare for SaaS zone, every served customer name is registered there as it verifies.
+		if edge := cfsaas.New(cfsaas.Config{ZoneID: config.CloudflareSaaSZoneID(), APIToken: config.CloudflareSaaSAPIToken(), Origin: config.CloudflareSaaSOrigin()}); edge != nil {
+			edgeHosts := edgehost.New(repository.NewEdgeHostnameRepository(primaryDB.Pool, repository.EdgeTracking), edge, func() []string {
+				return []string{config.TrackingHostname(), config.FormsHostname()}
+			})
+			sendingDomainService.WireEdge(edgeHosts)
+			go edgeHosts.Start(ctx)
+		}
 		// A linked self-hosted instance can have Warmbly Cloud serve a redirect instead.
 		sendingDomainService.WireCloud(cloudLinkService)
 		cloudLinkService.OnDisconnect(sendingDomainService.MarkCloudUnlinked)
@@ -2018,11 +2391,24 @@ func main() {
 		if s3ForHandler != nil {
 			mailboxAvatars := mailboxavatar.New(repository.NewMailboxAvatarRepository(primaryDB), s3ForHandler, delegationService, vendorConnService)
 			emailService.WireAvatars(mailboxAvatars)
+			// A purchased mailbox's chosen photo shows in the dashboard as soon as it connects.
+			storeService.WireAvatars(mailboxAvatars)
 			go mailboxAvatars.Start(ctx)
 		}
 		vendorConnService.SetImporter(mailboxImportService)
-		sendingDomainService.WireVendors(vendorConnService)
+		toolMigrationService.WireMailboxes(mailboxImportService)
+		vendorConnService.WireSigninSwitch(auditService, func(ctx context.Context) bool {
+			return instanceSettings == nil || instanceSettings.AutoVendorReconnect(ctx)
+		})
+		if storeService != nil {
+			// Store domains are a vendor too: their tracking CNAME and forwarding go through the store's DNS.
+			sendingDomainService.WireVendors(sendingdomain.Vendors{vendorConnService, store.DomainVendor{S: storeService}})
+			storeService.WireSendingDomains(sendingDomainService)
+		} else {
+			sendingDomainService.WireVendors(vendorConnService)
+		}
 		go vendorConnService.StartReconnect(ctx)
+		go vendorConnService.StartGraphKitAutoAdd(ctx)
 		go mailboxImportService.Start(ctx)
 		tasksService.SetAISearch(aiSearch)
 		// Research-mode AI variables run a bounded web-research agent over the
@@ -2044,18 +2430,6 @@ func main() {
 			WireScheduler(poollink.WarmupScheduler)
 		}); ok {
 			w.WireScheduler(tasksService)
-		}
-		if w, ok := poolLinkService.(interface {
-			WireOutboundValidator(poollink.OutboundValidator)
-		}); ok {
-			if v, ok := tasksService.(poollink.OutboundValidator); ok {
-				w.WireOutboundValidator(v)
-			}
-		}
-		// Linked-instance commands nobody answered in time, and the placement audit of the mailboxes those instances run.
-		if j, ok := poolLinkService.(poollink.SelfExecutionService); ok {
-			go jobrun.Loop(ctx, "pool_link_command_expiry", time.Minute, true, j.SweepSelfExecution)
-			go jobrun.Loop(ctx, "pool_link_reporter_trust", time.Hour, false, j.AuditReporterTrust)
 		}
 		// Stops Cloud warmup on mailboxes of links revoked before revocation stopped it; a no-op once complete.
 		if j, ok := poolLinkService.(interface{ StopDetachedWarmup(context.Context) error }); ok {
@@ -2084,6 +2458,9 @@ func main() {
 			trialExpirationJob.WireNotifier(notificationService)
 			trialScheduler := jobs.NewTrialExpirationScheduler(trialExpirationJob, 1*time.Hour)
 			go trialScheduler.Start(ctx)
+			if balanceService != nil {
+				go balanceService.Start(ctx)
+			}
 		}
 
 		// Local task dispatcher (TASKS_PROVIDER=local): the in-process poller
@@ -2104,6 +2481,8 @@ func main() {
 		// the bootstrap — enabling warmup or starting a campaign doesn't itself
 		// enqueue the first warmup task.
 		go tasksService.StartWarmupReconciler(ctx, time.Minute)
+		// Premium pool: fill each workspace's slots with its mailboxes that clear the bar.
+		go jobrun.Loop(ctx, "premium_pool_sweep", 15*time.Minute, true, premiumPoolService.Sweep)
 		go jobs.NewWarmupOperationsJob(warmupRepository, taskRepository, cache, opsNotifier).Start(ctx)
 
 		// Tracking-domain sweep: re-resolve every custom tracking domain hourly,
@@ -2118,6 +2497,10 @@ func main() {
 		// crash between send and enqueue). Campaigns have no other bootstrap once
 		// started, so without this a stranded campaign stops sending forever.
 		go tasksService.StartCampaignReconciler(ctx, 5*time.Minute)
+
+		// Manual send recovery: a unibox send whose execution stopped after its
+		// claim but before its reservation runs again, or fails and says so.
+		go tasksService.StartManualSendRecovery(ctx, time.Minute)
 
 		// Send-plan snapshotter: walk every active campaign's send plan on an
 		// interval and store it, so GET /campaigns/:id/send-plan serves a stored
@@ -2135,20 +2518,55 @@ func main() {
 			go segmentService.StartCampaignSegmentSync(ctx, 2*time.Minute)
 		}
 
+		// Loops that keep their place in memory run on one backend at a time, the
+		// same one for as long as it holds the lock, so a fleet of replicas does
+		// the work once instead of once per replica.
+		elector := leader.New(primaryDB, "backend")
+
+		// The worker Auto Scaling Group joins with the token in this parameter; unset on every other deployment.
+		if parameter := fleetjoin.Parameter(); parameter != "" && fleetNodeService != nil {
+			elector.Go("fleet_join_token", func(ctx context.Context) {
+				if err := fleetjoin.Run(ctx, fleetNodeService, parameter, fleetjoin.KMSKey()); err != nil {
+					log.Printf("Warning: fleet join token renewal disabled: %v", err)
+				}
+			})
+		}
+
+		// The worker Auto Scaling Group's cap, adjustable from the admin panel; unset on every other deployment.
+		if group := fleetscale.GroupName(); group != "" {
+			svc, err := fleetscale.New(ctx, group)
+			if err != nil {
+				log.Printf("Warning: fleet autoscaling disabled: %v", err)
+			} else {
+				fleetScale = svc
+				elector.Go("fleet_scale_cap", func(ctx context.Context) { fleetscale.Watch(ctx, svc) })
+			}
+		}
+
 		// Worker reconciler: assign + (re)load every active mailbox onto its
 		// worker. Workers hold accounts in memory only, so this is what makes a
 		// freshly onboarded account send/sync and re-seeds a restarted worker.
-		go emailService.StartWorkerReconciler(ctx, 60*time.Second)
+		elector.Go("worker_reconciler", func(ctx context.Context) { emailService.StartWorkerReconciler(ctx, 60*time.Second) })
 
 		// Unibox search backfill: record the searchable text of messages synced
 		// before bodies were indexed, so search covers the whole archive and not
 		// just new mail. Walks the table once, then returns.
-		go uniboxService.StartBodyTextBackfill(ctx)
+		elector.Go("unibox_body_backfill", uniboxService.StartBodyTextBackfill)
+
+		// Writes every active campaign's first-email AI copy ahead of its send, like a generated column.
+		if leadReviewService != nil {
+			elector.Go("lead_ai_write_ahead", leadReviewService.StartAIWriteAhead)
+		}
 
 		// Automation signing secrets live in each connection's sealed config.
 		if m, ok := integrationServiceForHandler.(interface{ StartSigningSecretMigration(context.Context) }); ok {
-			go m.StartSigningSecretMigration(ctx)
+			elector.Go("signing_secret_migration", m.StartSigningSecretMigration)
 		}
+		// Inbound URL secrets are sealed with the org DEK; this seals any a writer stored without that copy.
+		if m, ok := integrationServiceForHandler.(interface{ StartInboundSecretSealing(context.Context) }); ok {
+			elector.Go("inbound_secret_sealing", m.StartInboundSecretSealing)
+		}
+		go elector.Run(ctx)
 
 		// Danger zone: schedule + execute delayed deletions (orgs, accounts).
 		dangerZoneRepository := repository.NewDangerZoneRepository(primaryDB.Pool)
@@ -2159,8 +2577,62 @@ func main() {
 			emailNotificationService,
 			eventsPublisher,
 			os.Getenv("FRONTEND_BASE_URL"),
+			dangerZoneBilling(stripeService),
 		)
 		dangerZoneJob := jobs.NewDangerZoneJob(dangerZoneService)
+
+		// Resellers: managed workspaces, their people and their events.
+		partnerDeps := partner.Deps{
+			Repo: repository.NewPartnerRepository(primaryDB.Pool), Orgs: organizationRepository, Counts: organizationService,
+			Balances: creditRepository, APIKeys: apiKeyService, Sessions: tokenService, Bans: userRepostory,
+			Deletions: dangerZoneService, Audit: auditService, Codes: portalhandoff.RedisStore{Cache: cache}, Cache: cache,
+			Seeders: []func(context.Context, uuid.UUID){inboxtag.SeedLabels(repository.NewTagCategoryStore(primaryDB.Pool))},
+		}
+		if credEncrypter != nil {
+			partnerDeps.Sealer = credEncrypter
+		}
+		partnerService = partner.NewService(partnerDeps)
+		aiMailboxLock = handler.MailboxLock(partnerService, storeService)
+		feature.WithPartnerHold(featureGateService, partnerService)
+		// A partner-managed workspace buys through its partner, so the store is off there.
+		storeService.WireManaged(store.ManagedBy(partnerService.IsPartnerManaged))
+		go jobrun.Loop(ctx, "partner_webhooks", 5*time.Second, true, partnerService.DeliverDue)
+		go jobrun.Loop(ctx, "partner_deleted_sweep", 10*time.Minute, true, partnerService.SweepDeleted)
+		// The mailbox half: attach, per-mailbox enablement, connect links, usage and the group brand.
+		partnerMailboxes := partner.MailboxDeps{
+			Repo: repository.NewPartnerMailboxRepository(primaryDB.Pool), Emails: emailService, Accounts: emailRepostory,
+			Warmup: tasksService, Credits: creditService,
+		}
+		if delegationService != nil {
+			partnerMailboxes.Delegator = delegationService
+			partnerMailboxes.Consents = delegationService
+			delegationService.WireConsentWaker(partnerService.WakeMicrosoftConsent)
+		}
+		if connectLinkService != nil {
+			partnerMailboxes.Links = connectLinkService
+			// The store's sign-in links first, then the partner API's (each ignores the other's links).
+			connectLinkService.WirePartnerLinks(store.PartnerLinksChain{storeService.SignInLinks(), partnerService})
+		}
+		if customHosts != nil {
+			partnerMailboxes.Portals = customHosts
+		}
+		if brandService != nil {
+			partnerMailboxes.BrandsChanged = brandService.Resolver().InvalidateAll
+			brandService.Resolver().WireGroups(partnerService)
+		}
+		partnerService.WireMailboxes(partnerMailboxes)
+		if delegationService != nil {
+			// One token source for purchased Google mailboxes: a partner's callback for what it attached, else the store.
+			tokens := partner.TokenRouter{Partners: partnerService, Linked: vendorConnService}
+			if storeService != nil {
+				tokens.Fallback = storeService
+			}
+			delegationService.WirePurchasedTokens(tokens)
+		}
+		go jobrun.Loop(ctx, "partner_mailboxes", 20*time.Second, true, partnerService.SyncMailboxes)
+		go jobrun.Loop(ctx, "partner_connects", 10*time.Second, true, partnerService.ConnectDue)
+		go jobrun.Loop(ctx, "partner_portals", 5*time.Minute, true, partnerService.CheckPortals)
+		go jobrun.Loop(ctx, "partner_statements", time.Hour, true, partnerService.CloseStatements)
 		dangerZoneScheduler := jobs.NewDangerZoneScheduler(dangerZoneJob, 1*time.Hour)
 		go dangerZoneScheduler.Start(ctx)
 
@@ -2201,6 +2673,9 @@ func main() {
 		auditRetentionJob := jobs.NewAuditRetentionJob(auditRepository).WireRetention(instanceSettings)
 		auditRetentionScheduler := jobs.NewAuditRetentionScheduler(auditRetentionJob, 6*time.Hour)
 		go auditRetentionScheduler.Start(ctx)
+
+		// Feeds, logs and finished bookkeeping rows past their windows, in batches.
+		go jobs.NewTableRetentionJob(repository.NewTableRetentionRepository(primaryDB.Pool), instanceSettings).Start(ctx, 6*time.Hour)
 
 		// Website tracking: the snippet's settings, the ingest path the tracking
 		// service forwards page views to, and the per-workspace retention sweep
@@ -2253,10 +2728,47 @@ func main() {
 				Repo:      repository.NewContactImportRepository(primaryDB),
 				Contacts:  contactService,
 				Publisher: streamingPublisher,
+				Events:    webhookServiceForHandler,
 				// New addresses are checked right away rather than on the next tick.
 				Kicked: emailVerifyService.Kick,
 			})
 			go contactImportService.Run(ctx)
+		}
+		go toolMigrationService.Run(ctx)
+		if contactService != nil {
+			// The lead finder's keyed providers read the workspace's own key first,
+			// then the operator's; OpenStreetMap needs none.
+			leadfinder.RegisterKeyChecks(integrationServiceForHandler)
+			leadFinderServiceForHandler = leadfinder.NewService(leadfinder.Deps{
+				Repo:         repository.NewLeadFinderRepository(primaryDB.Pool),
+				Integrations: integrationServiceForHandler,
+				Contacts:     contactService,
+				Verifier:     emailVerifyService,
+				Credits:      creditService,
+				Audit:        auditService,
+				Reader:       webReader,
+				WebSearch:    aiSearch,
+				WorkspaceSearch: func(ctx context.Context, orgID uuid.UUID) generation.SearchClient {
+					if mcpService == nil {
+						return nil
+					}
+					return mcpService.WebSearch(ctx, orgID)
+				},
+				Config: leadfinder.Config{
+					OverpassURL:   cfg.GetStringOptional(ctx, "LEAD_FINDER_OVERPASS_URL", "lead_finder/overpass_url", ""),
+					GeocoderURL:   cfg.GetStringOptional(ctx, "LEAD_FINDER_GEOCODER_URL", "lead_finder/geocoder_url", ""),
+					MapStyleLight: cfg.GetStringOptional(ctx, "LEAD_FINDER_MAP_STYLE_URL", "lead_finder/map_style_url", ""),
+					MapStyleDark:  cfg.GetStringOptional(ctx, "LEAD_FINDER_MAP_STYLE_DARK_URL", "lead_finder/map_style_dark_url", ""),
+					GoogleKey:     cfg.GetSecretOptional(ctx, "LEAD_FINDER_GOOGLE_PLACES_API_KEY", "lead_finder/google_places_api_key", ""),
+					FoursquareKey: cfg.GetSecretOptional(ctx, "LEAD_FINDER_FOURSQUARE_API_KEY", "lead_finder/foursquare_api_key", ""),
+					OutscraperKey: cfg.GetSecretOptional(ctx, "LEAD_FINDER_OUTSCRAPER_API_KEY", "lead_finder/outscraper_api_key", ""),
+				},
+			})
+			go jobrun.Loop(ctx, "lead_enrichment_runs", time.Minute, true, leadFinderServiceForHandler.RunPendingEnrichment)
+			if socialServiceForHandler != nil {
+				// A LinkedIn import with find_emails looks addresses up through the lead finder.
+				socialServiceForHandler.WireFinder(leadFinderServiceForHandler)
+			}
 		}
 
 		// HubSpot as the workspace CRM: write-through for the CRM service, the
@@ -2401,12 +2913,13 @@ func main() {
 			// Normalized: the CNAME value the advisor hands over has to be the
 			// bare host, whatever shape TRACKING_DOMAIN was set in.
 			advisor.WithTrackingHost(config.TrackingHostname()),
-			// Each step's copy is judged for how it reads to its recipient,
-			// cached by the hash of the words so unchanged copy costs nothing.
-			advisor.WithCopyJudge(typeSafeAsker(typeSafeClient), repository.NewCopyJudgmentRepository(primaryDB.Pool)),
 			// So the domain-auth finding reports this install's actual gate
 			// (enforced or not, and the grace window) instead of a default one.
-			advisor.WithDomainAuthPolicy(instanceSettings))
+			advisor.WithDomainAuthPolicy(instanceSettings),
+			// So the warmup findings never ask a plan without warmup to turn it on.
+			advisor.WithWarmupAccess(featureGateService),
+			// A self-host warms only among its own mailboxes, so missing warmup is advice there, not an alarm.
+			advisor.WithSelfHosted(config.SelfHosted()))
 		aitools.RegisterAdvisorTools(aiToolRegistry, advisorService)
 		go (&advisor.Runner{Repo: advisorRepository, Service: advisorService}).Run(ctx)
 
@@ -2438,6 +2951,11 @@ func main() {
 	}
 
 	monitoringRepo := repository.NewMonitoringRepository(instanceChecksDB)
+	if instanceSettings != nil {
+		monitoringRepo.WireSyncStaleAfter(func(ctx context.Context) time.Duration {
+			return 2 * time.Duration(instanceSettings.SyncBudget(ctx).FullCheckMaxMinutes) * time.Minute
+		})
+	}
 	monitoringSources := append(monitoringRepo.Sources(), monitoringRepo.BrokerSources(monitoringBus)...)
 	monitoringSources = append(monitoringSources, monitoring.UnobservedSources()...)
 	monitoringService := monitoring.New(monitoringSources)
@@ -2459,14 +2977,18 @@ func main() {
 		Policy:            authPolicy,
 		WebsocketURL:      os.Getenv("WEBSOCKET_URL"),
 	}
-	instanceChecks := instancecheck.New(instancecheck.Deps{
+	checkDeps := instancecheck.Deps{
 		Runtime:   instanceRuntime,
 		Transport: mailTransport,
 		Policy:    authPolicy,
 		DB:        instanceChecksDB,
 		Cache:     authCache,
 		Updates:   updatesService,
-	})
+	}
+	if storeService != nil {
+		checkDeps.Store = storeService
+	}
+	instanceChecks := instancecheck.New(checkDeps)
 
 	h := &handler.Handler{
 		AuthService:           authService,
@@ -2498,6 +3020,7 @@ func main() {
 		EmailService:         emailService,
 		MailboxImportService: mailboxImportService,
 		ContactImportService: contactImportService,
+		ToolMigrations:       toolMigrations,
 		DelegationService:    delegationService,
 		VendorConnService:    vendorConnService,
 		SendingDomainService: sendingDomainService,
@@ -2507,6 +3030,8 @@ func main() {
 		ContactService:       contactService,
 		SegmentService:       segmentService,
 		FormService:          formService,
+		ConnectLinkService:   connectLinkService,
+		ClientReportService:  clientReportService,
 		SequenceService:      sequenceService,
 		UniboxService:        uniboxService,
 
@@ -2525,11 +3050,16 @@ func main() {
 		APIKeyService: apiKeyService,
 
 		// Subscription & billing
-		SubscriptionService: subscriptionService,
-		StripeService:       stripeService,
-		DiscountService:     discountService,
-		ReferralService:     referralService,
-		PlanOfferService:    planOfferService,
+		SubscriptionService:    subscriptionService,
+		StripeService:          stripeService,
+		PremiumPoolService:     premiumPoolService,
+		DiscountService:        discountService,
+		PlanOfferService:       planOfferService,
+		MailboxConnectService:  mailboxConnectService,
+		MailboxOAuthAppService: mailboxOAuthAppService,
+		AgencyService:          agencyService,
+		AgencyHomeService:      agencyHomeService,
+		AgencyKeyService:       agencyKeyService,
 
 		// Trial & feature gates
 		TrialService:            trialService,
@@ -2551,6 +3081,7 @@ func main() {
 
 		// Email send & templates
 		TemplateService:  templateService,
+		CrossOrgCopy:     crossOrgCopyService,
 		EmailSendService: emailSendService,
 		ComposeService:   composeService,
 
@@ -2572,6 +3103,7 @@ func main() {
 
 		// Warmup health
 		WarmupService:     warmupService,
+		WarmupFilterTags:  warmupFilterTagRepository,
 		WarmupRoutingRepo: warmupRoutingRepoForHandler,
 		WebhookService:    webhookServiceForHandler,
 
@@ -2581,6 +3113,9 @@ func main() {
 
 		// AI writing assistant + credit ledger
 		CreditService:    creditService,
+		BalanceService:   balanceService,
+		StoreService:     storeService,
+		SocialService:    socialServiceForHandler,
 		WritingGenerator: writingGenerator,
 		AIProvider:       aiProvider,
 		TypeSafe:         typeSafeAsker(typeSafeClient),
@@ -2588,6 +3123,9 @@ func main() {
 		AITools:          aiToolRegistry,
 		AIAgentService:   aiAgentService,
 		SlackService:     slackService,
+		MailPush:         mailPushSettings,
+		MailPushWaker:    mailPushWaker,
+		GmailPush:        mailpush.NewGmailPush(),
 		ResearchService:  researchService,
 		SkillsService:    skillsService,
 		MCPService:       mcpService,
@@ -2619,9 +3157,11 @@ func main() {
 		LeadSyncService: leadSyncServiceForHandler,
 
 		// Native Salesforce sync
-		SalesforceService: salesforceServiceForHandler,
-		ApolloService:     apolloServiceForHandler,
-		ClayService:       clayServiceForHandler,
+		SalesforceService:    salesforceServiceForHandler,
+		ApolloService:        apolloServiceForHandler,
+		CompanyEnrichService: companyEnrichServiceForHandler,
+		ClayService:          clayServiceForHandler,
+		LeadFinderService:    leadFinderServiceForHandler,
 
 		WebsocketURI: websocketURI,
 
@@ -2638,6 +3178,9 @@ func main() {
 		UnsubscribeTickets:     unsubscribeLinkRepository,
 		CustomDomains:          customDomainRepository,
 		CustomHosts:            customHosts,
+		BrandService:           brandService,
+		PortalHandoffs:         portalHandoffService,
+		Partners:               partnerService,
 		WebsiteTrackingService: websiteTrackingService,
 		UserRepo:               userRepoForHandler,
 		OrgRepo:                organizationRepoForHandler,
@@ -2661,6 +3204,7 @@ func main() {
 		AdminSyncRepo:    adminSyncRepo,
 		AdminSendsRepo:   adminSendsRepo,
 		AdminFleetRepo:   adminFleetRepo,
+		FleetScale:       fleetScale,
 		AdminInsightRepo: adminInsightRepo,
 		JobRuns:          jobRunRepo,
 		WebhookRepo:      webhookRepoForHandler,
@@ -2669,6 +3213,15 @@ func main() {
 		// fallback (audit.NewNoOpService) remains for entrypoints without
 		// a database.
 		AuditService: auditService,
+	}
+	if leadReviewService != nil {
+		h.LeadReview = leadReviewService
+	}
+	// Agency keys on the MCP server see the agency tools, migrations included.
+	if agencyService != nil {
+		h.AgencyTools = aitools.BuildAgencyRegistry(aitools.AgencyDeps{
+			Agency: agencyService, Home: agencyHomeService, ToolMigrations: toolMigrations, Audit: auditService,
+		})
 	}
 
 	m := &middleware.Handler{
@@ -2679,6 +3232,9 @@ func main() {
 		OAuthService:        oauthService,
 		Cache:               authCache,
 		PoolLinkService:     poolLinkService,
+		AgencyKeys:          agencyKeyService,
+		PortalClients:       portalClients,
+		AgencyMembers:       agencyMembers,
 	}
 	if fleetNodeService != nil {
 		m.NodeCredentials = fleetNodeService
@@ -2925,4 +3481,13 @@ func typeSafeAsker(c *typesafe.Client) typesafe.Asker {
 		return nil
 	}
 	return c
+}
+
+// dangerZoneBilling is the provider account deletion asks about owned
+// subscriptions, or nil when billing is off and the local record is the answer.
+func dangerZoneBilling(svc stripe.StripeService) dangerzone.BillingLookup {
+	if config.BillingProvider() != "stripe" {
+		return nil
+	}
+	return svc
 }

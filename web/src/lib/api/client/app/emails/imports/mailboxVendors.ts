@@ -9,6 +9,7 @@ import type {
     VendorConnection,
     VendorImportRequest,
     VendorMailbox,
+    VendorReconnectMailbox,
 } from "@/lib/api/models/app/emails/MailboxSources";
 
 export async function listVendorCatalog(): Promise<ListResponse<VendorCatalogEntry>> {
@@ -51,4 +52,39 @@ export async function importVendorMailboxes(id: string, body: VendorImportReques
         authorization: true,
         timeout: 60_000,
     });
+}
+
+// Starts the vendor signing in again as the named linked Google mailboxes, or every one; the work goes on in the background.
+export async function reconnectVendorMailboxes(id: string, emailAccountIds?: string[]): Promise<ListResponse<VendorReconnectMailbox>> {
+    return await Request<ListResponse<VendorReconnectMailbox>>({
+        method: "POST",
+        url: `/emails/vendors/${id}/reconnect`,
+        data: emailAccountIds?.length ? { email_account_ids: emailAccountIds } : {},
+        authorization: true,
+        timeout: 60_000,
+    });
+}
+
+export async function getVendorReconnect(id: string): Promise<ListResponse<VendorReconnectMailbox>> {
+    return await Request<ListResponse<VendorReconnectMailbox>>({ method: "GET", url: `/emails/vendors/${id}/reconnect`, authorization: true });
+}
+
+// GraphKit is linked on its own consent page; this returns where to send the browser.
+export async function startGraphKitLink(): Promise<{ url: string; expires_at: string }> {
+    return await Request<{ url: string; expires_at: string }>({ method: "POST", url: "/emails/vendors/graphkit/link", authorization: true });
+}
+
+// Called with the session GraphKit's page returned with; the linked workspace becomes a vendor account.
+export async function completeGraphKitLink(sessionId: string): Promise<VendorConnection> {
+    return await Request<VendorConnection>({
+        method: "POST",
+        url: "/emails/vendors/graphkit/link/complete",
+        data: { session_id: sessionId },
+        authorization: true,
+        timeout: 60_000,
+    });
+}
+
+export async function setVendorAutoAdd(id: string, enabled: boolean): Promise<VendorConnection> {
+    return await Request<VendorConnection>({ method: "PUT", url: `/emails/vendors/${id}/auto-add`, data: { enabled }, authorization: true });
 }

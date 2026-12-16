@@ -30,14 +30,20 @@ import type ReauthMethods from "@/lib/api/models/auth/ReauthMethods";
 import useLogout from "@/lib/api/hooks/auth/useLogout";
 import { Google } from "@/components/svg";
 import { PasskeyCancelled, confirmWithPasskey, passkeySupported } from "@/lib/passkey";
+import { currentPortal, mainHost, signsInOnMain } from "@/lib/portal";
 import { acceptReauthReturn } from "@/lib/oauthReturn";
-import { POPUP_CLOSED, closePopup, navigatePopup, notifyPopupBlocked, reservePopup, waitForPopupMessage } from "@/lib/popup";
+import {
+    BLOCKED_WAIT_MS,
+    POPUP_ABORTED,
+    POPUP_CLOSED,
+    closePopup,
+    navigatePopup,
+    notifyPopupBlocked,
+    reservePopup,
+    waitForPopupMessage,
+} from "@/lib/popup";
+import { takeHeldReauth, type ReauthDetail } from "@/lib/reauthPrompt";
 
-interface ReauthDetail {
-    resolve: () => void;
-    reject: () => void;
-    ack?: () => void;
-}
 
 const POPUP_NAME = "warmbly-reauth";
 
@@ -45,7 +51,11 @@ const POPUP_NAME = "warmbly-reauth";
 type MethodsState = ReauthMethods | "unknown" | null;
 
 function errorOf(err: unknown): { code?: string; message?: string } {
-    return (err as { code?: string; message?: string } | undefined) ?? {};
+    if (typeof err !== "object" || err === null) return {};
+    return {
+        code: "code" in err && typeof err.code === "string" ? err.code : undefined,
+        message: "message" in err && typeof err.message === "string" ? err.message : undefined,
+    };
 }
 
 export default function ReauthModal() {
@@ -60,11 +70,15 @@ export default function ReauthModal() {
     const [error, setError] = React.useState("");
     // Which method is in flight: "form", "passkey" or a provider id.
     const [busy, setBusy] = React.useState<string | null>(null);
+    // A provider window this tab lost sight of but still listens for.
+    const [waitingOn, setWaitingOn] = React.useState<string | null>(null);
 
     const pendingRef = React.useRef<ReauthDetail[] | null>(null);
     // Bumped on every open and close, so a late answer from an abandoned attempt does nothing.
     const attempt = React.useRef(0);
     const popupRef = React.useRef<Window | null>(null);
+    // The provider window still being listened for; a new click or closing the prompt ends it.
+    const providerWait = React.useRef<AbortController | null>(null);
     const passkeyChallenge = React.useRef<Promise<ReauthPasskeyChallenge> | null>(null);
 
     // Fetched ahead of the click: Safari drops the gesture WebAuthn needs across a round trip.
@@ -75,8 +89,7 @@ export default function ReauthModal() {
     }, []);
 
     React.useEffect(() => {
-        const handler = (e: Event) => {
-            const detail = (e as CustomEvent<ReauthDetail>).detail;
+        const take = (detail: ReauthDetail) => {
             detail.ack?.();
             // Already open: this request waits on the same confirmation.
             if (pendingRef.current) {
@@ -91,6 +104,7 @@ export default function ReauthModal() {
             setCode("");
             setError("");
             setBusy(null);
+            setWaitingOn(null);
             setMethods(null);
             passkeyChallenge.current = null;
             pendingRef.current = [detail];
@@ -100,13 +114,16 @@ export default function ReauthModal() {
                 .then((m) => {
                     if (attempt.current !== mine) return;
                     setMethods(m);
-                    if (m.passkey && passkeySupported()) preparePasskey();
+                    if (m.passkey && passkeySupported() && !currentPortal().portal) preparePasskey();
                 })
                 .catch(() => {
                     if (attempt.current === mine) setMethods("unknown");
                 });
         };
+        const handler = (e: Event) => take((e as CustomEvent<ReauthDetail>).detail);
         window.addEventListener("reauth-required", handler);
+        // Requests that asked while this prompt was still loading.
+        for (const detail of takeHeldReauth()) take(detail);
         return () => window.removeEventListener("reauth-required", handler);
     }, [preparePasskey]);
 
@@ -114,6 +131,8 @@ export default function ReauthModal() {
         const waiting = pendingRef.current;
         if (!waiting) return;
         attempt.current += 1;
+        providerWait.current?.abort();
+        providerWait.current = null;
         closePopup(popupRef.current);
         popupRef.current = null;
         pendingRef.current = null;
@@ -153,9 +172,11 @@ export default function ReauthModal() {
             // These say nothing about which factor matched, so their own words are safe to show.
             if (errCode === "reauth_no_factor" || errCode === "reauth_limited" || errCode === "attempt_check_unavailable") {
                 setError(message ?? "That did not work. Try again.");
+            } else if (errCode === "two_fa_code_used") {
+                setError("Wait for a new authenticator code, then try again.");
+            } else if (!errCode || errCode === "internal_error" || errCode === "service_unavailable") {
+                setError("We couldn't verify your confirmation right now. Try again shortly.");
             } else {
-                // One message for both factors: which one matched is not something
-                // to spell out to whoever is sitting at the keyboard.
                 setError("That did not match. Try again.");
             }
             setBusy(null);
@@ -189,14 +210,20 @@ export default function ReauthModal() {
     async function confirmProvider(provider: string) {
         if (busy) return;
         const mine = attempt.current;
+        // An earlier window's answer would arrive with the wrong binding.
+        providerWait.current?.abort();
+        const wait = new AbortController();
+        providerWait.current = wait;
+        const current = () => attempt.current === mine && providerWait.current === wait;
         // Opened inside the click, or Safari blocks it.
         const reserved = reservePopup(POPUP_NAME);
         popupRef.current = reserved;
         setBusy(provider);
+        setWaitingOn(null);
         setError("");
         try {
             const { url, binding } = await beginSSOReauth(provider);
-            if (attempt.current !== mine) {
+            if (!current()) {
                 closePopup(reserved);
                 return;
             }
@@ -209,8 +236,18 @@ export default function ReauthModal() {
             popupRef.current = popup;
             if (!popup) notifyPopupBlocked();
 
-            const result = await waitForPopupMessage(popup, acceptReauthReturn);
-            if (attempt.current !== mine) return;
+            const result = await waitForPopupMessage(popup, acceptReauthReturn, {
+                signal: wait.signal,
+                // Google's sign-in page cuts the window off from this tab, so it reads as closed mid sign-in.
+                listenAfterClose: BLOCKED_WAIT_MS,
+                onClosed: () => {
+                    if (!current()) return;
+                    setBusy(null);
+                    setWaitingOn(provider);
+                },
+            });
+            if (!current()) return;
+            setWaitingOn(null);
             if (result.cancelled) {
                 setBusy(null);
                 return;
@@ -220,15 +257,21 @@ export default function ReauthModal() {
                 setBusy(null);
                 return;
             }
+            setBusy(provider);
             await finishSSOReauth(result.code, binding);
-            if (attempt.current === mine) close("resolve");
+            if (current()) close("resolve");
         } catch (err) {
+            if (!current()) return;
+            setWaitingOn(null);
             closePopup(popupRef.current);
-            if (attempt.current !== mine) return;
             const message = err instanceof Error ? err.message : "";
             // Closing the window is changing your mind, not a failure.
-            if (message !== POPUP_CLOSED) setError(errorOf(err).message ?? "That did not work. Try again.");
+            if (message !== POPUP_CLOSED && message !== POPUP_ABORTED) {
+                setError(errorOf(err).message ?? "That did not work. Try again.");
+            }
             setBusy(null);
+        } finally {
+            if (providerWait.current === wait) providerWait.current = null;
         }
     }
 
@@ -240,10 +283,14 @@ export default function ReauthModal() {
     }
 
     const known = methods !== null && methods !== "unknown" ? methods : null;
-    const showPassword = methods === "unknown" || Boolean(known?.password);
-    const showCode = methods === "unknown" || Boolean(known?.totp);
-    const showPasskey = Boolean(known?.passkey) && passkeySupported();
-    const providers = known?.providers ?? [];
+    // A portal that signs clients in on the main address takes no credential here: signing in again confirms it.
+    const typesHere = !signsInOnMain(currentPortal());
+    const showPassword = typesHere && (methods === "unknown" || Boolean(known?.password));
+    const showCode = typesHere && (methods === "unknown" || Boolean(known?.totp));
+    // A passkey or a provider only completes on the main address, never on an agency's portal domain.
+    const onPortal = currentPortal().portal;
+    const showPasskey = Boolean(known?.passkey) && passkeySupported() && !onPortal;
+    const providers = onPortal ? [] : known?.providers ?? [];
     const hasButtons = showPasskey || providers.length > 0;
     const hasFields = showPassword || showCode;
     const nothing = known !== null && !hasButtons && !hasFields;
@@ -308,9 +355,18 @@ export default function ReauthModal() {
                             </div>
                         ) : nothing ? (
                             <div className="mt-4 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12.5px] leading-relaxed text-slate-600">
-                                This account has no password, passkey or authenticator yet. Sign in again and repeat
-                                this within five minutes. To skip this next time, add a passkey or two-factor
-                                authentication under Settings &gt; Security.
+                                {onPortal ? (
+                                    <>
+                                        Sign in again and repeat this within five minutes, or make this change at{" "}
+                                        {mainHost(currentPortal())}, where your passkey works.
+                                    </>
+                                ) : (
+                                    <>
+                                        This account has no password, passkey or authenticator yet. Sign in again and repeat
+                                        this within five minutes. To skip this next time, add a passkey or two-factor
+                                        authentication under Settings &gt; Security.
+                                    </>
+                                )}
                             </div>
                         ) : (
                             <>
@@ -357,6 +413,11 @@ export default function ReauthModal() {
                                         {busy !== null && busy !== "form" && busy !== "passkey" && (
                                             <p className="text-center text-[12px] text-slate-500">
                                                 Finish in the window that opened.
+                                            </p>
+                                        )}
+                                        {busy === null && waitingOn && (
+                                            <p className="text-center text-[12px] text-slate-500">
+                                                Finish in the sign-in window and this continues on its own. Closed it? Pick an option again.
                                             </p>
                                         )}
                                     </div>

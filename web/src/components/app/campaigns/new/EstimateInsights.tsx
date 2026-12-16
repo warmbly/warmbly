@@ -94,8 +94,9 @@ export function MailboxMix({ e, limit, className }: { e: CampaignEstimateResult;
                 <ul className="border-t border-slate-100 px-3 py-2.5 space-y-1.5 text-[11.5px] text-slate-600 leading-relaxed">
                     <Point>
                         {without > now
-                            ? `Warmup drops from about ${without} to ${now} a day per mailbox while this runs, so your outreach is most of what each mailbox sends.`
-                            : `Warmup stays at about ${now} a day per mailbox while this runs.`}
+                            ? `Automatic warmup steps down from about ${without} to ${now} a day per mailbox while this runs, so the campaign gets the send slots it needs.`
+                            : `Warmup stays at about ${now} a day per mailbox while this runs.`}{" "}
+                        Warmup and campaign emails share the mailbox's minimum gap; a mailbox on Manual warmup keeps its own ramp, so a high maximum leaves fewer slots for the campaign.
                     </Point>
                     {!!w.reply_rate && (
                         <Point>
@@ -105,8 +106,8 @@ export function MailboxMix({ e, limit, className }: { e: CampaignEstimateResult;
                         </Point>
                     )}
                     <Point>
-                        {now} a day keeps inbox placement measured: a placement reading needs 20 delivered warmup emails in 7 days at Google,
-                        Microsoft and Yahoo.
+                        A placement reading needs 20 delivered warmup emails in 7 days at Google, Microsoft and Yahoo
+                        {w.per_day * 7 < 20 * w.mailboxes ? `, more than ${now} a day can reach` : ""}.
                     </Point>
                     <Point>Warmup shares the gap between sends with the campaign, and this estimate counts it.</Point>
                     <Point>When no campaign uses the mailbox any more, warmup goes back to its own schedule.</Point>

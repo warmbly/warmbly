@@ -409,6 +409,8 @@ func (h *Handler) OAuthAuthorize(c *gin.Context) {
 		State               string `json:"state"`
 		CodeChallenge       string `json:"code_challenge"`
 		CodeChallengeMethod string `json:"code_challenge_method"`
+		// LaunchCampaigns is the consent screen's launch choice; absent from an older dashboard, which takes the default.
+		LaunchCampaigns *bool `json:"launch_campaigns"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		errx.JSON(c, errx.InvalidBody(err))
@@ -422,6 +424,7 @@ func (h *Handler) OAuthAuthorize(c *gin.Context) {
 		State:               body.State,
 		CodeChallenge:       body.CodeChallenge,
 		CodeChallengeMethod: body.CodeChallengeMethod,
+		LaunchCampaigns:     body.LaunchCampaigns,
 	}
 	member, xerr := h.callerMember(c)
 	if xerr != nil {
@@ -546,12 +549,69 @@ func (h *Handler) RevokeAuthorizedApp(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.BadRequest, "invalid id"))
 		return
 	}
-	if rerr := h.OAuthService.RevokeAuthorization(c.Request.Context(), *orgID, userID, appID); rerr != nil {
+	if rerr := h.OAuthService.RevokeAuthorization(c.Request.Context(), *orgID, userID, appID, models.OAuthRevokedByMember); rerr != nil {
 		errx.JSON(c, errx.New(errx.Internal, "revoke failed"))
 		return
 	}
-	h.auditOrg(c, models.AuditActionRevoke, models.AuditEntityOAuthAuthorization, &appID, nil, map[string]string{"user_id": userID.String()})
+	h.auditOrg(c, models.AuditActionRevoke, models.AuditEntityOAuthAuthorization, &appID, nil, map[string]string{"user_id": userID.String(), "reason": string(models.OAuthRevokedByMember)})
 	c.JSON(http.StatusOK, gin.H{"revoked": true})
+}
+
+// RevokeAuthorizedAppLaunch withdraws the caller's consent for an app to launch campaigns, keeping the app connected.
+//
+// DELETE /oauth/authorized-apps/:id/launch
+func (h *Handler) RevokeAuthorizedAppLaunch(c *gin.Context) {
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.JSON(c, errx.New(errx.BadRequest, "no organization selected"))
+		return
+	}
+	userID, uerr := middleware.GetUserUUID(c)
+	if uerr != nil {
+		errx.JSON(c, errx.ErrUnauthorized)
+		return
+	}
+	appID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		errx.JSON(c, errx.New(errx.BadRequest, "invalid id"))
+		return
+	}
+	h.revokeLaunch(c, *orgID, userID, appID)
+}
+
+// RevokeWorkspaceAuthorizationLaunch withdraws one member's consent for an app to launch campaigns.
+//
+// DELETE /oauth/workspace-authorizations/:id/members/:userId/launch
+func (h *Handler) RevokeWorkspaceAuthorizationLaunch(c *gin.Context) {
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.JSON(c, errx.New(errx.BadRequest, "no organization selected"))
+		return
+	}
+	appID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		errx.JSON(c, errx.New(errx.BadRequest, "invalid id"))
+		return
+	}
+	memberID, err := uuid.Parse(c.Param("userId"))
+	if err != nil {
+		errx.JSON(c, errx.New(errx.BadRequest, "invalid user id"))
+		return
+	}
+	h.revokeLaunch(c, *orgID, memberID, appID)
+}
+
+func (h *Handler) revokeLaunch(c *gin.Context, orgID, userID, appID uuid.UUID) {
+	changed, err := h.OAuthService.RevokeLaunch(c.Request.Context(), orgID, userID, appID)
+	if err != nil {
+		errx.JSON(c, errx.New(errx.Internal, "revoke failed"))
+		return
+	}
+	if changed {
+		h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityOAuthAuthorization, &appID, nil,
+			map[string]string{"user_id": userID.String(), "launch_campaigns": "revoked"})
+	}
+	c.JSON(http.StatusOK, gin.H{"launch_campaigns": false})
 }
 
 // ListWorkspaceAuthorizations lists every member's live app authorizations in the workspace.
@@ -590,11 +650,11 @@ func (h *Handler) RevokeWorkspaceAuthorization(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.BadRequest, "invalid user id"))
 		return
 	}
-	if rerr := h.OAuthService.RevokeAuthorization(c.Request.Context(), *orgID, memberID, appID); rerr != nil {
+	if rerr := h.OAuthService.RevokeAuthorization(c.Request.Context(), *orgID, memberID, appID, models.OAuthRevokedByWorkspace); rerr != nil {
 		errx.JSON(c, errx.New(errx.Internal, rerr.Error()))
 		return
 	}
-	h.auditOrg(c, models.AuditActionRevoke, models.AuditEntityOAuthAuthorization, &appID, nil, map[string]string{"user_id": memberID.String()})
+	h.auditOrg(c, models.AuditActionRevoke, models.AuditEntityOAuthAuthorization, &appID, nil, map[string]string{"user_id": memberID.String(), "reason": string(models.OAuthRevokedByWorkspace)})
 	c.JSON(http.StatusOK, gin.H{"revoked": true})
 }
 
@@ -670,6 +730,7 @@ func (h *Handler) OAuthProtectedResourceMetadata(c *gin.Context) {
 		"authorization_servers":    []string{apiURL},
 		"scopes_supported":         oauth.ScopeList(oauth.MCPRegistrableScopes()),
 		"bearer_methods_supported": []string{"header"},
+		"resource_name":            mcpTitle,
 		"resource_documentation":   "https://docs.warmbly.com/api/mcp/",
 	})
 }

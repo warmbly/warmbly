@@ -7,8 +7,9 @@ export interface TaskProgressPayload {
     campaign_id: string;
     task_id: string;
     // scheduled: the campaign's chain woke up and may send nothing. active: a
-    // send is in flight, and the contact fields are always set.
-    status: 'scheduled' | 'pending' | 'active' | 'completed' | 'failed';
+    // send is in flight, and the contact fields are always set. deferred: the
+    // send was held back before it left and nothing was sent.
+    status: 'scheduled' | 'pending' | 'active' | 'completed' | 'failed' | 'deferred';
     contact_id: string;
     contact_email: string;
     contact_name: string;
@@ -34,7 +35,7 @@ export interface CampaignStatusPayload {
 // Activity item for the feed
 export interface ActivityItem {
     id: string;
-    type: 'sent' | 'opened' | 'clicked' | 'replied' | 'bounced' | 'failed';
+    type: 'sent' | 'opened' | 'clicked' | 'replied' | 'bounced' | 'failed' | 'deferred';
     contactEmail: string;
     contactName?: string;
     message: string;
@@ -157,6 +158,15 @@ export function useCampaignChannel(campaignId: string): CampaignChannelState {
                         contactEmail: data.contact_email,
                         contactName: data.contact_name,
                         message: `Failed to send to ${data.contact_email}`,
+                        timestamp: new Date(data.timestamp || Date.now()),
+                    });
+                } else if (status === 'deferred') {
+                    addActivity({
+                        id: nextId('deferred'),
+                        type: 'deferred',
+                        contactEmail: data.contact_email,
+                        contactName: data.contact_name,
+                        message: `Postponed sending to ${data.contact_email}. Nothing was sent; it goes out in a later slot.`,
                         timestamp: new Date(data.timestamp || Date.now()),
                     });
                 }

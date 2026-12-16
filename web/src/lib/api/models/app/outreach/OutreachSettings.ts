@@ -47,6 +47,8 @@ export interface ReplyIntentSettings {
     hold_on_out_of_office: boolean;
     // The fallback hold, used when the auto-reply names no return date.
     out_of_office_hold_days: number;
+    // Hold a contact who replies in every other campaign they are in.
+    stop_all_campaigns_on_reply?: boolean;
 }
 
 // What a classified reply may do beyond labelling, from automatic inbox
@@ -234,17 +236,65 @@ export const DEFAULT_UNSUBSCRIBE: UnsubscribeSettings = {
     link_text: "Unsubscribe",
 };
 
+export type ABWinningRule = "reply_rate" | "open_rate" | "click_rate";
+
+// How step A/B tests pick and apply a winner (see the A/B variants guide).
+export interface ABTestingSettings {
+    enabled: boolean;
+    default_winning_rule: ABWinningRule;
+    auto_promote_winner: boolean;
+    min_sample_size: number;
+}
+
+// What happens after a bounce, complaint or unsubscribe (see the suppression guide).
+export interface BouncePipelineSettings {
+    enabled?: boolean;
+    auto_suppress_on_bounce?: boolean;
+    auto_suppress_on_complaint?: boolean;
+    auto_suppress_on_unsubscribe?: boolean;
+    auto_pause_campaign_on_spike?: boolean;
+    pause_bounce_rate_threshold?: number;
+    pause_complaint_rate_threshold?: number;
+}
+
 export interface OutreachSettings {
-    bounce_pipeline: Record<string, unknown>;
+    bounce_pipeline: BouncePipelineSettings;
     task_reliability: Record<string, unknown>;
-    ab_testing: Record<string, unknown>;
+    ab_testing: ABTestingSettings;
     reply_intent: ReplyIntentSettings;
     inbox_tagging?: InboxTaggingSettings;
     send_time_optimization: SendTimeOptimizationSettings;
     preflight: PreflightSettings;
     dashboard: Record<string, unknown>;
     unsubscribe: UnsubscribeSettings;
+    external_warmup?: ExternalWarmupSettings;
     custom?: Record<string, unknown>;
+}
+
+// Warmup another service sends through these mailboxes, kept out of the inbox.
+export interface ExternalWarmupSettings {
+    /** Hide mail carrying a Warmbly warmup marker this instance cannot verify. */
+    hide_warmbly_marked: boolean;
+    /** Codes other warmup services put in every warmup email, matched case-insensitively. */
+    tags: string[];
+}
+
+export const DEFAULT_EXTERNAL_WARMUP: ExternalWarmupSettings = { hide_warmbly_marked: false, tags: [] };
+// Mirrors models.ExternalWarmupTag* so the form explains a refusal before saving.
+export const EXTERNAL_WARMUP_TAG_MIN = 4;
+export const EXTERNAL_WARMUP_TAG_MAX = 120;
+export const EXTERNAL_WARMUP_MAX_TAGS = 20;
+
+// Why a tag cannot be added, or null when it can.
+export function warmupTagProblem(tag: string, existing: string[]): string | null {
+    const value = tag.trim();
+    if (!value) return null;
+    if ([...value].length < EXTERNAL_WARMUP_TAG_MIN)
+        return `Use at least ${EXTERNAL_WARMUP_TAG_MIN} characters, so the tag cannot match ordinary mail.`;
+    if ([...value].length > EXTERNAL_WARMUP_TAG_MAX) return `A tag can be at most ${EXTERNAL_WARMUP_TAG_MAX} characters.`;
+    if (existing.some((t) => t.toLowerCase() === value.toLowerCase())) return "That tag is already on the list.";
+    if (existing.length >= EXTERNAL_WARMUP_MAX_TAGS) return `At most ${EXTERNAL_WARMUP_MAX_TAGS} tags.`;
+    return null;
 }
 
 // Business hours, matching the backend default.

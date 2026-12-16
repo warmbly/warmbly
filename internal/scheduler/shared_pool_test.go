@@ -33,14 +33,14 @@ func TestRotationTiesSpreadAcrossCampaigns(t *testing.T) {
 	}
 }
 
-func TestSendClaimWindowLeavesTheGraceAndCatchesCollisions(t *testing.T) {
+func TestSendClaimWindowHoldsTheWholeGap(t *testing.T) {
 	for _, c := range []struct {
 		gap  int
 		want time.Duration
 	}{
-		{600, 540 * time.Second},
-		{90, 45 * time.Second},
-		{60, 30 * time.Second},
+		{600, 600 * time.Second},
+		{90, 90 * time.Second},
+		{60, 60 * time.Second},
 		{0, 0},
 	} {
 		if got := sendClaimWindow(c.gap); got != c.want {

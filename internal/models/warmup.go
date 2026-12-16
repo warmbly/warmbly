@@ -1,6 +1,7 @@
 package models
 
 import (
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,10 @@ type WarmupToken struct {
 	ConversationID *uuid.UUID `json:"conversation_id,omitempty"`
 	// ConversationTurn is zero for the opening and increments for each reply.
 	ConversationTurn int `json:"conversation_turn"`
+	// SequenceID and VariantID name the campaign step and A/B arm a
+	// content_source="campaign" send carried.
+	SequenceID *uuid.UUID `json:"sequence_id,omitempty"`
+	VariantID  *uuid.UUID `json:"variant_id,omitempty"`
 	// Subject is what was actually sent, and SentMessageID is the Message-ID
 	// the provider put on the wire (which is not the one we minted on Graph).
 	// Both exist so the recipient can still resolve this token when the verify
@@ -107,8 +112,6 @@ type WarmupActionRequest struct {
 	WorkerID  uuid.UUID `json:"worker_id"`
 	Actions   []string  `json:"actions"`
 	FilingID  string    `json:"filing_id,omitempty"`
-	// CommandID is the Warmbly Cloud command an instance-executed mailbox's action runs under.
-	CommandID string `json:"command_id,omitempty"`
 }
 
 type WarmupActionDecision struct {
@@ -183,8 +186,6 @@ type WarmupEmailAction struct {
 	// the worker to answer with WARMUP_RESCUED.
 	InternalID string `json:"internal_id,omitempty" avro:"internal_id"`
 	FilingID   string `json:"filing_id,omitempty" avro:"filing_id"`
-	// CommandID binds the action to the Warmbly Cloud command it executes; empty for local warmup.
-	CommandID string `json:"command_id,omitempty" avro:"command_id"`
 
 	// Recheck marks a verify_removal for a strike recorded before removals
 	// were searched; the answer echoes it.
@@ -214,29 +215,87 @@ func WarmupPoolID(poolType string) (uuid.UUID, bool) {
 		return WarmupPoolFreeID, true
 	case "premium":
 		return WarmupPoolPremiumID, true
+	case "top":
+		return WarmupPoolTopID, true
 	}
 	return uuid.Nil, false
 }
 
-// WarmupPoolBorrowsFrom is the tier a thin pool may borrow proven recipients
-// from. Only premium borrows, and only free, so nothing unsolicited from the
-// free tier reaches a paying inbox on the draw.
+// WarmupPoolBorrowsFrom is the tier below a pool whose proven recipients it may
+// draw: premium (Regular) borrows free, top (Premium) borrows premium. Only the
+// higher tier ever opens an exchange, so nothing unsolicited reaches an inbox
+// from a tier below it.
 func WarmupPoolBorrowsFrom(poolType string) (string, bool) {
-	if poolType == "premium" {
+	switch poolType {
+	case "premium":
 		return "free", true
+	case "top":
+		return "premium", true
 	}
 	return "", false
 }
 
 // WarmupPoolReturnsTo is the tier a proven mailbox may write back into: the
-// mirror of the borrow, so a free mailbox only ever calls on a paying inbox
+// mirror of the borrow, so a mailbox only ever calls on an inbox a tier above
 // that wrote to it first. Without this half a thin premium tier sends into
 // the free tier and receives nothing (#633).
 func WarmupPoolReturnsTo(poolType string) (string, bool) {
-	if poolType == "free" {
+	switch poolType {
+	case "free":
 		return "premium", true
+	case "premium":
+		return "top", true
 	}
 	return "", false
+}
+
+// WarmupBorrowNeeded reports whether a sender in poolType draws on the tier
+// below, given how many own-tier recipients outside its workspace it can reach.
+// The Premium pool borrows only while thin, or its senders would mostly write
+// into the much larger Regular pool.
+func WarmupBorrowNeeded(poolType string, ownForeign int) bool {
+	if poolType == string(WarmupPoolTop) {
+		return ownForeign < config.WarmupTopBorrowFloor
+	}
+	return true
+}
+
+// WarmupPoolPaid reports a tier only paying workspaces reach: the Regular and Premium pools.
+func WarmupPoolPaid(poolType string) bool {
+	return poolType == string(WarmupPoolPremium) || poolType == string(WarmupPoolTop)
+}
+
+// WarmupPoolRank orders the tiers, free lowest; an unknown type ranks with free.
+func WarmupPoolRank(poolType string) int {
+	switch poolType {
+	case string(WarmupPoolTop):
+		return 2
+	case string(WarmupPoolPremium):
+		return 1
+	}
+	return 0
+}
+
+// WarmupPoolNeighbours are the tiers a borrowed or returned exchange may reach from poolType.
+func WarmupPoolNeighbours(poolType string) []string {
+	var out []string
+	if up, ok := WarmupPoolReturnsTo(poolType); ok {
+		out = append(out, up)
+	}
+	if down, ok := WarmupPoolBorrowsFrom(poolType); ok {
+		out = append(out, down)
+	}
+	return out
+}
+
+// WarmupPoolWithAdmission is the pool a mailbox warms in: a Regular pool
+// mailbox holding a Premium pool slot warms in the Premium pool. Restriction
+// is the caller's to apply first.
+func WarmupPoolWithAdmission(poolType string, admittedAt *time.Time) string {
+	if poolType == string(WarmupPoolPremium) && admittedAt != nil {
+		return string(WarmupPoolTop)
+	}
+	return poolType
 }
 
 // WarmupPartnerOrigin says how a candidate came to be in a sender's draw.
@@ -283,6 +342,21 @@ type WarmupPartnerCandidate struct {
 	// candidate's own sync verified.
 	Delivered7d int
 	Arrived7d   int
+	// BouncedBy is each sender workspace whose warmup mail to this candidate
+	// hard-bounced as an unknown address with nothing arriving since.
+	BouncedBy []uuid.UUID
+}
+
+// BouncedFrom reports a candidate whose address bounced org's warmup mail.
+func (c WarmupPartnerCandidate) BouncedFrom(org *uuid.UUID) bool {
+	return org != nil && slices.Contains(c.BouncedBy, *org)
+}
+
+// WarmupRecipientBouncedOut reports an address that hard-bounced warmup mail
+// from enough workspaces that it leaves the pool, so no one sender's report
+// can take a recipient out for everyone.
+func WarmupRecipientBouncedOut(bouncedBy int) bool {
+	return bouncedBy >= config.WarmupRecipientUnreachableMinSenderOrgs
 }
 
 // Borrowed reports whether the candidate was drawn from the tier the sender's

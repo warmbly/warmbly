@@ -22,6 +22,7 @@ var curatedOrder = []models.IntegrationProvider{
 	models.IntegrationApollo,
 	models.IntegrationCalendly,
 	models.IntegrationClay,
+	models.IntegrationCompanyEnrich,
 	models.IntegrationZapier,
 	models.IntegrationSalesforce,
 	models.IntegrationPipedrive,
@@ -32,6 +33,11 @@ var curatedOrder = []models.IntegrationProvider{
 	models.IntegrationMillionVerifier,
 	models.IntegrationDiscord,
 	models.IntegrationCleanMyList,
+	models.IntegrationMailVeri,
+	models.IntegrationGooglePlaces,
+	models.IntegrationOutscraper,
+	models.IntegrationFoursquare,
+	models.IntegrationJina,
 }
 
 // popularity returns workspaces per provider from a cache. A stale cache is

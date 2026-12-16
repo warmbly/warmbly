@@ -1,0 +1,60 @@
+---
+import Icon from './Icon.astro';
+import SetupTrackScene from './scenes/mailboxes/SetupTrackScene.astro';
+import AccountsScene from './scenes/social/AccountsScene.astro';
+import { MAILBOXES_PER_DOMAIN, channelList, mailboxPriceRange, socialPrice } from '../lib/addons';
+
+/**
+ * Landing page section for the two things bought per unit inside the app:
+ * mailboxes with their domains, and social accounts. Each card links to the
+ * page that covers it; every number comes from lib/addons.ts.
+ */
+const cards = [
+  {
+    href: '/mailboxes/',
+    eyebrow: 'Mailboxes and domains',
+    title: 'Buy the mailboxes you send from.',
+    text: 'Search a domain, pick Google Workspace or Microsoft 365, and pay. Warmbly registers the domain, publishes SPF, DKIM and DMARC, creates the mailboxes and connects them, then starts their warmup.',
+    facts: [`${mailboxPriceRange} a mailbox a month`, 'Domains at cost', `Up to ${MAILBOXES_PER_DOMAIN} on a domain`],
+    link: 'How buying mailboxes works',
+  },
+  {
+    href: '/social/',
+    eyebrow: 'LinkedIn and social',
+    title: 'Put LinkedIn in the same sequence as email.',
+    text: `Connect ${channelList} accounts and add their steps to a campaign beside the email ones. A reply on any channel lands in the unified inbox and stops the sequence on all of them.`,
+    facts: [`$${socialPrice.standard} an account a month`, 'LinkedIn lead search included', 'Daily limits per account'],
+    link: 'How social outreach works',
+  },
+];
+---
+<section class="container-page py-20 md:py-28">
+  <div class="flex flex-wrap items-end justify-between gap-x-10 gap-y-6">
+    <h2 class="max-w-3xl text-[36px] md:text-[58px] font-medium tracking-[-0.045em] leading-[1.04]">
+      <span class="text-slate-400">More to send from.</span>
+      <span class="text-slate-900"> Mailboxes and social accounts, bought in the app.</span>
+    </h2>
+    <p class="max-w-md text-[17px] md:text-[18px] leading-[1.55] text-slate-500 lg:pb-2">
+      Both are optional and priced per unit on top of a plan. You can also connect mailboxes you already have.
+    </p>
+  </div>
+
+  <div class="mt-12 md:mt-16 grid gap-x-8 gap-y-14 lg:grid-cols-2">
+    {cards.map((c, i) => (
+      <div>
+        {i === 0 ? <SetupTrackScene /> : <AccountsScene />}
+        <div class="mt-7 text-[13px] font-medium text-slate-400">{c.eyebrow}</div>
+        <h3 class="mt-2 text-[24px] md:text-[28px] font-medium tracking-[-0.03em] leading-[1.15] text-slate-900">{c.title}</h3>
+        <p class="mt-3 max-w-xl text-[16px] leading-[1.6] text-slate-500">{c.text}</p>
+        <ul class="mt-5 flex flex-wrap gap-2">
+          {c.facts.map((f) => (
+            <li class="inline-flex h-7 items-center rounded-full bg-slate-100 px-3 text-[13px] text-slate-700">{f}</li>
+          ))}
+        </ul>
+        <a href={c.href} class="group mt-5 inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-900 hover:text-slate-600">
+          {c.link} <Icon name="arrowRight" size={13} class="transition-transform group-hover:translate-x-0.5" />
+        </a>
+      </div>
+    ))}
+  </div>
+</section>

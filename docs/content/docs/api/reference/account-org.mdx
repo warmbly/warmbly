@@ -5,9 +5,9 @@ description: Authentication, sessions, your profile and security settings, organ
 
 This group covers everything tied to a human account and the workspace it belongs to: signing in, managing sessions, editing your profile and security settings (notification preferences, two-factor authentication, passkeys), running an organization (members, invitations, custom roles), grouping members into teams, and billing.
 
-Almost every endpoint here is session only. They depend on a human-bound JWT and are never reachable with an API key. The two exceptions are the team endpoints, which accept either a JWT or an API key, and the public auth endpoints (login, register, refresh, password reset, passkey login, 2FA verify), which carry no session at all because they exist to create one. Each endpoint below states its auth explicitly.
+Almost every endpoint here is session only. They depend on a human-bound JWT and are never reachable with an API key. The exceptions are members, custom roles and invitations (under `READ_TEAM` and `MANAGE_TEAM`), the CRM team endpoints, which accept either a JWT or an API key, and the public auth endpoints (login, register, refresh, password reset, passkey login, 2FA verify), which carry no session at all because they exist to create one. Each endpoint below states its auth explicitly.
 
-All error responses use the shared envelope (`error`, `message`, `code`, `request_id`). See [Error codes](/api/error-codes/).
+All error responses use the shared envelope (`error`, `message`, `code`, `request_id`). See [Error codes](../error-codes.mdx).
 
 ## Authentication
 
@@ -29,6 +29,7 @@ Auth: public (not available to API keys).
 | `password` | string | yes | Account password. |
 | `turnstile` | string | yes, unless `app_attest` is sent | Cloudflare Turnstile token. |
 | `app_attest` | object | no | The native app's [App Attest proof](#app-attest-native-apps), sent instead of `turnstile`. |
+| `supports_password_change` | boolean | no | Sent by the iOS app to say it can take a `password_change_required` answer. |
 
 ```json
 {
@@ -46,7 +47,7 @@ Auth: public (not available to API keys).
 }
 ```
 
-When the password is an [issued initial password](/development/accounts-and-access/#initial-passwords), no code is sent and no session exists yet. The response asks for a new password instead:
+When the password is an [issued initial password](../../development/accounts-and-access.mdx#initial-passwords), no code is sent and no session exists yet. The response asks for a new password instead:
 
 ```json
 {
@@ -56,6 +57,8 @@ When the password is an [issued initial password](/development/accounts-and-acce
   "expires_in": 600
 }
 ```
+
+The iOS app takes this step when it sends `supports_password_change: true`. An earlier app build, which does not send it, is answered `initial_password_web_only` instead, so its holder finishes the first sign-in on the web. Browsers and API clients always get the step above.
 
 ### Choose a password after an issued one
 
@@ -71,7 +74,7 @@ Auth: public (not available to API keys).
 | `password` | string | yes | The new password. The usual rules apply (8 to 128 characters, not on the breached list), and the issued password itself is refused with `password_reused`. |
 | `device_token` | string | no | The remembered-browser token, as sent to `/auth/login`. |
 
-A token that is unknown, expired or already used, or whose issued password has run out, answers `password_change_expired`. See [password refusals](/api/error-codes/#password-refusals).
+A token that is unknown, expired or already used, or whose issued password has run out, answers `password_change_expired`. See [password refusals](../error-codes.mdx#password-refusals).
 
 ### Confirm login
 
@@ -151,7 +154,7 @@ Same shape as `/auth/login`: `email`, `password`, and `turnstile` or `app_attest
 
 `POST /auth/register/confirm`
 
-Confirms the emailed code, creates the account and signs it in: the response is the same shape as a completed `/auth/login` (a `token` pair, or a `two_fa_required` challenge), so the client lands in the dashboard without a second sign-in. `/auth/register` itself returns that shape directly when the deployment does not require email verification. An address that already has an account is refused with `409` `conflict` (see [error codes](/api/error-codes/#409-conflict)).
+Confirms the emailed code, creates the account and signs it in: the response is the same shape as a completed `/auth/login` (a `token` pair, or a `two_fa_required` challenge), so the client lands in the dashboard without a second sign-in. `/auth/register` itself returns that shape directly when the deployment does not require email verification. An address that already has an account is refused with `409` `conflict` (see [error codes](../error-codes.mdx#409-conflict)).
 
 Auth: public (not available to API keys).
 
@@ -338,7 +341,7 @@ Apple and Google both return a token pair (same shape as the login confirm succe
 
 ### App Attest (native apps)
 
-The iOS app proves it is a genuine copy of the app with Apple App Attest, and that proof stands in for the captcha on the captcha-gated calls. Browsers keep sending a Turnstile token. Both endpoints below are public, unavailable to API keys, and share their own per-IP budget (`APP_ATTEST_IP_RATE_LIMIT`, 300 per 15 minutes by default) separate from the one on the rest of `/auth`. When the instance has App Attest off they answer `404` with code [`app_attest_unavailable`](/api/error-codes/#app-attest-refusals). `GET /auth/config` reports whether it is on in `app_attest`.
+The iOS app proves it is a genuine copy of the app with Apple App Attest, and that proof stands in for the captcha on the captcha-gated calls. Browsers keep sending a Turnstile token. Both endpoints below are public, unavailable to API keys, and share their own per-IP budget (`APP_ATTEST_IP_RATE_LIMIT`, 300 per 15 minutes by default) separate from the one on the rest of `/auth`. When the instance has App Attest off they answer `404` with code [`app_attest_unavailable`](../error-codes.mdx#app-attest-refusals). `GET /auth/config` reports whether it is on in `app_attest`.
 
 | Endpoint | Body | Purpose |
 |----------|------|---------|
@@ -377,7 +380,7 @@ warmbly-app-attest/v1
 
 `<action>` names the call: `login`, `register`, `reset_password` or `reset_password_confirm`. A proof made for one call does not verify on another. Each challenge is spent by the first call that presents it, and the assertion's counter must be higher than the last one the key presented. Each registered key also has its own budget of 30 protected calls per hour; past it the call answers `400` with the message `Too many attempts, please try again later.`, the same answer as the other sign-in attempt budgets.
 
-A proof that does not verify answers [`app_attest_failed`](/api/error-codes/#app-attest-refusals). A key id this server has never registered answers `app_attest_key_unknown`: register the key again with a fresh challenge, then retry the call. When the deployment runs no captcha, neither `turnstile` nor `app_attest` is checked.
+A proof that does not verify answers [`app_attest_failed`](../error-codes.mdx#app-attest-refusals). A key id this server has never registered answers `app_attest_key_unknown`: register the key again with a fresh challenge, then retry the call. When the deployment runs no captcha, neither `turnstile` nor `app_attest` is checked.
 
 `GET /auth/config` carries `captcha` and `app_attest` together, and the app reads them as one decision: no captcha means nothing to send, a captcha with `app_attest` means the app sends a proof, and a captcha without `app_attest` means email and password sign-in is unavailable in the app. Sign in with Apple, Google and passkeys never need a captcha. The iOS simulator cannot use App Attest, so local development keeps using `TURNSTILE_BYPASS_TOKEN`, which is honoured only when `APP_ENV=dev`.
 
@@ -398,11 +401,11 @@ A browser cannot authenticate with the provider itself, so it is sent there and 
 
 The callback never returns a token. It hands the browser an opaque, single-use code with a 60 second lifetime and the client exchanges it over `POST`, so no token lands in a URL, browser history, `Referer` header or proxy log. The exchange returns a token pair, or a two-factor challenge when the account has TOTP enrolled.
 
-The exchange has a third outcome. A provider identity is bound to an account by its `(issuer, subject)` pair; the first sign-in with a new identity falls back to the verified email address to find an existing account. When that account has a password, the exchange returns `link_required: true` with a `pending_token` (ten minute lifetime), `link_email` and `link_provider`, and nothing is linked and no session exists yet. The client asks for the account's password and posts it with the token to `POST /auth/sso/link`; a correct password attaches the identity and returns the session, so every later sign-in with that provider resolves directly. When the account has TOTP enrolled the answer is a two-factor challenge instead, and the identity is attached only once `POST /auth/2fa/verify` passes. A wrong password is refused with the same `Invalid email or password.` as sign-in and counts against the same per-address budget; three wrong answers, or ten minutes, end the challenge with [`sso_link_expired`](/api/error-codes/) and the sign-in starts over. An account with no password (one created through a provider or an invitation) has nothing to ask for and links on the first sign-in. The native `POST /auth/google` and `POST /auth/apple` return the same `link_required` result and complete through the same endpoint.
+The exchange has a third outcome. A provider identity is bound to an account by its `(issuer, subject)` pair; the first sign-in with a new identity falls back to the verified email address to find an existing account. When that account has a password, the exchange returns `link_required: true` with a `pending_token` (ten minute lifetime), `link_email` and `link_provider`, and nothing is linked and no session exists yet. The client asks for the account's password and posts it with the token to `POST /auth/sso/link`; a correct password attaches the identity and returns the session, so every later sign-in with that provider resolves directly. When the account has TOTP enrolled the answer is a two-factor challenge instead, and the identity is attached only once `POST /auth/2fa/verify` passes. A wrong password is refused with the same `Invalid email or password.` as sign-in and counts against the same per-address budget; three wrong answers, or ten minutes, end the challenge with [`sso_link_expired`](../error-codes.mdx) and the sign-in starts over. An account with no password (one created through a provider or an invitation) has nothing to ask for and links on the first sign-in. The native `POST /auth/google` and `POST /auth/apple` return the same `link_required` result and complete through the same endpoint.
 
-The exchange also requires the `binding` secret that `begin` returned. A one-time `state` proves the callback answers a request this server made; it does not prove it answers one this browser made. Without the binding, someone could run the flow with their own provider account and send you the resulting link, signing you into their workspace. The binding never travels to the provider and never appears in a URL, so a forwarded link arrives without it and is refused with [`sso_wrong_browser`](/api/error-codes/).
+The exchange also requires the `binding` secret that `begin` returned. A one-time `state` proves the callback answers a request this server made; it does not prove it answers one this browser made. Without the binding, someone could run the flow with their own provider account and send you the resulting link, signing you into their workspace. The binding never travels to the provider and never appears in a URL, so a forwarded link arrives without it and is refused with [`sso_wrong_browser`](../error-codes.mdx).
 
-Redirect URIs are served by the API, not the dashboard: they default to `<API_PUBLIC_URL>/v1/auth/<provider>/callback` and that is the value to register at the provider. See [deployment](/development/deployment-guide/#sign-in-with-google-or-apple-optional).
+Redirect URIs are served by the API, not the dashboard: they default to `<API_PUBLIC_URL>/v1/auth/<provider>/callback` and that is the value to register at the provider. See [deployment](../../development/deployment-guide.mdx#sign-in-with-google-or-apple-optional).
 
 ## Sessions
 
@@ -688,6 +691,7 @@ Auth: Session only (not available to API keys).
 {
   "preferences": {
     "inbound_reply": { "enabled": false, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
+    "inbound_positive_reply": { "enabled": true, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
     "inbound_out_of_office": { "enabled": false, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
     "health_bounce": { "enabled": true, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
     "health_complaint": { "enabled": true, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
@@ -709,7 +713,7 @@ Auth: Session only (not available to API keys).
 
 `PUT /auth/me/notification-preferences`
 
-Replaces the caller's preferences. The full preferences object is sent under a `preferences` key and echoed back.
+Saves the caller's preferences. The preferences object is sent under a `preferences` key and the saved result is returned.
 
 Auth: Session only (not available to API keys).
 
@@ -717,12 +721,13 @@ Auth: Session only (not available to API keys).
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `preferences` | object | yes | The complete preferences object. Each category has `enabled` plus a `channels` object (`in_app`, `email`, `slack`, `push`), alongside `email_digest_minutes` (the email bundling window, `30` to `1440`). Categories absent from the request fall back to their defaults. |
+| `preferences` | object | yes | The preferences object. Each category has `enabled` plus a `channels` object (`in_app`, `email`, `slack`, `push`), alongside `email_digest_minutes` (the email bundling window, `30` to `1440`). A category or field absent from the request keeps its saved value, so a client that does not know a newer category never changes it. While `inbound_reply.enabled` is true, a positive reply is delivered under `inbound_reply` with its channels, whatever `inbound_positive_reply` is set to; `inbound_positive_reply` applies only while `inbound_reply` is off. |
 
 ```json
 {
   "preferences": {
     "inbound_reply": { "enabled": true, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
+    "inbound_positive_reply": { "enabled": true, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
     "inbound_out_of_office": { "enabled": false, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
     "health_bounce": { "enabled": true, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
     "health_complaint": { "enabled": true, "channels": { "in_app": true, "email": false, "slack": false, "push": true } },
@@ -742,7 +747,7 @@ Auth: Session only (not available to API keys).
 
 #### Response
 
-The same `{ "preferences": { ... } }` object that was sent.
+The saved `{ "preferences": { ... } }` object: what was sent, merged over the values already saved for anything the request left out.
 
 ### List notifications
 
@@ -1154,7 +1159,7 @@ Auth: Session only (not available to API keys).
 
 ## Organizations
 
-The organization is the workspace tenant. These endpoints handle creating and switching workspaces, the current workspace and its limits, members, custom roles, invitations, ownership transfer, avatar, and the workspace danger zone. All of `/organization/*` is session only. Mutations are gated by the caller's organization role, noted per endpoint.
+The organization is the workspace tenant. These endpoints handle creating and switching workspaces, the current workspace and its limits, members, custom roles, invitations, ownership transfer, avatar, and the workspace danger zone. Members, custom roles and invitations also accept an API key: listing members and roles takes `READ_TEAM`, and changing them takes `MANAGE_TEAM`, which works only while the member who created the key holds `manage_team`. No OAuth app and no agency key can hold `MANAGE_TEAM`. Every other `/organization/*` route is session only. Mutations are gated by the caller's organization role, noted per endpoint. See [team](../endpoints.mdx#team).
 
 ### Get the workspace sending posture
 
@@ -1182,7 +1187,7 @@ Auth: Session only (not available to API keys).
 }
 ```
 
-The detector evidence behind a posture is deliberately not returned. It is operator-facing, and handing an actor the exact signals that flagged them is a map for evading the next check. What each state means, and which signals can reach it, is described in [workspace sending posture](/guides/deliverability/).
+The detector evidence behind a posture is deliberately not returned. It is operator-facing, and handing an actor the exact signals that flagged them is a map for evading the next check. What each state means, and which signals can reach it, is described in [workspace sending posture](../../guides/deliverability.mdx).
 
 ### Create an organization
 
@@ -1341,7 +1346,7 @@ The updated organization object.
 
 `GET /organization/current/limits`
 
-Returns the current organization's plan-resolved limits and current usage counts.
+Returns the current organization's plan-resolved limits and current usage counts. `max_contacts` is the ceiling every contact write enforces against `total_contacts`: an approved limit increase, else the plan's, else the product cap. On a self-hosted instance it is absent, meaning no ceiling, unless an operator set a contact limit for the workspace.
 
 Auth: Session only (not available to API keys). Requires a selected organization.
 
@@ -1353,6 +1358,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
     "max_campaigns": 50,
     "max_team_members": 10,
     "max_email_accounts": 25,
+    "max_contacts": 25000,
     "daily_campaign_limit": 500
   },
   "counts": {
@@ -1372,7 +1378,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
 
 Returns the current organization's members, each hydrated with the user's email, display name, role, and effective permission bitmask.
 
-Auth: Session only (not available to API keys). Requires a selected organization.
+Auth: Session or API key. **Scope** `READ_TEAM`. Requires a selected organization.
 
 #### Response
 
@@ -1401,7 +1407,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
 
 Invites an email to the organization and emails an accept link. The invitee lands in the given role set. Returns `201 Created`.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 #### Request body
 
@@ -1442,7 +1448,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Replaces a member's assigned role set. Returns the updated member.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1469,7 +1475,7 @@ The updated member object (same shape as a list-members entry).
 
 Removes a member from the organization. The member's sessions stop selecting it at once, so their next request that needs a workspace answers `400` until they switch to another one. Every OAuth app authorization the member granted in the workspace is revoked. API keys stay, because they belong to the workspace rather than to the member who created them.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1487,7 +1493,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Returns the organization's custom roles (named permission sets). Listing is open to every member so role chips render on the roster.
 
-Auth: Session only (not available to API keys). Requires a selected organization.
+Auth: Session or API key. **Scope** `READ_TEAM`. Requires a selected organization.
 
 #### Response
 
@@ -1501,6 +1507,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
       "description": "Run campaigns, view contacts",
       "color": "#22c55e",
       "permissions": 4352,
+      "acts_in_scope": false,
       "member_count": 4,
       "created_at": "2026-05-01T09:00:00Z",
       "updated_at": "2026-06-01T09:00:00Z"
@@ -1515,7 +1522,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
 
 Creates a custom role. Returns `201 Created` with the role.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 #### Request body
 
@@ -1525,6 +1532,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 | `description` | string | no | Role description. |
 | `color` | string | no | Hex color for the chip. |
 | `permissions` | int | no | Organization permission bitmask granted by the role. |
+| `acts_in_scope` | bool | no | Lets a member restricted to [selected resources](../../guides/team-roles.mdx#client-roles) act with the role's `access_unibox`, `manage_campaigns` and `send_campaigns` inside their grants. Defaults to `false`, which keeps such a member read-only. |
 
 ```json
 {
@@ -1541,7 +1549,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Edits a custom role. Edits propagate to every member assigned to it (permission readers stay JOIN-free).
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1557,6 +1565,7 @@ All fields optional; nil fields are left untouched.
 | `description` | string | no | New description. |
 | `color` | string | no | New chip color. |
 | `permissions` | int | no | New permission bitmask. |
+| `acts_in_scope` | bool | no | Whether restricted members act with the role inside their grants. Changing it needs every permission the role grants. |
 
 ### Delete a custom role
 
@@ -1564,7 +1573,7 @@ All fields optional; nil fields are left untouched.
 
 Removes a custom role. Returns `204 No Content`.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1576,7 +1585,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Returns the organization's outstanding invitations.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`.
 
 #### Response
 
@@ -1603,7 +1612,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Cancels a pending invitation.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1621,7 +1630,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Mints a shareable accept token for a pending invitation so a team manager can copy a real accept link. Invitation tokens are stored only as digests, so each call issues a new link token and the previously copied link stops working; the emailed link keeps working alongside it.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1637,9 +1646,9 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 `POST /organization/transfer-ownership`
 
-Transfers organization ownership to another member.
+Transfers organization ownership to another member. The caller must be the current owner and becomes an Admin; the new owner's roles and restricted access are cleared.
 
-Auth: Session only (not available to API keys). **Org permission** `transfer_ownership`.
+Auth: Session only (not available to API keys). **Org permission** `transfer_ownership`. Requires a recent confirmation (`POST /auth/reauth`); without one it answers `403 reauth_required`.
 
 #### Request body
 
@@ -1656,6 +1665,14 @@ Auth: Session only (not available to API keys). **Org permission** `transfer_own
 ```json
 { "message": "ownership transferred" }
 ```
+
+#### Errors
+
+| Status | When |
+|--------|------|
+| `400` | `new_owner_user_id` is the caller, or is not a member of the organization. |
+| `403` | The caller is not the organization's owner. |
+| `409` | The member's account is scheduled for deletion or suspended. |
 
 ### Upload organization avatar
 
@@ -1877,7 +1894,7 @@ Exactly one of `token` or `invitation_id` is required.
 
 ## Teams
 
-Teams group existing organization members under a named, color-tagged label (used for CRM ownership and routing). Unlike the rest of this group, the team endpoints accept either a JWT or an API key, and all require a selected organization. Reads map to the CRM read scope and writes to the CRM write scope.
+Teams group existing organization members under a named, color-tagged label (used for CRM ownership and routing). The team endpoints accept either a JWT or an API key, and all require a selected organization. Reads map to the CRM read scope and writes to the CRM write scope.
 
 ### List teams
 
@@ -2132,7 +2149,7 @@ The price must belong to a public plan, or to a private plan the workspace holds
 
 `GET /subscription/offers`
 
-Lists the private plans Warmbly has offered this workspace and that are still open. See [plans offered to a workspace](/guides/billing/#plans-offered-to-a-workspace).
+Lists the private plans Warmbly has offered this workspace and that are still open. See [plans offered to a workspace](../../guides/billing.mdx#plans-offered-to-a-workspace).
 
 Auth: Session only (not available to API keys). Requires a selected organization.
 
@@ -2351,17 +2368,158 @@ Auth: Session only (not available to API keys).
 }
 ```
 
-### Promo codes and referrals
+<a id="promo-codes-and-referrals"></a>
 
-All session only, requiring org permission `manage_billing` and a selected organization. See the [referral program guide](/guides/referral-program/) for the product rules.
+### Promo codes
+
+Session only, requiring org permission `manage_billing` and a selected organization.
 
 | Endpoint | Returns |
 |----------|---------|
 | `GET /subscription/discounts` | The org's promo-code redemption history (`code`, `type`, `percent_off`, `duration`, `redeemed_at`). |
-| `GET /subscription/referral` | The org's referral status and code. |
-| `POST /subscription/referral` | Creates the org's referral code. |
-| `GET /subscription/referral/attributions` | One row per referred signup. `status` is `pending` (signed up, not yet paid), `qualified` (reached a paid checkout), `rewarded`, or `void` (clawback, self-referral, or cap). `reward_cents` is integer cents. |
-| `GET /subscription/referral/earnings` | The reward ledger. `amount_cents` is positive for a reward, negative for a clawback within the 30-day window; `reason` is `referral_reward` or `referral_clawback:<cause>`; `balance_after_cents` is the running balance. |
+
+### Balance and usage
+
+The workspace balance in US dollars: the plan's monthly allowance plus money the workspace added, charged for actual usage. All session only, requiring org permission `manage_billing` and a selected organization; adding money, saving a card and changing automatic reload also need a [recent confirmation](../endpoints.mdx#actions-that-need-a-recent-confirmation). See the [Balance and usage guide](../../guides/ai-credits.mdx) for the product rules. On a deployment with `BILLING_PROVIDER=none` the balance is bypassed: `GET /subscription/balance` answers `{"unlimited": true}` and every credits endpoint reports `unlimited: true` with zero amounts.
+
+#### Get the balance
+
+`GET /subscription/balance`
+
+`burn` is included only with `?include=burn`, because it sums a month of the ledger; the example below asks for it.
+
+```json
+{
+  "unlimited": false,
+  "balance_usd": 21.4375,
+  "monthly_usd": 6.4375,
+  "purchased_usd": 15,
+  "monthly_allowance_usd": 15,
+  "monthly_used_usd": 8.5625,
+  "next_reset_at": "2026-12-01T00:00:00Z",
+  "low_balance_usd": 0.5,
+  "payment_method": { "brand": "visa", "last4": "4242", "exp_month": 8, "exp_year": 2028 },
+  "charge_in_progress": false,
+  "auto_reload": {
+    "enabled": true,
+    "threshold_usd": 5,
+    "amount_usd": 25,
+    "monthly_limit_usd": 250,
+    "reloaded_this_month_usd": 25,
+    "last_reload": { "amount_usd": 25, "at": "2026-11-03T14:12:09Z" },
+    "retry_at": null,
+    "retry_reason": null,
+    "failure_code": null,
+    "failed_at": null
+  },
+  "top_up": { "min_usd": 5, "max_usd": 5000, "presets_usd": [10, 25, 50, 100, 250], "default_usd": 25, "fee_bps": 300 },
+  "burn": {
+    "per_day_usd": 1.12,
+    "mailboxes_per_day_usd": 0.3,
+    "renewals_per_day_usd": 0.62,
+    "ai_per_day_usd": 0.2,
+    "mailboxes_monthly_usd": 9,
+    "renewals_due_usd": 11.17,
+    "billing_day": 17
+  }
+}
+```
+
+`burn` is what the balance pays for a day, for a "lasts about N days" estimate: a month of [bought mailboxes](../../guides/buy-mailboxes.mdx) over 30 days, each auto-renewing domain charged in the next 60 days over the days until its charge, and the average daily AI spend over the last 30 days. `billing_day` is the day of the month the mailboxes are billed, `null` before the first one.
+
+`payment_method` is `null` with no saved card. `retry_at` and `retry_reason` are set while a declined automatic reload waits for its next try (1, 6 and 18 hours after the attempts before it). `failure_code` and `failed_at` record why automatic reload last turned itself off: `card_declined`, `authentication_required`, `no_payment_method`, `payment_failed`, or `unavailable` when Stripe could not be reached after 8 tries. A reload waiting for its next try is canceled when automatic reload is turned off or the balance is back above `threshold_usd`.
+
+#### Add money on the saved card
+
+`POST /subscription/balance/top-up`
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `amount_usd` | number | yes | From `5` to `5000`, rounded to whole cents. |
+
+Charges the saved card now, billed as a Stripe invoice, and answers `200` with `{"status": "paid", "amount_usd": 25, "charged_usd": 25.75, "balance_usd": 46.4375, "charge_in_progress": false}`. The card is charged `amount_usd` plus the processing fee of `top_up.fee_bps` basis points (3%), rounded half up to the cent and billed as its own invoice line; `amount_usd` is what the balance gains and `charged_usd` what the card paid. While the payment is still going through (the card network has not confirmed, or Stripe did not answer and Warmbly retries it in the background) it answers `202` with `status` `processing` and `charge_in_progress` `true`; the money is added when the payment lands. Needs an active paid plan (`403` otherwise). Send an `Idempotency-Key` to retry the call safely; without one, a retry while the first payment is pending answers `409` `charge_in_progress` rather than charging twice.
+
+| Status | Code | Meaning |
+|--------|------|---------|
+| `402` | `card_declined`, `authentication_required`, `payment_failed` | The card was not charged. Offer `POST /subscription/balance/checkout` instead. |
+| `409` | `payment_method_required` | No saved card. |
+| `409` | `charge_in_progress` | Another payment is still going through. |
+
+#### Add money through Checkout
+
+`POST /subscription/balance/checkout`
+
+Takes the same `amount_usd` and returns `{"session_id": "cs_...", "checkout_url": "https://checkout.stripe.com/..."}`. Checkout shows the amount and the 3% processing fee as two lines, and the balance gains `amount_usd`. Checkout saves the card for later one-click payments. The money is added when Stripe confirms the payment, in the webhook, exactly once.
+
+#### Save or replace the card
+
+`POST /subscription/balance/payment-method`
+
+No body. Returns a Checkout `checkout_url` in setup mode, which saves a card without charging it.
+
+#### Save a card in the page
+
+`POST /subscription/balance/setup-intent`
+
+No body. Returns `{"client_secret": "seti_..._secret_...", "publishable_key": "pk_..."}`: a Stripe SetupIntent on the workspace's customer, card only, for off-session charges. Confirm it with Stripe.js (`stripe.confirmSetup`), which runs any 3-D Secure check in the page; the card is saved without a charge. A workspace with no Stripe customer yet gets one. `409` when the workspace has no billing account at all, in which case use `POST /subscription/balance/payment-method`.
+
+#### Make a saved card the default
+
+`POST /subscription/balance/setup-intent/default`
+
+`{"setup_intent_id": "seti_..."}`. Makes the card a confirmed SetupIntent from `POST /subscription/balance/setup-intent` saved the workspace's default, so the next top-up, automatic reload or store charge uses it, including when it replaces an older card. Call it after `stripe.confirmSetup` succeeds and before charging. Answers `204`. `404` when the SetupIntent is not on the workspace's Stripe customer, `409` while it has not succeeded. Setting the same default again changes nothing, so a retry is safe.
+
+#### Change automatic reload
+
+`PATCH /subscription/balance/auto-reload`
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `enabled` | boolean | yes | Turns automatic reload on or off. Turning it on needs a saved card and an active paid plan. |
+| `threshold_usd` | number | yes | Reload when the balance falls below this, `0.01` to `1000`. |
+| `amount_usd` | number | yes | What each reload adds, `5` to `5000`, more than `threshold_usd`. Each reload charges it plus the 3% processing fee. |
+| `monthly_limit_usd` | number | yes | The most reloaded in a calendar month (added to the balance, the fee not counted), at least `amount_usd` and at most `50000`. |
+
+Answers with the body of `GET /subscription/balance`. Refusals: `422` `recharge_too_small` (the amount is not above the threshold), `422` `monthly_limit_too_small` (the limit is below one reload or above the maximum), `409` `payment_method_required`.
+
+#### List invoices
+
+`GET /subscription/balance/invoices`
+
+The latest Stripe invoices for the workspace, newest first, subscription and balance alike.
+
+```json
+{
+  "data": [
+    {
+      "id": "in_...",
+      "number": "ABCD-0012",
+      "kind": "auto_reload",
+      "status": "paid",
+      "amount_cents": 2500,
+      "currency": "usd",
+      "created_at": "2026-11-03T14:12:09Z",
+      "hosted_url": "https://invoice.stripe.com/...",
+      "pdf_url": "https://pay.stripe.com/invoice/.../pdf"
+    }
+  ]
+}
+```
+
+`kind` is `subscription`, `top_up` or `auto_reload`.
+
+#### Credits endpoints
+
+The endpoints from before the dollar balance remain and carry dollar figures next to their legacy credit fields, which older clients read:
+
+| Endpoint | Dollar fields |
+|----------|---------------|
+| `GET /subscription/credits` | `balance_usd`, `monthly_usd`, `purchased_usd`, `monthly_allowance_usd`, `total_purchased_usd` |
+| `GET /subscription/credits/transactions` | Per row: `amount_usd` (negative for a charge), `cost_usd` (the provider price before the markup), `input_tokens`, `output_tokens`, `quantity` (units such as web searches), `balance_after_usd`, `monthly_after_usd`, `purchased_after_usd`, `purchased_delta_usd`. Keyset paginated with an opaque `cursor`. |
+| `GET /subscription/credits/usage?days=30` | `spent_today_usd`, `spent_week_usd`, `spent_month_usd`, `limit_daily_usd`, `limit_weekly_usd`, `limit_monthly_usd`, and `amount_usd` on each `series`, `by_reason` and `by_model` entry. `days` is 1 to 90. |
+| `GET` and `PATCH /subscription/credits/settings` | `spend_limit_daily_usd`, `spend_limit_weekly_usd`, `spend_limit_monthly_usd`, `member_limit_daily_usd`, `member_limit_weekly_usd`, `member_limit_monthly_usd`, `low_balance_usd`, `ai_overage_enabled` (whether AI may use money the workspace added once the plan's included usage is spent; default `true`), `ai_overage_monthly_limit_usd` and `ai_overage_monthly_limit_micros` (the most AI may take from that money per calendar month, UTC; `null` is no cap; the `PATCH` accepts either, micros first), and read-only `auto_reload_enabled`. A spend limit left out of the `PATCH` body is removed; the two `ai_overage_*` fields left out are kept, and a `null` limit removes it. |
+
+`POST /subscription/credits/checkout`, which bought a fixed credit pack, is removed.
 
 ## Reference data
 
@@ -2395,6 +2553,6 @@ Auth: any authenticated caller (JWT or API key).
 
 ## See also
 
-- [Authentication](/api/authentication/)
-- [Permissions reference](/api/permissions/)
-- [Error codes](/api/error-codes/)
+- [Authentication](../authentication.mdx)
+- [Permissions reference](../permissions.mdx)
+- [Error codes](../error-codes.mdx)

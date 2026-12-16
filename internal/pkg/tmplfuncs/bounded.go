@@ -104,9 +104,7 @@ var boundedBuiltins = template.FuncMap{
 		}
 		return bounded(size, func() string { return fmt.Sprintf(format, args...) })
 	},
-	"print": func(args ...any) (string, error) {
-		return bounded(argsSize(args), func() string { return fmt.Sprint(args...) })
-	},
+	"print": Sprint,
 	"println": func(args ...any) (string, error) {
 		return bounded(argsSize(args)+1, func() string { return fmt.Sprintln(args...) })
 	},
@@ -119,6 +117,11 @@ var boundedBuiltins = template.FuncMap{
 	"urlquery": func(args ...any) (string, error) {
 		return bounded(argsSize(args), func() string { return template.URLQueryEscaper(args...) })
 	},
+}
+
+// Sprint is the print builtin: fmt.Sprint, refused past MaxOutput.
+func Sprint(args ...any) (string, error) {
+	return bounded(argsSize(args), func() string { return fmt.Sprint(args...) })
 }
 
 // boundedJoin is strings.Join over a list, refused past MaxOutput.

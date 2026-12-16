@@ -3,6 +3,13 @@ export function isValidCampaignDailyLimit(value: number, savedValue?: number): b
     return Number.isInteger(value) && ((value >= 3 && value <= 5000) || (value <= 0 && value === savedValue));
 }
 
+/** Which mailbox a lead's follow-ups leave from: the one that sent the first
+ *  email, another on its domain, or any mailbox rotation picks. */
+export type FollowUpSender = 'same' | 'same_domain' | 'rotate';
+
+/** campaign reads the schedule in the campaign's timezone; recipient in each lead's. */
+export type TimezoneMode = 'campaign' | 'recipient';
+
 export default interface Campaign {
     id: string;
 
@@ -11,6 +18,8 @@ export default interface Campaign {
     status: string;
 
     stop_on_reply: boolean;
+    stop_on_meeting: boolean;
+    stop_on_company_reply: boolean;
     open_tracking: boolean;
     link_tracking: boolean;
     text_only: boolean;
@@ -29,6 +38,8 @@ export default interface Campaign {
     timezone: string;
     /** The zone actually in use: timezone when set, else the workspace's, else UTC. Read-only. */
     effective_timezone?: string;
+    /** Whose clock the schedule is read on: the campaign's, or each lead's own ("recipient"). */
+    timezone_mode: TimezoneMode;
     days: number;
     start_time: string;
     end_time: string;
@@ -53,6 +64,8 @@ export default interface Campaign {
     // "explicit" uses the campaign's sender pool (edited via the senders endpoint).
     sender_strategy: 'tags' | 'explicit';
     rotation_mode: 'weighted' | 'round_robin' | 'least_recently_used';
+    // Which mailbox a lead's follow-ups leave from.
+    follow_up_sender: FollowUpSender;
     senders?: CampaignSender[];
 
     // Per-campaign daily ramp-up. ramp_level/ramp_level_date are server-managed.
@@ -62,6 +75,11 @@ export default interface Campaign {
     ramp_ceiling: number;
     ramp_level: number;
     ramp_level_date?: Date | null;
+    // Mailboxes leaving warmup earn volume from replies. Absent from an older backend, which means on.
+    warmup_graduation?: boolean;
+    // Each new lead waits for a member to approve its first email. Changed through
+    // the Review tab (PUT /campaigns/:id/review). Absent from an older backend, which means off.
+    review_leads?: boolean;
 
     // Match the sending mailbox provider to the recipient's provider.
     esp_match_mode: 'off' | 'prefer' | 'strict';
@@ -73,6 +91,13 @@ export default interface Campaign {
     // Delay before a contact's FIRST email, in minutes, counted from when they
     // entered the campaign. 0 sends it as soon as the schedule allows.
     entry_delay_minutes: number;
+
+    // Social accounts (any channel) that run the campaign's social steps.
+    social_account_ids?: string[];
+    // Leads with no handle on a channel the campaign's social steps use, who skip or leave at those steps.
+    social_missing_handle_count?: number;
+    /** Set on a single-campaign read: true once a step has been sent, when steps can no longer be reordered. */
+    step_order_locked?: boolean;
 
     // Keep running for new leads: out of leads, the campaign waits (idle_since
     // set) instead of finishing. Linking a segment turns it on.

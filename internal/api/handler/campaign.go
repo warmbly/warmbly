@@ -203,8 +203,12 @@ func (h *Handler) GetCampaign(c *gin.Context) {
 		errx.JSON(c, err)
 		return
 	}
+	// A failed read leaves the field out; the reorder itself still refuses.
+	if locked, lerr := h.SequenceService.OrderLocked(c.Request.Context(), orgID.String(), id); lerr == nil {
+		resp.StepOrderLocked = &locked
+	}
 
-	c.JSON(http.StatusOK, resp)
+	c.JSON(http.StatusOK, h.withSocial(c, *orgID, resp))
 }
 
 func (h *Handler) SearchCampaigns(c *gin.Context) {
@@ -286,6 +290,14 @@ func (h *Handler) UpdateCampaign(c *gin.Context) {
 
 	if err := c.ShouldBindJSON(&data); err != nil {
 		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+	if xerr := restrictedCampaignUpdateAllowed(c, &data); xerr != nil {
+		errx.JSON(c, xerr)
+		return
+	}
+	if xerr := h.restrictedPoolAllowed(c, *orgID, id); xerr != nil {
+		errx.JSON(c, xerr)
 		return
 	}
 	if xerr := poolStrategyAllowed(c, data.SenderStrategy, data.EmailTags != nil); xerr != nil {
@@ -502,6 +514,26 @@ func (h *Handler) GetCampaignSendPlan(c *gin.Context) {
 	c.JSON(http.StatusOK, plan)
 }
 
+// GetCampaignLeadTimezones counts a campaign's leads by the timezone their
+// records resolve to. GET /campaigns/:id/lead-timezones
+func (h *Handler) GetCampaignLeadTimezones(c *gin.Context) {
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.JSON(c, errx.ErrNoOrganization)
+		return
+	}
+	if _, err := uuid.Parse(c.Param("id")); err != nil {
+		errx.JSON(c, errx.ErrNotFound)
+		return
+	}
+	out, xerr := h.CampaignService.LeadTimezones(c.Request.Context(), *orgID, c.Param("id"))
+	if xerr != nil {
+		errx.JSON(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
 // ListCampaignSenders returns a campaign's explicit sender pool.
 // GET /campaigns/:id/senders
 func (h *Handler) ListCampaignSenders(c *gin.Context) {
@@ -524,6 +556,10 @@ func (h *Handler) ListCampaignSenders(c *gin.Context) {
 var errPoolNeedsExplicitSenders = errx.NewWithIdentifier(errx.Forbidden, apiKeyMailboxLimited,
 	"This API key is limited to some mailboxes, so its campaigns must use an explicit sender list (sender_strategy \"explicit\") of those mailboxes.")
 
+// errMemberPoolNotGranted refuses a restricted member a start that would send from a mailbox outside their grants.
+var errMemberPoolNotGranted = errx.NewWithIdentifier(errx.Forbidden, middleware.MemberAccessRestricted,
+	"This campaign can only be started by you when every sender is one of the mailboxes shared with you, listed explicitly.")
+
 // poolStrategyAllowed refuses a tag-resolved pool to a mailbox-limited key.
 func poolStrategyAllowed(c *gin.Context, strategy *string, tagsChanged bool) *errx.Error {
 	if !keyMailboxLimited(c) {
@@ -540,12 +576,17 @@ func (h *Handler) campaignPoolAllowed(c *gin.Context, orgID uuid.UUID, id string
 	if !keyMailboxLimited(c) {
 		return nil
 	}
+	refused := errPoolNeedsExplicitSenders
+	if middleware.IsScopeRestricted(c) {
+		refused = errMemberPoolNotGranted
+	}
 	camp, xerr := h.CampaignService.Get(c.Request.Context(), orgID.String(), id)
 	if xerr != nil {
 		return xerr
 	}
-	if camp.SenderStrategy != "explicit" {
-		return errPoolNeedsExplicitSenders
+	// An explicit pool still sends from tag-resolved mailboxes, so a pool with tags is never fully known here.
+	if camp.SenderStrategy != "explicit" || len(camp.EmailTags) > 0 {
+		return refused
 	}
 	senders, xerr := h.CampaignService.ListCampaignSenders(c.Request.Context(), orgID, id)
 	if xerr != nil {
@@ -553,6 +594,9 @@ func (h *Handler) campaignPoolAllowed(c *gin.Context, orgID uuid.UUID, id string
 	}
 	for _, s := range senders {
 		if xerr := mailboxAllowed(c, s.EmailAccountID); xerr != nil {
+			if middleware.IsScopeRestricted(c) {
+				return refused
+			}
 			return xerr
 		}
 	}

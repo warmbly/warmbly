@@ -3,7 +3,32 @@ const assert = require("node:assert/strict");
 const { mkdtempSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
-const { configuration, deploy, runTask, compareTags, parseRef } = require("./aws-deploy.cjs");
+const { configuration, deploy, runTask, compareTags, parseRef, same, ATTACHMENT_PROXY, ATTACHMENT_PROXY_TAG } = require("./aws-deploy.cjs");
+
+test("definition equality compares named bindings while preserving every value and command order", () => {
+  const base = { family: "fixture", containerDefinitions: [{ name: "backend", image: "fixture@sha256:fixed",
+    command: ["serve", "--tls"], environment: [{ name: "TLS_ONLY", value: "true" }, { name: "REGION", value: "fixture" }],
+    secrets: [{ name: "PRIMARY_DB", valueFrom: "database:version-one" }, { name: "AUTH_SECRET", valueFrom: "auth:version-one" }] }] };
+  const reordered = structuredClone(base);
+  reordered.containerDefinitions[0].environment.reverse();
+  reordered.containerDefinitions[0].secrets.reverse();
+  reordered.containerDefinitions[0].environment = reordered.containerDefinitions[0].environment.map(({ name, value }) => ({ value, name }));
+  assert.ok(same(base, reordered));
+  for (const mutate of [
+    (c) => { c.environment[0].value = "false"; },
+    (c) => { c.environment[0].name = "OTHER"; },
+    (c) => { c.environment.pop(); },
+    (c) => { c.environment.push({ ...c.environment[0] }); },
+    (c) => { c.secrets[0].valueFrom = "database:version-two"; },
+    (c) => { c.secrets.pop(); },
+    (c) => { c.command.reverse(); },
+    (c) => { c.image = "other@sha256:fixed"; },
+  ]) {
+    const changed = structuredClone(base);
+    mutate(changed.containerDefinitions[0]);
+    assert.equal(same(base, changed), false);
+  }
+});
 
 const root = "arn:aws:ecs:us-east-1:000000000000:";
 const registry = "ghcr.io/warmbly/warmbly";
@@ -178,6 +203,56 @@ test("a release renders from the latest revision, swaps variant digests and carr
   }
 });
 
+function manageAttachments(f, revision, value) {
+  const arn = `${root}task-definition/fixture-backend:${revision}`;
+  f.defs[arn].containerDefinitions[0].environment.push({ name: ATTACHMENT_PROXY, value });
+  f.tagsOf[arn].push({ key: ATTACHMENT_PROXY_TAG, value });
+}
+
+for (const mode of ["deploy", "refresh-secrets"]) test(`${mode} preserves the live managed attachment setting`, async () => {
+  const f = fixture();
+  manageAttachments(f, 1, "true");
+  await run(f, config({ DEPLOY_MODE: mode }));
+  const backend = registered(f).find((r) => r.family === "fixture-backend");
+  assert.deepEqual(backend.containerDefinitions[0].environment.filter((e) => e.name === ATTACHMENT_PROXY), [{ name: ATTACHMENT_PROXY, value: "true" }]);
+  assert.equal(backend.tags.find((t) => t.key === ATTACHMENT_PROXY_TAG).value, "true");
+  assert.ok(registered(f).filter((r) => r.family !== "fixture-backend").every((r) => !r.tags.some((t) => t.key === ATTACHMENT_PROXY_TAG)));
+});
+
+test("an explicit Terraform attachment value takes ownership", async () => {
+  const f = fixture();
+  manageAttachments(f, 1, "true");
+  f.defs[`${root}task-definition/fixture-backend:2`].containerDefinitions[0].environment.push({ name: ATTACHMENT_PROXY, value: "false" });
+  await run(f, config());
+  const backend = registered(f).find((r) => r.family === "fixture-backend");
+  assert.equal(backend.containerDefinitions[0].environment.find((e) => e.name === ATTACHMENT_PROXY).value, "false");
+  assert.ok(!backend.tags.some((t) => t.key === ATTACHMENT_PROXY_TAG));
+});
+
+test("an attachment configuration prepared but never activated is not adopted by a release", async () => {
+  const f = fixture();
+  manageAttachments(f, 2, "true");
+  await run(f, config());
+  const backend = registered(f).find((r) => r.family === "fixture-backend");
+  assert.equal(backend.containerDefinitions[0].environment.find((e) => e.name === ATTACHMENT_PROXY).value, "false");
+  assert.ok(!backend.tags.some((t) => t.key === ATTACHMENT_PROXY_TAG));
+});
+
+test("managed attachment configuration must agree with its environment", async () => {
+  const f = fixture();
+  manageAttachments(f, 1, "true");
+  f.defs[`${root}task-definition/fixture-backend:1`].containerDefinitions[0].environment.find((e) => e.name === ATTACHMENT_PROXY).value = "false";
+  await assert.rejects(run(f, config()), /tag and environment must agree/);
+  assert.equal(registered(f).length, 0);
+});
+
+test("a rollback below route support requires explicitly disabling the attachment proxy", async () => {
+  const f = fixture({ liveTag: "v0.6.75" });
+  manageAttachments(f, 1, "true");
+  await assert.rejects(run(f, config({ DEPLOY_TAG: "v0.6.74", DEPLOY_MODE: "rollback" })), /Disable the attachment proxy explicitly/);
+  assert.equal(registered(f).length, 0);
+});
+
 test("the newest pinned secret version wins so a stale Terraform pin cannot undo a rotation", async () => {
   const f = fixture();
   await run(f, config());
@@ -261,13 +336,13 @@ test("a revision that drops a secret the live service reads is refused", async (
   await run(g, config({ DEPLOY_ALLOW_DROPPED_SECRETS: "true" }));
 });
 
-test("an alarm during the bake restores every updated service in reverse order", async () => {
-  const f = fixture({ alarm: "consumer" });
-  await assert.rejects(run(f, config()), /fixture-consumer-5xx/);
+test("an alarm on the backend restores it before any other service moves", async () => {
+  const f = fixture({ alarm: "backend" });
+  await assert.rejects(run(f, config()), /fixture-backend-5xx/);
   const restores = updates(f).filter((u) => u.taskDefinition.endsWith(":1"));
-  assert.deepEqual(restores.map((u) => u.service), ["fixture-consumer", "fixture-backend"]);
+  assert.deepEqual(restores.map((u) => u.service), ["fixture-backend"]);
   assert.ok(restores.every((u) => u.desiredCount === 2));
-  assert.ok(!updates(f).some((u) => u.service === "fixture-forms"));
+  assert.ok(!updates(f).some((u) => u.service === "fixture-consumer"));
 });
 
 test("a failure in the parallel wave waits for its siblings and then restores all of them", async () => {
@@ -369,8 +444,8 @@ test("no secret value or version-free reference is ever read", async () => {
 });
 
 test("an empty bake setting means the default, not no bake", () => {
-  assert.equal(config({ DEPLOY_BAKE_SECONDS: "" }).bake, 300);
-  assert.equal(config({ DEPLOY_BAKE_SECONDS: "  " }).bake, 300);
+  assert.equal(config({ DEPLOY_BAKE_SECONDS: "" }).bake, 120);
+  assert.equal(config({ DEPLOY_BAKE_SECONDS: "  " }).bake, 120);
   assert.equal(config({ DEPLOY_BAKE_SECONDS: "0" }).bake, 0);
 });
 

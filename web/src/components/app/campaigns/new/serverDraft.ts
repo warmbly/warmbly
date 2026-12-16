@@ -15,6 +15,7 @@ import deleteSequence from "@/lib/api/client/app/campaigns/sequences/deleteSeque
 import { listCampaignSegments, setCampaignSegments } from "@/lib/api/client/app/segments";
 import estimateCampaign from "@/lib/api/client/app/campaigns/estimateCampaign";
 import { htmlToPlain } from "@/components/app/campaigns/sequences/emailPreview";
+import { rampUpPayload } from "@/components/app/campaigns/rampUp";
 import { hasContent, initialDraft, scheduledDate, toCreateInput, writtenEmails, type Draft, type EmailDraft } from "./draft";
 
 export type DraftMeta = {
@@ -104,6 +105,7 @@ export async function loadServerDraft(id: string): Promise<LoadedDraft> {
                   wait_after: s.wait_after ?? 0,
               })),
         timezone: campaign.timezone ?? "",
+        recipientTime: campaign.timezone_mode === "recipient",
         days: campaign.days || base.days,
         startTime: hhmm(campaign.start_time, base.startTime),
         endTime: hhmm(campaign.end_time, base.endTime),
@@ -111,7 +113,15 @@ export async function loadServerDraft(id: string): Promise<LoadedDraft> {
         scheduledAt: start && start.getTime() > Date.now() ? localInput(start) : "",
         emailTagIds: campaign.email_tags ?? [],
         dailyLimit: campaign.daily_limit || base.dailyLimit,
+        rampUp: {
+            warmup_graduation: campaign.warmup_graduation !== false,
+            ramp_enabled: campaign.ramp_enabled,
+            ramp_start: campaign.ramp_start || base.rampUp.ramp_start,
+            ramp_increment: campaign.ramp_increment ?? base.rampUp.ramp_increment,
+            ramp_ceiling: campaign.ramp_ceiling || base.rampUp.ramp_ceiling,
+        },
         stopOnReply: campaign.stop_on_reply,
+        stopOnMeeting: campaign.stop_on_meeting ?? base.stopOnMeeting,
         openTracking: campaign.open_tracking,
         linkTracking: campaign.link_tracking,
         utmTracking: campaign.utm_tracking,
@@ -152,12 +162,15 @@ export async function saveServerDraft(
         name,
         description: d.description.trim(),
         stop_on_reply: d.stopOnReply,
+        stop_on_meeting: d.stopOnMeeting,
         open_tracking: d.openTracking,
         link_tracking: d.linkTracking,
         utm_tracking: d.utmTracking,
         unsubscribe_header: d.unsubHeader,
         daily_limit: d.dailyLimit,
+        ...rampUpPayload(d.rampUp),
         timezone: d.timezone,
+        timezone_mode: d.recipientTime ? "recipient" : "campaign",
         start_date: at ?? null,
     };
     if (!meta.customWindows) Object.assign(patch, { days: d.days, start_time: d.startTime, end_time: d.endTime });

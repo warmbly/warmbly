@@ -1,0 +1,121 @@
+---
+import ScaledStage from '../../ScaledStage.astro';
+import Ico from './Ico.astro';
+import Mark from './Mark.astro';
+import { WINDOW, FLOAT } from '../../../lib/scene';
+import type { SocialChannelId } from '../../../lib/addons';
+
+/**
+ * The unibox's Social view (web/src/components/app/unibox/social): the
+ * conversation list across channels and an open LinkedIn thread with the
+ * reply composer. The card is what the reply did to the contact's campaign.
+ */
+const convs: { who: string; initials: string; channel: SocialChannelId; time: string; headline: string; preview: string; unread?: boolean; open?: boolean; inmail?: boolean }[] = [
+  { who: 'Priya Nair', initials: 'PN', channel: 'linkedin', time: '2m', headline: 'Co-founder and CEO at Ledgerline', preview: 'Happy to. Does Thursday afternoon work?', open: true },
+  { who: 'Marcus Hale', initials: 'MH', channel: 'linkedin', time: '26m', headline: 'Founder at Tally Pay', preview: 'Thanks for reaching out, send me the deck.', unread: true, inmail: true },
+  { who: 'Lena Fischer', initials: 'LF', channel: 'whatsapp', time: '1h', headline: '+49 30 5550 0142', preview: 'Got it, I will pass this to our ops lead.', unread: true },
+  { who: 'studio.helio', initials: 'SH', channel: 'instagram', time: '3h', headline: '@studio.helio', preview: 'Love this. What does onboarding look like?' },
+];
+const chips: { label: string; channel?: SocialChannelId }[] = [{ label: 'All' }, { label: 'LinkedIn', channel: 'linkedin' }, { label: 'WhatsApp', channel: 'whatsapp' }, { label: 'Instagram', channel: 'instagram' }];
+---
+<ScaledStage w={760} h={570} photo="sheer-peach">
+  <div class={`${WINDOW} left-[40px] top-[40px] w-[900px] h-[560px] flex`}>
+    <!-- Conversation list -->
+    <div class="flex w-[290px] shrink-0 flex-col border-r border-slate-200">
+      <div class="flex h-11 shrink-0 items-center gap-1.5 pl-3 pr-2">
+        <span class="text-[13.5px] font-semibold text-slate-900">Social</span>
+        <span class="text-[11.5px] tabular-nums text-slate-400">12</span>
+        <span class="flex-1"></span>
+        <span class="inline-flex rounded-md bg-slate-100 p-0.5">
+          <span class="h-6 rounded bg-white px-2 text-[11px] font-medium text-slate-900 shadow-sm inline-flex items-center">All</span>
+          <span class="h-6 rounded px-2 text-[11px] font-medium text-slate-500 inline-flex items-center">Unread</span>
+        </span>
+      </div>
+      <div class="flex shrink-0 items-center gap-1 border-b border-slate-200 px-3 pb-2">
+        {chips.map((c, i) => (
+          <span class={`h-6 shrink-0 px-2 rounded-md border text-[11px] inline-flex items-center gap-1 ${i === 0 ? 'border-sky-200 bg-sky-50 text-sky-700 font-medium' : 'border-slate-200 bg-white text-slate-600'}`}>{c.channel && <Mark channel={c.channel} size={11} />}{c.label}</span>
+        ))}
+      </div>
+      <div class="divide-y divide-slate-100">
+        {convs.map((c) => (
+          <div class={`flex w-full items-start gap-2.5 px-3 py-2.5 ${c.open ? 'bg-sky-50' : ''}`}>
+            <span class="relative inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10.5px] font-medium text-slate-500 ring-1 ring-slate-200">
+              {c.initials}
+              <span class="absolute -bottom-0.5 -right-0.5 rounded-[5px] bg-white p-px"><Mark channel={c.channel} size={12} /></span>
+              {c.unread && <span class="absolute -left-0.5 -top-0.5 size-2.5 rounded-full border-2 border-white bg-sky-500"></span>}
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class={`truncate text-[12.5px] text-slate-900 ${c.unread ? 'font-semibold' : ''}`}>{c.who}</span>
+                {c.inmail && <span class="rounded bg-amber-50 px-1 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">InMail</span>}
+                <span class="ml-auto shrink-0 text-[11px] text-slate-400">{c.time}</span>
+              </div>
+              <div class="truncate text-[11.5px] text-slate-400">{c.headline}</div>
+              <div class="truncate text-[12px] text-slate-600">{c.preview}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <!-- Thread -->
+    <div class="relative flex min-w-0 flex-1 flex-col">
+      <div class="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 px-5">
+        <span class="relative inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11.5px] font-medium text-slate-500 ring-1 ring-slate-200">PN<span class="absolute -bottom-0.5 -right-0.5 rounded-[5px] bg-white p-px"><Mark channel="linkedin" size={13} /></span></span>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5"><span class="text-[13.5px] font-semibold text-slate-900">Priya Nair</span><Ico name="externalLink" size={12} class="text-slate-400" /></div>
+          <div class="text-[11px] text-slate-400">Co-founder and CEO at Ledgerline · via Dana Reyes</div>
+        </div>
+      </div>
+      <div class="w-[424px] flex-1 space-y-3 px-5 py-4">
+        <div class="flex flex-col items-end">
+          <span class="mb-1 text-[10.5px] text-slate-400">Invitation note · Mon 09:14</span>
+          <div class="max-w-[330px] rounded-lg bg-sky-600 px-3 py-2 text-[12.5px] leading-relaxed text-white">Hi Priya, I sent you a note about Ledgerline’s onboarding last week. Would be good to connect here too.</div>
+        </div>
+        <div class="flex flex-col items-end">
+          <span class="mb-1 text-[10.5px] text-slate-400">Tue 10:02</span>
+          <div class="max-w-[330px] rounded-lg bg-sky-600 px-3 py-2 text-[12.5px] leading-relaxed text-white">Thanks for connecting. Open to a 15 minute call this week?</div>
+        </div>
+        <div class="sc-in flex flex-col items-start">
+          <span class="mb-1 text-[10.5px] text-slate-400">2m ago</span>
+          <div class="max-w-[330px] rounded-lg bg-slate-100 px-3 py-2 text-[12.5px] leading-relaxed text-slate-800">Happy to. Does Thursday afternoon work?</div>
+        </div>
+      </div>
+      <div class="w-[424px] shrink-0 px-5 pb-[46px]">
+        <div class="rounded-md border border-slate-200 bg-white">
+          <div class="px-3 pt-2.5 pb-6 text-[12.5px] text-slate-400">Reply to Priya on LinkedIn</div>
+          <div class="flex items-center border-t border-slate-100 px-3 py-2">
+            <span class="text-[11px] text-slate-400">Sends as Dana Reyes</span>
+            <span class="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md bg-sky-600 px-3 text-[12px] font-medium text-white"><Ico name="send" size={12} />Send</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- What the reply did to the contact's campaign. -->
+  <div class={`${FLOAT} sc-note left-[24px] top-[430px] w-[270px] px-3.5 py-3`}>
+    <div class="flex items-center gap-2">
+      <span class="inline-flex size-6 items-center justify-center rounded-md bg-emerald-50 text-emerald-600"><Ico name="reply" size={13} /></span>
+      <span class="text-[12.5px] font-medium text-slate-900">Priya Nair replied on LinkedIn</span>
+    </div>
+    <div class="mt-2 flex items-center gap-1.5">
+      <span class="inline-flex h-5 items-center gap-1 rounded-sm px-1.5 text-[10.5px] font-medium" style="color:#10b981;background-color:#10b98114"><span class="size-1.5 rounded-full bg-emerald-500"></span>Meeting</span>
+      <span class="text-[11px] text-slate-500">Fintech founders, Q1</span>
+    </div>
+    <p class="mt-2 text-[11px] leading-snug text-slate-500">Her next email and LinkedIn steps are cancelled.</p>
+  </div>
+</ScaledStage>
+
+<style>
+  .sc-in { animation: sc-in 9s ease-in-out infinite; }
+  @keyframes sc-in {
+    0%, 8% { opacity: 0; transform: translateY(8px); }
+    14%, 100% { opacity: 1; transform: none; }
+  }
+  .sc-note { animation: sc-note 9s ease-in-out infinite; }
+  @keyframes sc-note {
+    0%, 20% { opacity: 0; }
+    27%, 100% { opacity: 1; }
+  }
+</style>

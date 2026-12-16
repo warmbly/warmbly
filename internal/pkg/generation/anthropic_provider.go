@@ -210,7 +210,7 @@ func (p *anthropicProvider) Complete(ctx context.Context, req CompletionRequest)
 	if text == "" {
 		return nil, errors.New("anthropic: empty completion")
 	}
-	return &WritingResult{Text: text, Model: model, TokensUsed: resp.Usage.InputTokens + resp.Usage.OutputTokens}, nil
+	return &WritingResult{Text: text, Model: model, TokensUsed: resp.Usage.InputTokens + resp.Usage.OutputTokens, InputTokens: resp.Usage.InputTokens, OutputTokens: resp.Usage.OutputTokens}, nil
 }
 
 // RunAgent implements the tool-use loop against Anthropic. Same approval/resume
@@ -229,11 +229,16 @@ func (p *anthropicProvider) RunAgent(ctx context.Context, req AgentRequest) (*Ag
 		maxTokens = defaultAgentTokens
 	}
 
-	byName := make(map[string]ToolDef, len(req.Tools))
-	for _, t := range req.Tools {
+	catalog := newToolCatalog(req.Tools, req.Messages)
+	allTools, baseSystem := req.Tools, req.System
+	if catalog != nil {
+		allTools = append(append([]ToolDef(nil), allTools...), catalog.search)
+		baseSystem += catalog.instructions()
+	}
+	byName := make(map[string]ToolDef, len(allTools))
+	for _, t := range allTools {
 		byName[t.Name] = t
 	}
-	tools := antToolsFromDefs(req.Tools, false)
 
 	messages := append([]AgentMessage(nil), req.Messages...)
 	result := &AgentResult{Model: model, StopReason: "error"}
@@ -252,17 +257,23 @@ func (p *anthropicProvider) RunAgent(ctx context.Context, req AgentRequest) (*Ag
 			req.OnEvent(AgentEvent{Type: EventIteration, Iteration: result.Iterations})
 		}
 
-		iterationTools, system := tools, req.System
+		available := req.Tools
+		if catalog != nil {
+			available = catalog.definitions()
+		}
+		iterationTools, system := antToolsFromDefs(available, false), baseSystem
 		finalTurn := req.ReserveFinalResponse && iter == maxIter-1
 		if finalTurn {
 			iterationTools = nil
-			system += agentFinalResponseInstructions
+			system = req.System + agentFinalResponseInstructions
 		}
 		resp, err := p.complete(ctx, model, maxTokens, system, transcriptToAnthropic(messages), iterationTools, nil)
 		if err != nil {
 			return result, err
 		}
 		result.TokensUsed += resp.Usage.InputTokens + resp.Usage.OutputTokens
+		result.InputTokens += resp.Usage.InputTokens
+		result.OutputTokens += resp.Usage.OutputTokens
 
 		// Split the response into text and tool_use calls.
 		var text strings.Builder
@@ -295,6 +306,13 @@ func (p *anthropicProvider) RunAgent(ctx context.Context, req AgentRequest) (*Ag
 		}
 		if finalTurn {
 			return result, errors.New("anthropic: unexpected tool call in final response")
+		}
+
+		// Emit accompanying text before the gate, the same way OpenAI does.
+		if req.OnEvent != nil {
+			if commentary := strings.TrimSpace(text.String()); commentary != "" {
+				req.OnEvent(AgentEvent{Type: EventText, Text: commentary})
+			}
 		}
 
 		// Approval gate before executing any tool (see OpenAI provider).

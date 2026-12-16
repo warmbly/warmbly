@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -138,6 +139,10 @@ type ContactImportCommit struct {
 	HasHeader   bool                         `json:"has_header"`
 	CategoryIDs []string                     `json:"category_ids,omitempty"`
 	CampaignIDs []string                     `json:"campaign_ids,omitempty"`
+	// SkipActiveInOtherCampaigns keeps an existing contact out of
+	// CampaignIDs while their sequence is still running in another campaign.
+	// The row itself is imported as usual.
+	SkipActiveInOtherCampaigns bool `json:"skip_active_in_other_campaigns,omitempty"`
 	// SegmentIDs pins every imported row into these segments as a manual
 	// include override, the same write the "Add to segment" bulk action does.
 	SegmentIDs []string `json:"segment_ids,omitempty"`
@@ -325,4 +330,25 @@ type ContactImportRowOutcome struct {
 type ContactImportList struct {
 	Data       []ContactImport `json:"data"`
 	Pagination Pagination      `json:"pagination"`
+}
+
+// SocialImportTarget reads a "social.<channel>" or "social.<channel>.consent" import target or export field.
+func SocialImportTarget(t string) (channel string, consent, ok bool) {
+	rest, found := strings.CutPrefix(t, "social.")
+	if !found {
+		return "", false, false
+	}
+	if ch, isConsent := strings.CutSuffix(rest, ".consent"); isConsent {
+		return ch, true, IsSocialChannel(ch)
+	}
+	return rest, false, IsSocialChannel(rest)
+}
+
+// ImportConsentBasis reads a consent cell ("opt-in", "Opt in", "opt_in") as a basis the channel accepts, "" when none.
+func ImportConsentBasis(channel, raw string) string {
+	b := strings.NewReplacer(" ", "_", "-", "_").Replace(strings.ToLower(strings.TrimSpace(raw)))
+	if ConsentBasisFor(channel, b) {
+		return b
+	}
+	return ""
 }

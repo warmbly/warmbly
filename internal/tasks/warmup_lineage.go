@@ -37,6 +37,9 @@ func lintDiagnosticContent(subject, body string, reply bool, account Email) erro
 }
 
 func (s *tasksService) exactReplyContent(ctx context.Context, c *repository.WarmupReplyCandidate, account Email) (warmupContent, string, []string, error) {
+	if c != nil && c.ContentSource == models.WarmupContentSourceCampaign {
+		return campaignReplyContent(c, account)
+	}
 	if c == nil || c.ConversationID == nil || c.MessageID == "" || c.Subject == "" || c.ConversationTurn+1 >= c.MaxTurns || c.RenderingVersion != generation.CanonicalRenderingVersion {
 		return warmupContent{}, "", nil, errors.New("diagnostic parent unavailable")
 	}
@@ -139,8 +142,12 @@ func (s *tasksService) validateWarmupPair(ctx context.Context, sender, recipient
 	if err != nil {
 		return err
 	}
-	if !allowed && s.replyMayCrossTiers(ctx, sender, pool) {
-		allowed, err = s.warmupRepo.IsPoolEligible(ctx, recipient.ID, otherPoolType(pool), false)
+	if err == nil && !allowed {
+		for _, other := range s.replyTiers(ctx, sender, pool) {
+			if allowed, err = s.warmupRepo.IsPoolEligible(ctx, recipient.ID, other, false); err != nil || allowed {
+				break
+			}
+		}
 	}
 	if err != nil {
 		return err
@@ -198,53 +205,12 @@ func (s *tasksService) ValidateWarmupExecution(ctx context.Context, taskID uuid.
 	if !account.TestSendingAllowed() {
 		return errors.New("diagnostic sending stopped")
 	}
-	source, err := s.diagnosticSource(ctx, current)
-	if err != nil {
+	if err := s.executableWarmupSource(ctx, current, account); err != nil {
 		return err
-	}
-	if current.ConversationTurn < 0 || current.ConversationTurn >= current.MaxTurns {
-		return errors.New("diagnostic source exhausted")
-	}
-	if current.ConversationTurn == 0 {
-		if GenerateConversationOpeningEmail(source, *account) == "" {
-			return errors.New("diagnostic opening unavailable")
-		}
-	} else if _, ok := GenerateConversationReplyEmail(source, *account, current.ConversationTurn); !ok {
-		return errors.New("diagnostic turn unavailable")
-	}
-	reader, ok := s.warmupRepo.(interface {
-		WarmupExecutionCandidates(context.Context, string, uuid.UUID, uuid.UUID) ([]models.WarmupPartnerCandidate, error)
-	})
-	if !ok {
-		return errors.New("warmup recipient capacity unavailable")
 	}
 	pool := s.resolveWarmupPoolType(ctx, account)
-	candidates, err := reader.WarmupExecutionCandidates(ctx, pool, account.ID, taskID)
-	if err != nil {
+	if err := s.validateWarmupRecipient(ctx, taskID, warmup.ParentTaskID != nil, recipientID, account, pool); err != nil {
 		return err
-	}
-	allowed := false
-	for _, candidate := range candidates {
-		if candidate.ID == recipientID {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
-		return errors.New("warmup recipient no longer eligible")
-	}
-	if pool == "premium" && s.warmupRoutingRepo != nil && account.OrganizationID != nil {
-		rules, err := s.warmupRoutingRepo.ListForOrganization(ctx, *account.OrganizationID)
-		if err != nil {
-			return err
-		}
-		recipient, xerr := s.emailRepo.GetByID(ctx, recipientID)
-		if xerr != nil {
-			return xerr
-		}
-		if recipient == nil || routingMultiplier(rules, account.Email, recipient.Email) <= 0 {
-			return errors.New("warmup recipient excluded")
-		}
 	}
 	if warmup.ParentTaskID != nil {
 		lineage, ok := s.taskRepo.(repository.WarmupLineageRepository)
@@ -265,6 +231,86 @@ func (s *tasksService) ValidateWarmupExecution(ctx context.Context, taskID uuid.
 		if _, _, _, err = s.exactReplyContent(ctx, parent, *account); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateWarmupRecipient re-checks the recipient at execution. A reply is held
+// to the rule that chose its partner, because it answers mail its recipient
+// sent and so is outside the new-thread cap the draw applies.
+func (s *tasksService) validateWarmupRecipient(ctx context.Context, taskID uuid.UUID, reply bool, recipientID uuid.UUID, account *Email, pool string) error {
+	if reply && s.warmupHealth != nil {
+		// replyPartner reads unavailable routing rules as none, so the execution recheck fails closed on them first.
+		if models.WarmupPoolPaid(pool) && s.warmupRoutingRepo != nil && account.OrganizationID != nil {
+			if _, err := s.warmupRoutingRepo.ListForOrganization(ctx, *account.OrganizationID); err != nil {
+				return err
+			}
+		}
+		if partner := s.replyPartner(ctx, recipientID, account, pool); partner == nil || partner.ID != recipientID {
+			return errors.New("warmup recipient no longer eligible")
+		}
+		return nil
+	}
+	reader, ok := s.warmupRepo.(interface {
+		WarmupExecutionCandidates(context.Context, string, uuid.UUID, uuid.UUID) ([]models.WarmupPartnerCandidate, error)
+	})
+	if !ok {
+		return errors.New("warmup recipient capacity unavailable")
+	}
+	candidates, err := reader.WarmupExecutionCandidates(ctx, pool, account.ID, taskID)
+	if err != nil {
+		return err
+	}
+	allowed := false
+	for _, candidate := range candidates {
+		if candidate.ID == recipientID {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return errors.New("warmup recipient no longer eligible")
+	}
+	if models.WarmupPoolPaid(pool) && s.warmupRoutingRepo != nil && account.OrganizationID != nil {
+		rules, err := s.warmupRoutingRepo.ListForOrganization(ctx, *account.OrganizationID)
+		if err != nil {
+			return err
+		}
+		recipient, xerr := s.emailRepo.GetByID(ctx, recipientID)
+		if xerr != nil {
+			return xerr
+		}
+		if recipient == nil || routingMultiplier(rules, account.Email, recipient.Email) <= 0 {
+			return errors.New("warmup recipient excluded")
+		}
+	}
+	return nil
+}
+
+// executableWarmupSource confirms the content a dispatch carries may still be
+// sent. A thread opened with campaign copy names no bank conversation: the
+// opening was rendered at send time and its replies come from the prospect
+// exchanges.
+func (s *tasksService) executableWarmupSource(ctx context.Context, current *repository.WarmupReplyCandidate, account *models.Email) error {
+	if current.ContentSource == models.WarmupContentSourceCampaign {
+		if current.ConversationID != nil || current.MaxTurns < 1 || current.MaxTurns > models.WarmupOwnCopyTurns || current.ConversationTurn < 0 || current.ConversationTurn >= current.MaxTurns {
+			return errors.New("campaign copy thread out of shape")
+		}
+		return nil
+	}
+	source, err := s.diagnosticSource(ctx, current)
+	if err != nil {
+		return err
+	}
+	if current.ConversationTurn < 0 || current.ConversationTurn >= current.MaxTurns {
+		return errors.New("diagnostic source exhausted")
+	}
+	if current.ConversationTurn == 0 {
+		if GenerateConversationOpeningEmail(source, *account) == "" {
+			return errors.New("diagnostic opening unavailable")
+		}
+	} else if _, ok := GenerateConversationReplyEmail(source, *account, current.ConversationTurn); !ok {
+		return errors.New("diagnostic turn unavailable")
 	}
 	return nil
 }

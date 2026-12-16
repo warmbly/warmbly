@@ -7,10 +7,6 @@ package warmupramp
 import "time"
 
 const (
-	// ActiveCampaignCap is the warmup volume for a mailbox also backing a live
-	// campaign, so warmup does not stack on production sending pressure.
-	ActiveCampaignCap = 5
-
 	// BoostedReplyRate is the least arrival chance a pool partner with reply
 	// share left answers warmup mail from a recovering or campaign-backing
 	// sender, so the estimate and the consumer quote one number.
@@ -116,19 +112,10 @@ func frozenDuration(warmupStart time.Time, placements []time.Time, now time.Time
 }
 
 // Target is the day's warmup volume before recipient-capacity, health-band and
-// early-signal adjustments.
-func Target(activelyWarming bool, base, increase, max, days int, inCampaign bool) int {
-	if !activelyWarming {
-		return ActiveCampaignCap
-	}
-	target := base + days*increase
-	if target > max {
-		target = max
-	}
-	if inCampaign && target > ActiveCampaignCap {
-		target = ActiveCampaignCap
-	}
-	return target
+// early-signal adjustments. An Automatic mailbox beside a campaign is then
+// passed through Share.
+func Target(base, increase, max, days int) int {
+	return min(base+days*increase, max)
 }
 
 // Apply folds a multiplier into a target, never below one: a degraded mailbox

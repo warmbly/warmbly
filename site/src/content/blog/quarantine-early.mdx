@@ -1,52 +1,61 @@
 ---
 title: 'Quarantine early: how we protect shared warmup pools'
-description: 'Most warmup tools pull a mailbox at 80% spam placement. Warmbly quarantines at 20%, on separate signals with sample floors, and re-entry you have to earn.'
+description: 'Warmbly takes a mailbox out of the shared pool at a 0.10% complaint rate or 5% bounces, well before providers act. Spam placement only slows it down.'
 pubDate: 2026-06-09
+updatedDate: 2026-11-30
 cover: '/blog/quarantine-early.webp'
 tags: ['warmup', 'policy']
 ---
 import Callout from '../../components/blog/Callout.astro';
 
-Most warmup tools pull a mailbox when its spam placement crosses something like 80%. Warmbly's first action fires at 10%, and a full removal from the shared pool happens at 20%. The bands sit well below where providers start penalizing, they judge each failure signal separately, and none of them fire on a single bad day. Here is why each line is where it is, and why re-entry is something a mailbox earns back rather than waits out.
+A shared warmup pool is only as healthy as its worst member, so the question is not whether to remove a bad mailbox but when, and for what. Warmbly removes a mailbox for what it does to other people: complaints at 0.10%, bounces at 5%, or repeated tampering with warmup mail it received. That is a full band before the points where Google and Amazon SES start acting. Spam placement is treated differently: it slows a mailbox down and lifts on its own, because warming is how placement recovers. Here is why each line is where it is.
 
-## What 80% actually costs a shared pool
+## Two kinds of bad signal
 
-Think about what 80% means. A [warmup pool](/blog/how-email-warmup-actually-works/) works by having participating mailboxes send to and reply to each other, so providers see normal conversational traffic. A mailbox that is landing in spam four times out of five has been poisoning those interactions for weeks. Its partners have been opening junk folders to fish its messages out (or not), its replies have gone unanswered, and every healthy mailbox paired with it has absorbed a little of that damage. Removing it at 80% is not a policy. It is a memorial service.
+A mailbox can hurt a pool in two ways, and they deserve different answers.
 
-The cost is shared, which is the whole reason to act early. In a pool, one mailbox's reputation touches every partner it sends to. The healthy paying customers are the asset worth protecting. The failing mailbox is the cost the rest of them absorb.
+The first is misconduct: mail that recipients report as spam, mail sent to addresses that do not exist, or warmup mail the mailbox's owner deletes or junks to get rid of it. Each of these is something the mailbox does to other people, and each one costs its partners. A mailbox doing them is taken out of the pool, early.
+
+The second is reputation: how often the mailbox's own mail lands in spam. That is a reading of where the mailbox stands, not something it did to anyone, and the cure for a weak reputation is more of the slow, conversational warmup the pool provides. Removing a mailbox for low placement would take away the one thing that helps it, so placement only ever slows a mailbox down.
 
 ## The bands, and why each line sits where it does
 
-Our bands went through a few revisions before we were happy with them:
-
 | Band | Trigger | What happens |
 | --- | --- | --- |
-| Watch | 10% spam placement | volume down, spacing up |
-| Quarantine | 20% placement, or 0.10% complaints, or 5% bounces | out of the pool, 7 days |
-| Block | 40% placement, or 0.30% complaints, or 10% bounces | out 30 days, manual review |
-| Catastrophic | 80% placement | long block, full reset |
+| Watch | 10% spam placement, or 0.03% complaints | cold volume eased to 70%, the pool works harder to rescue and answer its mail |
+| Throttled | 20% spam placement | warmup at half volume and double spacing, cold volume halved |
+| Quarantine | 0.10% complaints, 5% bounces, or repeated tampering | out of the shared pool for 7 days, cold sending paused |
+| Blocked | 0.30% complaints, 10% bounces, or four or more tampering strikes in 7 days | out of the shared pool for 30 days |
 
-The complaint and bounce triggers are not arbitrary. They are anchored to the exact points Google and Amazon SES escalate. Quarantine's 0.10% complaints and 5% bounce are where SES opens an account review. Block's 0.30% complaints and 10% bounce are where Google moves toward rejection and SES may pause sending outright. So quarantine fires a full band before the provider cliff, while the mailbox's reputation can still recover. The [enforcement numbers, provider by provider](/blog/complaint-rate-that-gets-you-throttled/) are worth reading alongside this.
+The complaint and bounce triggers are not arbitrary. They are anchored to the exact points Google and Amazon SES escalate. Quarantine's 0.10% complaints and 5% bounces are where SES opens an account review. Block's 0.30% complaints and 10% bounces are where Google moves toward rejection and SES may pause sending outright. So quarantine fires a full band before the provider cliff, while the mailbox's reputation can still recover. The [enforcement numbers, provider by provider](/blog/complaint-rate-that-gets-you-throttled/) are worth reading alongside this.
+
+Placement stops at throttled. A throttled mailbox steps back to watch below 15% and to healthy below 7.5%, on its own. The lines lift below where they were set rather than at it, so a mailbox sitting near a line is not flipped in and out of a band with every delivery.
+
+## Placement is judged where it means something
+
+Only Gmail, Outlook and Yahoo recipients count toward a mailbox's spam placement. They filter on sender reputation, which is what cold email is judged on at those same providers. A small mail host runs its own filter, often a stock rule set tuned for one server, so its spam folder says little about the sender. Those landings are shown in the placement view and never held against the mailbox.
 
 ## Separate signals, not one blended score
 
-An earlier draft rolled everything into a single health score, and we walked away from it, because one number hides what is actually wrong. A bounce problem is a list-quality problem. A complaint problem is a content or targeting problem. A placement problem is usually reputation or authentication. A token problem (every warmup message we send carries a verification token, and we count attempts with missing or forged ones) is usually someone trying to game the pool. Same quarantine, four different ways back out.
+An earlier draft rolled everything into a single health score, and we walked away from it, because one number hides what is actually wrong. A bounce problem is a list-quality problem. A complaint problem is a content or targeting problem. A placement problem is usually reputation or authentication. Tampering is someone getting rid of mail the pool sent them. Same health page, four different repairs.
 
 Collapse them into one score and you fix the wrong thing. Re-warming a mailbox whose real problem is a scraped list burns it again at lower volume. The signal you separate out is the repair you make.
 
 ## Good engagement does not cancel a complaint
 
-Open and reply rates are a weak positive signal, and we treat them that way. A mailbox with healthy engagement and a rising complaint rate still gets quarantined, because the people hitting "report spam" are not the people opening the mail, and one group's approval does not buy back the other group's damage. Engagement can nudge a borderline mailbox. It cannot offset placement or complaints. That is also why open rate is the wrong number to judge a mailbox on: [Apple and Gmail inflate opens](/blog/getting-a-mailbox-back-into-warmup-pool/) by prefetching images whether or not a human looked, so a burned mailbox can post a healthy open rate the whole time it is landing in spam.
+Open and reply rates are a weak positive signal, and we treat them that way. A mailbox with healthy engagement and a rising complaint rate still gets quarantined, because the people hitting "report spam" are not the people opening the mail, and one group's approval does not buy back the other group's damage. That is also why open rate is the wrong number to judge a mailbox on: [Apple and Gmail inflate opens](/blog/getting-a-mailbox-back-into-warmup-pool/) by prefetching images whether or not a human looked, so a burned mailbox can post a healthy open rate the whole time it is landing in spam.
 
 ## Nothing fires on one bad day
 
-A band only triggers on enough data to mean something. Placement is judged on at least 20 warmup deliveries across 7 days, so a single message in spam on a Tuesday quarantines nobody. Complaints get their own floor, at least 100 delivered messages over 30 days, before the rate is worth acting on, because one complaint out of ten sends is not a 10% complaint rate, it is noise.
+A band only triggers on enough data to mean something. Placement is judged on at least 20 verified warmup deliveries at the three big providers over 7 days, so a single message in spam on a Tuesday moves nobody. Complaints get their own floor, at least 100 delivered messages over 30 days, because one complaint out of ten sends is not a 10% complaint rate, it is noise.
 
 The sample floors matter as much as the thresholds. A strict threshold read off a tiny sample is a random number generator with a serious face. Wait for the floor, then act on the number.
 
-## Token forgery is its own quarantine
+## Tampering is charged carefully
 
-Placement and complaints are reputation signals. Tampering is an abuse signal, and it gets its own trigger. Every warmup message carries a single-use token bound to its recipient, so a message cannot be replayed or redirected to inflate anyone's numbers, and a token that lands somewhere it does not belong is simply filed as ordinary mail rather than held against the mailbox that received it. What is held against a mailbox is deleting or spam-flagging warmup mail it received, because only its owner can do that. The [token mechanics](/blog/how-email-warmup-actually-works/) are in the warmup walkthrough.
+Every warmup message carries a single-use token bound to its recipient, so a message cannot be replayed or redirected to inflate anyone's numbers, and a token that lands somewhere it does not belong is simply filed as ordinary mail. Mail arriving in a mailbox is never held against it.
+
+What can count against a mailbox is what its owner does with warmup mail it received. Even then, a removal is not a strike on sight: providers move mail into spam on their own, mailbox rules file it, and people tidy their folders. A deletion only counts in the first hours after arrival and after a search confirms the message really went to the trash, and a spam move only counts when the evidence points to the owner rather than the provider's filter. One strike is a warning, two quarantine the mailbox and four block it. The [token mechanics](/blog/how-email-warmup-actually-works/) are in the warmup walkthrough.
 
 <Callout title="Where the numbers come from">
   Google asks senders to keep reported spam under 0.10% and to never reach 0.30%. Amazon SES puts
@@ -55,16 +64,16 @@ Placement and complaints are reputation signals. Tampering is an abuse signal, a
   not whether to act but whether we already waited too long.
 </Callout>
 
-## Re-entry is not a timer
+## A quarantine holds for its term
 
-The 7 days expiring does not put a mailbox back in the pool. It has to requalify: authentication intact, no new complaint or bounce spikes, clean token behavior, and placement back under 10% on a fresh probation sample, starting from low volume again. Time served proves nothing. Two weeks of sending bad mail recovers nothing; two weeks of clean, spaced, low-volume sending is what moves the number. The full sequence is in our [reputation recovery playbook](/blog/getting-a-mailbox-back-into-warmup-pool/).
+A quarantine or a block runs its full term. The signals behind it age out of their windows long before it ends, and that does not release it early. The standing also follows the address, not the connection: removing a mailbox and adding it back, or leaving the pool and rejoining, does not clear it.
 
-The cleanest version of this keeps a recovering mailbox off the shared pool entirely while it climbs back, on isolated infrastructure rather than the surface healthy customers depend on. A mailbox digging out of a hole should not do it inside the pool it was damaging.
+Getting back in is requalifying, not waiting: healthy authentication, no recent complaint or hard-bounce spikes, and spam placement back to a low level, with volume that starts low and climbs again rather than jumping back to the old ceiling. Two weeks of sending bad mail recovers nothing; two weeks of clean, spaced, low-volume sending is what moves the number. The full sequence is in our [reputation recovery playbook](/blog/getting-a-mailbox-back-into-warmup-pool/).
 
-We have had users annoyed by the requalification step, usually over one specific mailbox they were sure was fine. Checking the data, it mostly was not. That is the pattern that convinced us the bands should be strict: the mailbox owner is the last person positioned to see placement, because they cannot see the spam folder their own mail lands in.
+We have had users annoyed by a quarantine, usually over one specific mailbox they were sure was fine. Checking the data, it mostly was not. The mailbox owner is the last person positioned to see what recipients do with their mail, because they never see the report-spam button being pressed.
 
 ## The one number to keep
 
-If you take one number from this post, take 20%, not 80%. That is the point where a mailbox stops being a participant in a shared pool and starts being a cost to everyone else in it. Every band above it is cleanup, and the point of quarantining early is to never need those bands at all.
+If you take one number from this post, take 0.10%. That is the complaint rate where a mailbox stops being a participant in a shared pool and starts being a cost to everyone else in it. Everything above it is cleanup, and the point of quarantining early is to never need it.
 
 Warmbly is open source under Apache 2.0 ([github.com/warmbly/warmbly](https://github.com/warmbly/warmbly)), and the bands here are the ones the pool actually enforces. The [warmup](/warmup/) and [deliverability](/deliverability/) pages cover how the pool and health tracking fit together.

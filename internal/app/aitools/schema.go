@@ -16,8 +16,29 @@ func objectSchema(props map[string]any, required ...string) map[string]any {
 	return s
 }
 
+// mergeProps joins property maps; a later key replaces an earlier one.
+func mergeProps(parts ...map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, p := range parts {
+		for k, v := range p {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
+}
+
+// strLenProp is a string the server refuses outside [minLen, maxLen] characters.
+func strLenProp(desc string, minLen, maxLen int) map[string]any {
+	p := strProp(desc)
+	if minLen > 0 {
+		p["minLength"] = minLen
+	}
+	p["maxLength"] = maxLen
+	return p
 }
 
 func enumProp(desc string, values ...string) map[string]any {

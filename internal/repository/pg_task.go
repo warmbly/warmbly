@@ -145,11 +145,13 @@ type TaskRepository interface {
 	// whole sender pool. Accounts that have never sent are absent from the map.
 	GetLastSendTimes(ctx context.Context, accountIDs []uuid.UUID, taskType string) (map[uuid.UUID]time.Time, error)
 	GetBookedSendsForAccount(ctx context.Context, accountID uuid.UUID, around time.Time) ([]Task, error)
-	// ListDuePendingTaskIDs returns pending tasks whose scheduled_at has passed,
-	// oldest first, capped at limit. Drives the in-process (TASKS_PROVIDER=local)
-	// dispatcher, which fires each due task by id.
-	ListDuePendingTaskIDs(ctx context.Context, limit int) ([]uuid.UUID, error)
-	RecordDispatchAttempt(ctx context.Context, taskID uuid.UUID, failed bool, retryAt time.Time) error
+	// ClaimDueTaskIDs leases pending tasks whose slot has arrived, oldest first,
+	// capped at limit. Drives the in-process (TASKS_PROVIDER=local) dispatcher,
+	// which fires each claimed task by id. The returned claim is the lease's end,
+	// and identifies the claim when it is recorded or released.
+	ClaimDueTaskIDs(ctx context.Context, limit int, lease time.Duration) ([]uuid.UUID, time.Time, error)
+	RecordDispatchAttempt(ctx context.Context, taskID uuid.UUID, claim time.Time, failed bool, retryAt time.Time) error
+	ReleaseDispatchClaims(ctx context.Context, taskIDs []uuid.UUID, claim time.Time) error
 	ListOverdueWarmupDispatches(ctx context.Context, now time.Time) ([]MailboxLoadingIncident, error)
 
 	// Update operations
@@ -176,7 +178,8 @@ type TaskRepository interface {
 	// CampaignSendsPerDayByAccounts is each mailbox's average campaign sends
 	// per day over the last `days` whole days; an id with none is absent.
 	CampaignSendsPerDayByAccounts(ctx context.Context, accountIDs []uuid.UUID, days int) (map[uuid.UUID]float64, error)
-	CountWarmupEmailsSentToday(ctx context.Context, accountID uuid.UUID) (int, error)
+	// CountWarmupEmailsSentBetween counts completed warmup sends in [start, end), the mailbox's local day.
+	CountWarmupEmailsSentBetween(ctx context.Context, accountID uuid.UUID, start, end time.Time) (int, error)
 
 	// Create user-initiated email task (transactional)
 	CreateEmailTaskFull(ctx context.Context, task *Task, emailTask *EmailTask) error
@@ -194,6 +197,9 @@ type TaskRepository interface {
 	// answer earlier, never delay work it had already planned.
 	DirectPendingWarmupTask(ctx context.Context, accountID, targetAccountID uuid.UUID, at time.Time) (bool, error)
 	UpdateTaskStatusWithLock(ctx context.Context, taskID uuid.UUID, status string) error
+	// CompleteSendTask marks a handed-off send completed unless its send was
+	// released meanwhile, and reports whether it was released.
+	CompleteSendTask(ctx context.Context, taskID uuid.UUID) (released bool, err error)
 	UpdateTaskMessageID(ctx context.Context, taskID uuid.UUID, messageID string) error
 	UpdateTaskThreadID(ctx context.Context, taskID uuid.UUID, threadID string) error
 	// UpdateTaskEmailAccount repoints a task at the mailbox it is actually
@@ -225,15 +231,13 @@ type TaskRepository interface {
 	// currently scheduled (regardless of fire time). Used for the
 	// scope-rail counter and the pending-send cap.
 	CountScheduledInOrg(ctx context.Context, orgID uuid.UUID) (int64, error)
-	// CancelScheduledInOrg flips a pending email task to status
-	// 'cancelled' only when (a) it sends from one of the organization's
-	// mailboxes, (b) it's still pending. Returns (cloudTaskName, ok, err) — the
-	// Cloud Task resource name is included so the caller can issue a
-	// best-effort DeleteTask to clean the queue. The handler still
-	// short-circuits on a non-pending status, so a failed DeleteTask
-	// just degrades to a harmless no-op dispatch — never a real send.
-	// `ok` distinguishes 404 (no row updated) from 200.
-	CancelScheduledInOrg(ctx context.Context, taskID, orgID uuid.UUID, accountIDs []uuid.UUID) (cloudTaskName *string, ok bool, err error)
+	// CancelScheduledInOrg cancels an email task sending from one of the
+	// organization's mailboxes, only while it is still pending, and returns its
+	// Cloud Task name for a best-effort queue cleanup.
+	CancelScheduledInOrg(ctx context.Context, taskID, orgID uuid.UUID, accountIDs []uuid.UUID) (cloudTaskName *string, outcome ScheduledCancelOutcome, err error)
+	// ClaimPendingTask moves a task from pending to active and reports whether
+	// this caller made that move; nothing else may then cancel or claim it.
+	ClaimPendingTask(ctx context.Context, taskID uuid.UUID) (bool, error)
 	// ProviderThreadForMailbox returns the provider thread the mailbox itself
 	// holds for a unibox conversation, or "" when it holds none.
 	ProviderThreadForMailbox(ctx context.Context, emailAccountID uuid.UUID, threadID string) (string, error)
@@ -449,7 +453,7 @@ func (r *taskRepository) GetWarmupTask(ctx context.Context, taskID uuid.UUID) (*
 func (r *taskRepository) GetEmailTask(ctx context.Context, taskID uuid.UUID) (*EmailTask, error) {
 	query := `
 		SELECT task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted,
-		       forwarded_html, forwarded_plain
+		       tracked, forwarded_html, forwarded_plain
 		FROM email_tasks
 		WHERE task_id = $1
 	`
@@ -468,6 +472,7 @@ func (r *taskRepository) GetEmailTask(ctx context.Context, taskID uuid.UUID) (*E
 		&emailTask.ThreadID,
 		&emailTask.SendMode,
 		&emailTask.Encrypted,
+		&emailTask.Tracked,
 		&emailTask.ForwardedHTML,
 		&emailTask.ForwardedPlain,
 	)
@@ -733,19 +738,19 @@ func (r *taskRepository) CountEmailsSentToday(ctx context.Context, accountID uui
 	return count, err
 }
 
-func (r *taskRepository) CountWarmupEmailsSentToday(ctx context.Context, accountID uuid.UUID) (int, error) {
+func (r *taskRepository) CountWarmupEmailsSentBetween(ctx context.Context, accountID uuid.UUID, start, end time.Time) (int, error) {
 	query := `
 		SELECT COUNT(*)
 		FROM tasks
 		WHERE email_account_id = $1
 		  AND status = 'completed'
 		  AND task_type = 'warmup'
-		  AND completed_at >= CURRENT_DATE::timestamptz
-		  AND completed_at < (CURRENT_DATE + 1)::timestamptz
+		  AND completed_at >= $2
+		  AND completed_at < $3
 	`
 
 	var count int
-	err := r.db.QueryRow(ctx, query, accountID).Scan(&count)
+	err := r.db.QueryRow(ctx, query, accountID, start, end).Scan(&count)
 	return count, err
 }
 
@@ -896,47 +901,68 @@ func (r *taskRepository) CancelOverduePendingTasks(ctx context.Context, taskType
 	return tag.RowsAffected(), nil
 }
 
-// ListDuePendingTaskIDs returns pending tasks whose slot has arrived, oldest
-// first. The in-process dispatcher fires each; rows stay pending until their
-// handler flips the status, so this is safe to call on a short interval.
-func (r *taskRepository) ListDuePendingTaskIDs(ctx context.Context, limit int) ([]uuid.UUID, error) {
+// ClaimDueTaskIDs claims up to limit pending tasks whose slot has arrived, oldest
+// first, for lease. Another replica skips a claimed task until RecordDispatchAttempt
+// releases it or the lease lapses, so each due task is fired by one dispatcher.
+func (r *taskRepository) ClaimDueTaskIDs(ctx context.Context, limit int, lease time.Duration) ([]uuid.UUID, time.Time, error) {
 	query := `
-		SELECT id
-		FROM tasks
-		WHERE status = 'pending'
-		  AND GREATEST(scheduled_at, COALESCE(dispatch_retry_at, scheduled_at)) <= NOW()
-		ORDER BY GREATEST(scheduled_at, COALESCE(dispatch_retry_at, scheduled_at)), id
-		LIMIT $1
+		UPDATE tasks t
+		SET dispatch_claimed_until = NOW() + make_interval(secs => $2)
+		FROM (
+			SELECT id
+			FROM tasks
+			WHERE status = 'pending'
+			  AND GREATEST(scheduled_at, COALESCE(dispatch_retry_at, scheduled_at)) <= NOW()
+			  AND (dispatch_claimed_until IS NULL OR dispatch_claimed_until <= NOW())
+			ORDER BY GREATEST(scheduled_at, COALESCE(dispatch_retry_at, scheduled_at)), id
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		) due
+		WHERE t.id = due.id
+		RETURNING t.id, t.dispatch_claimed_until
 	`
-	rows, err := r.db.Query(ctx, query, limit)
+	rows, err := r.db.Query(ctx, query, limit, lease.Seconds())
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer rows.Close()
 
 	var ids []uuid.UUID
+	var claim time.Time
 	for rows.Next() {
 		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+		if err := rows.Scan(&id, &claim); err != nil {
+			return nil, time.Time{}, err
 		}
 		ids = append(ids, id)
 	}
-	return ids, rows.Err()
+	return ids, claim, rows.Err()
 }
 
 // Retry metadata never changes the send's reservation, outcome, or intended schedule.
-func (r *taskRepository) RecordDispatchAttempt(ctx context.Context, taskID uuid.UUID, failed bool, retryAt time.Time) error {
+func (r *taskRepository) RecordDispatchAttempt(ctx context.Context, taskID uuid.UUID, claim time.Time, failed bool, retryAt time.Time) error {
+	// A lease that lapsed and was taken again belongs to the other replica now; only our own claim is cleared.
+	const release = `dispatch_claimed_until=CASE WHEN dispatch_claimed_until=$3 THEN NULL ELSE dispatch_claimed_until END`
 	if failed {
 		_, err := r.db.Exec(ctx, `UPDATE tasks SET dispatch_retry_at=$2,
-		    dispatch_failure_since=COALESCE(dispatch_failure_since,NOW()),dispatch_failure_at=NOW()
-		    WHERE id=$1 AND status='pending'`, taskID, retryAt)
+		    dispatch_failure_since=COALESCE(dispatch_failure_since,NOW()),dispatch_failure_at=NOW(),
+		    `+release+`
+		    WHERE id=$1 AND status='pending'`, taskID, retryAt, claim)
 		return err
 	}
 	_, err := r.db.Exec(ctx, `UPDATE tasks SET dispatch_retry_at=CASE
 	    WHEN status='pending' AND scheduled_at<=NOW() THEN GREATEST(dispatch_retry_at,$2)
 	    ELSE NULL END,
-	    dispatch_failure_since=NULL,dispatch_failure_at=NULL WHERE id=$1`, taskID, retryAt)
+	    dispatch_failure_since=NULL,dispatch_failure_at=NULL,`+release+` WHERE id=$1`, taskID, retryAt, claim)
+	return err
+}
+
+// ReleaseDispatchClaims hands claimed tasks that never ran back to the next poll, unless another replica has claimed them since.
+func (r *taskRepository) ReleaseDispatchClaims(ctx context.Context, taskIDs []uuid.UUID, claim time.Time) error {
+	if len(taskIDs) == 0 {
+		return nil
+	}
+	_, err := r.db.Exec(ctx, `UPDATE tasks SET dispatch_claimed_until=NULL WHERE id = ANY($1) AND dispatch_claimed_until = $2`, taskIDs, claim)
 	return err
 }
 
@@ -1195,6 +1221,36 @@ func (r *taskRepository) UpdateTaskStatusWithLock(ctx context.Context, taskID uu
 	return tx.Commit(ctx)
 }
 
+// CompleteSendTask is the completion write after a send is handed off. A
+// release from the start gate may land first and cancel the task; it stands.
+// completed_at keeps the reservation's time, the clock the start check spaces sends by.
+func (r *taskRepository) CompleteSendTask(ctx context.Context, taskID uuid.UUID) (bool, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// The row lock waits out a release in flight and reads what it committed.
+	var released bool
+	if err = tx.QueryRow(ctx, `SELECT send_released_at IS NOT NULL FROM tasks WHERE id = $1 FOR UPDATE`, taskID).Scan(&released); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if released {
+		return true, nil
+	}
+	if _, err = tx.Exec(ctx, `
+		UPDATE tasks
+		SET status = 'completed', updated_at = NOW(), completed_at = COALESCE(completed_at, NOW())
+		WHERE id = $1 AND status IN ('active', 'completed')
+	`, taskID); err != nil {
+		return false, err
+	}
+	return false, tx.Commit(ctx)
+}
+
 // UpdateTaskMessageID persists the outbound Message-ID on the task row. Warmup
 // reply threading depends on this: GetLatestReplyCandidate filters on
 // message_id <> ”, so without persisting it here the reply path never finds a
@@ -1423,36 +1479,62 @@ func (r *taskRepository) CountScheduledInOrg(ctx context.Context, orgID uuid.UUI
 	return n, err
 }
 
-// CancelScheduledInOrg flips a single pending email task to
-// 'cancelled', enforcing the tenant through the email_accounts join.
-// Returns the Cloud Task resource name (if the row had one) so the
-// caller can issue a best-effort DeleteTask to clean up the GCP
-// queue. ok=false when the task either doesn't exist, sends from
-// another organization's mailbox or one outside accountIDs, isn't an
-// email task, or already left the pending state.
-func (r *taskRepository) CancelScheduledInOrg(ctx context.Context, taskID, orgID uuid.UUID, accountIDs []uuid.UUID) (*string, bool, error) {
+// ScheduledCancelOutcome is how a cancel of a scheduled email ended.
+type ScheduledCancelOutcome int
+
+const (
+	// ScheduledCancelNotFound: no such email task in the organization's reach.
+	ScheduledCancelNotFound ScheduledCancelOutcome = iota
+	// ScheduledCancelled: the task was pending and is now cancelled.
+	ScheduledCancelled
+	// ScheduledCancelNotPending: the task exists but already left pending.
+	ScheduledCancelNotPending
+)
+
+// CancelScheduledInOrg is a compare-and-set from pending, tenant-scoped through the mailbox.
+func (r *taskRepository) CancelScheduledInOrg(ctx context.Context, taskID, orgID uuid.UUID, accountIDs []uuid.UUID) (*string, ScheduledCancelOutcome, error) {
 	query := `
-		UPDATE tasks t
-		SET status = 'cancelled',
-		    updated_at = NOW()
-		FROM email_accounts ea
-		WHERE t.id = $1
-		  AND t.email_account_id = ea.id
-		  AND ea.organization_id = $2
-		  AND t.task_type = 'email'
-		  AND t.status = 'pending'
-		  AND (COALESCE(cardinality($3::uuid[]), 0) = 0 OR ea.id = ANY($3::uuid[]))
-		RETURNING t.cloud_task_name
+		WITH target AS (
+			SELECT t.id
+			FROM tasks t
+			JOIN email_accounts ea ON ea.id = t.email_account_id
+			WHERE t.id = $1
+			  AND ea.organization_id = $2
+			  AND t.task_type = 'email'
+			  AND (COALESCE(cardinality($3::uuid[]), 0) = 0 OR ea.id = ANY($3::uuid[]))
+		), cancelled AS (
+			UPDATE tasks t
+			SET status = 'cancelled',
+			    updated_at = NOW()
+			FROM target
+			WHERE t.id = target.id
+			  AND t.status = 'pending'
+			RETURNING t.cloud_task_name
+		)
+		SELECT EXISTS (SELECT 1 FROM target), EXISTS (SELECT 1 FROM cancelled), (SELECT cloud_task_name FROM cancelled)
 	`
+	var found, cancelled bool
 	var cloudTaskName *string
-	err := r.db.QueryRow(ctx, query, taskID, orgID, accountIDs).Scan(&cloudTaskName)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, false, nil
-		}
-		return nil, false, err
+	if err := r.db.QueryRow(ctx, query, taskID, orgID, accountIDs).Scan(&found, &cancelled, &cloudTaskName); err != nil {
+		return nil, ScheduledCancelNotFound, err
 	}
-	return cloudTaskName, true, nil
+	switch {
+	case cancelled:
+		return cloudTaskName, ScheduledCancelled, nil
+	case found:
+		return nil, ScheduledCancelNotPending, nil
+	default:
+		return nil, ScheduledCancelNotFound, nil
+	}
+}
+
+// ClaimPendingTask is the only pending-to-active transition an executor takes.
+func (r *taskRepository) ClaimPendingTask(ctx context.Context, taskID uuid.UUID) (bool, error) {
+	tag, err := r.db.Exec(ctx, `UPDATE tasks SET status = 'active', updated_at = NOW() WHERE id = $1 AND status = 'pending'`, taskID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // ProviderThreadForMailbox returns the provider thread the mailbox holds for a

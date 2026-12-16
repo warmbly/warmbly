@@ -64,12 +64,16 @@ A `data` array of mailbox objects plus a `pagination` envelope.
       "auth_failing_since": null,
       "warmup": "2026-05-20T00:00:00Z",
       "warmup_paused_at": null,
+      "warmup_volume_mode": "auto",
       "warmup_base": 10,
       "warmup_max": 40,
       "warmup_increase": 1,
       "warmup_reply_rate": 30,
       "warmup_tag": "",
       "warmup_pool_type": "premium",
+      "warmup_tier": "premium",
+      "premium_pool_preference": "auto",
+      "premium_pool_admitted_at": "2026-06-08T14:15:00Z",
       "warmup_start_time": "09:00",
       "warmup_end_time": "17:00",
       "warmup_days": 31,
@@ -87,7 +91,7 @@ A `data` array of mailbox objects plus a `pagination` envelope.
 }
 ```
 
-`provider` is one of `gmail`, `outlook`, or `smtp_imap`, and says how Warmbly talks to the mailbox. `mail_host` says who hosts it, whatever the transport: one of `google_workspace`, `gmail`, `microsoft365`, `outlook`, `zoho`, `yahoo`, `aol`, `icloud`, `fastmail`, `godaddy`, `namecheap`, `ionos`, `hostinger`, `ovh`, `migadu`, `purelymail`, `rackspace`, `yandex`, `gmx`, `proton`, or `other`. `auth_method` is how it signs in: `password`, `app_password`, `oauth`, or `delegated`. A Google Workspace mailbox on an app password is `provider` `smtp_imap`, `mail_host` `google_workspace`, `auth_method` `app_password`. Either may be an empty string until known; a mailbox whose host is not recorded yet is classified in the background from its domain's DNS. `avatar_url` is the mailbox's own profile photo, read when a Microsoft mailbox connects or reconnects, or through an administrator grant or from the inbox vendor it was imported from, which are re-checked weekly; it is an empty string when none can be read, which includes Google mailboxes signed in on their own and every SMTP mailbox. `status` is one of `active`, `inactive`, or `revoked`. `warmup` is the warmup anchor timestamp (null when warmup has never been enabled); a non-null `warmup_paused_at` means warmup is enabled but paused. `auth_state` is the sending domain's authentication state, one of `passing` (SPF and DMARC present), `failing` (SPF or DMARC missing), or `unknown` (not checked yet, the DNS lookup could not complete, or the domain is special-use and cannot resolve). It is refreshed by a background check. `auth_dkim` is positive-only and never gates: `true` means a DKIM key was found at a probed selector, `false` means none answered, which is unverified rather than missing because selectors are not discoverable from DNS. `auth_failing_since` is when the domain entered `failing` and is null otherwise; a domain that stays `failing` past the instance grace period stops cold sending and warmup from every mailbox on it, so this is the clock that decides. See [domain authentication](/guides/deliverability/#domain-authentication). `total` and `next_cursor` may be null when not applicable.
+`provider` is one of `gmail`, `outlook`, or `smtp_imap`, and says how Warmbly talks to the mailbox. `mail_host` says who hosts it, whatever the transport: one of `google_workspace`, `gmail`, `microsoft365`, `outlook`, `zoho`, `yahoo`, `aol`, `icloud`, `fastmail`, `godaddy`, `namecheap`, `ionos`, `hostinger`, `ovh`, `migadu`, `purelymail`, `rackspace`, `yandex`, `gmx`, `proton`, or `other`. `auth_method` is how it signs in: `password`, `app_password`, `oauth`, or `delegated`. A Google Workspace mailbox on an app password is `provider` `smtp_imap`, `mail_host` `google_workspace`, `auth_method` `app_password`. Either may be an empty string until known; a mailbox whose host is not recorded yet is classified in the background from its domain's DNS. `avatar_url` is the mailbox's own profile photo, read when a Microsoft mailbox connects or reconnects, or through an administrator grant or from the inbox vendor it was imported from, which are re-checked weekly; it is an empty string when none can be read, which includes Google mailboxes signed in on their own and every SMTP mailbox. `status` is one of `active`, `inactive`, or `revoked`. `warmup` is the warmup anchor timestamp (null when warmup has never been enabled); a non-null `warmup_paused_at` means warmup is enabled but paused. `warmup_pool_type` is the stored pool type, where `premium` is the Regular pool every paid plan includes; `warmup_tier` names the pool the mailbox warms in now, one of `free`, `regular` or `premium` (the [Premium pool](../../guides/warmup.mdx#the-premium-pool), when it holds a slot). `premium_pool_preference` is `auto`, `prefer` or `never`, and `premium_pool_admitted_at` is when it took its Premium pool slot, absent when it holds none. `auth_state` is the sending domain's authentication state, one of `passing` (SPF and DMARC present), `failing` (SPF or DMARC missing), or `unknown` (not checked yet, the DNS lookup could not complete, or the domain is special-use and cannot resolve). It is refreshed by a background check. `auth_dkim` is positive-only and never gates: `true` means a DKIM key was found at a probed selector, `false` means none answered, which is unverified rather than missing because selectors are not discoverable from DNS. `auth_failing_since` is when the domain entered `failing` and is null otherwise; a domain that stays `failing` past the instance grace period stops cold sending and warmup from every mailbox on it, so this is the clock that decides. See [domain authentication](../../guides/deliverability.mdx#domain-authentication). `total` and `next_cursor` may be null when not applicable.
 
 ## Get a mailbox
 
@@ -117,6 +121,9 @@ A bare mailbox object, same shape as one element of the list `data` array.
   "warmup": "2026-05-20T00:00:00Z",
   "warmup_paused_at": null,
   "warmup_pool_type": "premium",
+  "warmup_tier": "premium",
+  "premium_pool_preference": "auto",
+  "premium_pool_admitted_at": "2026-06-08T14:15:00Z",
   "tracking_domain": "t.acme.com",
   "tracking_domain_verified": true,
   "auth_state": "passing",
@@ -156,15 +163,16 @@ Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 | `reply_to` | string | no | Reply-to address. |
 | `timezone` | string | no | The mailbox's own IANA zone, such as `America/Denver`. Its warmup hours, sending behaviour and business-hours window are evaluated in this zone. Send an empty string to clear it: the mailbox then reads its hours in the workspace timezone (UTC when none is set) and, on campaigns, only the campaign's own window applies. |
 | `warmup` | boolean | no | Enable or disable warmup. |
-| `warmup_base` | integer | no | Warmup starting volume per day. |
-| `warmup_max` | integer | no | Warmup daily ceiling. |
-| `warmup_increase` | integer | no | Per-day warmup ramp increment. |
+| `warmup_volume_mode` | string | no | `auto` or `manual`. `auto` writes the recommended ramp and, while a live campaign uses the mailbox, gives the campaign the send slots it needs; `manual` applies `warmup_base`, `warmup_increase` and `warmup_max` as set. See [automatic and manual volume](../../guides/warmup.mdx#automatic-and-manual-volume). Anything else returns `400`. |
+| `warmup_base` | integer | no | Warmup starting volume per day. Changing it switches the mailbox to `manual` unless `warmup_volume_mode` is sent too. |
+| `warmup_max` | integer | no | Warmup daily ceiling. Changing it switches the mailbox to `manual` unless `warmup_volume_mode` is sent too. |
+| `warmup_increase` | integer | no | Per-day warmup ramp increment. Changing it switches the mailbox to `manual` unless `warmup_volume_mode` is sent too. |
 | `warmup_reply_rate` | integer | no | Target percentage of the mailbox's own warmup sends that are replies over its last seven UTC days. Eligible received mail and partner availability can limit the measured rate. `0` turns warmup replies off. |
 | `warmup_tag` | string | no | Tag applied to warmup threads. |
 | `warmup_start_time` | string | no | Daily warmup window start, `HH:MM`. |
 | `warmup_end_time` | string | no | Daily warmup window end, `HH:MM`. |
-| `warmup_days` | integer | no | Weekdays warmup mail goes out, as a bitmask: 1 Monday, 2 Tuesday, 4 Wednesday, 8 Thursday, 16 Friday, 32 Saturday, 64 Sunday. 31 is Monday to Friday; 0 means every day. For a mailbox Warmbly Cloud warms, this and the other ramp and window fields are sent to Warmbly Cloud; see [warmup settings](/guides/warmbly-cloud/#warmup-settings). |
-| `warmup_placement` | string | no | Where warmup mail is filed in the mailbox itself: `folder` (default), `inbox`, or `archive`. See [Warmup](/guides/warmup/#in-your-mail-client). |
+| `warmup_days` | integer | no | Weekdays warmup mail goes out, as a bitmask: 1 Monday, 2 Tuesday, 4 Wednesday, 8 Thursday, 16 Friday, 32 Saturday, 64 Sunday. 31 is Monday to Friday; 0 means every day. For a mailbox Warmbly Cloud warms, this and the other ramp and window fields are sent to Warmbly Cloud; see [warmup settings](../../guides/warmbly-cloud.mdx#warmup-settings). |
+| `warmup_placement` | string | no | Where warmup mail is filed in the mailbox itself: `folder` (default), `inbox`, or `archive`. See [Warmup](../../guides/warmup.mdx#in-your-mail-client). |
 | `warmup_folder` | string | no | Folder (Gmail label) warmup mail is filed into when `warmup_placement` is `folder`. Empty string means the instance default, `Warmbly`. No folder separators or control characters; 64 characters max. |
 | `warmup_retention_days` | integer | no | How many days warmup mail stays in this mailbox before Warmbly deletes it, wherever `warmup_placement` keeps it: `3` to `3650`, or `0` to follow the instance setting (30 days unless the operator changed it). |
 | `tags` | string[] | no | Tag ids assigned to the mailbox. |
@@ -347,7 +355,7 @@ Same shape as Update the tracking domain.
 
 `POST /emails/:id/warmup/start`
 
-Enables warmup for a mailbox. When resuming from a paused state it preserves ramp progress and seeds the warmup task chain immediately rather than waiting for the next reconciler pass. A [placement seed inbox](/api/reference/placement/#mark-a-seed-inbox) never warms up, so starting or resuming warmup on one answers `409` with `mailbox_is_seed`.
+Enables warmup for a mailbox. When resuming from a paused state it preserves ramp progress and seeds the warmup task chain immediately rather than waiting for the next reconciler pass. A [placement seed inbox](./placement.mdx#mark-a-seed-inbox) never warms up, so starting or resuming warmup on one answers `409` with `mailbox_is_seed`.
 
 Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 
@@ -614,6 +622,59 @@ Auth: **Scope** `READ_EMAILS` · **Org permission** `view_campaigns`
 
 `reason`, `blocked_at`, and `blocked_until` are omitted when the mailbox is not blocked. `health_state` reflects the mailbox's rolling warmup health (for example `healthy`, `watch`, `throttled`, `quarantined`, or `blocked`).
 
+## Warmup filter tag
+
+`GET /emails/:id/warmup-filter-tag` · `PUT /emails/:id/warmup-filter-tag` · `DELETE /emails/:id/warmup-filter-tag`
+
+An opt-in code Warmbly adds as the last line of every warmup email a mailbox of the caller's workspace receives, so the owner can filter warmup out in a mail client or another inbox tool. It is off (`null`) until set. `PUT` with no body, or no `tag`, issues a new random code such as `k7q2-mx94-ab3d` and replaces any earlier one; `PUT` with a `tag` uses that code. `DELETE` turns it off. Each answers with the current state. The code is added at send time, so mail already sent keeps whatever it had. It applies to warmup sent by this instance; a mailbox [Warmbly Cloud](../../guides/warmbly-cloud.mdx) warms takes its warmup from Cloud, which does not read this setting. A mailbox outside the workspace answers `404`. Send an `Idempotency-Key` with a bodyless `PUT` if a retry must not issue a second code.
+
+Auth: `GET` **Scope** `READ_EMAILS` · `PUT`, `DELETE` **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
+
+| Parameter | In | Type | Description |
+|-----------|----|------|-------------|
+| `id` | path | string (UUID) | The mailbox id. |
+
+### Request body (`PUT`, optional)
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `tag` | string | no | The code to use: 6 to 40 letters, digits, spaces, hyphens or underscores, and not wording that calls the mail warmup, automated or a test. Refused with `400 invalid_filter_tag`. Omit it for a random code. |
+
+### Response
+
+```json
+{
+  "tag": "k7q2-mx94-ab3d"
+}
+```
+
+## Set the Premium pool preference
+
+`PATCH /emails/:id/premium-pool`
+
+Sets whether the mailbox should take one of the workspace's [Premium pool](../../guides/warmup.mdx#the-premium-pool) slots. `auto` takes a free slot once the mailbox qualifies, `prefer` ranks it ahead of the workspace's other qualifying mailboxes, and `never` keeps it in the Regular pool and gives up any slot it holds at once. No preference lowers the bar a mailbox has to meet; the next sweep, within 15 minutes, applies `auto` and `prefer`. The value is stored as sent, so a retry is safe without an `Idempotency-Key`. A mailbox outside the workspace answers `404`; an instance without the Premium pool answers `409 premium_pool_unavailable`.
+
+Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
+
+| Parameter | In | Type | Description |
+|-----------|----|------|-------------|
+| `id` | path | string (UUID) | The mailbox id. |
+
+### Request body
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `preference` | string | yes | `auto`, `prefer` or `never`. Anything else is refused with `400 invalid_premium_pool_preference`. |
+
+### Response
+
+```json
+{
+  "id": "0c0f1a2b-3c4d-5e6f-7a8b-9c0d1e2f3a4b",
+  "premium_pool_preference": "prefer"
+}
+```
+
 ## Submit a warmup appeal
 
 `POST /emails/:id/warmup/appeal`
@@ -652,7 +713,7 @@ Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 
 Disconnects and deletes a mailbox. It is removed from all warmup pools and an account-disconnected event fans out.
 
-Nothing is removed unless the two steps that cannot be repaired afterwards succeed first: the machine syncing the mailbox is told to drop it, and the mailbox's [Warmbly Cloud](/guides/warmbly-cloud/) link is released, which takes an enrolled mailbox's stored credentials out of the pool and returns a cloud-managed mirror to the cloud workspace. A failure at either point puts the mailbox back as it was and is safe to retry. If the record itself then fails to delete, the mailbox remains but its link is already released, so its warmup moves back to this instance until the delete is retried.
+Nothing is removed unless the two steps that cannot be repaired afterwards succeed first: the machine syncing the mailbox is told to drop it, and the mailbox's [Warmbly Cloud](../../guides/warmbly-cloud.mdx) link is released, which takes an enrolled mailbox's stored credentials out of the pool and returns a cloud-managed mirror to the cloud workspace. A failure at either point puts the mailbox back as it was and is safe to retry. If the record itself then fails to delete, the mailbox remains but its link is already released, so its warmup moves back to this instance until the delete is retried.
 
 Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 
@@ -666,8 +727,53 @@ Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 
 | Status | `code` | Meaning |
 |--------|--------|---------|
-| `409` | `mailbox_cloud_unenroll_failed` | The mailbox's Warmbly Cloud link could not be released. See [error codes](/api/error-codes/#409-conflict) |
-| `503` | `mailbox_worker_unreachable` | The machine syncing the mailbox could not be told to drop it. See [error codes](/api/error-codes/#mailbox_worker_unreachable) |
+| `409` | `mailbox_cloud_unenroll_failed` | The mailbox's Warmbly Cloud link could not be released. See [error codes](../error-codes.mdx#409-conflict) |
+| `503` | `mailbox_worker_unreachable` | The machine syncing the mailbox could not be told to drop it. See [error codes](../error-codes.mdx#mailbox_worker_unreachable) |
+
+## Act on many mailboxes
+
+`POST /emails/bulk/delete` · `POST /emails/bulk/warmup` · `POST /emails/bulk/status` · `POST /emails/bulk/update`
+
+Applies one action to up to 500 mailboxes in a single call: remove them, change their warmup, switch them on or off, or apply the same settings to all of them. Each mailbox goes through the same path as its single-mailbox route (`DELETE /emails/:id`, `POST /emails/:id/warmup/:action`, `PATCH /emails/:id` with `status`, `PATCH /emails/:id` with `changes`), so every side effect and refusal is the same, and one mailbox failing does not stop the others. An id outside the API key's mailbox allowlist refuses the whole call before anything is changed.
+
+Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `email_ids` | string[] | yes | Mailbox ids, 1 to 500. Duplicates are applied once. |
+| `action` | string | `/bulk/warmup` | `start`, `pause`, `resume` or `stop`. |
+| `status` | string | `/bulk/status` | `active` or `inactive`. |
+| `changes` | object | `/bulk/update` | The body of [`PATCH /emails/:id`](#update-a-mailbox), applied to every mailbox. Only the fields you send change. |
+
+```json
+{
+  "email_ids": ["2a1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d", "3b2c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d7e"],
+  "changes": { "campaign_limit": 30, "min_wait_time": 900 }
+}
+```
+
+Warmup, status and update calls set a state (update sends values, not deltas), so retrying one converges on the same result. A retried delete answers `not_found` for the mailboxes the first attempt removed. Send an `Idempotency-Key` to replay the first response instead.
+
+### Response
+
+`200 OK` with one result per mailbox, in request order. A failed row carries the `code` and `message` its single-mailbox route would have answered with.
+
+```json
+{
+  "succeeded": 2,
+  "failed": 1,
+  "results": [
+    { "id": "2a1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d", "ok": true },
+    { "id": "3b2c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d7e", "ok": true },
+    { "id": "4c3d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f", "ok": false, "code": "mailbox_is_seed", "message": "This mailbox is a placement seed inbox, which never warms up. Remove it from the seed inboxes first." }
+  ]
+}
+```
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| `400` | `bad_request` | No ids, more than 500, an id that is not a UUID, or an unknown `action` or `status`. |
+| `403` | `forbidden` | An id is outside the API key's mailbox allowlist. |
 
 ## Send from a mailbox
 
@@ -718,7 +824,7 @@ Auth: **Scope** `SEND_CAMPAIGNS` · **Org permission** `send_campaigns`. Require
 
 `task_id` identifies the queued send task. `scheduled_at` is the resolved dispatch time (immediate for `instant`, the next gap for `smart`, or the requested time for `scheduled`).
 
-A recipient on the workspace [suppression list](/guides/unsubscribe/#the-suppression-list), directly or through its domain, answers `400` with `code: "recipient_suppressed"` and a `message` naming the address. Nothing is queued.
+A recipient on the workspace [suppression list](../../guides/unsubscribe.mdx#the-suppression-list), directly or through its domain, answers `400` with `code: "recipient_suppressed"` and a `message` naming the address. Nothing is queued.
 
 ## Connect a mailbox (onboarding)
 
@@ -790,9 +896,9 @@ Connects an SMTP/IMAP mailbox in a single call.
 
 `security` is `tls` (implicit TLS, encrypted from the first byte), `starttls` (plaintext greeting upgraded in-band) or `none` (no encryption). It is optional: omit it and the port decides, which is `tls` for SMTP 465 and IMAP 993, and `starttls` for SMTP 587 and IMAP 143. `none` is never inferred from a port, only obeyed when you ask for it. Set the mode explicitly for anything non-standard, such as a submission relay on 2525. Any port from 1 to 65535 is accepted.
 
-`none` is accepted only for a mail server on the same machine as the worker, which means a self-hosted instance and a `host` of `localhost`, an address in `127.0.0.0/8`, or `::1`. It exists for local relays such as Proton Bridge, which serve plain IMAP and SMTP on the loopback interface; see [local mail relays](/guides/mailboxes/#local-mail-relays-proton-bridge). A hostname that merely resolves to a loopback address is refused, the request is rejected with `400` on the hosted product, and the worker checks the peer again at dial time. Everywhere else TLS is not optional.
+`none` is accepted only for a mail server on the same machine as the worker, which means a self-hosted instance and a `host` of `localhost`, an address in `127.0.0.0/8`, or `::1`. It exists for local relays such as Proton Bridge, which serve plain IMAP and SMTP on the loopback interface; see [local mail relays](../../guides/mailboxes.mdx#local-mail-relays-proton-bridge). A hostname that merely resolves to a loopback address is refused, the request is rejected with `400` on the hosted product, and the worker checks the peer again at dial time. Everywhere else TLS is not optional.
 
-`tls_unverified` (boolean, default `false`) trusts that server on its own certificate instead of a certificate authority, for a server with a self-signed or company certificate. It only takes effect when the certificate fails verification: the connection test then records the SHA-256 fingerprint of the server's public key, and the mailbox connects only while the server presents that key. Alongside it, `tls_pin` (64 hexadecimal characters) requires a specific fingerprint up front, so the test fails rather than pin anything else. A server whose certificate verifies keeps normal checking either way. See [servers with their own certificate](/guides/mailboxes/#servers-with-their-own-certificate).
+`tls_unverified` (boolean, default `false`) trusts that server on its own certificate instead of a certificate authority, for a server with a self-signed or company certificate. It only takes effect when the certificate fails verification: the connection test then records the SHA-256 fingerprint of the server's public key, and the mailbox connects only while the server presents that key. Alongside it, `tls_pin` (64 hexadecimal characters) requires a specific fingerprint up front, so the test fails rather than pin anything else. A server whose certificate verifies keeps normal checking either way. See [servers with their own certificate](../../guides/mailboxes.mdx#servers-with-their-own-certificate).
 
 ```json
 {
@@ -821,7 +927,7 @@ Response: `201 Created` with the new mailbox object.
 
 `POST /emails/onboarding/app-password/:id`
 
-Moves a mailbox connected with per-mailbox Google sign-in, which is [being retired](/guides/mailboxes/#moving-off-per-mailbox-google-sign-in), onto Gmail's IMAP and SMTP with a Google app password. Session only, and needs the `manage_emails` organization permission.
+Moves a Google mailbox connected with per-mailbox Google sign-in or through an administrator grant onto Gmail's IMAP and SMTP with a Google app password. Session only, and needs the `manage_emails` organization permission.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -835,17 +941,21 @@ Moves a mailbox connected with per-mailbox Google sign-in, which is [being retir
 
 The password is checked against `imap.gmail.com` and `smtp.gmail.com` before anything is stored, and refused with the same codes as [Connect SMTP/IMAP](#connect-smtpimap) (such as `mailbox_auth_refused`); a refusal changes nothing. On success the mailbox becomes `smtp_imap` with `auth_method` `app_password` in place: its id, imported mail, campaigns, warmup and settings stay, and sync continues with new mail.
 
-Response: `200 OK` with the mailbox object. `409` `mailbox_not_google_signin` when the mailbox is not on per-mailbox Google sign-in (including one already switched, so a repeat changes nothing), and `400` `app_password_invalid` when the value is not 16 letters.
+Response: `200 OK` with the mailbox object. `409` `mailbox_not_google_signin` when the mailbox is on neither per-mailbox Google sign-in nor an administrator grant, or Warmbly Cloud holds its sign-in (including one already switched, so a repeat changes nothing), and `400` `app_password_invalid` when the value is not 16 letters.
 
 ## Connect many mailboxes
 
-Four more route families connect and set up mailboxes in bulk. Like onboarding they are **session only (not available to API keys)**, because they carry passwords or reach a whole domain's mail, and each needs the `manage_emails` organization permission:
+Four more route families connect and set up mailboxes in bulk. Each accepts a session, an API key or an OAuth token, needs the `manage_emails` organization permission for a session, and refuses a key limited to some mailboxes with `403` `api_key_mailbox_limited`, because each reaches the whole workspace. A route that carries a password or a vendor key, or connects mailboxes from a grant, takes `CONNECT_EMAILS`, which an API key or an OAuth app can hold and an agency key cannot. Reads take `READ_EMAILS` and other changes `WRITE_EMAILS`.
 
 | Routes | What they do |
 |--------|--------------|
-| `/emails/imports` | [Import mailboxes](/guides/mailbox-import/) from a file or a pasted list, in the background |
-| `/emails/vendors` | Connect an [inbox vendor](/guides/mailbox-import/#import-from-an-inbox-vendor) account and import its mailboxes |
-| `/emails/grants` | Connect a whole [Google Workspace domain](/guides/mailbox-import/#connect-a-whole-google-workspace-domain) or [Microsoft 365 organization](/guides/mailbox-import/#connect-a-whole-microsoft-365-organization) through an administrator's grant, and move mailboxes on per-mailbox sign-in onto one (`GET /emails/grants/migration` lists those still on Google sign-in). Recording, using and removing a grant also need a [recent confirmation](/api/endpoints/#actions-that-need-a-recent-confirmation) |
-| `/emails/domains` | Set a tracking host and a root redirect per [sending domain](/guides/sending-domains/), directly or through the inbox vendor that holds the domain |
+| `/emails/imports` | [Import mailboxes](../../guides/mailbox-import.mdx) from a file or a pasted list, in the background |
+| `/emails/vendors` | Connect an [inbox vendor](../../guides/mailbox-import.mdx#import-from-an-inbox-vendor) account and import its mailboxes |
+| `/emails/grants` | Connect a whole [Google Workspace domain](../../guides/mailbox-import.mdx#connect-a-whole-google-workspace-domain) or [Microsoft 365 organization](../../guides/mailbox-import.mdx#connect-a-whole-microsoft-365-organization) through an administrator's grant, and move mailboxes on per-mailbox sign-in onto one (`GET /emails/grants/migration` lists those still on Google sign-in). From a session, recording, using and removing a grant also need a [recent confirmation](../endpoints.mdx#actions-that-need-a-recent-confirmation) |
+| `/emails/domains` | Set a tracking host and a root redirect per [sending domain](../../guides/sending-domains.mdx), directly or through the inbox vendor that holds the domain |
 
-Every route, with its body and retry behavior, is listed under [JWT only](/api/endpoints/#jwt-only).
+Every route, with its scope, body and retry behavior, is listed under [mailbox sources](../endpoints.mdx#mailbox-sources). A few stay in the dashboard: the failed rows file, linking GraphKit and the dashboard's own Microsoft consent window.
+
+To import a whole Microsoft 365 organization from a script, ask for a consent link with `POST /emails/grants/microsoft/consent-links` and `{"domain": "example.com"}`, and send its `url` to a Global Administrator of that organization. They approve Warmbly with no Warmbly account. The grant then appears in `GET /emails/grants`, and `POST /emails/grants/:id/connect` with `{"all": true}` imports every enabled user in the background. See [from the API](../../guides/mailbox-import.mdx#from-the-api).
+
+Importing from an inbox vendor connection the workspace already holds takes no credential, so an API key or OAuth token with `WRITE_EMAILS` can do it: `GET /emails/vendors`, `GET /emails/vendors/:id/mailboxes`, `POST /emails/vendors/:id/import`, then `GET /emails/imports` and `GET /emails/imports/:id/rows` to follow it. The import body names `mailbox_ids` or `all` and `options` such as `settings`; each mailbox's password is read from the vendor. A body that carries `options.shared_password`, or any other credential, also needs `CONNECT_EMAILS`; without it the request is refused with `403` `mailbox_vendor_import_credential_requires_session`.

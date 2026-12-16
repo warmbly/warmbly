@@ -33,7 +33,7 @@ function StepHeader({ provider, title, sub }: { provider: "google" | "microsoft"
     );
 }
 
-function Instruction({ n, children }: { n: number; children: React.ReactNode }) {
+export function Instruction({ n, children }: { n: number; children: React.ReactNode }) {
     return (
         <motion.li
             initial={{ opacity: 0, y: 4 }}
@@ -49,7 +49,7 @@ function Instruction({ n, children }: { n: number; children: React.ReactNode }) 
     );
 }
 
-function Crumbs({ items }: { items: string[] }) {
+export function Crumbs({ items }: { items: string[] }) {
     return (
         <span className="inline-flex flex-wrap items-center gap-1 align-middle">
             {items.map((c, i) => (
@@ -179,6 +179,7 @@ export function GoogleVerifyStep({
     const checkDns = useFinishGoogleGrant();
     const { domain, setDomain, admin, setAdmin, tried, setTried, proof, setProof, dnsOpen, setDnsOpen, error, setError } = draft;
     const [asking, setAsking] = React.useState<"signin" | "dns" | null>(null);
+    const fieldId = React.useId();
 
     const d = domain.trim().toLowerCase().replace(/^@/, "");
     const a = admin.trim().toLowerCase();
@@ -277,8 +278,9 @@ export function GoogleVerifyStep({
             >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
-                        <Label>Domain</Label>
+                        <Label htmlFor={`${fieldId}-domain`}>Domain</Label>
                         <TextInput
+                            id={`${fieldId}-domain`}
                             value={domain}
                             onChange={setDomain}
                             placeholder="example.com"
@@ -287,8 +289,9 @@ export function GoogleVerifyStep({
                         />
                     </div>
                     <div>
-                        <Label>Super admin address</Label>
+                        <Label htmlFor={`${fieldId}-admin`}>Super admin address</Label>
                         <TextInput
+                            id={`${fieldId}-admin`}
                             value={admin}
                             onChange={setAdmin}
                             placeholder="admin@example.com"

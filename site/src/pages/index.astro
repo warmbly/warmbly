@@ -1,4 +1,5 @@
 ---
+import { softwareApplicationJsonLd } from '../lib/product';
 import Layout from '../layouts/Layout.astro';
 import Icon from '../components/Icon.astro';
 import DashboardMock from '../components/DashboardMock.astro';
@@ -7,8 +8,20 @@ import Photo from '../components/Photo.astro';
 import CTA from '../components/CTA.astro';
 import FeatureGrid from '../components/FeatureGrid.astro';
 import OutboundSteps from '../components/OutboundSteps.astro';
+import AddonsShowcase from '../components/AddonsShowcase.astro';
+import ProviderMarks from '../components/ProviderMarks.astro';
+import SocialMarks from '../components/SocialMarks.astro';
+import ChannelMark from '../components/scenes/social/Mark.astro';
+import { mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialLine, socialPrice, socialPriceRange } from '../lib/addons';
 import AutomationsShowcase from '../components/AutomationsShowcase.astro';
+import LeadFinderShowcase from '../components/LeadFinderShowcase.astro';
 
+
+// Agency plans, as on /pricing/#agencies.
+const agencyPlans = [
+  { name: 'Agency', price: '$249', annual: '$199', pool: '150,000', features: ['Unlimited clients, no per-client fee', 'Your logo, colour and portal domain', '$10 of shared AI each month', `Mailboxes at ${money(mailboxPrice.agency)} each a month`, socialLine(socialPrice.agency)] },
+  { name: 'Agency Pro', price: '$599', annual: '$479', pool: '500,000', features: ['Everything in Agency', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers', '1,000 Premium pool slots, shared across clients', `Mailboxes at ${money(mailboxPrice.agencyPro)} each a month`, socialLine(socialPrice.agencyPro)] },
+];
 
 // Mirrors web/src/lib/plans.ts — single source of truth.
 const plans = [
@@ -18,7 +31,7 @@ const plans = [
     annual: '$23',
     cadence: '/ month',
     summary: 'Great for small businesses with a small budget.',
-    cta: 'Start free',
+    cta: 'Get started',
     href: 'https://app.warmbly.com/auth/register?plan=starter',
     highlight: false,
     sendsPerDay: 150,
@@ -31,6 +44,8 @@ const plans = [
     features: [
       'Unlimited warmup',
       'Unlimited mailboxes',
+      `Buy mailboxes in the app, ${money(mailboxPrice.standard)} each a month`,
+      socialLine(socialPrice.standard),
       'Unified inbox with reply detection',
       'Sequences that stop on reply',
       'Inbox placement monitoring',
@@ -42,7 +57,7 @@ const plans = [
     annual: '$71',
     cadence: '/ month',
     summary: 'Ideal for growing businesses scaling their outreach.',
-    cta: 'Start free',
+    cta: 'Get started',
     href: 'https://app.warmbly.com/auth/register?plan=grow',
     highlight: false,
     sendsPerDay: 3000,
@@ -62,9 +77,11 @@ const plans = [
     annual: '$263',
     cadence: '/ month',
     summary: 'For established teams that need higher limits and advanced features.',
-    cta: 'Start free',
+    cta: 'Get started',
     href: 'https://app.warmbly.com/auth/register?plan=business',
     highlight: true,
+    // The Premium pool slots the plan includes (plans.premium_pool_included), shown as a badge.
+    included: '250 Premium pool slots included',
     sendsPerDay: 15000,
     save: '$792',
     meter: 91,
@@ -97,37 +114,20 @@ const plans = [
       'Everything in Business',
       'Custom volume and contract',
       'BYOK encryption · SSO / SAML',
-      'Custom data residency',
       'Dedicated CSM',
     ],
   },
 ];
 
 // SoftwareApplication schema for the product itself — helps Google understand
-// Warmbly is a SaaS tool with a free tier, not just a marketing page.
-const softwareJsonLd = {
-  '@context': 'https://schema.org',
-  '@type': 'SoftwareApplication',
-  name: 'Warmbly',
-  applicationCategory: 'BusinessApplication',
-  applicationSubCategory: 'Email deliverability and cold outreach',
-  operatingSystem: 'Web',
-  url: 'https://warmbly.com',
-  description:
-    'Email warmup and cold email platform. Warm new mailboxes, send cold outreach at scale, and protect sender reputation with per-mailbox safety caps and deliverability tracking.',
-  publisher: { '@id': 'https://warmbly.com#org' },
-  offers: {
-    '@type': 'Offer',
-    price: '0',
-    priceCurrency: 'USD',
-    description: 'Free plan available, with paid plans for higher volume.',
-  },
-};
+// Warmbly is a SaaS tool with paid plans, not just a marketing page.
+const softwareJsonLd = softwareApplicationJsonLd();
 ---
 <Layout
   title="Open-Source Cold Email & Warmup Platform | Warmbly"
-  description="Warmbly is the open-source platform for cold email: warm your mailboxes, send campaigns, and triage every reply. Run it on our cloud or self-host the whole thing."
+  description="Warmbly is the open-source cold email platform: warm your mailboxes, send campaigns and triage every reply. Use our cloud or self-host the whole thing."
   jsonLd={softwareJsonLd}
+  markdown="/index.md"
 >
   <!-- ============================================================
        HERO: plain copy, then the dashboard in the same photo frame
@@ -150,12 +150,12 @@ const softwareJsonLd = {
       </h1>
 
       <p class="mt-6 max-w-2xl text-[17px] md:text-[20px] leading-[1.5] text-slate-500">
-        Warmbly warms up your mailboxes, sends your campaigns across them, and brings every reply into one inbox. Use our cloud or host it yourself.
+        Warmbly warms up your mailboxes, sends your campaigns across them with <a href="/social/" class="whitespace-nowrap text-slate-700 underline decoration-slate-300 underline-offset-4 transition-colors hover:text-slate-900 hover:decoration-slate-900"><ChannelMark channel="linkedin" size={17} class="mr-1 inline-block align-[-2px]" />LinkedIn and social steps</a> in the same sequence, and brings every reply into one inbox. Buy new mailboxes in the app, set up for you, or connect your own. Use our cloud or host it yourself.
       </p>
 
       <div class="mt-9 flex flex-wrap items-center gap-3">
         <a href="https://app.warmbly.com/auth/register" class="inline-flex h-11 px-5 items-center gap-2 rounded-full bg-slate-900 text-[15px] font-medium text-white transition-colors hover:bg-slate-800">
-          Start free
+          Get started
           <Icon name="arrowRight" size={14} />
         </a>
         <a href="https://github.com/warmbly/warmbly" target="_blank" rel="noopener noreferrer" class="inline-flex h-11 px-5 items-center gap-2 rounded-full border border-slate-200 bg-white text-[15px] text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50">
@@ -163,7 +163,7 @@ const softwareJsonLd = {
           Star on GitHub
         </a>
       </div>
-      <p class="mt-5 text-[13.5px] text-slate-400">Free plan with 10 mailboxes · No credit card · Free to self-host</p>
+      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month</a> · <SocialMarks size={12} class="mr-1" /><a href="/social/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Social from {socialPriceRange} an account a month</a></p>
     </div>
 
     <div class="container-page mt-14 md:mt-20">
@@ -199,6 +199,18 @@ const softwareJsonLd = {
     <FeatureGrid />
     <div class="container-page"><div class="h-px md:-mx-6 bg-slate-900/[0.06]"></div></div>
     <OutboundSteps />
+    <div class="container-page"><div class="h-px md:-mx-6 bg-slate-900/[0.06]"></div></div>
+
+    <!-- ============================================================
+         ADD-ONS: mailboxes bought in the app, and social accounts.
+    ============================================================ -->
+    <AddonsShowcase />
+    <div class="container-page"><div class="h-px md:-mx-6 bg-slate-900/[0.06]"></div></div>
+
+    <!-- ============================================================
+         LEAD FINDER: the businesses to email, found on a map.
+    ============================================================ -->
+    <LeadFinderShowcase />
 
     <!-- ============================================================
          AUTOMATIONS: full-width centerpiece, the live builder demo
@@ -213,7 +225,7 @@ const softwareJsonLd = {
          PRICING — annual default, premium segmented toggle
     ============================================================ -->
     <div class="container-page"><div class="h-px md:-mx-6 bg-slate-900/[0.06]"></div></div>
-    <section class="container-page pt-20 md:pt-28">
+    <section id="pricing" class="container-page pt-20 md:pt-28 scroll-mt-24">
       <div class="flex flex-wrap items-end justify-between gap-6">
         <div>
           <h2 class="max-w-3xl text-[36px] md:text-[58px] font-medium tracking-[-0.045em] leading-[1.04]">
@@ -221,7 +233,7 @@ const softwareJsonLd = {
             <span class="text-slate-900"> Pay for what you send.</span>
           </h2>
           <p class="mt-5 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
-            The number on each card is daily send volume. Warmup, the unified inbox, analytics, CRM and the API are in every paid plan.
+            The number on each card is daily send volume. Warmup, the unified inbox and analytics are in every paid plan, and the CRM and the API start on Grow. LinkedIn and social accounts run steps in the same campaigns, from {socialPriceRange} an account a month.
           </p>
         </div>
 
@@ -277,14 +289,21 @@ const softwareJsonLd = {
 
               <div class="mt-5 flex items-baseline justify-between text-[12.5px]">
                 <span class="font-medium text-slate-900">{p.sendsPerDay === Infinity ? '15,000+' : p.sendsPerDay.toLocaleString()} sends a day</span>
+                {p.sendsPerDay !== Infinity && <span class="text-slate-400">up to {(p.sendsPerDay * 30).toLocaleString()} a month</span>}
               </div>
               <div class="mt-2 h-[3px] rounded-full bg-slate-100">
                 <span class={`block h-full rounded-full ${p.highlight ? 'bg-slate-900' : 'bg-slate-300'}`} style={`width:${p.meter}%`}></span>
               </div>
+              {/* Kept even when empty so every card's button sits on the same line. */}
+              <div class="mt-4 h-6">
+                {p.included && (
+                  <a href="/pricing/#premium-pool" class="inline-flex h-6 items-center gap-1.5 rounded-full bg-amber-50 px-2.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/70 transition-colors hover:bg-amber-100"><Icon name="flame" size={12} />{p.included}</a>
+                )}
+              </div>
 
               <a
                 href={p.href}
-                class={`mt-6 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${
+                class={`mt-4 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${
                   p.highlight
                     ? 'bg-slate-900 text-white hover:bg-slate-800'
                     : 'bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50 hover:ring-slate-300'
@@ -297,7 +316,7 @@ const softwareJsonLd = {
                 {p.features.map((f) => (
                   <li class="flex items-start gap-2.5">
                     <Icon name="check" size={14} class="mt-[3px] shrink-0 text-slate-400" />
-                    <span>{f}</span>
+                    <span>{f}{sellsMailboxes(f) && <ProviderMarks size={13} class="ml-1.5" />}{sellsSocial(f) && <SocialMarks size={13} class="ml-1.5" />}</span>
                   </li>
                 ))}
               </ul>
@@ -306,13 +325,51 @@ const softwareJsonLd = {
         </div>
 
         <div class="mt-10 flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-slate-500">
-          <span>All plans include warmup, sending, inbox, analytics and CRM.</span>
+          <span>All plans include warmup, sending, the inbox and analytics.</span>
           <a href="/pricing/" class="inline-flex items-center gap-1 font-medium text-slate-900 hover:text-slate-600">
             See the full comparison <Icon name="arrowRight" size={12} />
           </a>
         </div>
-        <p class="mt-2 max-w-2xl text-[13px] leading-relaxed text-slate-400">
-          Self-hosting is free. When Warmbly Cloud launches, link your instance and we warm up to 10 of your mailboxes in the shared pool at no cost, unlimited for $15 a month.
+        <!-- Agencies: one plan for every client workspace, priced on its own page. -->
+        <div class="agency-band mt-12 grid overflow-hidden rounded-[6px] bg-white ring-1 ring-slate-200 lg:grid-cols-12">
+          <div class="flex flex-col p-6 md:p-8 lg:col-span-5">
+            <span class="inline-flex w-fit items-center gap-1.5 rounded-full bg-slate-100 px-2.5 h-6 text-[11.5px] font-medium text-slate-600"><Icon name="users" size={12} /> Warmbly for Agencies</span>
+            <h3 class="mt-4 text-[24px] md:text-[28px] font-medium tracking-[-0.035em] leading-[1.1] text-slate-900">Outreach for clients? One plan covers all of them.</h3>
+            <p class="mt-3 text-[15px] leading-[1.55] text-slate-500">Each client gets its own workspace, and every client sends from one shared monthly pool. No fee per client, no limit on clients, and your brand on the pages clients see.</p>
+            <div class="mt-auto flex flex-wrap items-center gap-x-5 gap-y-2 pt-6 text-[14px]">
+              <a href="/pricing/#agencies" class="inline-flex items-center gap-1 font-medium text-slate-900 hover:text-slate-600">See agency plans <Icon name="arrowRight" size={12} /></a>
+              <a href="/use-cases/agencies/" class="text-slate-500 underline decoration-slate-300 underline-offset-4 hover:text-slate-900 hover:decoration-slate-900">How agencies use Warmbly</a>
+            </div>
+          </div>
+          <div class="grid border-t border-slate-200 sm:grid-cols-2 sm:divide-x sm:divide-slate-200 lg:col-span-7 lg:border-l lg:border-t-0">
+            {agencyPlans.map((a, i) => (
+              <div class={`flex flex-col p-6 md:p-8 ${i > 0 ? 'border-t border-slate-200 sm:border-t-0' : ''}`}>
+                <div class="text-[15px] font-medium text-slate-900">{a.name}</div>
+                <div class="mt-3 flex items-baseline gap-1.5">
+                  <span class="text-[32px] font-medium tracking-[-0.04em] text-slate-900 leading-none">
+                    <span class="plan-price relative inline-block overflow-hidden h-[36px] align-baseline" data-monthly={a.price} data-annual={a.annual}>
+                      <span class="plan-price-inner block leading-[36px]" style="transform: translateY(0)">{a.annual}</span>
+                    </span>
+                  </span>
+                  <span class="text-[12.5px] text-slate-400"><span class="cadence" data-monthly="/ month · billed monthly" data-annual="/ month · billed yearly">/ month · billed yearly</span></span>
+                </div>
+                <div class="mt-3 text-[13.5px] text-slate-600"><span class="font-medium text-slate-900">{a.pool}</span> sends a month, shared by every client</div>
+                <ul class="mt-5 space-y-2 border-t border-slate-100 pt-4 text-[13.5px] text-slate-600">
+                  {a.features.map((f) => (
+                    <li class="flex items-start gap-2.5">
+                      <Icon name="check" size={14} class="mt-[3px] shrink-0 text-slate-400" />
+                      <span>{f}{sellsMailboxes(f) && <ProviderMarks size={13} class="ml-1.5" />}{sellsSocial(f) && <SocialMarks size={13} class="ml-1.5" />}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+        <p class="mt-3 text-[13px] text-slate-400">Sending more than 500,000 a month? Agency Scale sizes the pool to your volume. <a href="/contact/?topic=sales" class="text-slate-600 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900">Talk to sales</a>.</p>
+
+        <p class="mt-8 max-w-2xl text-[13px] leading-relaxed text-slate-400">
+          Self-hosting is free and community supported, and it suits teams that want to own the whole stack. A self-hosted instance warms only between its own mailboxes, with no shared pool, so for deliverability Warmbly Cloud is the better choice.
         </p>
       </div>
     </section>
@@ -463,6 +520,7 @@ const softwareJsonLd = {
     // The panel reveals as one surface; staggering the joined columns would
     // pop them in one by one inside their own shared border.
     tag('.pricing-grid',    0);
+    tag('.agency-band',     0);
     tag('.step-card',       0.10);
     tag('.feature-card',    0.10);
     tag('.metric-cell',     0.06);

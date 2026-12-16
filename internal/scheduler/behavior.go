@@ -33,6 +33,15 @@ func (s *schedulerService) behaviorFor(ctx context.Context, account *models.Emai
 	return s.behaviorSvc.Resolve(ctx, account)
 }
 
+// warmupPlan is the day's sending plan warmup runs inside, nil on a fixed schedule.
+func warmupPlan(bhv behavior.Resolved, at time.Time) *models.DailyPlan {
+	if !bhv.Enabled {
+		return nil
+	}
+	plan := bhv.PlanOn(behavior.PlanDateFor(at, bhv.Loc))
+	return &plan
+}
+
 func (s *schedulerService) behaviorForAll(ctx context.Context, accounts []models.Email) map[uuid.UUID]behavior.Resolved {
 	if s.behaviorSvc == nil {
 		return map[uuid.UUID]behavior.Resolved{}

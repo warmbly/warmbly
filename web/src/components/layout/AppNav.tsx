@@ -10,6 +10,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 import {
     ClipboardListIcon,
     BarChart3Icon,
+    FileBarChartIcon,
     CableIcon,
     CalendarClockIcon,
     CheckSquareIcon,
@@ -19,6 +20,7 @@ import {
     FlameIcon,
     GitBranchIcon,
     InboxIcon,
+    ArrowLeftIcon,
     KeyIcon,
     ListChecksIcon,
     type LucideIcon,
@@ -28,6 +30,7 @@ import {
     SettingsIcon,
     ShieldCheckIcon,
     UsersIcon,
+    MapPinnedIcon,
     LockIcon,
     PanelLeftCloseIcon,
     PanelLeftOpenIcon,
@@ -63,14 +66,17 @@ import AdvisorNavBadge from "@/components/app/advisor/AdvisorNavBadge";
 import { useAdvisorSummary } from "@/lib/api/hooks/app/advisor/useAdvisor";
 import type { AdvisorSurface } from "@/lib/api/models/app/advisor/Advisor";
 import { UserNav } from "./UserNav";
-import { Logo } from "@/components/svg";
-import useBrand from "@/hooks/useBrand";
+import { useWorkspaceAgency } from "@/hooks/useClientBrand";
+import { rememberAgency } from "@/lib/api/hooks/app/agency/useAgency";
+import BrandMark from "@/components/app/brand/BrandMark";
 import { Tooltip, TooltipContent, TooltipGroupRoot, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import ShortcutTooltip from "@/components/ui/shortcut-tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import useCrmProvider from "@/hooks/useCrmProvider";
 import { CrmMark } from "@/components/app/crm/crmProviders";
+import useCloudPool from "@/hooks/useCloudPool";
+import { resolveMailboxWarmup, warmupUnknown } from "@/lib/mailboxWarmup";
 
 // Stable (module-level) empty contacts search so the sidebar's contact-count
 // query key never changes identity between renders (which would refetch-loop).
@@ -90,10 +96,14 @@ interface NavItem {
     badgeStoreKey?: "unseenCount";
     /** Feature gate key — when set, sidebar dims the row and shows a plan badge. */
     requires?: "inbox" | "advanced" | "subscription";
+    /** Open on the Partnership plan although it sends nothing itself. */
+    partnerOpen?: boolean;
     /** Role gate — when set, sidebar hides the row entirely for non-matching roles. */
     rolesAllowed?: "manage";
     /** Open to a member restricted to selected resources; every other row is locked for them. */
     scoped?: boolean;
+    /** Active only on its own path, not on the pages under it. */
+    exact?: boolean;
     /** Permission gate — when the member lacks it, the row shows a lock and a
      *  click pops an access dialog instead of navigating to an empty page. */
     permission?: PermissionKey;
@@ -163,10 +173,12 @@ const sections: NavSection[] = [
             { title: "Accounts", url: "/app/emails", icon: MailIcon, indicator: "accounts", advisorSurface: "emails", permission: "MANAGE_EMAILS", permissionLabel: "Manage mailboxes" },
             { title: "Campaigns", scoped: true, requires: "subscription", url: "/app/campaigns", icon: MegaphoneIcon, indicator: "campaigns", advisorSurface: "campaigns", permission: "VIEW_CAMPAIGNS", permissionLabel: "View campaigns" },
             { title: "Contacts", requires: "subscription", url: "/app/contacts", icon: UsersIcon, indicator: "contacts", advisorSurface: "contacts", permission: "VIEW_CONTACTS", permissionLabel: "View contacts" },
+            { title: "Lead finder", requires: "subscription", url: "/app/leads", icon: MapPinnedIcon, permission: "VIEW_CONTACTS", permissionLabel: "View contacts" },
             { title: "Forms", requires: "subscription", url: "/app/forms", icon: ClipboardListIcon, permission: "VIEW_CONTACTS", permissionLabel: "View contacts" },
             { title: "Analytics", scoped: true, requires: "subscription", url: "/app/analytics", icon: BarChart3Icon, indicator: "analytics", permission: "VIEW_ANALYTICS", permissionLabel: "View analytics" },
+            { title: "Reports", requires: "subscription", url: "/app/reports", icon: FileBarChartIcon, permission: "VIEW_ANALYTICS", permissionLabel: "View analytics" },
             { title: "Deliverability", requires: "subscription", url: "/app/deliverability", icon: ShieldCheckIcon, advisorSurface: "deliverability", permission: "VIEW_ANALYTICS", permissionLabel: "View analytics" },
-            { title: "Placement tests", requires: "subscription", url: "/app/placement", icon: MailCheckIcon, permission: "VIEW_ANALYTICS", permissionLabel: "View analytics" },
+            { title: "Placement tests", requires: "subscription", partnerOpen: true, url: "/app/placement", icon: MailCheckIcon, permission: "VIEW_ANALYTICS", permissionLabel: "View analytics" },
         ],
     },
     {
@@ -186,7 +198,7 @@ const sections: NavSection[] = [
             { title: "Templates", requires: "subscription", url: "/app/templates", icon: FileTextIcon, indicator: "templates" },
             { title: "Integrations", requires: "subscription", url: "/app/integrations", icon: CableIcon, indicator: "integrations", permission: "USE_INTEGRATIONS", permissionLabel: "Use integrations" },
             { title: "Automations", requires: "subscription", url: "/app/automations", icon: ZapIcon, permission: "USE_INTEGRATIONS", permissionLabel: "Use integrations" },
-            { title: "API Keys", requires: "subscription", url: "/app/api-keys", icon: KeyIcon, indicator: "apikeys", permission: "MANAGE_API_KEYS", permissionLabel: "Manage API keys" },
+            { title: "API Keys", requires: "subscription", partnerOpen: true, url: "/app/api-keys", icon: KeyIcon, indicator: "apikeys", permission: "MANAGE_API_KEYS", permissionLabel: "Manage API keys" },
             { title: "Audit log", requires: "subscription", url: "/app/audit", icon: ListChecksIcon, rolesAllowed: "manage" },
         ],
     },
@@ -245,6 +257,7 @@ const labelFade = (collapsed: boolean) =>
 const RAIL_MARK_IN = "animate-in fade-in-0 zoom-in-50 duration-200 delay-100 fill-mode-both motion-reduce:animate-none";
 
 function isNavItemActive(pathname: string, item: NavItem): boolean {
+    if (item.exact) return pathname === item.url || pathname === item.url + "/";
     return pathname === item.url || pathname.startsWith(item.url + "/");
 }
 
@@ -308,7 +321,7 @@ function NavRow({ item, collapsed = false }: { item: NavItem; collapsed?: boolea
     const locked =
         (item.requires === "inbox" && !access.hasInbox) ||
         (item.requires === "advanced" && !access.hasAdvanced) ||
-        (item.requires === "subscription" && access.locked);
+        (item.requires === "subscription" && access.locked && !(item.partnerOpen && access.partnership));
 
     const minPlan = locked && item.requires ? REQUIRES_TO_MIN_PLAN[item.requires] : null;
     const planBadge = minPlan
@@ -519,7 +532,7 @@ function TabDualStat({
     title,
 }: {
     total: number;
-    active: number;
+    active: number | null;
     activeGlyph: ReactNode;
     activeClass: string;
     title?: string;
@@ -535,17 +548,17 @@ function TabDualStat({
                 (campaigns, accounts, tasks) shows both numbers consistently. */}
             <span className="h-3 w-px shrink-0 bg-slate-200" aria-hidden />
             <span
-                className={`inline-flex items-center gap-1 ${active > 0 ? activeClass : "text-slate-300"}`}
+                className={`inline-flex items-center gap-1 ${(active ?? 0) > 0 ? activeClass : "text-slate-300"}`}
             >
                 {/* The motif (sending dot-grid / warming flame / overdue ping) only
                     appears when there's actually a live subset; at 0 it's a calm
                     muted number. */}
-                {active > 0 && activeGlyph}
-                <AnimatedNumber
+                {(active ?? 0) > 0 && activeGlyph}
+                {active === null ? <span>—</span> : <AnimatedNumber
                     value={active}
                     format={compactN}
                     className="text-[10.5px] font-semibold tabular-nums leading-none"
-                />
+                />}
             </span>
         </span>
     );
@@ -573,26 +586,24 @@ function CampaignActivity() {
     );
 }
 
-// MailboxActivity is the Accounts-row indicator — deliberately a DIFFERENT
-// motif than the campaigns dot-grid: a flickering flame + count of mailboxes
-// warming up right now (warmup enabled and not paused). Hidden when none are
-// warming. Counts come from the shared emails-list cache, which the realtime
-// layer invalidates on account/warmup events, so it stays live.
+// The count follows the warmup owner, independently of the local ramp anchor.
 function MailboxActivity() {
-    const { emails } = useEmails({ query: "", tag: "" });
-    const warming = useMemo(
-        () => emails.filter((e) => !!e.warmup && !e.warmup_paused_at).length,
-        [emails],
-    );
+    const inventory = useEmails({ query: "", tag: "" });
+    const { emails } = inventory;
+    const pool = useCloudPool();
+    const states = emails.map((mailbox) => resolveMailboxWarmup(mailbox, undefined, pool));
+    const checking = inventory.isLoading || inventory.isLoadingRest || pool.loading;
+    const unknown = inventory.isLoading || inventory.isLoadingRest || inventory.isError || inventory.isIncomplete || pool.loading || states.some(warmupUnknown);
+    const warming = states.filter((state) => state.activity === "active").length;
     return (
         <TabDualStat
             total={emails.length}
-            active={warming}
+            active={unknown ? null : warming}
             activeClass="text-orange-500"
             activeGlyph={
                 <FlameIcon className="w-3.5 h-3.5 flame-flicker" strokeWidth={2.2} />
             }
-            title={`${emails.length} mailbox${emails.length === 1 ? "" : "es"}${warming > 0 ? `, ${warming} warming up` : ""}`}
+            title={`${emails.length} mailbox${emails.length === 1 ? "" : "es"}${unknown ? `, warmup status ${checking ? "checking" : "unavailable"}` : `, ${warming} warming up`}`}
         />
     );
 }
@@ -786,7 +797,7 @@ function Section({
         ? permitted.flatMap((item) =>
             !isNavItemActive(pathname, item) &&
             item.advisorSurface &&
-            !(item.requires === "subscription" && access.locked) &&
+            !(item.requires === "subscription" && access.locked && !(item.partnerOpen && access.partnership)) &&
             (!item.permission || orgHasPermission(org, item.permission))
                 ? [item.advisorSurface]
                 : [],
@@ -1277,7 +1288,6 @@ function Sparkline({
 }
 
 export function AppNav({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
-    const brand = useBrand();
     // Persisted across sessions (warmbly-storage) and toggled either from the
     // rail's own button or the `b` shortcut. Below md the sidebar is an
     // off-canvas drawer with the whole viewport to itself, so collapsing it
@@ -1286,6 +1296,8 @@ export function AppNav({ open = false, onClose }: { open?: boolean; onClose?: ()
     const collapsed = useAppStore((s) => s.navCollapsed);
     const toggleSidebar = useAppStore((s) => s.toggleSidebar);
     const iconOnly = collapsed && !isMobile;
+    // Agency staff inside a client workspace get their way back to the agency in the drawer too.
+    const { agency, staff } = useWorkspaceAgency();
 
     return (
         <>
@@ -1319,15 +1331,23 @@ export function AppNav({ open = false, onClose }: { open?: boolean; onClose?: ()
                 {/* Mobile drawer header: brand + close. (The desktop sidebar
                     has no chrome of its own — the brand lives in AppHeader.) */}
                 <div className="md:hidden flex items-center justify-between px-3 h-14 border-b border-slate-200/70">
-                    <Link to="/app/emails" onClick={onClose} className="flex items-center gap-2.5">
-                        <Logo className="w-6 text-slate-900" />
-                        <span
-                            style={{ fontFamily: "var(--font-display)" }}
-                            className="font-extrabold text-[15px] tracking-tight text-slate-900"
+                    {agency && staff ? (
+                        <Link
+                            to="/app/agency"
+                            onClick={() => {
+                                rememberAgency(agency.id);
+                                onClose?.();
+                            }}
+                            className="min-w-0 flex items-center gap-2 text-[13px] font-medium text-slate-700 hover:text-slate-900"
                         >
-                            {brand.name}
-                        </span>
-                    </Link>
+                            <ArrowLeftIcon className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                            <span className="truncate">Back to {agency.name}</span>
+                        </Link>
+                    ) : (
+                        <Link to="/app/emails" onClick={onClose} className="flex items-center gap-2.5">
+                            <BrandMark logoClassName="w-6 text-slate-900" wordmarkClassName="text-[15px]" />
+                        </Link>
+                    )}
                     <button
                         type="button"
                         onClick={onClose}

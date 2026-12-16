@@ -6,7 +6,6 @@
 
 import type { WarmupPartnerLimit, WarmupSendFailure } from "@/lib/api/models/app/analytics/AccountStatus";
 
-export type PoolLinkCodeStatus = "pending" | "approved" | "claimed" | "denied";
 
 export interface PoolLinkOrgInfo {
     id: string;
@@ -33,22 +32,13 @@ export interface PoolLinkPlan {
     /** Mailboxes with warmup on and not paused; older servers do not send it. */
     warming?: number;
     price_usd: number;
-    /** The cloud's billing page with the warmup plan checkout open; only on the free tier. */
+    /** Where a free workspace picks a paid plan; only on the free tier. */
     upgrade_url?: string;
     /** The cloud's billing page; absent when the cloud runs without billing. */
     manage_url?: string;
     warmup_entitled: boolean;
-}
-
-/** GET /pool-link/offer — the pool plan's price, and whether it can be bought
- *  here at all. Unavailable means billing is off or no Stripe price is set. */
-export interface PoolLinkOffer {
-    available: boolean;
-    monthly_available: boolean;
-    yearly_available: boolean;
-    monthly_usd: number;
-    yearly_usd: number;
-    currency: string;
+    /** True when a linked instance can add no new mailboxes until the workspace subscribes; older servers do not send it. */
+    subscription_required?: boolean;
 }
 
 /** Root redirects Warmbly Cloud serves for this linked instance. */
@@ -59,36 +49,16 @@ export interface PoolLinkRedirectOffer {
     used: number;
 }
 
-/** Which side runs an enrolled mailbox's warmup: Cloud with a copy of its credential, or this instance. */
+/** Who runs an enrolled mailbox's warmup: Cloud, or "instance" on a legacy row whose credential Cloud never received. */
 export type CloudLinkExecutor = "cloud" | "instance";
-
-/** Whether this instance may keep a mailbox's only credential; absent from a Cloud too old to offer it. */
-export interface PoolLinkSelfExecution {
-    protocol: number;
-    granted: boolean;
-    expires_at?: Date | null;
-}
 
 export interface PoolLinkInstanceInfo {
 	 smtp_association_protocol?: number;
-    self_execution?: PoolLinkSelfExecution | null;
     instance: PoolLinkInstance;
     organization: PoolLinkOrgInfo;
     plan: PoolLinkPlan;
     /** Absent from a Cloud that does not serve redirects. */
     redirects?: PoolLinkRedirectOffer | null;
-}
-
-export interface PoolLinkCode {
-    id: string;
-    user_code: string;
-    instance_name: string;
-    instance_url: string;
-    instance_version: string;
-    status: PoolLinkCodeStatus;
-    organization_id?: string;
-    expires_at: Date;
-    created_at: Date;
 }
 
 export interface PoolLinkWarmupSettings {
@@ -193,20 +163,6 @@ export interface CloudLinkStatus {
     default_cloud_url: string;
 }
 
-export interface CloudLinkPendingConnect {
-    user_code: string;
-    verification_url: string;
-    cloud_url: string;
-    expires_at: Date;
-    interval: number;
-}
-
-export interface CloudLinkPollResult {
-    status: PoolLinkCodeStatus;
-    link?: CloudLink | null;
-    info?: PoolLinkInstanceInfo | null;
-}
-
 export interface CloudLinkMailboxRow {
 	independent_smtp?: boolean;
     legacy?: boolean;
@@ -225,10 +181,6 @@ export interface CloudLinkMailboxRow {
     settings_observed_at?: Date | null;
     /** Absent from older servers, which only run the cloud executor. */
     executor?: CloudLinkExecutor;
-    /** Cloud commands this instance has not answered yet. */
-    commands_pending?: number;
-    /** Commands answered failed, refused or expired in the last day. */
-    commands_failed?: number;
 }
 
 /** A Google or Microsoft consent started through Warmbly Cloud. */

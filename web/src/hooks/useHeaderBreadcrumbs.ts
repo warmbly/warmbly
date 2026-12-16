@@ -3,6 +3,7 @@ import { useMatches, useRouter } from "@tanstack/react-router";
 const labelMap: Record<string, string> = {
     emails: "Accounts",
     domains: "Sending domains",
+    buy: "Buy mailboxes",
     unibox: "Inbox",
     contacts: "Contacts",
     segments: "Segments",
@@ -25,6 +26,7 @@ const labelMap: Record<string, string> = {
     slack: "Slack",
     link: "Link account",
     leads: "Leads",
+    social: "Social accounts",
     preferences: "Preferences",
     schedule: "Schedule",
     steps: "Steps",
@@ -36,6 +38,7 @@ const labelMap: Record<string, string> = {
     hubspot: "HubSpot",
     pipedrive: "Pipedrive",
     salesforce: "Salesforce",
+    companyenrich: "CompanyEnrich",
 };
 
 const crumbTargets: Record<string, string> = {

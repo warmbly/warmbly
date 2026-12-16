@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,15 +27,7 @@ func (s *schedulerService) WarmupExecutionNotBefore(ctx context.Context, id, tas
 	if a == nil || a.Status != "active" {
 		return time.Time{}, ErrWarmupNotEnabled
 	}
-	inCampaign := false
-	if s.campaignRepo != nil {
-		n, err := s.campaignRepo.CountActiveCampaignsForAccount(ctx, id)
-		if err != nil {
-			return time.Time{}, err
-		}
-		inCampaign = n > 0
-	}
-	if !a.IsWarmingActive() && !inCampaign {
+	if !a.IsWarmingActive() {
 		return time.Time{}, ErrWarmupNotEnabled
 	}
 	var bhv behavior.Resolved
@@ -43,7 +36,7 @@ func (s *schedulerService) WarmupExecutionNotBefore(ctx context.Context, id, tas
 		if err != nil {
 			return time.Time{}, err
 		}
-		bhv = behavior.NewStandalone(profile, loadLocation(a.ClockTimezone()))
+		bhv = behavior.NewStandalone(profile, loadLocation(a.ClockTimezone())).ForWarmup(a.WarmupDays)
 	}
 	at, err := warmupDispatchWindow(a, bhv, now)
 	if err != nil {
@@ -71,7 +64,11 @@ func (s *schedulerService) WarmupExecutionNotBefore(ctx context.Context, id, tas
 	if a.Warmup != nil {
 		anchor = *a.Warmup
 	}
-	plan := warmupramp.Resolve(ctx, s.warmupRepo, warmupramp.Input{AccountID: id, WarmupStart: anchor, ActivelyWarming: a.IsWarmingActive(), Base: a.WarmupBase, Increase: a.WarmupIncrease, Max: a.WarmupMax, InCampaign: inCampaign, Health: health.HealthState, Now: now})
+	load, err := warmupramp.CampaignLoad(ctx, s.campaignRepo, a, warmupPlan(bhv, now))
+	if err != nil {
+		return time.Time{}, err
+	}
+	plan := warmupramp.Resolve(ctx, s.warmupRepo, warmupramp.Input{AccountID: id, WarmupStart: anchor, ActivelyWarming: a.IsWarmingActive(), Base: a.WarmupBase, Increase: a.WarmupIncrease, Max: a.WarmupMax, Health: health.HealthState, Now: now, Load: load})
 	target := plan.Target
 	if a.IsWarmingActive() && target > 0 {
 		varied := max(a.WarmupBase, int(float64(target)*dailyVolumeFactor(id, now.In(loadLocation(a.ClockTimezone())))+0.5))
@@ -128,6 +125,7 @@ func (s *schedulerService) WarmupExecutionNotBefore(ctx context.Context, id, tas
 }
 
 func warmupDispatchWindow(a *models.Email, bhv behavior.Resolved, desired time.Time) (time.Time, error) {
+	bhv = bhv.ForWarmup(a.WarmupDays)
 	loc := loadLocation(a.ClockTimezone())
 	at := desired
 	for i := 0; i < 32; i++ {
@@ -138,7 +136,7 @@ func warmupDispatchWindow(a *models.Email, bhv behavior.Resolved, desired time.T
 		if bhv.Enabled {
 			open, _, ok := bhv.NextOpen(at)
 			if !ok {
-				return time.Time{}, errors.New("warmup behavior has no working days")
+				return time.Time{}, fmt.Errorf("%w: sending plan has no working days", ErrWarmupTimeWindowInvalid)
 			}
 			at = open
 		}
@@ -160,7 +158,7 @@ func warmupDispatchWindow(a *models.Email, bhv behavior.Resolved, desired time.T
 		if bhv.Enabled {
 			open, _, ok := bhv.NextOpen(at)
 			if !ok {
-				return time.Time{}, errors.New("warmup behavior has no working days")
+				return time.Time{}, fmt.Errorf("%w: sending plan has no working days", ErrWarmupTimeWindowInvalid)
 			}
 			if open.After(at) {
 				at = open
@@ -172,5 +170,5 @@ func warmupDispatchWindow(a *models.Email, bhv behavior.Resolved, desired time.T
 		}
 		at = valid
 	}
-	return time.Time{}, errors.New("warmup calendars have no reachable intersection")
+	return time.Time{}, fmt.Errorf("%w: no reachable overlap with sending plan", ErrWarmupTimeWindowInvalid)
 }

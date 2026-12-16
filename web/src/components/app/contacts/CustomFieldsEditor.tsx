@@ -2,7 +2,7 @@
 
 import React from "react";
 import { ChevronDownIcon, PlusIcon, TrashIcon } from "lucide-react";
-import { SearchInput, TextInput } from "@/components/ui/field";
+import { MultilineInput, SearchInput } from "@/components/ui/field";
 import useCustomFieldKeys from "@/lib/api/hooks/app/contacts/useCustomFieldKeys";
 import { cn } from "@/lib/utils";
 import CustomFieldKeyInput from "./CustomFieldKeyInput";
@@ -117,14 +117,14 @@ export default function CustomFieldsEditor({
                 visible.length > 0 && (
                     <div className="space-y-1.5">
                         {visible.map((k) => (
-                            <label key={k} className="flex items-center gap-2">
+                            <label key={k} className="flex items-start gap-2">
                                 <span
                                     title={k}
-                                    className="w-[110px] md:w-[140px] shrink-0 truncate text-[12px] text-slate-600"
+                                    className="w-[110px] md:w-[140px] shrink-0 truncate text-[12px] leading-7 text-slate-600"
                                 >
                                     {k}
                                 </span>
-                                <TextInput
+                                <MultilineInput
                                     value={valueOf(k)}
                                     onChange={(v) => setValue(k, v)}
                                     placeholder="Empty"
@@ -248,7 +248,7 @@ function DraftRow({
                     title={invalid ? CUSTOM_KEY_RULES : undefined}
                     className="w-[110px] md:w-[140px] shrink-0"
                 />
-                <TextInput value={row.value} onChange={onValue} placeholder="Value" className="flex-1" />
+                <MultilineInput value={row.value} onChange={onValue} placeholder="Value" className="flex-1" />
                 <button
                     type="button"
                     onClick={onRemove}

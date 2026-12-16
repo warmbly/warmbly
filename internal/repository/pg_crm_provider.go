@@ -632,12 +632,17 @@ func (r *crmProviderRepository) CampaignOptions(ctx context.Context, orgID uuid.
 }
 
 // ResumeHeldEverywhere lifts every hold on a contact's leads in the workspace.
+// Waiting for review is not a hold it lifts: only an approval does, so a waiting
+// lead gets its 'review' hold back for releases that read only the hold slot.
 func (r *crmProviderRepository) ResumeHeldEverywhere(ctx context.Context, orgID, contactID uuid.UUID) (int64, error) {
 	tag, err := r.db.Exec(ctx, `
 		UPDATE campaign_leads cl
-		SET paused_at = NULL, paused_until = NULL, pause_reason = NULL, pause_source = NULL
+		SET paused_at = CASE WHEN cl.review_pending_at IS NOT NULL THEN NOW() END,
+		    paused_until = NULL, pause_reason = NULL,
+		    pause_source = CASE WHEN cl.review_pending_at IS NOT NULL THEN 'review' END
 		FROM campaigns c
-		WHERE cl.contact_id = $2 AND c.id = cl.campaign_id AND c.organization_id = $1 AND cl.paused_at IS NOT NULL`,
+		WHERE cl.contact_id = $2 AND c.id = cl.campaign_id AND c.organization_id = $1 AND cl.paused_at IS NOT NULL
+		  AND cl.pause_source IS DISTINCT FROM 'review'`,
 		orgID, contactID)
 	if err != nil {
 		return 0, err
@@ -866,21 +871,34 @@ func scanJob(row pgx.Row) (*models.CRMSyncJob, error) {
 }
 
 // ClaimJobs leases due jobs. A lease that lapses (a crashed drainer) makes the
-// job claimable again, so nothing is stranded in running.
+// job claimable again, so nothing is stranded in running. Each arm is its own
+// select so the due and the running-lease partial indexes serve it.
 func (r *crmProviderRepository) ClaimJobs(ctx context.Context, provider models.CRMProvider, limit int, lease time.Duration) ([]models.CRMSyncJob, error) {
 	rows, err := r.db.Query(ctx, `
-		UPDATE crm_sync_jobs j
-		SET status = 'running', attempts = j.attempts + 1, locked_until = NOW() + make_interval(secs => $2),
-		    lease_token = gen_random_uuid(), updated_at = NOW()
-		WHERE j.id IN (
-			SELECT id FROM crm_sync_jobs
-			WHERE provider = $3
-			  AND ((status = 'pending' AND next_attempt_at <= NOW())
-			   OR (status = 'running' AND locked_until < NOW()))
+		WITH lapsed AS (
+			SELECT id, next_attempt_at FROM crm_sync_jobs
+			WHERE provider = $3 AND status = 'running' AND locked_until < NOW()
+			ORDER BY locked_until
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		), due AS (
+			SELECT id, next_attempt_at FROM crm_sync_jobs
+			WHERE provider = $3 AND status = 'pending' AND next_attempt_at <= NOW()
 			ORDER BY next_attempt_at
 			LIMIT $1
 			FOR UPDATE SKIP LOCKED
+		), picked AS (
+			SELECT id AS pick_id, next_attempt_at AS pick_at FROM lapsed
+			UNION ALL
+			SELECT id, next_attempt_at FROM due
+			ORDER BY pick_at
+			LIMIT $1
 		)
+		UPDATE crm_sync_jobs j
+		SET status = 'running', attempts = j.attempts + 1, locked_until = NOW() + make_interval(secs => $2),
+		    lease_token = gen_random_uuid(), updated_at = NOW()
+		FROM picked
+		WHERE j.id = picked.pick_id
 		RETURNING `+jobCols, limit, lease.Seconds(), provider)
 	if err != nil {
 		return nil, err

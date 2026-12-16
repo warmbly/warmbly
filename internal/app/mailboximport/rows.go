@@ -25,11 +25,13 @@ type payload struct {
 	// GrantID connects the row through an administrator's grant over its domain.
 	GrantID *uuid.UUID `json:"grant_id,omitempty"`
 	// Vendor rows fetch their credentials from the vendor when they are worked.
-	VendorConnectionID *uuid.UUID                   `json:"vendor_connection_id,omitempty"`
-	VendorMailboxID    string                       `json:"vendor_mailbox_id,omitempty"`
-	VendorProvider     string                       `json:"vendor_provider,omitempty"`
-	Settings           models.MailboxImportSettings `json:"settings"`
-	TagNames           []string                     `json:"tag_names,omitempty"`
+	VendorConnectionID *uuid.UUID `json:"vendor_connection_id,omitempty"`
+	VendorMailboxID    string     `json:"vendor_mailbox_id,omitempty"`
+	VendorProvider     string     `json:"vendor_provider,omitempty"`
+	// VendorBrokered rows connect through tokens the vendor mints; a release without it reads them as credential rows.
+	VendorBrokered bool                         `json:"vendor_brokered,omitempty"`
+	Settings       models.MailboxImportSettings `json:"settings"`
+	TagNames       []string                     `json:"tag_names,omitempty"`
 	// TrackingDomain and RedirectURL are the domain-level choices made in the review step.
 	TrackingDomain string `json:"tracking_domain,omitempty"`
 	RedirectURL    string `json:"redirect_url,omitempty"`
@@ -433,9 +435,27 @@ func rowSettings(get func(models.MailboxImportField) string) (models.MailboxImpo
 	return s, tags, ""
 }
 
-// mergeSettings lays a row's own settings over the import's batch settings.
+// storedRowSettings is what a queued row keeps: a batch warmup Off is written
+// into the row, since the previous release's runner lets a row's value win.
+func storedRowSettings(batch, row models.MailboxImportSettings) models.MailboxImportSettings {
+	if batchWarmupOff(batch) {
+		row.Warmup = batch.Warmup
+		row.WarmupStart, row.WarmupMax, row.WarmupIncrease, row.WarmupReplyRate = nil, nil, nil, nil
+	}
+	return row
+}
+
+func batchWarmupOff(batch models.MailboxImportSettings) bool {
+	return batch.Warmup != nil && !*batch.Warmup
+}
+
+// mergeSettings lays a row's own settings over the import's batch settings,
+// except that warmup switched off for the batch ignores every row warmup value.
 func mergeSettings(batch, row models.MailboxImportSettings) models.MailboxImportSettings {
 	out := batch
+	if batchWarmupOff(batch) {
+		row.Warmup, row.WarmupStart, row.WarmupMax, row.WarmupIncrease, row.WarmupReplyRate = nil, nil, nil, nil, nil
+	}
 	if row.DailyLimit != nil {
 		out.DailyLimit = row.DailyLimit
 	}

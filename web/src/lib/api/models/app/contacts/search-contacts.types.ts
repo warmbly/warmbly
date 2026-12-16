@@ -14,4 +14,4 @@ export type SearchContactsSortBy =
     | `custom:${string}`;
 
 export type SearchContactsFilterType =
-    'equal' | 'starts_with' | 'ends_with' | 'contains';
+    'equal' | 'not_equal' | 'starts_with' | 'ends_with' | 'contains' | 'not_contains';

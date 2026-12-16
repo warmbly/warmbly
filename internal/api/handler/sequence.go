@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -25,6 +26,14 @@ func (h *Handler) CreateSequence(c *gin.Context) {
 	var data models.UpdateSequence
 	if err := c.ShouldBindJSON(&data); err != nil && !errors.Is(err, io.EOF) {
 		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+	if xerr := restrictedStepAllowed(c, &data); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	if xerr := h.restrictedPoolAllowed(c, *orgID, id); xerr != nil {
+		errx.Handle(c, xerr)
 		return
 	}
 
@@ -83,6 +92,14 @@ func (h *Handler) UpdateSequence(c *gin.Context) {
 		errx.Handle(c, errx.InvalidBody(err))
 		return
 	}
+	if xerr := restrictedStepAllowed(c, &data); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	if xerr := h.restrictedPoolAllowed(c, *orgID, id); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
 
 	resp, err := h.SequenceService.Update(c.Request.Context(), orgID.String(), id, sequenceID, &data)
 	if err != nil {
@@ -126,6 +143,47 @@ func (h *Handler) PatchSequenceLayout(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+// ReorderSteps puts a campaign's steps in the order given. The body names every
+// step once, so a retry writes the same result. It changes what contacts receive, so it is audited.
+func (h *Handler) ReorderSteps(c *gin.Context) {
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.Handle(c, errx.New(errx.BadRequest, "no organization selected"))
+		return
+	}
+
+	id := c.Param("id")
+
+	var body struct {
+		StepIDs []string `json:"step_ids"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+	if len(body.StepIDs) == 0 {
+		errx.Handle(c, errx.ErrSequenceOrder)
+		return
+	}
+	if xerr := h.restrictedPoolAllowed(c, *orgID, id); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+
+	resp, err := h.SequenceService.ReorderSteps(c.Request.Context(), orgID.String(), id, body.StepIDs)
+	if err != nil {
+		errx.Handle(c, err)
+		return
+	}
+
+	h.auditOrg(c, models.AuditActionUpdate, models.AuditEntitySequence, &resp.ID, nil, map[string]string{
+		"campaign_id": id,
+		"order":       strings.Join(body.StepIDs, ","),
+	})
+
+	c.JSON(http.StatusOK, resp)
+}
+
 func (h *Handler) DeleteSequence(c *gin.Context) {
 	orgID := middleware.GetOrganizationID(c)
 	if orgID == nil {
@@ -135,6 +193,11 @@ func (h *Handler) DeleteSequence(c *gin.Context) {
 
 	id := c.Param("id")
 	sequenceID := c.Param("sid")
+
+	if xerr := h.restrictedPoolAllowed(c, *orgID, id); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
 
 	if err := h.SequenceService.Delete(c.Request.Context(), orgID.String(), id, sequenceID); err != nil {
 		errx.Handle(c, err)

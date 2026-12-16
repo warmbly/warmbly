@@ -51,6 +51,8 @@ export interface CampaignRaw {
     status: CampaignStatus;
 
     stop_on_reply: boolean;
+    stop_on_meeting: boolean;
+    stop_on_company_reply: boolean;
     open_tracking: boolean;
     link_tracking: boolean;
     utm_tracking: boolean;

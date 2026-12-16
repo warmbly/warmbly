@@ -29,20 +29,10 @@ type CloudLinkVerifier interface {
 	IsCloudWarmupThreadReply(ctx context.Context, accountID uuid.UUID, messageID string, inReplyTo []string) (bool, error)
 }
 
-// CloudExecution runs Cloud's warmup for mailboxes this instance keeps the only credential to.
-type CloudExecution interface {
-	OwnSentCopy(ctx context.Context, msg *models.EmailMessageStoreData) (bool, error)
-	ReportArrival(ctx context.Context, userID uuid.UUID, msg *models.EmailMessageStoreData, token, sender string) (bool, error)
-	ObserveRemoval(ctx context.Context, accountID, internalID uuid.UUID) error
-	ObserveFlags(ctx context.Context, accountID, internalID uuid.UUID, flags []string, added bool) error
-	ObserveFolder(ctx context.Context, accountID, internalID uuid.UUID, folder string) error
-	SendResolved(ctx context.Context, taskID uuid.UUID, result models.SendEmailResult) error
-	RescueResolved(ctx context.Context, accountID, internalID uuid.UUID, outcome string) error
-	RemovalChecked(ctx context.Context, accountID uuid.UUID, rfcMessageID, outcome string) error
-}
-
 type JobsService struct {
 	CampaignIsolationEnabled bool
+	// DBConns is the database pool the event handlers share; it sizes how many mailboxes run at once.
+	DBConns int32
 	// Bus delivers the jobs.worker-events stream (Kafka or NATS).
 	Bus eventbus.EventBus
 	// Codec decodes bus payloads (jobs.worker-events); it must match the
@@ -54,15 +44,14 @@ type JobsService struct {
 	EmailHistoryIDRepository    repository.EmailHistoryIDRepository
 	EmailGraphDeltaRepository   repository.EmailGraphDeltaRepository
 	EmailSyncStateRepository    repository.EmailSyncStateRepository
+	MailboxPushRepository       repository.MailboxPushRepository
 	ArrivalOutbox               repository.ArrivalOutbox
 	EmailAccountErrorRepository repository.EmailAccountErrorRepository
 	WarmupRepo                  repository.WarmupRepository
 	// PoolLinkRepo marks warmup-only mailboxes of linked instances; nil when unused.
 	PoolLinkRepo repository.PoolLinkRepository
 	// CloudLink (self-hosted) verifies cloud warmup mail in mailboxes the cloud warms; nil when unused.
-	CloudLink CloudLinkVerifier
-	// CloudExec reports and executes for instance-executed Cloud mailboxes; nil when unused.
-	CloudExec            CloudExecution
+	CloudLink            CloudLinkVerifier
 	WarmupContentRepo    repository.WarmupContentRepository
 	WarmupEngagementRepo repository.WarmupEngagementRepository
 	WarmupRecoveryRepo   repository.WarmupRecoveryRepository
@@ -84,6 +73,9 @@ type JobsService struct {
 	// Pub/Sub for real-time notifications to users
 	StreamingPublisher *pubsub.StreamingPublisher
 	AdvancedService    advanced.Service
+	// ExternalWarmup keeps other services' warmup out of the inbox when a workspace asks. Nil skips it.
+	ExternalWarmup ExternalWarmupStore
+	externalWarmup externalWarmupState
 
 	// SlackInbox mirrors inbox arrivals into the workspace's Slack inbox
 	// channel. Optional; nil skips the mirror.
@@ -115,6 +107,9 @@ type JobsService struct {
 	// dead-worker job moves or strands their mailboxes. Nil disables it.
 	Notifier OrgNotifier
 
+	// UniboxAccess keeps inbox notices from workspaces whose plan locks the inbox. Nil skips the check.
+	UniboxAccess UniboxGate
+
 	// OpsNotifier raises instance-wide operator alerts, which are a different
 	// audience from Notifier: the operator hears about the fleet, the tenant
 	// hears about their mailboxes. Nil disables it.
@@ -133,6 +128,8 @@ type JobsService struct {
 	Evidence advanced.EvidenceRecorder
 
 	eventHandlers map[models.JobEventType]func(ctx context.Context, body any) error
+	// arrivalBacklogAt is when the arrival loop last counted its queue; only that loop touches it.
+	arrivalBacklogAt time.Time
 }
 
 func (s *JobsService) Start(ctx context.Context) {
@@ -145,7 +142,9 @@ func (s *JobsService) Start(ctx context.Context) {
 	go s.runStoredSendResults(ctx)
 	go s.runArrivalOutbox(ctx)
 
-	if err := s.Bus.Subscribe(ctx, []string{kafka.TopicWorkerEvents}, "consumer-group", s.receive); err != nil {
+	lanes := WorkerEventConcurrency(s.DBConns)
+	log.Info().Int("lanes", lanes).Msg("consumer: worker-events ordered mailbox lanes")
+	if err := eventbus.SubscribeKeyed(ctx, s.Bus, []string{kafka.TopicWorkerEvents}, "consumer-group", lanes, workerEventKey, s.receive); err != nil {
 		log.Error().Err(err).Msg("consumer: worker-events subscription ended")
 	}
 }

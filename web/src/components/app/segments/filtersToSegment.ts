@@ -11,7 +11,9 @@ export interface SegmentPreset {
 
 const TEXT_OPS: Record<string, string> = {
     equal: "equals",
+    not_equal: "not_equals",
     contains: "contains",
+    not_contains: "not_contains",
     starts_with: "starts_with",
     ends_with: "ends_with",
 };

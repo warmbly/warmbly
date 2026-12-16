@@ -10,9 +10,8 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 )
 
-// Team / membership tools. These HTTP routes are JWT-session only (no API-key
-// permission bit), so every tool here is JWTOnly: the dashboard agent can use
-// them, but developer API keys / MCP callers cannot reach org governance.
+// Team / membership tools. Every tool here is JWTOnly: the dashboard agent can
+// use them, but MCP callers reach team management only through the REST routes.
 func (d Deps) registerTeamTools(r *Registry) {
 	if d.Org == nil {
 		return
@@ -68,6 +67,7 @@ func (d Deps) registerTeamTools(r *Registry) {
 			"member_user_id": strProp("The member's user UUID."),
 		}, "member_user_id"),
 		Risk:            generation.RiskWrite,
+		AlwaysAsk:       true,
 		JWTOnly:         true,
 		RequiredOrgPerm: models.PermManageTeam,
 		Handler:         d.removeMember,

@@ -1,0 +1,137 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import Icon from '../../components/Icon.astro';
+import CTA from '../../components/CTA.astro';
+import Rule from '../../components/page/Rule.astro';
+import Faq from '../../components/page/Faq.astro';
+import SectionIntro from '../../components/page/SectionIntro.astro';
+import { CHECKED_ON, CHECKED_ON_ISO, alternativesFor, alternativesList, competitor, type Competitor } from '../../lib/competitors';
+
+export function getStaticPaths() {
+  return alternativesFor.map((slug) => ({ params: { slug }, props: { c: competitor(slug) } }));
+}
+
+const { c } = Astro.props as { c: Competitor };
+const path = `/alternatives/${c.slug}/`;
+const list = alternativesList(c);
+const warmup = list.find((x) => x.kind === 'warmup');
+const coldList = list.filter((x) => x.kind !== 'warmup');
+
+const faq: [string, string][] = [
+  [
+    `What is the best alternative to ${c.name}?`,
+    `It depends on why you are leaving. For open source, self-hosting and no per-seat or per-client fees, Warmbly. ${coldList
+      .filter((x) => x.slug !== 'warmbly')
+      .map((x) => `For ${x.bestFor.charAt(0).toLowerCase() + x.bestFor.slice(1).replace(/\.$/, '')}, ${x.name}.`)
+      .join(' ')}`,
+  ],
+  [
+    `Is there an open-source alternative to ${c.name}?`,
+    'Yes. Warmbly is open source under Apache 2.0, and the hosted service and a self-hosted instance run the same code. Self-host it with curl -fsSL https://warmbly.com/install.sh | sh. Self-hosted warmup pairs only the mailboxes on that instance, so the hosted service is the better choice when warmup is what you need.',
+  ],
+  [
+    `Can I move my ${c.name} campaigns to another tool?`,
+    `Into Warmbly, yes: paste a ${c.name} API key into Settings > Migrate from another tool and it brings over the blocklist, mailboxes, campaigns (as drafts) and leads, reading from ${c.name} without changing anything there.`,
+  ],
+];
+
+const pageJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'WebPage',
+  name: `${c.name} alternatives`,
+  url: new URL(path, 'https://warmbly.com').toString(),
+  dateModified: CHECKED_ON_ISO,
+  isPartOf: { '@id': 'https://warmbly.com#website' },
+  mainEntity: {
+    '@type': 'ItemList',
+    name: `Alternatives to ${c.name}`,
+    itemListElement: list.map((x, i) => ({
+      '@type': 'ListItem',
+      position: i + 1,
+      item: { '@type': 'SoftwareApplication', name: x.name, url: x.site, applicationCategory: 'BusinessApplication' },
+    })),
+  },
+};
+
+const link = 'font-medium text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900';
+---
+<Layout
+  title={`${c.name} Alternatives for Cold Email in 2026 | Warmbly`}
+  description={`The main ${c.name} alternatives compared: pricing, mailboxes, warmup, API and self-hosting, and who each tool suits. Checked ${CHECKED_ON}.`}
+  jsonLd={pageJsonLd}
+  markdown={`/alternatives/${c.slug}.md`}
+  breadcrumbs={[{ name: 'Compare', href: '/compare/' }, { name: `${c.name} alternatives`, href: path }]}
+>
+  <section class="container-page pt-14 md:pt-24">
+    <div class="grid gap-8 lg:grid-cols-[1.2fr_1fr] lg:items-end lg:gap-16">
+      <div>
+        <a href="/compare/" class="text-[14px] text-slate-500 hover:text-slate-900">← Compare</a>
+        <h1 class="mt-4 text-[40px] sm:text-[52px] md:text-[64px] font-medium tracking-[-0.05em] leading-[1.02] text-slate-900">
+          {c.name} alternatives
+        </h1>
+      </div>
+      <p class="lg:pb-2 text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
+        The main alternatives to {c.name} are {coldList.map((x) => x.name).join(', ').replace(/, ([^,]*)$/, ' and $1')}{warmup && `, with ${warmup.name} if you only need warmup`}. Here is what each one charges for, what it includes and who it suits, from each vendor’s own pages on {CHECKED_ON}. We make Warmbly, so it is listed first; the rest are in no particular order.
+      </p>
+    </div>
+  </section>
+
+  <Rule class="mt-20 md:mt-28" />
+  <section class="container-page py-20 md:py-28">
+    <ol class="space-y-16">
+      {list.map((x, i) => (
+        <li class="grid gap-6 lg:grid-cols-[1fr_1.6fr] lg:gap-20">
+          <div>
+            <div class="text-[14px] text-slate-400">{i + 1}.</div>
+            <h2 class="mt-2 text-[30px] md:text-[40px] font-medium tracking-[-0.04em] leading-[1.08] text-slate-900">{x.name}</h2>
+            <p class="mt-3 text-[16px] leading-[1.6] text-slate-500">{x.what}</p>
+            <p class="mt-3 text-[15px] leading-[1.6] text-slate-900"><span class="text-slate-400">Best for: </span>{x.bestFor}</p>
+          </div>
+          <div>
+            <dl class="divide-y divide-slate-200 border-y border-slate-200">
+              {(['pricing', 'mailboxes', 'warmup', 'developers', 'openSource'] as const).map((r) => x.rows[r] && (
+                <div class="grid gap-1 py-3.5 sm:grid-cols-[150px_1fr] sm:gap-6">
+                  <dt class="text-[14px] text-slate-400">{{ pricing: 'Pricing', mailboxes: 'Mailboxes', warmup: 'Warmup', developers: 'API, MCP and CLI', openSource: 'Open source' }[r]}</dt>
+                  <dd class="text-[15px] leading-[1.55] text-slate-700">{x.rows[r]}</dd>
+                </div>
+              ))}
+            </dl>
+            <div class="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-[14.5px]">
+              {x.slug === 'warmbly' ? (
+                <>
+                  <a class={link} href="/pricing/">Warmbly pricing</a>
+                  <a class={link} href={`/compare/warmbly-vs-${c.slug}/`}>Warmbly vs {c.name}</a>
+                </>
+              ) : (
+                <>
+                  <a class={link} href={x.pricingUrl} rel="nofollow noopener" target="_blank">{x.name} pricing</a>
+                  <a class={link} href={`/compare/warmbly-vs-${x.slug}/`}>Warmbly vs {x.name}</a>
+                </>
+              )}
+            </div>
+          </div>
+        </li>
+      ))}
+    </ol>
+  </section>
+
+  <Rule />
+  <section class="container-page py-20 md:py-28">
+    <SectionIntro lead="How to choose." title="Start from why you are leaving." />
+    <ul class="mt-10 grid max-w-4xl gap-4 sm:grid-cols-2">
+      <li class="flex gap-3 text-[16px] leading-[1.6] text-slate-600"><Icon name="check" size={16} class="mt-1 shrink-0 text-slate-400" />Paying per seat, per client or per warmed mailbox: look for plans that include all three, and check the agency terms if you run outreach for clients.</li>
+      <li class="flex gap-3 text-[16px] leading-[1.6] text-slate-600"><Icon name="check" size={16} class="mt-1 shrink-0 text-slate-400" />Need lead data in the same tool: Instantly, Saleshandy and lemlist each ship a large built-in contact database.</li>
+      <li class="flex gap-3 text-[16px] leading-[1.6] text-slate-600"><Icon name="check" size={16} class="mt-1 shrink-0 text-slate-400" />Want to own the stack or keep data on your own servers: Warmbly is the only open-source option here.</li>
+      <li class="flex gap-3 text-[16px] leading-[1.6] text-slate-600"><Icon name="check" size={16} class="mt-1 shrink-0 text-slate-400" />Placement keeps slipping: compare how each warmup pool decides who is in it, not only how many inboxes it claims.</li>
+    </ul>
+  </section>
+
+  <Rule />
+  <Faq items={faq} lead="Questions." title={`Leaving ${c.name}, answered.`}>
+    <p class="mt-4 text-[16px] leading-[1.6] text-slate-500">
+      Moving to Warmbly? Read the <a class={link} href="https://docs.warmbly.com/guides/migrate-from-another-tool/">migration guide</a>.
+    </p>
+  </Faq>
+
+  <CTA photo="sheer-blue" title={`Move from ${c.name} without starting over.`} description={`Start a 14-day free trial with no card. When you are ready, paste your ${c.name} API key and your mailboxes, campaigns and leads come across as drafts.`} />
+</Layout>

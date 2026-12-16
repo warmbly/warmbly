@@ -1,11 +1,14 @@
 ---
 import Glyph from '../Glyph.astro';
 import Ico from '../about/Ico.astro';
+import Mark from '../social/Mark.astro';
+import { mailboxPrice, money, socialChannels, socialPrice } from '../../../lib/addons';
 
 /**
  * A small card beside each FAQ topic with the numbers its answers rest on:
  * the warmup ramp and send defaults (internal/config/constants.go), the
- * reply labels, the key chain, and the plan prices (web/src/lib/plans.ts).
+ * reply labels, the key chain, the plan prices (web/src/lib/plans.ts) and the
+ * two per-unit prices in lib/addons.ts.
  */
 interface Props { topic: string }
 const { topic } = Astro.props;
@@ -41,6 +44,24 @@ const plans = [
         {Array.from({ length: 12 }, (_, i) => <span class={`h-2 flex-1 rounded-sm ${i < 5 ? 'bg-sky-500' : 'bg-slate-100'}`}></span>)}
       </div>
       <div class="mt-1.5 flex justify-between font-mono text-[10px] text-slate-400"><span>90 to 420 s apart</span><span>up to 5,000</span></div>
+    </>
+  )}
+  {topic === 'mailboxes' && (
+    <>
+      <div class="flex items-center justify-between"><span class={label}>One mailbox</span><Glyph name="mail" size={13} class="text-sky-600" /></div>
+      <div class="mt-3 flex items-baseline gap-1"><span class="text-[26px] font-light leading-none tabular-nums text-slate-900">{money(mailboxPrice.standard)}</span><span class="text-[12px] text-slate-500">a month, domain at cost</span></div>
+      <div class="mt-3 flex flex-wrap gap-1.5">
+        <span class="inline-flex h-5 items-center gap-1 rounded-full border border-slate-200 px-1.5 text-[10.5px] text-slate-600"><Glyph mark="google" size={10} />Google Workspace</span>
+        <span class="inline-flex h-5 items-center gap-1 rounded-full border border-slate-200 px-1.5 text-[10.5px] text-slate-600"><Glyph mark="microsoft" size={10} />Microsoft 365</span>
+      </div>
+      <div class="mt-2 flex justify-between font-mono text-[10px] text-slate-400"><span>{money(mailboxPrice.agency)} on Agency</span><span>{money(mailboxPrice.agencyPro)} on Agency Pro</span></div>
+    </>
+  )}
+  {topic === 'social' && (
+    <>
+      <div class="flex items-center justify-between"><span class={label}>One account</span><span class="flex items-center gap-1">{socialChannels.map((c) => <Mark channel={c.id} size={12} />)}</span></div>
+      <div class="mt-3 flex items-baseline gap-1"><span class="text-[26px] font-light leading-none tabular-nums text-slate-900">${socialPrice.standard}</span><span class="text-[12px] text-slate-500">a month, any channel</span></div>
+      <div class="mt-3 flex justify-between font-mono text-[10px] text-slate-400"><span>${socialPrice.agency} on Agency</span><span>${socialPrice.agencyPro} on Agency Pro</span></div>
     </>
   )}
   {topic === 'inbox' && (

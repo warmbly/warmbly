@@ -111,21 +111,15 @@ func TestFrozenUntilCoversTheWholeFreeze(t *testing.T) {
 	}
 }
 
-func TestTargetClampsToBaseCeilingAndCampaignCap(t *testing.T) {
-	if got := Target(true, 10, 1, 40, 0, false); got != 10 {
+func TestTargetClampsToBaseAndCeiling(t *testing.T) {
+	if got := Target(10, 1, 40, 0); got != 10 {
 		t.Errorf("day 0 = %d, want the base of 10", got)
 	}
-	if got := Target(true, 10, 1, 40, 5, false); got != 15 {
+	if got := Target(10, 1, 40, 5); got != 15 {
 		t.Errorf("day 5 = %d, want 15", got)
 	}
-	if got := Target(true, 10, 1, 40, 500, false); got != 40 {
+	if got := Target(10, 1, 40, 500); got != 40 {
 		t.Errorf("day 500 = %d, want the ceiling of 40", got)
-	}
-	if got := Target(true, 10, 1, 40, 500, true); got != ActiveCampaignCap {
-		t.Errorf("in-campaign = %d, want %d", got, ActiveCampaignCap)
-	}
-	if got := Target(false, 10, 1, 40, 500, false); got != ActiveCampaignCap {
-		t.Errorf("monitor lane = %d, want %d", got, ActiveCampaignCap)
 	}
 }
 

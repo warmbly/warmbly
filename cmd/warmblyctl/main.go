@@ -88,8 +88,12 @@ func dispatch(ctx context.Context, args []string) error {
 		return runFleet(ctx, args[1:])
 	case "inbox-tag":
 		return runInboxTag(ctx, args[1:])
+	case "partner":
+		return runPartner(ctx, args[1:])
 	case "keys":
 		return runKeys(ctx, args[1:])
+	case "db":
+		return runDB(ctx, args[1:])
 	}
 	if _, ok := apiFamilies[args[0]]; ok {
 		return runAPIResource(ctx, args[0], args[1:])
@@ -129,6 +133,7 @@ var commands = []command{
 	{"org list", "List the workspaces on this instance with their id, owner, and size", composeExec + "org list"},
 	{"org export", "Write a whole workspace to a portable archive file", composeExec + "org export --org you@example.com --out /tmp/workspace.warmbly.zip"},
 	{"org import", "Apply an archive to a workspace on this instance", composeExec + "org import --org you@example.com --file /tmp/workspace.warmbly.zip"},
+	{"org attachments-preflight", "Read one page of private attachment type results from a local archive, offline", "warmblyctl org attachments-preflight --file ./workspace.warmbly.zip --limit 25"},
 	{"fleet join-token", "Issue the token a machine needs to join the fleet. Shown once", composeExec + "fleet join-token"},
 	{"fleet list", "Every worker and consumer: role, version, liveness and usage", composeExec + "fleet list"},
 	{"fleet version", "Show or set the version every node should be running", composeExec + "fleet version v1.4.2"},
@@ -138,6 +143,10 @@ var commands = []command{
 	{"fleet rollout start", "Move the fleet to a tag in stages: one canary, then waves", composeExec + "fleet rollout start v1.4.2 --bake 30m"},
 	{"fleet rollout status", "Show a staged rollout's stage, admitted nodes and halt reason", composeExec + "fleet rollout status"},
 	{"fleet env-status", "Whether every live node has applied the current rendered env", composeExec + "fleet env-status"},
+	{"partner create", "Add a reseller that runs workspaces through the partner API, which is off until one exists", composeExec + "partner create --slug graphkit --name GraphKit --allowed-hosts app.graphkit.com"},
+	{"partner list", "List resellers with their status and webhook", composeExec + "partner list"},
+	{"partner key", "Issue a partner API key for live or test workspaces. Shown once", composeExec + "partner key --partner graphkit --mode live"},
+	{"db load", "Show what the database is busy with: connections by service, costliest queries, largest tables", composeExec + "db load"},
 }
 
 func usage(w *os.File) {
@@ -188,7 +197,7 @@ Anything piped into a container needs exec -T, which is what turns the TTY off.
 Anything that prompts needs a TTY, so run it without -T.
 
 Environment:
-  PRIMARY_DB       Postgres connection string. Every operator command except hash-password needs it.
+  PRIMARY_DB       Postgres connection string. Not needed by hash-password or org attachments-preflight.
   REDIS            Redis URL. setup-link needs it, and reset-password needs it to mint a link.
   APP_URL          Base URL every printed link is built from.
   WARMBLY_API_KEY  API key (wmbly_...) for the API commands.

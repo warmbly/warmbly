@@ -34,7 +34,30 @@ const (
 	OAuthAuthorizationCodeTTL = 10 * time.Minute
 	OAuthAccessTokenTTL       = time.Hour
 	OAuthRefreshTokenTTL      = 90 * 24 * time.Hour
+	// OAuthRefreshReuseGrace is how long a replaced refresh token still answers with the pair that replaced it.
+	OAuthRefreshReuseGrace = 30 * time.Second
 )
+
+// OAuthGrantRevokeReason records why a grant ended, stored in oauth_access_grants.revoked_reason.
+type OAuthGrantRevokeReason string
+
+const (
+	OAuthRevokedRefreshReuse    OAuthGrantRevokeReason = "refresh_token_reuse"
+	OAuthRevokedByClient        OAuthGrantRevokeReason = "client_revoked"
+	OAuthRevokedByMember        OAuthGrantRevokeReason = "member_revoked"
+	OAuthRevokedByWorkspace     OAuthGrantRevokeReason = "workspace_revoked"
+	OAuthRevokedMemberRemoved   OAuthGrantRevokeReason = "member_removed"
+	OAuthRevokedPasswordChanged OAuthGrantRevokeReason = "password_changed"
+	OAuthRevokedByOperator      OAuthGrantRevokeReason = "operator_revoked"
+)
+
+// OAuthRevokedGrant names a grant a revocation just ended, for its audit entry.
+type OAuthRevokedGrant struct {
+	ID             uuid.UUID
+	ApplicationID  uuid.UUID
+	OrganizationID uuid.UUID
+	UserID         uuid.UUID
+}
 
 // OAuthApplication is a registered third-party OAuth client.
 type OAuthApplication struct {
@@ -142,6 +165,8 @@ type OAuthAccessGrant struct {
 	CreatedAt        time.Time  `json:"created_at"`
 	// Holder is the granting member's current membership, read with the token.
 	Holder *OrganizationMember `json:"-"`
+	// ReplaySealed is the last rotation's pair, read only within the reuse grace.
+	ReplaySealed string `json:"-"`
 }
 
 // OAuthAuthorizedApp is one row in a user's "apps you've authorized" list (a
@@ -154,6 +179,10 @@ type OAuthAuthorizedApp struct {
 	Scopes        uint64     `json:"scopes"`
 	AuthorizedAt  time.Time  `json:"authorized_at"`
 	LastUsedAt    *time.Time `json:"last_used_at,omitempty"`
+	// SelfRegistered marks a client that registered itself (RFC 7591), which is how MCP agents connect.
+	SelfRegistered bool `json:"self_registered"`
+	// LaunchCampaigns is the member's consent to let the app start and pause campaigns.
+	LaunchCampaigns bool `json:"launch_campaigns"`
 }
 
 // OAuthMemberAuthorization is one member's live authorization of an app, as a workspace admin sees it.
@@ -168,6 +197,8 @@ type OAuthMemberAuthorization struct {
 	Scopes        uint64     `json:"scopes"`
 	AuthorizedAt  time.Time  `json:"authorized_at"`
 	LastUsedAt    *time.Time `json:"last_used_at,omitempty"`
+	// LaunchCampaigns is the member's consent to let the app start and pause campaigns.
+	LaunchCampaigns bool `json:"launch_campaigns"`
 }
 
 // OAuthDeveloperBlock stops a workspace or a person from registering or

@@ -1,4 +1,5 @@
 import { NoAccess } from "@/components/layout/NoAccess";
+import { trackedRate, trackedUnit } from "@/lib/trackedRate";
 import { useAccessRestricted, usePermission } from "@/hooks/usePermission";
 import { useEffect, useMemo } from "react";
 import useBrowseState from "@/hooks/useBrowseState";
@@ -23,9 +24,11 @@ import {
     PageBody,
     PageTopbar,
     SectionBar,
-    Stat,
     StatStrip,
 } from "@/components/layout/Page";
+import { TrendStat } from "@/components/ui/TrendStat";
+import useUtcToday from "@/hooks/useUtcToday";
+import { dailyPoints, utcDayRange } from "@/lib/trendPoints";
 import { MultiTrend, type TrendSeries } from "@/components/ui/charts";
 import { TONE_DOT } from "@/components/ui/tones";
 import type { DitherTone } from "@/components/ui/dither";
@@ -33,6 +36,7 @@ import AnalyticsShareButton from "@/components/app/analytics/AnalyticsShareButto
 import CampaignScopePicker from "@/components/app/analytics/CampaignScopePicker";
 import { ALL_CAMPAIGNS, isScoped, scopeLabel } from "@/components/app/analytics/campaignScope";
 import useDashboard from "@/lib/api/hooks/app/analytics/useDashboard";
+import { periodWindow } from "@/lib/campaignPeriod";
 import DirectMailSection from "@/components/app/analytics/DirectMailSection";
 import OriginBadge from "@/components/app/engagement/OriginBadge";
 import type { DashboardCampaignFilter, RecentActivityItem } from "@/lib/api/models/app/analytics/DashboardOverview";
@@ -98,6 +102,17 @@ export default function AnalyticsPage() {
             return [...cur, k];
         });
 
+    const today = useUtcToday();
+    const chartRange = useMemo(() => periodWindow({ key: range }, today), [range, today]);
+    const dayPoints = useMemo(() => {
+        const days = chartRange ? utcDayRange(chartRange.from, chartRange.to) : [];
+        const rows = d?.daily_trend;
+        return {
+            sent: dailyPoints(days, rows, (p) => p.sent),
+            opens: dailyPoints(days, rows, (p) => p.opens),
+            replies: dailyPoints(days, rows, (p) => p.replies),
+        };
+    }, [chartRange, d?.daily_trend]);
     const trend = useMemo(() => {
         const rows = d?.daily_trend ?? [];
         const series: TrendSeries[] = METRICS.filter((m) => !hiddenMetrics.includes(m.key)).map((m) => ({
@@ -117,12 +132,13 @@ export default function AnalyticsPage() {
         { label: "Bounces", value: os?.total_bounces, icon: TriangleAlertIcon, dot: "bg-rose-500" },
     ];
 
+    const openRate = trackedRate(os?.open_rate, os?.open_tracked_sent, os?.total_emails_sent);
     const shareData = {
         title: scoped ? label : "Workspace performance",
         subtitle: RANGE_LABEL[range],
         metrics: [
             { label: "Sent", value: num(os?.total_emails_sent), sub: "emails" },
-            { label: "Open rate", value: pct(os?.open_rate) },
+            { label: "Open rate", value: openRate == null ? "Off" : pct(os?.open_rate) },
             { label: "Reply rate", value: pct(os?.reply_rate) },
             { label: "Bounce rate", value: pct(os?.bounce_rate) },
         ],
@@ -143,10 +159,42 @@ export default function AnalyticsPage() {
             </PageTopbar>
 
             <StatStrip cols={4}>
-                <Stat label="Total sent" value={num(os?.total_emails_sent)} sub="in range" accent={!!os && os.total_emails_sent > 0} />
-                <Stat label="Open rate" value={pct(os?.open_rate)} sub="after delivery" />
-                <Stat label="Reply rate" value={pct(os?.reply_rate)} sub="incl. positive" />
-                <Stat label="Bounce rate" value={pct(os?.bounce_rate)} sub="hard + soft" last />
+                <TrendStat
+                    label="Total sent"
+                    value={num(os?.total_emails_sent)}
+                    unit="in range"
+                    points={d && !dash.isPlaceholderData ? dayPoints.sent : undefined}
+                    pending={dash.isPending || dash.isPlaceholderData}
+                    kind="area"
+                    tone="sky"
+                    format={(v) => `${v.toLocaleString()} sent`}
+                />
+                <TrendStat
+                    label="Open rate"
+                    value={openRate == null ? "Off" : pct(os?.open_rate)}
+                    unit={trackedUnit(os?.open_tracked_sent, os?.total_emails_sent, "after delivery")}
+                    points={d && !dash.isPlaceholderData ? dayPoints.opens : undefined}
+                    pending={dash.isPending || dash.isPlaceholderData}
+                    tone="slate"
+                    format={(v) => `${v.toLocaleString()} opens`}
+                />
+                <TrendStat
+                    label="Reply rate"
+                    value={pct(os?.reply_rate)}
+                    unit="incl. positive"
+                    points={d && !dash.isPlaceholderData ? dayPoints.replies : undefined}
+                    pending={dash.isPending || dash.isPlaceholderData}
+                    kind="bars"
+                    tone="slate"
+                    format={(v) => `${v.toLocaleString()} ${v === 1 ? "reply" : "replies"}`}
+                />
+                <TrendStat
+                    label="Bounce rate"
+                    value={pct(os?.bounce_rate)}
+                    unit="hard + soft"
+                    note={os && os.bounce_rate >= 5 ? <span className="text-amber-700">high</span> : undefined}
+                    last
+                />
             </StatStrip>
 
             {dash.isError ? (
@@ -185,6 +233,8 @@ export default function AnalyticsPage() {
                                     <MultiTrend
                                         labels={trend.labels}
                                         series={trend.series}
+                                        range={chartRange}
+                                        volumeKey="sent"
                                         height={280}
                                         emptyLabel={scoped ? "No sends from these campaigns in this window" : "No sends in this window yet"}
                                     />
@@ -269,7 +319,9 @@ export default function AnalyticsPage() {
                                         <span className="min-w-0 flex-1 text-[12.5px] font-medium text-slate-900 truncate" title={c.name}>{c.name}</span>
                                         <span className="ml-auto flex items-center gap-2 md:gap-4 font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
                                             <span title="Emails sent">{num(c.emails_sent)} sent</span>
-                                            <span title="Open rate" className="hidden md:inline text-emerald-600">{pct(c.open_rate)} open</span>
+                                            <span title="Open rate" className="hidden md:inline text-emerald-600">
+                                                {trackedRate(c.open_rate, c.open_tracked_sent, c.emails_sent) == null ? "not tracked" : `${pct(c.open_rate)} open`}
+                                            </span>
                                             <span title="Reply rate" className="text-amber-600">{pct(c.reply_rate)} reply</span>
                                         </span>
                                     </Link>

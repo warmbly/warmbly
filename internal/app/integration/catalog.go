@@ -202,6 +202,20 @@ func Catalog() []models.IntegrationCatalogEntry {
 
 		// Data ----------------------------------------------------------------
 		{
+			Provider:   models.IntegrationCompanyEnrich,
+			Name:       "CompanyEnrich",
+			Tagline:    "Research companies and people, and fill missing contact details.",
+			Category:   models.IntegrationCategoryData,
+			AuthMethod: string(models.IntegrationAuthAPIKey),
+			DocsURL:    "https://docs.warmbly.com/guides/companyenrich/",
+			Highlights: []string{
+				"Connect with your own CompanyEnrich API key",
+				"Search companies and people, find lookalikes and explore workforce data",
+				"Enrich by domain, company properties or a batch of domains",
+				"Fill missing details on existing contacts without changing their email or subscription status",
+			},
+		},
+		{
 			Provider:   models.IntegrationApollo,
 			Name:       "Apollo",
 			Tagline:    "Import Apollo lists and enrich your contacts from Apollo's database.",
@@ -230,6 +244,58 @@ func Catalog() []models.IntegrationCatalogEntry {
 			},
 			Events:      ClayEvents,
 			ActionTypes: []string{string(models.IntegrationActionClaySendRow)},
+		},
+		{
+			Provider:   models.IntegrationGooglePlaces,
+			Name:       "Google Places",
+			Tagline:    "Search Google's business listings from the lead finder map with your own key.",
+			Category:   models.IntegrationCategoryData,
+			AuthMethod: string(models.IntegrationAuthAPIKey),
+			DocsURL:    "https://docs.warmbly.com/guides/lead-finder/",
+			Highlights: []string{
+				"Ratings, review counts, hours, phone numbers and websites",
+				"Billed to your Google Maps Platform account, not your Warmbly balance",
+				"Up to 60 places per search, inside the area you draw",
+			},
+		},
+		{
+			Provider:   models.IntegrationFoursquare,
+			Name:       "Foursquare",
+			Tagline:    "Search Foursquare's global places database from the lead finder map.",
+			Category:   models.IntegrationCategoryData,
+			AuthMethod: string(models.IntegrationAuthAPIKey),
+			DocsURL:    "https://docs.warmbly.com/guides/lead-finder/",
+			Highlights: []string{
+				"Categories, chains, socials, ratings and hours",
+				"Billed to your Foursquare account, not your Warmbly balance",
+				"Up to 50 places a page, paged as far as the area goes",
+			},
+		},
+		{
+			Provider:   models.IntegrationOutscraper,
+			Name:       "Outscraper",
+			Tagline:    "Google Maps results with emails and socials, through your Outscraper account.",
+			Category:   models.IntegrationCategoryData,
+			AuthMethod: string(models.IntegrationAuthAPIKey),
+			DocsURL:    "https://docs.warmbly.com/guides/lead-finder/",
+			Highlights: []string{
+				"Google Maps listings with ratings, reviews and hours",
+				"Emails and social profiles found from each business's domain",
+				"Billed to your Outscraper account, not your Warmbly balance",
+			},
+		},
+		{
+			Provider:   models.IntegrationJina,
+			Name:       "Jina AI",
+			Tagline:    "Read websites that turn the lead finder away, and search the web for a lead's site and addresses.",
+			Category:   models.IntegrationCategoryData,
+			AuthMethod: string(models.IntegrationAuthAPIKey),
+			DocsURL:    "https://docs.warmbly.com/guides/lead-finder/#when-a-site-turns-the-finder-away",
+			Highlights: []string{
+				"Jina Reader fetches a page a site answered 403 or 429 to",
+				"Jina Search finds the website of a lead whose listing has none",
+				"Billed to your Jina account, not your Warmbly balance",
+			},
 		},
 
 		// NOTE: Google Sheets is intentionally NOT a catalog integration. The
@@ -262,6 +328,19 @@ func Catalog() []models.IntegrationCatalogEntry {
 				"Checks new contacts and re-verifies existing addresses",
 				"Uses your CleanMyList plan allowance first, then credits",
 				"Falls back to the built-in check when the service is unavailable",
+			},
+		},
+		{
+			Provider:   models.IntegrationMailVeri,
+			Name:       "MailVeri",
+			Tagline:    "Verify contact addresses with your MailVeri credits.",
+			Category:   models.IntegrationCategoryVerification,
+			AuthMethod: string(models.IntegrationAuthAPIKey),
+			DocsURL:    "https://mailveri.com/docs/api",
+			Highlights: []string{
+				"Checks new contacts and re-verifies existing addresses",
+				"One credit per address; checks that end unknown are free",
+				"Falls back to the built-in check when credits run out",
 			},
 		},
 	}

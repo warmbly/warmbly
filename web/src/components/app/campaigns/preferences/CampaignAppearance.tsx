@@ -144,6 +144,30 @@ export function DeliverabilitySection({
                 }
             />
             <SettingRow
+                title="Stop on meeting booked"
+                description="Stop follow-ups for a contact once they book a meeting, even if they never replied."
+                control={
+                    <Toggle
+                        id="campaign-pref-stop-on-meeting"
+                        ariaLabel="Stop on meeting booked"
+                        value={newCampaign.stop_on_meeting}
+                        onChange={(v) => setNewCampaign((bef) => ({ ...bef, stop_on_meeting: v }))}
+                    />
+                }
+            />
+            <SettingRow
+                title="Stop when anyone at the company replies"
+                description="Stop follow-ups for a contact when someone else on their company domain sends a new email to the mailbox that emailed them. A reply in a campaign thread stops only that thread's contact. Personal addresses like gmail.com never count."
+                control={
+                    <Toggle
+                        id="campaign-pref-stop-on-company-reply"
+                        ariaLabel="Stop when anyone at the company replies"
+                        value={newCampaign.stop_on_company_reply ?? false}
+                        onChange={(v) => setNewCampaign((bef) => ({ ...bef, stop_on_company_reply: v }))}
+                    />
+                }
+            />
+            <SettingRow
                 title="Plain text only"
                 description="Send as simple text for the best deliverability (disables tracking)."
                 control={

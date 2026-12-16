@@ -11,16 +11,23 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
+// Campaign name and description bounds, in bytes.
+const (
+	CampaignNameMin        = 3
+	CampaignNameMax        = 50
+	CampaignDescriptionMax = 300
+)
+
 func CampaignName(name string) *errx.Error {
 	l := len(name)
-	if l < 3 || l > 50 {
+	if l < CampaignNameMin || l > CampaignNameMax {
 		return errx.ErrCampaignName
 	}
 	return nil
 }
 
 func CampaignDescription(description string) *errx.Error {
-	if len(description) > 300 {
+	if len(description) > CampaignDescriptionMax {
 		return errx.ErrCampaignDescription
 	}
 	return nil
@@ -104,6 +111,14 @@ func CampaignRotationMode(s string) *errx.Error {
 	return errx.ErrInvalid
 }
 
+// CampaignFollowUpSender validates which mailbox a lead's follow-ups use.
+func CampaignFollowUpSender(s string) *errx.Error {
+	if !models.FollowUpSender(s).Valid() {
+		return errx.New(errx.BadRequest, "follow_up_sender must be one of same, same_domain, rotate")
+	}
+	return nil
+}
+
 func CampaignSenderWeight(w int) *errx.Error {
 	if w < 1 || w > 100 {
 		return errx.New(errx.BadRequest, "sender weight must be between 1 and 100")
@@ -140,8 +155,8 @@ func CampaignESPMatchMode(s string) *errx.Error {
 }
 
 func CampaignMaxNewLeads(v int) *errx.Error {
-	if v < 0 || v > 1000 {
-		return errx.New(errx.BadRequest, "max new leads per day must be between 0 and 1000")
+	if v < 0 || v > config.CampaignMaxNewLeadsMax {
+		return errx.New(errx.BadRequest, fmt.Sprintf("max new leads per day must be between 0 and %d", config.CampaignMaxNewLeadsMax))
 	}
 	return nil
 }
@@ -184,6 +199,13 @@ func CampaignUTMValue(v string) *errx.Error {
 		if r < 0x20 || r == 0x7f {
 			return errx.New(errx.BadRequest, "utm values cannot contain control characters")
 		}
+	}
+	return nil
+}
+
+func CampaignTimezoneMode(s string) *errx.Error {
+	if !models.TimezoneMode(s).Valid() {
+		return errx.New(errx.BadRequest, "timezone_mode must be one of campaign, recipient")
 	}
 	return nil
 }

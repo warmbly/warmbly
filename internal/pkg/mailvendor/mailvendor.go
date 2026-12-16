@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,6 +21,8 @@ const (
 	VendorMaildoso     = "maildoso"
 	VendorCheapInboxes = "cheapinboxes"
 	VendorScaledMail   = "scaledmail"
+	// VendorGraphKit is a linked GraphKit workspace; it holds no key and is built by vendorconn, never by New.
+	VendorGraphKit = "graphkit"
 )
 
 // Field keys a descriptor may ask for.
@@ -52,6 +55,8 @@ var (
 	ErrUnknownVendor = errors.New("mailvendor: unknown vendor")
 	ErrInvalidConfig = errors.New("mailvendor: invalid configuration")
 	ErrNoWorkspace   = errors.New("mailvendor: key reaches no workspace")
+	// ErrInProgress is a request the vendor refused because one for the same mailbox is still open.
+	ErrInProgress = errors.New("mailvendor: a request is already in progress")
 )
 
 // Field is a credential the customer must enter, keyed by Key.
@@ -91,6 +96,12 @@ type Mailbox struct {
 	Admin bool
 	// Picture is the profile photo URL the vendor set on the mailbox, empty when it publishes none.
 	Picture string
+	// Authorizing is a mailbox the vendor is still authorizing this instance on; it connects once that is done.
+	Authorizing bool
+	// NoAccess is a mailbox the vendor cannot authorize this instance on at all.
+	NoAccess bool
+	// Created is when the vendor created the mailbox, zero where it does not say.
+	Created time.Time
 }
 
 // Endpoint is one server a mailbox connects to.
@@ -156,6 +167,45 @@ type AuthorizationStatus struct {
 type AppAuthorizer interface {
 	AuthorizeApp(ctx context.Context, a AppAuthorization) (requestID string, err error)
 	AuthorizationStatus(ctx context.Context, requestID string) (AuthorizationStatus, error)
+}
+
+// AppTrust asks a vendor to mark an OAuth client trusted on a Google domain it administers.
+type AppTrust struct {
+	Domain string
+	// Mailbox is any listed mailbox on the domain; its id names the vendor workspace.
+	Mailbox  Mailbox
+	ClientID string
+	// AppName is the client's app name as its Google consent screen shows it; Zapmail checks it.
+	AppName string
+}
+
+// ConsentRequest asks a vendor to complete one Google mailbox's own OAuth consent at URL.
+type ConsentRequest struct {
+	Mailbox  Mailbox
+	URL      string
+	ClientID string
+	AppName  string
+}
+
+// ConsentRequester is a vendor that trusts an OAuth client on a Google domain it
+// administers, then signs in as each mailbox and approves that client at a link.
+type ConsentRequester interface {
+	TrustApp(ctx context.Context, a AppTrust) (requestID string, err error)
+	TrustStatus(ctx context.Context, requestID string) (AuthorizationStatus, error)
+	RequestConsent(ctx context.Context, r ConsentRequest) (requestID string, err error)
+	ConsentStatus(ctx context.Context, requestID string) (AuthorizationStatus, error)
+	// ConsentBudget is how many consent requests one mailbox may be sent per window; zero is unlimited.
+	ConsentBudget() (n int, window time.Duration)
+}
+
+// ConsentVendors are the vendors whose client is a ConsentRequester, for queries that select by vendor id.
+func ConsentVendors() []string {
+	return []string{VendorInboxKit, VendorZapmail}
+}
+
+// SupportsConsent reports whether vendor's client is a ConsentRequester.
+func SupportsConsent(vendor string) bool {
+	return slices.Contains(ConsentVendors(), vendor)
 }
 
 // Option configures New.

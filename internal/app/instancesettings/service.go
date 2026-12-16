@@ -40,6 +40,8 @@ type Service interface {
 	AllowInvitedSignup(ctx context.Context) bool
 	// SyncBudget is the mailbox sync fair-use section, already normalized.
 	SyncBudget(ctx context.Context) Sync
+	// NewCampaignsPerDay is the instance-wide daily campaign creation ceiling per organization.
+	NewCampaignsPerDay(ctx context.Context) int
 	// RetentionWindows is the event-log retention section, already normalized.
 	// The retention sweeps read it on every pass, so an edit takes effect on
 	// the next one rather than at the next restart.
@@ -53,6 +55,14 @@ type Service interface {
 	DomainAuth(ctx context.Context) (enforce bool, grace time.Duration)
 	// PlacementPolicy is the inbox placement test section, already normalized.
 	PlacementPolicy(ctx context.Context) Placement
+	// AutoVendorReconnect is whether vendor-linked Google mailboxes are reconnected without a click.
+	AutoVendorReconnect(ctx context.Context) bool
+	// PremiumPoolEnabled is whether the Premium pool admits mailboxes and sells sizes.
+	PremiumPoolEnabled(ctx context.Context) bool
+	// UsagePrices is the price list a workspace's balance is charged by.
+	UsagePrices(ctx context.Context) Usage
+	// StoreRetail is what the store charges for domains and mailboxes, already normalized.
+	StoreRetail(ctx context.Context) StoreRetail
 }
 
 type service struct {
@@ -146,6 +156,12 @@ func (s *service) SyncBudget(ctx context.Context) Sync {
 	return sync
 }
 
+func (s *service) NewCampaignsPerDay(ctx context.Context) int {
+	c := s.Get(ctx).Campaigns
+	c.Normalize()
+	return c.DailyNewPerOrg
+}
+
 func (s *service) RetentionWindows(ctx context.Context) Retention {
 	r := s.Get(ctx).Retention
 	r.Normalize()
@@ -158,10 +174,30 @@ func (s *service) TrackingPolicy(ctx context.Context) Tracking {
 	return t
 }
 
+func (s *service) UsagePrices(ctx context.Context) Usage {
+	u := s.Get(ctx).Usage
+	u.Normalize()
+	return u
+}
+
+func (s *service) StoreRetail(ctx context.Context) StoreRetail {
+	r := s.Get(ctx).Store
+	r.Normalize()
+	return r
+}
+
 func (s *service) PlacementPolicy(ctx context.Context) Placement {
 	p := s.Get(ctx).Placement
 	p.Normalize()
 	return p
+}
+
+func (s *service) AutoVendorReconnect(ctx context.Context) bool {
+	return s.Get(ctx).MailboxSignin.AutoVendorReconnect
+}
+
+func (s *service) PremiumPoolEnabled(ctx context.Context) bool {
+	return s.Get(ctx).Warmup.PremiumPoolEnabled
 }
 
 func (s *service) DomainAuth(ctx context.Context) (bool, time.Duration) {

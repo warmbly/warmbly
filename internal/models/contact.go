@@ -26,6 +26,8 @@ type Contact struct {
 	Phone     string `json:"phone"`
 
 	CustomFields map[string]string `json:"custom_fields"`
+	// Social is the contact's handle on each social channel; absent channels are omitted.
+	Social ContactSocial `json:"social"`
 
 	Subscribed bool           `json:"subscribed"`
 	Campaigns  []MiniCampaign `json:"campaigns"`
@@ -147,6 +149,9 @@ const (
 	// LeadHoldSourceCRM is a hold a CRM rule wrote: a lead status, a
 	// conversion or an open opportunity in Salesforce.
 	LeadHoldSourceCRM = "crm"
+	// LeadHoldSourceReview is a lead in a review campaign that a member has
+	// not approved yet. Only an approval or turning review off lifts it.
+	LeadHoldSourceReview = "review"
 )
 
 // Lead status constants for ContactCampaignProgress.Status.
@@ -386,7 +391,7 @@ type ContactVerificationResponse struct {
 // VerificationOverview is what Settings shows about address verification.
 type VerificationOverview struct {
 	// Provider is who checks this workspace's addresses: "builtin" or
-	// "millionverifier" or "cleanmylist".
+	// "millionverifier", "cleanmylist" or "mailveri".
 	Provider string `json:"provider"`
 	// ConnectionID is the integration connection behind a paid provider.
 	ConnectionID *string `json:"connection_id,omitempty"`
@@ -653,8 +658,10 @@ type ContactTimelineEvent struct {
 	Reason   *string `json:"reason,omitempty"`   // deliverability / suppression / meeting cancellation
 	Source   *string `json:"source,omitempty"`   // suppression: bounce/complaint/unsubscribe; meeting: calendly/cal_com
 	Provider *string `json:"provider,omitempty"` // deliverability provider
-	Intent   *string `json:"intent,omitempty"`   // reply_intent classification
-	Content  *string `json:"content,omitempty"`  // note body
+	// BounceCause is what a bounce was about (dsn.Cause), absent when unclassified.
+	BounceCause *string `json:"bounce_cause,omitempty"`
+	Intent      *string `json:"intent,omitempty"`  // reply_intent classification
+	Content     *string `json:"content,omitempty"` // note body
 
 	// Meeting events (meeting_booked / rescheduled / canceled).
 	ScheduledFor *time.Time `json:"scheduled_for,omitempty"` // when the call is set for
@@ -772,10 +779,12 @@ type UpdateContact struct {
 	// Email replaces the contact's address. It is the contact's identity, so
 	// changing it drops the verification verdict and the delivery evidence
 	// that belonged to the old mailbox.
-	Email            *string            `json:"email"`
-	Company          *string            `json:"company"`
-	Phone            *string            `json:"phone"`
-	CustomFields     *map[string]string `json:"custom_fields"`
+	Email        *string            `json:"email"`
+	Company      *string            `json:"company"`
+	Phone        *string            `json:"phone"`
+	CustomFields *map[string]string `json:"custom_fields"`
+	// Social sets handles by channel; null clears one, absent ones are left as they are.
+	Social           ContactSocialPatch `json:"social"`
 	Subscribed       *bool              `json:"subscribed"`
 	Campaigns        []string           `json:"campaigns"`         // List of campaign IDs to set (nil = leave as-is)
 	Categories       []string           `json:"categories"`        // List of category IDs to set (nil = leave as-is)
@@ -798,6 +807,8 @@ type AddContact struct {
 	Segments []string `json:"segments,omitempty"`
 
 	CustomFields map[string]string `json:"custom_fields"`
+	// Social is the contact's handle on each social channel.
+	Social ContactSocialPatch `json:"social,omitempty"`
 
 	// VerificationStatus is a verdict the caller already holds for this
 	// address, in Warmbly's vocabulary or any provider's the platform knows
@@ -853,6 +864,9 @@ const (
 	// ContactSourceClay is a contact a Clay table sent in; the detail names the
 	// connection.
 	ContactSourceClay ContactSource = "clay"
+	// ContactSourceLeadFinder is a business found on the lead finder map; the
+	// detail names the search.
+	ContactSourceLeadFinder ContactSource = "lead_finder"
 )
 
 // Valid reports whether the value is one the database accepts.
@@ -860,7 +874,8 @@ func (s ContactSource) Valid() bool {
 	switch s {
 	case ContactSourceUnknown, ContactSourceManual, ContactSourceCampaign, ContactSourceImport,
 		ContactSourceSheetSync, ContactSourceAPI, ContactSourceAIAssistant, ContactSourceForm,
-		ContactSourceAutomation, ContactSourceCRMSync, ContactSourceApollo, ContactSourceClay:
+		ContactSourceAutomation, ContactSourceCRMSync, ContactSourceApollo, ContactSourceClay,
+		ContactSourceLeadFinder:
 		return true
 	}
 	return false
@@ -879,7 +894,18 @@ const (
 	SearchContactsFilterTypeStartsWith SearchContactsFilterType = "starts_with"
 	SearchContactsFilterTypeEndsWith   SearchContactsFilterType = "ends_with"
 	SearchContactsFilterTypeContains   SearchContactsFilterType = "contains"
+	// The negations match a contact that lacks the field too.
+	SearchContactsFilterTypeNotEqual    SearchContactsFilterType = "not_equal"
+	SearchContactsFilterTypeNotContains SearchContactsFilterType = "not_contains"
 )
+
+// OfferedFilterTypes are the custom-field filter types the dashboard may offer.
+// A type is listed one release after the release that evaluates it, so every
+// backend a rolling deploy or a one-release rollback leaves serving reads it.
+var OfferedFilterTypes = []SearchContactsFilterType{
+	SearchContactsFilterTypeEqual, SearchContactsFilterTypeContains,
+	SearchContactsFilterTypeStartsWith, SearchContactsFilterTypeEndsWith,
+}
 
 type SearchContactsFilter struct {
 	Name  string                   `json:"name"`
@@ -933,10 +959,18 @@ type BulkEditContactsData struct {
 	Fields           []BulkEditContactsField `json:"fields"`
 	Subscribe        *bool                   `json:"subscribe"`
 
+	// SkipActiveInOtherCampaigns leaves out of add_campaigns a contact whose
+	// sequence is still running in another campaign.
+	SkipActiveInOtherCampaigns bool `json:"skip_active_in_other_campaigns,omitempty"`
+
 	// SkipRows suppresses the hydrated rows in the response. Set by the
 	// handler for a filter-shaped selection, which can name far more contacts
 	// than are worth serializing back. Never part of the request body.
 	SkipRows bool `json:"-"`
+
+	// HoldOutListed records remove_campaigns for every listed contact, enrolled
+	// or not, so a linked segment does not enrol one later. Never part of the request body.
+	HoldOutListed bool `json:"-"`
 }
 
 // ContactLookupMatch says how a unibox sender resolved to a contact.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/warmbly/warmbly/internal/app/feature"
 	"github.com/warmbly/warmbly/internal/app/lifecycle"
 	"github.com/warmbly/warmbly/internal/app/worker"
 	"github.com/warmbly/warmbly/internal/config"
@@ -16,6 +17,7 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/dnsauth"
 	"github.com/warmbly/warmbly/internal/pkg/trackdns"
+	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/utils/paging"
 	"github.com/warmbly/warmbly/internal/utils/validate"
 )
@@ -61,12 +63,30 @@ func (s *emailService) Update(ctx context.Context, orgID, userID, emailAccountID
 		}
 	}
 
+	// cloudKeepsRamp: Warmbly Cloud holds this mailbox's ramp, so a mode is not stored or turned into numbers here.
+	cloudKeepsRamp := false
+	if udata.WarmupVolumeMode != nil || udata.WarmupBase != nil || udata.WarmupIncrease != nil || udata.WarmupMax != nil {
+		current, xerr := s.emailRepository.Get(ctx, orgID, emailAccountID)
+		if xerr != nil {
+			return nil, xerr
+		}
+		owned, xerr := s.cloudOwned(ctx, current.ID)
+		if xerr != nil {
+			return nil, xerr
+		}
+		if cloudKeepsRamp = owned != nil; cloudKeepsRamp {
+			udata.WarmupVolumeMode = nil
+		} else {
+			udata.ApplyWarmupVolumeMode(current)
+		}
+	}
+
 	relayed, xerr := s.relayCloudWarmup(ctx, orgID, emailAccountID, udata)
 	if xerr != nil {
 		return nil, xerr
 	}
 	account, err := s.emailRepository.Update(ctx, orgID, emailAccountID, udata)
-	if relayed && err == errx.ErrNotEnough {
+	if (relayed || cloudKeepsRamp) && err == errx.ErrNotEnough {
 		// Everything in the patch was the cloud's; nothing is left to write here.
 		account, err = s.emailRepository.Get(ctx, orgID, emailAccountID)
 	}
@@ -189,6 +209,30 @@ func (s *emailService) SetSendHold(ctx context.Context, orgID, emailAccountID st
 	state := states[account.ID]
 	s.publishAccountEvent(ctx, pubsub.EventAccountSynced, account)
 	return &state, nil
+}
+
+// ResumeSending lifts a provider pause or refusal hold at the owner's word; a refusal that still applies pauses the mailbox again on the next send.
+func (s *emailService) ResumeSending(ctx context.Context, orgID, emailAccountID string) (*repository.SendPauseRelease, *errx.Error) {
+	resumer, ok := s.emailRepository.(interface {
+		ResumeSending(context.Context, uuid.UUID, uuid.UUID) (repository.SendPauseRelease, error)
+	})
+	if !ok {
+		return nil, errx.New(errx.Conflict, "Resuming sending is not available on this install.")
+	}
+	account, xerr := s.emailRepository.Get(ctx, orgID, emailAccountID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if account.OrganizationID == nil {
+		return nil, errx.ErrNoOrganization
+	}
+	released, err := resumer.ResumeSending(ctx, *account.OrganizationID, account.ID)
+	if err != nil {
+		log.Error().Err(err).Str("email_account_id", account.ID.String()).Msg("could not resume sending")
+		return nil, errx.InternalError()
+	}
+	s.publishAccountEvent(ctx, pubsub.EventAccountSynced, account)
+	return &released, nil
 }
 
 // UpdateTrackingDomain sets or clears a mailbox's custom tracking domain and
@@ -362,6 +406,11 @@ func (s *emailService) resolveDomainAuth(ctx context.Context, orgID, emailAccoun
 	}
 
 	res := dnsauth.Check(ctx, domain, nil)
+	if !res.DKIMFound && domain != "" {
+		if selector, ok, _ := s.emailRepository.DKIMVerifiedOnDelivery(ctx, domain); ok {
+			res.ConfirmDKIMOnDelivery(selector)
+		}
+	}
 	return domain, &res, nil
 }
 
@@ -528,7 +577,7 @@ func (s *emailService) canUseWarmupPool(ctx context.Context, account *models.Ema
 	if account == nil || account.Status != "active" || account.OrganizationID == nil || s.featureGate == nil {
 		return false
 	}
-	canWarmup, err := s.featureGate.CanUseWarmup(ctx, *account.OrganizationID)
+	canWarmup, err := feature.CanWarmMailbox(ctx, s.featureGate, *account.OrganizationID, account.ID)
 	return err == nil && canWarmup
 }
 
@@ -571,7 +620,7 @@ func (s *emailService) resolveWarmupPoolType(ctx context.Context, account *model
 		return "free"
 	}
 	if account.WarmupPoolType != "" {
-		return account.WarmupPoolType
+		return models.WarmupPoolWithAdmission(account.WarmupPoolType, account.WarmupTopAdmittedAt)
 	}
 	if s.featureGate != nil {
 		isPaid, err := s.featureGate.HasPremiumWarmup(ctx, *account.OrganizationID)
@@ -579,7 +628,7 @@ func (s *emailService) resolveWarmupPoolType(ctx context.Context, account *model
 			return "free"
 		}
 	}
-	return "premium"
+	return models.WarmupPoolWithAdmission("premium", account.WarmupTopAdmittedAt)
 }
 
 // UpdateTrackDirectMail switches open/click tracking on this mailbox's

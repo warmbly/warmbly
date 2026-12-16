@@ -33,6 +33,10 @@ type OutlookService struct {
 type GoogleData struct {
 	Client        *goog.Client
 	LastHistoryID uint64
+	// IMAP carries warmup engagement; nil runs it through the Gmail API.
+	IMAP *GmailIMAP
+	// SMTP submits warmup with full mail access; nil sends everything through the Gmail API.
+	SMTP *GmailSMTP
 }
 
 type GraphData struct {
@@ -106,8 +110,13 @@ type WMail struct {
 	// laneCache remembers deferred messages' lanes across passes; googleTick
 	// and graphTick carry the running pass's stats into provider callbacks.
 	laneCache  laneCache
+	relayCache relayCache
 	googleTick *tickStats
 	graphTick  *tickStats
+	// mapPage is the running page's batched message-map answers.
+	mapPage mapPage
+	// narrowDeferred is set by a narrow check that met work only the full pass does.
+	narrowDeferred bool
 	// googleReconciledAt is when the Gmail folder reconciliation last ran;
 	// googleInboxChecked is when it last looked up an id and found it still
 	// in the inbox (or gone), so the next passes spend lookups elsewhere.
@@ -136,6 +145,12 @@ type WMail struct {
 	// mail server, which paces the retry and keeps one outage to one warning.
 	transportFailures int
 	syncStartupError  *errx.MailError
+
+	// wake runs the next sync pass early; push is the provider channel that fills it.
+	wake chan struct{}
+	// signal is poked when the mailbox's change signal (IDLE or a push channel) may have come or gone.
+	signal chan struct{}
+	push   pushChannel
 
 	Ctx           context.Context
 	Cancel        context.CancelFunc
@@ -174,6 +189,8 @@ func NewWMail(
 		Ctx:           mailCtx,
 		Cancel:        cancel,
 		TerminateFunc: terminate,
+		wake:          make(chan struct{}, 1),
+		signal:        make(chan struct{}, 1),
 
 		Cache:                     cache,
 		Storage:                   storage,
@@ -181,7 +198,11 @@ func NewWMail(
 		SyncContext:               syncContext,
 		CipherService:             cipherService,
 	}
+	if emailMessageMapRepository != nil && (data.Type == models.InboxProviderGoogle || data.Type == models.InboxProviderOutlook) {
+		mail.EmailMessageMapRepository = newCachedMessageMap(emailMessageMapRepository)
+	}
 	mail.rememberExecution(data)
+	mail.ApplyPush(data.Push)
 	ready := false
 	defer func() {
 		if !ready {
@@ -205,9 +226,10 @@ func NewWMail(
 	mail.gov = newGovernor(data.ID, data.OrganizationID, gcache, policy)
 	mail.tracker = newSyncTracker(seed, func(st models.SyncState) error {
 		return mail.onEvent(models.JobEventTypeSyncState, &models.JobEventSyncState{
-			UserID:  mail.UserID,
-			EmailID: mail.ID,
-			State:   st,
+			ReportGeneration: mail.TransportGeneration,
+			UserID:           mail.UserID,
+			EmailID:          mail.ID,
+			State:            st,
 		})
 	})
 	mail.tracker.transportGeneration = mail.TransportGeneration
@@ -250,6 +272,16 @@ func NewWMail(
 			}
 		} else if err := mail.GoogleData.Client.Init(mailCtx, data.Google.Token, data.Cfg); err != nil {
 			return nil, err
+		}
+		imapTokens := mail.GoogleData.Client.TokenSource()
+		if data.IMAPTokenSource != nil {
+			imapTokens = data.IMAPTokenSource
+		}
+		mail.GoogleData.IMAP = NewGmailIMAP(mailCtx, data.Email, imapTokens)
+		mail.GoogleData.SMTP = NewGmailSMTP(data.Email, data.FirstName, data.LastName, imapTokens)
+		// The control plane knows the stored consent lacks full mail access, so IMAP is not even tried.
+		if f := data.Google.FullMailAccess; f != nil && !*f {
+			mail.GoogleData.IMAP.RefuseStanding(ErrGmailIMAPScope.Error())
 		}
 	case models.InboxProviderOutlook:
 		// Microsoft/Outlook mailboxes run entirely on Microsoft Graph: RAW MIME
@@ -313,6 +345,7 @@ func NewWMail(
 				Credentials: data.SmtpImap.Credentials.IMAP,
 			}
 			mail.SmtpImapData.ImapClient = conn
+			mail.push.imapCred = data.SmtpImap.Credentials.IMAP
 			if err := conn.Connect(); err != nil {
 				if !isTransportError(err) && err.Code != errx.MailErrorCodeSendingTooFast {
 					return nil, err

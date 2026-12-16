@@ -74,23 +74,7 @@ func ensureTimeWindow(t time.Time, startTime, endTime string, tz *time.Location)
 // (Sun=0) via (bit+1)%7 — which also corrects the historical off-by-one in the
 // legacy day check.
 func effectiveWindows(c *models.Campaign) models.ScheduleWindows {
-	if !c.ScheduleWindows.IsEmpty() {
-		return c.ScheduleWindows
-	}
-	start := parseTimeOfDay(c.StartTime)
-	end := parseTimeOfDay(c.EndTime)
-	if end <= start {
-		// No usable legacy window → unconstrained (any time allowed).
-		return models.ScheduleWindows{}
-	}
-	var sw models.ScheduleWindows
-	for bit := 0; bit < 7; bit++ {
-		if c.Days == 0 || c.Days&(1<<uint(bit)) != 0 {
-			wd := (bit + 1) % 7 // Monday-indexed bit → time.Weekday
-			sw[wd] = []models.TimeInterval{{Start: start, End: end}}
-		}
-	}
-	return sw
+	return c.EffectiveScheduleWindows()
 }
 
 // nextScheduleSlot returns the earliest time >= from that falls inside one of
@@ -422,6 +406,30 @@ func poolRemainingOn(pool []AccountCandidate, at time.Time) int {
 		total += c.RemainingToday
 	}
 	return total
+}
+
+// nextRampLevel is the ramp level on the sending day after one at level: the
+// first sending day is ramp_start.
+func nextRampLevel(level, start, increment, ceiling int) int {
+	if level < start {
+		return min(ceiling, start)
+	}
+	return min(ceiling, level+increment)
+}
+
+// settleRampLevel is today's level from the persisted one, mirroring
+// campaignRepo.AdvanceRampLevel: ramp_start until the first send, then one
+// increment per day the campaign sent, never above what those days earned.
+// stale is whether the persisted level is from an earlier day.
+func settleRampLevel(level, start, increment, ceiling int, stale bool, u repository.CampaignRampUsage) int {
+	next := level
+	switch {
+	case level < start:
+		next = start
+	case stale && u.SentSinceLevel:
+		next = level + increment
+	}
+	return min(ceiling, start+increment*u.SentDays, next)
 }
 
 // campaignRampCeiling returns the day's effective ramp ceiling. When ramp is

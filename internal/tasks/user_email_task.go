@@ -145,26 +145,36 @@ func (s *tasksService) HandleUserEmailTask(task *proto.ProcessTask) *errx.Error 
 	}
 
 	// Checked while the task is still pending, so a failed read retries it.
-	if err := s.sendAdmission(ctx, account); err != nil {
-		if !errors.Is(err, repository.ErrSendAdmissionDenied) {
-			errs.CaptureException(err)
-			return errx.InternalError()
-		}
-		return s.refuseUserEmail(ctx, taskID, account, err)
+	admissionErr := s.sendAdmission(ctx, account)
+	if admissionErr != nil && !errors.Is(admissionErr, repository.ErrSendAdmissionDenied) {
+		errs.CaptureException(admissionErr)
+		return errx.InternalError()
 	}
-	planAllowance, xerr := s.manualPlanAllowance(ctx, *account.OrganizationID)
-	if xerr != nil {
-		return xerr
+	planAllowance := 0
+	if admissionErr == nil {
+		if planAllowance, xerr = s.manualPlanAllowance(ctx, *account.OrganizationID); xerr != nil {
+			return xerr
+		}
 	}
 
-	// STEP 5: Mark task as active (with advisory lock)
-	if err := s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "active"); err != nil {
+	// STEP 5: Claim from pending only, so a cancel that committed first ends the send here.
+	claimed, err := s.taskRepo.ClaimPendingTask(ctx, taskID)
+	if err != nil {
 		errs.CaptureException(err)
 		return errx.InternalError()
 	}
+	if !claimed {
+		log.Info().Str("task_id", taskID.String()).Msg("user_email skipped: task left pending before it was claimed")
+		return nil
+	}
+	if admissionErr != nil {
+		return s.refuseUserEmail(ctx, taskID, account, admissionErr)
+	}
 
 	// STEP 6: Add signature if SignatureSync, then any forwarded message under it
-	bodyHTML, bodyPlain := userEmailBodies(emailTask, account)
+	signed := *account
+	signed.SignatureHTML = s.trackedSignature(ctx, taskID, emailTask, account)
+	bodyHTML, bodyPlain := userEmailBodies(emailTask, &signed)
 
 	// STEP 7: Generate Message-ID, on the domain the message is From.
 	messageID := generateMessageID(account.SendFrom())
@@ -247,6 +257,29 @@ func (s *tasksService) HandleUserEmailTask(task *proto.ProcessTask) *errx.Error 
 
 	executionStatus = "completed"
 	return nil
+}
+
+// trackedSignature is the mailbox's HTML signature with its links wrapped when
+// the note was tracked at queue time, so signature clicks count like the note's.
+// Any failure leaves the signature as written.
+func (s *tasksService) trackedSignature(ctx context.Context, taskID uuid.UUID, emailTask *repository.EmailTask, account *models.Email) string {
+	signature := account.SignatureHTML
+	if !emailTask.Tracked || !account.SignatureSync || signature == "" || s.trackedLinkRepo == nil {
+		return signature
+	}
+	host := MailboxTrackingHost(account)
+	if host == "" {
+		return signature
+	}
+	wrapped, links := TrackLinks(signature, LinkTracking{TaskID: taskID, TrackingDomain: host, Wrap: true})
+	if len(links) == 0 {
+		return signature
+	}
+	if err := s.trackedLinkRepo.CreateBatch(ctx, links); err != nil {
+		log.Warn().Err(err).Str("task_id", taskID.String()).Msg("failed to store signature link tickets; sending the signature untracked")
+		return signature
+	}
+	return wrapped
 }
 
 // userEmailBodies assembles what a unibox send puts on the wire: the body, the

@@ -17,6 +17,7 @@ import (
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/emailverify"
+	"github.com/warmbly/warmbly/internal/pkg/geo"
 	"github.com/warmbly/warmbly/internal/pkg/listquality"
 	"github.com/warmbly/warmbly/internal/pkg/spreadsheet"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
@@ -168,6 +169,10 @@ func resolveMapping(mapping []models.ContactImportColumnMapping) ([]importColumn
 			}
 		}
 
+		if _, _, ok := models.SocialImportTarget(string(target)); ok {
+			out = append(out, importColumn{index: m.Index, target: target})
+			continue
+		}
 		switch target {
 		case models.ContactImportTargetIgnore, "":
 			continue
@@ -231,9 +236,13 @@ func (s *contactService) ValidateImportMapping(mapping []models.ContactImportCol
 
 // ImportRow is one data row of an uploaded file with its 1-based line there.
 type ImportRow struct {
-	Line  int
-	Cells []string
+	Line     int
+	Cells    []string
+	Expected *repository.ContactImportSnapshot
 }
+
+// ImportReasonContactChanged identifies an existing-contact snapshot refusal.
+const ImportReasonContactChanged = "contact changed since the supplied snapshot"
 
 // ImportSink follows an import as it runs chunk by chunk.
 type ImportSink interface {
@@ -375,6 +384,7 @@ type pendingRow struct {
 	contact    models.AddContact
 	categories []string // category titles read from the file
 	ok         bool
+	expected   *repository.ContactImportSnapshot
 	// dupOf is the line of an earlier row with the same address. Not an
 	// error: the row counts as skipped and its data was merged.
 	dupOf int
@@ -389,7 +399,7 @@ func (p *importPlan) parseRows(rows []ImportRow) []pendingRow {
 	parsed := make([]pendingRow, 0, len(rows))
 	firstByEmail := make(map[string]int, len(rows))
 	for _, row := range rows {
-		pr := pendingRow{line: row.Line, raw: row.Cells}
+		pr := pendingRow{line: row.Line, raw: row.Cells, expected: row.Expected}
 		contact, cats, err := buildAddContact(row.Cells, p.columns, p.campaignIDs, p.categoryIDs)
 		if err != "" {
 			pr.rawEmail, pr.errMsg = contact.Email, err
@@ -406,11 +416,19 @@ func (p *importPlan) parseRows(rows []ImportRow) []pendingRow {
 			continue
 		}
 		contact.Email = addr
+		if row.Expected != nil {
+			expectedEmail, valid := email.Normalize(row.Expected.Email)
+			if p.dedup != models.ContactImportDedupUpdate || row.Expected.ID == uuid.Nil || row.Expected.UpdatedAt.IsZero() || !valid || expectedEmail != addr {
+				pr.rawEmail, pr.errMsg = contact.Email, ImportReasonContactChanged
+				parsed = append(parsed, pr)
+				continue
+			}
+		}
 
 		if prev, dup := firstByEmail[addr]; dup {
 			// "skip" keeps the first row; the other strategies merge the later
 			// row onto it so no data from the file is silently dropped.
-			if p.dedup != models.ContactImportDedupSkip {
+			if p.dedup != models.ContactImportDedupSkip && pr.expected == nil && parsed[prev].expected == nil {
 				mergeAddContact(&parsed[prev].contact, contact)
 				parsed[prev].categories = appendUnique(parsed[prev].categories, cats...)
 			}
@@ -535,7 +553,7 @@ func (s *contactService) runImport(ctx context.Context, plan *importPlan, rows [
 	// Ask about the plan ceiling once for the whole batch. Per chunk it would
 	// report the same plan problem 500 times, which is what the row-level
 	// error list is explicitly not for.
-	if xerr := s.checkContactLimit(ctx, plan.userID, countNew(parsed, existing, elsewhere)); xerr != nil {
+	if xerr := s.checkContactLimit(ctx, plan.orgID, countNew(parsed, existing, elsewhere)); xerr != nil {
 		return nil, xerr
 	}
 
@@ -611,7 +629,7 @@ func (s *contactService) runImport(ctx context.Context, plan *importPlan, rows [
 func countNew(parsed []pendingRow, existing map[string]uuid.UUID, elsewhere map[string]bool) int {
 	n := 0
 	for i := range parsed {
-		if !parsed[i].ok {
+		if !parsed[i].ok || parsed[i].expected != nil {
 			continue
 		}
 		addr := parsed[i].contact.Email
@@ -644,6 +662,8 @@ func (s *contactService) applyImportChunk(
 			rec.settle(p.line, models.ContactImportRowSkipped, addr, nil, fmt.Sprintf("same address as line %d", p.dupOf), nil)
 		case !p.ok:
 			rec.settle(p.line, models.ContactImportRowFailed, p.rawEmail, p.raw, p.errMsg, nil)
+		case p.expected != nil && (!have || id != p.expected.ID):
+			rec.settle(p.line, models.ContactImportRowFailed, addr, p.raw, ImportReasonContactChanged, nil)
 		case !have && elsewhere[addr]:
 			rec.settle(p.line, models.ContactImportRowFailed, addr, p.raw, reasonElsewhere, nil)
 		case !have:
@@ -693,7 +713,7 @@ func (s *contactService) applyImportChunk(
 	if len(updates) > 0 {
 		batch := make([]repository.ContactImportUpdate, len(updates))
 		for i, p := range updates {
-			batch[i] = repository.ContactImportUpdate{ID: existing[p.contact.Email], Contact: p.contact}
+			batch[i] = repository.ContactImportUpdate{ID: existing[p.contact.Email], Contact: p.contact, Expected: p.expected}
 		}
 		found, xerr := s.contactRepository.ImportUpdate(ctx, plan.orgID, batch)
 		for i, p := range updates {
@@ -709,7 +729,11 @@ func (s *contactService) applyImportChunk(
 			case rowErr != nil:
 				rec.settle(p.line, models.ContactImportRowFailed, p.contact.Email, p.raw, rowErr.Message, nil)
 			case !ok:
-				rec.settle(p.line, models.ContactImportRowFailed, p.contact.Email, p.raw, reasonDeleted, nil)
+				reason := reasonDeleted
+				if p.expected != nil {
+					reason = ImportReasonContactChanged
+				}
+				rec.settle(p.line, models.ContactImportRowFailed, p.contact.Email, p.raw, reason, nil)
 			default:
 				links = append(links, linkTarget{row: p, contactID: batch[i].ID, status: models.ContactImportRowUpdated})
 			}
@@ -724,9 +748,10 @@ func (s *contactService) applyImportChunk(
 			continue
 		}
 		if _, xerr := s.contactRepository.BulkUpdate(ctx, plan.userID, plan.orgID, &models.BulkEditContactsData{
-			ContactSelection: models.ContactSelection{Contacts: group.contactIDs},
-			AddCampaigns:     group.campaigns,
-			AddCategories:    group.categories,
+			ContactSelection:           models.ContactSelection{Contacts: group.contactIDs},
+			AddCampaigns:               group.campaigns,
+			SkipActiveInOtherCampaigns: plan.opts.SkipActiveInOtherCampaigns,
+			AddCategories:              group.categories,
 		}); xerr != nil {
 			for _, i := range group.members {
 				linkErr[i] = xerr.Message
@@ -838,7 +863,10 @@ func (s *contactService) AnalyzeImport(ctx context.Context, userID string, orgID
 	// What would refuse the whole import is said now, not after the upload.
 	if xerr := repository.ValidateImportCategoryNames(titles); xerr != nil {
 		out.Problem = xerr.Message
-	} else if xerr := s.checkContactLimit(ctx, userID, out.New); xerr != nil {
+	} else if xerr := s.checkContactLimit(ctx, orgID, out.New); xerr != nil {
+		if xerr.Code == errx.Internal {
+			return nil, xerr
+		}
 		out.Problem = xerr.Message
 	}
 	return out, nil
@@ -957,6 +985,12 @@ func mergeAddContact(dst *models.AddContact, src models.AddContact) {
 		for k, v := range src.CustomFields {
 			dst.CustomFields[k] = v
 		}
+	}
+	for ch, id := range src.Social {
+		if dst.Social == nil {
+			dst.Social = models.ContactSocialPatch{}
+		}
+		dst.Social[ch] = id
 	}
 	dst.Campaigns = appendUnique(dst.Campaigns, src.Campaigns...)
 	dst.Categories = appendUnique(dst.Categories, src.Categories...)
@@ -1084,7 +1118,39 @@ func suggestMapping(headers []string, sample [][]string, shapes []importmap.Shap
 	// cannot go without.
 	matchEmailByValues(out, shapes)
 	matchExistingCustomFields(out, headers, existingKeys)
+	matchLocationColumns(out, headers, existingKeys)
 	return out
+}
+
+// matchLocationColumns keeps the columns that say where a contact is (country,
+// state, city, location, timezone) instead of dropping them, under the key the
+// location resolver reads, so recipient-local sending and the location segment
+// fields work from the import alone.
+func matchLocationColumns(out []models.ContactImportColumnMapping, headers, existingKeys []string) {
+	claimed := map[string]bool{}
+	for _, m := range out {
+		if m.Target == models.ContactImportTargetCustom {
+			claimed[FoldCustomFieldKey(m.CustomKey)] = true
+		}
+	}
+	spelling := make(map[string]string, len(existingKeys))
+	for _, k := range existingKeys {
+		spelling[FoldCustomFieldKey(k)] = k
+	}
+	for i, h := range headers {
+		if out[i].Target != models.ContactImportTargetIgnore {
+			continue
+		}
+		key, ok := geo.CanonicalFieldKey(h)
+		if !ok || claimed[FoldCustomFieldKey(key)] {
+			continue
+		}
+		claimed[FoldCustomFieldKey(key)] = true
+		if existing, ok := spelling[FoldCustomFieldKey(key)]; ok {
+			key = existing
+		}
+		out[i] = models.ContactImportColumnMapping{Index: i, Target: models.ContactImportTargetCustom, CustomKey: key}
+	}
 }
 
 // matchEmailByValues maps the first column of addresses to Email when no
@@ -1177,6 +1243,16 @@ func guessTarget(idx int, header string) models.ContactImportColumnMapping {
 		return models.ContactImportColumnMapping{Index: idx, Target: models.ContactImportTargetSubscribed}
 	case "categories", "category", "tags", "tag", "labels", "label":
 		return models.ContactImportColumnMapping{Index: idx, Target: models.ContactImportTargetCategories}
+	case "linkedin", "linkedinurl", "linkedinprofile", "linkedinprofileurl", "personlinkedinurl":
+		return models.ContactImportColumnMapping{Index: idx, Target: "social.linkedin"}
+	case "instagram", "instagramurl", "instagramhandle", "instagramusername":
+		return models.ContactImportColumnMapping{Index: idx, Target: "social.instagram"}
+	case "whatsapp", "whatsappnumber", "whatsappphone":
+		return models.ContactImportColumnMapping{Index: idx, Target: "social.whatsapp"}
+	case "telegram", "telegramusername", "telegramhandle":
+		return models.ContactImportColumnMapping{Index: idx, Target: "social.telegram"}
+	case "facebook", "facebookurl", "facebookprofile", "facebookprofileurl":
+		return models.ContactImportColumnMapping{Index: idx, Target: "social.facebook"}
 	}
 	return models.ContactImportColumnMapping{Index: idx, Target: models.ContactImportTargetIgnore}
 }
@@ -1196,6 +1272,7 @@ func buildAddContact(
 		Categories:   append([]string{}, defaultCategoryIDs...),
 	}
 	var categories []string
+	handles, consents := map[string]string{}, map[string]string{}
 	for _, col := range columns {
 		if col.index >= len(row) {
 			continue
@@ -1238,7 +1315,26 @@ func buildAddContact(
 			}
 		case models.ContactImportTargetCustom:
 			ac.CustomFields[col.customKey] = val
+		default:
+			if ch, consent, ok := models.SocialImportTarget(string(col.target)); ok {
+				if consent {
+					consents[ch] = models.ImportConsentBasis(ch, val)
+				} else if handle, _, ok := models.NormalizeSocialHandle(ch, val); ok {
+					handles[ch] = handle
+				}
+			}
 		}
+	}
+	// A handle that names nobody on its channel is dropped, not the row; a consent basis needs its handle.
+	for ch, handle := range handles {
+		if ac.Social == nil {
+			ac.Social = models.ContactSocialPatch{}
+		}
+		id := &models.ContactSocialIdentity{Handle: handle}
+		if b := consents[ch]; b != "" {
+			id.ConsentBasis = &b
+		}
+		ac.Social[ch] = id
 	}
 	return ac, categories, ""
 }

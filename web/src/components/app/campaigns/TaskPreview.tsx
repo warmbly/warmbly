@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import {
+    ClockIcon,
     MailOpenIcon,
     MousePointerClickIcon,
     ReplyIcon,
@@ -36,6 +37,7 @@ const ACTIVITY_META: Record<ActivityItem["type"], { icon: LucideIcon; tone: stri
     replied: { icon: ReplyIcon, tone: "text-amber-600" },
     bounced: { icon: TriangleAlertIcon, tone: "text-rose-600" },
     failed: { icon: XCircleIcon, tone: "text-rose-600" },
+    deferred: { icon: ClockIcon, tone: "text-slate-400" },
 };
 
 function statusLabel(s: string): string {
@@ -108,17 +110,6 @@ export default function TaskPreview({ campaignId, campaignStatus: initialStatus,
     // Sent steps over contacts × steps: a six-step campaign is not done when
     // every contact has had its first email.
     const total = taskProgress?.total_emails ?? 0;
-
-    // Conservative estimate: remaining emails paced roughly one per minute.
-    const remainingHint = useMemo(() => {
-        if (!taskProgress || total <= 0) return null;
-        const remaining = total - processed;
-        if (remaining <= 0) return null;
-        if (remaining < 60) return `~${remaining} min left`;
-        const hours = Math.floor(remaining / 60);
-        const mins = remaining % 60;
-        return mins > 0 ? `~${hours}h ${mins}m left` : `~${hours}h left`;
-    }, [taskProgress, total, processed]);
 
     const recentLogs = useMemo(() => {
         // The client returns logs newest-first, so the first 6 are the latest.
@@ -205,13 +196,10 @@ export default function TaskPreview({ campaignId, campaignStatus: initialStatus,
                         <span className="font-mono text-[11px] text-slate-700 tabular-nums">{progress}%</span>
                     </div>
                     <DitherMeter frac={progress / 100} height={6} />
-                    <div className="flex items-center justify-between mt-1.5">
+                    <div className="mt-1.5">
                         <span className="font-mono text-[10.5px] text-slate-400 tabular-nums">
                             {processed.toLocaleString()} of {total.toLocaleString()} emails
                         </span>
-                        {remainingHint && (
-                            <span className="text-[10.5px] text-slate-400">{remainingHint}</span>
-                        )}
                     </div>
                 </div>
             )}

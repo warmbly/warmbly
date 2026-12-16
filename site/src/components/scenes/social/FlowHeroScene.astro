@@ -1,0 +1,227 @@
+---
+import ScaledStage from '../../ScaledStage.astro';
+import Ico from './Ico.astro';
+import Mark from './Mark.astro';
+import { WINDOW, FLOAT, EYEBROW, TAB } from '../../../lib/scene';
+import type { SocialChannelId } from '../../../lib/addons';
+
+/**
+ * A campaign's Steps tab (web/src/components/app/campaigns/sequences) with
+ * social steps beside its emails: a LinkedIn invite after the first email,
+ * then a branch on a social reply, an accepted invite or neither. The card
+ * beside it is the campaign's social accounts (CampaignSocialAccounts.tsx).
+ */
+const tabs = [
+  { label: 'Overview', icon: 'barChart' },
+  { label: 'Leads', icon: 'users' },
+  { label: 'Steps', icon: 'listChecks', active: true },
+  { label: 'Schedule', icon: 'calendar' },
+  { label: 'Settings', icon: 'settings2' },
+] as const;
+
+const CW = 272;
+const C = [136, 424, 712];
+const TONE = {
+  sky: 'bg-sky-50 text-sky-600 ring-sky-100',
+  violet: 'bg-violet-50 text-violet-600 ring-violet-100',
+  emerald: 'bg-emerald-50 text-emerald-600 ring-emerald-100',
+};
+type Card = { c: number; y: number; icon?: string; channel?: SocialChannelId; tone: string; title: string; kicker: string; summary: string };
+const cards: Card[] = [
+  { c: 1, y: 0, icon: 'login', tone: TONE.violet, title: 'Contact enters the campaign', kicker: 'Start', summary: 'First email right away' },
+  { c: 1, y: 84, icon: 'mail', tone: TONE.sky, title: 'Quick question', kicker: 'First email', summary: '2 variants' },
+  { c: 1, y: 176, channel: 'linkedin', tone: TONE.sky, title: 'Connection request on LinkedIn', kicker: 'LinkedIn', summary: 'Invite without a note' },
+  { c: 0, y: 320, icon: 'handshake', tone: TONE.emerald, title: 'Create a deal', kicker: 'Action', summary: 'Stage: Interested' },
+  { c: 1, y: 320, channel: 'linkedin', tone: TONE.sky, title: 'Message on LinkedIn', kicker: 'LinkedIn', summary: 'Thanks for connecting' },
+  { c: 1, y: 412, icon: 'mail', tone: TONE.sky, title: 'Case study', kicker: 'Reply in thread', summary: 'How Ramp cut onboarding' },
+  { c: 2, y: 320, icon: 'mail', tone: TONE.sky, title: 'Follow-up', kicker: 'Reply in thread', summary: 'Bumping this up' },
+  { c: 2, y: 412, channel: 'linkedin', tone: TONE.sky, title: 'Withdraw invite on LinkedIn', kicker: 'LinkedIn', summary: 'An unanswered invite' },
+];
+const branch = (sx: number, sy: number, tx: number, ty: number) => {
+  const busY = sy + 20;
+  if (sx === tx) return `M${sx},${sy} L${tx},${ty}`;
+  const r = 10;
+  const dir = tx >= sx ? 1 : -1;
+  return `M${sx},${sy} L${sx},${busY - r} Q${sx},${busY} ${sx + dir * r},${busY} L${tx - dir * r},${busY} Q${tx},${busY} ${tx},${busY + r} L${tx},${ty}`;
+};
+const lines = [
+  `M${C[1]},56 L${C[1]},84`,
+  `M${C[1]},140 L${C[1]},176`,
+  branch(C[1], 232, C[0], 320),
+  branch(C[1], 232, C[1], 320),
+  branch(C[1], 232, C[2], 320),
+  `M${C[0]},376 L${C[0]},398`,
+  `M${C[1]},376 L${C[1]},412`,
+  `M${C[1]},468 L${C[1]},490`,
+  `M${C[2]},376 L${C[2]},412`,
+  `M${C[2]},468 L${C[2]},490`,
+];
+const pills = [
+  { x: C[0], label: 'Replied on social', instant: true, cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200/80' },
+  { x: C[1], label: 'Accepted the LinkedIn invite', instant: true, cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200/80' },
+  { x: C[2], label: 'Otherwise', instant: false, cls: 'bg-white text-slate-500 ring-slate-200' },
+];
+const waits = [
+  { x: C[1], y: 158, label: '2 days' },
+  { x: C[2], y: 304, label: '4 days' },
+  { x: C[1], y: 394, label: '3 days' },
+  { x: C[2], y: 394, label: '5 days' },
+];
+const adds: [number, number][] = [[C[0], 409], [C[1], 501], [C[2], 501]];
+
+const pWait = `M${C[1]},28 L${C[1]},252 L${C[2]},252 L${C[2]},348 L${C[2]},440 L${C[2]},490`;
+const pAccept = `M${C[1]},28 L${C[1]},348 L${C[1]},440 L${C[1]},490`;
+const pReply = `M${C[1]},28 L${C[1]},252 L${C[0]},252 L${C[0]},348`;
+
+// The accounts this campaign's social steps run from, grouped by channel.
+const groups: { channel: SocialChannelId; name: string; rows: { who: string; initials: string; chip?: string; meter: string; used: number; cap: number }[] }[] = [
+  {
+    channel: 'linkedin',
+    name: 'LinkedIn',
+    rows: [
+      { who: 'Dana Reyes', initials: 'DR', chip: 'Sales Navigator', meter: 'Invites', used: 12, cap: 25 },
+      { who: 'Alex Kim', initials: 'AK', chip: 'Premium', meter: 'Invites', used: 9, cap: 20 },
+    ],
+  },
+  {
+    channel: 'whatsapp',
+    name: 'WhatsApp',
+    rows: [{ who: 'Northwind Sales', initials: 'NS', meter: 'Messages', used: 14, cap: 40 }],
+  },
+];
+---
+<ScaledStage w={1240} h={800} photo="paint-blue">
+  <div class={`${WINDOW} left-[48px] top-[40px] w-[1220px] h-[780px]`}>
+    <div class="px-5 pt-4 pb-3 flex items-start gap-3">
+      <div class="min-w-0">
+        <span class="inline-flex items-center gap-1 h-6 -ml-1.5 px-1.5 mb-1 rounded-md text-[11.5px] text-slate-500"><Ico name="arrowLeft" size={12} />Campaigns</span>
+        <div class="flex items-center gap-2">
+          <span class="text-[18px] font-semibold text-slate-900">Fintech founders, Q1</span>
+          <span class="inline-flex items-center h-5 px-2 rounded-md border text-[10px] uppercase tracking-[0.12em] font-medium bg-emerald-50 text-emerald-700 border-emerald-200">running</span>
+        </div>
+        <p class="text-[11px] text-slate-400 font-mono mt-1">cmp_3mR8tZ1wQe55</p>
+      </div>
+      <div class="ml-auto pr-10 flex items-center gap-1.5">
+        <span class="h-7 px-2.5 rounded-md bg-sky-600 text-white text-[12px] font-medium inline-flex items-center gap-1.5"><Ico name="pause" size={13} />Pause</span>
+        <span class="size-7 rounded-md border border-slate-200 text-slate-500 inline-flex items-center justify-center"><Ico name="more" size={14} /></span>
+      </div>
+    </div>
+
+    <div class="px-3 flex items-center gap-1 border-b border-slate-200">
+      {tabs.map((t) => (
+        <span class={`${TAB} ${'active' in t ? 'font-medium text-slate-900' : 'text-slate-500'}`}>
+          <Ico name={t.icon} size={14} />{t.label}
+          {'active' in t && <span class="absolute left-1.5 right-1.5 -bottom-px h-0.5 rounded-full bg-sky-600"></span>}
+        </span>
+      ))}
+    </div>
+
+    <div class="p-5">
+      <div class="relative h-[572px] flex flex-col overflow-hidden rounded-md border border-slate-200 bg-white">
+        <div class="flex min-h-10 items-center gap-x-4 border-b border-slate-200 px-3 py-1.5">
+          <span class="text-[11.5px] text-slate-600">Stop on reply</span>
+          <span class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-sky-600"><span class="inline-block size-4 translate-x-4 rounded-full bg-white shadow-sm"></span></span>
+          <span class="text-[11px] text-slate-400">A reply on any channel stops every channel</span>
+          <span class="ml-auto pr-10 inline-flex items-center gap-1.5 text-[11px] text-slate-400"><Ico name="users" size={12} /><span class="font-mono tabular-nums text-slate-600" data-tick="268,289,2800">268</span> in flow · 640 leads</span>
+        </div>
+
+        <div class="relative flex-1 bg-slate-50/40" style="background-image: radial-gradient(circle, #dde3eb 1px, transparent 1.2px); background-size: 20px 20px;">
+          <div class="absolute left-[40px] top-[16px] w-[848px] h-[514px]">
+            <svg class="absolute inset-0 overflow-visible" width="848" height="514" fill="none">
+              {lines.map((d) => <path d={d} stroke="#cbd5e1" stroke-width="1.25" />)}
+            </svg>
+            {pills.map((p) => (
+              <span class={`absolute whitespace-nowrap rounded-full px-2 text-[11px] font-medium leading-[18px] ring-1 ring-inset ${p.cls}`} style={`left:${p.x}px; top:276px; transform: translate(-50%, -50%);`}>
+                {p.label}{p.instant && <span class="ml-1 rounded-sm bg-violet-100 px-1 text-[9.5px] font-semibold uppercase tracking-[0.06em] text-violet-700">instant</span>}
+              </span>
+            ))}
+            {waits.map((n) => (
+              <span class="absolute inline-flex items-center gap-1 whitespace-nowrap text-[11px] text-slate-400" style={`left:${n.x + 12}px; top:${n.y}px; transform: translateY(-50%);`}><Ico name="clock" size={12} />{n.label}</span>
+            ))}
+            {adds.map(([x, y]) => (
+              <span class="absolute flex size-[22px] items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400" style={`left:${x}px; top:${y}px; transform: translate(-50%, -50%);`}><Ico name="plus" size={12} /></span>
+            ))}
+            {cards.map((c) => (
+              <div class={`absolute flex h-[56px] items-center gap-2.5 rounded-xl border bg-white pl-2.5 pr-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${c.channel ? 'sf-social border-sky-200' : 'border-slate-200/90'}`} style={`left:${C[c.c] - CW / 2}px; top:${c.y}px; width:${CW}px`}>
+                <span class={`inline-flex size-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${c.tone}`}>
+                  {c.channel ? <Mark channel={c.channel} size={16} /> : <Ico name={c.icon as never} size={16} />}
+                </span>
+                <div class="min-w-0">
+                  <div class="truncate text-[13px] font-medium leading-5 text-slate-900">{c.title}</div>
+                  <div class="truncate text-[11.5px] leading-4 text-slate-400">{c.kicker}<span class="text-slate-500"> · {c.summary}</span></div>
+                </div>
+              </div>
+            ))}
+
+            {[0, 1].map((k) => (
+              <span class="sf-dot" style={`offset-path: path('${pWait}'); animation-delay: ${k * -5.2}s;`}></span>
+            ))}
+            <span class="sf-dot sf-accept" style={`offset-path: path('${pAccept}'); animation-delay: -2.1s;`}></span>
+            <span class="sf-dot sf-reply" style={`offset-path: path('${pReply}'); animation-delay: -6.4s;`}></span>
+          </div>
+
+          <div class="absolute left-3 bottom-3 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white/95 p-0.5 shadow-sm text-slate-500">
+            <span class="inline-flex size-7 items-center justify-center"><Ico name="minus" size={14} /></span>
+            <span class="inline-flex h-7 min-w-11 items-center justify-center px-1 text-[11.5px] tabular-nums text-slate-600">100%</span>
+            <span class="inline-flex size-7 items-center justify-center"><Ico name="plus" size={14} /></span>
+            <span class="mx-0.5 h-4 w-px bg-slate-200"></span>
+            <span class="inline-flex size-7 items-center justify-center"><Ico name="maximize" size={14} /></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- The accounts the campaign's social steps run from. -->
+  <div class={`${FLOAT} left-[964px] top-[262px] w-[264px] overflow-hidden`}>
+    <div class="px-4 pt-3 pb-2.5 border-b border-slate-200/70">
+      <div class={EYEBROW}>Social accounts</div>
+      <p class="mt-1 text-[11.5px] leading-snug text-slate-500">Each contact stays on one account per channel.</p>
+    </div>
+    <div class="px-4 py-2.5 space-y-2.5">
+      {groups.map((g) => (
+        <div>
+          <div class="flex items-center gap-1.5 text-[11.5px] font-medium text-slate-700"><Mark channel={g.channel} size={13} />{g.name}</div>
+          <div class="mt-1 divide-y divide-slate-100">
+            {g.rows.map((r) => (
+              <div class="py-1.5">
+                <div class="flex items-center gap-2">
+                  <span class="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[9.5px] font-medium text-slate-500 ring-1 ring-slate-200">{r.initials}</span>
+                  <span class="truncate text-[12.5px] font-medium text-slate-900">{r.who}</span>
+                  {r.chip && <span class="ml-auto inline-flex h-[18px] shrink-0 items-center rounded bg-sky-50 px-1.5 text-[10.5px] font-medium text-sky-700">{r.chip}</span>}
+                </div>
+                <div class="mt-1.5 flex items-center gap-2 pl-8">
+                  <span class="text-[10.5px] text-slate-500">{r.meter}</span>
+                  <span class="h-1 flex-1 overflow-hidden rounded-full bg-slate-100"><span class="enter-grow-x block h-full rounded-full bg-sky-500" style={`width:${(r.used / r.cap) * 100}%`}></span></span>
+                  <span class="font-mono text-[10.5px] tabular-nums text-slate-700">{r.used}<span class="text-slate-400">/{r.cap}</span></span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</ScaledStage>
+
+<style>
+  .sf-dot {
+    position: absolute; left: 0; top: 0; width: 10px; height: 10px; border-radius: 9999px;
+    background: #0ea5e9; box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.2); offset-rotate: 0deg; opacity: 0;
+    animation: sf-move 11s linear infinite;
+  }
+  .sf-accept, .sf-reply { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2); }
+  .sf-accept { animation-duration: 9.5s; }
+  .sf-reply { animation-duration: 8s; }
+  @keyframes sf-move {
+    0% { offset-distance: 0%; opacity: 0; }
+    6%, 90% { opacity: 1; }
+    100% { offset-distance: 100%; opacity: 0; }
+  }
+  /* The social steps breathe a little, so the eye finds them among the emails. */
+  .sf-social { animation: sf-glow 5s ease-in-out infinite; }
+  @keyframes sf-glow {
+    0%, 100% { box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 0 rgba(14, 165, 233, 0); }
+    50% { box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 3px rgba(14, 165, 233, 0.14); }
+  }
+</style>

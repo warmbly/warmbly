@@ -59,6 +59,11 @@ type SecretColumn struct {
 	Guard string
 	// PlaintextPrefix marks a value still stored in the clear from before sealing; it travels as is.
 	PlaintextPrefix string
+	// Plaintext names a column still written in the clear beside this one for the previous release.
+	// It never travels: it stands in for this column on a row not yet sealed, and is rebuilt from it on import.
+	Plaintext string
+	// Digest names a lookup column holding repository.InboundSecretDigest of the value; rebuilt on import, never exported.
+	Digest string
 }
 
 // JSONColumnExclusion names instance-local keys inside a stored JSON envelope.
@@ -120,6 +125,19 @@ type Table struct {
 	Note string
 }
 
+// derivedColumns are the columns rebuilt from a sealed one on import, which never travel.
+func (t *Table) derivedColumns() []string {
+	var out []string
+	for _, sc := range t.Secrets {
+		for _, c := range []string{sc.Plaintext, sc.Digest} {
+			if c != "" {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
 // OwnerScope is the WHERE fragment deciding whether an existing row belongs to
 // the organization, which an import checks before writing or referencing it.
 func (t *Table) OwnerScope() string {
@@ -171,8 +189,9 @@ var Tables = []Table{
 	},
 	{
 		Name: "organization_members", Group: models.OrgDataGroupCore,
-		Scope: scopeOrg,
-		Note:  "Members are matched to destination accounts by email; unknown emails become invitations.",
+		Scope:         scopeOrg,
+		ResetOnImport: []string{"via_agency_id"},
+		Note:          "Members are matched to destination accounts by email; unknown emails become invitations.",
 	},
 	{
 		Name: "organization_member_roles", Group: models.OrgDataGroupCore,
@@ -200,7 +219,11 @@ var Tables = []Table{
 		Secrets: []SecretColumn{
 			{Column: "credentials", Domain: KeyDomainOrgDEK},
 		},
-		Note: "Inbox vendor accounts (InboxKit, Zapmail, ...) the workspace imports from. Above email_accounts, whose vendor_connection_id names them.",
+		// An agency's account lives on the instance that holds the agency, and its key was never in this row:
+		// the connection arrives as the workspace's own, waiting for a key.
+		ResetOnImport:           []string{"agency_connection_id"},
+		ResetColumnsOnOverwrite: []string{"agency_connection_id"},
+		Note:                    "Inbox vendor accounts (InboxKit, Zapmail, ...) the workspace imports from. Above email_accounts, whose vendor_connection_id names them. A connection made from an agency's account holds no key, so it travels without one.",
 	},
 	{
 		Name: "mailbox_domain_grants", Group: models.OrgDataGroupCore,
@@ -224,7 +247,7 @@ var Tables = []Table{
 		Name: "email_accounts", Group: models.OrgDataGroupCore,
 		Scope:                   scopeOrg,
 		ExcludeOnExport:         []string{"transport_generation"},
-		ResetColumnsOnOverwrite: []string{"transport_generation"},
+		ResetColumnsOnOverwrite: []string{"transport_generation", "activated_at"},
 		InvalidateOnImport: []repository.ImportInvalidation{{
 			Table: "email_account_transport_recovery", Column: "email_account_id", Key: "id",
 			LockNamespaces: []int64{repository.SendResultMailboxLockNamespace, repository.MailTransportLockNamespace},
@@ -257,12 +280,17 @@ var Tables = []Table{
 		// destination's own sweep verifies it again.
 		// send_claimed_at is this instance's per-send gap lock.
 		// previous_worker_id and worker_released_at name a worker on this instance.
+		// signin_switch_* is this instance's vendor reconnect attempt; the destination makes its own.
+		// activated_at restarts so the destination's unreachable sweep measures only its own connection attempts.
+		// warmup_top_admitted_at is a Premium pool slot on this instance; the destination grants its own.
 		ResetOnImport: []string{
-			"transport_generation",
+			"transport_generation", "activated_at",
 			"worker_id", "auth_checked_at", "auth_failing_since", "cold_ramp_started_at",
 			"send_lifecycle", "send_lifecycle_since", "send_lifecycle_reason", "seed_scope",
 			"avatar_checked_at", "tracking_domain_verified", "tracking_domain_verified_at",
 			"send_claimed_at", "previous_worker_id", "worker_released_at",
+			"signin_switch_state", "signin_switch_at", "signin_switch_message", "signin_switch_automatic",
+			"warmup_top_admitted_at",
 		},
 		Blobs: []BlobColumn{{Column: "avatar_url", Kind: BlobKindPublicURL}},
 	},
@@ -286,6 +314,14 @@ var Tables = []Table{
 		},
 	},
 	{
+		Name: "organization_oauth_apps", Group: models.OrgDataGroupCore,
+		Scope: scopeOrg,
+		Secrets: []SecretColumn{
+			{Column: "client_secret", Domain: KeyDomainOrgDEK},
+		},
+		Note: "The workspace's own Google and Microsoft OAuth clients. They travel because the mailboxes they signed in can only be refreshed by them; the destination's callback must be registered on each client before new sign-ins work there.",
+	},
+	{
 		Name: "email_accounts_oauth", Group: models.OrgDataGroupCore,
 		Scope:              `email_account_id IN ` + orgMailboxes,
 		InvalidateOnImport: mailboxCredentialInvalidations(),
@@ -307,6 +343,13 @@ var Tables = []Table{
 		Name: "pool_link_managed_operations", Group: models.OrgDataGroupCore, Scope: scopeOrg,
 		ResetOnImport: []string{"instance_id", "remote_id", "session_hash", "planned_account_id", "activation_pending"},
 		Note:          "Cloud consent history travels without a live instance or resumable OAuth operation.",
+	},
+	{
+		// Below organization_members: updated_by names a member.
+		Name: "workspace_brands", Group: models.OrgDataGroupCore,
+		Scope: scopeOrg,
+		Note:  "The workspace's own brand travels with its logo; a brand inherited from an agency does not, because the agency link stays on the source instance.",
+		Blobs: []BlobColumn{{Column: "logo_url", Kind: BlobKindPublicURL}},
 	},
 	{
 		// Below organization_members: user_id names the creator, and the
@@ -339,7 +382,7 @@ var Tables = []Table{
 		Name: "oauth_access_grants", Group: models.OrgDataGroupCore,
 		PartnerRefs:   []string{"application_id"},
 		Scope:         scopeOrg,
-		ResetOnImport: []string{"last_used_at"},
+		ResetOnImport: []string{"last_used_at", "refresh_rotated_at", "refresh_replay_sealed"},
 	},
 	{
 		// Below oauth_applications: an endpoint owned by an OAuth app carries
@@ -362,6 +405,10 @@ var Tables = []Table{
 	{
 		Name: "org_ai_settings", Group: models.OrgDataGroupCore,
 		Scope: scopeOrgAlt,
+		// Automatic reload charges a card on the source instance's Stripe
+		// account, so it arrives off with no failure or notice history.
+		ResetOnImport: []string{"auto_reload_enabled", "auto_topup_enabled", "auto_reload_failure_code", "auto_reload_failed_at",
+			"low_balance_notified_at", "balance_out_notified_at"},
 	},
 	{
 		Name: "advisor_settings", Group: models.OrgDataGroupCore,
@@ -377,11 +424,45 @@ var Tables = []Table{
 	{
 		Name: "contacts", Group: models.OrgDataGroupContacts,
 		Scope: scopeOrg,
+		// The destination re-derives location with its own resolver, on insert and on overwrite.
+		ResetOnImport:           []string{"location_fingerprint"},
+		ResetColumnsOnOverwrite: []string{"location_fingerprint"},
 	},
 	{
 		Name: "contact_import_mappings", Group: models.OrgDataGroupContacts,
 		Scope: scopeOrg,
 		Note:  "Column mappings the workspace confirmed for its contact imports, keyed by header set, so the same export maps itself on the destination too.",
+	},
+	{
+		Name: "lead_searches", Group: models.OrgDataGroupContacts,
+		Scope:         scopeOrg,
+		ResetOnImport: []string{"next_cursor", "pages_fetched"},
+		Note:          "Lead finder searches and saved searches. A provider's paging token only means something to the session that fetched it, so a search resumes from its first page.",
+	},
+	{
+		Name: "leads", Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Businesses found with the lead finder, with what reading their websites found and the contact each became.",
+	},
+	{
+		Name: "lead_search_hits", Group: models.OrgDataGroupContacts,
+		Scope: `search_id IN (SELECT id FROM lead_searches WHERE organization_id = $1)`,
+		Note:  "Which search found each lead, so a saved search reopens with its results.",
+	},
+	{
+		Name: "lead_people", Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "People found at each lead's business, with the address found or worked out for them and the contact each became.",
+	},
+	{
+		Name: "linkedin_saved_searches", Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Named LinkedIn lead searches. A search runs on whichever LinkedIn account the destination connects.",
+	},
+	{
+		Name: "contact_social_identities", Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Each contact's handle on LinkedIn, Instagram, WhatsApp, Telegram and Facebook, with the consent basis outreach there rests on.",
 	},
 	{
 		Name: "contact_categories", Group: models.OrgDataGroupContacts,
@@ -461,6 +542,13 @@ var Tables = []Table{
 		Scope: `campaign_id IN ` + orgCampaigns,
 	},
 	{
+		// Below campaigns and folders, whose ids its scope arrays name; ids travel unchanged and are re-scoped on every read.
+		Name: "client_reports", Group: models.OrgDataGroupCampaigns,
+		Scope:         scopeOrg,
+		ResetOnImport: []string{"token_hash", "token_hint", "link_created_at", "link_expires_at", "revoked_at"},
+		Note:          "Reports travel with sharing off: a link names the source instance's host, so members mint a new one on the destination.",
+	},
+	{
 		Name: "organization_member_campaign_access", Group: models.OrgDataGroupCampaigns,
 		Scope: scopeOrg,
 		Note:  "The campaign folders and campaigns a restricted member is granted. Left behind with the campaigns, a restricted member arrives with no campaign access.",
@@ -482,6 +570,10 @@ var Tables = []Table{
 	},
 	{
 		Name: "form_categories", Group: models.OrgDataGroupContacts,
+		Scope: `form_id IN (SELECT id FROM forms WHERE organization_id = $1)`,
+	},
+	{
+		Name: "form_segments", Group: models.OrgDataGroupContacts,
 		Scope: `form_id IN (SELECT id FROM forms WHERE organization_id = $1)`,
 	},
 	{
@@ -568,6 +660,12 @@ var Tables = []Table{
 		Note:  "Must travel with the leads, or a copied contact held on their own lead is released into a second sequence.",
 	},
 	{
+		// Below campaign_leads and sequences, which it references.
+		Name: "campaign_lead_step_overrides", Group: models.OrgDataGroupCampaigns,
+		Scope: `campaign_id IN ` + orgCampaigns,
+		Note:  "Must travel, or a lead someone personalized an email for receives the step's shared copy instead.",
+	},
+	{
 		Name: "campaign_lead_removals", Group: models.OrgDataGroupCampaigns,
 		Scope: `campaign_id IN ` + orgCampaigns,
 		Note:  "Must travel, or linked segments on the destination re-add every lead the user removed by hand.",
@@ -631,6 +729,7 @@ var Tables = []Table{
 			{Column: "config_encrypted", Domain: KeyDomainOrgDEK},
 			{Column: "access_token_encrypted", Domain: KeyDomainOrgDEK},
 			{Column: "refresh_token_encrypted", Domain: KeyDomainOrgDEK},
+			{Column: "inbound_secret_encrypted", Domain: KeyDomainOrgDEK, Plaintext: "inbound_secret", Digest: "inbound_secret_digest"},
 		},
 		ResetOnImport: []string{"last_synced_at", "last_error", "last_error_at", "health_checked_at"},
 	},
@@ -831,7 +930,7 @@ var Tables = []Table{
 		Scope: `email_account_id IN ` + orgMailboxes + ` AND task_type <> 'placement'`,
 		Owner: `email_account_id IN ` + orgMailboxes,
 		// The handle belongs to the source instance's queue.
-		ResetOnImport: []string{"cloud_task_name", "send_executor_nonce", "send_executor_worker", "send_executor_started_at", "send_executor_result", "dispatch_retry_at", "dispatch_failure_since", "dispatch_failure_at"},
+		ResetOnImport: []string{"cloud_task_name", "send_executor_nonce", "send_executor_worker", "send_executor_started_at", "send_executor_result", "dispatch_retry_at", "dispatch_failure_since", "dispatch_failure_at", "dispatch_claimed_until"},
 	},
 	{
 		Name: "outbound_attempts", Group: models.OrgDataGroupSending,
@@ -915,9 +1014,11 @@ var Tables = []Table{
 		Note:             "Historical reports travel; operation and clock provenance reset to unknown on the destination.",
 	},
 	{
+		// A direct send mints its tickets with a nil campaign id, so the owning task scopes them too.
 		Name: "tracked_links", Group: models.OrgDataGroupSending,
-		Scope: `campaign_id IN ` + orgCampaigns,
-		Note:  "Click tickets already in the wild keep resolving after the move, provided the tracking domain follows.",
+		Scope: `(campaign_id IN ` + orgCampaigns + ` OR task_id IN ` + orgTasks + `)`,
+		Owner: `(campaign_id IN ` + orgCampaigns + ` OR task_id IN (SELECT id FROM tasks WHERE email_account_id IN ` + orgMailboxes + `))`,
+		Note:  "Click tickets from campaign and direct sends already in the wild keep resolving after the move, provided the tracking domain follows.",
 	},
 	{
 		// Campaign engagement like campaign_contact_progress, one row per
@@ -1064,9 +1165,38 @@ var Tables = []Table{
 // with the reason. Kept as data so the docs page and the coverage test both
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
+	"store_accounts":                   "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_quotes":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_graphkit_connection":        "The instance's own GraphKit connection, not workspace data; its secrets are sealed under this instance's key.",
+	"store_graphkit_connect_attempts":  "One-click GraphKit connects an instance admin started on this instance, not workspace data; the verifier is sealed under this instance's key.",
+	"store_orders":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_domains":                    "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_mailboxes":                  "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
+	"store_photos":                     "Photos uploaded for mailboxes bought through this instance's GraphKit partner account. They are already set as each mailbox's profile picture at its provider, and the connected mailboxes carry their own photo when they travel.",
+	"store_webhook_events":             "Which GraphKit webhook deliveries this instance already applied. Instance-local dedupe.",
+	"store_signin_links":               "Single-use sign-in links minted for mailboxes bought through this instance's GraphKit partner account; they name this instance and its purchases.",
+	"social_workspaces":                "The workspace's social mode at this instance's GraphKit partner account. The destination links or connects again through its own.",
+	"social_accounts":                  "Social accounts connected through this instance's GraphKit partner account and billed from this instance's ledger. A session cannot move with an archive; the destination connects the accounts again.",
+	"social_connect_sessions":          "Connect sessions at this instance's GraphKit partner account and the first-month charges they took on this instance's ledger.",
+	"social_conversations":             "Conversations synced from social accounts connected through this instance's GraphKit partner account; they sync again when the destination connects the accounts.",
+	"social_messages":                  "Messages synced from social accounts connected through this instance's GraphKit partner account; they sync again when the destination connects the accounts.",
+	"campaign_social_accounts":         "Which social accounts run a campaign's social steps. The accounts do not travel, so the destination picks them again after connecting its own.",
+	"social_actions":                   "Social actions queued at this instance's GraphKit partner account for campaign steps; the action ids mean nothing at another instance.",
+	"social_contact_state":             "Invitation, connection, reply and Open Profile state between campaign contacts and social accounts connected through this instance's GraphKit partner account; it rebuilds when the destination connects the accounts.",
+	"linkedin_imports":                 "Progress of background LinkedIn imports on this instance. The contacts they created travel with the contacts group.",
+	"organization_partner_referrals":   "The partner-program click and the Dub customer it became belong to this instance's Dub workspace, and commissions keep following the Stripe customer here. The destination has no partner program for it.",
+	"partner_organizations":            "The link to the reseller that manages and bills the workspace names a partner, its keys and its billing on the source instance. An imported workspace is an ordinary one; the reseller links a workspace again through its own API.",
+	"partner_mailboxes":                "Which mailboxes a reseller attached, what it enabled each for and the days it is billed for name a partner and its billing on the source instance. The mailboxes themselves travel; an imported workspace is unmanaged, so nothing holds them.",
+	"partner_connect_links":            "A reseller's single-use connect links name the partner and return to its hosts on the source instance, and open ones are live capabilities. The mailboxes they connected travel.",
+	"mailbox_connect_links":            "Single-use sign-in links whose URL points at the source instance and whose secret only the recipient holds. The mailboxes they connected travel; open links do not, so new ones are created on the destination.",
+	"agency_clients":                   "The link to an agency, its billing and its shared send pool belongs to the source instance. An imported workspace starts outside any agency; the agency attaches it again on the destination.",
+	"agency_vendor_connections":        "Inbox vendor accounts an agency holds for its clients, kept against the agency and sealed with the instance key. A client workspace's own connection to one travels without the agency's key.",
+	"agency_ai_transactions":           "The agency's ledger of its shared AI balance on the source instance, kept against the agency rather than the workspace. Money already moved into the workspace travels in its own balance; the destination's agency funds it from when it attaches it.",
+	"agency_pool_usage_days":           "The agency's ledger of pool use on the source instance, kept against the agency rather than the workspace. The destination's agency counts the workspace's sends from when it attaches it.",
 	"website_domains":                  "A website's proof is a TXT value bound to the source workspace, so it proves nothing for the destination. The destination shows its own TXT value on each sending-domain redirect that points at the website, and serves redirects and forms there once it is published.",
 	"warmup_conversation_mailboxes":    "Instance-local content reuse reservations against the shared warmup conversation library. Destination mailboxes build their own content history; full instance backups retain these reservations.",
 	"email_account_transport_recovery": "Source-instance sync and provider-confirmed-send recovery clocks cannot authorize destination recovery. Full instance database backups retain them.",
+	"mailbox_push_channels":            "A Gmail watch or Graph subscription is registered by this instance's workers for this instance's notification endpoint. The destination opens its own channels once its workers load the mailboxes.",
 	"sync_arrival_outbox":              "Encrypted, org-key-owned arrival delivery queue bound to this instance's provider handles and body storage. Pending maps are excluded too so destination sync retries them; no queue secrets or blob references travel. Full instance backups retain queue, org keys and bodies together.",
 	"send_result_effects":              "Source-instance reconciliation delivery queue. Pending webhook and notification effects must drain on the source; imports must not replay customer notifications. Full instance backups retain the durable outbox.",
 	"warmup_received":                  "Raw receiving-mailbox observations and provider thread handles are source-instance evidence, not portable send authority. Aggregated warmup placement history travels; imported threads cannot continue without new verified observations.",
@@ -1080,6 +1210,7 @@ var ExcludedTables = map[string]string{
 	"crm_sync_jobs":                    "The outbox of pending CRM writes on this instance; the destination's own events feed its outbox.",
 	"crm_sync_cursors":                 "Pull checkpoints for this instance; the destination starts its own pull.",
 	"apollo_enrichment_runs":           "The progress of enrichment requests run on this instance. What they found is already on the contacts, which travel.",
+	"lead_enrichment_runs":             "The progress of website reads run on this instance. What they found is already on the leads, which travel.",
 	"salesforce_record_links":          "Which Salesforce record each contact is, with a cached copy of it. The destination links contacts again by address the first time it syncs or shows them, and reads the record fresh.",
 	"salesforce_activity_queue":        "Activity waiting to be logged in Salesforce, and the recent outcome of what was. What was logged is already in Salesforce; what was waiting belongs to this instance's drain.",
 	"salesforce_sync_state":            "Where this instance's pull loop got to in each Salesforce org, and the API calls it counted today. The destination starts its own cursor when the connection first syncs.",
@@ -1096,17 +1227,17 @@ var ExcludedTables = map[string]string{
 	"pool_link_instances":              "Self-hosted instances linked to this workspace's pool allowance. The token hash only authenticates against this instance, and the enrolled mailboxes are mirrors of mailboxes that live elsewhere.",
 	"pool_link_mailboxes":              "Which mailbox rows are warmup-only mirrors for a linked instance. They follow pool_link_instances, which does not travel.",
 	"organization_plan_offers":         "A private plan this instance's operators let the workspace buy. It names a plan and a price on the source instance; the destination's operators decide their own offers.",
-	"pool_link_self_execution_grants":  "An operator's permission on this instance for linked instances to warm without handing over credentials. The destination's operators grant their own.",
-	"pool_link_commands":               "Warmup commands queued for a linked instance that runs a mailbox, sealed with the workspace key. They are bound to that link, which does not travel, and expire within hours.",
-	"pool_link_arrivals":               "Handles a linked instance gave for warmup mail it reported. They name provider coordinates on that instance and follow its link, which does not travel.",
-	"pool_link_reporter_trust":         "How far a linked instance's placement reports agreed with what this instance observed. The destination audits its own reporters.",
+	"pool_link_self_execution_grants":  "Retired operator grants from when linked instances could warm without handing over credentials. Nothing reads them, and they belong to this instance.",
+	"pool_link_commands":               "Retired warmup commands once queued for a linked instance, sealed with the workspace key and bound to its link, which does not travel.",
+	"pool_link_arrivals":               "Retired handles a linked instance gave for warmup mail it reported, bound to provider coordinates on that instance and to its link, which does not travel.",
+	"pool_link_reporter_trust":         "Retired placement-report audits of mailboxes a linked instance ran. They describe this instance's link, which does not travel.",
 	"cloud_link":                       "Workspace connections to Warmbly Cloud and legacy instance links: their encrypted tokens only work on this installation and do not travel.",
 	"cloud_link_mailboxes":             "Which local mailboxes Warmbly Cloud warms for this instance. The enrollment belongs to the link, which does not travel.",
-	"cloud_link_commands":              "Warmup commands Warmbly Cloud leased to this instance, sealed with the workspace key. They are bound to this instance's link and expire within minutes.",
-	"cloud_link_reports":               "Undelivered command results and observations owed to Warmbly Cloud over this instance's link, which does not travel.",
-	"cloud_link_warmup_messages":       "Handles this instance gave Warmbly Cloud for warmup mail, bound to its link and to provider coordinates on this instance.",
+	"cloud_link_commands":              "Retired warmup commands Warmbly Cloud once leased to this instance, sealed with the workspace key and bound to its link, which does not travel.",
+	"cloud_link_reports":               "Retired command results and observations once owed to Warmbly Cloud over this instance's link, which does not travel.",
+	"cloud_link_warmup_messages":       "Retired handles this instance gave Warmbly Cloud for warmup mail, bound to its link and to provider coordinates on this instance.",
 	"warmup_conversations":             "The instance's shared warmup content library, not workspace data.",
-	"copy_judgments":                   "A cache of copy judgments keyed by the hash of the words judged. The destination re-reads a step the first time its Advisor runs.",
+	"copy_judgments":                   "A cache of copy judgments keyed by the hash of the words judged, no longer written; nothing reads it.",
 	"warmup_thread_messages":           "Message identifiers this instance recognised as turns of a warmup conversation, so the reply to each is recognised too. The destination syncs provider mail afresh and rebuilds it from the warmup tokens, which do travel.",
 	"sessions":                         "Live login sessions. They are bound to the source instance's signing key and must not survive a move.",
 	"mailbox_erasures":                 "Erasure still owed for a mailbox this instance deleted: a grant to revoke at the provider, and message bodies to remove from this instance's blob store. Both name work on the instance that wrote the row, and the mailboxes are already gone.",
@@ -1115,16 +1246,23 @@ var ExcludedTables = map[string]string{
 	"mailbox_import_rows":              "The rows of a mailbox import, with credentials sealed until each row is connected. They follow mailbox_imports, which does not travel.",
 	"contact_imports":                  "Contact imports in progress or recently finished. They are work this instance is doing; the contacts they created travel with the contacts group.",
 	"contact_import_rows":              "The uploaded rows of a contact import and what became of each. They follow contact_imports, which does not travel.",
+	"tool_migrations":                  "Migrations from another outreach tool. They are work this instance is doing and hold the other tool's keys while they run; what they brought over travels in its own tables.",
+	"tool_migration_targets":           "The workspaces a migration from another tool writes into and its progress in each. They follow tool_migrations, which does not travel.",
+	"tool_migration_items":             "Which campaigns and contacts a migration from another tool already created, so a resumed run does not create them twice. They follow tool_migrations, which does not travel.",
 	"placement_renders":                "The copy a tracking comparison is sending to each seed, sealed so both halves send the same words. It lives only while the comparison runs, and a copy that had not been sent stays behind with its task.",
 	"inbox_follow_up_sweeps":           "This instance's hourly follow-up sweep state for the workspace: where its cycle stopped (by this instance's mailbox and message row ids), how far it has checked changed conversations, and which walker holds it. The destination starts its own cycle at the newest conversation.",
 	"slack_user_links":                 "Which Slack member speaks for which Warmbly member. Slack delivers that member's messages to the instance whose Slack app the workspace installed, so each member links again after the workspace reconnects Slack on the destination.",
 	"slack_link_codes":                 "In-flight Slack account links, valid for minutes.",
 	"slack_agent_threads":              "Which Slack thread the assistant answers in for which conversation. The Slack install they belong to does not travel; the conversations themselves do, with agent_sessions.",
 	"slack_inbox_threads":              "Which Slack thread mirrors which inbox conversation. The Slack install and its channel do not travel; the conversations themselves do, with the unified inbox.",
-	"user_view_preferences":            "Each member's own column layout and sort for the dashboard's lists, and their unibox scope rail arrangement. It belongs to the person rather than the workspace: members are matched by account on import and a layout names custom fields the destination may not hold yet, so everyone starts from the default view and picks their columns again.",
+	"user_view_preferences":            "Personal list layouts, unibox rail arrangements and mailbox import preferences belong to each member and reset on the destination.",
 	"campaign_send_plan_snapshots":     "Today's precomputed send plan for a campaign, derived from the campaign, its leads, its mailboxes and this instance's limits, which all travel. Keyed to this instance's budget day, and naming mailboxes and workers. The destination's own background snapshotter recomputes it.",
 	"org_export_jobs":                  "The exports this instance ran for the workspace, each naming an archive in this instance's object storage that expires after 7 days. The archive is the export; the destination keeps its own list.",
 	"org_import_jobs":                  "The imports this instance ran into the workspace, with their progress and the uploaded archive's storage key here. An import is work the instance doing it records for itself.",
+	"client_connect_links":             "Client connect links are live capabilities: the stored hash still opens the link wherever it is loaded, and the URL names this instance's forms host. Moving one would hand a working way into the destination workspace to whoever holds a link sent for the source. The mailboxes they connected travel; members send new links from the destination.",
+	"client_report_schedules":          "A schedule emails people outside the workspace. While a workspace exists on both instances during a move, carrying it would send the client every report twice, so members set it again on the destination.",
+	"client_report_deliveries":         "The send log of scheduled report emails and the link each one carried, which opens a page on the source instance's host.",
+	"client_connect_link_uses":         "Which mailboxes each client connect link connected. They follow client_connect_links, which does not travel; the mailboxes themselves do.",
 }
 
 // TableByName indexes Tables for lookup during import.

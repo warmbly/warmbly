@@ -200,6 +200,12 @@ func (h *Handler) ListMailboxImportRows(c *gin.Context) {
 		errx.Handle(c, xerr)
 		return
 	}
+	// A row's uploaded fields stay with dashboard sessions: a file import can carry a password in any column.
+	if middleware.GetAuthType(c) != middleware.AuthTypeJWT {
+		for i := range rows {
+			rows[i].Fields = nil
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"data": rows, "pagination": gin.H{"next_cursor": next, "has_more": next != ""}})
 }
 
@@ -252,6 +258,11 @@ func (h *Handler) RetryMailboxImport(c *gin.Context) {
 			errx.Handle(c, errx.ErrInvalid)
 			return
 		}
+	}
+	// A password handed over on retry is a credential like any other.
+	if req.Password != "" && middleware.GetAuthType(c) != middleware.AuthTypeJWT && !models.HasAPIPermission(middleware.GetAPIKeyPermissions(c), models.APIPermConnectEmails) {
+		errx.Handle(c, errx.New(errx.Forbidden, "insufficient API key permissions"))
+		return
 	}
 	imp, xerr := h.MailboxImportService.Retry(c.Request.Context(), orgID, userID, id, req)
 	if xerr != nil {

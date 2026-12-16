@@ -226,7 +226,7 @@ func (s *tasksService) placementBaseFor(ctx context.Context, test *models.Placem
 
 // renderPlacementBase resolves a probe's copy the way HandleCampaignTask
 // builds a send, in the same order: form links, merge fields and spintax, AI
-// blocks, plain-text rule, unsubscribe link and UTM tags, plus the signature,
+// blocks, plain-text rule, unsubscribe link, signature and UTM tags, plus the
 // opt-out and attachments that go on after tracking. What it leaves out is
 // what only a real lead has: threading, A/B arm selection and the campaign's
 // CC and BCC.
@@ -268,6 +268,25 @@ func (s *tasksService) renderPlacementBase(ctx context.Context, test *models.Pla
 		}
 	}
 
+	base := s.renderCopyBase(ctx, orgID, campaign, sequenceID, account, contact, renderAI{
+		resolve: realContact && test.CampaignID != nil && sequenceID != uuid.Nil,
+		drop:    !realContact,
+	}, rawSubject, rawHTML, rawPlain)
+	if base.Refusal == "" && test.CampaignID != nil {
+		base.Attachments = s.campaignAttachmentRefs(ctx, campaign.ID, sequenceID)
+	}
+	return base
+}
+
+// renderAI is what a render does with the copy's AI blocks: generate them for
+// the contact, drop them because there is no lead to generate for, or neither.
+type renderAI struct{ resolve, drop bool }
+
+// renderCopyBase renders raw copy for one contact the way HandleCampaignTask
+// builds a send: merge fields and spintax, AI blocks, plain-text rule,
+// unsubscribe link, signature and UTM tags, plus the opt-out that goes on
+// after tracking. Form links are the caller's, resolved or stripped already.
+func (s *tasksService) renderCopyBase(ctx context.Context, orgID uuid.UUID, campaign *models.Campaign, sequenceID uuid.UUID, account *models.Email, contact models.Contact, ai renderAI, rawSubject, rawHTML, rawPlain string) placementBase {
 	optOut := s.resolveOptOut(ctx, orgID, campaign)
 	var unsubscribeURL string
 	if s.unsubLinks != nil && s.unsubLinks.Enabled() {
@@ -284,7 +303,7 @@ func (s *tasksService) renderPlacementBase(ctx context.Context, test *models.Pla
 
 	// AI blocks resolve for the chosen lead through the send path's own cache,
 	// so every probe reads the copy that lead would get.
-	if realContact && test.CampaignID != nil && sequenceID != uuid.Nil && s.aiProvider != nil && s.aiCredits != nil {
+	if ai.resolve && s.aiProvider != nil && s.aiCredits != nil {
 		var err error
 		subject, bodyHTML, bodyPlain, err = s.resolveAIVariables(ctx, campaign, &contact, sequenceID, subject, bodyHTML, bodyPlain)
 		if err != nil {
@@ -294,7 +313,7 @@ func (s *tasksService) renderPlacementBase(ctx context.Context, test *models.Pla
 
 	// With no lead there is nothing to generate for, so the blocks drop out
 	// the way a block that cannot be generated does.
-	if !realContact {
+	if ai.drop {
 		subject = aiVarTokenRE.ReplaceAllString(subject, "")
 		bodyHTML = aiVarTokenRE.ReplaceAllString(aiVarSpanRE.ReplaceAllString(bodyHTML, ""), "")
 		bodyPlain = aiVarTokenRE.ReplaceAllString(bodyPlain, "")
@@ -308,6 +327,16 @@ func (s *tasksService) renderPlacementBase(ctx context.Context, test *models.Pla
 		return placementBase{Refusal: "The copy rendered empty"}
 	}
 	bodyHTML = linkifyUnsubscribeURL(bodyHTML, unsubscribeURL, optOut.LinkText)
+
+	// The signature goes on before UTM tags and tracking, as on a real send.
+	if account.SignatureSync {
+		if bodyHTML != "" {
+			bodyHTML = AddSignature(bodyHTML, account.SignatureHTML, true)
+		}
+		if bodyPlain != "" {
+			bodyPlain = AddSignature(bodyPlain, account.SignaturePlain, false)
+		}
+	}
 
 	// UTM tags are the campaign's own links, not tracking, so both halves of a
 	// comparison carry them.
@@ -328,24 +357,25 @@ func (s *tasksService) renderPlacementBase(ctx context.Context, test *models.Pla
 		TrackingDomain: trackingDomain,
 		CampaignID:     campaign.ID,
 	}
-	if account.SignatureSync {
-		base.SignatureHTML, base.SignaturePlain = account.SignatureHTML, account.SignaturePlain
-	}
 	if campaign.UnsubscribeHeader {
 		base.HeaderURL = unsubscribeURL
-	}
-	if test.CampaignID != nil {
-		base.Attachments = s.campaignAttachmentRefs(ctx, campaign.ID, sequenceID)
 	}
 	return base
 }
 
 // finishPlacementProbe turns a base copy into what one half sends: the open
-// pixel and wrapped links when that half is tracked, then the signature,
-// opt-out footer and CSS inlining every copy gets. Tracking is the only input
-// that differs between the halves of a comparison.
+// pixel and wrapped links when that half is tracked, then the opt-out footer
+// and CSS inlining every copy gets. Tracking is the only input that differs
+// between the halves of a comparison.
 func (s *tasksService) finishPlacementProbe(ctx context.Context, base placementBase, taskID uuid.UUID, open, link bool) (string, string, *models.TrackingInfo) {
 	bodyHTML, bodyPlain := base.BodyHTML, base.BodyPlain
+	// A copy frozen by an earlier release carries its signature apart.
+	if bodyHTML != "" {
+		bodyHTML = AddSignature(bodyHTML, base.SignatureHTML, true)
+	}
+	if bodyPlain != "" {
+		bodyPlain = AddSignature(bodyPlain, base.SignaturePlain, false)
+	}
 	openTracking := open && bodyHTML != "" && base.TrackingDomain != ""
 	linkTracking := link && bodyHTML != "" && base.TrackingDomain != ""
 	if openTracking {
@@ -365,12 +395,6 @@ func (s *tasksService) finishPlacementProbe(ctx context.Context, base placementB
 		}
 	}
 
-	if bodyHTML != "" {
-		bodyHTML = AddSignature(bodyHTML, base.SignatureHTML, true)
-	}
-	if bodyPlain != "" {
-		bodyPlain = AddSignature(bodyPlain, base.SignaturePlain, false)
-	}
 	bodyHTML, bodyPlain = appendOptOut(bodyHTML, bodyPlain, base.OptOut, base.UnsubscribeURL)
 	bodyHTML = mailhtml.InlineCSS(bodyHTML)
 

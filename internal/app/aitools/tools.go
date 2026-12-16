@@ -24,6 +24,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/segment"
 	"github.com/warmbly/warmbly/internal/app/sequence"
 	"github.com/warmbly/warmbly/internal/app/subscription"
+	"github.com/warmbly/warmbly/internal/app/toolmigrate"
 	"github.com/warmbly/warmbly/internal/app/unibox"
 	"github.com/warmbly/warmbly/internal/app/warmup"
 	"github.com/warmbly/warmbly/internal/app/webhook"
@@ -31,12 +32,16 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
+	"github.com/warmbly/warmbly/internal/pkg/webread"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // Deps are the SERVICE-LAYER dependencies the tool handlers close over. Every
 // handler calls one of these exactly as the matching HTTP handler would, so a
 // tool never bypasses business rules, validation, or org scoping.
 type Deps struct {
+	// MailboxLock refuses removing a mailbox a partner attached or the workspace still pays for; read at call time.
+	MailboxLock *func(ctx context.Context, orgID, accountID uuid.UUID) *errx.Error
 	Contacts    contact.ContactService
 	CRM         crm.CRMService
 	Campaigns   campaign.CampaignService
@@ -44,8 +49,16 @@ type Deps struct {
 	Unibox      unibox.UniboxService
 	Automations integration.Service
 	Audit       audit.AuditService
-	Search      generation.SearchClient
-	Cache       *cache.Cache
+	// AdvisorRefresh re-evaluates an organization's findings after a write that can change them; nil skips it.
+	AdvisorRefresh func(orgID uuid.UUID)
+	Search         generation.SearchClient
+	// WorkspaceSearch is a workspace's own web search (an MCP tool it picked,
+	// its Jina key), what search_web uses when the instance has none.
+	WorkspaceSearch func(ctx context.Context, orgID uuid.UUID) generation.SearchClient
+	// Reader fetches a page through a reader service after a site turns
+	// fetch_url away.
+	Reader webread.Reader
+	Cache  *cache.Cache
 	// Emails / EmailSend / Compose / Warmup back the mailbox-management and
 	// unified-inbox send tools. EmailSend is the only path that transmits mail
 	// to a real recipient (its tools are RiskSend).
@@ -81,12 +94,19 @@ type Deps struct {
 	Suppressions SuppressionManager
 	// Skills backs the load_skill tool (org playbooks). Optional.
 	Skills SkillLookup
+	// ReplyDrafts stores reply drafts for review in the Unibox and resolves who a
+	// reply on a thread goes to. Optional; without it draft_reply is unavailable.
+	ReplyDrafts ReplyDraftStore
+	// DraftReady announces a stored reply draft to the workspace's open dashboards. Optional.
+	DraftReady func(ctx context.Context, orgID, actorID uuid.UUID, threadID, draftID, emailID string)
 	// Advisor backs the read-only recommendation tools, so the assistant can
 	// ground an answer in what the Advisor has already diagnosed rather than
 	// re-deriving it from raw stats. Optional.
 	Advisor AdvisorReader
 	// WarmupScheduler seeds a mailbox's warmup chain after a tool turns it on. Optional.
 	WarmupScheduler func(ctx context.Context, accountID uuid.UUID) error
+	// ToolMigrations backs the migrate-from-another-tool tools. Optional.
+	ToolMigrations toolmigrate.API
 	// Slack backs the Slack settings tools, added by RegisterSlackTools once
 	// the Slack app is built.
 	Slack SlackControl
@@ -115,6 +135,14 @@ type SuppressionManager interface {
 // load_skill tool). *skills.service satisfies it.
 type SkillLookup interface {
 	GetByName(ctx context.Context, orgID uuid.UUID, name string) (*models.AISkill, error)
+	List(ctx context.Context, orgID uuid.UUID) ([]models.AISkill, *errx.Error)
+}
+
+// ReplyDraftStore writes a thread's pending reply draft and resolves a reply's
+// target. repository.AIDraftRepository satisfies it.
+type ReplyDraftStore interface {
+	UpsertPendingDraftForThread(ctx context.Context, orgID uuid.UUID, p repository.UpsertDraftParams) (*models.AIThreadDraft, bool, error)
+	ReplyTargetForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*repository.ReplyTarget, error)
 }
 
 // BuildRegistry constructs the registry with every initial tool registered.
@@ -122,12 +150,15 @@ type SkillLookup interface {
 func BuildRegistry(d Deps) *Registry {
 	r := NewRegistry()
 	d.registerContactTools(r)
+	d.registerBulkContactTools(r)
 	d.registerCRMTools(r)
 	d.registerCampaignTools(r)
 	d.registerSequenceTools(r)
+	d.registerCampaignPreviewTools(r)
 	d.registerSegmentTools(r)
 	d.registerFormTools(r)
 	d.registerSuppressionTools(r)
+	d.registerMigrationTools(r)
 	d.registerAnalyticsTools(r)
 	d.registerUniboxTools(r)
 	d.registerInboxActionTools(r)
@@ -142,6 +173,8 @@ func BuildRegistry(d Deps) *Registry {
 	d.registerWebTools(r)
 	d.registerSkillTools(r)
 	d.registerIntegrationTools(r)
+	d.registerKnowledgeTools(r)
+	d.registerInstanceTools(r)
 	// Advisor tools are registered separately, after the advisor service is
 	// constructed against this registry (see aitools.RegisterAdvisorTools).
 	return r
@@ -151,7 +184,14 @@ func BuildRegistry(d Deps) *Registry {
 // dashboard spine refreshes for every teammate after a write-class tool runs.
 func (d Deps) logAudit(ctx context.Context, inv Invocation, action models.AuditAction, entity models.AuditEntityType, entityID *uuid.UUID, meta map[string]string) {
 	if d.Audit != nil {
-		d.Audit.LogAction(ctx, inv.OrgID, inv.UserID, action, entity, entityID, inv.IP, inv.UserAgent, nil, meta)
+		d.Audit.LogAction(ctx, inv.OrgID, inv.UserID, action, entity, entityID, inv.IP, inv.UserAgent, nil, agencyKeyMeta(inv.AgencyKeyID, inv.AgencyKeyName, meta))
+	}
+	// The same entities whose REST edits refresh the Advisor refresh it here too.
+	switch entity {
+	case models.AuditEntityEmailAccount, models.AuditEntityCampaign, models.AuditEntitySequence:
+		if d.AdvisorRefresh != nil {
+			d.AdvisorRefresh(inv.OrgID)
+		}
 	}
 }
 
@@ -177,6 +217,22 @@ func jsonResult(v any) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// withFields is v's JSON object with extra keys added beside its own.
+func withFields(v any, extra map[string]any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	out := map[string]any{}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return "", err
+	}
+	for k, x := range extra {
+		out[k] = x
+	}
+	return jsonResult(out)
 }
 
 // fromErrx converts a service *errx.Error into a plain error for the tool

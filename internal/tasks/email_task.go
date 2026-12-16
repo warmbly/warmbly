@@ -10,10 +10,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/warmbly/warmbly/internal/app/feature"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/errs"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
+	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/pkg/mailhost"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/scheduler"
@@ -33,11 +35,6 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 
 	executionKey := "warmup:" + taskID.String()
 	executionStatus := "failed"
-	// lane distinguishes a normal user-enabled warmup send ("warmup") from a
-	// health-check send kept flowing only because the mailbox backs a live
-	// campaign ("health_check"). Set once the account is loaded; the defer
-	// reads it at completion time.
-	lane := "warmup"
 
 	// STEP 2: Load task record
 	taskRecord, err := s.taskRepo.GetTask(ctx, taskID)
@@ -85,18 +82,11 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		executionStatus = "skipped_cloud_warmup"
 		return nil
 	}
-	// Keep the warmup chain alive while the mailbox is actively warming OR
-	// while it backs a live campaign (the low-volume health-check lane). Once
-	// neither holds, the chain is allowed to wind down.
-	activelyWarming := account.IsWarmingActive()
-	inCampaign := false
-	if !activelyWarming {
-		inCampaign = s.accountInActiveCampaign(ctx, account.ID)
-	}
-	if account.Status != "active" || (!activelyWarming && !inCampaign) {
+	// The chain runs only while warmup is on; once it is off the chain winds down.
+	if account.Status != "active" || !account.IsWarmingActive() {
 		if s.warmupHealth != nil {
 			if account.Status == "active" && account.OrganizationID != nil && s.featureGate != nil {
-				canWarmup, xerr := s.featureGate.CanUseWarmup(ctx, *account.OrganizationID)
+				canWarmup, xerr := feature.CanWarmMailbox(ctx, s.featureGate, *account.OrganizationID, account.ID)
 				switch {
 				case xerr != nil:
 					// Entitlement unknown: leave the membership alone rather than let a blip evict.
@@ -112,13 +102,6 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		_ = s.taskRepo.UpdateTaskStatus(ctx, taskID, "cancelled")
 		executionStatus = "completed"
 		return nil
-	}
-	if !activelyWarming && inCampaign {
-		lane = "health_check"
-		log.Info().
-			Str("task_id", taskID.String()).
-			Str("email_account_id", account.ID.String()).
-			Msg("warmup health-check send (mailbox in active campaign, warmup off)")
 	}
 
 	// Tenancy gate: warmup entitlement, pool tier and the shared-pool safety
@@ -139,7 +122,7 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 
 	// STEP 3.5: Check if organization can use warmup (only paid orgs)
 	if s.featureGate != nil {
-		canWarmup, entitlementErr := s.featureGate.CanUseWarmup(ctx, *account.OrganizationID)
+		canWarmup, entitlementErr := feature.CanWarmMailbox(ctx, s.featureGate, *account.OrganizationID, account.ID)
 		if !canWarmup {
 			// Only a definite "not entitled" evicts; the send is skipped either way.
 			if s.warmupHealth != nil && entitlementErr == nil {
@@ -188,13 +171,12 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		return nil
 	}
 
-	// An instance-executed mailbox waits, rather than ending its chain, while its instance is offline or ungranted.
-	if executed, ready, err := s.selfExecutionReady(ctx, account); err != nil {
+	// A legacy mailbox whose credential stayed on its instance ends its chain; handing the credential to Cloud restarts it.
+	if executed, err := s.instanceExecuted(ctx, account.ID); err != nil {
 		return errx.InternalError()
-	} else if executed && !ready {
-		if err := lineage.RescheduleWarmupTask(ctx, taskID, time.Now().Add(5*time.Minute)); err != nil {
-			return errx.InternalError()
-		}
+	} else if executed {
+		_ = s.taskRepo.UpdateTaskStatus(ctx, taskID, "cancelled")
+		executionStatus = "skipped_credential_required"
 		return nil
 	}
 
@@ -287,7 +269,7 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 			return xerr
 		}
 		defer func() {
-			_ = s.advanced.CompleteTaskExecution(ctx, taskID, executionKey, executionStatus, map[string]interface{}{"task_type": "warmup", "lane": lane})
+			_ = s.advanced.CompleteTaskExecution(ctx, taskID, executionKey, executionStatus, map[string]interface{}{"task_type": "warmup", "lane": "warmup"})
 		}()
 	}
 
@@ -359,7 +341,7 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 	// STEP 7: Draw content neither mailbox has seen recently; only a database failure retries.
 	if !shouldReply {
 		var contentErr error
-		content, contentErr = s.pickNewWarmupContent(ctx, *account, partner.ID, taskID)
+		content, contentErr = s.pickNewWarmupContent(ctx, *account, partner, taskID)
 		if contentErr != nil {
 			if !errors.Is(contentErr, errWarmupContentUnavailable) {
 				errs.CaptureException(contentErr)
@@ -376,6 +358,21 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 	}
 	if err := lineage.SaveWarmupLineage(ctx, taskID, repository.WarmupLineage{Subject: subject, References: references, ScenarioVersion: content.scenarioVersion, RenderingVersion: content.renderingVersion, MaxTurns: content.maxTurns}); err != nil {
 		return errx.InternalError()
+	}
+
+	// Added after linting: the recipient's opt-in filter tag is the one marker its owner asked for.
+	if tagger, ok := s.warmupRepo.(warmupFilterTagReader); ok {
+		tag, tagErr := tagger.RecipientWarmupFilterTag(ctx, partner.ID)
+		if tagErr != nil {
+			return errx.InternalError()
+		}
+		emailBody, content.bodyHTML = models.AppendWarmupFilterTag(emailBody, content.bodyHTML, tag)
+	}
+
+	// Lineage keeps the thread's subject; what goes out reads as a reply.
+	wireSubject := subject
+	if shouldReply {
+		wireSubject = mailhdr.ReplySubject(subject)
 	}
 
 	// STEP 9: Generate Message-ID
@@ -395,9 +392,11 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		ContentSource:      contentSource,
 		ConversationID:     conversationID,
 		ConversationTurn:   conversationTurn,
+		SequenceID:         content.sequenceID,
+		VariantID:          content.variantID,
 		// The recipient falls back to matching on the subject when the verify
 		// header does not survive delivery (Graph strips it).
-		Subject:   subject,
+		Subject:   wireSubject,
 		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
 	}
 	if err := s.warmupRepo.CreateWarmupToken(ctx, tokenRecord); err != nil {
@@ -419,18 +418,19 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 
 	// STEP 10: Send warmup email to worker via Kafka
 	emailMsg := EmailMessage{
-		From:        account.Email,
-		To:          []string{partner.Email},
-		Subject:     subject,
-		BodyHTML:    "", // Warmup emails are plaintext only
-		BodyPlain:   emailBody,
-		InReplyTo:   inReplyTo,
-		References:  references,
-		ThreadID:    threadID,
-		MessageID:   messageID,
-		IsWarmup:    true,
-		Tracking:    nil, // No tracking for warmup
-		WarmupToken: warmupTokenStr,
+		From:           account.Email,
+		To:             []string{partner.Email},
+		Subject:        wireSubject,
+		BodyHTML:       content.bodyHTML, // only campaign copy carries HTML
+		BodyPlain:      emailBody,
+		UnsubscribeURL: content.unsubscribeURL,
+		InReplyTo:      inReplyTo,
+		References:     references,
+		ThreadID:       threadID,
+		MessageID:      messageID,
+		IsWarmup:       true,
+		Tracking:       content.tracking, // campaign copy keeps its campaign's tracking
+		WarmupToken:    warmupTokenStr,
 	}
 
 	if err := s.validateWarmupPair(ctx, account, partner, poolType, shouldReply); err != nil {
@@ -440,19 +440,10 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		return errx.InternalError()
 	}
 	dispatch, ok := s.taskRepo.(repository.WarmupDispatchRepository)
-	if !ok {
+	if !ok || account.WorkerID == nil {
 		return errx.InternalError()
 	}
-	dispatchWorker := uuid.Nil
-	if executed, _, err := s.selfExecutionReady(ctx, account); err != nil {
-		return errx.InternalError()
-	} else if !executed {
-		if account.WorkerID == nil {
-			return errx.InternalError()
-		}
-		dispatchWorker = *account.WorkerID
-	}
-	nonce, err := dispatch.AuthorizeWarmupDispatch(ctx, taskID, account.ID, dispatchWorker)
+	nonce, err := dispatch.AuthorizeWarmupDispatch(ctx, taskID, account.ID, *account.WorkerID)
 	if err != nil {
 		return errx.InternalError()
 	}
@@ -490,21 +481,6 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 
 	executionStatus = "completed"
 	return nil
-}
-
-// accountInActiveCampaign reports whether the mailbox currently backs at
-// least one active campaign. Failing closed on error keeps the health-check
-// lane conservative — a transient DB error just lets the chain wind down if
-// warmup is otherwise off.
-func (s *tasksService) accountInActiveCampaign(ctx context.Context, accountID uuid.UUID) bool {
-	if s.campaignRepo == nil {
-		return false
-	}
-	count, err := s.campaignRepo.CountActiveCampaignsForAccount(ctx, accountID)
-	if err != nil {
-		return false
-	}
-	return count > 0
 }
 
 // recentPartnerWindow controls how long a partner stays excluded from
@@ -866,10 +842,17 @@ func pickWeightedPartner(candidates []uuid.UUID, sig partnerSignals) uuid.UUID {
 
 	weights := make([]float64, len(candidates))
 	hostTotals := make(map[string]float64)
-	// Normalize only the coverage base; quality and customer rules still change host share.
+	groupHosts := make(map[string]map[string]struct{})
+	// Normalize only the coverage base (equal per provider group, then per host
+	// within it); quality and customer rules still change the shares.
 	for _, id := range candidates {
 		if host := sig.hostsByID[id]; host != "" {
 			hostTotals[host] += 1.0 / float64(1+sig.domainCounts[sig.domainsByID[id]])
+			group := models.WarmupRecipientGroup(host, "")
+			if groupHosts[group] == nil {
+				groupHosts[group] = make(map[string]struct{})
+			}
+			groupHosts[group][host] = struct{}{}
 		}
 	}
 	var total float64
@@ -877,8 +860,9 @@ func pickWeightedPartner(candidates []uuid.UUID, sig partnerSignals) uuid.UUID {
 		domain := sig.domainsByID[id]
 		// Diversity base weight.
 		w := 1.0 / float64(1+sig.domainCounts[domain])
-		if hostTotal := hostTotals[sig.hostsByID[id]]; hostTotal > 0 {
-			w /= hostTotal
+		host := sig.hostsByID[id]
+		if hostTotal := hostTotals[host]; hostTotal > 0 {
+			w /= hostTotal * float64(len(groupHosts[models.WarmupRecipientGroup(host, "")]))
 		}
 
 		// Per-host placement feedback.
@@ -935,26 +919,39 @@ func (s *tasksService) resolveWarmupPoolType(ctx context.Context, account *Email
 	if account == nil {
 		return "premium"
 	}
+	return models.WarmupPoolWithAdmission(warmupPoolTypeFor(account.OrganizationID, account.WarmupPoolType,
+		func(org uuid.UUID) bool { return s.orgSuspendedOrRestricted(ctx, org) },
+		func(org uuid.UUID) (bool, bool) { return s.hasPremiumWarmup(ctx, org) }), account.WarmupTopAdmittedAt)
+}
+
+// warmupPoolTypeFor is the pool a mailbox belongs in, given lookups for its organization.
+func warmupPoolTypeFor(orgID *uuid.UUID, stored string, restricted func(uuid.UUID) bool, premium func(uuid.UUID) (paid, known bool)) string {
 	// No organization means no entitlement to check, so the mailbox gets the
 	// lower-trust pool rather than defaulting into the paid one.
-	if account.OrganizationID == nil {
+	if orgID == nil {
 		return "free"
 	}
 	// A restricted organization leaves the paid pool whatever it pays. Checked
 	// before the stored tier, which is never empty and would short-circuit it.
-	if s.orgSuspendedOrRestricted(ctx, *account.OrganizationID) {
+	if restricted(*orgID) {
 		return "free"
 	}
-	if account.WarmupPoolType != "" {
-		return account.WarmupPoolType
+	if stored != "" {
+		return stored
 	}
-	if s.featureGate != nil {
-		isPaid, xerr := s.featureGate.HasPremiumWarmup(ctx, *account.OrganizationID)
-		if xerr == nil && !isPaid {
-			return "free"
-		}
+	if paid, known := premium(*orgID); known && !paid {
+		return "free"
 	}
 	return "premium"
+}
+
+// hasPremiumWarmup reports the organization's paid warmup, and whether it could be read.
+func (s *tasksService) hasPremiumWarmup(ctx context.Context, orgID uuid.UUID) (bool, bool) {
+	if s.featureGate == nil {
+		return false, false
+	}
+	isPaid, xerr := s.featureGate.HasPremiumWarmup(ctx, orgID)
+	return isPaid, xerr == nil
 }
 
 func (s *tasksService) scheduleWarmupRecovery(ctx context.Context, accountID uuid.UUID, poolType string) {
@@ -976,10 +973,10 @@ func (s *tasksService) scheduleWarmupRecovery(ctx context.Context, accountID uui
 }
 
 // EnsureWarmupScheduled makes sure the mailbox has a pending warmup task so
-// its warmup / health-check chain is running. Safe to call repeatedly: the
+// its warmup chain is running. Safe to call repeatedly: the
 // per-mailbox advisory lock in CreateWarmupTaskWithLock means a duplicate
 // pending task is never created. Returns ErrWarmupNotEnabled (benign) when
-// the mailbox is neither warming nor backing a live campaign.
+// warmup is off or paused.
 func (s *tasksService) EnsureWarmupScheduled(ctx context.Context, accountID uuid.UUID) error {
 	account, xerr := s.emailRepo.GetByID(ctx, accountID)
 	if xerr != nil {
@@ -1124,6 +1121,10 @@ func (s *tasksService) publishWarmupEmailSentEvent(ctx context.Context, task *Ta
 		}
 	}
 
+	if s.streamingPublisher != nil && account != nil && account.OrganizationID != nil {
+		s.streamingPublisher.PublishWarmupActivity(ctx, account.OrganizationID.String(), account.UserID, account.ID.String(), account.Email)
+	}
+
 	if s.advanced != nil && account != nil && account.OrganizationID != nil {
 		s.advanced.EmitCampaignEvent(ctx, *account.OrganizationID, models.WebhookEventWarmupEmailSent, map[string]any{
 			"email_account_id": account.ID.String(),
@@ -1160,19 +1161,24 @@ func (s *tasksService) directedWarmupPartner(ctx context.Context, taskID uuid.UU
 	if err != nil || warmupTask == nil || warmupTask.TargetAccountID == nil {
 		return nil
 	}
-	return s.replyPartner(ctx, taskID, *warmupTask.TargetAccountID, account, poolType)
+	return s.replyPartner(ctx, *warmupTask.TargetAccountID, account, poolType)
 }
 
 // replyPartner is target when this mailbox may answer it now, or nil.
-func (s *tasksService) replyPartner(ctx context.Context, taskID, target uuid.UUID, account *Email, poolType string) *Email {
+func (s *tasksService) replyPartner(ctx context.Context, target uuid.UUID, account *Email, poolType string) *Email {
 	if s.warmupHealth != nil {
 		ok, reason, herr := s.warmupHealth.CanParticipate(ctx, target, poolType)
 		if herr != nil {
 			return nil
 		}
-		if !ok && reason == "not_in_pool" && s.replyMayCrossTiers(ctx, account, poolType) {
-			if ok, _, herr = s.warmupHealth.CanParticipate(ctx, target, otherPoolType(poolType)); herr != nil {
-				return nil
+		if !ok && reason == "not_in_pool" {
+			for _, other := range s.replyTiers(ctx, account, poolType) {
+				if ok, _, herr = s.warmupHealth.CanParticipate(ctx, target, other); herr != nil {
+					return nil
+				}
+				if ok {
+					break
+				}
 			}
 		}
 		if !ok {
@@ -1183,14 +1189,6 @@ func (s *tasksService) replyPartner(ctx context.Context, taskID, target uuid.UUI
 	if xerr != nil || partner == nil {
 		return nil
 	}
-	// Two instance-executed mailboxes never pair, in either direction.
-	if executed, _, err := s.selfExecutionReady(ctx, account); err != nil {
-		return nil
-	} else if executed {
-		if partnerExecuted, _, err := s.selfExecutionReady(ctx, partner); err != nil || partnerExecuted {
-			return nil
-		}
-	}
 	// An exclusion is about who this mailbox may mail, so it holds for a reply
 	// too; the thread exists because the other side started it (#501).
 	if rules := s.warmupRoutingRules(ctx, account, poolType); len(rules) > 0 {
@@ -1198,22 +1196,19 @@ func (s *tasksService) replyPartner(ctx context.Context, taskID, target uuid.UUI
 			return nil
 		}
 	}
-	// A reply holds the mailbox's only warmup task, so one to a full inbox ends the thread rather than waiting on the reservation's refusal.
-	if room, ok := s.warmupRepo.(interface {
-		WarmupInboxHasRoom(context.Context, uuid.UUID, string) (bool, error)
-	}); ok {
-		if has, err := room.WarmupInboxHasRoom(ctx, partner.ID, poolType); err == nil && !has {
-			log.Info().Str("task_id", taskID.String()).Str("email_account_id", account.ID.String()).Msg("warmup reply closed: the recipient's inbox is full today")
+	// A partner can still send from an address that no longer receives; the draw's bounce rule holds for a reply.
+	if bounces, ok := s.warmupRepo.(repository.WarmupBouncedRecipients); ok && account.OrganizationID != nil {
+		if bounced, err := bounces.WarmupRecipientBounced(ctx, target, *account.OrganizationID); err != nil || bounced {
 			return nil
 		}
 	}
 	return partner
 }
 
-// warmupRoutingRules are the sender organization's rules, premium pool only:
+// warmupRoutingRules are the sender organization's rules, paid tiers only:
 // a free-tier mailbox has no provider-shape preferences to express.
 func (s *tasksService) warmupRoutingRules(ctx context.Context, account *Email, poolType string) []models.WarmupRoutingRule {
-	if poolType != "premium" || s.warmupRoutingRepo == nil || account == nil || account.OrganizationID == nil {
+	if !models.WarmupPoolPaid(poolType) || s.warmupRoutingRepo == nil || account == nil || account.OrganizationID == nil {
 		return nil
 	}
 	rules, err := s.warmupRoutingRepo.ListForOrganization(ctx, *account.OrganizationID)
@@ -1223,15 +1218,25 @@ func (s *tasksService) warmupRoutingRules(ctx context.Context, account *Email, p
 	return rules
 }
 
-// replyMayCrossTiers: a paid mailbox may always answer a borrowed partner; a
-// free one may answer a paid mailbox only while it is healthy, from a
-// workspace whose standing is known to be good. Unlike the other risk reads
-// this fails closed: the downside is one unanswered warmup thread, not free
-// mail in a paying inbox.
-func (s *tasksService) replyMayCrossTiers(ctx context.Context, account *Email, poolType string) bool {
-	if poolType == "premium" {
-		return true
+// replyTiers are the other tiers a reply may reach: the tier below always,
+// since it answers a partner this mailbox borrowed, and the tier above only
+// while mayAnswerUpward holds.
+func (s *tasksService) replyTiers(ctx context.Context, account *Email, poolType string) []string {
+	var out []string
+	for _, other := range models.WarmupPoolNeighbours(poolType) {
+		if models.WarmupPoolRank(other) > models.WarmupPoolRank(poolType) && !s.mayAnswerUpward(ctx, account, poolType) {
+			continue
+		}
+		out = append(out, other)
 	}
+	return out
+}
+
+// mayAnswerUpward: a mailbox may answer one a tier above only while it is
+// healthy, from a workspace whose standing is known to be good. Unlike the
+// other risk reads this fails closed: the downside is one unanswered warmup
+// thread, not lower-tier mail in a higher tier's inbox.
+func (s *tasksService) mayAnswerUpward(ctx context.Context, account *Email, poolType string) bool {
 	if s.orgRiskRepo == nil || account == nil || account.OrganizationID == nil {
 		return false
 	}
@@ -1275,10 +1280,7 @@ func (s *tasksService) orgBlocksSending(ctx context.Context, orgID *uuid.UUID) b
 	return states[*orgID].BlocksSending()
 }
 
-// otherPoolType is the tier on the far side of a borrowed exchange.
-func otherPoolType(poolType string) string {
-	if poolType == "premium" {
-		return "free"
-	}
-	return "premium"
+// warmupFilterTagReader is implemented by the Postgres warmup repository.
+type warmupFilterTagReader interface {
+	RecipientWarmupFilterTag(ctx context.Context, accountID uuid.UUID) (string, error)
 }

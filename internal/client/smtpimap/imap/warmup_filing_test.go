@@ -140,3 +140,31 @@ func TestMoveToFolderQualifiesBothEnds(t *testing.T) {
 		t.Fatalf("expected one MOVE, got %d", n)
 	}
 }
+
+// iCloud offers UIDPLUS but not MOVE, and answers UID EXPUNGE with VANISHED
+// although QRESYNC was never enabled; go-imap closed the session on it (#1313).
+func TestMoveToFolderSurvivesICloudVanished(t *testing.T) {
+	caps := imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapUIDPlus: {}}
+	icloud := func(line string) string {
+		if f := strings.Fields(line); len(f) == 3 && f[0] == "*" && f[2] == "EXPUNGE" {
+			return "* VANISHED " + f[1] + "\r\n"
+		}
+		return line
+	}
+	c, wire := rewritingServer(t, caps, nil, icloud, "Warmbly")
+	if err := c.Connect(); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	appendMessage(t, c, "INBOX", "<warmup@test>")
+
+	moved, err := c.MoveToFolder(context.Background(), "INBOX", "Warmbly", 1)
+	if err != nil || !moved {
+		t.Fatalf("MoveToFolder = %v, %v", moved, err)
+	}
+	if got := wire.commands("EXPUNGE"); len(got) != 1 || !strings.Contains(got[0], "UID EXPUNGE") {
+		t.Fatalf("want one UID EXPUNGE, got %q", got)
+	}
+	if uid, err := c.FindUIDInFolder(context.Background(), "Warmbly", "<warmup@test>"); err != nil || uid == 0 {
+		t.Fatalf("the session should still serve the next command and find the filed copy: uid %d, %v", uid, err)
+	}
+}

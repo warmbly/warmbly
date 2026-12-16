@@ -27,7 +27,7 @@ func (coldRampRepositoryStub) GetCloudStandings(context.Context, []uuid.UUID) (m
 	return nil, nil
 }
 
-func (coldRampRepositoryStub) SpamPlacementsSinceForAccounts(context.Context, []uuid.UUID, time.Time) (map[uuid.UUID][]time.Time, error) {
+func (coldRampRepositoryStub) RampHoldsSinceForAccounts(context.Context, []uuid.UUID, time.Time) (map[uuid.UUID][]time.Time, error) {
 	return nil, nil
 }
 
@@ -68,6 +68,18 @@ func TestColdRampUnknownFeedbackKeepsConservativeMailboxExplanation(t *testing.T
 	}}}
 	if info := coldRampFor(t, s, email); info == nil || info.Ceiling != 17 {
 		t.Fatal("explanation lost genuine reply evidence", info)
+	}
+}
+
+func TestColdRampNoticeQuietOnceWarmupStopped(t *testing.T) {
+	warmed := time.Now().Add(-90 * 24 * time.Hour)
+	stopped := time.Now().Add(-time.Hour)
+	email := &models.Email{ID: uuid.New(), Warmup: &warmed, CampaignLimit: 50}
+	s := &analyticsService{warmupRepo: coldRampRepositoryStub{states: map[uuid.UUID]repository.ColdRampState{
+		email.ID: {WarmupStartedAt: &warmed, WarmupStoppedAt: &stopped},
+	}}}
+	if info := coldRampFor(t, s, email); info != nil {
+		t.Fatal("stopped mailbox still shows the cold ceiling", info)
 	}
 }
 

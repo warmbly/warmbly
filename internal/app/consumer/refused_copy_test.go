@@ -31,6 +31,10 @@ func (r copyCampaignRepo) GetByID(_ context.Context, id uuid.UUID) (*models.Camp
 	return &models.Campaign{ID: id, OrganizationID: &r.org, Status: "active"}, nil
 }
 
+func (copyCampaignRepo) ReopenAfterSendFailure(context.Context, uuid.UUID) (bool, error) {
+	return false, nil
+}
+
 func (copyCampaignRepo) DecrementCampaignDailySend(context.Context, uuid.UUID, time.Time, bool) error {
 	return nil
 }

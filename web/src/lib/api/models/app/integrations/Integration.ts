@@ -16,9 +16,15 @@ export type IntegrationProvider =
     | "cal_com"
     | "google_sheets"
     | "apollo"
+    | "companyenrich"
     | "clay"
+    | "google_places"
+    | "foursquare"
+    | "outscraper"
+    | "jina"
     | "millionverifier"
-    | "cleanmylist";
+    | "cleanmylist"
+    | "mailveri";
 
 export type IntegrationAuthMethod = "oauth" | "api_key" | "webhook";
 
@@ -374,9 +380,15 @@ export const PROVIDER_LABELS: Record<IntegrationProvider, string> = {
     cal_com: "Cal.com",
     google_sheets: "Google Sheets",
     apollo: "Apollo",
+    companyenrich: "CompanyEnrich",
     clay: "Clay",
+    google_places: "Google Places",
+    foursquare: "Foursquare",
+    outscraper: "Outscraper",
+    jina: "Jina AI",
     millionverifier: "MillionVerifier",
     cleanmylist: "CleanMyList",
+    mailveri: "MailVeri",
 };
 
 // A connection is bookable when it's a connected scheduling provider with a

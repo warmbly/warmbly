@@ -2,6 +2,7 @@ package instanceconfig
 
 import (
 	"strconv"
+	"time"
 
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
@@ -21,10 +22,11 @@ type LimitGroup struct {
 	Entries []LimitEntry `json:"entries"`
 }
 
-// Limits is the effective-limits document. Every value is a compiled constant
-// from internal/config/constants.go, so this page is read-only by construction:
-// per-organization variance goes through the admin override flow instead.
-func Limits() []LimitGroup {
+// Limits is the effective-limits document. Every value but newCampaignsPerDay
+// (the instance setting, resolved by the caller) is a compiled constant, so this
+// page is read-only by construction: per-organization variance goes through the
+// admin override flow instead.
+func Limits(newCampaignsPerDay int) []LimitGroup {
 	return []LimitGroup{
 		{
 			Title: "Sending",
@@ -37,7 +39,7 @@ func Limits() []LimitGroup {
 				{"Campaign ramp increment", n(config.CampaignRampIncrementDefault), "emails/day", "Added each day, applied only as a lower bound against the mailbox cap."},
 				{"Campaign ramp ceiling", n(config.CampaignRampCeilingDefault), "emails/day", "Where the ramp stops lifting."},
 				{"Sender weight ceiling", n(config.CampaignSenderWeightMax), "weight", "The largest share one mailbox can take in a rotation."},
-				{"New leads per campaign", n(config.CampaignMaxNewLeadsMax), "contacts", "The most contacts one campaign can pull in per run."},
+				{"New leads per campaign", n(config.CampaignMaxNewLeadsMax), "contacts/day", "The highest Max new leads per day a campaign accepts."},
 			},
 		},
 		{
@@ -52,7 +54,7 @@ func Limits() []LimitGroup {
 			Title: "Mailbox allowance",
 			Entries: []LimitEntry{
 				{"Fair-use sends per mailbox", n(config.FairUseSendsPerMailbox), "sends/day", "A paid plan holds one mailbox for every this many daily sends it includes; a plan with no daily cap holds unlimited mailboxes."},
-				{"Free workspace mailboxes", n(models.FreeWorkspaceMailboxLimit), "per organization", "Without a paid plan."},
+				{"Free workspace mailboxes", n(models.FreeWorkspaceMailboxLimit), "per organization", "Only workspaces that kept the free plan; new ones need a paid plan."},
 				{"Bulk connect batch", n(config.MailboxBulkBatchMax), "rows/request", "The most SMTP/IMAP rows one bulk connect call carries; the dashboard streams a CSV through batches of this size."},
 				{"Bulk connect concurrency", n(config.MailboxBulkConcurrency), "validations", "Credentials dialled at the same time within one batch."},
 			},
@@ -61,7 +63,7 @@ func Limits() []LimitGroup {
 			Title: "Organization hard caps",
 			Entries: []LimitEntry{
 				{"Campaigns created", n(config.HardCapCampaignsTotal), "per organization", "Total campaigns ever created."},
-				{"Active campaigns", n(config.HardCapCampaignsActive), "per organization", "Running at the same time."},
+				{"Active campaigns", n(config.HardCapCampaignsActive), "per organization", "Running at the same time. An organization override replaces it."},
 				{"Team members", n(config.HardCapTeamMembers), "seats", "Members in one organization."},
 				{"Contacts", n(config.HardCapContacts), "per organization", "Stored contacts."},
 				{"Campaign sends", n(config.HardCapDailyCampaignSends), "emails/day", "Across every mailbox in one organization."},
@@ -70,7 +72,7 @@ func Limits() []LimitGroup {
 		{
 			Title: "Daily creation throttles",
 			Entries: []LimitEntry{
-				{"New campaigns", n(config.DailyThrottleNewCampaigns), "per organization/day", "Resets at UTC midnight. Not raisable per organization."},
+				{"New campaigns", n(newCampaignsPerDay), "per organization/day", "Resets at UTC midnight. Duplicates and copies count. Editable on Instance settings for the whole instance, not raisable per organization."},
 				{"New workspaces", n(config.DailyThrottleNewOrgs), "per owner/day", "Resets at UTC midnight."},
 			},
 		},
@@ -106,7 +108,12 @@ func Limits() []LimitGroup {
 				{"Live hourly", n(config.SyncHourlyPerMailbox), "messages/hour", "Per mailbox, any clock hour."},
 				{"Backfill pace", n(config.SyncBackfillPerMinute), "messages/minute", "Per mailbox during the initial import of history."},
 				{"Flood threshold", n(config.SyncFloodPerHour), "messages/hour", "New live mail seen in one hour that deactivates the mailbox outright."},
-				{"Chronic overage", n(config.SyncThrottleEscalationDays), "days of 7", "Daily budget exhausted on this many of the last seven days deactivates the mailbox. The daily budgets and the backfill window are editable on Instance settings."},
+				{"Chronic overage", n(config.SyncThrottleEscalationDays), "days of 7", "Daily budget exhausted on this many of the last seven days deactivates the mailbox. The daily budgets, the backfill window and the full check interval are editable on Instance settings."},
+				{"Wake check gap", n(int(config.SyncWakeMinGap / time.Second)), "seconds", "Least time between two checks of one mailbox; a push or IDLE wake inside it waits."},
+				{"Narrow poll", n(int(config.SyncNarrowPollInterval / time.Second)), "seconds", "How often a mailbox without push or IDLE gets the inbox and junk check a wake would run."},
+				{"Push safety check", n(int(config.SyncPushSafetyInterval / time.Second)), "seconds", "How often a mailbox with a live push channel still gets the inbox and junk check, in case notifications stop arriving."},
+				{"Catch-up full check", n(int(config.SyncCatchUpInterval / time.Second)), "seconds", "Full check interval while a mailbox's history import or a folder recovery is unfinished."},
+				{"Seed full check", n(config.SyncFullCheckFastSeconds), "seconds", "Full check interval of placement seeds and pool-linked warmup mailboxes."},
 				{"Unibox page size", n(config.UniboxLimitDefault), "messages", "Default page size, range " + n(config.UniboxLimitMin) + " to " + n(config.UniboxLimitMax) + "."},
 				{"Sequence step delay", n(config.SequenceWaitAfterMax), "days", "The largest per-step wait a sequence can store."},
 				{"Sequence subject", n(config.SequenceSubjectLimit), "characters", "Per step."},

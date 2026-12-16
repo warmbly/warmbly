@@ -3,6 +3,7 @@
 
 import type { CreateCampaignInput } from "@/lib/api/client/app/campaigns/createCampaign";
 import { htmlToPlain } from "@/components/app/campaigns/sequences/emailPreview";
+import { rampUpInvalid, rampUpPayload, type RampUp } from "@/components/app/campaigns/rampUp";
 
 export type EmailDraft = {
     id: string;
@@ -27,6 +28,8 @@ export type Draft = {
     segmentIds: string[];
     emails: EmailDraft[];
     timezone: string;
+    // Read the window in each lead's own timezone instead of the one above.
+    recipientTime: boolean;
     days: number;
     startTime: string;
     endTime: string;
@@ -35,7 +38,9 @@ export type Draft = {
     scheduledAt: string;
     emailTagIds: string[];
     dailyLimit: number;
+    rampUp: RampUp;
     stopOnReply: boolean;
+    stopOnMeeting: boolean;
     openTracking: boolean;
     linkTracking: boolean;
     utmTracking: boolean;
@@ -75,6 +80,7 @@ export const initialDraft = (timezone: string): Draft => ({
     segmentIds: [],
     emails: [newEmail(0)],
     timezone,
+    recipientTime: false,
     days: WEEKDAYS_MASK,
     startTime: "08:00",
     endTime: "18:00",
@@ -82,7 +88,9 @@ export const initialDraft = (timezone: string): Draft => ({
     scheduledAt: "",
     emailTagIds: [],
     dailyLimit: 50,
+    rampUp: { warmup_graduation: true, ramp_enabled: false, ramp_start: 10, ramp_increment: 5, ramp_ceiling: 50 },
     stopOnReply: true,
+    stopOnMeeting: true,
     openTracking: true,
     linkTracking: true,
     utmTracking: true,
@@ -167,6 +175,8 @@ export function stepIssue(key: StepKey, d: Draft): string | null {
                 if (at.getTime() < Date.now()) return "The start time has already passed";
             }
             if (d.dailyLimit < 3 || d.dailyLimit > 5000) return "Daily limit must be between 3 and 5,000";
+            const ramp = rampUpInvalid(d.rampUp);
+            if (ramp) return `Ramp-up: ${ramp.charAt(0).toLowerCase()}${ramp.slice(1)}`;
             return null;
         }
         default:
@@ -201,11 +211,14 @@ export function toCreateInput(d: Draft, name: string): CreateCampaignInput {
         name,
         description: d.description.trim(),
         stop_on_reply: d.stopOnReply,
+        stop_on_meeting: d.stopOnMeeting,
         timezone: d.timezone,
+        timezone_mode: d.recipientTime ? "recipient" : "campaign",
         days: d.days,
         start_time: d.startTime,
         end_time: d.endTime,
         daily_limit: d.dailyLimit,
+        ...rampUpPayload(d.rampUp),
         open_tracking: d.openTracking,
         link_tracking: d.linkTracking,
         utm_tracking: d.utmTracking,
@@ -264,9 +277,15 @@ export function plural(n: number, one: string, many = `${one}s`): string {
     return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }
 
+// The stop rules that are on, joined for the sentence they end ("replied or booked a meeting").
+export function stopRulePhrase(d: Draft, reply: string, meeting: string): string {
+    return [d.stopOnReply && reply, d.stopOnMeeting && meeting].filter(Boolean).join(" or ");
+}
+
 export function trackingSummary(d: Draft): string {
     const on = [
         d.stopOnReply && "stop on reply",
+        d.stopOnMeeting && "stop on meeting",
         d.openTracking && "opens",
         d.linkTracking && "clicks",
         d.utmTracking && "UTM",

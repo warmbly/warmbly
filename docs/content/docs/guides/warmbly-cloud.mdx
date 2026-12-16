@@ -1,52 +1,35 @@
 ---
 title: Warmbly Cloud for self-hosted instances
-description: "Warm the mailboxes on your own Warmbly instance in the hosted warmup pool, while campaigns, contacts and inbox stay on your server."
+description: "How a self-hosted instance already linked to Warmbly Cloud warms its mailboxes in the hosted pool. Warmbly Cloud no longer links new instances."
 ---
 
-Linking a self-hosted instance to Warmbly Cloud lets its mailboxes warm in the hosted pool, instead of only against the few other mailboxes on your server. Campaigns, contacts, the unibox, tracking and every stored message stay on your server. By default the cloud holds the credential of each SMTP/IMAP mailbox you enroll, the sign-in of any Google or Microsoft mailbox connected through it, and any redirect you choose to serve from it. A workspace Warmbly has approved can instead [keep each mailbox's credential on your server](#keep-credentials-on-your-server), so the cloud only learns the mailbox's address and its warmup traffic.
+<Callout type="warn" title="Warmbly Cloud no longer links new self-hosted instances">
+  Linking is closed on every plan. Existing connections keep working. To warm in the hosted pool, use a hosted workspace on [app.warmbly.com](https://app.warmbly.com) and move the mailboxes there; a [workspace export](./workspace-export-import.mdx) can carry the rest of the workspace. A self-hosted instance that is not linked connects Google and Microsoft mailboxes through [its own OAuth apps](../development/deployment-guide.mdx#connect-mailboxes) and serves its [root redirects](./sending-domains.mdx#root-redirects) itself.
+</Callout>
 
-## Link a workspace
-
-<Steps>
-
-<Step>
-
-On your instance, open **Settings > Warmbly Cloud**, select the local workspace, and press **Connect to Warmbly Cloud**.
-
-</Step>
-
-<Step>
-
-Press **Open Warmbly Cloud**, sign in with your Warmbly account, enter the eight character code and pick the workspace to link to.
-
-</Step>
-
-<Step>
-
-Back on your instance, switch on the mailboxes you want warmed.
-
-</Step>
-
-</Steps>
+This page is for a self-hosted instance that is already linked to Warmbly Cloud. A linked instance's enrolled mailboxes warm in the hosted pool, instead of only against the few other mailboxes on your server. Campaigns, contacts, the unibox, tracking and every stored message stay on your server. The cloud holds the credential of each SMTP/IMAP mailbox you enroll, the sign-in of any Google or Microsoft mailbox connected through it, and any redirect you choose to serve from it. It warms only mailboxes whose credential it holds.
 
 ## Good to know
 
-- A free Warmbly Cloud workspace warms up to 10 mailboxes at no cost. The Warmup plan ($15 a month or $144 a year) moves them to the premium pool with no mailbox cap.
-- Connecting needs an instance administrator signed in with two-factor authentication.
-- A code expires after 15 minutes if nobody approves it.
+- Warmbly Cloud links no new self-hosted instances, on any plan. An instance asking for a connection code is refused with `pool_link_closed`, and approving a code on `app.warmbly.com/connect` is refused with the same code for every workspace.
+- An existing link keeps everything while its Cloud workspace stays on a paid plan, including the retired Warmup plan: warmup, enrolling more mailboxes, Google and Microsoft sign-in through Cloud, Cloud-served redirects and placement tests on Cloud's seed panel.
+- A free Cloud workspace that is already linked keeps its enrolled mailboxes warming but adds none. See [free workspaces linked earlier](#free-workspaces-linked-earlier).
+- Disconnecting is permanent. A workspace that disconnects, from either side, cannot link again.
+- Upgrading the self-hosted instance does not break its link.
 - The cloud reaches your mail server over the internet, so SMTP and IMAP both need TLS or STARTTLS.
 - A mailbox the cloud quarantines or blocks is skipped by your campaigns until the hold ends.
+- Warmbly does not provide support for self-hosted instances. The community helps on [Discord](https://dc.warmbly.com).
 
 <Fold>
 
-## What linking gives you
+## What a link gives you
 
-A self-hosted Warmbly instance warms mailboxes only against the other mailboxes on that same instance, which for most installs is a handful. Linking the instance to Warmbly Cloud lets those mailboxes warm in the hosted pool instead: thousands of real, monitored mailboxes exchanging natural-looking mail, with replies and inbox engagement handled for you.
+A self-hosted Warmbly instance on its own warms mailboxes only against the other mailboxes on that same instance, which for most installs is a handful. That local warmup works, but it is not effective. A linked instance's enrolled mailboxes warm in the hosted pool instead: thousands of real, monitored mailboxes exchanging natural-looking mail, with replies and inbox engagement handled for you.
 
 Only warmup moves to the cloud. Campaigns, contacts, the unibox, tracking and every stored message stay on your server exactly as before. Linked instances also get Google and Microsoft sign-in through Warmbly's own OAuth apps, so there is no client to register: see [Google and Microsoft mailboxes](#google-and-microsoft-mailboxes-sign-in-through-warmbly-cloud). They can also have Cloud serve a sending domain's [root redirect](#root-redirects-served-by-warmbly-cloud), so the domain answers visitors without any proxy setup on your server.
 
 <Callout type="info" title="Pricing">
-  A free Warmbly Cloud workspace holds up to 10 mailboxes, connected directly or through a linked instance, and warms them at no cost. The Warmup plan, $15 a month per workspace or $144 a year, moves the workspace's mailboxes to the premium pool for better deliverability, with reputation protection and no mailbox cap. Nothing else about self-hosting changes.
+  A linked instance's mailboxes warm in the Regular pool, with reputation protection and no mailbox cap, while its Cloud workspace is on a paid Warmbly Cloud plan, including the retired Warmup plan; see [billing](./billing.mdx). A free workspace [linked earlier](#free-workspaces-linked-earlier) keeps what it already enrolled. Self-hosting itself stays free and fully functional without Cloud.
 </Callout>
 
 </Fold>
@@ -55,17 +38,17 @@ Only warmup moves to the cloud. Campaigns, contacts, the unibox, tracking and ev
 
 ## How it works
 
-New connections link one local workspace to one Warmbly Cloud workspace. A Cloud workspace can have only one active self-hosted connection, including any older instance-wide link. New connections for different local workspaces need different Cloud workspaces, each with its own plan. Existing server-wide connections keep serving their local workspaces without reconnecting or buying another plan. Self-hosted workspace creation itself is unlimited; hosted creation limits and request-rate protection are unchanged. When you enroll a mailbox, the instance sends that mailbox's SMTP/IMAP credential to the cloud, sealed in transit and at rest with the same envelope encryption the hosted product uses for every customer mailbox. From then on:
+A connection links one local workspace to one Warmbly Cloud workspace, and a Cloud workspace has at most one. Older server-wide connections keep serving their local workspaces without reconnecting or buying another plan. Self-hosted workspace creation itself is unlimited; hosted creation limits and request-rate protection are unchanged. When you enroll a mailbox, the instance sends that mailbox's SMTP/IMAP credential to the cloud, sealed in transit and at rest with the same envelope encryption the hosted product uses for every customer mailbox. From then on:
 
 - Warmbly Cloud sends the mailbox's warmup mail, replies to partners, and rescues, opens and stars the warmup mail it receives, on Warmbly's own workers
-- the mailbox's warmup ramp, hours and days belong to Warmbly Cloud from then on, starting from the ones it had on your instance, and its timezone stays your instance's (see [warmup settings](#warmup-settings)). Cloud does not automatically enable its weekday sending-behavior profile for these warmup-only mailboxes. A Cloud profile you explicitly configure still takes precedence while enabled.
+- the mailbox's warmup ramp, hours and days belong to Warmbly Cloud from then on, starting from the ones it had on your instance, and its timezone stays your instance's (see [warmup settings](#warmup-settings)). Cloud does not automatically enable its weekday sending-behavior profile for these warmup-only mailboxes. An enabled Cloud sending plan supplies hours and breaks within the warmup window. Explicit warmup days, including weekends, take precedence over its working days.
 - the cloud reads only verified warmup mail from the mailbox. Everything else that arrives is dropped unread; no history is imported and nothing is stored
 - your instance stops its own warmup for that mailbox and takes it out of the local warmup pool, so no mailbox on your server writes to it any more, and keeps sending campaigns from it as usual
 - your instance recognises both received warmup and the mailbox's own Sent copies and leaves them out of your unibox, asking the cloud to vouch for anything it cannot identify on its own
 
 Verification accepts a cloud token only for the mailbox that sent or received that warmup message. It also recognises recorded message identifiers when a provider strips the header, including older messages and mail the cloud has already processed. If the cloud cannot answer, inbox ingestion retries verification before publishing the message. This can delay ordinary inbox arrivals for enrolled mailboxes during a cloud outage. Existing Unibox entries are checked automatically in background batches, and confirmed warmup is removed locally without deleting provider mail. When the cloud cannot answer for one mailbox, the rest of that mailbox's entries wait while every other mailbox's entries keep being checked. Once the current check has been through every mailbox, the waiting one is retried from where it stopped: straight away if it got through some entries before failing, otherwise 15 minutes later and then at doubling intervals until the next daily check. An entry that runs out of time in two background batches in a row holds its mailbox the same way.
 
-Arrivals awaiting verification are stored in your instance's database and retried automatically, including after a consumer restart. Once verification succeeds, ordinary messages enter Unibox and warmup messages are discarded from the pending queue. Pending verification belongs to the instance and is [not included in a workspace export](/guides/workspace-export-import/).
+Arrivals awaiting verification are stored in your instance's database and retried automatically, including after a consumer restart. Once verification succeeds, ordinary messages enter Unibox and warmup messages are discarded from the pending queue. Pending verification belongs to the instance and is [not included in a workspace export](./workspace-export-import.mdx).
 - health, daily volume and 7 day totals show up in your instance's settings as the cloud reports them, and the health also gates the mailbox's campaigns here (see [safety and enforcement](#safety-and-enforcement))
 
 On upgrade, Cloud disables untouched, inherited default sending profiles on existing instance-enrolled warmup-only mailboxes. Customer-edited profiles, Cloud-managed mailboxes and directly connected Cloud mailboxes keep their settings. Already queued tasks are not pulled forward or replayed; subsequent scheduling uses the corrected calendar, and dispatch still checks current sending rules.
@@ -77,6 +60,12 @@ Unenrolling an SMTP/IMAP mailbox, disconnecting the instance, or deleting the ma
 <Fold>
 
 ## Warmup analytics on your instance
+
+The Accounts sidebar counts mailboxes with warmup sending enabled at their current warmup source. For an enrolled mailbox, Cloud's lifecycle and report take precedence over the local warmup start date. Starting local warmup before enrolling is unnecessary: enrollment takes the mailbox out of the local warmup pool, so the two pools do not send in parallel. A mailbox whose credential stayed on your server is not counted as warming; see [mailboxes that kept their credential on your server](#mailboxes-that-kept-their-credential-on-your-server).
+
+The Accounts banner separates **connected** mailboxes from those actively **warming**. A mailbox whose warmup is paused, off or receive-only in Cloud remains connected but is not counted as actively sending warmup. Switching the local mailbox **Off** is a different thing: when Cloud sends the mailbox's warmup itself, that warmup continues and the mailbox still counts as warming, even though its local status reads **Off**. These counts cover mailboxes in the selected local workspace. Cloud plan usage covers the linked Cloud workspace and can also include mailboxes connected directly there. When the Cloud plan takes no new mailboxes until it subscribes and some local mailboxes are not enrolled, the banner shows that notice instead of the counts. The Accounts health summary follows the current search and tag filter, and puts a mailbox needing attention in that category before Warming.
+
+The mailbox's Overview and Warmup Today sections use Cloud's sends, target and ramp details while enrolled. Missing Cloud reports show an unavailable state instead of local zeros. While Warmbly cannot confirm whether a mailbox is enrolled, its local warmup start, pause and stop actions are not offered, and the Accounts summary counts stay unavailable. These are last-observed reports: warmup actions refresh them, stale reports refresh when you return to the window or reconnect, and **Settings > Warmbly Cloud > Refresh** requests both the connection and mailbox reports. Changes made directly on Cloud are visible after the next successful refresh.
 
 Enrolled mailboxes show Cloud's daily sends, replies, received warmup mail and target volumes in **Mailboxes > Analytics**. Their warmup placement reports include daily inbox, tabs, spam and rescued counts, provider and host breakdowns, and the trailing inbox rate. Workspace reports combine Cloud-enrolled mailboxes with mailboxes warming locally. Earlier local warmup history stays visible too.
 
@@ -90,29 +79,31 @@ Once a mailbox is unenrolled, the instance no longer requests its Cloud history.
 
 <Fold>
 
-## Linking a workspace
+## Managing an existing connection
 
-The link is offered on a self-hosted instance as the last step of onboarding when you first sign in, as a banner on **Mailboxes** until you connect or dismiss it, under **Settings > Warmbly Cloud** at any time, and on **Sending domains** when a [root redirect](#root-redirects-served-by-warmbly-cloud) could be served from Cloud. Whichever you use, the steps are the same:
+Warmbly Cloud no longer links new self-hosted instances, so there is no connect step anywhere on the instance: not in onboarding, on **Mailboxes**, on **Sending domains** or under **Settings > Warmbly Cloud**. On an instance that is not linked, Warmbly Cloud is hidden: there is no **Settings > Warmbly Cloud** entry (its address opens your profile), no Cloud card in a mailbox's **Warmup** tab, and the plan badge opens your profile. Only the **Mailboxes** banner remains. Its **Upgrade on Warmbly Cloud** button opens sign-up on app.warmbly.com, or sign-in for an existing account, and then the plan chooser, and it links to **Settings > Data** for the [workspace export](./workspace-export-import.mdx) that moves the workspace there. On Warmbly Cloud, **Settings > Linked instances** appears only for a workspace that still has a linked instance. On Warmbly Cloud, `app.warmbly.com/connect` refuses every code with `pool_link_closed`, and an older instance that still asks for a code gets the same answer.
 
-1. Select the local workspace you want to connect, then press **Connect to Warmbly Cloud**. The instance shows an eight character code.
-2. Press **Open Warmbly Cloud**, or go to `app.warmbly.com/connect`, sign in with your Warmbly account (create one if you do not have it, it is free), enter the code and pick the workspace to link to. The workspace needs the manage settings permission.
-3. Your instance notices the approval within a few seconds and moves on to mailbox selection. Switch on the mailboxes you want warmed.
-
-The whole flow takes about a minute. A code expires after 15 minutes if nobody approves it; start again from the instance.
-
-The link belongs to the selected local workspace. Connecting and disconnecting it, and bringing in mailboxes from its Cloud workspace, still requires an instance administrator because credentials leave the server: it needs a platform admin account with the manage settings admin permission (the [first owner](/development/first-run/) has it) signed in with two-factor authentication. Once a workspace is linked, its members with the manage mailboxes permission can use that workspace's connection: enrolling, pausing and resuming, and connecting Google and Microsoft mailboxes through Warmbly Cloud. The onboarding step that links the instance is shown only to an administrator who can complete it.
+A connection belongs to its local workspace. Disconnecting it, and bringing in mailboxes from its Cloud workspace, requires an instance administrator because credentials leave the server: it needs a platform admin account with the manage settings admin permission (the [first owner](../development/first-run.mdx) has it) signed in with two-factor authentication. Members of a linked workspace with the manage mailboxes permission can use that workspace's connection: enrolling, pausing and resuming, and connecting Google and Microsoft mailboxes through Warmbly Cloud.
 
 ### Existing instance-wide connections
 
 Upgrading does not revoke an existing connection or move its mailboxes. The migration records which connection enrolled each mailbox, and existing warmup, brokered access tokens, warmup verification, analytics, standing synchronization, redirects and placement results keep using that original connection. Old placement results and Cloud-served redirects are backfilled to that connection too.
 
-Existing connections work normally after upgrading: you can enroll more mailboxes, connect Cloud mailboxes, sign in with Google or Microsoft, create Cloud-served redirects, and start placement tests within the connected Cloud workspace's plan. **Settings > Warmbly Cloud** shows the normal connection, plan and mailbox controls, with no separate migration step. You do not need to disconnect or buy another plan to keep using your existing connection.
+Existing connections work normally after upgrading: you can enroll more mailboxes, connect Cloud mailboxes, sign in with Google or Microsoft, create Cloud-served redirects, and start placement tests within the connected Cloud workspace's plan (a free workspace adds no new mailboxes, see [free workspaces linked earlier](#free-workspaces-linked-earlier)). **Settings > Warmbly Cloud** shows the normal connection, plan and mailbox controls, with no separate migration step. You do not need to disconnect or buy another plan to keep using your existing connection.
 
-The one-active-connection limit applies when creating an additional connection, not when using an existing one. A local workspace with an existing connection does not offer another connection setup. A Cloud workspace that already has a connection cannot approve another, including when that connection is shared across a self-hosted server's local workspaces. Existing connections and their mailboxes remain in place. New connection requests are scoped to an unconnected local workspace and require an unused Cloud workspace.
+Disconnect is permanent and potentially disruptive: a disconnected workspace cannot link again. Disconnecting a shared server connection affects **all** local workspaces using it; the confirmation states that scope. Disconnecting a workspace's own connection affects only its mailboxes and redirects. Other connections are unaffected. Removing an SMTP/IMAP enrollment deletes its Cloud mailbox and history; enrolling it again starts a new Cloud enrollment. Cloud-managed mailboxes remain on Cloud, but disconnecting removes their local mirrors. None of this is required by an upgrade.
 
-Disconnect is still deliberate and potentially disruptive. Disconnecting a shared server connection affects **all** local workspaces using it; the confirmation states that scope. Disconnecting a workspace's own connection affects only its mailboxes and redirects. Other connections are unaffected. Removing an SMTP/IMAP enrollment deletes its Cloud mailbox and history; enrolling it again starts a new Cloud enrollment. Cloud-managed mailboxes remain on Cloud, but disconnecting removes their local mirrors. None of this is required by an upgrade.
+Deploy the Cloud backend and migration **before** publishing the self-hosted upgrade. Old self-hosted clients keep using existing connections, including adding mailboxes on a paid workspace. No new environment variable or data backfill is required to keep using existing connections.
 
-Deploy the Cloud backend and migration **before** publishing the self-hosted upgrade. Old self-hosted clients can keep using existing connections, including adding mailboxes, but cannot establish new instance-wide connections. New self-hosted clients refuse to connect to older Cloud versions that do not advertise workspace-scoped support. No new environment variable or data backfill is required for restoring use of existing connections.
+### Free workspaces linked earlier
+
+A free Cloud workspace that already has a linked instance keeps it, and every mailbox it enrolled keeps warming in Cloud exactly as before.
+
+That connection adds no new mailbox to Cloud until the workspace subscribes to a paid Warmbly Cloud plan. Enrolling an SMTP/IMAP mailbox, signing in a Google or Microsoft mailbox through Warmbly Cloud, and connecting an existing Cloud workspace mailbox into the instance are refused with `pool_link_subscription_required` (402). New mailboxes warm locally on the instance instead. It follows that a mailbox you unenroll cannot be enrolled again without the plan.
+
+**Settings > Warmbly Cloud** shows how many mailboxes the workspace keeps, and the **Mailboxes** page says when new ones warm locally, with a **See plans** button that opens the plan chooser on Warmbly Cloud for the linked workspace. Moving the linked Cloud workspace to a paid plan lifts the restriction on the existing connection; nothing needs reconnecting. This applies only to linked instances: a workspace that kept the free plan still warms up to 10 mailboxes connected directly on Warmbly Cloud. A new workspace has no free plan to keep and needs a paid plan to connect mailboxes; see [billing](./billing.mdx#without-a-paid-plan).
+
+Deploy the Cloud backend before upgrading self-hosted instances. Older self-hosted versions keep working against it; on a free workspace they show the refusal when they try to add a mailbox.
 
 </Fold>
 
@@ -126,7 +117,7 @@ On a linked instance, signing in one mailbox under **Add account > Google** or *
 - your instance gets a mirror of the mailbox with no credential on it. Campaigns, replies and the unibox work from your server as before; to send and sync, the instance asks the cloud for a short-lived access token (about an hour, cached) using its link token
 - the refresh grant never leaves the cloud. Removing the mailbox from either side, unlinking the instance, or the cloud blocking the mailbox stops the instance sending from it within the hour
 
-The sign-in only completes in the browser that pressed **Continue**, and Cloud only ever sends it back to the address the instance registered when it was linked (its `APP_URL`). An instance linked before it had an address set cannot use this until you set `APP_URL`, disconnect it and link it again. The exchange with Google or Microsoft is protected with PKCE, so an authorization code is useless to anyone but Cloud.
+The sign-in only completes in the browser that pressed **Continue**, and Cloud only ever sends it back to the address the instance registered when it was linked (its `APP_URL`). An instance linked before it had an address set cannot use this. Linking again is no longer possible, so connect its Google and Microsoft mailboxes through [its own OAuth apps](../development/deployment-guide.mdx#connect-mailboxes) or an app password instead. The exchange with Google or Microsoft is protected with PKCE, so an authorization code is useless to anyone but Cloud.
 
 These mailboxes show the blue **Cloud** badge with "Signed in through Warmbly Cloud". The `BOX_GOOGLE_*` and `BOX_OUTLOOK_*` variables are still honoured when set, but an instance without them can now connect Google and Microsoft mailboxes as long as it is linked.
 
@@ -134,7 +125,7 @@ These mailboxes show the blue **Cloud** badge with "Signed in through Warmbly Cl
 
 A Google or Microsoft mailbox you connect directly on app.warmbly.com shows up in your instance's **Add account** dialog under **In your Warmbly Cloud workspace**. Press **Connect** to add it to the instance the same way: the cloud keeps the sign-in, the instance sends with brokered tokens. A mailbox can be linked to one instance at a time.
 
-This includes Google Workspace mailboxes connected on Cloud through **Whole Workspace domain**, using an administrator's delegation grant. The grant and service-account key stay on Cloud. Your instance receives only short-lived tokens for the individual mailbox, and needs neither its own Google OAuth app nor a domain grant. Cloud keeps the existing mailbox ID, warmup history, ramp and settings. Microsoft mailboxes connected through a whole-organization grant are not offered for adoption.
+This includes Google Workspace mailboxes connected on Cloud through an administrator's domain-wide delegation grant. The grant and service-account key stay on Cloud. Your instance receives only short-lived tokens for the individual mailbox, and needs neither its own Google OAuth app nor a domain grant. Cloud keeps the existing mailbox ID, warmup history, ramp and settings. Microsoft mailboxes connected through a whole-organization grant are not offered for adoption.
 
 A Cloud mailbox connected by **App password** or SMTP/IMAP also appears when the same address has an active SMTP/IMAP connection in the selected local workspace. **Connect** associates those existing records. Each side keeps its own credentials, so separately generated app passwords work. The action preserves the Cloud mailbox ID, warmup history, settings and pause state, and keeps the local mailbox ID, campaigns and messages. It does not create another mailbox, transfer credentials or restart warmup. A Cloud mailbox used by an active Cloud campaign or another instance cannot be associated. The selected Cloud ID is saved before the request, so retries after a restart keep that exact association. Later local password changes stay local. Disconnecting its Cloud warmup retains both mailbox records and their credentials and history. Disconnecting it individually or disconnecting the whole instance both stop its Cloud warmup sending and receiving.
 
@@ -166,52 +157,12 @@ A Google or Microsoft mailbox that was signed in with your instance's own OAuth 
 
 <Fold>
 
-## Keep credentials on your server
+## Mailboxes that kept their credential on your server
 
-A mailbox can warm in the hosted pool without its password or sign-in ever leaving your server. Warmbly Cloud plans the mailbox's warmup as it does for any pool member, and your instance carries out every step with its own workers.
+Warmbly Cloud warms only mailboxes whose credential it holds. A mailbox enrolled earlier with its credential kept on your server stays enrolled, with its settings, history and standing, but it is out of the pool: Cloud sends it no warmup and addresses no warmup to it. The Mailboxes page and **Settings > Warmbly Cloud** show it as paused until Warmbly Cloud holds its credential.
 
-### Who can turn it on
-
-It is a separate permission on the linked Warmbly Cloud workspace, granted by Warmbly's operators and not included in any plan. Ask Warmbly support to enable it. Once granted, **Settings > Warmbly Cloud** offers a choice for each mailbox you can enroll: **This server** or **Cloud**. **Keep all on this server** moves every enrolled mailbox that can be moved at once. Enrolling and switching need the same manage mailboxes permission as any enrollment, and the API takes the same choice as `{"executor": "instance"}` or `{"executor": "cloud"}` on `POST /cloud-link/mailboxes/:id/enroll`. An empty body keeps an enrolled mailbox's current choice.
-
-A mailbox already warming with its credential on Cloud can switch: Cloud deletes its stored credential and keeps the mailbox's ID, settings, history and standing. Switching back hands the current credential to Cloud again. A mailbox signed in through Warmbly Cloud, or one associated with an app-password copy on Cloud, has its credential there by design and cannot switch (`cloud_link_self_execution_managed`). Without the permission the choice is refused with `cloud_link_self_execution_not_granted`, and a Cloud too old to offer it refuses with `cloud_link_self_execution_unavailable`.
-
-### What Warmbly Cloud receives
-
-- the mailbox's address, name and provider, as with any enrollment, and no credential of any kind
-- warmup mail that arrives in the mailbox: the sender, subject, Message-ID, warmup token, the folder it landed in and its system flags, under an opaque handle your instance issues. Your instance reports only mail it has already recognised as warmup through the existing token and delivery checks. Nothing else in the mailbox is reported, and no message body leaves your server
-- later changes to a reported warmup message: removed, moved to spam, or read, unread, starred or unstarred by someone at the mailbox. A change caused by an action Cloud asked for is not reported back as the owner's
-- the result of every command: sent with the Message-ID the provider used, failed with an error code, refused with a reason, or expired
-
-### How the warmup runs on your server
-
-The consumer asks Warmbly Cloud for due commands every 30 seconds and keeps each one in your database, sealed with the workspace's own key. A command is run at most once, whatever happens to the network or the consumer.
-
-- **Sends** go through the same send admission as every warmup send on your instance: the mailbox must be active and on a live worker, its daily warmup limit, shared limit and test mode apply, a send to a recipient on the workspace's suppression list is answered refused, and a send waiting on another send or a full window is retried until its deadline. A reservation the worker never began is given back when its command expires, so it never holds the mailbox's campaign or unibox sends. The message goes out exactly as Cloud rendered it, plain text from the mailbox's own address and name
-- **Engagement** (filing out of the inbox, rescuing from spam, marking read, important or starred, and checking where a removed message went) runs on your worker as the same actions local warmup uses, addressed by the handle your instance issued. Without a handle Cloud can only name the mailbox's own sent copy of a warmup message this instance sent for it. Each action carries the command it runs under, and your worker accepts it only for that command, until its deadline or its answer, whichever comes first. An action is reported done only once the worker has accepted it. Local warmup stays stopped for the mailbox either way
-- your instance keeps received warmup mail and the mailbox's own sent copies out of your unibox, as it does for any enrolled mailbox, and leaves the filing to Cloud's commands
-
-A command that reaches its deadline before it runs is answered expired and never run. Results and reports wait in a local outbox and are retried with backoff until Cloud takes them, so a Cloud outage delays reporting without losing it. Warmup mail that arrives while Cloud cannot be reached waits in the pending verification queue and is reported once Cloud answers. **Settings > Warmbly Cloud** shows **credential stays on this server** next to each such mailbox and a count of commands not run in the last day.
-
-### How Warmbly Cloud checks what your server reports
-
-Without the credential Cloud cannot look into the mailbox, so it holds your instance's reports to evidence it can verify:
-
-- **Arrivals are recipient-bound.** Cloud counts an arrival only when it carries a warmup token minted for that exact mailbox as recipient, or, when the provider stripped the header, the same sender address and Message-ID proof Cloud applies to its own mailboxes. The sender must be the partner that sent it, the Message-ID must match the one that partner's send recorded, and the arrival time cannot precede the send or lie in the future. A repeated report counts once
-- **Sends are proven by the receiver.** A send from a mailbox on your server counts as delivered only when the partner that received it records the arrival. A mailbox whose reported sends never arrive anywhere is dropped from the pool by the same reachability rule every pool member is held to
-- **Placement is cross-checked.** A folder cannot be proven without the credential, so Cloud compares the spam rate each mailbox reports against the rate Cloud itself observed for the same senders at mailboxes of the same provider family it runs directly, over 14 days, once there are enough reports and observations on both sides. A mailbox whose reports diverge goes on probation, and one that diverges further is marked untrusted: its placement reports stop counting toward any other sender's placement, Warmbly's operators are told, and its arrivals still count for reachability. It returns to trusted when its reports agree again
-- **Engagement must be answered.** Cloud accepts an answer only for a command it issued to that connection, and builds the result from its own record of the command, never from identifiers in the report. Every command is answered once; a different second answer is refused. A server that stops asking for commands for five minutes is treated as offline: Cloud stops planning mail through its mailboxes until it returns, and commands it never answers expire and resolve as failures
-- **The permission can be withdrawn.** When the permission is revoked or expires, Cloud leases no further commands, refuses new enrollments with the choice, and pauses warmup in both directions for the mailboxes that keep their credential on your server until it is granted again. Their standing on your instance shows the pause
-
-### Versions and rollback
-
-It needs a Warmbly Cloud that advertises the command protocol (`self_execution.protocol` 1) and an instance with migration `000330`. Your instance never calls the command routes on an older Cloud, and existing enrollments are unchanged: every mailbox keeps its credential on Cloud until you choose otherwise. Run the backend, consumer and workers on the same release: the consumer runs the commands, and a worker from an earlier release carries no command with an action, so the backend does not admit it and the action is reported as not run.
-
-Once any mailbox keeps its credential on your server, keep Warmbly Cloud at or above the release that introduced the command protocol. An earlier Cloud release does not know that such a mailbox has no credential and would try to run it on Cloud's own workers. Switch every such mailbox back to Cloud before rolling Cloud below that release.
-
-Rolling the instance back to an earlier release stops the commands, so mailboxes set to keep their credential stop warming until you upgrade again or switch them to Cloud. An earlier release does not know the choice, so changing such a mailbox's SMTP or IMAP settings while on it sends the new credential with its update. Cloud refuses that update (`pool_link_executor_conflict`) and does not store the credential; only an explicit switch to Cloud hands a credential over. The down migration refuses to run while any mailbox keeps its credential on your server; switch them to Cloud or remove them from the pool first.
-
-Your instance keeps the handle of each reported warmup message until Cloud has had it deleted, until the mailbox stops keeping its credential here, or past the longest warmup retention Cloud can set. Commands, unsent results and these handles belong to the connection and are [not included in a workspace export](/guides/workspace-export-import/).
+- **SMTP/IMAP.** Press **Hand to Cloud** on its row under **Settings > Warmbly Cloud**. Your instance sends the credential, Cloud keeps an encrypted copy and the mailbox's warmup resumes in place. Nothing moves until you press it.
+- **Google or Microsoft.** A grant issued by your instance's own OAuth app cannot be refreshed by Cloud. Remove the mailbox from the pool, then add it again through Warmbly Cloud sign-in under **Add account**.
 
 </Fold>
 
@@ -225,7 +176,7 @@ Once linked, the **Mailboxes** page marks every enrolled mailbox with a blue **C
 
 | Column | Meaning |
 |--------|---------|
-| Health | The pool's reputation state for the mailbox: healthy, watch, throttled, quarantined or blocked. The same bands the hosted product uses, see [warmup](/guides/warmup/#pool-safety) |
+| Health | The pool's reputation state for the mailbox: healthy, watch, throttled, quarantined or blocked. The same bands the hosted product uses, see [warmup](./warmup.mdx#pool-safety) |
 | Today | Warmup mail sent today against today's ramp target |
 | 7 days | Total sent, and how many landed in spam at partners |
 
@@ -239,7 +190,7 @@ Warmbly Cloud owns an enrolled mailbox's starting volume, daily increase, maximu
 - Changing a setting on the Warmup tab, or through `PATCH /emails/:id`, sends it to Warmbly Cloud first. You can change the starting volume and other ramp settings while warmup is active without removing or enrolling the mailbox again. It is saved only once Warmbly Cloud has applied it, and the mailbox then shows the values Warmbly Cloud reports. If Warmbly Cloud cannot be reached, nothing changes. If it answers but does not apply a value, the rest of your change is not saved, the error names what was not applied, and the mailbox shows the values Warmbly Cloud reported.
 - The copy is refreshed whenever the Cloud mailbox list loads, after every change, and every 15 minutes in the background, so a change made in Warmbly Cloud shows up here within 15 minutes. The Warmup tab shows when it was last refreshed.
 - The timezone stays your instance's, because campaigns use it too. It travels with every change, and the background refresh sends it again whenever Warmbly Cloud's differs.
-- Warmbly Cloud does not take 0 from an instance for the starting volume, maximum, daily increase or reply rate, so on an enrolled mailbox those fields start at 1. Sending every day is sent as all seven days.
+- Warmbly Cloud does not take 0 from an instance for the starting volume, maximum, daily increase or reply rate, so on an enrolled mailbox those fields start at 1. Sending days are explicit on linked mailboxes: **Every day** is sent and mirrored as all seven days. **Follow sending plan** is available for mailboxes warmed on the current instance; linked mailboxes use the days Cloud reports.
 - The content segment, warmup placement, folder and retention on your instance do not apply while Warmbly Cloud warms the mailbox, and the Warmup tab hides them.
 - Participation and the shared daily and recipient limits are changed with the mailbox's Warmbly Cloud controls. Starting, pausing and resuming warmup are sent to Warmbly Cloud; to stop warmup, remove the mailbox from Warmbly Cloud.
 
@@ -263,18 +214,18 @@ The count can also hold below the target when the pool has fewer partners free f
 
 <Fold>
 
-## Free and Premium
+## Free and paid workspaces
 
 | Tier | Mailboxes | Partners |
 |------|-----------|----------|
-| Free | Up to 10 per linked workspace | The pool's free tier, plus the paid mailboxes that wrote to it in the last 14 days, which a proven free mailbox writes back to |
-| Premium (the Warmup plan, $15 a month or $144 a year) | Unlimited | The premium tier first; when a mailbox has too few partners in other workspaces (fewer than 25, or its warmup ceiling if higher), that many of the best proven free mailboxes fill in, and those mailboxes write back |
+| Free | Only the mailboxes a [free workspace linked earlier](#free-workspaces-linked-earlier) already enrolled; it adds no new ones | The free pool, plus the Regular pool mailboxes that wrote to it in the last 14 days, which a proven free mailbox writes back to |
+| Paid (any paid Warmbly Cloud plan) | Unlimited | The Regular pool first; when a mailbox has too few partners in other workspaces (fewer than 25, or its warmup ceiling if higher), that many of the best proven free mailboxes fill in, and those mailboxes write back |
 
-Premium workspaces are always served first. Borrowed partners are limited to mailboxes that have been healthy pool members for at least three days in a workspace in good standing, and only those may write back, so nothing unproven and nothing unsolicited ever reaches a paying mailbox. Every draw favours the inbox that has received the least for what it sent, so a paying mailbox in a thin tier is written to first rather than last. See [pools](/guides/warmup/#pools) for the full rule.
+Paid workspaces are always served first. Borrowed partners are limited to mailboxes that have been healthy pool members for at least three days in a workspace in good standing, and only those may write back, so nothing unproven and nothing unsolicited ever reaches a paying mailbox. Every draw favours the inbox that has received the least for what it sent, so a paying mailbox in a thin tier is written to first rather than last. A linked mailbox that qualifies can also take one of the workspace's [Premium pool](./warmup.mdx#the-premium-pool) slots, on the same terms as a mailbox connected on the cloud. See [pools](./warmup.mdx#pools) for the full rule.
 
-Your instance shows which tier it is on in two places: the plan badge in the header reads **Cloud · Free** or **Cloud · Premium** once the link is live, and **Settings > Warmbly Cloud** has a **Plan** section with the allowance and what Premium adds: better deliverability, reputation protection, priority matching and no mailbox cap. Its **Premium** button opens Warmbly Cloud's billing page, asks whether you want to be billed monthly or yearly, and sends you to checkout for the workspace the instance is linked to; the instance itself bills nothing. On Premium the same section links to that billing page to manage or cancel. The **Mailboxes** page nudges once, only when every free pool mailbox is in use and the instance has more to warm.
+Your instance shows which tier it is on in two places: the plan badge in the header reads **Cloud · Free** or, on a paid workspace, **Cloud · Regular** once the link is live, and **Settings > Warmbly Cloud** has a **Plan** section with how many mailboxes a free workspace keeps and what a paid plan adds: better deliverability, reputation protection, priority matching and no mailbox cap. On a free workspace its button opens the plan chooser on Warmbly Cloud's billing page for the workspace the instance is linked to; the instance itself bills nothing. On a paid workspace the same section links to that billing page to manage or cancel. On a free workspace the **Mailboxes** page says so only when the instance has mailboxes that are not in Cloud, which warm locally until the workspace subscribes.
 
-The Warmup plan is the same plan a hosted workspace buys when it only warms and does not send, so it is not tied to self-hosting: a workspace on it can hold mailboxes connected on the cloud, through linked instances, or both, and the workspace's regular hosted plan, if it has one, also counts as Premium, so a workspace on Starter or above needs nothing extra. It is not listed next to Starter, Grow and Business because it is not an alternative to them; the button on your instance and the mailboxes page on the cloud are the ways in. See [billing](/guides/billing/#the-warmup-plan).
+The paid tier is the workspace's regular hosted plan, not a separate purchase: a workspace on Starter or above needs nothing extra, and its mailboxes can be connected on the cloud, through linked instances, or both. The Warmup plan is no longer sold; a workspace already on it keeps it, and counts as paid, for as long as it stays subscribed. See [billing](./billing.mdx#the-warmup-plan).
 
 </Fold>
 
@@ -282,7 +233,7 @@ The Warmup plan is the same plan a hosted workspace buys when it only warms and 
 
 ## Safety and enforcement
 
-Enrolled mailboxes are ordinary members of the hosted pool and are held to the same rules: verification tokens on every warmup message, complaint and bounce tracking with automatic quarantine or blocking when a mailbox starts hurting partners, and spam placement that slows a mailbox down. A mailbox that gets quarantined on the cloud stops being offered to partners and re-enters on the same probation terms as any hosted mailbox.
+Enrolled mailboxes are ordinary members of the hosted pool and are held to the same rules: verification tokens on every warmup message, complaint and bounce tracking with automatic quarantine or blocking when a mailbox starts hurting partners, partners whose address [hard-bounces](./warmup.mdx#mailboxes-the-pool-cannot-reach) dropped from the draw, and spam placement that slows a mailbox down. A mailbox that gets quarantined on the cloud stops being offered to partners and re-enters on the same probation terms as any hosted mailbox.
 
 Your instance holds the mailbox to the cloud's verdict as well, exactly as it would one from its own pool. It reads every enrolled mailbox's standing from the cloud every five minutes, on enrolling, pausing or resuming, and when loading the mailbox list in **Settings > Warmbly Cloud**. A recognized status from that list refreshes the local observation instead of being replaced by an older cached status. From then on:
 
@@ -292,17 +243,17 @@ Your instance holds the mailbox to the cloud's verdict as well, exactly as it wo
 | `throttled` | Campaigns send from it at half volume until it recovers |
 | `quarantined` or `blocked` | Campaigns skip it until the hold ends |
 
-The same standing feeds the mailbox's health on the **Mailboxes** page, the **Warmup reputation** block in its drawer (marked **Warmbly Cloud**, with the reason and the end of any hold), a campaign's sending limits, the [Advisor](/guides/advisor/) and the dashboard's health summary. A change reaches your instance within five minutes and fires the same `warmup.health_changed`, `warmup.quarantined` and `warmup.blocked` [webhooks](/guides/webhooks/) a local transition does.
+The same standing feeds the mailbox's health on the **Mailboxes** page, the **Warmup reputation** block in its drawer (marked **Warmbly Cloud**, with the reason and the end of any hold), a campaign's sending limits, the [Advisor](./advisor.mdx) and the dashboard's health summary. A change reaches your instance within five minutes and fires the same `warmup.health_changed`, `warmup.quarantined` and `warmup.blocked` [webhooks](./webhooks.mdx) a local transition does.
 
 Cloud standing is observed evidence, not a permanent permission. Healthy, watch and throttled observations have a 15-minute freshness limit. Missing, unrecognized or stale observations stop new control-plane admission with `cloud_evidence_unavailable` until a recognized cloud observation arrives. This availability hold does not claim the provider blocked the mailbox. Existing enrollments start with unknown freshness after upgrading, then the next successful standing sync establishes it.
 
-An unavailable status holds only two things: campaign sends from the mailbox, and the access tokens your instance draws for a mailbox signed in through Warmbly Cloud. Both wait for a current status. Nothing else reads it as a verdict. The mailbox is not [rested](/guides/mailboxes/#resting-a-tired-mailbox), putting it back into campaigns is not refused, its health score is not lowered, and it counts as a warning rather than an error on the **Mailboxes** page and in the health summary. A rest that is already running stays in place and counts only time with a current status toward its three days. The mailbox drawer shows it as **Status unavailable**, **Settings > Warmbly Cloud** as **Unavailable**, and a campaign's sending plan as **Waiting for Warmbly Cloud status**. A real quarantine or block, whether the cloud reported it or the local reputation ledger still holds it, applies in full while the status is unavailable.
+An unavailable status holds only two things: campaign sends from the mailbox, and the access tokens your instance draws for a mailbox signed in through Warmbly Cloud. Both wait for a current status. Nothing else reads it as a verdict. The mailbox is not [rested](./mailboxes.mdx#resting-a-tired-mailbox), putting it back into campaigns is not refused, its health score is not lowered, and it counts as a warning rather than an error on the **Mailboxes** page and in the health summary. A rest that is already running stays in place and counts only time with a current status toward its three days. The mailbox drawer shows it as **Status unavailable**, **Settings > Warmbly Cloud** as **Unavailable**, and a campaign's sending plan as **Waiting for Warmbly Cloud status**. A real quarantine or block, whether the cloud reported it or the local reputation ledger still holds it, applies in full while the status is unavailable.
 
 The Advisor reports an unavailable Cloud status separately from a real pool quarantine or block. A mailbox may still be warming on Cloud while its self-hosted instance lacks a current status. Open **Settings > Warmbly Cloud** and refresh the mailbox list. If the status remains unavailable, check Cloud connectivity and the consumer's `cloud_standing_sync` job, and keep the backend and consumer on the same release. Do not disconnect or re-enroll the mailbox to refresh its status. The **Warming** count indicates warmup is enabled, not that a provider has confirmed a send; the warmup count and send warnings show progress and failures.
 
-An active quarantine or block remains in force even when the cloud cannot be reached. A bounded hold still ends on its own date; an unbounded block needs review. Removing a mailbox from the cloud does not lift an active hold. Restrictive cloud evidence is retained by workspace and address in the local reputation ledger, so leaving or changing pools, reconnecting, or [exporting and importing the workspace](/guides/workspace-export-import/) does not reset it. The cloud link itself is instance-local and does not travel with the archive. Fresh positive observations from a new link do not erase an unexpired restriction from the previous link. Appeals go through the mailbox on Warmbly Cloud, where the verdict was reached.
+An active quarantine or block remains in force even when the cloud cannot be reached. A bounded hold still ends on its own date; an unbounded block needs review. Removing a mailbox from the cloud does not lift an active hold. Restrictive cloud evidence is retained by workspace and address in the local reputation ledger, so leaving or changing pools, reconnecting, or [exporting and importing the workspace](./workspace-export-import.mdx) does not reset it. The cloud link itself is instance-local and does not travel with the archive. Fresh positive observations from a new link do not erase an unexpired restriction from the previous link. Appeals go through the mailbox on Warmbly Cloud, where the verdict was reached.
 
-Local and cloud warmup use the same active-mailbox, participant-role, workspace-standing and health checks. A recipient-only participant cannot originate diagnostic messages. Restricted or suspended workspaces cannot contribute candidates, and paying for Premium does not waive these rules. Spam placement slows participation; it is not by itself a reason to quarantine a mailbox.
+Local and cloud warmup use the same active-mailbox, participant-role, workspace-standing and health checks. A recipient-only participant cannot originate diagnostic messages. Restricted or suspended workspaces cannot contribute candidates, and paying for a plan or for Premium pool slots does not waive these rules. Spam placement slows participation; it is not by itself a reason to quarantine a mailbox.
 
 These checks apply before new commands are admitted. Updating the control plane cannot revoke a command an older worker has already accepted; cached provider credentials and already-running work keep their existing expiry and execution behavior.
 
@@ -314,13 +265,13 @@ For mailboxes signed in through Warmbly Cloud the enforcement reaches sending to
 
 ## Placement tests on Warmbly Cloud's seed panel
 
-A self-hosted instance's own seed panel holds whatever its administrator added, often nothing. A linked instance can borrow Warmbly Cloud's instead: pick **Warmbly Cloud** as the panel when you start an [inbox placement test](/guides/placement-tests/), or for a campaign's placement monitor.
+A self-hosted instance's own seed panel holds whatever its administrator added, often nothing. A linked instance can borrow Warmbly Cloud's instead: pick **Warmbly Cloud** as the panel when you start an [inbox placement test](./placement-tests.mdx), or for a campaign's placement monitor.
 
 The split is the same as for warmup, only narrower:
 
 - **Your instance renders and sends every copy.** The cloud stores no template and never gets the mailbox's credentials; its seed inboxes receive the rendered copies like any recipient. A campaign step renders for a placeholder contact here, not the campaign's first lead, so no lead's details reach the cloud's seed inboxes unless you pick a contact for the test. Copies go out from your mailbox through your own workers, paced and charged to the mailbox's daily limit exactly like a test on any other panel.
 - **The cloud only hands out seed addresses and reports where each copy landed.** It picks seeds for the test (never one on your sender's domain), your instance tells it the Message-ID of each copy it sent, and the cloud answers with the folder each seed found it in. Seed addresses are shown masked, as on any shared panel.
-- **Tests use the linked cloud workspace's free tests**, the same monthly number a hosted workspace on the same plan gets, and a tracking comparison counts as two. Paying for more in credits is only offered on the hosted product's own panel, so past the free tests a test here waits for the next month. Tests on your instance's own panel and on your own seed inboxes are never counted.
+- **Tests use the linked cloud workspace's free tests**, the same monthly number a hosted workspace on the same plan gets, and a tracking comparison counts as two. Paying for more from the balance is only offered on the hosted product's own panel, so past the free tests a test here waits for the next month. Tests on your instance's own panel and on your own seed inboxes are never counted.
 - **You can narrow a test to some providers**, as on any shared panel; the cloud then picks its seeds from those providers alone.
 
 The panel is offered only while the instance is linked. Without a link a test on it is refused with `placement_panel_unavailable`.
@@ -331,14 +282,14 @@ The panel is offered only while the instance is linked. Without a link a test on
 
 ## Root redirects served by Warmbly Cloud
 
-A [root redirect](/guides/sending-domains/#root-redirects) sends visitors to a sending domain on to your website. Served from your own instance, the domain has to reach Warmbly through whatever proxy sits in front of it, which on a server behind Traefik, nginx or a hosting panel means routing each domain by hand. A linked instance can pick **Warmbly Cloud** under the redirect's **Served from** instead: Cloud answers for the domain from its own tracking service and issues its certificate, and all you add is DNS.
+A [root redirect](./sending-domains.mdx#root-redirects) sends visitors to a sending domain on to your website. Served from your own instance, the domain has to reach Warmbly through whatever proxy sits in front of it, which on a server behind Traefik, nginx or a hosting panel means routing each domain by hand. A linked instance can pick **Warmbly Cloud** under the redirect's **Served from** instead: Cloud answers for the domain from its own tracking service and issues its certificate, and all you add is DNS.
 
 - Cloud proves the domain on its own terms: it lists its own ownership value for the `_warmbly` `TXT` record and its own addresses for the root, and serves nothing until it sees both.
 - Only the domain, the website and the `www` setting go to Cloud. Visitors to the domain reach Cloud, not your server; nothing about your mailboxes, contacts or mail is involved.
 - Cloud serves up to 200 redirects for one linked instance.
 - Unlinking stops redirects using that connection, not redirects using another workspace's connection or a retained legacy link. Each one says so on your instance and can be moved back to it.
 
-See [serve it from Warmbly Cloud](/guides/sending-domains/#serve-it-from-warmbly-cloud) for how it looks on the sending domains page.
+See [serve it from Warmbly Cloud](./sending-domains.mdx#serve-it-from-warmbly-cloud) for how it looks on the sending domains page.
 
 </Fold>
 
@@ -346,7 +297,7 @@ See [serve it from Warmbly Cloud](/guides/sending-domains/#serve-it-from-warmbly
 
 ## Unlinking
 
-On your instance, **Settings > Warmbly Cloud > Disconnect** removes only the selected workspace link's enrollments and lets eligible local warmup take over after confirmed cleanup. Other workspace links and retained legacy links are unaffected. Instance-originated SMTP mailboxes and their credentials are deleted on the cloud. An OAuth mailbox belongs to the cloud workspace: unlinking removes that connection's access, not the workspace's mailbox or provider grant. Unlinking stops its Cloud warmup sending and receiving; its ramp settings and history remain, and you can restart it or delete its stored credentials on Warmbly Cloud. Root redirects using the disconnected link stop at the same time. Removing a legacy instance-wide link remains a separate administrator action. On Warmbly Cloud, **Settings > Linked instances** lists the connections linked to a workspace and can unlink any of them from the other side.
+On your instance, **Settings > Warmbly Cloud > Disconnect** removes only the selected workspace link's enrollments and lets eligible local warmup take over after confirmed cleanup. Other workspace links and retained legacy links are unaffected. Instance-originated SMTP mailboxes and their credentials are deleted on the cloud. An OAuth mailbox belongs to the cloud workspace: unlinking removes that connection's access, not the workspace's mailbox or provider grant. Unlinking stops its Cloud warmup sending and receiving; its ramp settings and history remain, and you can restart it or delete its stored credentials on Warmbly Cloud. Root redirects using the disconnected link stop at the same time. Removing a legacy instance-wide link remains a separate administrator action. On Warmbly Cloud, **Settings > Linked instances** lists the connections linked to a workspace and can unlink any of them from the other side; once none is left, the section disappears. An unlinked connection cannot be linked again from either side.
 
 SMTP enrollment, mailbox removal and instance disconnect first record a durable local intent. While enrollment or removal is pending, the mailbox is not admitted to local warmup. The regular standing sync retries pending work after an outage or restart, using the same mailbox identity rather than creating another. Remote removal must be acknowledged, or confirmed already absent, before local enrollment is dropped. A failed local cleanup stays pending and is retried.
 
@@ -394,7 +345,7 @@ The schema downgrade refuses to discard any managed consent history, including c
 
 Redis still holds the short-lived browser session, PKCE verifier, browser binding and consent result, with a ten-minute TTL. The cloud's ordinary encrypted mailbox credential store holds provider credentials under its existing retention rules. The instance only caches brokered access tokens in memory for at most ten minutes; an already-issued worker token can remain valid until its provider expiry.
 
-Consent restrictions/history travel in a [workspace export](/guides/workspace-export-import/). Import resets source instance IDs, remote IDs, session hashes, planned account handles and queued activation handles; live cloud account references on the local consent record are reset too. This prevents an imported pending operation from resuming against the source instance, while retaining its restrictive state. Workspace links and legacy instance-wide links do not travel: reconnect and explicitly authorize any new managed operation after moving. Imported history is not a fresh consent or a positive provider verdict.
+Consent restrictions/history travel in a [workspace export](./workspace-export-import.mdx). Import resets source instance IDs, remote IDs, session hashes, planned account handles and queued activation handles; live cloud account references on the local consent record are reset too. This prevents an imported pending operation from resuming against the source instance, while retaining its restrictive state. Workspace links and legacy instance-wide links do not travel, and Warmbly Cloud links no new instances, so the destination has no Cloud connection. Imported history is not a fresh consent or a positive provider verdict.
 
 </Fold>
 
@@ -403,15 +354,15 @@ Consent restrictions/history travel in a [workspace export](/guides/workspace-ex
 ## Self-hosting notes
 
 - Traffic is outbound only: the instance calls `WARMBLY_CLOUD_URL` (default `https://api.warmbly.com`) over HTTPS, on port 443 or 8443, and only to a public address. Plain HTTP to `localhost` is accepted only when `APP_ENV` is `dev`. Nothing needs to reach the instance from the internet
-- The instance token is stored sealed with `CREDENTIALS_ENCRYPTION_KEY`. Rotating that key invalidates the stored token; reconnect afterwards
+- The instance token is stored sealed with `CREDENTIALS_ENCRYPTION_KEY`. Keep the old key in `CREDENTIALS_ENCRYPTION_READ_KEYS` when you rotate it: a token the instance can no longer open ends the connection, and it cannot be linked again
 - Brokered access tokens reach the worker through the backend's internal API (`/api/v1/internal/cloud-link/token/:id`), so workers keep needing only `ENCRYPTED_KEYS_BACKEND_URL` and `ENCRYPTED_KEYS_WORKER_TOKEN`. A worker that cannot reach the backend keeps sending from such mailboxes until its cached token expires, about an hour
-- Connections and enrollments are bound to this installation's encryption key, even when workspace-scoped, so they are not part of a [workspace export](/guides/workspace-export-import/). Reconnect after moving a workspace to a new instance
-- `INSTANCE_NAME` sets the name shown on the approval page; the hostname is used when unset. The name follows the workspace [naming rules](/api/error-codes/#name-refusals), so one that reads as a web address (a hostname, for example) shows as "Self-hosted instance"
+- Connections and enrollments are bound to this installation's encryption key, even when workspace-scoped, so they are not part of a [workspace export](./workspace-export-import.mdx). A workspace moved to a new instance leaves its connection behind, and the new instance cannot link
+- `INSTANCE_NAME` was the name an instance gave Warmbly Cloud when it linked, and is what the Cloud sign-in page and **Settings > Linked instances** still show. Changing it now changes nothing. The name follows the workspace [naming rules](../api/error-codes.mdx#name-refusals), so one that reads as a web address (a hostname, for example) shows as "Self-hosted instance"
 
 </Fold>
 
 ## Related guides
 
-- [Warmup](/guides/warmup/)
-- [Mailboxes](/guides/mailboxes/)
-- [Configuration reference](/development/configuration/)
+- [Warmup](./warmup.mdx)
+- [Mailboxes](./mailboxes.mdx)
+- [Configuration reference](../development/configuration.mdx)

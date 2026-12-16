@@ -24,6 +24,7 @@ import useFlipPlacement from "@/hooks/useFlipPlacement";
 import { useUserProfile } from "@/hooks/context/user";
 import useCampaigns from "@/lib/api/hooks/app/campaigns/useCampaigns";
 import useCustomFieldKeys from "@/lib/api/hooks/app/contacts/useCustomFieldKeys";
+import useContactFilterTypes from "@/lib/api/hooks/app/contacts/useContactFilterTypes";
 import { useSegments } from "@/lib/api/hooks/app/segments";
 import type MiniCampaign from "@/lib/api/models/app/campaigns/MiniCampaign";
 import type SearchContacts from "@/lib/api/models/app/contacts/SearchContacts";
@@ -39,10 +40,15 @@ type Setter = React.Dispatch<React.SetStateAction<SearchContacts>>;
 
 const FILTER_TYPES: { id: SearchContactsFilterType; label: string }[] = [
     { id: "contains", label: "contains" },
+    { id: "not_contains", label: "does not contain" },
     { id: "equal", label: "is" },
+    { id: "not_equal", label: "is not" },
     { id: "starts_with", label: "starts with" },
     { id: "ends_with", label: "ends with" },
 ];
+
+// Offered only when the backend lists them: an older backend reads an unknown type as "contains".
+const NEGATED_TYPES = new Set<SearchContactsFilterType>(["not_contains", "not_equal"]);
 
 const LEAD_STATUS: { id: LeadStatus; label: string }[] = [
     { id: "pending", label: "Queued" },
@@ -117,6 +123,7 @@ export default function FilterBar({
     const { user } = useUserProfile();
     const segments = useSegments();
     const customKeys = useCustomFieldKeys();
+    const filterTypes = useContactFilterTypes();
     const campaignCtx = !!activeCampaign;
 
     // Pills added from the menu stay visible while empty so the user can fill them.
@@ -278,6 +285,7 @@ export default function FilterBar({
                     setOpenKey={setOpenKey}
                     value={f}
                     keys={customKeys.data ?? []}
+                    supported={filterTypes.data}
                     onChange={(next) => setCustom(i, next)}
                     onRemove={() => removeCustom(i)}
                 />
@@ -728,6 +736,7 @@ function CustomPill({
     setOpenKey,
     value,
     keys,
+    supported,
     onChange,
     onRemove,
 }: {
@@ -736,6 +745,7 @@ function CustomPill({
     setOpenKey: (k: string | null) => void;
     value: SearchContactsFilter;
     keys: string[];
+    supported?: SearchContactsFilterType[];
     onChange: (next: SearchContactsFilter) => void;
     onRemove: () => void;
 }) {
@@ -782,7 +792,7 @@ function CustomPill({
                     <SelectMenu
                         value={value.type}
                         onChange={(v) => onChange({ ...value, type: v as SearchContactsFilterType })}
-                        options={FILTER_TYPES.map((t) => ({ value: t.id, label: t.label }))}
+                        options={FILTER_TYPES.filter((t) => !NEGATED_TYPES.has(t.id) || supported?.includes(t.id)).map((t) => ({ value: t.id, label: t.label }))}
                         fullWidth
                     />
                 </div>

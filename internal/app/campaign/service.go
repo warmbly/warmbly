@@ -39,8 +39,11 @@ type CampaignService interface {
 	// will go out today and every limit that decided it, derived through the
 	// scheduler's own gates. Read-only.
 	SendPlan(ctx context.Context, orgID uuid.UUID, campaignID string) (*models.CampaignSendPlan, *errx.Error)
-	// WorkspaceCapacity is what the workspace's active mailboxes can send
-	// today between them, under the same clamps. Read-only.
+	// LeadTimezones is where one of orgID's campaigns' leads are, by resolved
+	// timezone, for checking the schedule before launch. Read-only.
+	LeadTimezones(ctx context.Context, orgID uuid.UUID, campaignID string) (*models.CampaignLeadTimezones, *errx.Error)
+	// WorkspaceCapacity is what the workspace's running campaigns can send
+	// today between them, each mailbox under its campaign's clamps. Read-only.
 	WorkspaceCapacity(ctx context.Context, orgID uuid.UUID) (*models.WorkspaceSendCapacity, *errx.Error)
 	// StartSendPlanSnapshotter runs the background loop that re-walks every
 	// active campaign's send plan on an interval and stores it, so SendPlan
@@ -153,7 +156,46 @@ type campaignService struct {
 	planSnapshotRepo repository.CampaignSendPlanSnapshotRepository
 	// planMaxAge overrides sendPlanSnapshotMaxAge when set (nanoseconds).
 	planMaxAge atomic.Int64
+	// variants lists A/B variants so a start checks their copy too. Optional/nil-safe.
+	variants VariantLister
+	// limits resolves the organization's active-campaign ceiling; nil falls back to the hard cap.
+	limits LimitResolver
+	// creationCeiling is the instance-wide daily new-campaign ceiling; nil keeps the compiled default.
+	creationCeiling dailythrottle.CampaignCeiling
 }
+
+// CreationCeilingAware lets main attach the instance's daily new-campaign ceiling.
+type CreationCeilingAware interface {
+	WireCreationCeiling(c dailythrottle.CampaignCeiling)
+}
+
+// WireCreationCeiling makes create and duplicate read the operator's ceiling.
+func (s *campaignService) WireCreationCeiling(c dailythrottle.CampaignCeiling) { s.creationCeiling = c }
+
+// LimitResolver reads the limits the runtime enforces for an organization.
+type LimitResolver interface {
+	GetEffectiveLimits(ctx context.Context, orgID uuid.UUID) (*models.OrganizationLimits, *errx.Error)
+}
+
+// LimitsAware lets main attach the organization's effective limits.
+type LimitsAware interface {
+	WireLimits(l LimitResolver)
+}
+
+// WireLimits makes a start honour the organization's active-campaign limit, overrides included.
+func (s *campaignService) WireLimits(l LimitResolver) { s.limits = l }
+
+// VariantLister is the slice of the advanced-outreach repository Start reads.
+type VariantLister interface {
+	ListABVariants(ctx context.Context, campaignID uuid.UUID) ([]models.CampaignABVariant, error)
+}
+
+// VariantAware lets main hand the campaign service the variant lister.
+type VariantAware interface {
+	WireVariants(v VariantLister)
+}
+
+func (s *campaignService) WireVariants(v VariantLister) { s.variants = v }
 
 // SegmentCounter is the slice of the segment service Estimate needs.
 // Satisfied structurally by segment.Service.
@@ -232,7 +274,7 @@ func NewService(
 ) CampaignService {
 	return &campaignService{
 		planCache:          newReadCache[*models.CampaignSendPlan](15 * time.Second),
-		capacityCache:      newReadCache[*models.WorkspaceSendCapacity](60 * time.Second),
+		capacityCache:      newReadCache[*models.WorkspaceSendCapacity](30 * time.Second),
 		campaignRepository: campaignRepository,
 		taskRepo:           taskRepo,
 		emailRepo:          emailRepo,

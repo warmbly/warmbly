@@ -22,6 +22,24 @@ type AuthorizeRequest struct {
 	State               string
 	CodeChallenge       string
 	CodeChallengeMethod string
+	// LaunchCampaigns is the member's launch choice on the consent screen; nil takes the option's default.
+	LaunchCampaigns *bool
+}
+
+// LaunchScope is granted only through the consent screen's launch option, never by a self-registered client's request alone.
+const LaunchScope = models.APIPermSendCampaigns
+
+// LaunchOption is the consent screen's opt-in to let the client start and pause campaigns.
+type LaunchOption struct {
+	// Allowed is false when the member's role cannot launch campaigns, so the app cannot either.
+	Allowed bool `json:"allowed"`
+	// Default is the option's starting state: ticked for a registered app that asked for launch, unticked for a self-registered client.
+	Default bool `json:"default"`
+}
+
+// launchDefault is ticked for a registered app that asked for launch, whose request the consent screen lists.
+func launchDefault(app *models.OAuthApplication, requested uint64) bool {
+	return !app.DynamicallyRegistered && requested&LaunchScope != 0
 }
 
 // ConsentInfo is what the dashboard consent screen renders: who is asking, for
@@ -44,6 +62,8 @@ type ConsentInfo struct {
 	Verified bool `json:"verified"`
 	// SelfRegistered is a client that registered itself (RFC 7591), so nobody vouches for its name.
 	SelfRegistered bool `json:"self_registered"`
+	// LaunchCampaigns is the launch option and its default; nil when this client cannot be offered it.
+	LaunchCampaigns *LaunchOption `json:"launch_campaigns,omitempty"`
 }
 
 // TokenResponse is the /token success body (RFC 6749 §5.1).
@@ -66,10 +86,20 @@ type AccessClaims struct {
 	Member *models.OrganizationMember
 }
 
-// grantableScopes narrows a request to what an app may hold and the member's role covers.
-func grantableScopes(requested, roleCap uint64) (granted, withheld uint64) {
-	granted = requested & roleCap & models.AppGrantableScopes
-	return granted, requested &^ granted
+// launchOffered reports whether consent may offer the launch opt-in: a self-registered client, or an app that asked for it.
+func launchOffered(app *models.OAuthApplication, requested uint64) bool {
+	return app.DynamicallyRegistered || requested&LaunchScope != 0
+}
+
+// grantableScopes narrows a request to what an app may hold and the member's role covers, adding launch only when chosen.
+func grantableScopes(app *models.OAuthApplication, requested, roleCap uint64, launch bool) (granted, withheld uint64) {
+	base := requested &^ LaunchScope
+	granted = base & roleCap & models.AppGrantableScopes
+	withheld = base &^ granted
+	if launch && launchOffered(app, requested) && roleCap&LaunchScope != 0 {
+		granted |= LaunchScope
+	}
+	return granted, withheld
 }
 
 // AuthorizeDetails validates the authorize request and returns consent info for
@@ -79,8 +109,12 @@ func (s *Service) AuthorizeDetails(ctx context.Context, roleCap uint64, req Auth
 	if err != nil {
 		return nil, err
 	}
-	granted, withheld := grantableScopes(requested, roleCap)
-	if granted == 0 {
+	granted, withheld := grantableScopes(app, requested, roleCap, false)
+	var launch *LaunchOption
+	if launchOffered(app, requested) {
+		launch = &LaunchOption{Allowed: roleCap&LaunchScope != 0, Default: launchDefault(app, requested)}
+	}
+	if granted == 0 && (launch == nil || !launch.Allowed) {
 		return nil, errNothingGrantable()
 	}
 	// Rows written before the website rule existed are re-checked on the way out.
@@ -98,17 +132,18 @@ func (s *Service) AuthorizeDetails(ctx context.Context, roleCap uint64, req Auth
 		verified = featured
 	}
 	return &ConsentInfo{
-		ClientID:       app.ClientID,
-		Name:           name,
-		Description:    app.Description,
-		LogoURL:        app.LogoURL,
-		WebsiteURL:     website,
-		RedirectURI:    req.RedirectURI,
-		Scopes:         ScopeList(granted),
-		WithheldScopes: ScopeList(withheld),
-		State:          req.State,
-		Verified:       verified,
-		SelfRegistered: app.DynamicallyRegistered,
+		ClientID:        app.ClientID,
+		Name:            name,
+		Description:     app.Description,
+		LogoURL:         app.LogoURL,
+		WebsiteURL:      website,
+		RedirectURI:     req.RedirectURI,
+		Scopes:          ScopeList(granted),
+		WithheldScopes:  ScopeList(withheld),
+		State:           req.State,
+		Verified:        verified,
+		SelfRegistered:  app.DynamicallyRegistered,
+		LaunchCampaigns: launch,
 	}, nil
 }
 
@@ -120,7 +155,11 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	if err != nil {
 		return "", err
 	}
-	scopes, _ := grantableScopes(requested, roleCap)
+	launch := launchDefault(app, requested)
+	if req.LaunchCampaigns != nil {
+		launch = *req.LaunchCampaigns
+	}
+	scopes, _ := grantableScopes(app, requested, roleCap, launch)
 	if scopes == 0 {
 		return "", errNothingGrantable()
 	}
@@ -215,11 +254,29 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 	if ac.CodeChallenge != "" && !verifyPKCE(codeVerifier, ac.CodeChallenge) {
 		return nil, errInvalidGrant("PKCE verification failed")
 	}
-	return s.issueGrant(ctx, app.ID, ac.OrganizationID, ac.UserID, ac.Scopes)
+	resp, err := s.issueGrant(ctx, app.ID, ac.OrganizationID, ac.UserID, ac.Scopes)
+	if err != nil || ac.Scopes&LaunchScope == 0 {
+		return resp, err
+	}
+	// A launch withdrawal clears codes before grants, so re-reading the code after storing the grant closes the race.
+	now, rerr := s.repo.AuthorizationCodeScopes(ctx, ac.ID)
+	if rerr != nil {
+		// The tokens are never handed out, so the stored grant is unusable.
+		return nil, errServer("could not store grant")
+	}
+	if now&LaunchScope == 0 {
+		// Only this exchange's grant: a newer approval of the app keeps what the member chose then.
+		if derr := s.repo.DropGrantScopesByAccessHash(ctx, hashToken(resp.AccessToken), LaunchScope); derr != nil {
+			return nil, errServer("could not store grant")
+		}
+		resp.Scope = ScopeString(ac.Scopes &^ LaunchScope)
+	}
+	return resp, nil
 }
 
 // RefreshToken handles grant_type=refresh_token with rotation: the presented
-// refresh token is consumed and a fresh access+refresh pair issued.
+// refresh token is consumed and a fresh access+refresh pair issued. Within
+// OAuthRefreshReuseGrace the replaced token answers with that same pair.
 func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refreshToken string) (*TokenResponse, error) {
 	app, err := s.authenticateClient(ctx, clientID, clientSecret)
 	if err != nil {
@@ -230,8 +287,12 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 		return nil, errServer("token lookup failed")
 	}
 	if g == nil {
-		// A refresh token the grant already rotated away from was replayed: end the grant (RFC 9700 4.14.2).
-		if revoked, rerr := s.repo.RevokeGrantByPreviousRefresh(ctx, app.ID, hashToken(refreshToken)); rerr == nil && revoked {
+		if resp, rerr := s.replayRotation(ctx, app.ID, refreshToken); resp != nil || rerr != nil {
+			return resp, rerr
+		}
+		// A refresh token the grant rotated away from was replayed after the grace: end the grant (RFC 9700 4.14.2).
+		if revoked, rerr := s.repo.RevokeGrantByPreviousRefresh(ctx, app.ID, hashToken(refreshToken)); rerr == nil && len(revoked) > 0 {
+			s.auditRevoked(ctx, revoked, models.OAuthRevokedRefreshReuse)
 			s.ReconcileAppEndpoints(ctx, app.ID)
 		}
 		return nil, errInvalidGrant("invalid refresh token")
@@ -256,13 +317,22 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 	}
 	accessExp := time.Now().UTC().Add(models.OAuthAccessTokenTTL)
 	refreshExp := time.Now().UTC().Add(models.OAuthRefreshTokenTTL)
-	rotated, err := s.repo.RotateGrantTokens(ctx, g.ID, g.RefreshTokenHash, hashToken(access), hashToken(refresh), accessExp, &refreshExp)
+	sealed, err := sealReplay(g.ID, refreshToken, replayPair{Access: access, Refresh: refresh})
+	if err != nil {
+		return nil, errServer("could not mint token")
+	}
+	rotated, err := s.repo.RotateGrantTokens(ctx, g.ID, g.RefreshTokenHash, hashToken(access), hashToken(refresh), sealed, accessExp, &refreshExp)
 	if err != nil {
 		return nil, errServer("could not rotate token")
 	}
 	if !rotated {
-		// A refresh token presented twice ends the grant (RFC 9700 4.14.2).
-		if rerr := s.repo.RevokeGrant(ctx, g.ID); rerr == nil {
+		// A concurrent refresh of the same token won the swap: answer with the pair it issued.
+		if resp, rerr := s.replayRotation(ctx, app.ID, refreshToken); resp != nil || rerr != nil {
+			return resp, rerr
+		}
+		// A refresh token presented twice outside the grace ends the grant (RFC 9700 4.14.2).
+		if revoked, rerr := s.repo.RevokeGrant(ctx, g.ID, models.OAuthRevokedRefreshReuse); rerr == nil && revoked != nil {
+			s.auditRevoked(ctx, []models.OAuthRevokedGrant{*revoked}, models.OAuthRevokedRefreshReuse)
 			s.ReconcileAppEndpoints(ctx, g.ApplicationID)
 		}
 		return nil, errInvalidGrant("invalid refresh token")
@@ -283,9 +353,11 @@ func (s *Service) RevokeToken(ctx context.Context, clientID, clientSecret, token
 	if err != nil {
 		return err
 	}
-	if err := s.repo.RevokeGrantByTokenHash(ctx, app.ID, hashToken(token)); err != nil {
+	revoked, err := s.repo.RevokeGrantByTokenHash(ctx, app.ID, hashToken(token))
+	if err != nil {
 		return err
 	}
+	s.auditRevoked(ctx, revoked, models.OAuthRevokedByClient)
 	// The org may have lost its last grant — reconcile removes its app endpoint.
 	s.ReconcileAppEndpoints(ctx, app.ID)
 	return nil

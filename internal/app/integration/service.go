@@ -111,6 +111,8 @@ type Service interface {
 	// publisher post-construction (they depend on services built after this one).
 	SetNativeActions(n NativeActions)
 	SetPublisher(p *pubsub.StreamingPublisher)
+	// SetEvents wires the webhook dispatcher that announces automation.run.
+	SetEvents(e EventDispatcher)
 	// SetAI wires the LLM provider + credit ledger the AI automation nodes
 	// (ai_step / ai_switch) use. Both may be nil (AI steps then fail with a clear
 	// "not available" error); the provider is nil when no AI_PROVIDER is
@@ -258,6 +260,12 @@ type SlackInstallHook interface {
 	SlackInstalled(ctx context.Context, conn *models.IntegrationConnection, slackUserID string, userID uuid.UUID)
 }
 
+// EventDispatcher delivers a platform event to customer webhooks. Satisfied by
+// webhook.Service.
+type EventDispatcher interface {
+	Dispatch(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) (uuid.UUID, error)
+}
+
 type service struct {
 	refresh    singleflight.Group
 	crmMode    func(ctx context.Context, orgID uuid.UUID) models.CRMProvider
@@ -271,6 +279,7 @@ type service struct {
 	aiSearch   generation.SearchClient
 	salesforce SalesforceBridge
 	slackHook  SlackInstallHook
+	events     EventDispatcher
 
 	checkMu sync.RWMutex
 	checks  map[models.IntegrationProvider]CredentialCheck
@@ -294,6 +303,7 @@ func NewService(repo repository.IntegrationRepository, cipherSvc cipher.CipherSe
 
 func (s *service) SetNativeActions(n NativeActions)          { s.native = n }
 func (s *service) SetPublisher(p *pubsub.StreamingPublisher) { s.publisher = p }
+func (s *service) SetEvents(e EventDispatcher)               { s.events = e }
 func (s *service) SetAI(p generation.Provider, c credits.CreditService) {
 	s.aiProvider = p
 	s.credits = c
@@ -401,11 +411,14 @@ func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider
 		}
 	}
 
-	var inboundSecret string
+	var inboundSecret, inboundSealed string
 	var err error
 	if mintsInboundURL(provider) {
 		inboundSecret, err = generateInboundSecret(provider)
 		if err != nil {
+			return nil, err
+		}
+		if inboundSealed, err = s.seal(ctx, orgID, inboundSecret); err != nil {
 			return nil, err
 		}
 	}
@@ -458,9 +471,10 @@ func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider
 	}
 
 	if err := s.repo.UpsertConnection(ctx, &repository.ConnectionWrite{
-		Conn:            conn,
-		ConfigEncrypted: configEnc,
-		InboundSecret:   inboundSecret,
+		Conn:                conn,
+		ConfigEncrypted:     configEnc,
+		InboundSecret:       inboundSecret,
+		InboundSecretSealed: inboundSealed,
 	}); err != nil {
 		return nil, err
 	}
@@ -559,7 +573,7 @@ func (s *service) OAuthReturnOrigin(ctx context.Context, state string) string {
 	if origin == "" {
 		return config.PrimaryDashboardOrigin()
 	}
-	return config.DashboardOrigin(origin)
+	return config.TrustedOrigin(origin)
 }
 
 func (s *service) OAuthFinish(ctx context.Context, userID uuid.UUID, code, state string, authorize func(ctx context.Context, orgID uuid.UUID) error) (*models.IntegrationConnection, error) {
@@ -764,7 +778,11 @@ func (s *service) RotateInboundSecret(ctx context.Context, orgID, id uuid.UUID) 
 	if err != nil {
 		return "", err
 	}
-	if err := s.repo.SetInboundSecret(ctx, orgID, id, secret); err != nil {
+	sealed, err := s.seal(ctx, orgID, secret)
+	if err != nil {
+		return "", err
+	}
+	if err := s.repo.SetInboundSecret(ctx, orgID, id, secret, sealed); err != nil {
 		return "", err
 	}
 	return BuildInboundURL(conn.Provider, secret), nil
@@ -1596,6 +1614,59 @@ func (s *service) StartSigningSecretMigration(ctx context.Context) {
 	}
 }
 
+// inboundSealingInterval paces the sweep that seals inbound secrets a writer stored without a sealed copy.
+const inboundSealingInterval = 10 * time.Minute
+
+// StartInboundSecretSealing seals every inbound URL secret that has no sealed
+// copy, then repeats, so rows written by a previous release mid-rollout are sealed too.
+func (s *service) StartInboundSecretSealing(ctx context.Context) {
+	for {
+		if _, err := s.SealInboundSecrets(ctx); err != nil && ctx.Err() == nil {
+			log.Warn().Err(err).Msg("integration: sealing inbound secrets failed")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(inboundSealingInterval):
+		}
+	}
+}
+
+// SealInboundSecrets runs one resumable pass of the inbound secret sealing and reports how many rows it sealed.
+func (s *service) SealInboundSecrets(ctx context.Context) (int, error) {
+	var cursor uuid.UUID
+	sealedRows := 0
+	for {
+		batch, err := s.repo.ListUnsealedInboundSecrets(ctx, cursor, 100)
+		if err != nil {
+			return sealedRows, err
+		}
+		if len(batch) == 0 {
+			return sealedRows, nil
+		}
+		for _, u := range batch {
+			cursor = u.ID
+			sealed, err := s.seal(ctx, u.OrganizationID, u.Secret)
+			if err != nil {
+				log.Warn().Err(err).Str("connection_id", u.ID.String()).Msg("integration: sealing inbound secret failed")
+				continue
+			}
+			ok, err := s.repo.SealInboundSecret(ctx, u.ID, u.Secret, sealed)
+			if err != nil {
+				return sealedRows, err
+			}
+			if ok {
+				sealedRows++
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return sealedRows, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // SendTestEvent fires a synthetic event through the connection's notify/webhook
 // automations (Slack, Discord, generic webhook), reusing the real delivery path
 // so signing + payload shape match production. CRM-upsert automations are
@@ -1830,10 +1901,12 @@ func buildDisplayFields(provider models.IntegrationProvider, config map[string]a
 		pick("server")
 	case models.IntegrationZapier, models.IntegrationMake, models.IntegrationN8N:
 		// Outbound-via-Warmbly-API providers: minimal display fields.
-	case models.IntegrationMillionVerifier, models.IntegrationCleanMyList:
+	case models.IntegrationMillionVerifier, models.IntegrationCleanMyList, models.IntegrationMailVeri:
 		// Credits are filled in at connect time from the provider.
 	case models.IntegrationApollo:
 		// The account the key acts as is filled in by the credential check.
+	case models.IntegrationGooglePlaces, models.IntegrationFoursquare, models.IntegrationOutscraper, models.IntegrationJina:
+		// A key and nothing to show beyond the connection itself.
 	case models.IntegrationClay:
 		if raw, ok := config["webhook_url"].(string); ok && raw != "" {
 			df["webhook_host"] = urlHost(raw)
@@ -1848,6 +1921,8 @@ func verificationClient(provider models.IntegrationProvider, key string) (emailv
 		return emailverify.NewMillionVerifier(key, ""), nil
 	case models.IntegrationCleanMyList:
 		return emailverify.NewCleanMyList(key, ""), nil
+	case models.IntegrationMailVeri:
+		return emailverify.NewMailVeri(key, ""), nil
 	default:
 		return nil, fmt.Errorf("%s does not verify addresses", provider)
 	}

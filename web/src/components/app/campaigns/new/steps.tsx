@@ -40,6 +40,7 @@ import {
     newEmail,
     plural,
     scheduledDate,
+    stopRulePhrase,
     trackingSummary,
     writtenEmails,
     type Draft,
@@ -50,6 +51,8 @@ import EstimateTimeline from "./EstimateTimeline";
 import { BottleneckNote, FinishSooner, MailboxMix, SenderList, WarmupNote } from "./EstimateInsights";
 import { estimateHeadline, paceLabel, rampStart } from "./estimateText";
 import { htmlToPlain } from "@/components/app/campaigns/sequences/emailPreview";
+import RampUpChoice from "@/components/app/campaigns/RampUpChoice";
+import { rampUpMode, rampUpSummary } from "@/components/app/campaigns/rampUp";
 
 export type EstimateState = {
     data: CampaignEstimateResult | undefined;
@@ -311,6 +314,8 @@ function EmailsEditor({
         setSelected(1);
     };
     const totalDays = draft.emails.slice(1).reduce((n, e) => n + Math.max(0, e.wait_after), 0);
+    const stopsFor = stopRulePhrase(draft, "replies", "books a meeting");
+    const notYet = stopRulePhrase(draft, "replied", "booked a meeting");
 
     return (
         <div>
@@ -385,7 +390,7 @@ function EmailsEditor({
                 {draft.emails.length > 1 && (
                     <p className="mt-2 ml-1 text-[11px] text-slate-400">
                         {plural(draft.emails.length, "email")} over {plural(totalDays, "day")}
-                        {draft.stopOnReply ? ", stopping for anyone who replies." : "."}
+                        {stopsFor ? `, stopping for anyone who ${stopsFor}.` : "."}
                     </p>
                 )}
             </div>
@@ -402,7 +407,7 @@ function EmailsEditor({
                     />
                     <span>
                         day{email.wait_after === 1 ? "" : "s"} after the previous email
-                        {draft.stopOnReply ? ", if they have not replied" : ""}.
+                        {notYet ? `, if they have not ${notYet}` : ""}.
                     </span>
                     <button
                         type="button"
@@ -570,6 +575,16 @@ export function ScheduleStep({
                 </div>
 
                 <div>
+                    <SectionLabel right={<span className="text-[11px] text-slate-500">{rampUpSummary(draft.rampUp)}</span>}>
+                        Ramp-up
+                    </SectionLabel>
+                    <RampUpChoice
+                        value={draft.rampUp}
+                        onChange={(p) => patch((d) => ({ rampUp: { ...d.rampUp, ...p } }))}
+                    />
+                </div>
+
+                <div>
                     <button
                         type="button"
                         onClick={() => setMore((v) => !v)}
@@ -596,6 +611,12 @@ export function ScheduleStep({
                                         description="End the follow-ups for a lead once they respond."
                                         value={draft.stopOnReply}
                                         onChange={(v) => patch({ stopOnReply: v })}
+                                    />
+                                    <SwitchRow
+                                        label="Stop on meeting booked"
+                                        description="End the follow-ups for a lead once they book a meeting, even without a reply."
+                                        value={draft.stopOnMeeting}
+                                        onChange={(v) => patch({ stopOnMeeting: v })}
                                     />
                                     <SwitchRow
                                         label="Track opens"
@@ -632,6 +653,22 @@ export function ScheduleStep({
 }
 
 // Review -------------------------------------------------------------------
+
+// How the senders' daily volume grows, for the review's Senders row.
+function senderPace(draft: Draft, replyStart: number | null): string {
+    const r = draft.rampUp;
+    switch (rampUpMode(r)) {
+        case "schedule": {
+            const top = Math.min(r.ramp_ceiling, draft.dailyLimit);
+            return r.ramp_start < top ? `${r.ramp_start}/day each to start, +${r.ramp_increment} a day up to ${top}` : `up to ${top}/day each`;
+        }
+        case "replies":
+            if (replyStart !== null && replyStart < draft.dailyLimit) return `${replyStart}/day each to start, up to ${draft.dailyLimit} as leads reply`;
+            return `up to ${draft.dailyLimit}/day each`;
+        default:
+            return `up to ${draft.dailyLimit}/day each from day one`;
+    }
+}
 
 export type LaunchBlock = string | null;
 
@@ -706,7 +743,7 @@ export function ReviewStep({
             value: e
                 ? e.mailboxes === 0
                     ? "No active mailbox"
-                    : `${plural(e.mailboxes, "mailbox", "mailboxes")}, ${start !== null && start < draft.dailyLimit ? `${start}/day each to start, up to ${draft.dailyLimit} as leads reply` : `up to ${draft.dailyLimit}/day each`}${e.held > 0 ? ` (${e.held} held)` : ""}`
+                    : `${plural(e.mailboxes, "mailbox", "mailboxes")}, ${senderPace(draft, start)}${e.held > 0 ? ` (${e.held} held)` : ""}`
                 : "…",
             warn: !!e && (e.mailboxes === 0 || e.held > 0),
         },

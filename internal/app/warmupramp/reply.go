@@ -10,22 +10,37 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
-// ReplyShareWindowDays is how many UTC days of warmup sends a mailbox's reply share is read over.
-const ReplyShareWindowDays = 7
+// ReplyShareWindowDays is how many UTC days of warmup sends a mailbox's reply share is read over; one day carries no shortfall or surplus past midnight to echo back later as a burst or a drought.
+const ReplyShareWindowDays = 1
 
-// ReplyDeficit is how many replies a mailbox owes, counting its next send, for
-// replies to be target percent of its warmup sends; zero or less is at or ahead.
-func ReplyDeficit(target, sent, replied int) float64 {
-	if target <= 0 {
+// ReplyShareFloor is the least share of warmup sends that answer received mail
+// while replies are on: providers junk a reply about half as often as a new thread.
+const ReplyShareFloor = 50
+
+// ReplyTarget is the reply share a mailbox aims for: its setting, raised to
+// ReplyShareFloor, and zero when the owner turned replies off.
+func ReplyTarget(setting int) int {
+	if setting <= 0 {
 		return 0
 	}
-	return float64(min(target, 100))/100*float64(sent+1) - float64(replied)
+	return min(max(setting, ReplyShareFloor), 100)
 }
 
-// ReplyDue reports whether the next send should be a reply. roll is uniform in
-// [0,1), so a fractional deficit is a chance and a whole one is certain.
-func ReplyDue(deficit, roll float64) bool {
-	return deficit >= 1 || (deficit > 0 && roll < deficit)
+// ReplyDue reports whether a reply as the next send leaves the share no farther from target than a new thread.
+func ReplyDue(setting, sent, replied int) bool {
+	target := ReplyTarget(setting)
+	if target <= 0 {
+		return false
+	}
+	return float64(replied)+0.5 < float64(target)/100*float64(sent+1)
+}
+
+// ReplyChance is the chance the next plain send answers owed mail: half again the target while a reply is due, else zero.
+func ReplyChance(setting, sent, replied int) float64 {
+	if !ReplyDue(setting, sent, replied) {
+		return 0
+	}
+	return min(1.5*float64(ReplyTarget(setting))/100, 1)
 }
 
 // RecoverySignals are the reads that decide whether a sender gets recovery

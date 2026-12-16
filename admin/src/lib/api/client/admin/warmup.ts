@@ -9,6 +9,7 @@ import type {
     WarmupAppealsResult,
     WarmupPoolHealthSummary,
     WarmupPoolInfo,
+    WarmupTiers,
 } from "@/lib/api/models/admin";
 
 export function getWarmupHealthSummary(): Promise<WarmupPoolHealthSummary> {
@@ -27,6 +28,15 @@ export function listWarmupPools(): Promise<WarmupPoolInfo[]> {
         url: "/admin/warmup/pools",
         authorization: true,
     }).then((r) => r.pools ?? []);
+}
+
+export function getWarmupTiers(): Promise<WarmupTiers> {
+    // Nil slices encode as null; default both lists so the page can map them.
+    return Request<{ since: string; tiers: WarmupTiers["tiers"] | null; flows: WarmupTiers["flows"] | null }>({
+        method: "GET",
+        url: "/admin/warmup/tiers",
+        authorization: true,
+    }).then((r) => ({ since: r.since, tiers: r.tiers ?? [], flows: r.flows ?? [] }));
 }
 
 export function listBlockedWarmupAccounts(

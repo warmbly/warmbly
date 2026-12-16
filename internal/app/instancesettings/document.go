@@ -46,6 +46,10 @@ type Sync struct {
 	// DailyMessagesPerOrg caps new plus backfilled messages stored across one
 	// organization per UTC day.
 	DailyMessagesPerOrg int `json:"daily_messages_per_org"`
+	// FullCheckMinMinutes and FullCheckMaxMinutes bound how often a mailbox
+	// gets a full check; the interval grows with mailboxes held against the plan.
+	FullCheckMinMinutes int `json:"full_check_min_minutes"`
+	FullCheckMaxMinutes int `json:"full_check_max_minutes"`
 }
 
 // Retention holds how long event-level history is kept. Every window here
@@ -75,6 +79,12 @@ type Retention struct {
 	// receipts, tampering and spam reports) are kept. The daily warmup
 	// statistics behind the analytics are separate and never pruned.
 	WarmupEventDays int `json:"warmup_event_days"`
+	// CampaignLogDays is how long a campaign's activity feed keeps an entry; 0 keeps every entry.
+	CampaignLogDays int `json:"campaign_log_days"`
+	// NotificationDays is how long in-app notifications are kept, read or not; 0 keeps them all.
+	NotificationDays int `json:"notification_days"`
+	// WebhookDeliveryDays is how long a settled webhook delivery stays in its endpoint's log; 0 keeps them all.
+	WebhookDeliveryDays int `json:"webhook_delivery_days"`
 }
 
 // Tracking holds the engagement-classification windows. Zero means "compiled
@@ -187,6 +197,42 @@ type Deliverability struct {
 	AuthGraceHours int `json:"auth_grace_hours"`
 }
 
+// MailboxSignin holds how mailboxes change the way they sign in.
+type MailboxSignin struct {
+	// AutoVendorReconnect has an inbox vendor that can sign in for Warmbly reconnect its Google mailboxes
+	// that lack full mail access, with no click. Off leaves the reconnect to a member.
+	AutoVendorReconnect bool `json:"auto_vendor_reconnect"`
+}
+
+// Campaigns holds the campaign creation knobs.
+type Campaigns struct {
+	// DailyNewPerOrg caps campaigns one organization may create per UTC day,
+	// duplicates and cross-workspace copies included. Instance-wide on purpose:
+	// no organization override raises it. Zero resolves to the compiled default.
+	DailyNewPerOrg int `json:"daily_new_per_org"`
+}
+
+// DefaultCampaigns is the compiled campaign creation ceiling.
+func DefaultCampaigns() Campaigns {
+	return Campaigns{DailyNewPerOrg: config.DailyThrottleNewCampaigns}
+}
+
+// Normalize clamps the ceiling; zero and negative resolve to the compiled
+// default, so a document written before this section existed keeps 20.
+func (c *Campaigns) Normalize() {
+	if c.DailyNewPerOrg <= 0 {
+		c.DailyNewPerOrg = config.DailyThrottleNewCampaigns
+	}
+	c.DailyNewPerOrg = min(c.DailyNewPerOrg, config.DailyThrottleNewCampaignsMax)
+}
+
+// Warmup holds the warmup pool switches.
+type Warmup struct {
+	// PremiumPoolEnabled opens the Premium pool: its admission sweep runs and workspaces may buy a size.
+	// Off, every mailbox warms in its plan's pool and Premium pool members return to the Regular pool.
+	PremiumPoolEnabled bool `json:"premium_pool_enabled"`
+}
+
 // Placement holds the inbox placement test knobs.
 type Placement struct {
 	// TestsPerMonthTrial and TestsPerMonthPaid are how many tests one workspace
@@ -292,11 +338,16 @@ type Document struct {
 	Invitations    Invitations    `json:"invitations"`
 	Access         Access         `json:"access"`
 	Sync           Sync           `json:"sync"`
+	Campaigns      Campaigns      `json:"campaigns"`
 	Retention      Retention      `json:"retention"`
 	Tracking       Tracking       `json:"tracking"`
 	Deliverability Deliverability `json:"deliverability"`
 	Placement      Placement      `json:"placement"`
 	Notifications  Notifications  `json:"notifications"`
+	MailboxSignin  MailboxSignin  `json:"mailbox_signin"`
+	Warmup         Warmup         `json:"warmup"`
+	Usage          Usage          `json:"usage"`
+	Store          StoreRetail    `json:"store"`
 }
 
 // Defaults is the document a fresh instance behaves as if it had.
@@ -310,10 +361,15 @@ func Defaults() Document {
 			AllowInvitedSignup: true,
 		},
 		Sync:           DefaultSync(),
+		Campaigns:      DefaultCampaigns(),
 		Retention:      DefaultRetention(),
 		Tracking:       DefaultTracking(),
 		Deliverability: DefaultDeliverability(),
 		Placement:      DefaultPlacement(),
+		MailboxSignin:  MailboxSignin{AutoVendorReconnect: true},
+		Warmup:         Warmup{PremiumPoolEnabled: true},
+		Usage:          DefaultUsage(),
+		Store:          DefaultStoreRetail(),
 	}
 }
 
@@ -335,6 +391,8 @@ func DefaultSync() Sync {
 		BackfillMessages:        config.SyncBackfillMessagesDefault,
 		DailyMessagesPerMailbox: config.SyncDailyMessagesMailboxDefault,
 		DailyMessagesPerOrg:     config.SyncDailyMessagesOrgDefault,
+		FullCheckMinMinutes:     config.SyncFullCheckMinMinutesDefault,
+		FullCheckMaxMinutes:     config.SyncFullCheckMaxMinutesDefault,
 	}
 }
 
@@ -346,6 +404,9 @@ func DefaultRetention() Retention {
 		AuditLogDays:        config.AuditLogRetentionDaysDefault,
 		WarmupMailDays:      config.WarmupMailRetentionDaysDefault,
 		WarmupEventDays:     config.WarmupEventRetentionDaysDefault,
+		CampaignLogDays:     config.CampaignLogRetentionDaysDefault,
+		NotificationDays:    config.NotificationRetentionDaysDefault,
+		WebhookDeliveryDays: config.WebhookDeliveryRetentionDaysDefault,
 	}
 }
 
@@ -374,6 +435,16 @@ func (r *Retention) Normalize() {
 	// the thirty-day health bands that read them.
 	r.WarmupMailDays = clamp(r.WarmupMailDays, config.WarmupMailRetentionDaysDefault, config.WarmupMailRetentionDaysMin)
 	r.WarmupEventDays = clamp(r.WarmupEventDays, config.WarmupEventRetentionDaysDefault, config.WarmupEventRetentionDaysMin)
+	// The feed windows treat 0 as keep everything, which is also their default.
+	optional := func(v int) int {
+		if v <= 0 {
+			return 0
+		}
+		return clamp(v, 0, config.RetentionDaysMin)
+	}
+	r.CampaignLogDays = optional(r.CampaignLogDays)
+	r.NotificationDays = optional(r.NotificationDays)
+	r.WebhookDeliveryDays = optional(r.WebhookDeliveryDays)
 }
 
 // Normalize clamps a document into its accepted range. It is applied on read
@@ -389,11 +460,14 @@ func (d *Document) Normalize() {
 		d.Invitations.TTLHours = TTLHoursMax
 	}
 	d.Sync.Normalize()
+	d.Campaigns.Normalize()
 	d.Retention.Normalize()
 	d.Tracking.Normalize()
 	d.Deliverability.Normalize()
 	d.Placement.Normalize()
 	d.Notifications.Normalize()
+	d.Usage.Normalize()
+	d.Store.Normalize()
 }
 
 // Normalize clamps the grace window. Zero and negative resolve to the compiled
@@ -434,6 +508,26 @@ func (s *Sync) Normalize() {
 	s.BackfillMessages = clamp(s.BackfillMessages, config.SyncBackfillMessagesDefault, config.SyncBackfillMessagesMax)
 	s.DailyMessagesPerMailbox = clamp(s.DailyMessagesPerMailbox, config.SyncDailyMessagesMailboxDefault, config.SyncDailyMessagesMailboxMax)
 	s.DailyMessagesPerOrg = clamp(s.DailyMessagesPerOrg, config.SyncDailyMessagesOrgDefault, config.SyncDailyMessagesOrgMax)
+	s.FullCheckMinMinutes = max(clamp(s.FullCheckMinMinutes, config.SyncFullCheckMinMinutesDefault, config.SyncFullCheckMinutesCeiling), config.SyncFullCheckMinutesFloor)
+	s.FullCheckMaxMinutes = max(clamp(s.FullCheckMaxMinutes, config.SyncFullCheckMaxMinutesDefault, config.SyncFullCheckMinutesCeiling), config.SyncFullCheckMinutesFloor)
+	// A maximum below the minimum is raised to it.
+	s.FullCheckMaxMinutes = max(s.FullCheckMaxMinutes, s.FullCheckMinMinutes)
+}
+
+// FullCheckInterval is how often a workspace's mailboxes get a full check:
+// the maximum scaled by mailboxes used over the plan's allowance, within the
+// bounds. An unlimited workspace (nil) or one with no mailboxes gets the
+// minimum; one holding mailboxes on a zero allowance gets the maximum.
+func (s Sync) FullCheckInterval(used int, allowance *int) time.Duration {
+	lo := time.Duration(s.FullCheckMinMinutes) * time.Minute
+	hi := time.Duration(s.FullCheckMaxMinutes) * time.Minute
+	if allowance == nil || used <= 0 {
+		return lo
+	}
+	if *allowance <= 0 {
+		return hi
+	}
+	return min(max(hi*time.Duration(used)/time.Duration(*allowance), lo), hi)
 }
 
 // TTL is the invitation lifetime as a duration.
@@ -456,13 +550,21 @@ type Patch struct {
 		BackfillMessages        *int `json:"backfill_messages"`
 		DailyMessagesPerMailbox *int `json:"daily_messages_per_mailbox"`
 		DailyMessagesPerOrg     *int `json:"daily_messages_per_org"`
+		FullCheckMinMinutes     *int `json:"full_check_min_minutes"`
+		FullCheckMaxMinutes     *int `json:"full_check_max_minutes"`
 	} `json:"sync"`
+	Campaigns *struct {
+		DailyNewPerOrg *int `json:"daily_new_per_org"`
+	} `json:"campaigns"`
 	Retention *struct {
 		EngagementEventDays *int `json:"engagement_event_days"`
 		FormEventDays       *int `json:"form_event_days"`
 		AuditLogDays        *int `json:"audit_log_days"`
 		WarmupMailDays      *int `json:"warmup_mail_days"`
 		WarmupEventDays     *int `json:"warmup_event_days"`
+		CampaignLogDays     *int `json:"campaign_log_days"`
+		NotificationDays    *int `json:"notification_days"`
+		WebhookDeliveryDays *int `json:"webhook_delivery_days"`
 	} `json:"retention"`
 	Tracking *struct {
 		MachineWindowOpenSeconds     *int `json:"machine_window_open_seconds"`
@@ -491,6 +593,29 @@ type Patch struct {
 	Notifications *struct {
 		Channels *[]NotifyChannel `json:"channels"`
 	} `json:"notifications"`
+	MailboxSignin *struct {
+		AutoVendorReconnect *bool `json:"auto_vendor_reconnect"`
+	} `json:"mailbox_signin"`
+	Warmup *struct {
+		PremiumPoolEnabled *bool `json:"premium_pool_enabled"`
+	} `json:"warmup"`
+	// Models and Units replace the whole list or map when present.
+	Usage *struct {
+		MarkupPercent *int                `json:"markup_percent"`
+		Models        *[]ModelPrice       `json:"models"`
+		Units         *map[string]float64 `json:"units"`
+	} `json:"usage"`
+	Store *struct {
+		MailboxMonthlyMicros      *int64 `json:"mailbox_monthly_micros"`
+		DomainMarkupPercent       *int   `json:"domain_markup_percent"`
+		DomainMarkupFixedMicros   *int64 `json:"domain_markup_fixed_micros"`
+		MailboxBillLeadDays       *int   `json:"mailbox_bill_lead_days"`
+		MinCardChargeMicros       *int64 `json:"min_card_charge_micros"`
+		SalesPaused               *bool  `json:"sales_paused"`
+		SocialSeatMonthlyMicros   *int64 `json:"social_seat_monthly_micros"`
+		SocialSeatAgencyMicros    *int64 `json:"social_seat_agency_micros"`
+		SocialSeatAgencyProMicros *int64 `json:"social_seat_agency_pro_micros"`
+	} `json:"store"`
 }
 
 // Apply merges a patch onto a document.
@@ -524,6 +649,15 @@ func (p Patch) Apply(doc Document) Document {
 		if p.Sync.DailyMessagesPerOrg != nil {
 			doc.Sync.DailyMessagesPerOrg = *p.Sync.DailyMessagesPerOrg
 		}
+		if p.Sync.FullCheckMinMinutes != nil {
+			doc.Sync.FullCheckMinMinutes = *p.Sync.FullCheckMinMinutes
+		}
+		if p.Sync.FullCheckMaxMinutes != nil {
+			doc.Sync.FullCheckMaxMinutes = *p.Sync.FullCheckMaxMinutes
+		}
+	}
+	if p.Campaigns != nil && p.Campaigns.DailyNewPerOrg != nil {
+		doc.Campaigns.DailyNewPerOrg = *p.Campaigns.DailyNewPerOrg
 	}
 	if p.Retention != nil {
 		if p.Retention.EngagementEventDays != nil {
@@ -540,6 +674,15 @@ func (p Patch) Apply(doc Document) Document {
 		}
 		if p.Retention.WarmupEventDays != nil {
 			doc.Retention.WarmupEventDays = *p.Retention.WarmupEventDays
+		}
+		if p.Retention.CampaignLogDays != nil {
+			doc.Retention.CampaignLogDays = *p.Retention.CampaignLogDays
+		}
+		if p.Retention.NotificationDays != nil {
+			doc.Retention.NotificationDays = *p.Retention.NotificationDays
+		}
+		if p.Retention.WebhookDeliveryDays != nil {
+			doc.Retention.WebhookDeliveryDays = *p.Retention.WebhookDeliveryDays
 		}
 	}
 	if p.Tracking != nil {
@@ -598,6 +741,64 @@ func (p Patch) Apply(doc Document) Document {
 	}
 	if p.Notifications != nil && p.Notifications.Channels != nil {
 		doc.Notifications.Channels = mergeChannels(doc.Notifications.Channels, *p.Notifications.Channels)
+	}
+	if p.MailboxSignin != nil && p.MailboxSignin.AutoVendorReconnect != nil {
+		doc.MailboxSignin.AutoVendorReconnect = *p.MailboxSignin.AutoVendorReconnect
+	}
+	if p.Warmup != nil && p.Warmup.PremiumPoolEnabled != nil {
+		doc.Warmup.PremiumPoolEnabled = *p.Warmup.PremiumPoolEnabled
+	}
+	if p.Usage != nil {
+		if p.Usage.MarkupPercent != nil {
+			v := *p.Usage.MarkupPercent
+			doc.Usage.MarkupPercent = &v
+		}
+		if p.Usage.Models != nil {
+			doc.Usage.Models = append([]ModelPrice(nil), (*p.Usage.Models)...)
+		}
+		if p.Usage.Units != nil {
+			doc.Usage.Units = map[string]float64{}
+			for k, v := range *p.Usage.Units {
+				doc.Usage.Units[k] = v
+			}
+		}
+	}
+	if p.Store != nil {
+		if v := p.Store.MailboxMonthlyMicros; v != nil {
+			n := *v
+			doc.Store.MailboxMonthlyMicros = &n
+		}
+		if v := p.Store.DomainMarkupPercent; v != nil {
+			n := *v
+			doc.Store.DomainMarkupPercent = &n
+		}
+		if v := p.Store.DomainMarkupFixedMicros; v != nil {
+			n := *v
+			doc.Store.DomainMarkupFixedMicros = &n
+		}
+		if v := p.Store.MailboxBillLeadDays; v != nil {
+			n := *v
+			doc.Store.MailboxBillLeadDays = &n
+		}
+		if v := p.Store.MinCardChargeMicros; v != nil {
+			n := *v
+			doc.Store.MinCardChargeMicros = &n
+		}
+		if v := p.Store.SalesPaused; v != nil {
+			doc.Store.SalesPaused = *v
+		}
+		if v := p.Store.SocialSeatMonthlyMicros; v != nil {
+			n := *v
+			doc.Store.SocialSeatMonthlyMicros = &n
+		}
+		if v := p.Store.SocialSeatAgencyMicros; v != nil {
+			n := *v
+			doc.Store.SocialSeatAgencyMicros = &n
+		}
+		if v := p.Store.SocialSeatAgencyProMicros; v != nil {
+			n := *v
+			doc.Store.SocialSeatAgencyProMicros = &n
+		}
 	}
 	return doc
 }

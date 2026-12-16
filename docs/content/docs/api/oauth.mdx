@@ -11,9 +11,9 @@ Warmbly implements the OAuth 2.1 authorization-code flow with PKCE. Confidential
 
 In the dashboard, open **Settings -> OAuth apps** and register an application. You provide:
 
-- a **name**, optional description, logo, and website (shown on the consent screen). The name follows the [naming rules](/api/error-codes/#name-refusals) and cannot include Warmbly, spaced out or spelled with look-alike characters included, because people would take the app for Warmbly's own. An app that already had such a name keeps it until the name is changed,
+- a **name**, optional description, logo, and website (shown on the consent screen). The name follows the [naming rules](./error-codes.mdx#name-refusals) and cannot include Warmbly, spaced out or spelled with look-alike characters included, because people would take the app for Warmbly's own. An app that already had such a name keeps it until the name is changed,
 - one or more **redirect URIs** (where users are sent back after they approve), matched exactly and required to be HTTPS, except loopback URLs for native apps,
-- the **scopes** your app may request (any permission except `API_KEYS`, which stays with people and API keys),
+- the **scopes** your app may request (any permission except `API_KEYS` and `MANAGE_TEAM`, which stay with people and API keys because a key or a member an app created would outlast revoking it),
 - optionally, **allowed webhook domains** (see below).
 
 Managing apps (`/oauth/applications/*` and `/oauth/application-logo`) is for a signed-in member or an API key. An OAuth access token is refused there with `403` `oauth_token_not_allowed`, so an app can never register apps, rotate secrets, or read webhook secrets.
@@ -67,21 +67,29 @@ curl -X POST "https://api.warmbly.com/v1/oauth/register" \
 }
 ```
 
-The registration endpoint is open (unauthenticated) and rate-limited per source IP. Registering grants no access on its own: a human still signs in and approves scopes at the consent screen. Redirect URIs may be HTTPS, loopback (`http://127.0.0.1` or `localhost`, any port), or a private-use scheme (`myapp://`), matched exactly at authorize and token time. Self-registered clients can never request `SEND_CAMPAIGNS` or `API_KEYS`.
+The registration endpoint is open (unauthenticated) and rate-limited per source IP. Registering grants no access on its own: a human still signs in and approves scopes at the consent screen. Redirect URIs may be HTTPS, loopback (`http://127.0.0.1` or `localhost`, any port), or a private-use scheme (`myapp://`), matched exactly at authorize and token time. Self-registered clients can never request `SEND_CAMPAIGNS` or `API_KEYS`. The member can still give one `SEND_CAMPAIGNS` at consent (see [Launching campaigns](#launching-campaigns)).
 
 Nobody vouches for a self-registered client, so the consent screen shows only what Warmbly can stand behind. `client_uri` and `logo_uri` are ignored, so the screen shows no website or logo for it. Its `client_name` is cleaned rather than refused: a bracketed part that names Warmbly is dropped (`Claude Code (warmbly)` is shown as `Claude Code`), and a name that still names Warmbly, or breaks the naming rules, is shown as `MCP client`.
 
-For a public client the token exchange sends no `client_secret`, only the PKCE `code_verifier`. Everything else in the flow below is identical. If you are connecting an AI assistant, you do not run any of this by hand: see the [MCP server](/api/mcp/) page for the one-command setup.
+For a public client the token exchange sends no `client_secret`, only the PKCE `code_verifier`. Everything else in the flow below is identical. If you are connecting an AI assistant, you do not run any of this by hand: see the [MCP server](./mcp.mdx) page for the one-command setup.
 
 ## Scopes
 
-OAuth scopes are the same permissions as API keys, lowercased (for example `read_campaigns`, `write_contacts`). See the [permission reference](/api/permissions/) for the full list. A token carries the intersection of three sets:
+OAuth scopes are the same permissions as API keys, lowercased (for example `read_campaigns`, `write_contacts`). See the [permission reference](./permissions.mdx) for the full list. A token carries the intersection of three sets:
 
 - the scopes the app was registered with,
 - the scopes the authorize request asked for (all of the app's scopes when `scope` is empty),
-- the scopes the approving member's role covers, per the [role mapping](/api/permissions/#what-a-role-can-delegate). `api_keys` is never granted to an app.
+- the scopes the approving member's role covers, per the [role mapping](./permissions.mdx#what-a-role-can-delegate). `api_keys` and `manage_team` are never granted to an app. `connect_emails` can be, and the consent screen says it adds mailboxes with their passwords.
 
 So an app asking a Viewer for `write_contacts` gets only the read scopes that Viewer holds. The consent screen lists what will be granted and, separately, what was asked for but is outside the member's role. The `scope` in the token response is the granted set, which may be narrower than what you asked for ([RFC 6749 section 3.3](https://www.rfc-editor.org/rfc/rfc6749#section-3.3)). When the member's role covers none of the requested scopes, the consent screen refuses with `access_denied`.
+
+### Launching campaigns
+
+`send_campaigns` starts and pauses campaigns and sends email from the workspace's mailboxes (`POST /emails/:id/send`), so the consent screen shows it as a separate **Launch and pause campaigns** option, and the grant carries `send_campaigns` only when that option is ticked at approval. It is offered to a self-registered client, where it starts unticked, and to a registered app that may request it and asked for it (or sent an empty `scope`), where it starts ticked because the app's request is what the member is approving. Either way the member can change it before approving. The option is disabled when the member's role does not include `send_campaigns`, and approving without it grants exactly what it would have otherwise. A ticked option adds `send_campaigns` and nothing else.
+
+`GET /oauth/authorize/details` answers `launch_campaigns: {"allowed": bool, "default": bool}` when the option is offered and omits it otherwise. The dashboard sends the choice as `"launch_campaigns": true` or `false` in the `POST /oauth/authorize` body; a body without it takes the default. When the member declines it, the dashboard also leaves `send_campaigns` out of the `scope` it posts, and withdrawing launch access also removes it from any authorization code the app has not exchanged yet.
+
+The member can withdraw launch access later without disconnecting the app: `DELETE /oauth/authorized-apps/{application_id}/launch` (session only) removes `send_campaigns` from their grants for that app and returns `{"launch_campaigns": false}`. The next request with the app's token no longer holds it. It succeeds when there is nothing to remove.
 
 The cap follows the member, not just the moment of consent. Every request with the token is checked against the member's role as it is now: demote them and the token loses what the new role does not cover; a call that needs a permission they no longer hold answers `403`. A refresh whose member holds none of the granted scopes answers `invalid_grant`.
 
@@ -153,7 +161,11 @@ curl "https://api.warmbly.com/v1/campaigns" \
 
 ### 5. Refresh when it expires
 
-Access tokens last one hour. Exchange the refresh token for a new pair before or after expiry. Refresh tokens **rotate**: the old one stops working the moment a new pair is issued, so always store the latest one. Presenting a refresh token that was already exchanged (two workers refreshing in parallel, a retry with the old token, or a replay) **revokes the grant**, so the user has to authorize again ([RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). Serialize refreshes per grant.
+Access tokens last one hour. Exchange the refresh token for a new pair before or after expiry. Refresh tokens **rotate**: each exchange issues a new pair, so always store the latest one.
+
+For 30 seconds after a refresh token is exchanged, presenting it again from the same client returns the same pair that exchange issued: the identical access and refresh tokens, not another new pair, and the grant stays live. Two sessions or workers that refresh the same token at once, or a retry after a lost response, therefore end up holding one shared pair. `expires_in` on a repeated answer counts down from the original exchange.
+
+Outside that window, presenting a refresh token that was already exchanged **revokes the grant**, so the user has to authorize again ([RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). Only the token the latest exchange replaced gets the window; an older one is refused with `invalid_grant`. Keep refreshes for one grant close together or serialized, and share the newest refresh token between sessions.
 
 ```bash
 curl -X POST "https://api.warmbly.com/v1/oauth/token" \
@@ -165,7 +177,7 @@ curl -X POST "https://api.warmbly.com/v1/oauth/token" \
 
 ### Revoke
 
-Revoke an access or refresh token (and the grant behind it) when the user disconnects:
+Revoke an access or refresh token (and the grant behind it) when the user disconnects. Send the current refresh token or access token. The refresh token the latest exchange replaced also revokes the grant for 30 seconds after that exchange, since it can still return the new pair; an older one does not:
 
 ```bash
 curl -X POST "https://api.warmbly.com/v1/oauth/revoke" \
@@ -176,12 +188,17 @@ curl -X POST "https://api.warmbly.com/v1/oauth/revoke" \
 
 Users can also revoke your app themselves, and members who manage the workspace's credentials (`manage_api_keys` or `manage_settings`) can revoke any member's authorization under **Settings -> OAuth apps -> Authorized apps**. Either invalidates every token that member's authorization issued. A user who is removed from a workspace loses every authorization they granted in it the same way, so expect `invalid_grant` on the next refresh.
 
+A revocation by the member, by a credentials manager, by the app itself or for refresh-token reuse is recorded in the workspace audit log as an `oauth_authorization` entry with action `revoke`, the app as its entity, and `user_id` and `reason` in its metadata. No token is written to the log. `reason` is `member_revoked` (the member revoked the app), `workspace_revoked` (a credentials manager revoked it for a member), `client_revoked` (the app called the revoke endpoint) or `refresh_token_reuse` (a replaced refresh token was presented after the 30-second window). A reuse or client revocation has no acting member, so the log shows it as System. Grants ended because the member left the workspace (`member_removed`), changed their password (`password_changed`) or by an instance operator (`operator_revoked`) record that reason on the grant but are not written to the workspace audit log; an operator's revocation is in the instance's admin audit log.
+
+The signed-in member's own authorizations in the workspace are at `GET /oauth/authorized-apps` (session only), which returns `{"authorized_apps": [...]}` with `application_id`, `name`, `logo_url`, `website_url`, `scopes`, `authorized_at`, `last_used_at`, `self_registered` and `launch_campaigns` (true when the member let the app launch campaigns). `self_registered` is true for a client that registered itself, which is how MCP agents connect, and the dashboard header lists those as the member's agents.
+
 #### Workspace authorizations
 
 Session-only endpoints for the people who manage a workspace's credentials. Both need **org permission** `manage_api_keys` or `manage_settings`.
 
-- `GET /oauth/workspace-authorizations` returns `{"authorizations": [...]}`: one row per app and member, with `application_id`, `name`, `logo_url`, `website_url`, `user_id`, `user_email`, `user_name`, `scopes`, `authorized_at` and `last_used_at`. Only live grants are listed (not revoked, refresh token not expired).
+- `GET /oauth/workspace-authorizations` returns `{"authorizations": [...]}`: one row per app and member, with `application_id`, `name`, `logo_url`, `website_url`, `user_id`, `user_email`, `user_name`, `scopes`, `authorized_at`, `last_used_at` and `launch_campaigns`. Only live grants are listed (not revoked, refresh token not expired).
 - `DELETE /oauth/workspace-authorizations/{application_id}/members/{user_id}` revokes that member's grants for the app and returns `{"revoked": true}`. It succeeds when there is nothing to revoke, so it is safe to retry.
+- `DELETE /oauth/workspace-authorizations/{application_id}/members/{user_id}/launch` removes `send_campaigns` from that member's grants for the app, keeping the app connected, and returns `{"launch_campaigns": false}`. It succeeds when there is nothing to remove.
 
 ## Token lifetimes
 
@@ -189,7 +206,7 @@ Session-only endpoints for the people who manage a workspace's credentials. Both
 | --- | --- | --- |
 | Authorization code | 10 minutes | Single use, PKCE-bound |
 | Access token | 1 hour | Bearer, carries the granted scopes, capped by the member's current role |
-| Refresh token | 90 days | Rotates on every use; a reused one revokes the grant |
+| Refresh token | 90 days | Rotates on every use; the token the latest rotation replaced returns the same pair within 30 seconds and revokes the grant after that; any older token is refused with `invalid_grant` |
 
 A grant whose refresh token has expired no longer counts as an install: it does not receive app webhooks and is not counted in directory installs or listed among authorized apps.
 
@@ -211,7 +228,7 @@ Protected-resource metadata for the MCP endpoint ([RFC 9728](https://www.rfc-edi
 GET https://api.warmbly.com/.well-known/oauth-protected-resource
 ```
 
-It names the resource and its authorization server, so an MCP client that gets a `401` with a `WWW-Authenticate` challenge from `/v1/mcp` can find where to authenticate. See the [MCP server](/api/mcp/) page.
+It names the resource and its authorization server, so an MCP client that gets a `401` with a `WWW-Authenticate` challenge from `/v1/mcp` can find where to authenticate. See the [MCP server](./mcp.mdx) page.
 
 ## Webhook domains for OAuth apps
 
@@ -232,7 +249,7 @@ Any webhook URL your app registers must have a host within this list. An empty l
 - A bare entry (`acme.com`) matches that exact host only.
 - A leading-dot entry (`.acme.com`) matches the apex and any subdomain: `acme.com`, `hooks.acme.com`, `prod.hooks.acme.com`.
 
-The list is enforced at endpoint registration time and re-checked at delivery time. See the [webhooks reference](/api/reference/webhooks/) for the full endpoint verification and delivery flow.
+The list is enforced at endpoint registration time and re-checked at delivery time. See the [webhooks reference](./reference/webhooks.mdx) for the full endpoint verification and delivery flow.
 
 ## Receiving events as an app (webhooks)
 
@@ -276,7 +293,7 @@ Events are gated by the intersection of what your app declared in `webhook_event
 | `team.*`, `role.*`, `settings.*`, `subscription.*` | `READ_AUDIT_LOGS` |
 | `custom.event` | `REALTIME_SUBSCRIBE` |
 
-Every delivery payload carries `organization_id` so you can tell which install the event came from. Delivery is signed, retried with the same backoff schedule as regular webhooks, and verifiable using the same `X-Warmbly-Signature` scheme. See [Webhooks: verifying signatures](/api/reference/webhooks/#verifying-signatures) for the verification algorithm.
+Every delivery payload carries `organization_id` so you can tell which install the event came from. Delivery is signed, retried with the same backoff schedule as regular webhooks, and verifiable using the same `X-Warmbly-Signature` scheme. See [Webhooks: verifying signatures](./reference/webhooks.mdx#verifying-signatures) for the verification algorithm.
 
 ### App webhook management endpoints
 
@@ -342,7 +359,7 @@ Response uses the standard `data` + `pagination` envelope with opaque cursors. E
 
 ### Webhooks vs the realtime gateway
 
-The [realtime gateway](/api/realtime/) and app-level webhooks deliver the same event vocabulary. Choose based on your integration's needs:
+The [realtime gateway](./realtime.mdx) and app-level webhooks deliver the same event vocabulary. Choose based on your integration's needs:
 
 | | Realtime gateway | App-level webhooks |
 | --- | --- | --- |
@@ -356,7 +373,7 @@ Both are equally valid depending on what you are building. A dashboard-like inte
 
 ## Publish to the community directory
 
-Once your app works, publish it to the [community directory](/guides/integrations/#community-apps). Use **Publish** on the app under **Settings -> OAuth apps**, or the endpoints below.
+Once your app works, publish it to the [community directory](../guides/integrations.mdx#community-apps). Use **Publish** on the app under **Settings -> OAuth apps**, or the endpoints below.
 
 A published listing has a `status`:
 
@@ -412,7 +429,7 @@ Replaces the whole listing, so repeating the request is safe.
 }
 ```
 
-Refusals are `400` `invalid_listing` (the `message` names the field), `400` `app_not_listable` for a disabled or dynamically registered app, and `409` `listing_slug_taken`. See [error codes](/api/error-codes/#community-directory-refusals).
+Refusals are `400` `invalid_listing` (the `message` names the field), `400` `app_not_listable` for a disabled or dynamically registered app, and `409` `listing_slug_taken`. See [error codes](./error-codes.mdx#community-directory-refusals).
 
 #### Unpublish
 
@@ -422,7 +439,7 @@ Removes the listing and its link. Workspaces that installed the app keep their g
 
 #### Browsing the directory
 
-`GET /integrations/community` returns the listed apps (featured ones first, then those installed in at least 25 workspaces other than the publisher's, each at least two weeks old, most installed first), as `data` plus `pagination` (`limit` 1 to 200, default 100). `GET /integrations/community/{slug}` returns one published or featured listing, listed or not. Both need **Scope** `INTEGRATIONS`, and each listing reports `installs` (workspaces with an active grant) and `installed` (whether the caller's workspace has one). See [integrations](/api/reference/integrations/#list-community-apps).
+`GET /integrations/community` returns the listed apps (featured ones first, then those installed in at least 25 workspaces other than the publisher's, each at least two weeks old, most installed first), as `data` plus `pagination` (`limit` 1 to 200, default 100). `GET /integrations/community/{slug}` returns one published or featured listing, listed or not. Both need **Scope** `INTEGRATIONS`, and each listing reports `installs` (workspaces with an active grant) and `installed` (whether the caller's workspace has one). See [integrations](./reference/integrations.mdx#list-community-apps).
 
 ## Security notes
 
@@ -431,7 +448,7 @@ Removes the listing and its link. Workspaces that installed the app keep their g
 - Always send and verify `state`.
 - PKCE is required for public clients and recommended for confidential apps; when used, only `S256` is accepted.
 - Keep your client secret server-side. Native, mobile, and CLI apps should register as public clients and use PKCE rather than embedding a secret.
-- Dynamic registration is open and per-IP rate-limited; a self-registered client is public, cannot request `SEND_CAMPAIGNS` or `API_KEYS`, and grants no access until a human approves scopes at consent.
+- Dynamic registration is open and per-IP rate-limited; a self-registered client is public, cannot request `SEND_CAMPAIGNS` or `API_KEYS`, and grants no access until a human approves scopes at consent. `SEND_CAMPAIGNS` reaches any app only through the member's explicit launch opt-in.
 - Set `allowed_webhook_domains` to the smallest set of domains your app needs. An overly broad list widens the surface for SSRF if a user tricks your app into registering an unexpected URL.
 - The app webhook secret is shared across all org installs. Rotate it if it is compromised, and update your receiver promptly: in-flight deliveries that were already signed continue to verify against the old secret until they settle.
 

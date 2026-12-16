@@ -1,0 +1,146 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import Icon from '../../components/Icon.astro';
+import CTA from '../../components/CTA.astro';
+import Rule from '../../components/page/Rule.astro';
+import Faq from '../../components/page/Faq.astro';
+import SectionIntro from '../../components/page/SectionIntro.astro';
+import ComparisonTable from '../../components/page/ComparisonTable.astro';
+import {
+  CHECKED_ON,
+  CHECKED_ON_ISO,
+  competitors,
+  compareDescription,
+  compareFaq,
+  compareTitle,
+  sharedRows,
+  verdict,
+  warmbly,
+  type Competitor,
+} from '../../lib/competitors';
+
+export function getStaticPaths() {
+  return competitors.map((c) => ({ params: { slug: `warmbly-vs-${c.slug}` }, props: { c } }));
+}
+
+const { c } = Astro.props as { c: Competitor };
+const path = `/compare/warmbly-vs-${c.slug}/`;
+const faq = compareFaq(c);
+const others = competitors.filter((x) => x.slug !== c.slug);
+
+const pageJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'WebPage',
+  name: `Warmbly vs ${c.name}`,
+  description: compareDescription(c),
+  url: new URL(path, 'https://warmbly.com').toString(),
+  dateModified: CHECKED_ON_ISO,
+  isPartOf: { '@id': 'https://warmbly.com#website' },
+  about: [
+    { '@type': 'SoftwareApplication', name: 'Warmbly', url: 'https://warmbly.com', applicationCategory: 'BusinessApplication' },
+    { '@type': 'SoftwareApplication', name: c.name, url: c.site, applicationCategory: 'BusinessApplication' },
+  ],
+};
+
+const link = 'font-medium text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900';
+---
+<Layout
+  title={compareTitle(c)}
+  description={compareDescription(c)}
+  jsonLd={pageJsonLd}
+  markdown={`/compare/warmbly-vs-${c.slug}.md`}
+  breadcrumbs={[{ name: 'Compare', href: '/compare/' }, { name: `Warmbly vs ${c.name}`, href: path }]}
+>
+  <section class="container-page pt-14 md:pt-24">
+    <div class="grid gap-8 lg:grid-cols-[1.2fr_1fr] lg:items-end lg:gap-16">
+      <div>
+        <a href="/compare/" class="text-[14px] text-slate-500 hover:text-slate-900">← Compare</a>
+        <h1 class="mt-4 text-[40px] sm:text-[52px] md:text-[64px] font-medium tracking-[-0.05em] leading-[1.02] text-slate-900">
+          Warmbly vs {c.name}
+        </h1>
+      </div>
+      <div class="lg:pb-2">
+        <p class="text-[17px] md:text-[19px] leading-[1.55] text-slate-500">{verdict(c)}</p>
+        <div class="mt-8 flex flex-wrap items-center gap-3">
+          <a href="https://app.warmbly.com/auth/register" class="inline-flex h-11 items-center gap-2 rounded-full bg-slate-900 px-5 text-[15px] font-medium text-white transition-colors hover:bg-slate-800">
+            Start free trial <Icon name="arrowRight" size={14} />
+          </a>
+          <a href="/pricing/" class="inline-flex h-11 items-center rounded-full border border-slate-200 px-5 text-[15px] text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50">
+            See pricing
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <Rule class="mt-20 md:mt-28" />
+  <section class="container-page py-20 md:py-28">
+    <SectionIntro lead="Side by side." title={`What Warmbly and ${c.name} include.`} text={`${c.name}: ${c.what} Warmbly: ${warmbly.what}`} />
+    <div class="mt-12">
+      <ComparisonTable tools={[warmbly, c]} rows={sharedRows(c)} caption={`Warmbly compared with ${c.name}`} />
+    </div>
+    <p class="mt-5 max-w-3xl text-[13.5px] leading-[1.6] text-slate-400">
+      {c.name} details are from its own pages, checked on {CHECKED_ON}. Prices are in US dollars and change; check <a class="underline underline-offset-4" href={c.pricingUrl} rel="nofollow noopener" target="_blank">{c.name}’s pricing</a> before you decide. Spotted something out of date? Tell us at <a class="underline underline-offset-4" href="mailto:team@warmbly.com">team@warmbly.com</a>.
+    </p>
+  </section>
+
+  <Rule />
+  <section class="container-page py-20 md:py-28">
+    <div class="grid gap-14 lg:grid-cols-2 lg:gap-20">
+      <div>
+        <SectionIntro as="h2" lead="Fair is fair." title={`When ${c.name} is the better choice.`} />
+        <ul class="mt-8 space-y-4">
+          {c.betterFor.map((b) => (
+            <li class="flex gap-3 text-[16px] leading-[1.6] text-slate-600"><Icon name="check" size={16} class="mt-1 shrink-0 text-slate-400" />{b}</li>
+          ))}
+        </ul>
+      </div>
+      <div>
+        <SectionIntro as="h2" lead="And the other way." title="When Warmbly is the better choice." />
+        <ul class="mt-8 space-y-4">
+          {c.warmblyBetterFor.map((b) => (
+            <li class="flex gap-3 text-[16px] leading-[1.6] text-slate-900"><Icon name="check" size={16} class="mt-1 shrink-0 text-[color:var(--brand)]" />{b}</li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  {c.importable && (
+    <>
+      <Rule />
+      <section class="container-page py-20 md:py-28">
+        <SectionIntro
+          lead="Switching."
+          title={`Bring your ${c.name} setup with you.`}
+          text={`Paste a ${c.name} API key and Warmbly brings over your blocklist, mailboxes, campaigns with their steps, and leads. Campaigns arrive as drafts, so nobody is emailed twice, and Warmbly only reads from ${c.name}, never changes it. Warmup history stays with the old tool, so mailboxes warm again here.`}
+        >
+          <p class="mt-6 text-[16px] leading-[1.6] text-slate-500">
+            Read the <a class={link} href="https://docs.warmbly.com/guides/migrate-from-another-tool/">migration guide</a>, or see <a class={link} href="/pricing/">pricing</a> first.
+          </p>
+        </SectionIntro>
+      </section>
+    </>
+  )}
+
+  <Rule />
+  <Faq items={faq} lead="Questions." title={`Warmbly and ${c.name}, answered.`}>
+    <p class="mt-4 text-[16px] leading-[1.6] text-slate-500">
+      Sources: {c.sources.map((s, i) => (
+        <>{i > 0 && ', '}<a class={link} href={s.url} rel="nofollow noopener" target="_blank">{s.label}</a></>
+      ))}.
+    </p>
+  </Faq>
+
+  <section class="container-page pb-4">
+    <div class="text-[14px] text-slate-500">More comparisons</div>
+    <ul class="mt-4 flex flex-wrap gap-2">
+      {others.map((o) => (
+        <li><a href={`/compare/warmbly-vs-${o.slug}/`} class="inline-flex h-9 items-center rounded-full border border-slate-200 px-4 text-[14px] text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50">Warmbly vs {o.name}</a></li>
+      ))}
+      <li><a href="/compare/" class="inline-flex h-9 items-center rounded-full border border-slate-200 px-4 text-[14px] text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50">All cold email tools</a></li>
+    </ul>
+  </section>
+
+  <CTA photo="sheer-blue" title={`Try Warmbly next to ${c.name}.`} />
+</Layout>

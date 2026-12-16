@@ -3,8 +3,9 @@ import { useLocation, useMatches } from "@tanstack/react-router";
 import { useCurrentOrg, useUnseenCount } from "@/stores";
 import { setFaviconBadge } from "@/lib/faviconBadge";
 import useBrand from "@/hooks/useBrand";
+import { currentPortal, portalBrandName } from "@/lib/portal";
 
-// "Section | Brand" from the deepest route's `staticData.title` in router.tsx.
+// "Section | Brand" from the deepest route's `staticData.title` in router.tsx; a portal names its agency instead.
 
 function titleForMatches(title: string | undefined, notFound: boolean, brand: string): string {
   if (notFound) return `Page not found | ${brand}`;
@@ -31,7 +32,7 @@ function withOrg(base: string, org: string | undefined, brand: string): string {
 export function useDocumentTitle(override?: string) {
   const { pathname } = useLocation();
   const brand = useBrand();
-  const brandName = brand.name || "Cloudsnow";
+  const brandName = portalBrandName(currentPortal(), brand.name || "Cloudsnow");
   // The deepest route that names itself, so a layout never titles its pages.
   const title = useMatches({
     select: (ms) => [...ms].reverse().find((m) => m.staticData?.title)?.staticData?.title,

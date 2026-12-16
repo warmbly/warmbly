@@ -1,8 +1,9 @@
 ---
 title: 'Getting a burned mailbox back: a reputation recovery playbook'
-description: 'A step-by-step recovery ramp for a mailbox that has been quarantined or blacklisted: confirm listings, stop the bleeding, fix the root cause, re-warm at 5 to 10/day.'
+seoTitle: 'How to Recover a Burned Mailbox: A Reputation Playbook'
+description: 'A recovery ramp for a quarantined or blacklisted mailbox: confirm listings, stop the bleeding, fix the root cause, then re-warm at 5 to 10 a day.'
 pubDate: 2026-06-19
-cover: '/blog/getting-a-mailbox-back-into-warmup-pool.webp'
+updatedDate: 2026-11-30
 tags: ['warmup', 'deliverability']
 ---
 import Callout from '../../components/blog/Callout.astro';
@@ -29,7 +30,7 @@ Once you know it's burned, stop. Every message you send while the mailbox lands 
 
 Stopping means the mailbox and the infrastructure around it. In Warmbly, email accounts are assigned to specific workers, and each worker runs on one machine with its own IP. Planned worker volume equals the sum of its mailboxes' daily caps, so no single IP becomes a concentration point. If a mailbox is burned, check what else shares its worker and its domain. A shared IP that carried a spam-flagged sender may need the same pause. A burned domain affects every mailbox on it, not only the one that tripped the alarm.
 
-Pause the campaigns. Pull the mailbox out of any warmup pool. If it was in a shared pool, its bad placement was already damaging its partners, which is why Warmbly quarantines at 20% placement (over at least 20 deliveries in 7 days) rather than waiting.
+Pause the campaigns. If complaints or bounces are what burned it, it should come out of any shared warmup pool, which is why Warmbly quarantines at a 0.10% complaint rate or 5% bounces rather than waiting. If the problem is spam placement alone, keep it warming at lower volume: Warmbly throttles a mailbox at 20% placement and keeps it in the pool, because warming is how placement recovers.
 
 ## Fix the root cause before you request anything
 

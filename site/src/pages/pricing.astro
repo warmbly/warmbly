@@ -8,58 +8,42 @@ import WarmupScene from '../components/scenes/WarmupScene.astro';
 import InboxScene from '../components/scenes/InboxScene.astro';
 import InstallScene from '../components/scenes/InstallScene.astro';
 import BillingScene from '../components/scenes/pricing/BillingScene.astro';
-import FreeScene from '../components/scenes/pricing/FreeScene.astro';
-import WarmupPlanScene from '../components/scenes/pricing/WarmupPlanScene.astro';
+import CloudPoolScene from '../components/scenes/pricing/CloudPoolScene.astro';
 import MailboxLimitScene from '../components/scenes/pricing/MailboxLimitScene.astro';
 import PlacementScene from '../components/scenes/pricing/PlacementScene.astro';
 import SuppressionScene from '../components/scenes/pricing/SuppressionScene.astro';
+import { plans, agencyPlans, matrix, pricingFaq as faq, Y, N, premiumPoolSizes, premiumPoolBlock, premiumPoolYearlyMonths, premiumPoolFacts, usd, count } from '../lib/plans';
+import { softwareApplicationJsonLd } from '../lib/product';
+import ProviderMarks from '../components/ProviderMarks.astro';
+import SocialMarks from '../components/SocialMarks.astro';
+import { MAILBOXES_PER_DOMAIN, channelList, mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialPrice } from '../lib/addons';
+import { calc, CLIENTS_DEFAULT, CLIENTS_MAX, CLIENTS_MIN, DAYS_A_MONTH, type CalcPlan, type RegularPlan } from '../lib/agencyCalc';
 
-// Prices and volumes mirror web/src/lib/plans.ts.
-const plans = [
-  { name: 'Starter', price: 29, annual: 23, sends: '150', href: 'https://app.warmbly.com/auth/register?plan=starter', summary: 'For small teams starting cold outreach.' },
-  { name: 'Grow', price: 89, annual: 71, sends: '3,000', href: 'https://app.warmbly.com/auth/register?plan=grow', summary: 'For teams sending from many mailboxes.' },
-  { name: 'Business', price: 329, annual: 263, sends: '15,000', href: 'https://app.warmbly.com/auth/register?plan=business', summary: 'For established teams at real volume.', featured: true },
-  { name: 'Enterprise', price: null, annual: null, sends: '15,000+', href: '/contact/?topic=sales', summary: 'Custom volume, contract and support.' },
+
+const calcPlans: CalcPlan[] = agencyPlans.flatMap((p) =>
+  p.price !== null && p.annual !== null && p.pool !== null ? [{ name: p.name, price: p.price, annual: p.annual, pool: p.pool }] : [],
+);
+// What a client would otherwise buy: the self-serve plans with a daily cap.
+const regularPlans: RegularPlan[] = plans.flatMap((p) =>
+  p.price !== null && p.annual !== null && p.perDay !== null ? [{ name: p.name, price: p.price, annual: p.annual, perDay: p.perDay }] : [],
+);
+
+// What every agency plan carries, each line from docs/content/docs/guides/agencies.mdx.
+const agencyIncluded = [
+  { icon: 'users', t: 'Unlimited client workspaces', d: 'No limit on clients and no fee per client. Each keeps its own mailboxes, contacts, campaigns and inbox.' },
+  { icon: 'contact', t: 'Staff in every client', d: 'Your team is added to each client as it joins, with a role that follows their agency role.' },
+  { icon: 'layers', t: 'One shared monthly pool', d: 'Every client sends from the same pool, so a quiet week for one is volume another can use.' },
+  { icon: 'filter', t: 'Caps per client', d: 'Hold any client to a monthly share of the pool or of the AI balance, or pause it with a cap of 0.' },
+  { icon: 'spark', t: 'Shared AI balance', d: 'Clients spend their own balance first, then the agency’s, and you can move balance to a client.' },
+  { icon: 'flame', t: 'Warmup in the Regular pool', d: 'Every mailbox warms on the same ramp and health rules, and warmup never draws on the send pool.' },
+  { icon: 'link', t: 'Client connect links', d: 'Clients connect their own mailboxes from a link, so their passwords never reach you.' },
+  { icon: 'chart', t: 'Shareable client reports', d: 'Branded report links and embeds, or a summary emailed to the client every week or month.' },
+  { icon: 'inbox', t: 'A cross-client inbox', d: 'Conversations from every client in one list, filtered by client, unread, needs reply or positive.' },
+  { icon: 'shuffle', t: 'Copy campaigns between clients', d: 'Build a campaign once and copy it, with its steps, settings and templates, to up to 10 clients at a time.' },
+  { icon: 'globe', t: 'A portal in your own look', d: 'Your colours, font, logo and sign-in page on a client dashboard at your own domain, on connect links and reports, and in embeds for your site.' },
+  { icon: 'key', t: 'Agency API keys', d: 'One key reaches every client, so one integration serves them all without a key per workspace.' },
 ];
 
-const Y = '✓', N = '–';
-const matrix = [
-  {
-    group: 'Sending',
-    rows: [
-      ['Cold emails a day', '150', '3,000', '15,000', '15,000+'],
-      ['Mailboxes', 'Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'],
-      ['Limit per mailbox', '50 a day, adjustable', '50 a day, adjustable', '50 a day, adjustable', '50 a day, adjustable'],
-      ['A sign-in address no other customer uses', N, N, Y, Y],
-    ],
-  },
-  {
-    group: 'Deliverability',
-    rows: [
-      ['Warmup in the premium pool', 'Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'],
-      ['Inbox placement tests', Y, Y, Y, Y],
-      ['Suppression and one-click unsubscribe', Y, Y, Y, Y],
-    ],
-  },
-  {
-    group: 'Outreach',
-    rows: [
-      ['Sequences with branching', Y, Y, Y, Y],
-      ['Unified inbox with reply labels', Y, Y, Y, Y],
-      ['Automations', Y, Y, Y, Y],
-    ],
-  },
-  {
-    group: 'Team and platform',
-    rows: [
-      ['CRM with pipelines, deals and tasks', N, Y, Y, Y],
-      ['API and signed webhooks', N, Y, Y, Y],
-      ['Team roles and audit log', N, N, Y, Y],
-      ['Single sign-on', N, N, N, Y],
-      ['Support', 'Community', 'Email', 'Priority', 'Dedicated'],
-    ],
-  },
-];
 
 const billingFacts: [string, string][] = [
   ['Switching', 'Moving to another plan is prorated and takes effect straight away.'],
@@ -74,23 +58,13 @@ const title = 'mt-6 text-[21px] md:text-[23px] tracking-[-0.02em] text-slate-900
 const body = 'mt-2 max-w-xl text-[16px] md:text-[17px] leading-[1.55] text-slate-500';
 const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:var(--brand)] hover:text-[color:var(--brand-strong)]';
 
-const faq: [string, string][] = [
-  ['Do you charge per email sent?', 'No. Each plan includes a daily send budget. Unused volume doesn’t carry over to the next day.'],
-  ['Is warmup charged separately?', 'No. Warmup is unlimited on every paid plan and runs in the premium pool.'],
-  ['Is there really no mailbox limit?', 'Mailboxes are unlimited on every paid plan under fair use: one mailbox for every email a day your plan includes, so Grow holds 3,000 and Business 15,000. If you need more, ask from the connect dialog and we usually answer within a business day.'],
-  ['Is there a free plan?', 'Yes. A hosted workspace starts free with up to 10 mailboxes warming, no card and no time limit. Sending, the inbox and the CRM unlock when you pick a plan.'],
-  ['Can I pay for warmup only?', 'Yes. The Warmup plan is $15 a month, or $144 a year. It moves your mailboxes into the premium pool, removes mailboxes that start landing in spam early, and has no mailbox cap, whether your mailboxes are connected here or on a self-hosted instance you link.'],
-  ['What does self-hosting cost?', 'Nothing. Warmbly is Apache 2.0 and free to run on your own servers. The only paid part is linking to the warmup pool once Warmbly Cloud launches: free for 10 mailboxes, $15 a month for unlimited.'],
-  ['Is there a charge per seat?', 'No. Add as many teammates as you like. Roles and the audit log come with Business.'],
-  ['Can I pay yearly?', 'Yes, with 20% off. Use the switch at the top of this page.'],
-  ['Can I buy as a business?', 'Yes. Add your legal name and tax ID at checkout. They appear on your invoices, and reverse charge is applied where the rules allow it. Taxes are calculated from your billing address and shown before you pay.'],
-  ['What is your refund policy?', 'A full refund within 14 days of a paid purchase if Warmbly didn’t work for you.'],
-  ['Do you have startup pricing?', '50% off Grow for a year for pre-seed and seed companies from YC, Antler, EF, Techstars and similar programmes.'],
-];
 ---
 <Layout
   title="Pricing: Unlimited Mailboxes and Warmup | Warmbly"
-  description="Warmbly pricing from $29 a month with unlimited mailboxes and unlimited warmup on every paid plan. Free to self-host, free to warm up to 10 mailboxes, and 20% off yearly."
+  description="Warmbly pricing from $29 a month with unlimited mailboxes and unlimited warmup on every paid plan. Free to self-host, and 20% off yearly."
+  jsonLd={softwareApplicationJsonLd()}
+  markdown="/pricing.md"
+  breadcrumbs={[{ name: 'Pricing', href: '/pricing/' }]}
 >
   <!-- HEADER: the promise and the billing switch. -->
   <section class="container-page pt-14 md:pt-24">
@@ -101,8 +75,9 @@ const faq: [string, string][] = [
           Pay for the email you send.
         </h1>
         <p class="mt-6 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
-          Every paid plan has unlimited mailboxes and unlimited warmup. Plans differ in how much cold email you can send a day, and in what your team needs around it.
+          Start with a 14-day free trial, no card needed. Every paid plan has unlimited mailboxes and unlimited warmup, and plans differ in how much cold email you can send a day and in what your team needs around it.
         </p>
+        <p class="mt-5 text-[13.5px] text-slate-500"><ProviderMarks size={12} class="mr-1" /><a href="#add-ons" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month</a></p>
       </div>
       <div class="inline-flex items-center gap-3" data-billing-toggle>
         <div class="relative inline-flex rounded-full bg-slate-100 p-1 text-[14px] ring-1 ring-slate-200/70">
@@ -135,9 +110,10 @@ const faq: [string, string][] = [
               <span class="text-[34px] font-medium tracking-[-0.04em] leading-none text-slate-900">Custom</span>
             )}
           </div>
-          <div class="mt-2 text-[14px] text-slate-600"><span class="font-medium text-slate-900">{p.sends}</span> cold emails a day</div>
+          <div class="mt-2 text-[14px] text-slate-600"><span class="font-medium text-slate-900">{p.sends}</span> cold emails a day{p.perDay !== null && <span class="text-slate-400">, up to {(p.perDay * DAYS_A_MONTH).toLocaleString('en-US')} a month</span>}</div>
+          {p.included && <div class="mt-3"><a href="#premium-pool" class="inline-flex h-6 items-center gap-1.5 rounded-full bg-amber-50 px-2.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/70 transition-colors hover:bg-amber-100"><Icon name="flame" size={12} />{p.included} included</a></div>}
           <a href={p.href} class={`mt-5 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${p.featured ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50'}`}>
-            {p.price !== null ? 'Start free' : 'Talk to sales'}
+            {p.price !== null ? 'Get started' : 'Talk to sales'}
           </a>
         </div>
       ))}
@@ -169,8 +145,9 @@ const faq: [string, string][] = [
                 <div class="mt-1 h-5 text-[12.5px] text-slate-400">
                   {p.price !== null ? <span class="plan-note" data-monthly="billed monthly" data-annual="billed yearly">billed yearly</span> : 'volume-based'}
                 </div>
+                <div class="mt-3 h-10">{p.included && <a href="#premium-pool" class="inline-flex items-start gap-1.5 rounded-[6px] bg-amber-50 px-2.5 py-1 text-[11.5px] font-medium leading-tight text-amber-800 ring-1 ring-amber-200/70 transition-colors hover:bg-amber-100"><Icon name="flame" size={12} class="mt-px" />{p.included} included</a>}</div>
                 <a href={p.href} class={`mt-4 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${p.featured ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50'}`}>
-                  {p.price !== null ? 'Start free' : 'Talk to sales'}
+                  {p.price !== null ? 'Get started' : 'Talk to sales'}
                 </a>
                 </div>
               </th>
@@ -185,7 +162,7 @@ const faq: [string, string][] = [
               </tr>
               {section.rows.map((row) => (
                 <tr class="transition-colors hover:bg-slate-50/60">
-                  <td class="sticky left-0 z-[1] border-t border-slate-100 bg-white px-4 md:px-6 py-3.5 text-[14px] md:text-[14.5px] text-slate-700 md:static">{row[0]}</td>
+                  <td class="sticky left-0 z-[1] border-t border-slate-100 bg-white px-4 md:px-6 py-3.5 text-[14px] md:text-[14.5px] text-slate-700 md:static">{row[0]}{sellsMailboxes(row[0]) && <ProviderMarks class="ml-2" />}{sellsSocial(row[0]) && <SocialMarks class="ml-2" />}</td>
                   {row.slice(1).map((cell, i) => (
                     <td class={`border-t border-slate-100 px-4 md:px-6 py-3.5 text-[14.5px] ${plans[i].featured ? 'bg-slate-50' : ''}`}>
                       {cell === Y ? <Icon name="check" size={15} class="text-slate-900" /> : cell === N ? <span class="text-slate-300">–</span> : <span class="text-slate-900">{cell}</span>}
@@ -201,6 +178,116 @@ const faq: [string, string][] = [
     <p class="mt-4 text-[13.5px] text-slate-400">Prices in US dollars. Taxes are calculated from your billing address and shown before you pay.</p>
   </section>
 
+  <!-- AGENCIES: one plan for every client, sending from a shared monthly pool. -->
+  <Rule />
+  <section id="agencies" class="container-page py-20 md:py-28 scroll-mt-24">
+    <div class="grid gap-6 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:gap-16">
+      <h2 class={h2}><span class="text-slate-400">For agencies.</span> Every client on one plan.</h2>
+      <p class={lead}>No per-client fees and no limit on clients. Instead of a daily cap per workspace, every client sends from one monthly pool, so a quiet week for one client is volume another can use. Each mailbox still keeps its own daily cap, spacing and warmup ramp.</p>
+    </div>
+    <div class="mt-12 md:mt-16 grid gap-3 md:grid-cols-3">
+      {agencyPlans.map((p) => (
+        <div class={`flex flex-col rounded-[6px] bg-white p-6 ring-1 ${p.featured ? 'ring-slate-900' : 'ring-slate-200'}`}>
+          <div class="flex items-center gap-2">
+            <span class="text-[17px] font-medium text-slate-900">{p.name}</span>
+            {p.featured && <span class="rounded-full bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-white">Full white-label</span>}
+          </div>
+          <p class="mt-1 min-h-[40px] text-[13.5px] leading-snug text-slate-500">{p.summary}</p>
+          <div class="mt-4 flex items-baseline gap-1.5">
+            {p.price !== null ? (
+              <>
+                <span class="text-[36px] font-medium tracking-[-0.04em] leading-none text-slate-900">$<span class="plan-price" data-monthly={p.price} data-annual={p.annual}>{p.annual}</span></span>
+                <span class="text-[13px] text-slate-400">/ month, <span class="plan-note" data-monthly="billed monthly" data-annual="billed yearly">billed yearly</span></span>
+              </>
+            ) : (
+              <span class="text-[36px] font-medium tracking-[-0.04em] leading-none text-slate-900">Custom</span>
+            )}
+          </div>
+          <div class="mt-2 text-[14px] text-slate-600"><span class="font-medium text-slate-900">{p.poolLabel}</span> sends a month, shared by every client</div>
+          <ul class="mt-5 flex-1 space-y-2">
+            {p.features.map((f) => (
+              <li class="flex gap-2 text-[14px] leading-snug text-slate-600"><Icon name="check" size={15} class="mt-0.5 shrink-0 text-slate-900" /><span>{f}{sellsMailboxes(f) && <ProviderMarks class="ml-1.5" />}{sellsSocial(f) && <SocialMarks class="ml-1.5" />}</span></li>
+            ))}
+          </ul>
+          <a href={p.href} class={`mt-6 inline-flex h-10 w-full items-center justify-center rounded-full text-[14px] font-medium transition-colors ${p.featured ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-50'}`}>
+            {p.price !== null ? 'Get started' : 'Talk to sales'}
+          </a>
+        </div>
+      ))}
+    </div>
+    <p class="mt-4 text-[13.5px] text-slate-400">Top-up packs are one-off and count for the current billing period. <a href="/use-cases/agencies/" class="text-slate-600 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900">How agencies use Warmbly</a>.</p>
+
+    <!-- COST PER CLIENT: the plan price spread over the client count, beside a regular plan per client. -->
+    <div class="mt-16 md:mt-20 rounded-[6px] bg-white ring-1 ring-slate-200" data-client-calc data-plans={JSON.stringify(calcPlans)} data-regular={JSON.stringify(regularPlans)}>
+      <div class="flex flex-wrap items-end justify-between gap-x-10 gap-y-6 border-b border-slate-200 p-5 md:p-8">
+        <div class="max-w-md">
+          <h3 class="text-[21px] md:text-[23px] tracking-[-0.02em] text-slate-900">Cost per client</h3>
+          <p class="mt-1.5 text-[15px] leading-[1.55] text-slate-500">The more clients you run, the less each one costs. Prices follow the monthly and yearly switch at the top of the page.</p>
+        </div>
+        <div class="w-full sm:w-auto">
+          <label for="client-count" class="flex items-baseline justify-between gap-4 text-[13px] text-slate-500">
+            <span>Clients</span>
+            <span class="text-[15px] text-slate-900"><span class="font-medium tabular-nums" data-calc-count>{CLIENTS_DEFAULT}</span> <span data-calc-count-label>clients</span></span>
+          </label>
+          <div class="calc-controls mt-2 flex items-center gap-2">
+            <button type="button" data-calc-step="-1" aria-label="One client fewer" class="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-[18px] leading-none text-slate-700 ring-1 ring-slate-200 transition-colors hover:bg-slate-50 disabled:text-slate-300 disabled:hover:bg-white">−</button>
+            <input id="client-count" type="range" min={CLIENTS_MIN} max={CLIENTS_MAX} step="1" value={CLIENTS_DEFAULT} aria-valuetext={`${CLIENTS_DEFAULT} clients`} data-calc-input class="h-9 min-w-0 flex-1 cursor-pointer accent-slate-900 sm:w-64 sm:flex-none" />
+            <button type="button" data-calc-step="1" aria-label="One client more" class="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-[18px] leading-none text-slate-700 ring-1 ring-slate-200 transition-colors hover:bg-slate-50 disabled:text-slate-300 disabled:hover:bg-white">+</button>
+          </div>
+          <noscript><style is:inline>.calc-controls{display:none}</style></noscript>
+          <p class="sr-only" aria-live="polite" data-calc-live></p>
+        </div>
+      </div>
+      <div class="grid divide-y divide-slate-200 md:grid-cols-2 md:divide-x md:divide-y-0">
+        {calcPlans.map((p, i) => {
+          const r = calc(p, regularPlans, CLIENTS_DEFAULT, 'annual');
+          return (
+            <div class="p-5 md:p-8">
+              <div class="text-[15px] font-medium text-slate-900">{p.name}</div>
+              <div class="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span class="text-[40px] md:text-[48px] font-medium tracking-[-0.045em] leading-none tabular-nums text-slate-900" data-calc-plan={i} data-calc="perClient">{r.perClient}</span>
+                <span class="text-[14px] text-slate-500">per client a month</span>
+              </div>
+              <div class="mt-2 text-[14px] text-slate-500"><span class="font-medium tabular-nums text-slate-900" data-calc-plan={i} data-calc="poolEach">{r.poolEach}</span> shared sends a month per client, on average</div>
+              <dl class="mt-6 divide-y divide-slate-100 border-y border-slate-100 text-[14.5px]">
+                <div class="flex items-baseline justify-between gap-4 py-2.5">
+                  <dt class="text-slate-500" data-calc-plan={i} data-calc="regularLabel">{r.regularLabel}</dt>
+                  <dd class={`tabular-nums text-slate-400 decoration-slate-300 ${r.saving ? 'line-through' : ''}`} data-calc-plan={i} data-calc="regularTotal">{r.regularTotal}</dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-4 py-2.5">
+                  <dt class="text-slate-900">{p.name} for every client</dt>
+                  <dd class="font-medium tabular-nums text-slate-900" data-calc-plan={i} data-calc="agencyTotal">{r.agencyTotal}</dd>
+                </div>
+              </dl>
+              <p class={`mt-4 flex gap-2 text-[14px] leading-snug ${r.saving ? 'text-emerald-700' : 'text-slate-500'}`} data-calc-plan={i} data-calc="verdict-row">
+                <Icon name="check" size={15} class={`mt-0.5 shrink-0 ${r.saving ? '' : 'hidden'}`} />
+                <span data-calc-plan={i} data-calc="verdict">{r.verdict}</span>
+              </p>
+            </div>
+          );
+        })}
+      </div>
+      <p class="border-t border-slate-200 px-5 py-4 md:px-8 text-[13px] leading-[1.55] text-slate-400">This page’s own prices, a month <span data-calc-rate>at the yearly rate</span>. Each client is matched with the cheapest regular plan whose daily cap covers an even share of the pool, counting every one of {DAYS_A_MONTH} days: Starter sends 150 a day, Grow 3,000 and Business 15,000. A regular plan’s unused days don’t carry over, while an agency pool is shared across clients and the whole month. Agency Pro also keeps sending apart from other customers, which regular plans include only on Business.</p>
+    </div>
+
+    <!-- INCLUDED ON EVERY AGENCY PLAN: the shared features, whichever plan. -->
+    <div class="mt-16 md:mt-20">
+      <h3 class="text-[21px] md:text-[23px] tracking-[-0.02em] text-slate-900">Included on every agency plan</h3>
+      <ul class="mt-6 grid gap-px overflow-hidden rounded-[6px] bg-slate-200 ring-1 ring-slate-200 sm:grid-cols-2 lg:grid-cols-3">
+        {agencyIncluded.map((f) => (
+          <li class="flex gap-4 bg-white p-5 md:p-6">
+            <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-white text-slate-700 ring-1 ring-slate-200"><Icon name={f.icon} size={15} /></span>
+            <div>
+              <div class="text-[15px] font-medium text-slate-900">{f.t}</div>
+              <p class="mt-1 text-[14px] leading-[1.5] text-slate-500">{f.d}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p class="mt-5 flex gap-2 text-[14px] leading-[1.55] text-slate-500"><Icon name="database" size={15} class="mt-0.5 shrink-0 text-slate-400" /><span>Self-hosting? Your own instance gets every agency feature for free, with no cap on the pool and no charge for AI.</span></p>
+    </div>
+  </section>
+
   <!-- INCLUDED: what every paid plan carries, each shown working. -->
   <Rule />
   <section class="container-page py-20 md:py-28">
@@ -211,7 +298,7 @@ const faq: [string, string][] = [
     <div class="mt-12 md:mt-16 grid gap-x-3 gap-y-12 md:grid-cols-2 lg:grid-cols-6">
       <article class="md:col-span-2 lg:col-span-3">
         <WarmupScene />
-        <h3 class={title}>Unlimited warmup in the premium pool</h3>
+        <h3 class={title}>Unlimited warmup in the Regular pool</h3>
         <p class={body}>Every mailbox trades real email with other inboxes, starting at 10 a day and growing by one a day to 40, for as long as it stays connected.</p>
       </article>
       <article class="md:col-span-2 lg:col-span-3">
@@ -237,6 +324,82 @@ const faq: [string, string][] = [
     </div>
   </section>
 
+  <!-- PREMIUM POOL: the warmup add-on, its bar and its size ladder. -->
+  <Rule />
+  <section id="premium-pool" class="container-page py-20 md:py-28 scroll-mt-24">
+    <div class="grid gap-6 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:gap-16">
+      <h2 class={h2}><span class="text-slate-400">Premium pool add-on.</span> A second pool, for proven mailboxes.</h2>
+      <p class={lead}>A separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar. Pick how many of your mailboxes may hold a slot, and the ones that qualify warm there with each other.</p>
+    </div>
+    <div class="mt-12 md:mt-16 grid gap-10 lg:grid-cols-[1fr_1.1fr] lg:gap-16">
+      <dl class="divide-y divide-slate-200 border-y border-slate-200 self-start">
+        {premiumPoolFacts.map(([k, v]) => (
+          <div class="grid gap-1 py-3.5 sm:grid-cols-[130px_1fr] sm:gap-6">
+            <dt class="text-[15px] font-medium text-slate-900">{k}</dt>
+            <dd class="text-[15px] leading-[1.55] text-slate-500">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <div>
+        <div class="overflow-x-auto rounded-[6px] bg-white ring-1 ring-slate-200">
+          <table class="w-full min-w-[320px] border-collapse text-left">
+            <thead>
+              <tr class="text-[13px] text-slate-400">
+                <th class="px-4 md:px-6 py-3.5 font-normal">Mailbox slots</th>
+                <th class="px-4 md:px-6 py-3.5 font-normal">Monthly</th>
+                <th class="px-4 md:px-6 py-3.5 font-normal">Yearly</th>
+              </tr>
+            </thead>
+            <tbody>
+              {premiumPoolSizes.map((s) => (
+                <tr class="transition-colors hover:bg-slate-50/60">
+                  <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">{count(s.mailboxes)}</td>
+                  <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">{usd(s.monthly)}<span class="text-slate-400"> / month</span></td>
+                  <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">{usd(s.monthly * premiumPoolYearlyMonths)}<span class="text-slate-400"> / year</span></td>
+                </tr>
+              ))}
+              <tr>
+                <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-700">Each {count(premiumPoolBlock.mailboxes)} more</td>
+                <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">+{usd(premiumPoolBlock.monthly)}<span class="text-slate-400"> / month</span></td>
+                <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">+{usd(premiumPoolBlock.monthly * premiumPoolYearlyMonths)}<span class="text-slate-400"> / year</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="mt-4 text-[13.5px] leading-[1.55] text-slate-400">Every size is self-serve from Settings > Billing on a paid plan. So no one customer dominates the pool, a workspace fills at most 250 slots at a time, or 15% of the slots every workspace together can fill when that is more. Like any warmup, the Premium pool does not guarantee where your mail lands.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- PER UNIT: mailboxes bought in the app, and social accounts. -->
+  <Rule />
+  <section id="add-ons" class="container-page py-20 md:py-28 scroll-mt-24">
+    <div class="grid gap-6 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:gap-16">
+      <h2 class={h2}><span class="text-slate-400">Priced per unit.</span> Mailboxes and social accounts.</h2>
+      <p class={lead}>Two things are bought one at a time on top of a plan, from the workspace balance. Neither is needed to send from mailboxes you already have.</p>
+    </div>
+    <div class="mt-12 md:mt-16 grid gap-6 lg:grid-cols-2">
+      <div class="rounded-[6px] bg-white p-6 md:p-8 ring-1 ring-slate-200">
+        <div class="flex items-center gap-2 text-[15px] font-medium text-slate-900">Mailboxes and domains<ProviderMarks size={15} /></div>
+        <div class="mt-4 flex items-baseline gap-2">
+          <span class="text-[44px] font-medium tracking-[-0.04em] leading-none text-slate-900">{money(mailboxPrice.standard)}</span>
+          <span class="text-[15px] text-slate-500">a mailbox a month</span>
+        </div>
+        <p class="mt-4 text-[15px] leading-[1.6] text-slate-500">Google Workspace or Microsoft 365, the same price: {money(mailboxPrice.agency)} on Agency and {money(mailboxPrice.agencyPro)} on Agency Pro. Domains are sold at the registry price, up to {MAILBOXES_PER_DOMAIN} mailboxes on each, and a domain you already own costs nothing to use.</p>
+        <a href="/mailboxes/" class="group mt-5 inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-900 hover:text-slate-600">How buying mailboxes works <Icon name="arrowRight" size={13} class="transition-transform group-hover:translate-x-0.5" /></a>
+      </div>
+      <div class="rounded-[6px] bg-white p-6 md:p-8 ring-1 ring-slate-200">
+        <div class="text-[15px] font-medium text-slate-900">Social accounts</div>
+        <div class="mt-4 flex items-baseline gap-2">
+          <span class="text-[44px] font-medium tracking-[-0.04em] leading-none text-slate-900">${socialPrice.standard}</span>
+          <span class="text-[15px] text-slate-500">an account a month</span>
+        </div>
+        <p class="mt-4 text-[15px] leading-[1.6] text-slate-500">{channelList}, one price on any channel: ${socialPrice.agency} on Agency and ${socialPrice.agencyPro} on Agency Pro. LinkedIn lead search comes with every LinkedIn account.</p>
+        <a href="/social/" class="group mt-5 inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-900 hover:text-slate-600">How social outreach works <Icon name="arrowRight" size={13} class="transition-transform group-hover:translate-x-0.5" /></a>
+      </div>
+    </div>
+  </section>
+
   <!-- BILLING: the settings page that runs it, beside how changes work. -->
   <Rule />
   <section class="container-page py-20 md:py-28">
@@ -257,31 +420,22 @@ const faq: [string, string][] = [
     </div>
   </section>
 
-  <!-- SMALLER: only warming, or running it yourself. -->
+  <!-- WHERE IT RUNS: Warmbly Cloud and its pool, or the whole thing on your servers. -->
   <Rule />
   <section class="container-page py-20 md:py-28">
     <div class="grid gap-6 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:gap-16">
-      <h2 class={h2}><span class="text-slate-400">Not sending yet?</span> Warm up for free, or run the whole thing yourself.</h2>
-      <p class={lead}>Mailboxes need weeks of warmup before they send well. You can start that today without paying for sending you are not doing yet.</p>
+      <h2 class={h2}><span class="text-slate-400">Cloud or self-hosted?</span> Same platform. The difference is the pool.</h2>
+      <p class={lead}>Warmup works by writing to other real mailboxes. On Warmbly Cloud that is a large shared pool. On your own server it is only the mailboxes you connect there.</p>
     </div>
-    <div class="mt-12 md:mt-16 grid gap-x-3 gap-y-12 md:grid-cols-3">
+    <div class="mt-12 md:mt-16 grid gap-x-3 gap-y-12 md:grid-cols-2">
       <article class="flex flex-col">
-        <FreeScene />
+        <CloudPoolScene />
         <div class="mt-6 flex items-baseline justify-between gap-4">
-          <h3 class="text-[21px] md:text-[23px] tracking-[-0.02em] text-slate-900">Free</h3>
-          <span class="text-[21px] md:text-[23px] font-medium tracking-[-0.03em] text-slate-900">$0</span>
+          <h3 class="text-[21px] md:text-[23px] tracking-[-0.02em] text-slate-900">Warmbly Cloud</h3>
+          <span class="text-[21px] md:text-[23px] font-medium tracking-[-0.03em] text-slate-900">From $29</span>
         </div>
-        <p class={`${body} flex-1`}>Warm up to 10 mailboxes in the Warmbly pool, replies and spam rescue included. No card and no time limit. Sending unlocks with a plan.</p>
-        <a href="https://app.warmbly.com/auth/register" class={link}>Start free <Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
-      </article>
-      <article class="flex flex-col">
-        <WarmupPlanScene />
-        <div class="mt-6 flex items-baseline justify-between gap-4">
-          <h3 class="text-[21px] md:text-[23px] tracking-[-0.02em] text-slate-900">Warmup</h3>
-          <span class="text-[21px] md:text-[23px] font-medium tracking-[-0.03em] text-slate-900">$<span class="plan-price" data-monthly="15" data-annual="12">12</span><span class="text-[14px] font-normal text-slate-400"> / month</span></span>
-        </div>
-        <p class={`${body} flex-1`}>The premium pool for every mailbox, with no cap, whether it is connected here or on a self-hosted instance you link.</p>
-        <a href="https://app.warmbly.com/auth/register" class={link}>Start warming <Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
+        <p class={`${body} flex-1`}>Unlimited mailboxes warming in the shared Regular pool, with replies and spam rescue, alongside sending, the inbox and the CRM. We run it, update it and support it. The better choice when deliverability matters.</p>
+        <a href="https://app.warmbly.com/auth/register" class={link}>Get started <Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
       </article>
       <article class="flex flex-col">
         <InstallScene />
@@ -289,7 +443,7 @@ const faq: [string, string][] = [
           <h3 class="text-[21px] md:text-[23px] tracking-[-0.02em] text-slate-900">Self-hosted</h3>
           <span class="text-[21px] md:text-[23px] font-medium tracking-[-0.03em] text-slate-900">Free</span>
         </div>
-        <p class={`${body} flex-1`}>The whole platform under Apache 2.0, on your own servers, with unlimited mailboxes. Link it to the warmup pool when Warmbly Cloud launches.</p>
+        <p class={`${body} flex-1`}>The whole platform under Apache 2.0, on your own servers, with unlimited mailboxes. Warmup only pairs the mailboxes on your instance, with no shared pool, so it does far less for deliverability. Best for teams that want to own the whole stack. Community supported.</p>
         <code class="mt-4 block truncate rounded-md bg-slate-50 px-3 py-2 font-mono text-[12.5px] text-slate-700 ring-1 ring-slate-200">curl -fsSL https://warmbly.com/install.sh | sh</code>
       </article>
     </div>
@@ -300,14 +454,58 @@ const faq: [string, string][] = [
     <p class="mt-4 text-[16px] leading-[1.6] text-slate-500">Something else? Email <a class="font-medium text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900" href="mailto:team@warmbly.com">team@warmbly.com</a>.</p>
   </Faq>
 
-  <CTA photo="sheer-blue" title="Start free. Pick a plan when you send." description="Warm up to 10 mailboxes for free while you set up. Upgrade when your first campaign is ready." secondaryLabel="Talk to sales" secondaryHref="/contact/?topic=sales" />
+  <CTA photo="sheer-blue" title="Try it free for 14 days." description="Two mailboxes warming and 20 cold emails a day, no card needed. Every paid plan then includes unlimited mailboxes and unlimited warmup in the Regular pool." secondaryLabel="Talk to sales" secondaryHref="/contact/?topic=sales" />
 </Layout>
 
 <script>
+  import { calc, CLIENTS_MAX, CLIENTS_MIN, type Billing, type CalcPlan, type RegularPlan } from '../lib/agencyCalc';
+
   // Monthly and yearly prices, the notes under them, and the switch itself.
   const root = document.querySelector<HTMLElement>('[data-billing-toggle]');
   const buttons = [...(root?.querySelectorAll<HTMLButtonElement>('[data-billing]') ?? [])];
-  const apply = (mode: 'monthly' | 'annual') => {
+  let mode: Billing = 'annual';
+
+  // Cost per client: the count control and every figure under it.
+  const calcRoot = document.querySelector<HTMLElement>('[data-client-calc]');
+  const calcPlans: CalcPlan[] = JSON.parse(calcRoot?.dataset.plans ?? '[]');
+  const regularPlans: RegularPlan[] = JSON.parse(calcRoot?.dataset.regular ?? '[]');
+  const input = calcRoot?.querySelector<HTMLInputElement>('[data-calc-input]');
+  const steps = [...(calcRoot?.querySelectorAll<HTMLButtonElement>('[data-calc-step]') ?? [])];
+  const renderCalc = (announce: boolean) => {
+    if (!calcRoot || !input) return;
+    const n = Math.min(CLIENTS_MAX, Math.max(CLIENTS_MIN, Number(input.value) || CLIENTS_MIN));
+    const noun = n === 1 ? 'client' : 'clients';
+    input.value = String(n);
+    input.setAttribute('aria-valuetext', `${n} ${noun}`);
+    calcRoot.querySelector('[data-calc-count]')!.textContent = String(n);
+    calcRoot.querySelector('[data-calc-count-label]')!.textContent = noun;
+    calcRoot.querySelector('[data-calc-rate]')!.textContent = mode === 'annual' ? 'at the yearly rate' : 'billed monthly';
+    steps.forEach((b) => { b.disabled = Number(b.dataset.calcStep) < 0 ? n <= CLIENTS_MIN : n >= CLIENTS_MAX; });
+    const results = calcPlans.map((p, i) => {
+      const r = calc(p, regularPlans, n, mode);
+      const field = (k: string) => calcRoot.querySelector<HTMLElement>(`[data-calc-plan="${i}"][data-calc="${k}"]`);
+      (['perClient', 'poolEach', 'regularLabel', 'regularTotal', 'agencyTotal', 'verdict'] as const).forEach((k) => {
+        const el = field(k);
+        if (el) el.textContent = r[k];
+      });
+      const row = field('verdict-row');
+      row?.classList.toggle('text-emerald-700', r.saving);
+      row?.classList.toggle('text-slate-500', !r.saving);
+      row?.querySelector('svg')?.classList.toggle('hidden', !r.saving);
+      field('regularTotal')?.classList.toggle('line-through', r.saving);
+      return `${p.name} ${r.perClient} per client`;
+    });
+    if (announce) calcRoot.querySelector('[data-calc-live]')!.textContent = `${n} ${noun}: ${results.join(', ')} a month.`;
+  };
+  input?.addEventListener('input', () => renderCalc(true));
+  steps.forEach((b) => b.addEventListener('click', () => {
+    if (!input) return;
+    input.value = String(Number(input.value) + Number(b.dataset.calcStep));
+    renderCalc(true);
+  }));
+
+  const apply = (next: Billing) => {
+    mode = next;
     buttons.forEach((b) => {
       const on = b.dataset.billing === mode;
       b.classList.toggle('bg-white', on);
@@ -321,6 +519,9 @@ const faq: [string, string][] = [
       const v = el.dataset[mode];
       if (v != null) el.textContent = v;
     });
+    renderCalc(false);
   };
-  buttons.forEach((b) => b.addEventListener('click', () => apply(b.dataset.billing as 'monthly' | 'annual')));
+  buttons.forEach((b) => b.addEventListener('click', () => apply(b.dataset.billing as Billing)));
+  // A restored form value (back navigation) can differ from the rendered default.
+  renderCalc(false);
 </script>

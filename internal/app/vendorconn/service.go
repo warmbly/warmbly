@@ -24,6 +24,7 @@ import (
 	"github.com/warmbly/warmbly/internal/jobrun"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/errs"
+	"github.com/warmbly/warmbly/internal/pkg/encrypt"
 	"github.com/warmbly/warmbly/internal/pkg/mailvendor"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -55,6 +56,8 @@ type Grants interface {
 	AppIdentity(provider string) (clientID string, scopes, appRoles []string, ok bool)
 	GrantFor(ctx context.Context, orgID uuid.UUID, provider, domain string) (*models.DomainGrant, error)
 	GrantFromVendor(ctx context.Context, orgID, userID uuid.UUID, provider, domain, admin string, owned []string) (*models.DomainGrant, *errx.Error)
+	// BrokeredGrant records the grant a mailbox connects through once its vendor mints its tokens or consented the app.
+	BrokeredGrant(ctx context.Context, orgID, userID uuid.UUID, provider, address string) (*models.DomainGrant, *errx.Error)
 }
 
 // Importer starts a background import of picked mailboxes.
@@ -69,6 +72,7 @@ type Service struct {
 	reconnect Reconnector
 	importer  Importer
 	grants    Grants
+	consent   ConsentLinks
 	cache     *cache.Cache
 	newClient func(vendor string, fields map[string]string) (mailvendor.Client, error)
 
@@ -79,6 +83,20 @@ type Service struct {
 	domainCache domainCache
 	// lists keeps each connection's mailbox list a minute, for app authorization.
 	lists sync.Map // connection id -> cachedList
+	// kickReconnect starts a reconnect job's first step; nil leaves it to the loop.
+	kickReconnect func(ctx context.Context, key string)
+	audit         Auditor
+	// automatic reports whether the instance switches vendor mailboxes without a click; nil is off.
+	automatic func(ctx context.Context) bool
+
+	// Agency-held accounts; nil leaves them off.
+	agencyRepo    repository.AgencyVendorRepository
+	agencies      Agencies
+	agencyClients AgencyClients
+	instance      *encrypt.Encrypter
+
+	// gk is the store's GraphKit connection a linked GraphKit workspace runs on; nil leaves it off.
+	gk GraphKit
 }
 
 type cachedClient struct {
@@ -95,13 +113,16 @@ type Deps struct {
 	Reconnect Reconnector
 	Importer  Importer
 	Grants    Grants
-	Cache     *cache.Cache
+	// Consent mints the Google sign-in links a vendor completes for a mailbox; optional.
+	Consent ConsentLinks
+	Cache   *cache.Cache
 	// NewClient overrides the vendor client (tests).
 	NewClient func(vendor string, fields map[string]string) (mailvendor.Client, error)
 }
 
 func NewService(d Deps) *Service {
-	s := &Service{repo: d.Repo, cipher: d.Cipher, mailboxes: d.Mailboxes, reconnect: d.Reconnect, importer: d.Importer, grants: d.Grants, cache: d.Cache, newClient: d.NewClient}
+	s := &Service{repo: d.Repo, cipher: d.Cipher, mailboxes: d.Mailboxes, reconnect: d.Reconnect, importer: d.Importer, grants: d.Grants, consent: d.Consent, cache: d.Cache, newClient: d.NewClient}
+	s.kickReconnect = func(ctx context.Context, key string) { go s.driveReconnectKey(ctx, key) }
 	if s.newClient == nil {
 		s.newClient = func(vendor string, fields map[string]string) (mailvendor.Client, error) {
 			return mailvendor.New(vendor, fields)
@@ -129,6 +150,10 @@ type Vendor struct {
 	Website    string        `json:"website"`
 	KeyHelpURL string        `json:"key_help_url"`
 	Fields     []VendorField `json:"fields"`
+	// SignsIn is a vendor that can sign in again as its Google mailboxes, so they reconnect in place.
+	SignsIn bool `json:"signs_in"`
+	// Link is a vendor connected by approving a link on its site, with no key.
+	Link bool `json:"link,omitempty"`
 }
 
 // Catalog lists every supported vendor and what connecting it asks for.
@@ -136,7 +161,7 @@ func (s *Service) Catalog() []Vendor {
 	ds := mailvendor.Descriptors()
 	out := make([]Vendor, 0, len(ds))
 	for _, d := range ds {
-		v := Vendor{ID: d.ID, Label: d.Label, Website: d.Website, KeyHelpURL: d.KeyHelpURL}
+		v := Vendor{ID: d.ID, Label: d.Label, Website: d.Website, KeyHelpURL: d.KeyHelpURL, SignsIn: mailvendor.SupportsConsent(d.ID)}
 		for _, f := range d.Fields {
 			if f.Legacy {
 				continue
@@ -150,6 +175,10 @@ func (s *Service) Catalog() []Vendor {
 
 // vendorError turns a vendor client failure into what the person can do about it.
 func vendorError(label string, err error) *errx.Error {
+	if label == graphKitLabel && errors.Is(err, mailvendor.ErrUnauthorized) {
+		return errx.NewWithIdentifier(errx.BadRequest, mailboximport.ErrIDVendorUnauthorized,
+			"This GraphKit workspace is no longer linked to Warmbly. Link it again from Add mailboxes > From a vendor.")
+	}
 	switch {
 	case errors.Is(err, mailvendor.ErrUnauthorized):
 		return errx.NewWithIdentifier(errx.BadRequest, mailboximport.ErrIDVendorUnauthorized,
@@ -171,6 +200,9 @@ func vendorError(label string, err error) *errx.Error {
 }
 
 func labelOf(vendor string) string {
+	if vendor == mailvendor.VendorGraphKit {
+		return graphKitLabel
+	}
 	if d, ok := mailvendor.Lookup(vendor); ok {
 		return d.Label
 	}
@@ -186,6 +218,9 @@ type CreateInput struct {
 
 // Create verifies the key against the vendor, then stores it sealed with the workspace's key.
 func (s *Service) Create(ctx context.Context, orgID, userID uuid.UUID, in CreateInput) (*models.VendorConnection, *errx.Error) {
+	if in.Vendor == mailvendor.VendorGraphKit {
+		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDUnknownVendor, "Link a GraphKit workspace from Add mailboxes > From a vendor; it takes no API key.")
+	}
 	fields := trimFields(in.Fields)
 	client, err := s.newClient(in.Vendor, fields)
 	if err != nil {
@@ -213,6 +248,9 @@ func (s *Service) Update(ctx context.Context, orgID, id uuid.UUID, in CreateInpu
 		return nil, xerr
 	}
 	sealed := ""
+	if len(in.Fields) > 0 && c.Vendor == mailvendor.VendorGraphKit {
+		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDInvalidFields, "A linked GraphKit workspace takes no API key.")
+	}
 	if len(in.Fields) > 0 {
 		fields := trimFields(in.Fields)
 		client, err := s.newClient(c.Vendor, fields)
@@ -297,6 +335,13 @@ func (s *Service) List(ctx context.Context, orgID uuid.UUID) ([]models.VendorCon
 
 // Delete forgets the key. Mailboxes it brought in stay, without automatic reconnects.
 func (s *Service) Delete(ctx context.Context, orgID, id uuid.UUID) *errx.Error {
+	if c, xerr := s.get(ctx, orgID, id); xerr != nil {
+		return xerr
+	} else if c.Vendor == mailvendor.VendorGraphKit {
+		if xerr := s.unlinkGraphKit(ctx, orgID); xerr != nil {
+			return xerr
+		}
+	}
 	ok, err := s.repo.Delete(ctx, orgID, id)
 	if err != nil {
 		return errx.InternalError()
@@ -308,9 +353,50 @@ func (s *Service) Delete(ctx context.Context, orgID, id uuid.UUID) *errx.Error {
 	return nil
 }
 
+// keyOf is the sealed key a connection uses and how to open it. A connection made from an agency's
+// account holds none of its own: the agency's is read each time, and only while the workspace is its client.
+func (s *Service) keyOf(ctx context.Context, c *models.VendorConnection) (string, func() (string, error), *errx.Error) {
+	if c.AgencyConnectionID != nil {
+		if s.agencyRepo == nil || s.instance == nil {
+			return "", nil, errAgencyVendorGone
+		}
+		sealed, ok, err := s.agencyRepo.CredentialsFor(ctx, c.OrganizationID, *c.AgencyConnectionID)
+		if err != nil {
+			return "", nil, errx.InternalError()
+		}
+		if !ok {
+			return "", nil, errAgencyVendorGone
+		}
+		return sealed, func() (string, error) { return s.instance.Decrypt(sealed) }, nil
+	}
+	// An archive imported without credentials brings the connection but not its key.
+	if c.Credentials == "" {
+		_ = s.repo.SetStatus(ctx, c.ID, "invalid", models.VendorConnectionNoKey)
+		return "", nil, errx.NewWithIdentifier(errx.BadRequest, mailboximport.ErrIDVendorUnauthorized,
+			"This "+labelOf(c.Vendor)+" connection has no API key on this instance. Update the key to use it.")
+	}
+	return c.Credentials, func() (string, error) {
+		ciph, err := s.cipher.Cipher(ctx, c.OrganizationID)
+		if err != nil {
+			return "", err
+		}
+		return ciph.Decrypt(ctx, c.Credentials)
+	}, nil
+}
+
 // client is the connection's vendor client, reused for a while so one list serves many rows.
 func (s *Service) client(ctx context.Context, c *models.VendorConnection) (mailvendor.Client, *errx.Error) {
-	sum := sha256.Sum256([]byte(c.Credentials))
+	if c.Vendor == mailvendor.VendorGraphKit {
+		if !s.graphKitAvailable() {
+			return nil, errGraphKitUnavailable
+		}
+		return linkedClient{api: s.gk.API(), ext: graphKitExt(c.OrganizationID)}, nil
+	}
+	sealed, open, xerr := s.keyOf(ctx, c)
+	if xerr != nil {
+		return nil, xerr
+	}
+	sum := sha256.Sum256([]byte(sealed))
 	key := c.ID.String() + ":" + hex.EncodeToString(sum[:8])
 	if v, ok := s.clients.Load(key); ok {
 		cc := v.(*cachedClient)
@@ -319,18 +405,7 @@ func (s *Service) client(ctx context.Context, c *models.VendorConnection) (mailv
 		}
 		s.clients.Delete(key)
 	}
-	// An archive imported without credentials brings the connection but not its key.
-	if c.Credentials == "" {
-		_ = s.repo.SetStatus(ctx, c.ID, "invalid", "This connection has no API key on this instance. Update the key.")
-		return nil, errx.NewWithIdentifier(errx.BadRequest, mailboximport.ErrIDVendorUnauthorized,
-			"This "+labelOf(c.Vendor)+" connection has no API key on this instance. Update the key to use it.")
-	}
-	ciph, err := s.cipher.Cipher(ctx, c.OrganizationID)
-	if err != nil {
-		errs.CaptureException(err)
-		return nil, errx.InternalError()
-	}
-	raw, err := ciph.Decrypt(ctx, c.Credentials)
+	raw, err := open()
 	if err != nil {
 		errs.CaptureException(err)
 		return nil, errx.InternalError()
@@ -393,7 +468,7 @@ func (s *Service) Mailboxes(ctx context.Context, orgID, id uuid.UUID) ([]models.
 		}
 		out = append(out, models.VendorMailbox{
 			ID: m.ID, Email: m.Email, Name: strings.TrimSpace(m.FirstName + " " + m.LastName),
-			Domain: m.Domain, Provider: m.Provider, Status: m.Status, Workspace: m.Workspace,
+			Domain: m.Domain, Provider: m.Provider, Status: m.Status, Workspace: m.Workspace, Admin: m.Admin, Authorizing: m.Authorizing,
 		})
 		emails = append(emails, m.Email)
 	}
@@ -438,39 +513,62 @@ type ImportInput struct {
 	MailboxIDs []string                    `json:"mailbox_ids"`
 	All        bool                        `json:"all"`
 	Options    models.MailboxImportOptions `json:"options"`
+	// SkipConnected leaves out a mailbox already in the workspace even when it is named; set by a caller
+	// acting for someone who is not a member, never from a request body.
+	SkipConnected bool `json:"-"`
 }
 
 // Import starts a background import of the picked vendor mailboxes. Their
 // credentials are read from the vendor as each row is worked, never earlier.
 func (s *Service) Import(ctx context.Context, orgID, userID, id uuid.UUID, in ImportInput) (*models.MailboxImport, *errx.Error) {
+	imp, _, xerr := s.ImportPicked(ctx, orgID, userID, id, in)
+	return imp, xerr
+}
+
+// ImportPicked is Import that also names the addresses it took, at most limit of them when limit is above zero.
+func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID, in ImportInput, limit ...int) (*models.MailboxImport, []string, *errx.Error) {
 	if s.importer == nil {
-		return nil, errx.InternalError()
+		return nil, nil, errx.InternalError()
 	}
 	c, xerr := s.get(ctx, orgID, id)
 	if xerr != nil {
-		return nil, xerr
+		return nil, nil, xerr
 	}
 	boxes, xerr := s.Mailboxes(ctx, orgID, id)
 	if xerr != nil {
-		return nil, xerr
+		return nil, nil, xerr
+	}
+	max := 0
+	if len(limit) > 0 {
+		max = limit[0]
 	}
 	want := map[string]bool{}
 	for _, m := range in.MailboxIDs {
 		want[m] = true
 	}
 	rows := make([]mailboximport.ListRow, 0)
+	emails := make([]string, 0)
 	for _, m := range boxes {
 		if !want[m.ID] && !(in.All && !m.Connected) {
 			continue
 		}
+		if in.SkipConnected && m.Connected {
+			continue
+		}
+		if max > 0 && len(rows) >= max {
+			break
+		}
+		emails = append(emails, m.Email)
 		cid := c.ID
 		rows = append(rows, mailboximport.ListRow{
 			Email: m.Email, Name: m.Name, VendorConnectionID: &cid, VendorMailboxID: m.ID, VendorProvider: m.Provider,
+			VendorBrokered: c.Vendor == mailvendor.VendorGraphKit,
 		})
 	}
-	return s.importer.CreateFromList(ctx, mailboximport.ListInput{
+	imp, xerr := s.importer.CreateFromList(ctx, mailboximport.ListInput{
 		OrgID: orgID, UserID: userID, Source: "vendor", Vendor: c.Vendor, Label: c.Label, Rows: rows, Options: in.Options,
 	})
+	return imp, emails, xerr
 }
 
 // credentials reads one vendor mailbox's credentials.
@@ -531,7 +629,10 @@ const reconnectCooldown = 6 * time.Hour
 // StartReconnect watches vendor mailboxes that stopped on a credential error
 // and, when the vendor now has a different password, reconnects them with it.
 func (s *Service) StartReconnect(ctx context.Context) {
+	go s.startReconnectDriver(ctx)
+	go s.startAutoSwitch(ctx)
 	jobrun.Loop(ctx, "mailbox_vendor_reconnect", 15*time.Minute, false, func(ctx context.Context) error {
+		s.healAgencyLinks(ctx)
 		cands, err := s.repo.ReconnectCandidates(ctx, 50)
 		if err != nil {
 			return err

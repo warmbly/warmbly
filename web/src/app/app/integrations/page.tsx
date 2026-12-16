@@ -29,6 +29,7 @@ import {
 import { Page, PageTopbar, TopbarAction } from "@/components/layout/Page";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import ScrollStrip from "@/components/ui/scroll-strip";
+import HelpLink from "@/components/shared/HelpLink";
 import { useCommunityApps } from "@/lib/api/hooks/app/integrations/useCommunityApps";
 import useIntegrationCatalog from "@/lib/api/hooks/app/integrations/useIntegrationCatalog";
 import useIntegrationConnections from "@/lib/api/hooks/app/integrations/useIntegrationConnections";
@@ -487,6 +488,8 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
                                 // The Clay page shows the new URL with the column setup next to it.
                                 if (conn.inbound_webhook_url) stashInboundUrl(conn.id, conn.inbound_webhook_url);
                                 navigate({ to: "/app/integrations/clay/$id", params: { id: conn.id } });
+                            } else if (conn.provider === "companyenrich") {
+                                navigate({ to: "/app/integrations/companyenrich/$id", params: { id: conn.id } });
                             } else if (conn.provider === "apollo") {
                                 navigate({ to: "/app/integrations/apollo/$id", params: { id: conn.id } });
                             } else if (conn.inbound_webhook_url) {
@@ -650,15 +653,14 @@ function BuildView() {
                     </Link>
                 ))}
             </div>
-            <a
+            <HelpLink
                 href="https://docs.warmbly.com/api/oauth/"
-                target="_blank"
-                rel="noopener noreferrer"
                 className="self-start inline-flex items-center gap-1 text-[12px] text-slate-500 hover:text-sky-700"
+                portalLabel={<>Get help <ArrowRightIcon className="w-3 h-3" /></>}
             >
                 Developer docs
                 <ArrowRightIcon className="w-3 h-3" />
-            </a>
+            </HelpLink>
         </>
     );
 }

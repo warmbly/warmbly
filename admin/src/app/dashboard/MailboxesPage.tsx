@@ -29,6 +29,7 @@ import { listFleetNodes, type FleetNode } from "@/lib/api/client/admin/fleetNode
 import type { AdminMailboxRow } from "@/lib/api/models/admin";
 import { TONE_TEXT, type Tone } from "@/lib/tones";
 import { cn } from "@/lib/utils";
+import { warmupPoolLabel } from "@/lib/warmupPools";
 
 type StatusFilter = "active" | "inactive" | "all";
 type WarmupFilter = "all" | "on" | "off";
@@ -52,7 +53,8 @@ const RISK_OPTIONS = [
 const POOL_OPTIONS = [
     { value: "any", label: "Any pool" },
     { value: "free", label: "Free pool" },
-    { value: "premium", label: "Premium pool" },
+    { value: "premium", label: "Regular pool" },
+    { value: "top", label: "Premium pool" },
 ];
 
 const PROVIDER_LABEL: Record<string, string> = {
@@ -134,7 +136,7 @@ const columns: Column<AdminMailboxRow>[] = [
         header: "Warmup",
         cell: (m) =>
             m.warmup_enabled ? (
-                <StatusBadge tone="accent">{m.warmup_pool_type ? `On · ${m.warmup_pool_type}` : "On"}</StatusBadge>
+                <StatusBadge tone="accent">{m.warmup_pool_type ? `On · ${warmupPoolLabel(m.warmup_pool_type)}` : "On"}</StatusBadge>
             ) : (
                 <span className="text-subtle-foreground">Off</span>
             ),

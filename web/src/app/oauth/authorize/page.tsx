@@ -9,10 +9,17 @@ import { DashboardImage } from "@/components/ui/dashboard-image";
 import React from "react";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import { CheckIcon, ExternalLinkIcon, MinusIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { cn } from "@/lib/utils";
 
 import getAuthorizeDetails from "@/lib/api/client/app/oauth/getAuthorizeDetails";
 import authorizeConsent from "@/lib/api/client/app/oauth/authorizeConsent";
 import type { OAuthConsentInfo } from "@/lib/api/models/app/oauth/OAuthApp";
+
+// Scopes whose name alone undersells what the member is agreeing to.
+const SCOPE_NOTES: Record<string, string> = {
+    CONNECT_EMAILS: "Add mailboxes to this workspace with their passwords or sign-ins, and import them in bulk. It can never read a password back.",
+};
 
 function errText(e: unknown, fallback: string): string {
     const o = e as { error_description?: string; message?: string };
@@ -62,6 +69,8 @@ export default function OAuthConsentPage() {
     const [error, setError] = React.useState<string | null>(null);
     const [loading, setLoading] = React.useState(true);
     const [submitting, setSubmitting] = React.useState(false);
+    // Launching sends real mail: unticked for a self-registered agent, ticked when a registered app asked for it.
+    const [launch, setLaunch] = React.useState(false);
 
     React.useEffect(() => {
         let cancelled = false;
@@ -69,6 +78,7 @@ export default function OAuthConsentPage() {
             .then((i) => {
                 if (!cancelled) {
                     setInfo(i);
+                    setLaunch(i.launch_campaigns?.default ?? false);
                     setLoading(false);
                 }
             })
@@ -83,6 +93,10 @@ export default function OAuthConsentPage() {
         };
     }, [params]);
 
+    const launchDeclined = !!info?.launch_campaigns && !(info.launch_campaigns.allowed && launch);
+    // An app that asked only to launch gets nothing when launch is declined.
+    const nothingToGrant = launchDeclined && (info?.scopes.length ?? 0) === 0;
+
     const approve = async () => {
         if (!info) return;
         setSubmitting(true);
@@ -91,10 +105,12 @@ export default function OAuthConsentPage() {
                 response_type: params.response_type ?? "code",
                 client_id: params.client_id ?? "",
                 redirect_uri: params.redirect_uri ?? "",
-                scope: params.scope ?? "",
+                // Declining launch names the other scopes outright, so a server that predates the option cannot grant it.
+                scope: launchDeclined ? info.scopes.join(" ") : (params.scope ?? ""),
                 state: params.state ?? "",
                 code_challenge: params.code_challenge ?? "",
                 code_challenge_method: params.code_challenge_method ?? "",
+                ...(info.launch_campaigns ? { launch_campaigns: info.launch_campaigns.allowed && launch } : {}),
             });
             if (!isSafeRedirect(redirect_url)) {
                 setError("This app's redirect URL is not allowed.");
@@ -201,10 +217,39 @@ export default function OAuthConsentPage() {
                     {info.scopes.map((s) => (
                         <li key={s} className="flex items-start gap-2 text-[12.5px] text-slate-700">
                             <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                            <span className="capitalize">{s.replace(/_/g, " ")}</span>
+                            <span className="min-w-0">
+                                <span className="block capitalize">{s.replace(/_/g, " ")}</span>
+                                {SCOPE_NOTES[s] && <span className="block text-[11.5px] leading-relaxed text-slate-500">{SCOPE_NOTES[s]}</span>}
+                            </span>
                         </li>
                     ))}
                 </ul>
+                {info.launch_campaigns && (
+                    <label
+                        className={cn(
+                            "mt-4 flex items-start gap-2.5 rounded-lg border border-slate-200 px-3 py-2.5",
+                            info.launch_campaigns.allowed ? "cursor-pointer hover:bg-slate-50" : "cursor-not-allowed",
+                        )}
+                    >
+                        <Checkbox
+                            tone="slate"
+                            className="mt-0.5"
+                            checked={launch && info.launch_campaigns.allowed}
+                            disabled={!info.launch_campaigns.allowed || submitting}
+                            onChange={(e) => setLaunch(e.target.checked)}
+                        />
+                        <span className="min-w-0">
+                            <span className={cn("block text-[12.5px] font-medium", info.launch_campaigns.allowed ? "text-slate-800" : "text-slate-400")}>
+                                Launch and pause campaigns
+                            </span>
+                            <span className="block text-[11.5px] leading-relaxed text-slate-500">
+                                {info.launch_campaigns.allowed
+                                    ? "Lets it start and pause campaigns and send email from your mailboxes, which reaches real people. Leave this off to keep sending in your hands. You can withdraw it later."
+                                    : "Your role in this workspace cannot launch campaigns, so this app cannot either."}
+                            </span>
+                        </span>
+                    </label>
+                )}
                 {info.withheld_scopes.length > 0 && (
                     <div className="mt-4">
                         <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 mb-2">Not included</div>
@@ -223,6 +268,9 @@ export default function OAuthConsentPage() {
                 )}
             </div>
 
+            {nothingToGrant && (
+                <p className="px-6 pb-1 text-[12px] text-slate-500">This app asked only to launch campaigns, so there is nothing to authorize without it.</p>
+            )}
             <div className="flex items-center gap-2 border-t border-slate-100 px-6 py-4">
                 <button
                     onClick={deny}
@@ -233,7 +281,7 @@ export default function OAuthConsentPage() {
                 </button>
                 <button
                     onClick={approve}
-                    disabled={submitting}
+                    disabled={submitting || nothingToGrant}
                     className="h-9 flex-1 rounded-lg bg-sky-600 text-[13px] font-medium text-white hover:bg-sky-700 disabled:opacity-60"
                 >
                     {submitting ? "Authorizing…" : "Authorize"}

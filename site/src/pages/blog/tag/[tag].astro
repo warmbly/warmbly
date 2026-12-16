@@ -3,7 +3,7 @@ import Layout from '../../../layouts/Layout.astro';
 import CTA from '../../../components/CTA.astro';
 import PostGrid from '../../../components/blog/PostGrid.astro';
 import TagFilter from '../../../components/blog/TagFilter.astro';
-import { getPublishedPosts, tagCounts } from '../../../lib/blog';
+import { getPublishedPosts, tagCounts, tagMeta } from '../../../lib/blog';
 
 export async function getStaticPaths() {
   const posts = await getPublishedPosts();
@@ -18,17 +18,20 @@ const { posts } = Astro.props;
 
 const all = await getPublishedPosts();
 const tags = tagCounts(all);
+const meta = tagMeta(tag);
 ---
 <Layout
-  title={`${tag} | Warmbly Blog`}
-  description={`Posts about ${tag} from the team building Warmbly.`}
+  title={meta.title}
+  description={meta.description}
+  breadcrumbs={[{ name: 'Blog', href: '/blog/' }, { name: meta.label, href: `/blog/tag/${tag}/` }]}
 >
   <section class="container-page pt-14 md:pt-24 pb-10">
     <a href="/blog/" class="text-[14px] text-slate-500 hover:text-slate-900">Blog · topic</a>
     <div class="mt-4 flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
-      <h1 class="text-[40px] sm:text-[52px] md:text-[64px] font-medium tracking-[-0.05em] leading-[1.02] text-slate-900">{tag}</h1>
+      <h1 class="text-[40px] sm:text-[52px] md:text-[64px] font-medium tracking-[-0.05em] leading-[1.02] text-slate-900">{meta.label}</h1>
       <p class="pb-2 text-[14px] text-slate-400">{posts.length} {posts.length === 1 ? 'post' : 'posts'}</p>
     </div>
+    <p class="mt-6 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">{meta.intro}</p>
   </section>
 
   <section class="pb-20 md:pb-28">

@@ -1,0 +1,91 @@
+---
+import ScaledStage from '../../ScaledStage.astro';
+import Glyph from '../Glyph.astro';
+import Ico from '../social/Ico.astro';
+import { WINDOW, FLOAT, EYEBROW } from '../../../lib/scene';
+
+/**
+ * Connecting a domain registered elsewhere (web/src/components/app/store
+ * OwnDomainPanel.tsx and ConnectionGuide.tsx): the detected DNS host, the
+ * three methods, and the records of a domain connected by hand, each marked
+ * found or not found yet.
+ */
+const methods = [
+  { t: 'Connect Cloudflare', d: 'Your DNS stays in Cloudflare. Warmbly adds and keeps the records there for you.', rec: true, on: true },
+  { t: 'Change nameservers', d: 'Two values at your registrar. Warmbly keeps every record right from then on.' },
+  { t: 'Add DNS records', d: 'Keep your DNS where it is and add a few records yourself.' },
+];
+const records: { type: string; name: string; value: string; found: boolean; first?: boolean }[] = [
+  { type: 'TXT', name: '_warmbly', value: 'warmbly-verify=8f2k1q…', found: true, first: true },
+  { type: 'MX', name: '@', value: 'smtp.google.com', found: true },
+  { type: 'TXT', name: '@', value: 'v=spf1 include:_spf.google.com ~all', found: true },
+  { type: 'CNAME', name: 'google._domainkey', value: 'dkim.getacme.com…', found: false },
+  { type: 'TXT', name: '_dmarc', value: 'v=DMARC1; p=none', found: false },
+];
+---
+<ScaledStage w={760} h={570} photo="reeded-glass">
+  <div class={`${WINDOW} left-[40px] top-[40px] w-[900px] h-[560px]`}>
+    <div class="h-12 px-5 flex items-center gap-3 border-b border-slate-200">
+      <span class="text-[11.5px] text-slate-500">Mailboxes</span>
+      <span class="h-4 w-px bg-slate-200"></span>
+      <span class={EYEBROW}>Buy mailboxes</span>
+    </div>
+    <div class="w-[380px] px-6 pt-5">
+      <div class={EYEBROW}>Your domain</div>
+      <div class="mt-2 flex h-9 items-center gap-2 rounded-md border border-slate-200 px-2.5 text-[13px] text-slate-900"><Glyph name="globe" size={13} class="text-slate-400" />acme.com</div>
+      <p class="mt-2 text-[11.5px] leading-snug text-slate-500">The DNS for acme.com is in Cloudflare. Connect your Cloudflare account and Warmbly adds the records itself.</p>
+
+      <div class="mt-4 space-y-2">
+        {methods.map((m) => (
+          <div class={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 ${m.on ? 'od-on border-sky-400 bg-sky-50/50' : 'border-slate-200'}`}>
+            <span class={`mt-0.5 size-3.5 shrink-0 rounded-full border ${m.on ? 'border-[4px] border-sky-600' : 'border-slate-300'}`}></span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="text-[12.5px] font-medium text-slate-900">{m.t}</span>
+                {m.rec && <span class="inline-flex h-[18px] items-center rounded-full border border-emerald-100 bg-emerald-50 px-1.5 text-[10px] font-medium text-emerald-700">Recommended</span>}
+              </div>
+              <div class="mt-0.5 text-[11.5px] leading-snug text-slate-500">{m.d}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div class="mt-4"><span class="inline-flex h-8 items-center rounded-md bg-sky-600 px-3 text-[12.5px] font-medium text-white">Connect domain</span></div>
+      <p class="mt-2 text-[11.5px] text-slate-500">Nothing is charged for a domain you already own.</p>
+    </div>
+  </div>
+
+  <!-- A domain connected by adding records: each one checked in public DNS. -->
+  <div class={`${FLOAT} left-[412px] top-[110px] w-[320px] overflow-hidden`}>
+    <div class="px-3.5 pt-3 pb-2.5 border-b border-slate-200/70">
+      <div class="flex items-center gap-2">
+        <span class="text-[12.5px] font-medium text-slate-900">northwind.co</span>
+        <span class="ml-auto inline-flex items-center gap-1 text-[11.5px] font-medium text-slate-600"><Ico name="refresh" size={11} />Check now</span>
+      </div>
+      <div class="mt-2 rounded-md border border-sky-100 bg-sky-50 px-2.5 py-1.5 text-[11.5px] text-sky-800">Waiting for the records</div>
+    </div>
+    <div class="divide-y divide-slate-100">
+      {records.map((r, i) => (
+        <div class="space-y-1 px-2.5 py-2">
+          <div class="flex items-center gap-2">
+            <span class="w-12 font-mono text-[10.5px] text-slate-500">{r.type}</span>
+            <span class="font-mono text-[11.5px] text-slate-900">{r.name}</span>
+            {r.first && <span class="inline-flex h-4 items-center rounded-full border border-sky-100 bg-sky-50 px-1.5 text-[10px] font-medium text-sky-700">First</span>}
+            {r.found ? (
+              <span class="ml-auto inline-flex h-[18px] items-center gap-1 rounded-full border border-emerald-100 bg-emerald-50 px-1.5 text-[10px] font-medium text-emerald-700"><Glyph name="check" size={9} />Found</span>
+            ) : (
+              <span class={`ml-auto inline-flex h-[18px] items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 text-[10px] font-medium text-amber-800 ${i === 3 ? 'od-wait' : ''}`}>Not found yet</span>
+            )}
+          </div>
+          <div class="truncate pl-14 font-mono text-[11px] text-slate-600">{r.value}</div>
+        </div>
+      ))}
+    </div>
+  </div>
+</ScaledStage>
+
+<style>
+  .od-on { animation: od-on 6s ease-in-out infinite; }
+  @keyframes od-on { 0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); } 50% { box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2); } }
+  .od-wait { animation: od-wait 2s ease-in-out infinite; }
+  @keyframes od-wait { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+</style>

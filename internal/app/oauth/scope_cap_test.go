@@ -42,17 +42,21 @@ func (r *capRepo) GetGrantByRefreshTokenHash(context.Context, string) (*models.O
 	return r.grant, nil
 }
 
-func (r *capRepo) RotateGrantTokens(context.Context, uuid.UUID, string, string, string, time.Time, *time.Time) (bool, error) {
+func (r *capRepo) RotateGrantTokens(context.Context, uuid.UUID, string, string, string, string, time.Time, *time.Time) (bool, error) {
 	return r.rotated, nil
 }
 
-func (r *capRepo) RevokeGrantByPreviousRefresh(context.Context, uuid.UUID, string) (bool, error) {
-	return false, nil
+func (r *capRepo) GetRotationReplay(context.Context, uuid.UUID, string, time.Duration) (*models.OAuthAccessGrant, error) {
+	return nil, nil
 }
 
-func (r *capRepo) RevokeGrant(context.Context, uuid.UUID) error {
+func (r *capRepo) RevokeGrantByPreviousRefresh(context.Context, uuid.UUID, string) ([]models.OAuthRevokedGrant, error) {
+	return nil, nil
+}
+
+func (r *capRepo) RevokeGrant(_ context.Context, id uuid.UUID, _ models.OAuthGrantRevokeReason) (*models.OAuthRevokedGrant, error) {
 	r.revoked = true
-	return nil
+	return &models.OAuthRevokedGrant{ID: id}, nil
 }
 
 const capRedirect = "https://app.example/callback"
@@ -85,8 +89,11 @@ func TestConsentGrantsOnlyWhatTheMembersRoleCovers(t *testing.T) {
 	if len(info.Scopes) != 1 || info.Scopes[0] != "read_contacts" {
 		t.Errorf("scopes = %v, want [read_contacts]", info.Scopes)
 	}
-	if len(info.WithheldScopes) != 3 {
-		t.Errorf("withheld = %v, want write_contacts, send_campaigns and api_keys", info.WithheldScopes)
+	if len(info.WithheldScopes) != 2 {
+		t.Errorf("withheld = %v, want write_contacts and api_keys", info.WithheldScopes)
+	}
+	if info.LaunchCampaigns == nil || info.LaunchCampaigns.Allowed {
+		t.Errorf("launch = %+v, want offered and not allowed", info.LaunchCampaigns)
 	}
 	if info.WebsiteURL != "" {
 		t.Errorf("website %q was not re-validated", info.WebsiteURL)

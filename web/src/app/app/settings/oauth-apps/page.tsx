@@ -45,7 +45,11 @@ import {
 } from "@/lib/api/hooks/app/oauth/useOAuthApps";
 import { useWebhookEventCatalog } from "@/lib/api/hooks/app/webhooks/useWebhooks";
 import listOAuthAppWebhookDeliveries from "@/lib/api/client/app/oauth/listOAuthAppWebhookDeliveries";
-import { useRevokeWorkspaceAuthorization, useWorkspaceAuthorizations } from "@/lib/api/hooks/app/oauth/useAuthorizedApps";
+import {
+    useRevokeWorkspaceAuthorization,
+    useRevokeWorkspaceAuthorizationLaunch,
+    useWorkspaceAuthorizations,
+} from "@/lib/api/hooks/app/oauth/useAuthorizedApps";
 import type { OAuthApplication } from "@/lib/api/models/app/oauth/OAuthApp";
 import type {
     WebhookDelivery,
@@ -58,6 +62,7 @@ import { AvatarUploader } from "@/components/app/avatar/AvatarUploader";
 import AppListingPanel from "./AppListingPanel";
 import { AppLogo, CopyButton, EventPicker } from "./parts";
 import RegisterAppDialog from "./RegisterAppDialog";
+import { hasBits, toggleBits } from "@/lib/bitmask";
 
 function formatRelative(date: Date | string | undefined): string {
     if (!date) return "never";
@@ -91,12 +96,12 @@ function ScopePicker({ value, onChange }: { value: number; onChange: (v: number)
         const g: Record<string, APIPermission[]> = {};
         const appScopes = perms.data?.app_scopes ?? 0;
         for (const p of perms.data?.permissions ?? []) {
-            if ((appScopes & p.value) !== p.value) continue;
+            if (!hasBits(appScopes, p.value)) continue;
             (g[p.category] ??= []).push(p);
         }
         return g;
     }, [perms.data]);
-    const toggle = (bit: number) => onChange(value & bit ? value & ~bit : value | bit);
+    const toggle = (bit: number) => onChange(toggleBits(value, bit));
     return (
         <div className="space-y-3">
             {Object.entries(grouped).map(([cat, list]) => (
@@ -104,7 +109,7 @@ function ScopePicker({ value, onChange }: { value: number; onChange: (v: number)
                     <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 mb-1">{cat}</div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
                         {list.map((p) => {
-                            const on = (value & p.value) === p.value;
+                            const on = hasBits(value, p.value);
                             return (
                                 <button
                                     key={p.name}
@@ -777,6 +782,7 @@ function EditModal({ app, onClose }: { app: OAuthApplication; onClose: () => voi
 function AuthorizedTab() {
     const authorized = useWorkspaceAuthorizations();
     const revoke = useRevokeWorkspaceAuthorization();
+    const revokeLaunch = useRevokeWorkspaceAuthorizationLaunch();
     const confirm = useConfirm();
     const apps = authorized.data?.authorizations ?? [];
 
@@ -786,24 +792,50 @@ function AuthorizedTab() {
     return (
         <div className="space-y-2">
             {apps.map((a) => (
-                <div key={`${a.application_id}:${a.user_id}`} className="flex items-center gap-3 rounded-lg border border-slate-200 p-3">
+                <div key={`${a.application_id}:${a.user_id}`} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 p-3">
                     <AppLogo name={a.name} url={a.logo_url} size="md" />
-                    <div className="min-w-0 flex-1">
-                        <div className="text-[13px] font-semibold text-slate-800 truncate">{a.name}</div>
+                    <div className="min-w-[12rem] flex-1">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                            <span className="text-[13px] font-semibold text-slate-800 truncate">{a.name}</span>
+                            {a.launch_campaigns && (
+                                <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-700 ring-1 ring-amber-200">
+                                    Can launch campaigns
+                                </span>
+                            )}
+                        </div>
                         <div className="text-[11.5px] text-slate-400 truncate">
                             Authorized by {a.user_name || a.user_email || "a former member"} on {new Date(a.authorized_at).toLocaleDateString()}
                         </div>
                     </div>
-                    <button
-                        onClick={() =>
-                            confirm.show(`Revoke "${a.name}" for ${a.user_name || a.user_email || "this member"}? Its tokens stop working immediately.`, async () => {
-                                await revoke.mutateAsync({ applicationId: a.application_id, userId: a.user_id });
-                            })
-                        }
-                        className="h-7 px-2.5 rounded-md border border-slate-200 text-[12px] text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200"
-                    >
-                        Revoke
-                    </button>
+                    {/* Below the details on a narrow screen, so the badge never runs into them. */}
+                    <div className="ml-auto flex shrink-0 items-center gap-2">
+                        {a.launch_campaigns && (
+                            <button
+                                onClick={() =>
+                                    confirm.show(
+                                        `Stop "${a.name}" from launching and pausing campaigns for ${a.user_name || a.user_email || "this member"}? It stays connected with its other access.`,
+                                        async () => {
+                                            await revokeLaunch.mutateAsync({ applicationId: a.application_id, userId: a.user_id });
+                                            toast.success("Launch access removed");
+                                        },
+                                    )
+                                }
+                                className="h-7 shrink-0 px-2.5 rounded-md border border-slate-200 text-[12px] text-slate-600 hover:bg-slate-50"
+                            >
+                                Stop launching
+                            </button>
+                        )}
+                        <button
+                            onClick={() =>
+                                confirm.show(`Revoke "${a.name}" for ${a.user_name || a.user_email || "this member"}? Its tokens stop working immediately.`, async () => {
+                                    await revoke.mutateAsync({ applicationId: a.application_id, userId: a.user_id });
+                                })
+                            }
+                            className="h-7 px-2.5 rounded-md border border-slate-200 text-[12px] text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200"
+                        >
+                            Revoke
+                        </button>
+                    </div>
                 </div>
             ))}
         </div>

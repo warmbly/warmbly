@@ -13,7 +13,7 @@ const count = z.number().finite().int().nonnegative();
 export const contactFiltersSchema = z.object({
     query: browseText,
     custom_field_filters: z.array(z.object({
-        name: z.string(), value: z.string(), type: z.enum(["equal", "starts_with", "ends_with", "contains"]),
+        name: z.string(), value: z.string(), type: z.enum(["equal", "not_equal", "starts_with", "ends_with", "contains", "not_contains"]),
     })),
     campaign_ids: browseIds,
     segment_ids: browseIds.optional(),
@@ -27,7 +27,7 @@ export const contactFiltersSchema = z.object({
     engagement: z.enum(["opened", "not_opened", "clicked", "not_clicked", "replied", "not_replied", "bounced"]).optional(),
 });
 export type ContactBrowseFilters = z.infer<typeof contactFiltersSchema>;
-export const contactTabSchema = z.enum(["overview", "activity", "deals", "notes", "details", "research"]);
+export const contactTabSchema = z.enum(["overview", "activity", "social", "deals", "notes", "details", "research"]);
 export const contactExtrasSchema = z.array(z.enum(["created", "updated", "campaign_count", "lead_status", "engagement", "verification", "provider"])).refine(unique);
 export const contactGeneralExtrasSchema = z.array(z.enum(["created", "updated", "campaign_count", "verification", "provider"])).refine(unique);
 export const daySchema = z.iso.date();

@@ -1,8 +1,9 @@
 // GrantImportWizard: the whole-domain (Google) and whole-organization
 // (Microsoft) routes of the connect modal, and the grant view the mailbox
 // drawer and the sign-in migration open. A new grant is a guided checklist
-// (Google: Authorize -> Verify, Microsoft: Admin approval); a workspace that
-// already holds grants starts at the list of them. Then Mailboxes (the granted
+// (Google: Authorize -> Verify, when the instance takes new Google grants;
+// Microsoft: Admin approval); a workspace that already holds grants starts at
+// the list of them. Then Mailboxes (the granted
 // directory) -> Settings -> Import, the last being the file import's result screen.
 import React from "react";
 import { useConnectGrantUsers, useGrantConfig, useGrantUsers, useGrants } from "@/lib/api/hooks/app/emails/useMailboxGrants";
@@ -62,12 +63,13 @@ export default function GrantImportWizard({
     const enabled = provider === "google" ? config.data?.google_enabled === true : config.data?.microsoft_enabled === true;
     const loading = list.isLoading || config.isLoading;
     // A new grant is set up step by step; with grants already here the list comes first.
-    const [adding, setAdding] = React.useState(!!initialDomain);
-    const noGrants = enabled && !loading && grants.length === 0;
+    const canAdd = provider === "microsoft" || config.data?.google_new_grants === true;
+    const [adding, setAdding] = React.useState(canAdd && !!initialDomain);
+    const noGrants = canAdd && enabled && !loading && grants.length === 0;
     React.useEffect(() => {
         if (noGrants) setAdding(true);
     }, [noGrants]);
-    const setupMode = enabled && adding;
+    const setupMode = canAdd && enabled && adding;
     const cancelSetup = grants.length > 0 ? () => setAdding(false) : undefined;
 
     const draft = useGoogleDraft(initialDomain ?? "");
@@ -137,7 +139,7 @@ export default function GrantImportWizard({
             {
                 key: "source",
                 label: provider === "google" ? "Domain" : "Organization",
-                issue: grant ? grantIssue : `Connect a ${noun} first, or pick one.`,
+                issue: grant ? grantIssue : canAdd ? `Connect a ${noun} first, or pick one.` : `Pick a ${noun} first.`,
                 render: (next) => (
                     <GrantAdminStep
                         provider={provider}
@@ -149,10 +151,14 @@ export default function GrantImportWizard({
                             setGrantId(g?.id ?? null);
                             if (g && advance) next();
                         }}
-                        onAddNew={() => {
-                            setGrantId(null);
-                            setAdding(true);
-                        }}
+                        onAddNew={
+                            canAdd
+                                ? () => {
+                                      setGrantId(null);
+                                      setAdding(true);
+                                  }
+                                : undefined
+                        }
                     />
                 ),
             },

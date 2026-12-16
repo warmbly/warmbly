@@ -11,23 +11,24 @@ import (
 
 // Docs anchors. Kept as constants so a renamed section is one edit.
 const (
-	docsDeployment = "/development/configuration/#deployment"
-	docsSecrets    = "/development/configuration/#secrets"
-	docsAddresses  = "/development/configuration/#addresses"
-	docsProxy      = "/development/configuration/#network-and-proxy"
-	docsSignIn     = "/development/configuration/#authentication"
-	docsMail       = "/development/configuration/#platform-mail"
-	docsEncryption = "/development/configuration/#encryption"
-	docsStorage    = "/development/configuration/#storage"
-	docsEventBus   = "/development/configuration/#event-bus"
-	docsDatabase   = "/development/configuration/#database"
-	docsGeoIP      = "/development/configuration/#geoip"
-	docsWorkers    = "/development/configuration/#workers"
-	docsCaptcha    = "/development/configuration/#captcha"
-	docsSSO        = "/development/accounts-and-access/#single-sign-on"
-	docsFirstOwner = "/development/accounts-and-access/#first-owner"
-	docsUpdates    = "/development/updates/"
-	docsAI         = "/development/configuration/#ai-and-search"
+	docsDeployment  = "/development/configuration/#deployment"
+	docsSecrets     = "/development/configuration/#secrets"
+	docsAddresses   = "/development/configuration/#addresses"
+	docsProxy       = "/development/configuration/#network-and-proxy"
+	docsSignIn      = "/development/configuration/#authentication"
+	docsMail        = "/development/configuration/#platform-mail"
+	docsEncryption  = "/development/configuration/#encryption"
+	docsStorage     = "/development/configuration/#storage"
+	docsEventBus    = "/development/configuration/#event-bus"
+	docsDatabase    = "/development/configuration/#database"
+	docsGeoIP       = "/development/configuration/#geoip"
+	docsWorkers     = "/development/configuration/#workers"
+	docsMailboxSync = "/development/configuration/#mailbox-sync"
+	docsCaptcha     = "/development/configuration/#captcha"
+	docsSSO         = "/development/accounts-and-access/#single-sign-on"
+	docsFirstOwner  = "/development/accounts-and-access/#first-owner"
+	docsUpdates     = "/development/updates/"
+	docsAI          = "/development/configuration/#ai-and-search"
 	// The database-backed settings document, which is the one tier the
 	// environment does not own.
 	docsSettingsDoc = "/development/configuration/#settings-stored-in-the-database"
@@ -89,6 +90,30 @@ var table = []Entry{
 		Resolve:    func(*Runtime) string { return config.BillingProvider() },
 	},
 	{
+		Key: "GRAPHKIT_API_URL", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "The GraphKit partner API the store buys domains and mailboxes through. fake runs an in-process simulator, refused outside development.",
+		DocsAnchor: docsDeployment,
+		Resolve:    envValue("GRAPHKIT_API_URL"),
+	},
+	{
+		Key: "GRAPHKIT_API_KEY", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "The GraphKit partner key. Unset turns the store off and hides it from every workspace.",
+		DocsAnchor: docsDeployment,
+		Resolve:    envValue("GRAPHKIT_API_KEY"),
+	},
+	{
+		Key: "GRAPHKIT_WEBHOOK_SECRET", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Verifies GraphKit's signed webhooks at /v1/webhooks/graphkit. Without it purchases still sync through the minute-by-minute reconciler.",
+		DocsAnchor: docsDeployment,
+		Resolve:    envValue("GRAPHKIT_WEBHOOK_SECRET"),
+	},
+	{
+		Key: "GRAPHKIT_WEBHOOK_SECRET_PREVIOUS", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "The secret before a rotation, still accepted until GraphKit stops signing with it.",
+		DocsAnchor: docsDeployment,
+		Resolve:    envValue("GRAPHKIT_WEBHOOK_SECRET_PREVIOUS"),
+	},
+	{
 		Key: "TASKS_PROVIDER", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "local runs an in-process Postgres poller for campaign ticks and scheduled sends, with no external service.",
 		DocsAnchor: docsDeployment,
@@ -137,10 +162,58 @@ var table = []Entry{
 		Resolve:    envValue("TYPESAFE_API_KEY"),
 	},
 	{
+		Key: "TYPESAFE_ENDPOINT", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "URL the TypeSafe judgments are sent to.",
+		DocsAnchor: docsAI,
+		Resolve:    envOr("TYPESAFE_ENDPOINT", "https://api.typesafe.ai/v1/systemone"),
+	},
+	{
 		Key: "INBOX_TAGGING_ENABLED", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "Enables TypeSafe classification of inbound message content when its API key is configured.",
 		DocsAnchor: docsAI,
 		Resolve:    boolOr("INBOX_TAGGING_ENABLED", false),
+	},
+	{
+		Key: "SEARCH_PROVIDER", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Web search for the assistant, research and the lead finder: serper, searxng, ddgs, jina, brave, tavily or keenable, comma-separated to fall back in order. Empty runs without it.",
+		DocsAnchor: docsAI,
+		Resolve:    envValue("SEARCH_PROVIDER"),
+	},
+	{
+		Key: "SEARCH_API_URL", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Endpoint of the first search provider. SEARCH_<PROVIDER>_URL sets one per provider.",
+		DocsAnchor: docsAI,
+		Resolve:    envValue("SEARCH_API_URL"),
+	},
+	{
+		Key: "SEARCH_API_KEY", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Key of the first search provider. SEARCH_<PROVIDER>_API_KEY sets one per provider.",
+		DocsAnchor: docsAI,
+		Resolve:    envValue("SEARCH_API_KEY"),
+	},
+	{
+		Key: "WEB_READER", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Reader services (crawl4ai, jina, ddgs, custom), tried in order, that fetch a page a site answered 401, 403, 406, 429 or 503 to. Used by the lead finder and fetch_url.",
+		DocsAnchor: docsAI,
+		Resolve:    envValue("WEB_READER"),
+	},
+	{
+		Key: "WEB_READER_CRAWL4AI_URL", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "The Crawl4AI server the crawl4ai reader posts to.",
+		DocsAnchor: docsAI,
+		Resolve:    envValue("WEB_READER_CRAWL4AI_URL"),
+	},
+	{
+		Key: "WEB_READER_DDGS_URL", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "The DDGS API server the ddgs reader extracts pages through.",
+		DocsAnchor: docsAI,
+		Resolve:    envValue("WEB_READER_DDGS_URL"),
+	},
+	{
+		Key: "WEB_READER_CUSTOM_URL", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "URL template of the custom reader, holding {url} or {url_encoded}.",
+		DocsAnchor: docsAI,
+		Resolve:    envValue("WEB_READER_CUSTOM_URL"),
 	},
 
 	// Addresses.
@@ -790,6 +863,12 @@ var table = []Entry{
 		Resolve:    envValue("ENCRYPTED_KEYS_BACKEND_URL"),
 	},
 	{
+		Key: "NODE_BACKEND_INTERNAL_URL", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "A private backend address offered to nodes beside ENCRYPTED_KEYS_BACKEND_URL. A node that reaches it at startup calls it instead; unset, nodes use the public address.",
+		DocsAnchor: docsWorkers,
+		Resolve:    envValue("NODE_BACKEND_INTERNAL_URL"),
+	},
+	{
 		Key: "ENCRYPTED_KEYS_WORKER_TOKEN", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "The worker's copy of the node token (NODE_BROKER_TOKEN, else INTERNAL_API_TOKEN). It must match the backend's value exactly.",
 		DocsAnchor: docsWorkers,
@@ -800,6 +879,36 @@ var table = []Entry{
 		Effect:     "A worker's stable identity. Derived from the hostname when unset, which changes on every container recreate.",
 		DocsAnchor: docsWorkers,
 		Resolve:    envValue("WORKER_ID"),
+	},
+	{
+		Key: "IMAP_IDLE", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Workers hold each IMAP INBOX open in IDLE on a second connection, so new mail in INBOX and junk syncs within seconds. false checks INBOX and junk about every 5 minutes instead; other folders are checked every 15 to 60 minutes either way.",
+		DocsAnchor: docsMailboxSync,
+		Resolve:    envOr("IMAP_IDLE", "true"),
+	},
+	{
+		Key: "GRAPH_PUSH", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Outlook mailboxes subscribe to Microsoft Graph change notifications at the backend's public HTTPS URL instead of only polling.",
+		DocsAnchor: docsMailboxSync,
+		Resolve:    envOr("GRAPH_PUSH", "false"),
+	},
+	{
+		Key: "GMAIL_PUSH_TOPIC", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "The Pub/Sub topic Gmail mailboxes watch into. Unset keeps Gmail polling.",
+		DocsAnchor: docsMailboxSync,
+		Resolve:    envValue("GMAIL_PUSH_TOPIC"),
+	},
+	{
+		Key: "GMAIL_PUSH_SERVICE_ACCOUNT", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "The service account a Pub/Sub push subscription signs with. Set, the backend accepts Gmail watch notifications at its public HTTPS URL.",
+		DocsAnchor: docsMailboxSync,
+		Resolve:    envValue("GMAIL_PUSH_SERVICE_ACCOUNT"),
+	},
+	{
+		Key: "GMAIL_PUSH_SUBSCRIPTION", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "A pull subscription the consumer reads Gmail watch notifications from, for an instance Pub/Sub cannot push to.",
+		DocsAnchor: docsMailboxSync,
+		Resolve:    envValue("GMAIL_PUSH_SUBSCRIPTION"),
 	},
 	{
 		Key: "WARMBLY_NODE_REGION", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
@@ -864,6 +973,18 @@ var table = []Entry{
 		Effect:     "A path to the same service account key, read when GOOGLE_WORKSPACE_DELEGATION_KEY is unset.",
 		DocsAnchor: docsWorkers,
 		Resolve:    envValue("GOOGLE_WORKSPACE_DELEGATION_KEY_FILE"),
+	},
+	{
+		Key: "GOOGLE_WORKSPACE_GRANT_KEY", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "A Google Cloud service account key (JSON) that new Google Workspace domain grants are made with. Every grant tries it first and falls back to GOOGLE_WORKSPACE_DELEGATION_KEY. Unset takes no new Google grants.",
+		DocsAnchor: docsWorkers,
+		Resolve:    envValue("GOOGLE_WORKSPACE_GRANT_KEY"),
+	},
+	{
+		Key: "GOOGLE_WORKSPACE_GRANT_KEY_FILE", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "A path to the same service account key, read when GOOGLE_WORKSPACE_GRANT_KEY is unset.",
+		DocsAnchor: docsWorkers,
+		Resolve:    envValue("GOOGLE_WORKSPACE_GRANT_KEY_FILE"),
 	},
 	{
 		Key: "MAILHOST_ISPDB", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,

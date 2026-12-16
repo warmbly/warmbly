@@ -1,0 +1,188 @@
+---
+import Layout from '../layouts/Layout.astro';
+import ProviderMarks from '../components/ProviderMarks.astro';
+import Icon from '../components/Icon.astro';
+import CTA from '../components/CTA.astro';
+import PillarPosts from '../components/PillarPosts.astro';
+import SectionIntro from '../components/page/SectionIntro.astro';
+import Rule from '../components/page/Rule.astro';
+import Faq from '../components/page/Faq.astro';
+import BuyHeroScene from '../components/scenes/mailboxes/BuyHeroScene.astro';
+import SetupTrackScene from '../components/scenes/mailboxes/SetupTrackScene.astro';
+import OwnDomainScene from '../components/scenes/mailboxes/OwnDomainScene.astro';
+import PurchasedScene from '../components/scenes/mailboxes/PurchasedScene.astro';
+import { DOMAIN_EXTENSIONS, MAILBOXES_PER_DOMAIN, mailboxPrice, mailboxPriceRange, mailboxesFaq, money, ownDomainMethods, setupSteps } from '../lib/addons';
+
+// Behaviour and prices from docs/content/docs/guides/buy-mailboxes.mdx, through lib/addons.ts.
+
+const heroStats = [
+  { v: mailboxPriceRange, k: 'per mailbox a month, by plan' },
+  { v: 'At cost', k: 'for every domain' },
+  { v: '0', k: 'DNS records to copy' },
+];
+
+const senders: { t: string; d: string }[] = [
+  { t: 'Addresses from names', d: 'Pick the patterns that turn a name into an address, such as matt@, matt.m@ and matt.meszaros@. No two mailboxes on a domain get the same one.' },
+  { t: 'A real profile photo', d: 'Each sender’s photo becomes the Google or Microsoft profile picture of their mailboxes, the one recipients see beside the name.' },
+  { t: 'A signature on each', d: 'Write the signature once with sender placeholders. Each mailbox gets its own, filled in with its name and address.' },
+];
+
+const billing: [string, string][] = [
+  ['Mailboxes', `${money(mailboxPrice.standard)} each a month, ${money(mailboxPrice.agency)} on Agency and ${money(mailboxPrice.agencyPro)} on Agency Pro. When the plan changes, mailboxes you already have move to its price from their next month. The first month is paid with the order, then every purchased mailbox is billed together once a month, on one billing day.`],
+  ['Domains', 'At cost. A domain renews yearly, charged 30 days before it expires, after a notice 37 days ahead with the renewal price. Auto-renew can be turned off per domain.'],
+  ['Paying', 'From the workspace balance. When it falls short, your saved card covers the rest in the same step, with nobody needing to be there.'],
+  ['If part of an order fails', 'That part is refunded to the balance and the rest continues. An order refused before anything is set up is refunded in full.'],
+  ['Cancelling', 'A mailbox keeps working to the end of the month it is paid for and can be resumed until then. Nothing more is charged for it.'],
+  ['Leaving', 'A domain is never locked in. Transfer out unlocks it and gives you its transfer code for the registrar you are moving to.'],
+];
+
+const eyebrow = 'text-[34px] md:text-[44px] font-light tracking-[-0.04em] leading-none text-slate-400';
+const h2 = 'mt-5 text-[30px] md:text-[44px] font-medium tracking-[-0.04em] leading-[1.05] text-slate-900';
+const lead = 'mt-4 max-w-xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500';
+const fine = 'mt-4 max-w-xl text-[15px] leading-[1.6] text-slate-400';
+const link = 'group mt-5 inline-flex items-center gap-2 text-[17px] md:text-[18px] text-[color:var(--brand)] hover:text-[color:var(--brand-strong)]';
+---
+<Layout
+  title="Buy Cold Email Mailboxes and Domains | Warmbly"
+  description="Buy sending domains and Google Workspace or Microsoft 365 mailboxes inside Warmbly: from $2.50 to $3 a mailbox a month by plan, domains at cost, set up and connected with warmup on."
+  markdown="/mailboxes.md"
+  breadcrumbs={[{ name: 'Mailboxes and domains', href: '/mailboxes/' }]}
+>
+  <!-- HERO: copy and the three numbers, then the buy page as one wide window. -->
+  <section class="container-page pt-14 md:pt-24">
+    <div class="flex items-center gap-2 text-[14px] text-slate-500"><ProviderMarks size={15} />Mailboxes and domains</div>
+    <h1 class="mt-4 max-w-4xl text-[40px] sm:text-[56px] md:text-[68px] font-medium tracking-[-0.05em] leading-[1.0] text-slate-900">
+      New mailboxes, bought and set up in one screen.
+    </h1>
+    <p class="mt-6 max-w-2xl text-[17px] md:text-[20px] leading-[1.5] text-slate-500">
+      Search for a domain, name the people it sends as, and pay. Warmbly registers the domain, publishes its mail records, creates Google Workspace or Microsoft 365 mailboxes and connects them with warmup on. Mailboxes are {mailboxPriceRange} each a month, depending on your plan.
+    </p>
+    <div class="mt-9 flex flex-wrap items-center gap-3">
+      <a href="https://app.warmbly.com/auth/register" class="inline-flex h-11 items-center gap-2 rounded-full bg-slate-900 px-5 text-[15px] font-medium text-white transition-colors hover:bg-slate-800">
+        Get started <Icon name="arrowRight" size={14} />
+      </a>
+      <a href="https://docs.warmbly.com/guides/buy-mailboxes/" class="inline-flex h-11 items-center rounded-full border border-slate-200 px-5 text-[15px] text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50">
+        Read the guide
+      </a>
+    </div>
+    <div class="mt-12 grid max-w-xl grid-cols-3 border-y border-slate-200">
+      {heroStats.map((s, i) => (
+        <div class={`py-4 ${i ? 'border-l border-slate-200 pl-4 md:pl-5' : 'pr-4'}`}>
+          <p class="text-[19px] sm:text-[22px] md:text-[26px] font-light leading-none tracking-[-0.02em] text-slate-900 tabular-nums">{s.v}</p>
+          <p class="mt-2 text-[12.5px] md:text-[13.5px] leading-snug text-slate-500">{s.k}</p>
+        </div>
+      ))}
+    </div>
+    <div class="mt-12 md:mt-16">
+      <BuyHeroScene />
+    </div>
+    <p class="mt-5 text-[14px] text-slate-400">The summary is priced again as you change the order, and each price is held for 15 minutes, so what you see is what you are charged.</p>
+  </section>
+
+  <!-- SETUP: scene left, the six steps right. -->
+  <section class="container-page py-20 md:py-32">
+    <div class="grid items-end gap-10 lg:grid-cols-2 lg:gap-16">
+      <div class="lg:order-2 lg:pb-2">
+        <div class={eyebrow}>01</div>
+        <h2 class={h2}>Six steps, and none of them are yours</h2>
+        <p class={lead}>After you pay, the order page shows the setup as it happens. Leave it and come back, or send the link to a teammate. You get a notification when the mailboxes are ready.</p>
+        <ol class="mt-7 max-w-xl divide-y divide-slate-200 border-y border-slate-200">
+          {setupSteps.map(([k, v], i) => (
+            <li class="flex gap-4 py-3">
+              <span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[12px] font-medium text-slate-600 tabular-nums">{i + 1}</span>
+              <span class="text-[15px] leading-[1.55] text-slate-500"><span class="font-medium text-slate-900">{k}.</span> {v}.</span>
+            </li>
+          ))}
+        </ol>
+        <p class={fine}>The domain and its records usually take a few minutes. Creating the mailboxes at Google or Microsoft can take from a few hours to a couple of days.</p>
+      </div>
+      <div class="lg:order-1"><SetupTrackScene /></div>
+    </div>
+  </section>
+
+  <!-- SENDERS: what each mailbox is born with. -->
+  <Rule />
+  <section class="container-page py-20 md:py-28">
+    <div class="grid gap-6 lg:grid-cols-[1.1fr_1fr] lg:items-end lg:gap-16">
+      <SectionIntro lead="Senders." title="Set the people once. Every domain follows them." />
+      <p class="max-w-xl text-[16px] md:text-[18px] leading-[1.6] text-slate-500">A sender is a person the mailboxes send as: a name and a photo. One sender gets three mailboxes on each domain, two senders get two each, and you can change any of it, down to a single address on a single domain.</p>
+    </div>
+    <div class="mt-12 grid gap-8 md:grid-cols-3 md:gap-10">
+      {senders.map((s) => (
+        <div class="border-t border-slate-200 pt-5">
+          <h3 class="text-[17px] font-medium tracking-[-0.01em] text-slate-900">{s.t}</h3>
+          <p class="mt-2 text-[15px] leading-[1.6] text-slate-500">{s.d}</p>
+        </div>
+      ))}
+    </div>
+    <p class="mt-10 max-w-3xl text-[15px] leading-[1.6] text-slate-400">Search offers {DOMAIN_EXTENSIONS.join(', ')}, the extensions with a good reputation for mail. A domain holds up to {MAILBOXES_PER_DOMAIN} mailboxes on one provider, and a visitor to its bare address is forwarded to your website.</p>
+  </section>
+
+  <!-- OWN DOMAIN: copy left, scene right, then the three methods. -->
+  <Rule />
+  <section class="container-page py-20 md:py-32">
+    <div class="grid items-end gap-10 lg:grid-cols-2 lg:gap-16">
+      <div class="lg:pb-2">
+        <div class={eyebrow}>02</div>
+        <h2 class={h2}>Or put the mailboxes on a domain you already own</h2>
+        <p class={lead}>The domain stays registered where it is and nothing is charged for it. Type it in and Warmbly looks up who hosts its DNS, then preselects the easiest way to connect it.</p>
+        <a href="https://docs.warmbly.com/guides/buy-mailboxes/#a-domain-you-already-own" class={link}>Connecting your own domain<Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
+      </div>
+      <div><OwnDomainScene /></div>
+    </div>
+    <div class="mt-14 grid gap-8 md:grid-cols-3 md:gap-10">
+      {ownDomainMethods.map((m) => (
+        <div class="border-t border-slate-200 pt-5">
+          <h3 class="text-[17px] font-medium tracking-[-0.01em] text-slate-900">{m.title}</h3>
+          <p class="mt-2 text-[15px] leading-[1.6] text-slate-500">{m.you}</p>
+          <p class="mt-2 text-[15px] leading-[1.6] text-slate-400">{m.warmbly}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <!-- AFTER: scene left, copy right. -->
+  <Rule />
+  <section class="container-page py-20 md:py-32">
+    <div class="grid items-end gap-10 lg:grid-cols-2 lg:gap-16">
+      <div class="lg:order-2 lg:pb-2">
+        <div class={eyebrow}>03</div>
+        <h2 class={h2}>They arrive warming, and start cold mail gently</h2>
+        <p class={lead}>Purchased mailboxes connect without a password or a sign-in screen, with warmup on and the sender name, photo and signature already set. A new mailbox should warm for a few weeks before it carries a campaign.</p>
+        <p class={fine}>With the default ramp-up it then starts cold sending at five a day and earns more as real recipients reply, up to the daily cap of 50. No starting volume, number of domains or naming guarantees inbox placement.</p>
+        <a href="/warmup/" class={link}>How warmup works<Icon name="arrowRight" size={14} class="transition-transform group-hover:translate-x-0.5" /></a>
+      </div>
+      <div class="lg:order-1"><PurchasedScene /></div>
+    </div>
+  </section>
+
+  <!-- BILLING: the terms, as a plain list. -->
+  <Rule />
+  <section class="container-page py-20 md:py-28">
+    <div class="grid gap-10 lg:grid-cols-[1fr_1.3fr] lg:gap-16">
+      <SectionIntro lead="Billing." title="Monthly for mailboxes, yearly for domains, nothing hidden in either." text="Buying needs a Warmbly plan. The store works from the API and the warmbly CLI too, and agencies see what they bought across every client in one overview." />
+      <dl class="divide-y divide-slate-200 border-y border-slate-200 self-start">
+        {billing.map(([k, v]) => (
+          <div class="grid gap-1 py-3.5 sm:grid-cols-[170px_1fr] sm:gap-6">
+            <dt class="text-[15px] font-medium text-slate-900">{k}</dt>
+            <dd class="text-[15px] leading-[1.55] text-slate-500">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  </section>
+
+  <Rule />
+  <Faq items={mailboxesFaq} title="Buying mailboxes, answered." />
+
+  <PillarPosts
+    title="Planning your sending setup"
+    items={[
+      { kicker: 'Planning', href: '/blog/how-many-mailboxes-and-domains-cold-email/', title: 'How many mailboxes and domains do you need?' },
+      { kicker: 'Limits', href: '/blog/how-many-cold-emails-per-day-per-mailbox/', title: 'How many cold emails can you actually send per day?' },
+      { kicker: 'Budgets', href: '/blog/mailbox-budgets-not-server-settings/', title: 'Your send limit is a mailbox budget, not a server setting' },
+    ]}
+  />
+
+  <CTA photo="paint-blue" title="Stand up a sending domain this afternoon." description="Pick a domain and your senders, and the mailboxes arrive connected and warming." />
+</Layout>

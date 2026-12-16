@@ -29,6 +29,12 @@ import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
 import useCampaignSenders from "@/lib/api/hooks/app/campaigns/useCampaignSenders";
 import useReplaceCampaignSenders from "@/lib/api/hooks/app/campaigns/useReplaceCampaignSenders";
+import { SocialAccountsSection } from "@/components/app/campaigns/preferences/CampaignSocialAccounts";
+import { useCampaignSocialAccounts, useSocialStatus, usePutCampaignSocialAccounts } from "@/lib/api/hooks/app/social/useSocial";
+import { useQuery } from "@tanstack/react-query";
+import getSequences from "@/lib/api/client/app/campaigns/sequences/getSequences";
+import { isSocialAction } from "@/lib/api/models/app/campaigns/sequences/Action";
+import type { SocialChannel } from "@/lib/api/models/app/social/Social";
 
 const DAILY_MIN = 3;
 const DAILY_MAX = 5000;
@@ -42,6 +48,11 @@ const SECTIONS = [
         id: "senders",
         label: "Sending accounts",
         description: "Which mailboxes send this campaign — by tag, individually, or both — and the per-mailbox daily cap.",
+    },
+    {
+        id: "social",
+        label: "Social accounts",
+        description: "Which LinkedIn, Instagram, WhatsApp, Telegram and Facebook accounts run this campaign's social steps.",
     },
     {
         id: "deliverability",
@@ -182,7 +193,25 @@ export default function CampaignPreferences() {
     const [explicitAccounts, setExplicitAccounts] = React.useState<string[]>([]);
     const [savedAccounts, setSavedAccounts] = React.useState<string[]>([]);
 
-    const ids = React.useMemo(() => SECTIONS.map((s) => s.id), []);
+    // Social senders: their own endpoint, shown when the workspace has social accounts or the campaign already uses them.
+    const socialStatus = useSocialStatus();
+    const putSocial = usePutCampaignSocialAccounts(campaign.id);
+    const { data: socialSaved } = useCampaignSocialAccounts(campaign.id, !!socialStatus.data?.available || !!campaign.social_account_ids?.length);
+    const [socialIds, setSocialIds] = React.useState<string[]>([]);
+    React.useEffect(() => {
+        if (socialSaved) setSocialIds(socialSaved);
+    }, [socialSaved]);
+    const showSocial = !!socialStatus.data?.available || !!socialSaved?.length;
+    const socialDirty = !!socialSaved && !sameIdSet(socialIds, socialSaved);
+    // The channels the sequence's social steps use, so their sender groups come first.
+    const steps = useQuery({ queryKey: ["campaigns", campaign.id, "sequences"], queryFn: () => getSequences(campaign.id), enabled: showSocial });
+    const stepChannels = React.useMemo(
+        () => [...new Set((steps.data ?? []).flatMap((s) => (s.kind === "action" && isSocialAction(s.action?.type ?? "") && s.action?.social?.channel ? [s.action.social.channel] : [])))] as SocialChannel[],
+        [steps.data],
+    );
+    const sections = React.useMemo(() => SECTIONS.filter((s) => s.id !== "social" || showSocial), [showSocial]);
+
+    const ids = React.useMemo(() => sections.map((s) => s.id), [sections]);
     const { activeId, scrollTo } = useScrollSpy(ids);
 
     React.useEffect(() => {
@@ -212,6 +241,10 @@ export default function CampaignPreferences() {
             }),
             ...(newData.daily_limit !== campaign.daily_limit && { daily_limit: newData.daily_limit }),
             ...(newData.stop_on_reply !== campaign.stop_on_reply && { stop_on_reply: newData.stop_on_reply }),
+            ...(newData.stop_on_meeting !== campaign.stop_on_meeting && { stop_on_meeting: newData.stop_on_meeting }),
+            ...(newData.stop_on_company_reply !== campaign.stop_on_company_reply && {
+                stop_on_company_reply: newData.stop_on_company_reply,
+            }),
             ...(newData.text_only !== campaign.text_only && { text_only: newData.text_only }),
             ...(newData.open_tracking !== campaign.open_tracking && { open_tracking: newData.open_tracking }),
             ...(newData.link_tracking !== campaign.link_tracking && { link_tracking: newData.link_tracking }),
@@ -228,12 +261,18 @@ export default function CampaignPreferences() {
 
             // Rotation
             ...(newData.rotation_mode !== campaign.rotation_mode && { rotation_mode: newData.rotation_mode }),
+            ...(newData.follow_up_sender !== campaign.follow_up_sender && {
+                follow_up_sender: newData.follow_up_sender,
+            }),
 
-            // Ramp-up
+            // Ramp-up: the numbers only while the schedule is on, so hidden stale ones are never refused.
             ...(newData.ramp_enabled !== campaign.ramp_enabled && { ramp_enabled: newData.ramp_enabled }),
-            ...(newData.ramp_start !== campaign.ramp_start && { ramp_start: newData.ramp_start }),
-            ...(newData.ramp_increment !== campaign.ramp_increment && { ramp_increment: newData.ramp_increment }),
-            ...(newData.ramp_ceiling !== campaign.ramp_ceiling && { ramp_ceiling: newData.ramp_ceiling }),
+            ...(newData.ramp_enabled && newData.ramp_start !== campaign.ramp_start && { ramp_start: newData.ramp_start }),
+            ...(newData.ramp_enabled && newData.ramp_increment !== campaign.ramp_increment && { ramp_increment: newData.ramp_increment }),
+            ...(newData.ramp_enabled && newData.ramp_ceiling !== campaign.ramp_ceiling && { ramp_ceiling: newData.ramp_ceiling }),
+            ...((newData.warmup_graduation !== false) !== (campaign.warmup_graduation !== false) && {
+                warmup_graduation: newData.warmup_graduation !== false,
+            }),
 
             // First email timing
             ...(newData.entry_delay_minutes !== campaign.entry_delay_minutes && {
@@ -325,10 +364,15 @@ export default function CampaignPreferences() {
             // CampaignSender with weight 1 so volume splits evenly. An empty list
             // clears the explicit pool (falling back to tags / all mailboxes).
             const writeSenders = accountsDirty;
+            const writeSocial = socialDirty ? socialIds : null;
             await toast.promise(
                 (async () => {
                     if (Object.keys(data).length > 0) {
-                        await updateCampaign.mutateAsync(data);
+                        const saved = await updateCampaign.mutateAsync(data);
+                        // A backend from before this setting ignores it and omits it, so only a matching answer proves either value was stored.
+                        if (data.stop_on_company_reply !== undefined && saved?.stop_on_company_reply !== data.stop_on_company_reply) {
+                            throw new Error('The server did not store "Stop when anyone at the company replies". Try again in a few minutes.');
+                        }
                     }
                     if (writeSenders) {
                         await replaceSenders.mutateAsync(
@@ -336,6 +380,7 @@ export default function CampaignPreferences() {
                         );
                         setSavedAccounts(explicitAccounts);
                     }
+                    if (writeSocial) await putSocial.mutateAsync(writeSocial);
                 })(),
                 {
                     loading: "Saving…",
@@ -376,6 +421,8 @@ export default function CampaignPreferences() {
                         setExplicitAccounts={setExplicitAccounts}
                     />
                 );
+            case "social":
+                return <SocialAccountsSection value={socialIds} onChange={setSocialIds} stepChannels={stepChannels} />;
             case "deliverability":
                 return <DeliverabilitySection newCampaign={newData} setNewCampaign={setNewData} />;
             case "rotation":
@@ -405,7 +452,7 @@ export default function CampaignPreferences() {
         }
     };
 
-    const hasChanges = Object.keys(getChanges()).length > 0 || accountsDirty;
+    const hasChanges = Object.keys(getChanges()).length > 0 || accountsDirty || socialDirty;
     const blocked = validationError() !== null;
 
     return (
@@ -417,7 +464,7 @@ export default function CampaignPreferences() {
                         On this page
                     </p>
                     <div className="flex md:flex-col gap-0.5 overflow-x-auto no-scrollbar py-2 md:py-0 border-b md:border-0 border-slate-200/60">
-                        {SECTIONS.map(({ id, label }) => {
+                        {sections.map(({ id, label }) => {
                             const active = activeId === id;
                             return (
                                 <button
@@ -448,7 +495,7 @@ export default function CampaignPreferences() {
             {/* Stacked sections */}
             <div className="flex-1 min-w-0">
                 <div className="divide-y divide-slate-200/60">
-                    {SECTIONS.map(({ id, label, description }) => (
+                    {sections.map(({ id, label, description }) => (
                         <section key={id} id={id} className="scroll-mt-24 md:scroll-mt-6 py-7 first:pt-0">
                             <div className="mb-4">
                                 <h2 className="text-[13.5px] font-semibold text-slate-900">{label}</h2>
@@ -479,6 +526,7 @@ export default function CampaignPreferences() {
                                 onClick={() => {
                                     setNewData(campaign);
                                     setExplicitAccounts(savedAccounts);
+                                    if (socialSaved) setSocialIds(socialSaved);
                                 }}
                             >
                                 Reset
