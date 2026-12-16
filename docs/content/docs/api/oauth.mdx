@@ -148,7 +148,9 @@ Warmbly shows the app, the workspace, the requested permissions and the destinat
 
 The dashboard's `GET /oauth/authorize/details` response includes `organization_id` and `issuer`. An app that needs the complete permission set also has `requires_all_scopes: true`, so a role missing any requested permission cannot approve it.
 
-The dashboard posts the reviewed `organization_id` and permissions to `POST /oauth/authorize`. GraphKit and clients identified by a metadata URL require this workspace confirmation. If the current workspace has changed, review the request again. An empty scope on the initial request previews the app's registered permissions. An empty scope at approval grants no base permissions. A self-registered client with only the launch option selected receives only `send_campaigns`, even if its metadata changes during review.
+The dashboard posts the reviewed `organization_id` and permissions to `POST /oauth/authorize`. GraphKit and clients identified by a metadata URL require this workspace confirmation. If the current workspace has changed, review the request again. An empty scope on the initial request previews the app's registered permissions. The dashboard always names at least one permission at approval.
+
+For a launch-only approval, the dashboard sends `scope: "send_campaigns"` and `launch_campaigns: true`. A self-registered client receives only `send_campaigns`, even if its metadata changes during review. It cannot request this permission itself. If a server running v0.9.28 declines this approval during an upgrade, choose **Review again** once all API servers are up to date.
 
 On approval the browser returns to your `redirect_uri` with a single-use code.
 
@@ -157,6 +159,8 @@ https://yourapp.com/oauth/callback?code=wmac_...&state=<your-state>&iss=https%3A
 ```
 
 On denial the browser returns `error=access_denied`, the original `state` and `iss`. Validate the state and compare the single decoded `iss` value to the issuer you selected before starting the flow ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)). Only exchange a code with that issuer's token endpoint.
+
+If discovery advertised issuer identification and the response has no `iss`, stop before exchanging the code. During a rolling upgrade, start a new authorization after the API servers and dashboard have finished updating.
 
 ### 3. Exchange the code for tokens
 

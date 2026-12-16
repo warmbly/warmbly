@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -879,6 +880,11 @@ func (w *DeliveryWorker) rateLimited(ctx context.Context, endpointID uuid.UUID) 
 }
 
 func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery) {
+	challenge := challengeToken(d)
+	if d.EventType == string(models.WebhookEventEndpointTest) && challenge == "" {
+		_ = w.repo.MarkAbandoned(ctx, d.ID, "missing webhook challenge")
+		return
+	}
 	endpoint, err := w.repo.GetEndpoint(ctx, d.OrganizationID, d.EndpointID)
 	if err != nil || endpoint == nil {
 		w.fail(ctx, d, nil, "endpoint missing", "")
@@ -902,7 +908,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 		domains, derr := w.appDomains(ctx, *endpoint.OAuthApplicationID)
 		if derr == nil {
 			if u, perr := url.Parse(endpoint.URL); perr == nil && !whdomain.HostAllowed(u.Hostname(), domains) {
-				_ = w.repo.DisableEndpoint(ctx, endpoint.ID, "URL host left the app's allowed webhook domains")
+				_ = w.repo.DisableEndpoint(ctx, endpoint.ID, challenge, "URL host left the app's allowed webhook domains")
 				w.fail(ctx, d, nil, "host not in app allowed domains", "")
 				return
 			}
@@ -916,10 +922,6 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 		return
 	}
 
-	var challenge string
-	if d.EventType == string(models.WebhookEventEndpointTest) {
-		challenge = challengeToken(d.Payload)
-	}
 	target, err := w.repo.GetDeliveryTarget(ctx, endpoint, challenge)
 	if err != nil {
 		w.fail(ctx, d, nil, fmt.Sprintf("load secret: %v", err), "")
@@ -978,7 +980,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 		if err := w.repo.MarkDelivered(ctx, d.ID, resp.StatusCode); err != nil {
 			log.Warn().Err(err).Msg("Failed to mark webhook delivered")
 		}
-		_ = w.repo.UpdateEndpointHealthOnSuccess(ctx, d.EndpointID)
+		_ = w.repo.UpdateEndpointHealthOnSuccess(ctx, d.EndpointID, challenge)
 		return
 	}
 	w.fail(ctx, d, &resp.StatusCode, fmt.Sprintf("non-2xx response: %d", resp.StatusCode), bodyExcerpt)
@@ -1001,14 +1003,19 @@ func (w *DeliveryWorker) settleVerification(ctx context.Context, endpoint *model
 }
 
 func (w *DeliveryWorker) fail(ctx context.Context, d *models.WebhookDelivery, status *int, reason, bodyExcerpt string) {
-	consecutive, firstFailure, herr := w.repo.UpdateEndpointHealthOnFailure(ctx, d.EndpointID, reason)
+	challenge := challengeToken(d)
+	consecutive, firstFailure, herr := w.repo.UpdateEndpointHealthOnFailure(ctx, d.EndpointID, challenge, reason)
+	if errors.Is(herr, repository.ErrWebhookEndpointNotFound) {
+		_ = w.repo.MarkAbandoned(ctx, d.ID, "webhook registration changed")
+		return
+	}
 	if herr != nil {
 		log.Warn().Err(herr).Msg("Failed to update webhook endpoint failure health")
 	}
 	// Hysteretic auto-disable: only after sustained failure, so a brief outage
 	// never trips it. Stops the platform from hammering a dead/unwilling target.
 	if firstFailure != nil && consecutive >= 5 && time.Since(*firstFailure) >= w.autoDisableAfter {
-		_ = w.repo.DisableEndpoint(ctx, d.EndpointID, "auto-disabled after sustained delivery failures")
+		_ = w.repo.DisableEndpoint(ctx, d.EndpointID, challenge, "auto-disabled after sustained delivery failures")
 		log.Warn().Str("endpoint_id", d.EndpointID.String()).Msg("Auto-disabled webhook endpoint after sustained failures")
 	}
 
@@ -1054,15 +1061,17 @@ func readResponse(resp *http.Response) (excerpt, headerEcho string) {
 	return string(buf), headerEcho
 }
 
-// challengeToken extracts the challenge value from a verification delivery's
-// payload so the worker can match it against the receiver's echo.
-func challengeToken(payload []byte) string {
+// A verification response only affects the registration that issued its challenge.
+func challengeToken(d *models.WebhookDelivery) string {
+	if d.EventType != string(models.WebhookEventEndpointTest) {
+		return ""
+	}
 	var p struct {
 		Data struct {
 			Challenge string `json:"challenge"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(payload, &p); err != nil {
+	if err := json.Unmarshal(d.Payload, &p); err != nil {
 		return ""
 	}
 	return p.Data.Challenge

@@ -19,6 +19,8 @@ DROP TRIGGER retire_suspended_app_endpoints ON oauth_applications;
 DROP FUNCTION retire_suspended_app_endpoints();
 DROP TRIGGER retire_oauth_grant_endpoints ON oauth_access_grants;
 DROP FUNCTION retire_oauth_grant_endpoints();
+DROP TRIGGER protect_connection_callback ON webhook_endpoints;
+DROP FUNCTION protect_connection_callback();
 ALTER TABLE webhook_endpoints DROP CONSTRAINT webhook_connection_callback,
     DROP COLUMN oauth_grant_id, DROP COLUMN oauth_callback_hash;
 DELETE FROM oauth_applications WHERE id = '0a4d027d-145d-4f58-9fdc-cfe369c0e379' AND client_id = 'wmcid_graphkit';

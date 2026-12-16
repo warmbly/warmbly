@@ -57,7 +57,7 @@ type WebhookRepository interface {
 	ArmVerification(ctx context.Context, orgID, endpointID uuid.UUID, token string) error
 	MarkVerified(ctx context.Context, endpointID uuid.UUID, challenge string, ownershipConfirmed bool) error
 	GetVerificationToken(ctx context.Context, endpointID uuid.UUID) (string, error)
-	DisableEndpoint(ctx context.Context, endpointID uuid.UUID, reason string) error
+	DisableEndpoint(ctx context.Context, endpointID uuid.UUID, challenge, reason string) error
 
 	// Deliveries
 	EnqueueDelivery(ctx context.Context, delivery *models.WebhookDelivery) error
@@ -76,12 +76,12 @@ type WebhookRepository interface {
 	RedeliverDelivery(ctx context.Context, orgID, deliveryID uuid.UUID) error
 	ListDeliveries(ctx context.Context, orgID uuid.UUID, filter models.WebhookDeliveryFilter) ([]models.WebhookDelivery, bool, error)
 
-	UpdateEndpointHealthOnSuccess(ctx context.Context, endpointID uuid.UUID) error
+	UpdateEndpointHealthOnSuccess(ctx context.Context, endpointID uuid.UUID, challenge string) error
 	// UpdateEndpointHealthOnFailure bumps failure counters and stamps
 	// first_failure_at when a healthy endpoint starts failing. Returns the new
 	// consecutive-failure count and the streak start so the worker can decide
 	// whether to auto-disable.
-	UpdateEndpointHealthOnFailure(ctx context.Context, endpointID uuid.UUID, reason string) (int, *time.Time, error)
+	UpdateEndpointHealthOnFailure(ctx context.Context, endpointID uuid.UUID, challenge, reason string) (int, *time.Time, error)
 
 	// Throttle-drop rollup (one upsert per minute-window-trip; flood-safe).
 	RecordEventDrop(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType) error
@@ -211,6 +211,8 @@ func (r *webhookRepository) CreateEndpoint(ctx context.Context, endpoint *models
 		ON CONFLICT (oauth_grant_id) WHERE oauth_grant_id IS NOT NULL
 		DO UPDATE SET secret = EXCLUDED.secret, verification_token = EXCLUDED.verification_token,
 		    description = EXCLUDED.description, event_types = EXCLUDED.event_types,
+		    last_success_at = NULL, last_failure_at = NULL, last_failure_reason = NULL,
+		    consecutive_failures = 0, first_failure_at = NULL, auto_disabled_at = NULL, disabled_reason = NULL,
 		    enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at
 		WHERE webhook_endpoints.organization_id = EXCLUDED.organization_id
 		    AND webhook_endpoints.oauth_callback_hash = EXCLUDED.oauth_callback_hash
@@ -235,7 +237,7 @@ func (r *webhookRepository) GrantAllowsDelivery(ctx context.Context, endpoint *m
 	repo := oauthRepository{db: r.db}
 	g, err := repo.usableGrant(ctx, "id = $1 AND organization_id = $2 AND application_id = $3 AND "+grantIsLive,
 		*endpoint.OAuthGrantID, endpoint.OrganizationID, *endpoint.OAuthApplicationID)
-	if err != nil || g == nil {
+	if err != nil || g == nil || g.Holder.IsRestricted() {
 		return false, err
 	}
 	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
@@ -382,6 +384,7 @@ func (r *webhookRepository) GetVerificationToken(ctx context.Context, endpointID
 	return token, err
 }
 
+// The connection trigger retains proof for a verified, immutable GraphKit destination across API versions.
 func (r *webhookRepository) ArmVerification(ctx context.Context, orgID, endpointID uuid.UUID, token string) error {
 	cmd, err := r.db.Exec(ctx, `
 		UPDATE webhook_endpoints
@@ -411,12 +414,12 @@ func (r *webhookRepository) MarkVerified(ctx context.Context, endpointID uuid.UU
 	return err
 }
 
-func (r *webhookRepository) DisableEndpoint(ctx context.Context, endpointID uuid.UUID, reason string) error {
+func (r *webhookRepository) DisableEndpoint(ctx context.Context, endpointID uuid.UUID, challenge, reason string) error {
 	_, err := r.db.Exec(ctx, `
 		UPDATE webhook_endpoints
 		SET enabled = false, auto_disabled_at = NOW(), disabled_reason = $2, updated_at = NOW()
-		WHERE id = $1
-	`, endpointID, reason)
+		WHERE id = $1 AND ($3 = '' OR verification_token = $3)
+	`, endpointID, reason, challenge)
 	return err
 }
 
@@ -821,7 +824,7 @@ func (r *webhookRepository) ListDeliveries(ctx context.Context, orgID uuid.UUID,
 	return out, hasMore, nil
 }
 
-func (r *webhookRepository) UpdateEndpointHealthOnSuccess(ctx context.Context, endpointID uuid.UUID) error {
+func (r *webhookRepository) UpdateEndpointHealthOnSuccess(ctx context.Context, endpointID uuid.UUID, challenge string) error {
 	_, err := r.db.Exec(ctx, `
 		UPDATE webhook_endpoints
 		SET last_success_at = NOW(),
@@ -829,12 +832,12 @@ func (r *webhookRepository) UpdateEndpointHealthOnSuccess(ctx context.Context, e
 		    first_failure_at = NULL,
 		    last_failure_reason = NULL,
 		    updated_at = NOW()
-		WHERE id = $1
-	`, endpointID)
+		WHERE id = $1 AND ($2 = '' OR verification_token = $2)
+	`, endpointID, challenge)
 	return err
 }
 
-func (r *webhookRepository) UpdateEndpointHealthOnFailure(ctx context.Context, endpointID uuid.UUID, reason string) (int, *time.Time, error) {
+func (r *webhookRepository) UpdateEndpointHealthOnFailure(ctx context.Context, endpointID uuid.UUID, challenge, reason string) (int, *time.Time, error) {
 	var consecutive int
 	var firstFailure *time.Time
 	err := r.db.QueryRow(ctx, `
@@ -844,9 +847,12 @@ func (r *webhookRepository) UpdateEndpointHealthOnFailure(ctx context.Context, e
 		    consecutive_failures = consecutive_failures + 1,
 		    first_failure_at = COALESCE(first_failure_at, NOW()),
 		    updated_at = NOW()
-		WHERE id = $2
+		WHERE id = $2 AND ($3 = '' OR verification_token = $3)
 		RETURNING consecutive_failures, first_failure_at
-	`, reason, endpointID).Scan(&consecutive, &firstFailure)
+	`, reason, endpointID, challenge).Scan(&consecutive, &firstFailure)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, ErrWebhookEndpointNotFound
+	}
 	if err != nil {
 		return 0, nil, err
 	}

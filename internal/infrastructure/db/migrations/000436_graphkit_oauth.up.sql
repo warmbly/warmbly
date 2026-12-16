@@ -34,6 +34,32 @@ ALTER TABLE webhook_endpoints ADD CONSTRAINT webhook_connection_callback CHECK (
 ) NOT VALID;
 CREATE UNIQUE INDEX webhook_endpoints_by_grant ON webhook_endpoints (oauth_grant_id) WHERE oauth_grant_id IS NOT NULL;
 
+-- Only an unverified registration retry at the same destination can replace the sealed credentials.
+CREATE FUNCTION protect_connection_callback() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.url IS DISTINCT FROM OLD.url OR NEW.oauth_callback_hash IS DISTINCT FROM OLD.oauth_callback_hash
+       OR NEW.oauth_grant_id IS DISTINCT FROM OLD.oauth_grant_id THEN
+        RETURN NULL;
+    END IF;
+    IF NEW.secret IS DISTINCT FROM OLD.secret OR NEW.event_types IS DISTINCT FROM OLD.event_types THEN
+        IF OLD.verified_at IS NOT NULL OR NEW.verification_token IS NOT DISTINCT FROM OLD.verification_token
+           OR NULLIF(NEW.verification_token, '') IS NULL THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    -- A new challenge for an unchanged, verified connection keeps its existing proof.
+    IF OLD.verified_at IS NOT NULL AND NEW.verified_at IS NULL THEN
+        NEW.verified_at := OLD.verified_at;
+        NEW.ownership_confirmed := OLD.ownership_confirmed;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER protect_connection_callback
+    BEFORE UPDATE OF url, oauth_callback_hash, oauth_grant_id, secret, event_types, verification_token ON webhook_endpoints
+    FOR EACH ROW WHEN (OLD.oauth_grant_id IS NOT NULL) EXECUTE FUNCTION protect_connection_callback();
+
 CREATE FUNCTION retire_oauth_grant_endpoints() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM webhook_endpoints WHERE oauth_grant_id = NEW.id AND organization_id = NEW.organization_id;

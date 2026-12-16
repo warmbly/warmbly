@@ -136,17 +136,16 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
         if (onlyWorkspace) void selectWorkspace(onlyWorkspace);
     }, [onlyWorkspace, selectWorkspace]);
 
-    const launchDeclined = !!info?.launch_campaigns && !(info.launch_campaigns.allowed && launch);
-    // An app that asked only to launch gets nothing when launch is declined.
-    const nothingToGrant = launchDeclined && (info?.scopes.length ?? 0) === 0;
+    const grantLaunch = !!info?.launch_campaigns?.allowed && launch;
+    const nothingToGrant = !grantLaunch && !info?.scopes.length;
     const missingPermissions = info?.requires_all_scopes && info.withheld_scopes.length > 0;
 
     const approve = async () => {
         if (!info || submitting || nothingToGrant || missingPermissions) return;
         setSubmitting(true);
         try {
-            // Self-registered apps receive launch only through the separate opt-in.
-            const scopes = !info.self_registered && info.launch_campaigns?.allowed && launch
+            // An empty scope asks older servers for defaults. Always name a launch-only approval.
+            const scopes = grantLaunch && (!info.self_registered || !info.scopes.length)
                 ? [...info.scopes, "send_campaigns"]
                 : info.scopes;
             const { redirect_url } = await authorizeConsent({
@@ -158,7 +157,7 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
                 state: params.state ?? "",
                 code_challenge: params.code_challenge ?? "",
                 code_challenge_method: params.code_challenge_method ?? "",
-                ...(info.launch_campaigns ? { launch_campaigns: info.launch_campaigns.allowed && launch } : {}),
+                ...(info.launch_campaigns ? { launch_campaigns: grantLaunch } : {}),
             });
             if (!isSafeRedirect(redirect_url)) {
                 setError("This app's redirect URL is not allowed.");
@@ -169,6 +168,10 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
         } catch (e) {
             setSubmitting(false);
             if (e instanceof Error && e.message === "cancelled") return;
+            if (info.self_registered && !info.scopes.length && grantLaunch && (e as { error?: string })?.error === "invalid_scope") {
+                setError("Launch-only access needs an updated Warmbly server. Review the request again after the upgrade.");
+                return;
+            }
             setError(errText(e, "Could not complete authorization."));
         }
     };
@@ -360,8 +363,8 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
                 )}
             </div>
 
-            {nothingToGrant && (
-                <p className="px-6 pb-1 text-[12px] text-slate-500">This app asked only to launch campaigns, so there is nothing to authorize without it.</p>
+            {nothingToGrant && !missingPermissions && (
+                <p className="px-6 pb-1 text-[12px] text-slate-500">There are no permissions to authorize without launch access.</p>
             )}
             {missingPermissions && (
                 <p role="alert" className="px-6 pb-3 text-[12.5px] text-amber-800">{info.name} needs all the listed permissions. Choose another workspace or ask a workspace admin to connect it.</p>

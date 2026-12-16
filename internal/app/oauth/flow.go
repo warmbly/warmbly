@@ -244,9 +244,13 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	if len(unknown) > 0 {
 		return nil, 0, errInvalidScope("unknown scope: " + strings.Join(unknown, " "))
 	}
-	// Only previews and legacy dashboards take defaults. A reviewed launch-only approval has no base scopes.
+	// Only previews and legacy dashboards take defaults.
 	if mask == 0 && req.ReviewedOrganizationID == nil {
 		mask = app.Scopes
+	}
+	// A self-registered client's launch-only approval names the opt-in, not a registered base scope.
+	if app.DynamicallyRegistered && mask == LaunchScope && req.LaunchCampaigns != nil && *req.LaunchCampaigns {
+		mask = 0
 	}
 	if mask&^app.Scopes != 0 {
 		return nil, 0, errInvalidScope("requested scope exceeds what this app may request")
