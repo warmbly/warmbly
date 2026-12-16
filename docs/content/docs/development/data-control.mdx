@@ -21,7 +21,7 @@ Every store's location is one variable in `.env`. Compose reads a source startin
 |---|---|---|
 | `WARMBLY_PG_DATA` | Organizations, users, mailboxes, contacts, campaigns, audit trail and encrypted message bodies | `<data root>/postgres` |
 | `WARMBLY_BLOBS` | Attachments, avatars, logos, email body images and file-backed messages | `<data root>/blobs` |
-| `WARMBLY_NATS_DATA` | The event bus's JetStream state | `<data root>/nats` |
+| `WARMBLY_NATS_DATA` | The event bus's JetStream state: up to seven days of worker commands and events. With the default `MAILBOX_CREDENTIALS_SEALING=instance` these include mailbox passwords and OAuth tokens in the clear; see [sealing mailbox credentials](./configuration.mdx#seal-mailbox-credentials-under-workspace-keys) | `<data root>/nats` |
 | `WARMBLY_REDIS_DATA` | Cache and rate-limit counters. Disposable | `<data root>/redis` |
 | `WARMBLY_WORKER_STATE` | A worker's own id and sync cursors. Disposable | `<data root>/worker` |
 | `WARMBLY_UPDATER_STATE` | The last update job's log. Disposable | `<data root>/updater` |
