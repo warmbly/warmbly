@@ -646,26 +646,29 @@ func (w *WorkerService) runImapWarmupActions(ctx context.Context, mail *wmail.WM
 	return nil
 }
 
-// dropWarmupBody removes the platform's stored copy of a warmup message's
-// body once the message is gone from the mailbox. The body was written when
-// the message was synced, before anything knew it was warmup, and nothing
-// else ever comes back for it. The internal id keying the blob travels with
-// the action when the control plane has it; otherwise it is looked up from
-// the provider key the worker acted on. Finding neither leaves the blob to
-// the mailbox's erasure, which sweeps the whole prefix. A store that refuses
-// the delete is an error, so the bus offers the action again.
+// dropWarmupBody runs after the provider confirms removal, including a retry that finds the copy gone.
 func (w *WorkerService) dropWarmupBody(ctx context.Context, mail *wmail.WMail, action models.WarmupEmailAction, providerKey string) error {
+	internalID, _ := uuid.Parse(action.InternalID)
+	if remover, ok := mail.EmailMessageMapRepository.(repository.WarmupBodyRemover); config.PostgresMessageBodies() && ok && (internalID != uuid.Nil || action.RFCMessageID != "") {
+		worker, err := uuid.Parse(w.ID)
+		if err != nil {
+			return err
+		}
+		removed, err := remover.RemoveWarmupBody(ctx, repository.WarmupBodyRemoval{WorkerID: worker, MailboxID: mail.ID, InternalID: internalID, MessageID: action.RFCMessageID})
+		if err != nil || removed {
+			return err
+		}
+	}
 	if mail.Storage == nil {
 		return nil
 	}
-	internalID, err := uuid.Parse(action.InternalID)
-	if err != nil && providerKey != "" && mail.EmailMessageMapRepository != nil {
-		if m, lerr := mail.EmailMessageMapRepository.Get(ctx, mail.UserID, mail.ID, providerKey); lerr == nil && m != nil {
-			internalID, err = uuid.Parse(m.ID)
+	if internalID == uuid.Nil && providerKey != "" && mail.EmailMessageMapRepository != nil {
+		if m, err := mail.EmailMessageMapRepository.Get(ctx, mail.UserID, mail.ID, providerKey); err == nil && m != nil {
+			internalID, _ = uuid.Parse(m.ID)
 		}
 	}
-	if err != nil || internalID == uuid.Nil {
-		log.Debug().Str("email_id", action.EmailID.String()).Msg("Warmup body left in place: no internal id to key it by")
+	if internalID == uuid.Nil {
+		log.Debug().Str("email_id", action.EmailID.String()).Msg("No legacy warmup body identifier")
 		return nil
 	}
 	key := config.StorageEndpointEmailBody(mail.UserID, mail.ID, internalID)

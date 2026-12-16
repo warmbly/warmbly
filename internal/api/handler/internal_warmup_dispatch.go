@@ -25,6 +25,7 @@ func (h *Handler) InternalWarmupDispatch(c *gin.Context) {
 		Nonce     uuid.UUID               `json:"nonce"`
 		Start     bool                    `json:"start"`
 		Result    *models.SendEmailResult `json:"result,omitempty"`
+		WithBody  bool                    `json:"with_body,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.TaskID == uuid.Nil || req.MailboxID == uuid.Nil || req.WorkerID == uuid.Nil {
 		c.Status(http.StatusBadRequest)
@@ -35,7 +36,7 @@ func (h *Handler) InternalWarmupDispatch(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	if admission, ok := h.WarmupDispatch.(repository.OutboundAdmissionRepository); ok {
-		state, err := admission.InspectOutbound(ctx, req.TaskID, req.MailboxID, req.WorkerID)
+		state, err := admission.InspectOutbound(ctx, req.TaskID, req.MailboxID, req.WorkerID, req.WithBody && !req.Start && req.Result == nil)
 		if err != nil {
 			c.Status(http.StatusServiceUnavailable)
 			return

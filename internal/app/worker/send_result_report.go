@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/infrastructure/kafka"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/emsg"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -16,6 +17,7 @@ type pendingSendResult struct {
 	mailboxID, orgID, workerID uuid.UUID
 	dispatch                   repository.WorkerWarmupDispatch
 	nonce                      string
+	bodyKey                    string
 	recipients                 []string
 }
 
@@ -24,7 +26,12 @@ func (w *WorkerService) replayPendingSend(ctx context.Context, command models.Se
 	if p.mailboxID != command.EmailID || p.orgID != command.OrgID || p.workerID != worker || !repository.MatchOutboundRecipients(p.recipients, recipients) {
 		return errors.New("pending send outcome ownership mismatch")
 	}
-	if p.nonce != "" {
+	if emsg.IsDispatchKey(p.bodyKey) || emsg.IsDispatchKey(command.BodyS3Key) {
+		// The ciphertext digest includes the nonce even after settlement retires the row.
+		if p.bodyKey != command.BodyS3Key || p.nonce == "" {
+			return errors.New("pending send outcome payload mismatch")
+		}
+	} else if p.nonce != "" {
 		body, err := w.fetchEmailBody(ctx, command.OrgID, command.BodyS3Key)
 		if err != nil {
 			return err

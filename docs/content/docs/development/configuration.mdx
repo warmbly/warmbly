@@ -390,7 +390,8 @@ An empty `CREDENTIALS_ENCRYPTION_KEY` does not fail at boot. It disables sealing
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
 | `BLOB_PROVIDER` | `filesystem`, `s3`, or `brokered` (hold no bucket credential and ask the control plane to sign each operation; the bytes still travel directly). A joining node is given `brokered` automatically wherever the instance runs `s3` | `filesystem` under compose, `s3` for a bare binary | yes |
-| `BLOB_FS_ROOT` | Directory for stored bodies, attachments, avatars and email body images. The backend, the consumer and every worker on the host must share it | `/data/blobs` | yes |
+| `MESSAGE_BODY_STORE` | `auto` copies inbox history and switches new text and HTML writes to Postgres when rollback supports it. `blob` pauses copying and keeps new writes in file storage. `postgres` overrides the compatibility check. See [the upgrade sequence](#switch-message-bodies-to-postgres) | `auto` | Only for a manual override |
+| `BLOB_FS_ROOT` | Directory for file-backed bodies, attachments, avatars and email body images. The backend, the consumer and every worker on the host must share it | `/data/blobs` | yes |
 | `BLOB_BUCKET` | Bucket name when `BLOB_PROVIDER=s3` | unset | yes |
 | `BLOB_PUBLIC_BASE_URL` | Public base for the backend's `/public` route. Images placed in an email body are served from here, so it has to be an address a recipient's mail client can reach | derived | yes |
 | `CAMPAIGN_ATTACHMENT_DOWNLOAD_PROXY` | `true` serves private campaign downloads through the API with `nosniff`, attachment disposition and a 15-minute file-scoped capability. Upgrade every backend before enabling it. Hosted operators can use the [scoped backend configuration workflow](./aws-fargate.mdx#configure-private-attachment-downloads) | `false` | yes |
@@ -401,6 +402,24 @@ An empty `CREDENTIALS_ENCRYPTION_KEY` does not fail at boot. It disables sealing
 On `filesystem`, a remote worker writes blobs to its own disk rather than a volume the backend can read. Use `s3` with a bucket both sides reach when workers run off-host.
 
 The attachment download proxy works with filesystem and S3-compatible stores and requires no cloud account. Keep it disabled during a rolling upgrade from v0.6.72 until every backend supports the download route. Before rolling back to v0.6.72, disable it and allow the 15-minute download-link lifetime to elapse. Attachment rows, stored bytes and worker messages retain their existing format in both versions.
+
+### Switch message bodies to Postgres
+
+Leave `MESSAGE_BODY_STORE` unset or use `auto`. The hosted migration job or the default self-host startup applies migration `000435`. The migration creates the schema. The elected backend [copies existing inbox originals](./data-control.mdx#copy-existing-inbox-messages) separately, without removing source files. Allow space for both copies, database write-ahead logs and backups.
+
+- **New installation.** When Warmbly initializes a database with no migration history, it uses Postgres immediately.
+- **First upgrade from blob storage.** Upgrade the backend, consumers, workers and any separate `warmblyctl`. New mail still has a file copy that the preceding release can read. The elected backend records its release once it is listening. Restarting it, adding replicas or rerunning the migration does not switch writes.
+- **Next stable upgrade.** Once a newer stable backend confirms that the last registered backend also ran as the elected reader, it switches new writes automatically. Processes already running pick up the decision within a minute. Workers learn it on their next heartbeat. No environment refresh or mailbox reconnect is needed.
+
+If Warmbly cannot identify a previous compatible release, including after a rollback to a blob-only backend or on unstamped builds, it keeps writing blobs and copying inbox history. The automatic path assumes a rolling deployment with one previous release available for rollback. For longer rollback windows or mixed custom builds, keep `blob` until every reader and rollback image supports both stores.
+
+Workers only use the internal API. The backend records send protocol 3 when both ends can use Postgres. Protocol 2 workers still receive blob references. The inbox can read either store. Wait for Postgres writes before importing protected originals from a workspace archive.
+
+An upgraded worker that finds the Postgres arrival endpoint unavailable (HTTP 404 or 405) can store the body as a blob and request a durable receipt through the previous endpoint. A timeout, server error or missing receipt leaves the arrival unacknowledged.
+
+**Rolling back before activation.** If the database is clean at `000435` and you need to run v0.9.26 or v0.9.27, keep the upgraded Compose definition and set `DB_MIGRATIONS_ON_START=false` on that backend. Their startup migrators know versions through `000432` and `000433` respectively. With startup migrations disabled, both check that the database is ready and accept the newer schema. If you use an older Compose file, pass the variable explicitly in the backend's `environment`. Restore the self-host default of `true` for the next upgrade unless you run a separate migration job. Never force a migration version or downgrade the schema.
+
+**After activation**, keep a release that reads both formats, the schema, organization keys and blob store. Releases through v0.9.27 cannot read Postgres-only originals. To pause copying and write new bodies to files, set `MESSAGE_BODY_STORE=blob` across backend, consumer and workers and restart those services. The checkpoint, pending work, stored bodies and queued references survive. Returning to `auto` resumes copying. Use `postgres` only if you have verified every running and rollback image can read both formats. See [message storage and backups](./data-control.mdx#message-bodies).
 
 ## Event bus
 
@@ -489,7 +508,7 @@ Upgrade the backend, realtime and dashboard images together to the same release;
 
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
-| `REDIS` | Redis connection string. Carries inline credentials, so it is never returned by any API | the compose redis | yes |
+| `REDIS` | Redis connection string. Give each independent Warmbly installation its own cache, including during workspace moves and restore rehearsals. Carries inline credentials, so it is never returned by any API | the compose redis | yes |
 | `REDIS_URL` | The realtime service's own name for the same instance | the compose redis | yes |
 
 Redis holds rate limit counters, the organization key cache, the realtime bridge and the first-run setup token. Flushing it on an unclaimed instance destroys the claim link along with every pending auth session.

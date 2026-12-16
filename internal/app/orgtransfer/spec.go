@@ -147,6 +147,8 @@ func (t *Table) OwnerScope() string {
 	return t.Scope
 }
 
+const mailboxBodiesTable = "mailbox_message_bodies"
+
 // Scope fragments. Written as subqueries rather than joins so every scope is a
 // plain WHERE clause and the reader can stay a single generic SELECT.
 const (
@@ -887,6 +889,18 @@ var Tables = []Table{
 		ResetOnImport: []string{"campaign_reply_claimed_at", "campaign_reply_claim_token", "campaign_reply_processed_at"},
 	},
 	{
+		Name: mailboxBodiesTable, Group: models.OrgDataGroupInbox,
+		Scope: scopeOrg + ` AND unfiled_since IS NULL AND email_id IN ` + orgMailboxes + `
+			AND EXISTS (SELECT 1 FROM unibox_emails u WHERE u.email_id=mailbox_message_bodies.email_id AND u.id=mailbox_message_bodies.id)
+			AND NOT EXISTS (SELECT 1 FROM unibox_pending_emails p WHERE p.email_account_id=mailbox_message_bodies.email_id AND p.id=mailbox_message_bodies.id)
+			AND NOT EXISTS (SELECT 1 FROM sync_arrival_outbox o WHERE o.email_id=mailbox_message_bodies.email_id AND o.id=mailbox_message_bodies.id AND o.stage=0)`,
+		Owner:           scopeOrg + ` AND email_id IN ` + orgMailboxes,
+		Secrets:         []SecretColumn{{Column: "payload", Domain: KeyDomainOrgDEK}},
+		ExcludeOnExport: []string{"sent_digest", "unfiled_since"},
+		ResetOnImport:   []string{"sent_digest", "unfiled_since"},
+		Note:            "Only visible mailbox copies travel, sealed for the archive. Warmup and pending deliveries stay local.",
+	},
+	{
 		Name: "unibox_thread_labels", Group: models.OrgDataGroupInbox,
 		Scope: scopeOrg,
 	},
@@ -1165,6 +1179,7 @@ var Tables = []Table{
 // with the reason. Kept as data so the docs page and the coverage test both
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
+	"outbound_message_bodies":          "Encrypted executor payloads belong to a live reservation on the source worker. Only full-instance backups retain them.",
 	"store_accounts":                   "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_quotes":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_graphkit_connection":        "The instance's own GraphKit connection, not workspace data; its secrets are sealed under this instance's key.",
@@ -1197,6 +1212,7 @@ var ExcludedTables = map[string]string{
 	"warmup_conversation_mailboxes":    "Instance-local content reuse reservations against the shared warmup conversation library. Destination mailboxes build their own content history; full instance backups retain these reservations.",
 	"email_account_transport_recovery": "Source-instance sync and provider-confirmed-send recovery clocks cannot authorize destination recovery. Full instance database backups retain them.",
 	"mailbox_push_channels":            "A Gmail watch or Graph subscription is registered by this instance's workers for this instance's notification endpoint. The destination opens its own channels once its workers load the mailboxes.",
+	"mailbox_body_backfill":            "Pending copies from this instance's blob provider. The destination discovers its own local originals.",
 	"sync_arrival_outbox":              "Encrypted, org-key-owned arrival delivery queue bound to this instance's provider handles and body storage. Pending maps are excluded too so destination sync retries them; no queue secrets or blob references travel. Full instance backups retain queue, org keys and bodies together.",
 	"send_result_effects":              "Source-instance reconciliation delivery queue. Pending webhook and notification effects must drain on the source; imports must not replay customer notifications. Full instance backups retain the durable outbox.",
 	"warmup_received":                  "Raw receiving-mailbox observations and provider thread handles are source-instance evidence, not portable send authority. Aggregated warmup placement history travels; imported threads cannot continue without new verified observations.",
@@ -1265,7 +1281,7 @@ var ExcludedTables = map[string]string{
 	"client_connect_link_uses":         "Which mailboxes each client connect link connected. They follow client_connect_links, which does not travel; the mailboxes themselves do.",
 }
 
-// TableByName indexes Tables for lookup during import.
+// TableByName indexes the transfer registry.
 var TableByName = func() map[string]*Table {
 	m := make(map[string]*Table, len(Tables))
 	for i := range Tables {

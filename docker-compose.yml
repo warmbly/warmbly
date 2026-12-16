@@ -79,6 +79,7 @@ x-selfhost-env: &selfhost-env
   CREDENTIALS_ENCRYPTION_READ_KEYS: ${CREDENTIALS_ENCRYPTION_READ_KEYS:-}
 
   # Blob storage. s3 also needs BLOB_BUCKET + the AWS_* values below.
+  MESSAGE_BODY_STORE: ${MESSAGE_BODY_STORE:-auto}
   BLOB_PROVIDER: ${BLOB_PROVIDER:-filesystem}
   BLOB_FS_ROOT: ${BLOB_FS_ROOT:-/data/blobs}
   BLOB_BUCKET: ${BLOB_BUCKET:-}
@@ -409,6 +410,7 @@ services:
       <<: *selfhost-env
       API_HOST: "0.0.0.0:8080"
       GIN_MODE: release
+      DB_MIGRATIONS_ON_START: ${DB_MIGRATIONS_ON_START:-true}
       # To reach Warmbly from another machine, set PUBLIC_HOST=<ip-or-domain> in
       # .env and every URL below derives from it. Or set each URL explicitly.
       APP_URL: ${APP_URL:-http://${PUBLIC_HOST:-localhost}:5173}

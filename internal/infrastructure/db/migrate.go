@@ -1,11 +1,14 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
 	"log"
 	"net"
+	"net/url"
 	"os"
 	"time"
 
@@ -38,9 +41,11 @@ func RunMigrations(databaseURL string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create migrate instance: %w", errs.Sensitive(err, "failed to open the migration connection"+connectReason(err)))
 	}
-	defer m.Close()
-
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+	// A database with no migration history has no previous application release.
+	_, _, prior := m.Version()
+	err = m.Up()
+	m.Close()
+	if err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		// A dropped connection names the database's address; a failed migration does not.
 		var op *net.OpError
 		if errors.As(err, &op) {
@@ -48,8 +53,32 @@ func RunMigrations(databaseURL string) error {
 		}
 		return fmt.Errorf("failed to run migrations: %w", err)
 	}
+	if err == nil && errors.Is(prior, migrate.ErrNilVersion) {
+		markFreshMessageStore(databaseURL)
+	}
 
 	return nil
+}
+
+// Only the migrator that initialized the schema may skip the upgrade compatibility window.
+func markFreshMessageStore(databaseURL string) {
+	u, err := url.Parse(databaseURL)
+	if err != nil {
+		return
+	}
+	conn, err := sql.Open("postgres", migrate.FilterCustomQuery(u).String())
+	if err == nil {
+		defer conn.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err = conn.ExecContext(ctx, `INSERT INTO admin_settings(key,value)
+			SELECT 'unibox.message_body_rollout','{"ready":true}'::jsonb
+			WHERE NOT EXISTS (SELECT 1 FROM storage_backends) AND NOT EXISTS (SELECT 1 FROM users)
+			ON CONFLICT DO NOTHING`)
+	}
+	if err != nil {
+		log.Print("Could not record a fresh message store, using the compatible upgrade path")
+	}
 }
 
 func openMigrate(sourceDrv source.Driver, databaseURL string) (*migrate.Migrate, error) {

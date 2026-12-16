@@ -404,8 +404,8 @@ ensure_blob_root() {
   if [ -n "$owner" ] && [ "$owner" != "1000" ]; then
     warn ""
     warn "NOTE: $root already exists and is owned by uid $owner."
-    warn "      The node runs as uid 1000. If it cannot write there, sends fail"
-    warn "      when the worker tries to store a message body. Check with:"
+    warn "      The node runs as uid 1000. It needs write access to store files."
+    warn "      Check with:"
     warn ""
     warn "        sudo -u '#1000' test -w $root && echo writable || echo NOT writable"
     warn ""
@@ -449,10 +449,7 @@ docker_mounts() {
   printf '%s' "$mounts"
 }
 
-# warn_shared_blobs is loud on purpose. A node on filesystem blobs either has
-# its own copy, and cannot read the bodies the backend asked it to send, or
-# shares a directory it may have no permission on. Both fail at send time, long
-# after this script has printed "Done".
+# Workers need shared files even when message bodies use Postgres.
 warn_shared_blobs() {
   blobs_are_local || return 0
   warn ""
@@ -461,8 +458,8 @@ warn_shared_blobs() {
   warn ""
   warn "         A node needs the SAME storage the backend writes to, with"
   warn "         permissions it can read. That only holds when the node shares a"
-  warn "         filesystem with the backend and the ids line up. Otherwise sends"
-  warn "         fail when the worker cannot read the message body."
+  warn "         filesystem with the backend and the ids line up. Otherwise the"
+  warn "         worker cannot read attachments or file-backed messages."
   warn ""
   warn "         Set BLOB_PROVIDER=s3 on the backend before running nodes off-host,"
   warn "         then re-run this command."

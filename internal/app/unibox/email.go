@@ -30,8 +30,7 @@ func (s *uniboxService) getByID(ctx context.Context, orgID, id uuid.UUID, markSe
 	var snippet string
 	var fixtureMessage bool
 
-	// The body's object-storage key is built from the mailbox owner and
-	// account, not the caller, who may be any teammate on the org-scoped read.
+	// Legacy object keys use the mailbox owner even for a teammate's read.
 	var ownerID, accountID uuid.UUID
 
 	// Fetch email data by id index
@@ -88,9 +87,8 @@ func (s *uniboxService) getByID(ctx context.Context, orgID, id uuid.UUID, markSe
 		fixtureMessage = isFixtureMessage(msg.MessageID)
 	}
 
-	// Fetch body from object storage under the mailbox owner and account.
 	var htmlBody string
-	resp.BodyPlain, htmlBody, resp.BodyTruncated = s.storedBody(ctx, ownerID, accountID, id, snippet, fixtureMessage)
+	resp.BodyPlain, htmlBody, resp.BodyTruncated = s.storedBody(ctx, orgID, ownerID, accountID, id, snippet, fixtureMessage)
 	// The HTML body comes from the sender's mail client and is rendered in
 	// the dashboard, so it is sanitized here rather than at each call site.
 	resp.BodyHTML = mailhtml.Sanitize(htmlBody)
@@ -98,12 +96,9 @@ func (s *uniboxService) getByID(ctx context.Context, orgID, id uuid.UUID, markSe
 	return &resp, nil
 }
 
-// storedBody reads a message's stored text and raw HTML. A missing blob is a
-// degraded read, not a failure: mail synced before body storage existed, or a
-// blob that never landed, still has its preview, returned as the text and
-// flagged truncated.
-func (s *uniboxService) storedBody(ctx context.Context, ownerID, accountID, id uuid.UUID, snippet string, fixture bool) (plain, rawHTML string, truncated bool) {
-	out, err := s.GetBody(ctx, ownerID, accountID, id)
+// If the original is unavailable, the inbox shows the preview and marks it as truncated.
+func (s *uniboxService) storedBody(ctx context.Context, orgID, ownerID, accountID, id uuid.UUID, snippet string, fixture bool) (plain, rawHTML string, truncated bool) {
+	out, err := s.GetBody(ctx, orgID, ownerID, accountID, id)
 	if err != nil {
 		if !fixture {
 			errs.CaptureException(err)
