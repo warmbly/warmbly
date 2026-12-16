@@ -3,7 +3,8 @@ import { DocsBody, DocsDescription, DocsPage, DocsTitle } from 'fumadocs-ui/layo
 import { notFound } from 'next/navigation';
 import { getMDXComponents } from '@/mdx-components';
 import type { Metadata } from 'next';
-import { createRelativeLink } from 'fumadocs-ui/mdx';
+import defaultMdxComponents from 'fumadocs-ui/mdx';
+import type { ComponentProps } from 'react';
 import { LLMCopyButton, ViewOptions } from '@/components/ai/page-actions';
 
 export default async function Page(props: PageProps<'/[...slug]'>) {
@@ -28,12 +29,22 @@ export default async function Page(props: PageProps<'/[...slug]'>) {
       <DocsBody>
         <MDX
           components={getMDXComponents({
-            a: createRelativeLink(source, page),
+            a: relativeLink(page),
           })}
         />
       </DocsBody>
     </DocsPage>
   );
+}
+
+// Pages link to each other by file (`./mailboxes.mdx`, `../api/endpoints.mdx#anchor`) so the links also work on GitHub.
+// fumadocs resolves only `./` hrefs, so `../` ones are anchored to the page's directory first.
+function relativeLink(page: NonNullable<ReturnType<typeof source.getPage>>) {
+  const Link = defaultMdxComponents.a;
+  return function RelativeLink({ href, ...props }: ComponentProps<'a'>) {
+    const anchored = href?.startsWith('../') ? `./${href}` : href;
+    return <Link href={anchored ? source.resolveHref(anchored, page) : anchored} {...props} />;
+  };
 }
 
 export async function generateStaticParams() {

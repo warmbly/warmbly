@@ -37,6 +37,6 @@ func (s *uniboxService) ForwardSource(ctx context.Context, orgID, id uuid.UUID) 
 	}
 
 	// A missing body forwards the preview; the composer warns before sending.
-	out.BodyPlain, out.BodyHTML, _ = s.storedBody(ctx, ownerID, msg.EmailID, id, msg.Snippet, isFixtureMessage(msg.MessageID))
+	out.BodyPlain, out.BodyHTML, _ = s.storedBody(ctx, orgID, ownerID, msg.EmailID, id, msg.Snippet, isFixtureMessage(msg.MessageID))
 	return out, nil
 }

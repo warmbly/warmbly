@@ -2,19 +2,27 @@ package unibox
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/pkg/emsg"
 )
 
-// GetBody reads a message's full body blob. The key must match what the
-// worker's StoreBody writes; any other key finds nothing and the message
-// degrades to its one-line snippet.
+// Only an absent row falls back to the original mailbox owner's object.
 func (s *uniboxService) GetBody(
 	ctx context.Context,
-	userID, emailID, id uuid.UUID,
+	orgID, userID, emailID, id uuid.UUID,
 ) (*emsg.EmailBlob, error) {
+	if s.bodies != nil {
+		body, err := s.bodies.MailboxBody(ctx, orgID, emailID, id)
+		if err != nil || body != nil {
+			return body, err
+		}
+	}
+	if s.blob == nil {
+		return nil, errors.New("mailbox body storage unavailable")
+	}
 	key := config.StorageEndpointEmailBody(userID, emailID, id)
 	body, err := s.blob.Get(ctx, key)
 	if err != nil {
@@ -22,10 +30,5 @@ func (s *uniboxService) GetBody(
 	}
 	defer body.Close()
 
-	obj, err := emsg.DecodeBinary(body)
-	if err != nil {
-		return nil, err
-	}
-
-	return obj, nil
+	return emsg.DecodeBinary(body)
 }

@@ -121,6 +121,10 @@ func DeriveArchiveKey(passphrase string, hdr *SecretsHeader) ([]byte, error) {
 
 // SealValue encrypts one plaintext value for the archive.
 func SealValue(key []byte, plaintext string) (string, error) {
+	return sealScopedValue(key, []byte(plaintext), nil)
+}
+
+func sealScopedValue(key, plaintext, scope []byte) (string, error) {
 	gcm, err := newGCM(key)
 	if err != nil {
 		return "", err
@@ -129,12 +133,16 @@ func SealValue(key []byte, plaintext string) (string, error) {
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", err
 	}
-	sealed := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	sealed := gcm.Seal(nonce, nonce, plaintext, scope)
 	return sealPrefix + base64.StdEncoding.EncodeToString(sealed), nil
 }
 
 // OpenValue decrypts a value produced by SealValue.
 func OpenValue(key []byte, sealed string) (string, error) {
+	return openScopedValue(key, sealed, nil)
+}
+
+func openScopedValue(key []byte, sealed string, scope []byte) (string, error) {
 	if !IsSealed(sealed) {
 		return "", errors.New("value is not sealed")
 	}
@@ -150,7 +158,7 @@ func OpenValue(key []byte, sealed string) (string, error) {
 		return "", errors.New("sealed value is truncated")
 	}
 	nonce, ct := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
-	plain, err := gcm.Open(nil, nonce, ct, nil)
+	plain, err := gcm.Open(nil, nonce, ct, scope)
 	if err != nil {
 		return "", ErrWrongPassphrase
 	}

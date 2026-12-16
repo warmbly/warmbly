@@ -3,11 +3,11 @@ title: Inbox placement tests
 description: Start placement tests and batches, read where each copy landed, manage the workspace's seed inboxes, and schedule a campaign's placement monitor.
 ---
 
-An inbox placement test sends a template or a campaign step from one of the workspace's mailboxes to a panel of seed inboxes and reports where each copy landed: the primary inbox, a Gmail tab, spam, or nowhere. The [placement tests guide](/guides/placement-tests/) explains how copies are rendered, sent and found, and how to read a result.
+An inbox placement test sends a template or a campaign step from one of the workspace's mailboxes to a panel of seed inboxes and reports where each copy landed: the primary inbox, a Gmail tab, spam, or nowhere. The [placement tests guide](../../guides/placement-tests.mdx) explains how copies are rendered, sent and found, and how to read a result.
 
-Every route is scoped to the selected organization (API keys are always bound to one), and every id in a request is checked against it: a sending mailbox, campaign, step or contact from another workspace is a `404`. Errors follow the shared `{error, message, code, request_id}` envelope; the codes these routes add are listed under [placement test refusals](/api/error-codes/#placement-test-refusals).
+Every route is scoped to the selected organization (API keys are always bound to one), and every id in a request is checked against it: a sending mailbox, campaign, step or contact from another workspace is a `404`. Errors follow the shared `{error, message, code, request_id}` envelope; the codes these routes add are listed under [placement test refusals](../error-codes.mdx#placement-test-refusals).
 
-Changes are pushed live as a `PLACEMENT_TEST_UPDATED` event on the organization's [realtime](/api/realtime/) channel when a test starts, on every new verdict, and when it finishes or is cancelled. A batch sends the same event with `batch_id` instead of `test_id` when it starts, skips or defers a mailbox, and finishes.
+Changes are pushed live as a `PLACEMENT_TEST_UPDATED` event on the organization's [realtime](../realtime.mdx) channel when a test starts, on every new verdict, and when it finishes or is cancelled. A batch sends the same event with `batch_id` instead of `test_id` when it starts, skips or defers a mailbox, and finishes.
 
 ## Get the overview
 
@@ -267,7 +267,7 @@ The test's own fields are the ones listed under [list tests](#list-tests), plus 
 |-------|-------------|
 | `results[].seed` | The seed's address, masked on the `instance` and `cloud` panels and shown in full on `workspace` |
 | `results[].folder` | `pending`, `inbox`, `promotions`, `other` (another Gmail tab: Updates, Social or Forums), `spam`, `missing` (not seen within 120 minutes of `sent_at`), `failed` (never left the sender; `error` says why) or `cancelled` |
-| `content` | The advisory content score of the test's copy, the same shape as [score template content](/api/reference/deliverability-ops/#score-template-content) |
+| `content` | The advisory content score of the test's copy, the same shape as [score template content](./deliverability-ops.mdx#score-template-content) |
 | `compare` | Present only on a tracking comparison: the other half, with its counts and without its results |
 
 ## Cancel a test
@@ -286,7 +286,7 @@ Auth: **Scope** `SEND_CAMPAIGNS` · **Org permission** `send_campaigns`
 
 `POST /placement/batches`
 
-Runs the same test from many sending mailboxes. The request is validated as a whole (the copy, panel, tracking, allowance and amount agreed), the senders are resolved and written down, and the batch is answered `queued` right away. Nothing is sent by the request itself: the backend starts the senders a few at a time, each with its own test, checking each one's daily limit, connection and worker when its turn comes. See [testing a fleet with batches](/guides/placement-tests/#testing-a-fleet-with-batches). Supports `Idempotency-Key`.
+Runs the same test from many sending mailboxes. The request is validated as a whole (the copy, panel, tracking, allowance and amount agreed), the senders are resolved and written down, and the batch is answered `queued` right away. Nothing is sent by the request itself: the backend starts the senders a few at a time, each with its own test, checking each one's daily limit, connection and worker when its turn comes. See [testing a fleet with batches](../../guides/placement-tests.mdx#testing-a-fleet-with-batches). Supports `Idempotency-Key`.
 
 Auth: **Scope** `SEND_CAMPAIGNS` · **Org permission** `send_campaigns`
 
@@ -483,7 +483,7 @@ Auth: **Scope** `READ_ANALYTICS` · **Org permission** `view_analytics`
 | Field | Description |
 |-------|-------------|
 | `status` | `queued`, `deferred` (waiting to retry at `next_attempt_at`), `running`, `completed`, `skipped`, `failed` or `cancelled` |
-| `reason`, `detail` | Why a mailbox was deferred, skipped or failed: a code from [placement test refusals](/api/error-codes/#placement-test-refusals) and its sentence |
+| `reason`, `detail` | Why a mailbox was deferred, skipped or failed: a code from [placement test refusals](../error-codes.mdx#placement-test-refusals) and its sentence |
 | `test_ids` | The mailbox's tests, readable with [get a test](#get-a-test): the untracked half first on a comparison |
 
 ## Cancel a batch

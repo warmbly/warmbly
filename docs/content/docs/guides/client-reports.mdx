@@ -43,7 +43,7 @@ To send it automatically, open **Schedule**, add the client's addresses and choo
 
 ## Good to know
 
-- A report reads the same numbers as the [analytics dashboard](/guides/analytics/) for the same campaigns and days, in whole UTC days.
+- A report reads the same numbers as the [analytics dashboard](./analytics.mdx) for the same campaigns and days, in whole UTC days.
 - A folder in a report covers whatever campaigns the folder holds when the report is opened, so a new campaign filed in it appears on its own.
 - Reply snippets are off by default. Turn them on only when the client should read part of what their leads wrote.
 - Creating a new link turns the old one off. **Revoke** turns off the link and the link in every scheduled email already sent.
@@ -69,13 +69,13 @@ The client chooses between the last 7 days, the last 30 days, this month and las
 
 A report shows only what you turned on, and only for what it covers. It never shows a campaign, mailbox or reply outside its scope, and a campaign or mailbox you remove from the workspace drops out of it. Campaign and folder names, the names and addresses of people who replied, and reply subjects are part of the Campaigns and Replies sections; turn those sections off to keep them out.
 
-The page carries your brand in its header and footer: the [workspace or agency brand](/guides/agencies/) when one is set, otherwise the instance's. It asks search engines not to index it, sends no referrer when a visitor follows a link from it, and prints cleanly.
+The page carries your brand in its header and footer: the [workspace or agency brand](./agencies.mdx) when one is set, otherwise the instance's. It asks search engines not to index it, sends no referrer when a visitor follows a link from it, and prints cleanly.
 
 ## Links
 
 The link is a long random token. Warmbly stores only a hash of it, so the full link is shown once, when you create it; afterwards the report shows its first characters so you can tell links apart. Anyone with a live link can open the report, so share it the way you would share a password-protected document.
 
-The page lives on the shared portal address (`portal.warmbly.com` on Warmbly Cloud), or on the agency's [portal domain](/guides/white-label/#your-own-domain) once it is verified. On a portal domain, only that agency's clients' reports open.
+The page lives on the shared portal address (`portal.warmbly.com` on Warmbly Cloud), or on the agency's [portal domain](./white-label.mdx#your-own-domain) once it is verified. On a portal domain, only that agency's clients' reports open.
 
 To put a report on your own website, use the embed code on the report's share panel. Any site may frame a report page.
 
@@ -95,18 +95,18 @@ Pause a schedule to stop emails without losing the recipients.
 
 ## Permissions and the API
 
-Seeing reports takes **View analytics**. Creating or changing a report, its link or its schedule also takes **Manage campaigns**, because a link shows the numbers to anyone who holds it. Members limited to [selected resources](/guides/team-roles/#access-scope) cannot open Reports.
+Seeing reports takes **View analytics**. Creating or changing a report, its link or its schedule also takes **Manage campaigns**, because a link shows the numbers to anyone who holds it. Members limited to [selected resources](./team-roles.mdx#access-scope) cannot open Reports.
 
-With an API key, reads take `READ_ANALYTICS` and changes take `MANAGE_REPORTS`. See [endpoints](/api/endpoints/#client-reports) and [error codes](/api/error-codes/#client-report-refusals).
+With an API key, reads take `READ_ANALYTICS` and changes take `MANAGE_REPORTS`. See [endpoints](../api/endpoints.mdx#client-reports) and [error codes](../api/error-codes.mdx#client-report-refusals).
 
 Every change is recorded in the audit log and refreshes the Reports list for everyone in the workspace.
 
 ## Moving a workspace
 
-Reports travel in a [workspace archive](/guides/workspace-export-import/) with the Campaigns group, with sharing off and no schedule. Create a new link and set the schedule again on the destination.
+Reports travel in a [workspace archive](./workspace-export-import.mdx) with the Campaigns group, with sharing off and no schedule. Create a new link and set the schedule again on the destination.
 
 ## Self-hosting
 
-Report links need the portal service and its address, `PORTAL_DOMAIN` (see [the portal service](/development/configuration/#portal-service)); without it, creating a link or a schedule is refused with `report_links_unavailable`. Scheduled emails go out through the instance's outgoing mail. Nothing else needs configuring.
+Report links need the portal service and its address, `PORTAL_DOMAIN` (see [the portal service](../development/configuration.mdx#portal-service)); without it, creating a link or a schedule is refused with `report_links_unavailable`. Scheduled emails go out through the instance's outgoing mail. Nothing else needs configuring.
 
 </Fold>

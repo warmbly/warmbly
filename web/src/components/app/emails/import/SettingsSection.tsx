@@ -5,10 +5,11 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDownIcon } from "lucide-react";
 import type { MailboxImportSettings, OnExisting } from "@/lib/api/models/app/emails/MailboxImport";
 import { Label, NumberInput, TextInput } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
 import { SelectMenu, type SelectOption } from "@/components/ui/select-menu";
 import TagSelector from "@/components/app/popup/select/TagSelector";
 import { OptionSelect } from "@/components/app/campaigns/preferences/components/CampaignPreferenceBoolBox";
-import useFeatureStatus from "@/lib/api/hooks/app/subscription/useFeatureStatus";
+import { warmupNumbers, type ImportBatch } from "./useImportSettings";
 import { useUserProfile } from "@/hooks/context/user";
 import { cn } from "@/lib/utils";
 import { plural } from "./importFields";
@@ -24,6 +25,23 @@ const DEFAULTS = {
 };
 
 type WarmupChoice = "rows" | "on" | "off";
+
+function hasWarmupNumbers(settings: MailboxImportSettings) {
+    return warmupNumbers.some((key) => settings[key] !== undefined);
+}
+
+function warmupSummary(settings: MailboxImportSettings, fromFile: boolean) {
+    if (settings.warmup === false) return "Warmup off for every mailbox";
+    if (!settings.warmup && !hasWarmupNumbers(settings)) return "";
+    const parts = [settings.warmup
+        ? fromFile ? "Warmup on unless a row says off" : "Warmup on"
+        : fromFile ? "Warmup follows each row" : "Warmup status unchanged"];
+    if (settings.warmup_start !== undefined) parts.push(`Start ${settings.warmup_start}/day`);
+    if (settings.warmup_max !== undefined) parts.push(`Max ${settings.warmup_max}/day`);
+    if (settings.warmup_increase !== undefined) parts.push(`+${settings.warmup_increase}/day`);
+    if (settings.warmup_reply_rate !== undefined) parts.push(`${settings.warmup_reply_rate}% replies`);
+    return parts.join(" · ");
+}
 
 // What "update" replaces depends on what the rows carry.
 const UPDATE_COPY: Record<"file" | "vendor" | "grant", { label: string; hint: string }> = {
@@ -60,13 +78,11 @@ export function OnExistingChoice({
 }
 
 export function SettingsSection({
-    settings,
-    setSettings,
+    batch,
     note,
     fromFile = false,
 }: {
-    settings: MailboxImportSettings;
-    setSettings: React.Dispatch<React.SetStateAction<MailboxImportSettings>>;
+    batch: ImportBatch;
     /** A line under the header, e.g. what wins over these values. */
     note?: string;
     /** The rows come from a file whose columns can carry their own settings. */
@@ -74,7 +90,7 @@ export function SettingsSection({
 }) {
     const [open, setOpen] = React.useState(false);
     const profile = useUserProfile();
-    const canWarmup = useFeatureStatus().data?.can_use_warmup !== false;
+    const { settings, setSettings, canWarmup } = batch;
     // An emptied value drops its key, so only real changes travel and count.
     const set = <K extends keyof MailboxImportSettings>(k: K, v: MailboxImportSettings[K]) =>
         setSettings((prev) => {
@@ -89,8 +105,16 @@ export function SettingsSection({
     const minutes = Math.round((settings.min_wait ?? DEFAULTS.min_wait) / 60);
     // Unset leaves each row's own warmup value (or the mailbox) as it is; an explicit off wins over every row.
     const warmupChoice: WarmupChoice = settings.warmup === undefined ? "rows" : settings.warmup ? "on" : "off";
-    const warmup = canWarmup && warmupChoice !== "off";
+    const setWarmupNumber = (key: (typeof warmupNumbers)[number], value: number) => {
+        setSettings((prev) => {
+            const next = { ...prev, [key]: value };
+            // Only the first edit selects On, so a later choice to follow the rows sticks.
+            if (prev.warmup === undefined && !hasWarmupNumbers(prev)) next.warmup = true;
+            return next;
+        });
+    };
     const changed = Object.keys(settings).length;
+    const summary = warmupSummary(settings, fromFile) || (batch.changed ? "Warmup defaults" : "");
 
     const timezoneOptions = React.useMemo<SelectOption[]>(
         () => [
@@ -100,17 +124,32 @@ export function SettingsSection({
         [profile?.timezones],
     );
 
+    if (batch.loading) return <p role="status" className="text-xs text-slate-500">Loading your warmup preferences…</p>;
+
     return (
         <div className="rounded-md border border-slate-200">
+            {batch.loadFailed && (
+                <p role="status" className="px-3 pt-2 text-xs text-amber-700">Couldn't refresh your warmup preferences. Check this batch before importing. Changes will apply to this batch only.</p>
+            )}
             <button
                 type="button"
                 onClick={() => setOpen((o) => !o)}
                 aria-expanded={open}
-                className="w-full h-10 px-3 flex items-center gap-2 text-left hover:bg-slate-50/60 transition-colors"
+                className="w-full min-h-10 px-3 py-2 flex items-center gap-2 text-left hover:bg-slate-50/60 transition-colors"
             >
-                <span className="text-[12.5px] font-medium text-slate-900">Settings for every mailbox</span>
-                <span className="text-[11.5px] text-slate-500 truncate">
-                    {changed > 0 ? `${plural(changed, "change", "changes")} from the defaults` : note ? "Defaults, unless a column says otherwise" : "Defaults"}
+                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="text-[12.5px] font-medium text-slate-900">Settings for every mailbox</span>
+                    {summary ? (
+                        <span className="basis-full text-[11.5px] text-slate-600">
+                            {summary}
+                            {batch.hasSaved && !batch.changed && !batch.loadFailed && " · Saved preference"}
+                            {batch.changed && (!batch.rememberNext || batch.loadFailed) && " · This batch only"}
+                        </span>
+                    ) : (
+                        <span className="text-[11.5px] text-slate-500">
+                            {changed > 0 ? `${plural(changed, "change", "changes")} from the defaults` : note ? "Defaults, unless a column says otherwise" : "Defaults"}
+                        </span>
+                    )}
                 </span>
                 <ChevronDownIcon className={cn("ml-auto w-3.5 h-3.5 text-slate-400 transition-transform shrink-0", open && "rotate-180")} />
             </button>
@@ -148,9 +187,14 @@ export function SettingsSection({
                                 </div>
                             </div>
                             <div className="rounded-md border border-slate-200 p-2.5 space-y-2.5">
-                                <div className="min-w-0">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="text-[12.5px] text-slate-900 font-medium">Warmup</div>
-                                    {!canWarmup && <div className="text-[11.5px] text-slate-500">Warmup is available on paid plans.</div>}
+                                    {!canWarmup && <span className="text-[11.5px] text-slate-500">Warmup is available on paid plans.</span>}
+                                    {(batch.changed || batch.hasSaved) && (
+                                        <button type="button" onClick={batch.resetWarmup} className="text-[11.5px] text-slate-500 hover:text-slate-900 underline">
+                                            {batch.changed && batch.hasSaved ? "Restore saved warmup" : "Reset warmup"}
+                                        </button>
+                                    )}
                                 </div>
                                 {canWarmup && (
                                     <OptionSelect<WarmupChoice>
@@ -164,30 +208,44 @@ export function SettingsSection({
                                                 label: fromFile ? "As each row says" : "Leave as it is",
                                                 hint: fromFile ? "A row's warmup column decides. Without one, warmup is left as it is." : "New mailboxes start without warmup; connected ones keep theirs.",
                                             },
-                                            { value: "on", label: "On", hint: fromFile ? "Starts and ramps up slowly, unless a row turns it off." : "Starts on every mailbox and ramps up slowly." },
+                                            { value: "on", label: "On", hint: fromFile ? "Starts warmup as each mailbox connects, unless its row says off." : "Starts warmup on each mailbox as it connects or updates." },
                                             { value: "off", label: "Off", hint: fromFile ? "Off on every mailbox the import touches, whatever a row says." : "Off on every mailbox the import touches." },
                                         ]}
                                     />
                                 )}
-                                {warmup && (
+                                {canWarmup && warmupChoice !== "off" && (
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                        <p className="col-span-full text-[11.5px] text-slate-600" aria-live="polite">
+                                            {warmupChoice === "on"
+                                                ? "Warmup is on for this batch, including existing mailboxes you choose to update."
+                                                : hasWarmupNumbers(settings)
+                                                    ? "These values will be saved. Choose On to start warmup for the batch."
+                                                    : "Editing a value below selects On for the batch. You can change that choice before importing."}
+                                        </p>
                                         <div>
                                             <Label>Start</Label>
-                                            <NumberInput value={settings.warmup_start ?? DEFAULTS.warmup_start} min={1} max={500} onChange={(v) => set("warmup_start", v)} suffix="/ day" className="w-full" />
+                                            <NumberInput value={settings.warmup_start ?? DEFAULTS.warmup_start} min={1} max={100} onChange={(v) => setWarmupNumber("warmup_start", v)} suffix="/ day" className="w-full" />
                                         </div>
                                         <div>
                                             <Label>Max</Label>
-                                            <NumberInput value={settings.warmup_max ?? DEFAULTS.warmup_max} min={1} max={500} onChange={(v) => set("warmup_max", v)} suffix="/ day" className="w-full" />
+                                            <NumberInput value={settings.warmup_max ?? DEFAULTS.warmup_max} min={1} max={100} onChange={(v) => setWarmupNumber("warmup_max", v)} suffix="/ day" className="w-full" />
                                         </div>
                                         <div>
                                             <Label>Daily increase</Label>
-                                            <NumberInput value={settings.warmup_increase ?? DEFAULTS.warmup_increase} min={0} max={100} onChange={(v) => set("warmup_increase", v)} className="w-full" />
+                                            <NumberInput value={settings.warmup_increase ?? DEFAULTS.warmup_increase} min={0} max={100} onChange={(v) => setWarmupNumber("warmup_increase", v)} className="w-full" />
                                         </div>
                                         <div>
                                             <Label>Reply rate</Label>
-                                            <NumberInput value={settings.warmup_reply_rate ?? DEFAULTS.warmup_reply_rate} min={0} max={100} onChange={(v) => set("warmup_reply_rate", v)} suffix="%" className="w-full" />
+                                            <NumberInput value={settings.warmup_reply_rate ?? DEFAULTS.warmup_reply_rate} min={0} max={100} onChange={(v) => setWarmupNumber("warmup_reply_rate", v)} suffix="%" className="w-full" />
                                         </div>
+                                        {batch.issue && <p role="alert" className="col-span-full text-xs text-red-600">{batch.issue}</p>}
                                     </div>
+                                )}
+                                {batch.changed && !batch.loadFailed && (
+                                    <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700">
+                                        <Checkbox tone="slate" checked={batch.rememberNext} onChange={(e) => batch.setRememberNext(e.target.checked)} />
+                                        Remember these warmup settings for my next import in this workspace
+                                    </label>
                                 )}
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

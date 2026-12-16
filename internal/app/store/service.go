@@ -183,6 +183,23 @@ type Service struct {
 	signIns repository.StoreSignInLinkRepository
 	// social is the social add-on (social.go), wired after construction.
 	social Social
+	// linked receives a linked GraphKit workspace's mailbox webhooks, wired after construction.
+	linked LinkedMailboxes
+}
+
+// LinkedMailboxes is the vendor side of a linked GraphKit workspace: its mailbox_link.* and linked_mailbox.* webhooks.
+type LinkedMailboxes interface {
+	ApplyLinkedEvent(ctx context.Context, orgID uuid.UUID, ev graphkit.Event) error
+}
+
+// WireLinkedMailboxes attaches the vendor side of a linked GraphKit workspace, built after the store.
+func (s *Service) WireLinkedMailboxes(l LinkedMailboxes) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.linked = l
+	s.mu.Unlock()
 }
 
 // WireManaged attaches the partner core's check, built after the store.
@@ -450,12 +467,12 @@ func (s *Service) savedRegistrant(ctx context.Context, orgID uuid.UUID) (*Regist
 
 // prefill drafts a registrant from Stripe's billing details, the workspace and its owner.
 func (s *Service) prefill(ctx context.Context, orgID uuid.UUID) Registrant {
-	var first, last, email, workspace string
+	var first, last, workspace string
 	if s.People != nil {
 		if org, err := s.People.GetOrganization(ctx, orgID); err == nil && org != nil {
 			workspace = org.Name
 			if u, err := s.People.GetUser(ctx, org.OwnerUserID); err == nil && u != nil {
-				first, last, email = u.FirstName, u.LastName, u.Email
+				first, last = u.FirstName, u.LastName
 			}
 		}
 	}
@@ -465,7 +482,7 @@ func (s *Service) prefill(ctx context.Context, orgID uuid.UUID) Registrant {
 			b = d
 		}
 	}
-	return Prefill(b, first, last, email, workspace)
+	return Prefill(b, first, last, workspace)
 }
 
 // PrefillFor drafts a registrant with the signed-in user's name, for the checkout card.
@@ -474,9 +491,6 @@ func (s *Service) PrefillFor(ctx context.Context, orgID, userID uuid.UUID) Regis
 	if s.People != nil {
 		if u, err := s.People.GetUser(ctx, userID); err == nil && u != nil {
 			r.FirstName, r.LastName = u.FirstName, u.LastName
-			if r.Email == "" {
-				r.Email = u.Email
-			}
 		}
 	}
 	return r.Normalize()
@@ -685,6 +699,9 @@ func NewAPI(cfg config.GraphKit) (graphkit.API, *graphkit.Fake, error) {
 		f := graphkit.NewFake()
 		// The simulator's GraphKit link page is a stand-in the backend serves itself.
 		f.SetLinkPage(func(id string) string { return config.BackendPublicURL() + "/v1/social/sandbox/link/" + id })
+		f.SetMailboxLinkPage(func(id string) string {
+			return config.BackendPublicURL() + "/v1/emails/vendors/graphkit/sandbox/link/" + id
+		})
 		return f, f, nil
 	}
 	if cfg.APIKey == "" {

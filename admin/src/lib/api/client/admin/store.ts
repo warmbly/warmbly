@@ -327,6 +327,34 @@ export interface StoreConnection {
     updated_by: string | null;
     /** Set when nothing is configured but live purchases exist. */
     purchases_without_connection: { mailboxes: number; domains: number } | null;
+    /** Only on a save or a finished connect: what happened to GraphKit's webhook. */
+    webhook?: StoreWebhookRegistration;
+    /** Only on a finished connect: the GraphKit organization that approved it. */
+    organization?: string;
+}
+
+export interface StoreWebhookRegistration {
+    status: "registered" | "manual" | "registered_elsewhere" | "no_public_url" | "failed";
+    /** This instance's webhook endpoint; empty without a public address. */
+    url: string;
+    /** Where the organization already sends webhooks, with registered_elsewhere. */
+    existing_url?: string;
+}
+
+export interface StoreConnectStartInput {
+    /** Where GraphKit sends the browser back; must be on the admin panel's origin. */
+    return_url: string;
+    mode: "live" | "test";
+    /** Empty for GraphKit's default API; `fake` is the development simulator. */
+    api_url?: string;
+}
+
+export interface StoreConnectStart {
+    /** The GraphKit page to send the browser to. */
+    url: string;
+    connect_session: string;
+    mode: "live" | "test";
+    expires_at: string;
 }
 
 /** An omitted or empty secret keeps the stored one. */
@@ -360,4 +388,14 @@ export function testStoreConnection(body: StoreConnectionInput): Promise<StoreCo
 
 export function deleteStoreConnection(): Promise<StoreConnection> {
     return Request({ method: "DELETE", url: "/admin/store/connection", authorization: true });
+}
+
+/** Opens a GraphKit connect session; send the browser to the returned url. */
+export function startStoreConnect(body: StoreConnectStartInput): Promise<StoreConnectStart> {
+    return Request({ method: "POST", url: "/admin/store/connection/connect", data: body, authorization: true });
+}
+
+/** Finishes a connect GraphKit approved: the key is exchanged and saved server-side, never seen here. */
+export function completeStoreConnect(body: { connect_session: string; code: string }): Promise<StoreConnection> {
+    return Request({ method: "POST", url: "/admin/store/connection/connect/complete", data: body, authorization: true });
 }

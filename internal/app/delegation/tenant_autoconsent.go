@@ -79,7 +79,7 @@ func (s *Service) ConsentPurchasedTenantWithAdmin(ctx context.Context, orgID, us
 func (s *Service) autoConsent(ctx context.Context, orgID, userID uuid.UUID, domain, tenant, adminEmail, adminPassword string) error {
 	// A tenant where the app already works needs no sign-in at all.
 	if s.microsoftProbe(ctx, tenant) == nil {
-		return autoFinish(s.finishTenantConsent(ctx, orgID, userID, domain, tenant))
+		return autoFinish(s.finishTenantConsent(ctx, orgID, userID, domain, tenant, true))
 	}
 	access, err := s.adminPasswordToken(ctx, tenant, adminEmail, adminPassword)
 	if err != nil {
@@ -98,7 +98,7 @@ func (s *Service) autoConsent(ctx context.Context, orgID, userID uuid.UUID, doma
 	if err := s.assignAppRoles(ctx, ts); err != nil {
 		return err
 	}
-	return autoFinish(s.finishTenantConsent(ctx, orgID, userID, domain, tenant))
+	return autoFinish(s.finishTenantConsent(ctx, orgID, userID, domain, tenant, true))
 }
 
 // autoFinish reads the verification after the roles are assigned: a tenant still catching up is retried, not handed on.

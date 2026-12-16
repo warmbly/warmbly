@@ -145,6 +145,17 @@ func (m *Manifest) Validate() error {
 	if m.OrganizationID == uuid.Nil {
 		return fmt.Errorf("archive names no organization")
 	}
+	hasBodies := false
+	for _, table := range m.Tables {
+		if table.Name != mailboxBodiesTable {
+			continue
+		}
+		if hasBodies || table.Rows < 0 || table.Group != models.OrgDataGroupInbox ||
+			(table.Rows > 0 && (m.FormatVersion < models.OrgTransferFormatVersionMailboxBodies || m.Secrets == nil)) {
+			return fmt.Errorf("invalid original inbox message manifest")
+		}
+		hasBodies = true
+	}
 	return nil
 }
 

@@ -20,10 +20,15 @@ async function check(name, fn) {
     const detail = await fn();
     results.push({ name, ok: true, ...detail });
     console.log(JSON.stringify(results.at(-1)));
-  } catch {
-    results.push({ name, ok: false });
+  } catch (error) {
+    // Only reasons this script wrote itself are logged; a client error may carry connection details.
+    results.push({ name, ok: false, ...(error?.reason ? { reason: error.reason } : {}) });
     console.error(JSON.stringify(results.at(-1)));
   }
+}
+
+function failure(reason) {
+  return Object.assign(new Error(reason), { reason });
 }
 
 async function withDatabase(connectionString, fn) {
@@ -96,13 +101,19 @@ async function main() {
       authenticator: credsAuthenticator(Buffer.from(process.env.NATS_CREDS_B64, "base64")),
       tls: process.env.NATS_TLS_CA_B64 ? { ca: Buffer.from(process.env.NATS_TLS_CA_B64, "base64").toString("utf8") } : {},
       maxReconnectAttempts: 0, timeout: 10000,
-    });
+    }).catch(() => { throw failure("connect"); });
     try {
       const manager = await nc.jetstreamManager();
-      const info = await manager.streams.info(process.env.NATS_STREAM_NAME || "warmbly");
       const expected = Number(process.env.NATS_REPLICAS || "3");
-      if (info.config.num_replicas !== expected || (info.cluster?.replicas || []).length !== expected - 1 || (info.cluster?.replicas || []).some((replica) => !replica.current)) throw new Error("NATS replicas not current");
-      return { tls_verified: true, replicas: expected, read_only: true };
+      // A follower on a busy stream is briefly behind the leader, so lag only fails once it outlasts ~30s.
+      for (let attempt = 1; ; attempt++) {
+        const info = await manager.streams.info(process.env.NATS_STREAM_NAME || "warmbly").catch(() => { throw failure("stream_info"); });
+        const replicas = info.cluster?.replicas || [];
+        if (info.config.num_replicas !== expected || replicas.length !== expected - 1) throw failure("replica_count");
+        if (replicas.every((replica) => replica.current)) return { tls_verified: true, replicas: expected, read_only: true, attempts: attempt };
+        if (attempt === 7) throw failure(`replicas_not_current:${replicas.filter((replica) => !replica.current).map((replica) => replica.name).join("+")}`);
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+      }
     } finally { await nc.close(); }
   });
   await check("blob_bucket_as_task_role", async () => {

@@ -47,6 +47,10 @@ const (
 // this instance's app. The only value of partner_mailboxes.action_required and store_mailboxes.action_required.
 const ActionMicrosoftConsent = "microsoft_consent"
 
+// StoreFailureDomainInUse is a purchased Google mailbox Google refused because its domain already has an
+// active Google Workspace subscription. The only value of store_mailboxes.failure_reason.
+const StoreFailureDomainInUse = "domain_in_use"
+
 // Why the automatic Microsoft 365 approval with a purchased domain's admin mailbox stopped and left it to a person;
 // the values of store_mailboxes.action_reason.
 const (

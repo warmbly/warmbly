@@ -271,7 +271,7 @@ func (r *organizationRepository) GetUserOrganizations(ctx context.Context, userI
 				WHERE mr.organization_id = om.organization_id AND mr.user_id = om.user_id AND r.acts_in_scope), 0) & om.permissions::int,
 			o.id, o.name, o.slug, o.avatar_url, o.owner_user_id, o.created_at, o.updated_at,
 			o.deletion_scheduled_at, o.deletion_scheduled_for, o.category,
-			ag.id, ag.name, COALESCE(ag.owner_user_id <> o.owner_user_id, false)
+			ag.id, ag.name, ag.id IS NOT NULL
 		FROM organization_members om
 		JOIN organizations o ON o.id = om.organization_id
 		LEFT JOIN agency_clients ac ON ac.organization_id = o.id

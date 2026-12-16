@@ -99,6 +99,8 @@ type StoreRepository interface {
 	GetMailboxByEmail(ctx context.Context, orgID uuid.UUID, email string) (*models.StoreMailbox, error)
 	ListMailboxes(ctx context.Context, orgID uuid.UUID, after *models.StorePage, limit int) ([]models.StoreMailbox, error)
 	ListMailboxesByOrder(ctx context.Context, orgID, orderID uuid.UUID) ([]models.StoreMailbox, error)
+	// SetOrderMailboxesFailure records why the order's failed mailboxes on domain failed.
+	SetOrderMailboxesFailure(ctx context.Context, orgID, orderID uuid.UUID, domain, reason string) error
 	SetMailboxNames(ctx context.Context, orgID, id uuid.UUID, first, last string) error
 	SetMailboxCancel(ctx context.Context, orgID, id uuid.UUID, status string, cancelsAt *time.Time) error
 	// GetMailboxByAccount is the purchase behind one of the workspace's connected mailboxes, nil for any other.
@@ -721,14 +723,14 @@ func (r *storeRepository) SetDomainNotice(ctx context.Context, id uuid.UUID, not
 const storeMailboxColumns = `id, organization_id, domain_id, order_id, graphkit_mailbox_id, email, provider, status, first_name,
 	last_name, is_admin, monthly_retail_micros, paid_through, period_end, unpaid_cancel, cancels_at, cancelled_at, email_account_id, connect_method, connect_state, connect_error,
 	connect_attempts, billing_failures, pending_charge_key, pending_charge_micros, paid_key, paid_micros, last_notice, photo_id, photo_applied_id, signature_html, signature_plain,
-	signature_set_at, signature_provider_at, created_at, updated_at, action_required, action_reason`
+	signature_set_at, signature_provider_at, created_at, updated_at, action_required, action_reason, failure_reason`
 
 func scanStoreMailbox(row pgx.Row) (*models.StoreMailbox, error) {
 	var m models.StoreMailbox
 	err := row.Scan(&m.ID, &m.OrganizationID, &m.DomainID, &m.OrderID, &m.GraphKitMailboxID, &m.Email, &m.Provider, &m.Status,
 		&m.FirstName, &m.LastName, &m.IsAdmin, &m.MonthlyRetailMicros, &m.PaidThrough, &m.PeriodEnd, &m.UnpaidCancel, &m.CancelsAt, &m.CancelledAt, &m.EmailAccountID, &m.ConnectMethod,
 		&m.ConnectState, &m.ConnectError, &m.ConnectAttempts, &m.BillingFailures, &m.PendingChargeKey, &m.PendingChargeMicros, &m.PaidKey, &m.PaidMicros, &m.LastNotice,
-		&m.PhotoID, &m.PhotoAppliedID, &m.SignatureHTML, &m.SignaturePlain, &m.SignatureSetAt, &m.SignatureProviderAt, &m.CreatedAt, &m.UpdatedAt, &m.ActionRequired, &m.ActionReason)
+		&m.PhotoID, &m.PhotoAppliedID, &m.SignatureHTML, &m.SignaturePlain, &m.SignatureSetAt, &m.SignatureProviderAt, &m.CreatedAt, &m.UpdatedAt, &m.ActionRequired, &m.ActionReason, &m.FailureReason)
 	return noRows(&m, err)
 }
 
@@ -770,6 +772,12 @@ func (r *storeRepository) UpsertMailbox(ctx context.Context, m *models.StoreMail
 		RETURNING `+storeMailboxColumns,
 		m.ID, m.OrganizationID, m.DomainID, m.OrderID, m.GraphKitMailboxID, m.Email, m.Provider, m.Status,
 		m.FirstName, m.LastName, m.MonthlyRetailMicros, m.PaidThrough, m.CancelsAt, m.ConnectMethod, m.IsAdmin, m.PeriodEnd))
+}
+
+func (r *storeRepository) SetOrderMailboxesFailure(ctx context.Context, orgID, orderID uuid.UUID, domain, reason string) error {
+	return r.exec(ctx, `UPDATE store_mailboxes SET failure_reason = $4, updated_at = now()
+		WHERE organization_id = $1 AND order_id = $2 AND split_part(email, '@', 2) = lower($3) AND status = 'failed'
+		AND failure_reason IS DISTINCT FROM $4`, orgID, orderID, domain, reason)
 }
 
 func (r *storeRepository) GetMailbox(ctx context.Context, orgID, id uuid.UUID) (*models.StoreMailbox, error) {

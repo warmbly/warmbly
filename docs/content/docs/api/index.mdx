@@ -19,7 +19,7 @@ curl -X GET "https://api.warmbly.com/v1/campaigns" \
   -H "Content-Type: application/json"
 ```
 
-See [Authentication](/api/authentication/) for the key format, scoping, and security guidance.
+See [Authentication](./authentication.mdx) for the key format, scoping, and security guidance.
 
 ## Versioning
 
@@ -31,10 +31,10 @@ The API is versioned in the URL. The current version is `v1`, and the base URL i
 
 ## Conventions
 
-- **Permissions**: every key carries an explicit permission set; a request beyond the key's permissions returns `403`. The full list is in the [permissions reference](/api/permissions/).
+- **Permissions**: every key carries an explicit permission set; a request beyond the key's permissions returns `403`. The full list is in the [permissions reference](./permissions.mdx).
 - **List responses**: list endpoints return a consistent `data` plus `pagination` shape with opaque cursors.
-- **Errors**: error responses carry a machine-readable `code` and a `request_id` alongside the human-readable text. Client logic should branch on `code` and HTTP status, never on message text. See [error codes](/api/error-codes/).
-- **Endpoint coverage**: the [endpoint scope map](/api/endpoints/) lists every route, whether it accepts API keys, and which permission it requires. The [endpoint reference](/api/reference/mailboxes/) documents each route's request and response structures, grouped by resource.
+- **Errors**: error responses carry a machine-readable `code` and a `request_id` alongside the human-readable text. Client logic should branch on `code` and HTTP status, never on message text. See [error codes](./error-codes.mdx).
+- **Endpoint coverage**: the [endpoint scope map](./endpoints.mdx) lists every route, whether it accepts API keys, and which permission it requires. The [endpoint reference](./reference/mailboxes.mdx) documents each route's request and response structures, grouped by resource.
 
 ```json
 {
@@ -47,4 +47,4 @@ The API is versioned in the URL. The current version is `v1`, and the base URL i
 
 Warmbly publishes official, typed SDKs for JavaScript and TypeScript, Python, and Go. They wrap the REST API, the OAuth2 flows, and the realtime gateway, with auto-pagination, retries, and typed errors built in. Any HTTP client also works against the API directly.
 
-See [SDKs](/api/sdks/) for install commands and quickstarts.
+See [SDKs](./sdks.mdx) for install commands and quickstarts.

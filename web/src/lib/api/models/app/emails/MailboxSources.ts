@@ -20,6 +20,8 @@ export interface VendorCatalogEntry {
     fields: VendorField[];
     /** The vendor can sign in again as its Google mailboxes, so they reconnect in place. */
     signs_in?: boolean;
+    /** Connected by linking a workspace on the vendor's consent page, not with a key (GraphKit). */
+    link?: boolean;
 }
 
 export type SourceStatus = "active" | "invalid";
@@ -37,6 +39,8 @@ export interface VendorConnection {
     mailboxes: number;
     /** Set on a connection made from an agency's account: only the agency's staff use it, and its key is changed at the agency. */
     agency_connection_id?: string;
+    /** A linked workspace's new mailboxes are imported on their own as they appear. */
+    auto_add: boolean;
 }
 
 export type VendorMailboxProvider = "google" | "microsoft" | "smtp" | "";
@@ -53,6 +57,10 @@ export interface VendorMailbox {
     workspace?: string;
     connected: boolean;
     email_account_id?: string;
+    /** The workspace's administrator mailbox, left out unless picked. */
+    admin?: boolean;
+    /** The vendor is still authorizing it; it connects on its own once that finishes. */
+    authorizing?: boolean;
 }
 
 export interface CreateVendorRequest {
@@ -90,7 +98,23 @@ export interface GrantConfig {
     microsoft_missing?: string[];
     /** The per-mailbox Google sign-in client a Workspace admin marks Trusted; absent with no client configured. */
     google_mailbox_client_id?: string;
+    /** New Google domain-wide delegation grants are taken (a grant service account is configured). */
+    google_new_grants?: boolean;
 }
+
+/**
+ * How a workspace proves it controls a Workspace domain. "signin" opens `url`
+ * for the administrator; the DNS record works either way.
+ */
+export interface GoogleGrantStart {
+    method: "signin" | "dns";
+    url?: string;
+    state?: string;
+    txt_name: string;
+    txt_value: string;
+}
+
+export type GoogleGrantFinish = { state: string; code: string } | { domain: string; admin_email: string };
 
 export interface DomainGrant {
     id: string;
@@ -203,6 +227,7 @@ const VENDOR_LABELS: Record<string, string> = {
     maildoso: "Maildoso",
     cheapinboxes: "Cheap Inboxes",
     scaledmail: "ScaledMail",
+    graphkit: "GraphKit",
 };
 
 export const GRANT_PROVIDER_LABELS: Record<GrantProvider, string> = {

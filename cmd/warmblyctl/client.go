@@ -18,6 +18,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/mailcred"
 	"github.com/warmbly/warmbly/internal/app/organization"
 	"github.com/warmbly/warmbly/internal/app/orgtransfer"
+	"github.com/warmbly/warmbly/internal/app/settings"
 	"github.com/warmbly/warmbly/internal/app/token"
 	"github.com/warmbly/warmbly/internal/app/trial"
 	"github.com/warmbly/warmbly/internal/app/user"
@@ -185,6 +186,7 @@ func (c *conn) orgTransferService(ctx context.Context) (orgtransfer.Service, err
 		return nil, err
 	}
 
+	settings.LoadMessageBodies(ctx, c.db)
 	return orgtransfer.NewService(
 		repository.NewOrgTransferRepository(c.db),
 		cipher.NewService(keyStore, c.cache, encryptedKeys),

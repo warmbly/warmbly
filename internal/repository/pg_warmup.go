@@ -2192,7 +2192,10 @@ const warmupRecoveryIdentifierDays = 90
 // mailbox (not yet retired), so the retention sweep can still reach it and a
 // removal seen later is still recognised as warmup rather than tampering.
 func (r *warmupRepository) PruneWarmupEventsBefore(ctx context.Context, before time.Time, mailDays int) (int64, error) {
-	var total int64
+	total, err := r.pruneUnfiledBodies(ctx, mailDays)
+	if err != nil {
+		return total, err
+	}
 	// Each statement gets only the arguments it references; pgx refuses an extra one.
 	for _, st := range []struct {
 		query string

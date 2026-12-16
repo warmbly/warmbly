@@ -77,14 +77,18 @@ const (
 	// Social: connected accounts on every channel, LinkedIn lead search and conversations. Manage connects seats, which spends the workspace balance.
 	APIPermReadSocial
 	APIPermManageSocial
+
+	// Team: members, roles and invitations. Ownership, billing and workspace deletion stay with sessions.
+	APIPermReadTeam
+	APIPermManageTeam
 )
 
 // AgencyAPIPermissionsMask is every agency bit; a workspace key never holds one.
 const AgencyAPIPermissionsMask uint64 = APIPermAgencyRead | APIPermAgencyManageClients |
 	APIPermAgencyReadUsage | APIPermAgencyTransferAI | APIPermAgencyMigrate
 
-// AgencyKeyWorkspaceScopes are the workspace bits an agency key may hold: it manages no keys, opens no socket and takes no mailbox credentials.
-const AgencyKeyWorkspaceScopes = AllAPIPermissionsMask &^ (APIPermAPIKeys | APIPermRealtimeSubscribe | APIPermConnectEmails)
+// AgencyKeyWorkspaceScopes are the workspace bits an agency key may hold: it manages no keys or members, opens no socket and takes no mailbox credentials.
+const AgencyKeyWorkspaceScopes = AllAPIPermissionsMask &^ (APIPermAPIKeys | APIPermRealtimeSubscribe | APIPermConnectEmails | APIPermManageTeam)
 
 // AgencyKeyGrantable is every bit an agency key may carry.
 const AgencyKeyGrantable = AgencyKeyWorkspaceScopes | AgencyAPIPermissionsMask
@@ -118,7 +122,8 @@ const AllAPIPermissionsMask uint64 = APIPermReadEmails | APIPermReadCampaigns |
 	APIPermManageReports |
 	APIPermImportTools |
 	APIPermReadStore | APIPermManageStore |
-	APIPermReadSocial | APIPermManageSocial
+	APIPermReadSocial | APIPermManageSocial |
+	APIPermReadTeam | APIPermManageTeam
 
 // Preset permission sets surfaced via GET /api-keys/permissions so a
 // caller can grant a sane default without picking bits by hand.
@@ -126,7 +131,7 @@ var (
 	APIPermReadOnly uint64 = APIPermReadEmails | APIPermReadCampaigns |
 		APIPermReadContacts | APIPermReadUnibox | APIPermReadAnalytics |
 		APIPermReadTemplates | APIPermReadCRM | APIPermReadAuditLogs |
-		APIPermReadStore | APIPermReadSocial
+		APIPermReadStore | APIPermReadSocial | APIPermReadTeam
 
 	APIPermFullAccess uint64 = APIPermReadOnly |
 		APIPermWriteEmails | APIPermWriteCampaigns | APIPermWriteContacts |
@@ -139,7 +144,8 @@ var (
 		APIPermAIAgent | APIPermAIResearch |
 		APIPermManageReports |
 		APIPermImportTools |
-		APIPermManageStore | APIPermManageSocial
+		APIPermManageStore | APIPermManageSocial |
+		APIPermConnectEmails | APIPermManageTeam
 )
 
 type APIPermission struct {
@@ -174,13 +180,15 @@ var AllAPIPermissions = []APIPermission{
 	{"WARMUP_ROUTING", APIPermWarmupRouting, "Manage warmup routing rules", "special"},
 	{"AI_AGENT", APIPermAIAgent, "Run the AI assistant and MCP tools", "special"},
 	{"AI_RESEARCH", APIPermAIResearch, "Run AI contact research", "special"},
-	{"CONNECT_EMAILS", APIPermConnectEmails, "Connect mailboxes and create sign-in links (Partnership plan)", "special"},
+	{"CONNECT_EMAILS", APIPermConnectEmails, "Connect mailboxes with their credentials, import them in bulk, create sign-in links and Microsoft 365 consent links", "special"},
 	{"MANAGE_REPORTS", APIPermManageReports, "Create, share and schedule client reports", "write"},
 	{"IMPORT_TOOLS", APIPermImportTools, "Migrate data in from another outreach tool", "bulk"},
 	{"READ_STORE", APIPermReadStore, "View purchased domains, mailboxes, orders and store prices", "read"},
 	{"MANAGE_STORE", APIPermManageStore, "Buy, renew and cancel domains and mailboxes, and edit their DNS", "write"},
 	{"READ_SOCIAL", APIPermReadSocial, "View social accounts and conversations, and search LinkedIn for leads", "read"},
 	{"MANAGE_SOCIAL", APIPermManageSocial, "Connect, configure and remove social accounts, upload voice notes, import leads and reply to conversations", "write"},
+	{"READ_TEAM", APIPermReadTeam, "View members and roles", "read"},
+	{"MANAGE_TEAM", APIPermManageTeam, "Invite and remove members, change their roles and access, manage invitations and custom roles", "write"},
 }
 
 // HasAPIPermission reports whether the bitmask grants every bit in `required`.
@@ -228,6 +236,8 @@ var apiPermissionRoleNeeds = map[uint64]OrganizationPermission{
 	// Seat charges and removals also hold the member to manage_billing.
 	APIPermReadSocial:   PermManageEmails,
 	APIPermManageSocial: PermManageEmails,
+	APIPermReadTeam:     0,
+	APIPermManageTeam:   PermManageTeam,
 }
 
 // APIPermissionsForMember is the widest API scope set a member may delegate to a key or an app.
@@ -252,5 +262,5 @@ func APIPermissionsFor(m *OrganizationMember) uint64 {
 	return APIPermissionsForMember(m.Permissions, m.IsOwner())
 }
 
-// AppGrantableScopes is every scope a third-party app may be granted; key management and mailbox credentials stay with people.
-const AppGrantableScopes = AllAPIPermissionsMask &^ (APIPermAPIKeys | APIPermConnectEmails)
+// AppGrantableScopes is every scope a third-party app may be granted. Keys and members stay with people: either would outlive revoking the app.
+const AppGrantableScopes = AllAPIPermissionsMask &^ (APIPermAPIKeys | APIPermManageTeam)

@@ -1,8 +1,4 @@
-// Package viewprefs keeps each member's own layout of the dashboard's lists:
-// which columns show, in what order, and the sort, plus the unibox scope
-// rail's arrangement. A layout is personal and
-// per workspace, so two members of one workspace can look at the same contacts
-// through different columns.
+// Package viewprefs keeps each member's dashboard preferences per workspace.
 package viewprefs
 
 import (
@@ -18,6 +14,7 @@ import (
 	"github.com/warmbly/warmbly/internal/observability/errs"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/utils"
+	inputvalidate "github.com/warmbly/warmbly/internal/utils/validate"
 )
 
 // Service reads and writes a member's saved list layouts.
@@ -96,6 +93,9 @@ func validate(view string, upd *models.ViewPreferencesUpdate) *errx.Error {
 	}
 	if upd.Columns != nil {
 		cols := *upd.Columns
+		if view == models.ViewMailboxImport && len(cols) > 0 {
+			return errx.NewWithIdentifier(errx.BadRequest, "invalid_column", "this view has no columns")
+		}
 		if len(cols) > models.ViewPreferencesMaxColumns {
 			return errx.NewWithIdentifier(errx.BadRequest, "too_many_columns", "too many columns")
 		}
@@ -147,13 +147,25 @@ func validateLayout(view string, upd *models.ViewPreferencesUpdate) *errx.Error 
 	if !models.ViewHasLayout(view) {
 		return invalid("this view has no layout")
 	}
-	var layout models.UniboxRailLayout
-	if string(upd.Layout) != "null" {
-		dec := json.NewDecoder(bytes.NewReader(upd.Layout))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&layout); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(upd.Layout))
+	dec.DisallowUnknownFields()
+	if view == models.ViewMailboxImport {
+		var prefs models.MailboxImportPreferences
+		if err := dec.Decode(&prefs); err != nil {
 			return invalid("invalid layout")
 		}
+		if xerr := inputvalidate.MailboxUpdate(&models.UpdateEmail{
+			WarmupBase: prefs.WarmupStart, WarmupMax: prefs.WarmupMax,
+			WarmupIncrease: prefs.WarmupIncrease, WarmupReplyRate: prefs.WarmupReplyRate,
+		}); xerr != nil {
+			return invalid(xerr.Message)
+		}
+		upd.Layout, _ = json.Marshal(prefs)
+		return nil
+	}
+	var layout models.UniboxRailLayout
+	if err := dec.Decode(&layout); err != nil {
+		return invalid("invalid layout")
 	}
 	norm, ok := layout.Normalize()
 	if !ok {

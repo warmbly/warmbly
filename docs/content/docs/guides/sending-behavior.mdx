@@ -112,7 +112,8 @@ Sending behavior can only ever **lower** volume or **delay** a send. It can neve
 - The day's rolled target is applied as a minimum against the mailbox's daily cap and the campaign's daily limit. If the mailbox and campaign are capped at `50` and the day rolls `31`, the day is at most `31`. Setting a ceiling of `30` clips any higher roll to `30`; raise the ceiling if you want the whole configured range available. More capacity does not guarantee more sends: leads, windows, warmup graduation and other safety controls still apply.
 - The delay range replaces the mailbox's fixed minimum gap while behavior is on.
 - A campaign's own sending windows still apply. A send has to satisfy both calendars: the campaign's window in the campaign timezone, and the mailbox's workday in the mailbox timezone.
-- Warmup follows the same hours and break within its own sending window. Its selected days apply independently; **Follow sending plan** inherits the campaign working days. Warmup is **not** charged against the cold daily or hourly ceilings; it has its own ramp.
+- Warmup follows the same hours and break within its own sending window. Its selected days apply independently. **Follow sending plan** inherits the campaign working days.
+- Warmup has its own ramp and uses none of the daily or hourly cold email allowance. For example, if the hourly limit is `7` and the mailbox has sent `3` campaign emails and `4` warmup emails, it can still send up to `4` more campaign emails that hour. The minimum gap between sends, mailbox-wide limits and provider restrictions still apply.
 - Smart send for your own replies follows the workday but is never charged against the cold budgets.
 
 <Callout type="warn" title="The hourly ceiling is doing real work">
@@ -152,9 +153,9 @@ Sending behavior places a send inside the **mailbox's** day. Send-time optimizat
 | Skip weekends | Pushes a Saturday or Sunday send to the next weekday |
 | Delivery hours | The local hours a send is allowed to land in |
 
-Warmbly works out the recipient's timezone the same way everywhere, described in [how a contact's location is worked out](/guides/regions-and-timezones/#how-a-contacts-location-is-worked-out): a timezone, state, city, country or location field, then the phone number, then a country-code email domain. When none of them says, the fallback timezone you set is used.
+Warmbly works out the recipient's timezone the same way everywhere, described in [how a contact's location is worked out](./regions-and-timezones.mdx#how-a-contacts-location-is-worked-out): a timezone, state, city, country or location field, then the phone number, then a country-code email domain. When none of them says, the fallback timezone you set is used.
 
-This setting adds preferred delivery hours on top of every campaign's own window. To read a campaign's window itself in each lead's timezone, use [each lead's local time](/guides/campaigns/#sending-in-each-leads-local-time) on its Schedule tab instead.
+This setting adds preferred delivery hours on top of every campaign's own window. To read a campaign's window itself in each lead's timezone, use [each lead's local time](./campaigns.mdx#sending-in-each-leads-local-time) on its Schedule tab instead.
 
 <Callout type="info" title="It only ever delays a send">
 Send-time optimization can move a send later, never earlier. Every other constraint still binds: the campaign's own sending window, the mailbox's workday and daily cap, the minimum gap between sends. If the recipient's hours and the mailbox's hours never overlap, the send goes out at the next moment both calendars allow rather than not at all. It will also never push a send past the campaign's end date.
@@ -168,7 +169,7 @@ Because it delays sends, a campaign with tight delivery hours and a small mailbo
 
 ## API
 
-The profile and today's plan are both readable and writable through the API. See [Endpoints](/api/endpoints/) for the scopes.
+The profile and today's plan are both readable and writable through the API. See [Endpoints](../api/endpoints.mdx) for the scopes.
 
 ```http
 GET  /v1/emails/{id}/behavior

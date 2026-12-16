@@ -119,3 +119,58 @@ func (r *StoreConnectionRepository) CountLivePurchases(ctx context.Context, orgI
 			AND (expires_at IS NULL OR expires_at > now()) AND ($1::uuid IS NULL OR organization_id = $1))`, orgID).Scan(&mailboxes, &domains)
 	return mailboxes, domains, err
 }
+
+// StoreConnectAttempt is a one-click GraphKit connect an admin started, its PKCE verifier in the clear.
+type StoreConnectAttempt struct {
+	SessionID string
+	Verifier  string
+	Mode      string
+	APIURL    string
+	StartedBy uuid.UUID
+	ExpiresAt time.Time
+}
+
+// PutConnectAttempt remembers a started connect, sealing the verifier, and clears attempts expired a day ago.
+func (r *StoreConnectionRepository) PutConnectAttempt(ctx context.Context, a StoreConnectAttempt) error {
+	if !r.CanSeal() {
+		return ErrStoreConnectionUnsealed
+	}
+	sealed, err := r.sealer.Encrypt(a.Verifier)
+	if err != nil {
+		return err
+	}
+	if _, err := r.pool.Exec(ctx, `DELETE FROM store_graphkit_connect_attempts WHERE expires_at < now() - interval '1 day'`); err != nil {
+		return err
+	}
+	_, err = r.pool.Exec(ctx, `INSERT INTO store_graphkit_connect_attempts (session_id, code_verifier, mode, api_url, started_by, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6)`, a.SessionID, sealed, a.Mode, a.APIURL, a.StartedBy, a.ExpiresAt)
+	return err
+}
+
+// ClaimConnectAttempt marks an unexpired, unused attempt used and returns it; nil when there is none.
+func (r *StoreConnectionRepository) ClaimConnectAttempt(ctx context.Context, sessionID string) (*StoreConnectAttempt, error) {
+	if !r.CanSeal() {
+		return nil, nil
+	}
+	a := StoreConnectAttempt{SessionID: sessionID}
+	var sealed string
+	err := r.pool.QueryRow(ctx, `UPDATE store_graphkit_connect_attempts SET used_at = now()
+		WHERE session_id = $1 AND used_at IS NULL AND expires_at > now()
+		RETURNING code_verifier, mode, api_url, started_by, expires_at`, sessionID).Scan(&sealed, &a.Mode, &a.APIURL, &a.StartedBy, &a.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if a.Verifier, err = r.sealer.Decrypt(sealed); err != nil {
+		return nil, errors.New("store connection: a connect attempt does not open under CREDENTIALS_ENCRYPTION_KEY")
+	}
+	return &a, nil
+}
+
+// ReleaseConnectAttempt reopens a claimed attempt.
+func (r *StoreConnectionRepository) ReleaseConnectAttempt(ctx context.Context, sessionID string) error {
+	_, err := r.pool.Exec(ctx, `UPDATE store_graphkit_connect_attempts SET used_at = NULL WHERE session_id = $1`, sessionID)
+	return err
+}

@@ -47,6 +47,8 @@ import BulkTagPopover from "@/components/app/emails/BulkTagPopover";
 import BulkSignatureDialog from "@/components/app/emails/BulkSignatureDialog";
 import BulkPhotoButton from "@/components/app/store/BulkPhotoButton";
 import MailboxImportsMenu from "@/components/app/emails/import/MailboxImportsMenu";
+import { useCompleteGraphKitLink } from "@/lib/api/hooks/app/emails/useMailboxVendors";
+import { setAddEmailIntent } from "@/lib/addEmailIntent";
 import MailboxSourceChip from "@/components/app/emails/MailboxSourceChip";
 import { PartnerEnablementChip } from "@/components/app/emails/PartnerEnablement";
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
@@ -453,6 +455,43 @@ export default function AddressesPage() {
         setTabIntentKey((key) => key + 1);
         setView(id);
     }, []);
+
+    // GraphKit's consent page returns with ?mailbox_link_session=…&status=…; a linked workspace opens on its mailboxes.
+    const completeLink = useCompleteGraphKitLink();
+    const handledLink = useRef<string | null>(null);
+    useEffect(() => {
+        const session = searchParams.get("mailbox_link_session");
+        if (!session || handledLink.current === session) return;
+        handledLink.current = session;
+        const status = searchParams.get("status");
+        const drop = () =>
+            setSearchParams(
+                (prev) => {
+                    const next = new URLSearchParams(prev);
+                    next.delete("mailbox_link_session");
+                    next.delete("status");
+                    return next;
+                },
+                { replace: true },
+            );
+        if (status !== "linked") {
+            drop();
+            toast.error("GraphKit did not finish linking. Nothing was changed.");
+            setAddEmailIntent({ view: "vendor" });
+            p?.setAddEmail(true);
+            return;
+        }
+        completeLink.mutate(session, {
+            onSuccess: (conn) => {
+                toast.success(`Linked ${conn.label}`);
+                setAddEmailIntent({ view: "vendor", vendorConnectionId: conn.id, startOnPick: true });
+                p?.setAddEmail(true);
+            },
+            onError: (e) => toast.error(buildError(e as unknown as AppError)),
+            onSettled: drop,
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [searchParams]);
 
     // ?mailbox=<id> opens that mailbox's detail on arrival, so advisor advice
     // about one mailbox can link straight to it instead of dropping the reader

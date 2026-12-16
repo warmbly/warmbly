@@ -360,7 +360,7 @@ There is no `version` field in the payload. If an event's payload ever changes i
 
 ### Reply received payload
 
-`campaign.reply_received` carries `contact_email`, `intent` and `confidence` (the reply classifier's verdict, the same one the campaign's reply counts show; the workspace keyword lists decide only a reply the classifier could not), `subject`, `snippet`, `action_taken`, `thread_id` and `email_account_id`. `contact_id` and `campaign_id` are optional, included only when the reply is linked to the corresponding contact or campaign. When [inbox tagging](/guides/inbox-tagging/) judged the message it also carries the stored verdict:
+`campaign.reply_received` carries `contact_email`, `intent` and `confidence` (the reply classifier's verdict, the same one the campaign's reply counts show; the workspace keyword lists decide only a reply the classifier could not), `subject`, `snippet`, `action_taken`, `thread_id` and `email_account_id`. `contact_id` and `campaign_id` are optional, included only when the reply is linked to the corresponding contact or campaign. When [inbox tagging](../../guides/inbox-tagging.mdx) judged the message it also carries the stored verdict:
 
 ```json
 {
@@ -373,7 +373,7 @@ There is no `version` field in the payload. If an event's payload ever changes i
 }
 ```
 
-`ai_kind` and `ai_intent` are empty strings when tagging was not confident enough to act on them, and the six keys are absent when tagging never judged the message. See [Automations](/guides/automations/#filtering-replies-on-inbox-tagging) for what each holds.
+`ai_kind` and `ai_intent` are empty strings when tagging was not confident enough to act on them, and the six keys are absent when tagging never judged the message. See [Automations](../../guides/automations.mdx#filtering-replies-on-inbox-tagging) for what each holds.
 
 `inbox.reply_received` carries the same fields with `trigger` set to `inbox_reply`. It fires once per message, when a person (not an out-of-office or other automatic reply) answers an email the workspace sent through Warmbly: a campaign step, or a message written in the inbox. The reply's `In-Reply-To` has to name that email, so a reply to mail sent from your own mail client, warmup mail and a fresh message from a contact do not raise it. Like `campaign.reply_received`, it fires only while reply handling is on in the workspace's outreach settings (the default).
 
@@ -385,7 +385,7 @@ There is no `version` field in the payload. If an event's payload ever changes i
 
 Every `email_account.*` event carries `email_account_id`, `email` and `provider`.
 
-- `email_account.disconnected` fires once when a working mailbox is paused because it can no longer be used, and adds `reason` (`auth_error` when the provider refused the sign-in, `account_disabled` when the provider disabled the account, `fair_use` when sync fair use stopped it, `unreachable` when its mail server refused every connection for three days, see [unreachable servers](/guides/mailboxes/#a-server-that-stops-answering)) and `error_code`. Reconnecting the mailbox and losing it again raises it again.
+- `email_account.disconnected` fires once when a working mailbox is paused because it can no longer be used, and adds `reason` (`auth_error` when the provider refused the sign-in, `account_disabled` when the provider disabled the account, `fair_use` when sync fair use stopped it, `unreachable` when its mail server refused every connection for three days, see [unreachable servers](../../guides/mailboxes.mdx#a-server-that-stops-answering)) and `error_code`. Reconnecting the mailbox and losing it again raises it again.
 - `email_account.error` fires when a new temporary sending or sync error is recorded for a mailbox, and adds `error_code` and `operation` (`send`, `sync` or `unknown`). A repeat of an error that is still unresolved, and a brief failure on a mailbox that worked moments ago, do not raise it.
 - `email_account.synced` fires when a mailbox finishes importing its existing mail after it connects, and adds `backfill_status` (`complete`). It does not fire for the ongoing sync that follows.
 
@@ -510,7 +510,7 @@ The full catalog is available at `GET /webhooks/event-types`. Below is the compl
 | `template.deleted` | An email template is deleted. | |
 | `campaign.email_sent` | A campaign email is handed to its mailbox's worker. A send the worker then holds back before it starts can fire this once and again when it goes out later, so deduplicate on `campaign_id`, `contact_id` and `sequence_id`. | yes |
 | `campaign.email_delivered` | **Deprecated, never delivered.** Warmbly cannot observe delivery. Use `campaign.email_sent` and `campaign.email_bounced`. | yes |
-| `campaign.email_opened` | A person opens a tracked email. The payload carries `origin` when the open said anything about itself: the mail client, app or webmail, device and location, as on a [contact timeline](/api/reference/contacts/#list-a-contacts-timeline) event. Automated opens (mail privacy proxies, fetches inside seconds of the send) do not fire it. | yes |
+| `campaign.email_opened` | A person opens a tracked email. The payload carries `origin` when the open said anything about itself: the mail client, app or webmail, device and location, as on a [contact timeline](./contacts.mdx#list-a-contacts-timeline) event. Automated opens (mail privacy proxies, fetches inside seconds of the send) do not fire it. | yes |
 | `campaign.email_clicked` | A person clicks a tracked link. The payload carries the `url`, the link's `link_label`, and `origin` with the device and browser the link opened in. Automated clicks (security gateways walking the links) do not fire it. | yes |
 | `campaign.email_bounced` | A campaign email bounces. | |
 | `campaign.reply_received` | A human reply lands for a campaign thread. | |
@@ -572,7 +572,7 @@ The full catalog is available at `GET /webhooks/event-types`. Below is the compl
 | `crm.deal_updated` | A deal's fields or stage change. | |
 | `crm.deal_deleted` | A deal is deleted. | |
 | `crm.task_created` | A CRM task is created. | |
-| `crm.task_updated` | A CRM task changes. A bulk write ([bulk update tasks](/api/reference/crm/#bulk-update-tasks)) raises it once for the whole call, with no `entity_id` and a `metadata` of `bulk` and `count`, so treat a missing id as "re-read the tasks you track" rather than as one task. `contact.updated` behaves the same way for a bulk contact edit. | |
+| `crm.task_updated` | A CRM task changes. A bulk write ([bulk update tasks](./crm.mdx#bulk-update-tasks)) raises it once for the whole call, with no `entity_id` and a `metadata` of `bulk` and `count`, so treat a missing id as "re-read the tasks you track" rather than as one task. `contact.updated` behaves the same way for a bulk contact edit. | |
 | `crm.note_created` | A note is added to a contact or deal. | |
 | `crm.pipeline_updated` | A pipeline or its stages change. | |
 
@@ -645,7 +645,7 @@ These events are in the catalog with `deprecated: true` and are never delivered.
 
 OAuth apps can receive events without registering per-org endpoints manually. Set `webhook_url` and `webhook_events` on the app once, and Warmbly automatically materializes a managed endpoint for every org that authorizes the app. Events are gated by the intersection of the app's declared events and the org's granted scopes. The app signs all deliveries with a single shared `whsec_` secret, verifiable with the same scheme documented in [Verifying signatures](#verifying-signatures).
 
-Four management endpoints let you inspect and maintain the app-level delivery pipeline: reveal the secret, rotate it, list per-org endpoints with health, and page through the cross-org delivery log. All four require **Scope** `API_KEYS` and **org permission** `manage_api_keys`. See [OAuth: receiving events as an app](/api/oauth/#receiving-events-as-an-app-webhooks) for the full reference, including the scope-to-event gating table and a comparison with the realtime gateway.
+Four management endpoints let you inspect and maintain the app-level delivery pipeline: reveal the secret, rotate it, list per-org endpoints with health, and page through the cross-org delivery log. All four require **Scope** `API_KEYS` and **org permission** `manage_api_keys`. See [OAuth: receiving events as an app](../oauth.mdx#receiving-events-as-an-app-webhooks) for the full reference, including the scope-to-event gating table and a comparison with the realtime gateway.
 
 ## OAuth app webhook domains
 
@@ -669,7 +669,7 @@ Set this field when creating or updating your OAuth app:
 }
 ```
 
-See [OAuth](/api/oauth/) for the full app registration flow and field reference.
+See [OAuth](../oauth.mdx) for the full app registration flow and field reference.
 
 ## Pushing custom data from a flow
 
@@ -677,7 +677,7 @@ To push custom data from a campaign or automation flow into your endpoints, add 
 
 ## Errors
 
-Webhook endpoints use the standard error envelope with stable `code` and `request_id` fields (see [error codes](/api/error-codes/)). Common cases:
+Webhook endpoints use the standard error envelope with stable `code` and `request_id` fields (see [error codes](../error-codes.mdx)). Common cases:
 
 - `400` invalid payload, a non-HTTPS or non-routable `url`, an unknown event type, or a `limit` outside 1 to 200.
 - `400` an invalid endpoint id or delivery id in the path.

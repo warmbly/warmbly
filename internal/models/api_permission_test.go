@@ -39,8 +39,8 @@ func TestAPIPermissionsForMember(t *testing.T) {
 	if got := APIPermissionsForMember(0, true); got != AllAPIPermissionsMask {
 		t.Errorf("owner = %b, want every scope", got)
 	}
-	if got := APIPermissionsForMember(0, false); got != APIPermRealtimeSubscribe {
-		t.Errorf("no permissions = %b, want only realtime_subscribe", got)
+	if got := APIPermissionsForMember(0, false); got != APIPermRealtimeSubscribe|APIPermReadTeam {
+		t.Errorf("no permissions = %b, want only realtime_subscribe and read_team", got)
 	}
 	if got := APIPermissionsFor(nil); got != 0 {
 		t.Errorf("nil member = %b, want 0", got)
@@ -48,7 +48,7 @@ func TestAPIPermissionsForMember(t *testing.T) {
 	if got := APIPermissionsFor(&OrganizationMember{Role: string(RoleOwner)}); got != AllAPIPermissionsMask {
 		t.Errorf("owner member = %b, want every scope", got)
 	}
-	if AppGrantableScopes&APIPermAPIKeys != 0 {
-		t.Error("apps must never be granted api_keys")
+	if AppGrantableScopes&(APIPermAPIKeys|APIPermManageTeam) != 0 {
+		t.Error("apps must never be granted api_keys or manage_team")
 	}
 }

@@ -180,6 +180,21 @@ func (s *Service) gmailProfile(ctx context.Context, ts oauth2.TokenSource) (stri
 // ErrIDMicrosoftTenantConsent until then (StartPurchasedMicrosoftConsent).
 // It reuses the workspace's grant for the domain when one covers it.
 func (s *Service) ConnectPurchased(ctx context.Context, orgID, userID uuid.UUID, provider, address, name, admin string, brokered bool) (*models.Email, *errx.Error) {
+	g, xerr := s.purchasedGrant(ctx, orgID, userID, provider, address, admin, brokered)
+	if xerr != nil {
+		return nil, xerr
+	}
+	return s.connect(ctx, orgID, userID.String(), g.ID, strings.ToLower(strings.TrimSpace(address)), name, true)
+}
+
+// BrokeredGrant is the workspace's grant over address's domain for a mailbox a vendor mints tokens for (Google) or
+// consented this instance's app on (Microsoft), recorded once the mailbox is proven reachable; it connects nothing.
+func (s *Service) BrokeredGrant(ctx context.Context, orgID, userID uuid.UUID, provider, address string) (*models.DomainGrant, *errx.Error) {
+	return s.purchasedGrant(ctx, orgID, userID, provider, address, "", true)
+}
+
+// purchasedGrant finds or records the grant ConnectPurchased connects through.
+func (s *Service) purchasedGrant(ctx context.Context, orgID, userID uuid.UUID, provider, address, admin string, brokered bool) (*models.DomainGrant, *errx.Error) {
 	address = strings.ToLower(strings.TrimSpace(address))
 	at := strings.LastIndex(address, "@")
 	if at <= 0 {
@@ -258,5 +273,5 @@ func (s *Service) ConnectPurchased(ctx context.Context, orgID, userID uuid.UUID,
 			return nil, errx.InternalError()
 		}
 	}
-	return s.connect(ctx, orgID, userID.String(), g.ID, address, name, true)
+	return g, nil
 }

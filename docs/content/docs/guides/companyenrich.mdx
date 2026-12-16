@@ -40,7 +40,7 @@ CompanyEnrich people search returns professional profiles, not email addresses. 
 
 ### Filters, expansions, and pages
 
-Company search accepts `query` for a literal company name or domain, and `semanticQuery` for a natural-language description. They are separate fields. Structured filters belong directly in the request `body`, including nested people `companyFilter` and `education` filters. See the [query API and operation table](/api/reference/integrations/#query-companyenrich) for the exact field names and where each input goes.
+Company search accepts `query` for a literal company name or domain, and `semanticQuery` for a natural-language description. They are separate fields. Structured filters belong directly in the request `body`, including nested people `companyFilter` and `education` filters. See the [query API and operation table](../api/reference/integrations.mdx#query-companyenrich) for the exact field names and where each input goes.
 
 Company and people searches return one page per request. The default is page 1 with 10 results. Page size can be 1 to 100, and `page × pageSize` cannot exceed 10,000. Requesting another page is another explicit request and may use more credits. Literal queries allow up to 250 characters; semantic company descriptions allow up to 500.
 
@@ -58,7 +58,7 @@ The dashboard fills blank mapped fields. The API also defaults to `overwrite: fa
 
 Enrichment can fill the contact's name and company and store CompanyEnrich attributes in prefixed custom fields. It preserves the contact's email address, subscription or suppression state, and verification status. Saving uses Warmbly's shared contact import service, so normal segment and linked-campaign rules are reevaluated after a profile changes. The enrichment request does not choose campaigns or categories. Review the returned `updated_fields` to see what changed. A successful request can update no fields when the contact already has the mapped values or the provider returns no matching information.
 
-The [contact-enrichment API](/api/reference/integrations/#enrich-a-contact-with-companyenrich) handles one existing contact per request. It is not a bulk import or a background enrichment job.
+The [contact-enrichment API](../api/reference/integrations.mdx#enrich-a-contact-with-companyenrich) handles one existing contact per request. It is not a bulk import or a background enrichment job.
 
 ### Fields that can change
 
@@ -83,4 +83,4 @@ The integration exposes the twelve operations above. Beta email discovery, async
 
 ## What moves with a workspace export
 
-The connection moves with [workspace integrations](/guides/workspace-export-import/). Its API key travels only when credentials are included; otherwise reconnect it on the destination. Enriched contact fields move with contacts. Queries do not create a saved list or a background job to resume after the move.
+The connection moves with [workspace integrations](./workspace-export-import.mdx). Its API key travels only when credentials are included; otherwise reconnect it on the destination. Enriched contact fields move with contacts. Queries do not create a saved list or a background job to resume after the move.

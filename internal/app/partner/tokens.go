@@ -18,10 +18,17 @@ type GoogleTokens interface {
 	Simulated() bool
 }
 
-// TokenRouter is the one token source for purchased Google mailboxes: a mailbox a partner attached with the
-// token method mints through that partner's callback, any other through Fallback (the store), when set.
+// LinkedTokens mints for a Google mailbox of a workspace's linked GraphKit workspace; handled is false for any other.
+type LinkedTokens interface {
+	LinkedGoogleToken(ctx context.Context, orgID uuid.UUID, email string, scopes []string) (*oauth2.Token, bool, error)
+}
+
+// TokenRouter is the one token source for brokered Google mailboxes: a mailbox a partner attached with the token
+// method mints through that partner's callback, one of a linked GraphKit workspace through Linked, any other
+// through Fallback (the store), when set.
 type TokenRouter struct {
 	Partners *Service
+	Linked   LinkedTokens
 	Fallback GoogleTokens
 }
 
@@ -30,6 +37,12 @@ var errNoBroker = errors.New("partner: no token broker for this mailbox")
 func (r TokenRouter) GoogleToken(ctx context.Context, orgID uuid.UUID, email string, scopes []string) (*oauth2.Token, error) {
 	if r.Partners != nil && r.Partners.mailboxesOn() {
 		tok, handled, err := r.Partners.callbackToken(ctx, orgID, email, scopes)
+		if handled {
+			return tok, err
+		}
+	}
+	if r.Linked != nil {
+		tok, handled, err := r.Linked.LinkedGoogleToken(ctx, orgID, email, scopes)
 		if handled {
 			return tok, err
 		}

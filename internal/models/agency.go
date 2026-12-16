@@ -91,6 +91,8 @@ type Agency struct {
 	ClientCount int        `json:"client_count"`
 	// HasBilling reports a Stripe customer, so the dashboard can offer the portal.
 	HasBilling bool `json:"has_billing"`
+	// CanAddClients reports a plan in force (or an instance that does not bill agencies).
+	CanAddClients bool `json:"can_add_clients"`
 
 	// A plan an operator gave the agency without Stripe; see Granted.
 	ManagedPlanID *uuid.UUID `json:"-"`
@@ -243,7 +245,7 @@ const (
 type AgencyRef struct {
 	ID   uuid.UUID `json:"id"`
 	Name string    `json:"name"`
-	// CanLeave is false when the workspace's owner also owns the agency, who detaches it from the agency instead.
+	// CanLeave is always true; kept for clients that still read it.
 	CanLeave bool `json:"can_leave"`
 }
 

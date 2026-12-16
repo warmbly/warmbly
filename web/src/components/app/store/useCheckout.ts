@@ -72,14 +72,11 @@ export function useCheckout({
     const [nudge, setNudge] = React.useState(0);
 
     // ---- registrant: saved quietly from billing details and the account; asked for only where it has gaps ----
-    const seed = React.useCallback(
-        (): Registrant =>
-            registrantForForm(
-                status.registrant ??
-                    blankRegistrant({ first_name: user?.first_name ?? "", last_name: user?.last_name ?? "", email: user?.email ?? "", ...nonBlank(status.registrant_prefill) }),
-            ),
-        [status.registrant, status.registrant_prefill, user?.first_name, user?.last_name, user?.email],
-    );
+    const seed = React.useCallback((): Registrant => {
+        const r = status.registrant ?? blankRegistrant({ first_name: user?.first_name ?? "", last_name: user?.last_name ?? "", ...nonBlank(status.registrant_prefill) });
+        // Not shown or asked for; carried so a backend from before the email became optional still accepts the save.
+        return registrantForForm({ ...r, email: r.email || (user?.email ?? "") });
+    }, [status.registrant, status.registrant_prefill, user?.first_name, user?.last_name, user?.email]);
     const [registrant, setRegistrant] = React.useState<Registrant>(seed);
     const [registrantTouched, setRegistrantTouched] = React.useState(false);
     // Until typed into here, the draft follows what the server holds (a teammate may fill it in).

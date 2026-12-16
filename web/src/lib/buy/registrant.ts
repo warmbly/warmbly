@@ -9,7 +9,6 @@ export const REGISTRANT_FIELDS: RegistrantField[] = [
     "first_name",
     "last_name",
     "organization",
-    "email",
     "phone",
     "address1",
     "address2",
@@ -19,7 +18,8 @@ export const REGISTRANT_FIELDS: RegistrantField[] = [
     "country",
 ];
 
-export const REQUIRED_FIELDS: RegistrantField[] = ["first_name", "last_name", "email", "phone", "address1", "city", "postal_code", "country"];
+// The email is not asked for: GraphKit registers every domain with its own address, so the registrar never emails the owner.
+export const REQUIRED_FIELDS: RegistrantField[] = ["first_name", "last_name", "phone", "address1", "city", "postal_code", "country"];
 
 export function blankRegistrant(seed?: Partial<Registrant>): Registrant {
     return {
@@ -42,7 +42,6 @@ export function blankRegistrant(seed?: Partial<Registrant>): Registrant {
 export function registrantProblems(r: Registrant): Partial<Record<RegistrantField, string>> {
     const out: Partial<Record<RegistrantField, string>> = {};
     for (const f of REQUIRED_FIELDS) if (!r[f].trim()) out[f] = "Required";
-    if (r.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email.trim())) out.email = "Enter an email address.";
     if (r.phone.trim() && !STORED_PHONE.test(r.phone.trim())) {
         const p = checkPhone(r.phone, r.country);
         if (!p.ok) out.phone = p.error;

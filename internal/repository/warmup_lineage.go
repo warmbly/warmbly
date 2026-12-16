@@ -472,11 +472,7 @@ SELECT
     COUNT(*) FILTER(WHERE task_type='warmup' AND sent_at>=$3 AND sent_at<$4),
     COUNT(*) FILTER(WHERE sent_at>=$3 AND sent_at<$4),
     COUNT(*) FILTER(WHERE sent_at>=$5 AND sent_at<$6),
-    (SELECT COALESCE(completed_at,updated_at) FROM tasks
-     WHERE email_account_id=$1 AND id<>$2 AND status IN('active','completed')
-       AND task_type IN('warmup','campaign','email','placement') AND message_id<>''
-       AND COALESCE(completed_at,updated_at) IS NOT NULL
-     ORDER BY COALESCE(completed_at,updated_at) DESC NULLS LAST LIMIT 1)
+    (` + lastOtherDispatchSQL + `)
 FROM usage`
 
 func (r *taskRepository) WarmupDispatchUsage(ctx context.Context, id, excluded uuid.UUID, start, end, hourStart, hourEnd time.Time) (int, int, int, *time.Time, error) {
