@@ -2,7 +2,10 @@
 -- remaining record of which objects a deleted workspace left in the blob store;
 -- dropping the table makes removing them permanently impossible. Let the queue
 -- drain first (the job clears a row as soon as its object is gone), then run
--- this again.
+-- this again. The lock is taken first and held until the DROP commits, so a
+-- workspace deletion cannot queue a row between the count and the drop.
+LOCK TABLE public.workspace_object_erasures IN ACCESS EXCLUSIVE MODE;
+
 DO $$
 DECLARE owed integer;
 BEGIN
