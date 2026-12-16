@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/warmbly/warmbly/internal/config"
 )
 
 // PostHog reverse proxy. Analytics and error reporting are blocked by most
@@ -28,18 +29,24 @@ import (
 // The route only exists on an instance that uses PostHog; see
 // PostHogProxyConfigured.
 
-// PostHogProxyConfigured reports whether this backend serves /ingest. It does
-// when the backend has a PostHog key, or when the operator names an upstream
-// with POSTHOG_PROXY_INGEST or POSTHOG_PROXY_ASSETS (for a browser-only key).
-// Otherwise the route is never registered: an instance that never turned
-// PostHog on must not relay anonymous requests, and their callers' addresses,
-// to posthog.com.
+// PostHogProxyConfigured reports whether this backend serves /ingest. The
+// hosted product always does, so the relay never depends on a secret read at
+// startup. A self-host does when it has turned PostHog on in any of the ways
+// it can: the server key, the browser key (WARMBLY_POSTHOG_KEY, which the
+// dashboard and admin send through this proxy), or an upstream named with
+// POSTHOG_PROXY_INGEST or POSTHOG_PROXY_ASSETS. Otherwise the route is never
+// registered: an instance that never turned PostHog on must not relay
+// anonymous requests, and their callers' addresses, to posthog.com.
 func PostHogProxyConfigured(serverKey string) bool {
-	if strings.TrimSpace(serverKey) != "" {
+	if !config.SelfHosted() {
 		return true
 	}
-	return strings.TrimSpace(os.Getenv("POSTHOG_PROXY_INGEST")) != "" ||
-		strings.TrimSpace(os.Getenv("POSTHOG_PROXY_ASSETS")) != ""
+	for _, v := range []string{serverKey, os.Getenv("WARMBLY_POSTHOG_KEY"), os.Getenv("POSTHOG_PROXY_INGEST"), os.Getenv("POSTHOG_PROXY_ASSETS")} {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 const (
