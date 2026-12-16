@@ -274,6 +274,8 @@ const (
 	ConnectionNameservers = "nameservers"
 	ConnectionCloudflare  = "cloudflare"
 	ConnectionManual      = "manual"
+	// ConnectionSubdomain is a subdomain with its own mailboxes, whose records live in its parent's zone.
+	ConnectionSubdomain = "subdomain"
 )
 
 // Connection statuses of a domain registered elsewhere.
@@ -359,6 +361,9 @@ type Domain struct {
 	DNSHost             string        `json:"dns_host"`
 	DNSConflicts        []DNSConflict `json:"dns_conflicts"`
 	DNSConnectionID     *string       `json:"dns_connection_id"`
+	// ParentDomainID and ParentDomain name a subdomain's parent; nil for any other domain.
+	ParentDomainID *string `json:"parent_domain_id"`
+	ParentDomain   *string `json:"parent_domain"`
 	// DNSProvider is who serves an existing domain's DNS, from its nameservers; nil when unknown or registered here.
 	DNSProvider *DNSProvider `json:"dns_provider"`
 	// RecordsCheck is the last public-DNS check of a manual domain's records; nil for any other connection.

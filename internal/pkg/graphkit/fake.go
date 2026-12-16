@@ -542,6 +542,9 @@ func (f *Fake) Search(_ context.Context, query string, tlds []string, limit int,
 	}
 	var keyword string
 	if strings.Contains(q, ".") && !strings.Contains(q, " ") {
+		if strings.Count(q, ".") > 1 {
+			return nil, fakeErr(http.StatusBadRequest, CodeInvalidRequest, "q must be a registrable name such as example.com")
+		}
 		add(q, true)
 		keyword, _ = splitDomain(q)
 	} else {

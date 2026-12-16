@@ -223,6 +223,7 @@ type DNSRecordPatch struct {
 
 // DomainConnection is how far a domain registered elsewhere is connected.
 type DomainConnection struct {
+	// Method is nameservers, cloudflare, manual, or subdomain (its records live in its parent's DNS).
 	Method             string     `json:"method"`
 	Status             string     `json:"status"`
 	ExpiresAt          *time.Time `json:"expires_at"`
@@ -265,16 +266,18 @@ type Domain struct {
 	Source   string `json:"source"`
 	Provider string `json:"provider"`
 	// Renewable is a purchased domain that renewal, auto-renew and transfer-out apply to.
-	Renewable         bool               `json:"renewable"`
-	ExpiresAt         *time.Time         `json:"expires_at"`
-	AutoRenew         bool               `json:"auto_renew"`
-	RenewMicros       int64              `json:"renew_micros"`
-	ForwardingURL     string             `json:"forwarding_url"`
-	ForwardingStatus  string             `json:"forwarding_status"`
-	MailAuth          MailAuth           `json:"mail_auth"`
-	MailboxCount      int                `json:"mailbox_count"`
-	Nameservers       []string           `json:"nameservers"`
-	Connection        *DomainConnection  `json:"connection"`
+	Renewable        bool              `json:"renewable"`
+	ExpiresAt        *time.Time        `json:"expires_at"`
+	AutoRenew        bool              `json:"auto_renew"`
+	RenewMicros      int64             `json:"renew_micros"`
+	ForwardingURL    string            `json:"forwarding_url"`
+	ForwardingStatus string            `json:"forwarding_status"`
+	MailAuth         MailAuth          `json:"mail_auth"`
+	MailboxCount     int               `json:"mailbox_count"`
+	Nameservers      []string          `json:"nameservers"`
+	Connection       *DomainConnection `json:"connection"`
+	// ParentDomain is a subdomain's parent, whose DNS holds its records; null for any other domain.
+	ParentDomain      *string            `json:"parent_domain"`
 	DNSConflicts      []DNSConflict      `json:"dns_conflicts"`
 	OwnerVerification *OwnerVerification `json:"owner_verification"`
 	Transfer          *TransferRequest   `json:"transfer"`
