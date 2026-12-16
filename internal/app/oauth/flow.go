@@ -17,6 +17,8 @@ import (
 type AuthorizeRequest struct {
 	// Issuer comes from the authorization server, never from a browser parameter.
 	Issuer string
+	// The dashboard returns the workspace and exact permissions shown during review.
+	ReviewedOrganizationID *uuid.UUID
 	// Only the signed-in consent preview may fetch a public client's metadata.
 	ClientIP            string
 	ResponseType        string
@@ -161,9 +163,15 @@ func (s *Service) AuthorizeDetails(ctx context.Context, roleCap uint64, req Auth
 // the request, mints a single-use PKCE-bound code for this user+org carrying only
 // the scopes roleCap covers, and returns the redirect URL for the browser to follow.
 func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid.UUID, roleCap uint64, req AuthorizeRequest) (string, error) {
+	if req.ReviewedOrganizationID != nil && *req.ReviewedOrganizationID != orgID {
+		return "", errInvalidRequest("Your workspace changed. Review the request again.")
+	}
 	app, requested, err := s.validateAuthorize(ctx, req)
 	if err != nil {
 		return "", err
+	}
+	if req.ReviewedOrganizationID == nil && (app.BuiltInGraphKit() || strings.HasPrefix(app.ClientID, "https://")) {
+		return "", errInvalidRequest("Reload the dashboard to review this connection and its workspace.")
 	}
 	launch := launchDefault(app, requested)
 	if req.LaunchCampaigns != nil {
@@ -236,13 +244,14 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	if len(unknown) > 0 {
 		return nil, 0, errInvalidScope("unknown scope: " + strings.Join(unknown, " "))
 	}
-	if mask == 0 {
-		mask = app.Scopes // default to the app's full registered scope set
+	// Only previews and legacy dashboards take defaults. A reviewed launch-only approval has no base scopes.
+	if mask == 0 && req.ReviewedOrganizationID == nil {
+		mask = app.Scopes
 	}
 	if mask&^app.Scopes != 0 {
 		return nil, 0, errInvalidScope("requested scope exceeds what this app may request")
 	}
-	if app.BuiltInGraphKit() && mask != app.Scopes {
+	if app.BuiltInGraphKit() && mask != models.GraphKitOAuthScopes {
 		return nil, 0, errInvalidScope("GraphKit requires its full set of permissions")
 	}
 	return app, mask, nil
@@ -264,6 +273,9 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 	}
 	if ac.ApplicationID != app.ID {
 		return nil, errInvalidGrant("authorization code was issued to a different client")
+	}
+	if app.BuiltInGraphKit() && (ac.Scopes != models.GraphKitOAuthScopes || ac.Scopes != app.Scopes) {
+		return nil, errInvalidGrant("GraphKit requires its full set of permissions")
 	}
 	if ac.RedirectURI != redirectURI {
 		return nil, errInvalidGrant("redirect_uri does not match the authorization request")

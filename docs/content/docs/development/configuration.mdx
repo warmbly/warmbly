@@ -997,6 +997,10 @@ The [GraphKit email connection](../guides/integrations.mdx#connect-warmbly-to-gr
 
 Use public HTTPS origins on port 443 for `API_PUBLIC_URL` (for example `https://api.example.com`) and `APP_URL` (for example `https://app.example.com`). Set the dashboard's API origin to the same API address. Serve `/.well-known/oauth-authorization-server` and `/v1` on that API host without redirects, and allow outbound HTTPS to `api.graphkit.com` for webhook verification and events. Private-only installations can continue to use Warmbly without GraphKit.
 
+Finish upgrading the backend and dashboard before connecting GraphKit or using a client metadata URL. If an authorization overlaps a rolling upgrade, reload the dashboard and start the connection again after the rollout. Existing API keys and registered apps keep working throughout.
+
+For an application rollback to v0.9.28, keep the upgraded database and set `DB_MIGRATIONS_ON_START=false` on the older backend. GraphKit and metadata URL clients pause on that version. GraphKit deliveries stay queued until an upgraded backend can check the grant. Restore the normal migration setting on upgrade. An operator suspension removes GraphKit callbacks. Once the operator restores access, register each webhook again in GraphKit.
+
 The following infrastructure connection is separate. It lets Warmbly use GraphKit to supply domains and mailboxes.
 
 ### Connecting GraphKit

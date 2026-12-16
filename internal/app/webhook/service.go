@@ -423,11 +423,9 @@ func (s *service) RotateSecret(ctx context.Context, orgID, endpointID uuid.UUID)
 	return secret, nil
 }
 
-// The delivery worker reads the full URL from storage. API and tool responses omit the callback token.
 func presentEndpoint(endpoint *models.WebhookEndpoint) {
 	if endpoint != nil && endpoint.OAuthGrantID != nil {
 		endpoint.ManagedBy = "graphkit"
-		endpoint.URL, _, _ = strings.Cut(endpoint.URL, "?")
 	}
 }
 
@@ -888,8 +886,12 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 	}
 	if endpoint.OAuthGrantID != nil {
 		allowed, err := w.repo.GrantAllowsDelivery(ctx, endpoint, models.WebhookEventType(d.EventType))
-		if err != nil || !allowed {
+		if err != nil {
 			w.fail(ctx, d, nil, "webhook authorization unavailable", "")
+			return
+		}
+		if !allowed {
+			_ = w.repo.MarkAbandoned(ctx, d.ID, "webhook authorization no longer applies")
 			return
 		}
 	}
@@ -914,22 +916,30 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 		return
 	}
 
-	secret, err := w.repo.GetEndpointSecret(ctx, d.EndpointID)
+	var challenge string
+	if d.EventType == string(models.WebhookEventEndpointTest) {
+		challenge = challengeToken(d.Payload)
+	}
+	target, err := w.repo.GetDeliveryTarget(ctx, endpoint, challenge)
 	if err != nil {
 		w.fail(ctx, d, nil, fmt.Sprintf("load secret: %v", err), "")
 		return
 	}
+	if target == nil {
+		_ = w.repo.MarkAbandoned(ctx, d.ID, "webhook registration changed")
+		return
+	}
 
 	timestamp := time.Now().UTC()
-	signature := Sign(secret, timestamp, d.Payload)
+	signature := Sign(target.Secret, timestamp, d.Payload)
 
-	parsed, err := url.Parse(endpoint.URL)
+	parsed, err := url.Parse(target.URL)
 	if err != nil {
 		w.fail(ctx, d, nil, "invalid webhook URL", "")
 		return
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader(d.Payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.URL, bytes.NewReader(d.Payload))
 	if err != nil {
 		w.fail(ctx, d, nil, "could not build webhook request", "")
 		return
@@ -963,7 +973,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		// Verification/test deliveries flip the endpoint to verified on a 2xx.
 		if d.EventType == string(models.WebhookEventEndpointTest) {
-			w.settleVerification(ctx, endpoint, d, bodyExcerpt, respHeaderEcho)
+			w.settleVerification(ctx, endpoint, challenge, bodyExcerpt, respHeaderEcho)
 		}
 		if err := w.repo.MarkDelivered(ctx, d.ID, resp.StatusCode); err != nil {
 			log.Warn().Err(err).Msg("Failed to mark webhook delivered")
@@ -977,8 +987,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 // settleVerification marks an endpoint verified after a successful challenge. A
 // 2xx proves reachability (enough for org-level endpoints); echoing the
 // challenge proves URL control and is REQUIRED for app-scoped endpoints.
-func (w *DeliveryWorker) settleVerification(ctx context.Context, endpoint *models.WebhookEndpoint, d *models.WebhookDelivery, bodyExcerpt, headerEcho string) {
-	token := challengeToken(d.Payload)
+func (w *DeliveryWorker) settleVerification(ctx context.Context, endpoint *models.WebhookEndpoint, token, bodyExcerpt, headerEcho string) {
 	echoed := token != "" && (strings.Contains(bodyExcerpt, token) || headerEcho == token)
 	if endpoint.OAuthApplicationID != nil && !echoed {
 		// App endpoints must prove ownership by echoing — reachability alone is
@@ -986,7 +995,7 @@ func (w *DeliveryWorker) settleVerification(ctx context.Context, endpoint *model
 		log.Info().Str("endpoint_id", endpoint.ID.String()).Msg("App webhook endpoint responded but did not echo the challenge; staying unverified")
 		return
 	}
-	if err := w.repo.MarkVerified(ctx, endpoint.ID, echoed); err != nil {
+	if err := w.repo.MarkVerified(ctx, endpoint.ID, token, echoed); err != nil {
 		log.Warn().Err(err).Msg("Failed to mark webhook endpoint verified")
 	}
 }

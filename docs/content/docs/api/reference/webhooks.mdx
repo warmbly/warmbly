@@ -645,7 +645,9 @@ These events are in the catalog with `deprecated: true` and are never delivered.
 
 The built-in [GraphKit connection](../../guides/integrations.mdx#connect-warmbly-to-graphkit) uses `POST /webhooks`, `POST /webhooks/:id/verify` and `DELETE /webhooks/:id` only for its own callback on `api.graphkit.com`. It can subscribe to `campaign.reply_received`, `campaign.email_bounced` and `campaign.unsubscribed`.
 
-Each grant has one callback. GraphKit saves its signing secret before requesting the signed challenge. If the registration response is lost, retrying with the same unverified destination replaces the secret on that endpoint. Revoking a grant removes its callback and leaves other connections in place.
+Each grant has one callback. GraphKit saves its signing secret before requesting the signed challenge. If the registration response is lost, retrying with the same unverified destination replaces the secret on that endpoint. Only an echo of the current challenge verifies it.
+
+Each delivery requires an active grant and a member who still holds all six GraphKit permissions. Revoking one grant removes its callback and leaves other connections in place. Suspending GraphKit removes its callbacks and their queued deliveries across the instance. After an operator lifts the suspension, choose **Register automatically** in the connection's **Webhook** tab in GraphKit.
 
 These endpoints include `managed_by: "graphkit"` and omit the private query string from `url`. You can inspect verification and delivery history under **Settings → Webhooks**. Manage registration and signing secrets in GraphKit by registering the webhook again. Direct endpoint edits and manual secret rotation are unavailable.
 

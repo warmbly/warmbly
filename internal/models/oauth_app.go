@@ -16,6 +16,9 @@ type OAuthAppStatus string
 // GraphKitOAuthApplicationID identifies the instance-owned public client installed by migration 000436.
 var GraphKitOAuthApplicationID = uuid.MustParse("0a4d027d-145d-4f58-9fdc-cfe369c0e379")
 
+const GraphKitOAuthScopes = APIPermReadCampaigns | APIPermWriteCampaigns | APIPermReadContacts |
+	APIPermWriteContacts | APIPermBulkContacts | APIPermWebhooks
+
 func (a *OAuthApplication) BuiltInGraphKit() bool {
 	return a.ID == GraphKitOAuthApplicationID && a.OrganizationID == uuid.Nil && a.IsPublic && !a.DynamicallyRegistered
 }

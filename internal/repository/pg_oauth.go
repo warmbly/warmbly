@@ -137,9 +137,11 @@ func (r *oauthRepository) openWebhookSecret(ctx context.Context, a *models.OAuth
 	}
 }
 
+// issuer_bound is active only on servers that enforce the new public-client contract.
 const oauthAppCols = `id, organization_id, created_by, name, description, logo_url, website_url,
 	client_id, client_secret_hash, redirect_uris, allowed_webhook_domains,
-	webhook_url, webhook_events, webhook_secret, scopes, status, is_public, dynamically_registered,
+	webhook_url, webhook_events, webhook_secret, scopes,
+	CASE WHEN status = 'issuer_bound' THEN 'active' ELSE status END, is_public, dynamically_registered,
 	suspended_at, suspended_reason, created_at, updated_at`
 
 // nullableUUID renders uuid.Nil as SQL NULL, so a dynamically-registered client
@@ -211,12 +213,13 @@ func (r *oauthRepository) CreateApplication(ctx context.Context, a *models.OAuth
 // A metadata refresh keeps the client ID, outstanding grants and any operator suspension.
 func (r *oauthRepository) UpsertMetadataClient(ctx context.Context, a *models.OAuthApplication) error {
 	row := r.db.QueryRow(ctx, `
-		INSERT INTO oauth_applications (client_id, name, redirect_uris, scopes, is_public, dynamically_registered)
-		VALUES ($1, $2, $3, $4, true, true)
+		INSERT INTO oauth_applications (client_id, name, redirect_uris, scopes, is_public, dynamically_registered, status)
+		VALUES ($1, $2, $3, $4, true, true, 'issuer_bound')
 		ON CONFLICT (client_id) DO UPDATE SET
 			name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, scopes = EXCLUDED.scopes, updated_at = now()
 		WHERE oauth_applications.organization_id IS NULL AND oauth_applications.created_by IS NULL
 			AND oauth_applications.dynamically_registered AND oauth_applications.is_public
+			AND oauth_applications.status = 'issuer_bound' AND oauth_applications.suspended_at IS NULL
 		RETURNING `+oauthAppCols, a.ClientID, a.Name, a.RedirectURIs, int64(a.Scopes))
 	return scanOAuthApp(row, a)
 }
@@ -448,7 +451,7 @@ const grantHolderNotBanned = ` AND NOT EXISTS (SELECT 1 FROM users u
 
 // A token works only while its app is enabled by its owner and not suspended.
 const grantAppIsUsable = ` AND EXISTS (SELECT 1 FROM oauth_applications a
-	WHERE a.id = oauth_access_grants.application_id AND a.status = 'active' AND a.suspended_at IS NULL)`
+	WHERE a.id = oauth_access_grants.application_id AND a.status IN ('active', 'issuer_bound') AND a.suspended_at IS NULL)`
 
 // grantByTokenHash reads a usable grant by one of its token hashes, with its holder's current membership.
 func (r *oauthRepository) grantByTokenHash(ctx context.Context, column, hash string) (*models.OAuthAccessGrant, error) {

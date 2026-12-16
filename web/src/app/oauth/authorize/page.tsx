@@ -145,13 +145,16 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
         if (!info || submitting || nothingToGrant || missingPermissions) return;
         setSubmitting(true);
         try {
+            // Self-registered apps receive launch only through the separate opt-in.
+            const scopes = !info.self_registered && info.launch_campaigns?.allowed && launch
+                ? [...info.scopes, "send_campaigns"]
+                : info.scopes;
             const { redirect_url } = await authorizeConsent({
                 organization_id: info.organization_id,
                 response_type: params.response_type ?? "code",
                 client_id: params.client_id ?? "",
                 redirect_uri: params.redirect_uri ?? "",
-                // Pin the reviewed permissions even if a public client's metadata changes during consent.
-                scope: launchDeclined || (info.self_registered && info.scopes.length > 0) ? info.scopes.join(" ") : (params.scope ?? ""),
+                scope: scopes.join(" "),
                 state: params.state ?? "",
                 code_challenge: params.code_challenge ?? "",
                 code_challenge_method: params.code_challenge_method ?? "",

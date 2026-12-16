@@ -420,21 +420,17 @@ func (h *Handler) OAuthAuthorize(c *gin.Context) {
 		errx.JSON(c, errx.InvalidBody(err))
 		return
 	}
-	// A second dashboard tab can switch the session while the consent page is open.
-	if body.OrganizationID != nil && *body.OrganizationID != *orgID {
-		respondOAuthError(c, &oauth.OAuthError{HTTPStatus: http.StatusBadRequest, Code: "invalid_request", Description: "Your workspace changed. Review the request again."})
-		return
-	}
 	req := oauth.AuthorizeRequest{
-		Issuer:              publicAPIBaseURL(c),
-		ResponseType:        body.ResponseType,
-		ClientID:            body.ClientID,
-		RedirectURI:         body.RedirectURI,
-		Scope:               body.Scope,
-		State:               body.State,
-		CodeChallenge:       body.CodeChallenge,
-		CodeChallengeMethod: body.CodeChallengeMethod,
-		LaunchCampaigns:     body.LaunchCampaigns,
+		ReviewedOrganizationID: body.OrganizationID,
+		Issuer:                 publicAPIBaseURL(c),
+		ResponseType:           body.ResponseType,
+		ClientID:               body.ClientID,
+		RedirectURI:            body.RedirectURI,
+		Scope:                  body.Scope,
+		State:                  body.State,
+		CodeChallenge:          body.CodeChallenge,
+		CodeChallengeMethod:    body.CodeChallengeMethod,
+		LaunchCampaigns:        body.LaunchCampaigns,
 	}
 	member, xerr := h.callerMember(c)
 	if xerr != nil {

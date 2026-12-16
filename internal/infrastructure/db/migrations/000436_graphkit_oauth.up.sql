@@ -1,24 +1,35 @@
+-- Only servers that support issuer identification accept these public clients and their tokens.
+ALTER TABLE oauth_applications DROP CONSTRAINT oauth_applications_status_check,
+    ADD CONSTRAINT oauth_applications_status_check CHECK (
+        status IN ('active', 'disabled') OR
+        (status = 'issuer_bound' AND is_public AND organization_id IS NULL AND created_by IS NULL)
+    ) NOT VALID;
+
 -- A public PKCE client. The row grants no workspace access until a member consents.
 INSERT INTO oauth_applications (
-    id, name, description, website_url, client_id, redirect_uris, allowed_webhook_domains, scopes, is_public
+    id, name, description, website_url, client_id, redirect_uris, allowed_webhook_domains, scopes, is_public, status
 ) VALUES (
     '0a4d027d-145d-4f58-9fdc-cfe369c0e379', 'GraphKit',
     'Connect campaigns and contacts and sync replies, bounces and unsubscribes with GraphKit.',
     'https://graphkit.com', 'wmcid_graphkit',
     ARRAY['https://api.graphkit.com/email-oauth/warmbly/callback'], ARRAY['api.graphkit.com'],
     -- Read/write campaigns, read/write contacts, bulk contacts and webhooks.
-    (1 << 1) | (1 << 6) | (1 << 2) | (1 << 7) | (1 << 9) | (1 << 12), true
+    (1 << 1) | (1 << 6) | (1 << 2) | (1 << 7) | (1 << 9) | (1 << 12), true, 'issuer_bound'
 );
 
 -- A connection's own endpoint has a different lifetime from the one managed by the app for the whole workspace.
-ALTER TABLE webhook_endpoints ADD COLUMN oauth_grant_id uuid REFERENCES oauth_access_grants (id) ON DELETE CASCADE;
+ALTER TABLE webhook_endpoints
+    ADD COLUMN oauth_grant_id uuid REFERENCES oauth_access_grants (id) ON DELETE CASCADE,
+    ADD COLUMN oauth_callback_hash bytea;
 -- Keep the destination and event set fixed for connection callbacks across rolling releases.
 ALTER TABLE webhook_endpoints ADD CONSTRAINT webhook_connection_callback CHECK (
-    oauth_grant_id IS NULL OR (
-        oauth_application_id IS NULL
-        AND url ~ '^https://api[.]graphkit[.]com/webhooks/email/[0-9a-f-]{36}[?]token=[A-Za-z0-9_-]+$'
+    oauth_application_id IS DISTINCT FROM '0a4d027d-145d-4f58-9fdc-cfe369c0e379'::uuid AND (
+        (oauth_grant_id IS NULL AND oauth_callback_hash IS NULL) OR
+        (oauth_grant_id IS NOT NULL AND oauth_application_id IS NULL
+        AND oauth_callback_hash IS NOT NULL AND octet_length(oauth_callback_hash) = 32
+        AND url ~ '^https://api[.]graphkit[.]com/webhooks/email/[0-9a-f-]{36}$'
         AND cardinality(event_types) > 0
-        AND event_types <@ ARRAY['campaign.reply_received', 'campaign.email_bounced', 'campaign.unsubscribed']::text[]
+        AND event_types <@ ARRAY['campaign.reply_received', 'campaign.email_bounced', 'campaign.unsubscribed']::text[])
     )
 ) NOT VALID;
 CREATE UNIQUE INDEX webhook_endpoints_by_grant ON webhook_endpoints (oauth_grant_id) WHERE oauth_grant_id IS NOT NULL;
@@ -33,3 +44,34 @@ $$;
 CREATE TRIGGER retire_oauth_grant_endpoints AFTER UPDATE OF revoked_at ON oauth_access_grants
     FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
     EXECUTE FUNCTION retire_oauth_grant_endpoints();
+
+CREATE FUNCTION retire_suspended_app_endpoints() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM webhook_endpoints e USING oauth_access_grants g
+    WHERE g.application_id = NEW.id AND e.oauth_grant_id = g.id AND e.organization_id = g.organization_id;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER retire_suspended_app_endpoints AFTER UPDATE OF suspended_at, status ON oauth_applications
+    FOR EACH ROW WHEN (NEW.suspended_at IS NOT NULL OR NEW.status = 'disabled')
+    EXECUTE FUNCTION retire_suspended_app_endpoints();
+
+-- A grant-aware worker must authorize every attempt, including retries enqueued by a previous release.
+ALTER TABLE webhook_deliveries DROP CONSTRAINT webhook_deliveries_status_check,
+    ADD CONSTRAINT webhook_deliveries_status_check CHECK (
+        status IN ('pending', 'grant_pending', 'in_flight', 'delivered', 'failed', 'abandoned')
+    ) NOT VALID;
+
+CREATE FUNCTION queue_grant_delivery() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM webhook_endpoints
+               WHERE id = NEW.endpoint_id AND organization_id = NEW.organization_id AND oauth_grant_id IS NOT NULL) THEN
+        NEW.status := 'grant_pending';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER queue_grant_delivery BEFORE INSERT OR UPDATE OF status ON webhook_deliveries
+    FOR EACH ROW WHEN (NEW.status = 'pending') EXECUTE FUNCTION queue_grant_delivery();

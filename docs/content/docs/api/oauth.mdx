@@ -146,7 +146,9 @@ Verify `state` on return. Public clients must include `code_challenge` and `code
 
 Warmbly shows the app, the workspace, the requested permissions and the destination of the code. A member can switch workspaces and review the permissions available there. The built-in GraphKit integration and apps featured in the [community directory](#publish-to-the-community-directory) are verified. Other apps carry an **Unverified app** notice. Approve only a connection you started yourself. Warmbly asks for confirmation if the member has not signed in or re-authenticated recently.
 
-The dashboard's `GET /oauth/authorize/details` response includes `organization_id` and `issuer`. An app that needs the complete permission set also has `requires_all_scopes: true`, so a role missing any requested permission cannot approve it. The dashboard echoes `organization_id` to `POST /oauth/authorize`. If the current workspace has changed, the member must review the request again.
+The dashboard's `GET /oauth/authorize/details` response includes `organization_id` and `issuer`. An app that needs the complete permission set also has `requires_all_scopes: true`, so a role missing any requested permission cannot approve it.
+
+The dashboard posts the reviewed `organization_id` and permissions to `POST /oauth/authorize`. GraphKit and clients identified by a metadata URL require this workspace confirmation. If the current workspace has changed, review the request again. An empty scope on the initial request previews the app's registered permissions. An empty scope at approval grants no base permissions. A self-registered client with only the launch option selected receives only `send_campaigns`, even if its metadata changes during review.
 
 On approval the browser returns to your `redirect_uri` with a single-use code.
 
