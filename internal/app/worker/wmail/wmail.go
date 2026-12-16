@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/client/msgraph"
 	"github.com/warmbly/warmbly/internal/client/smtpimap/imap"
 	"github.com/warmbly/warmbly/internal/client/smtpimap/smtp"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/infrastructure/storage"
@@ -99,6 +100,7 @@ type WMail struct {
 
 	Cache                     *cache.Cache
 	Storage                   storage.Store
+	postgresBodies            bool
 	EmailMessageMapRepository repository.EmailMessageMapRepository
 	SyncContext               repository.SyncContextRepository
 	CipherService             cipher.CipherService
@@ -194,6 +196,7 @@ func NewWMail(
 
 		Cache:                     cache,
 		Storage:                   storage,
+		postgresBodies:            config.PostgresMessageBodies(),
 		EmailMessageMapRepository: emailMessageMapRepository,
 		SyncContext:               syncContext,
 		CipherService:             cipherService,

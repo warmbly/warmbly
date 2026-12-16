@@ -211,12 +211,17 @@ func (s *emailSender) Send(ctx context.Context, taskID uuid.UUID, msg EmailMessa
 			if msg.IsWarmup {
 				return err
 			}
+			// Persist the preparation stage without putting database or key-provider errors in the campaign log.
+			reason := fmt.Errorf("%w: %w", repository.ErrSendNotStarted, events.ErrDispatchNotStored)
+			if errors.Is(err, repository.ErrSendAdmissionDenied) {
+				reason = repository.ErrSendAdmissionDenied
+			}
 			releaseCtx, cancel := failurePathContext(ctx)
 			defer cancel()
-			if releaseErr := s.admission.CancelOutbound(releaseCtx, taskID, account.ID, *workerID, nonce, err); releaseErr != nil {
+			if releaseErr := s.admission.CancelOutbound(releaseCtx, taskID, account.ID, *workerID, nonce, reason); releaseErr != nil {
 				return fmt.Errorf("%w: release unpublished reservation: %v", ErrSendDispatchUnknown, releaseErr)
 			}
-			return fmt.Errorf("%w: %w", errDispatchReleased, err)
+			return fmt.Errorf("%w: %w", errDispatchReleased, reason)
 		}
 		return fmt.Errorf("%w: %v", ErrSendDispatchUnknown, err)
 	}

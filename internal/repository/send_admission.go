@@ -699,7 +699,7 @@ func logReleasedCampaignSend(ctx context.Context, tx pgx.Tx, task, mailbox, camp
 		return err
 	}
 	// A release with no admission reason (unknown-send recovery) is a send that never started.
-	if reason == nil || !errors.Is(reason, ErrSendAdmissionDenied) {
+	if !errors.Is(reason, ErrSendAdmissionDenied) && !errors.Is(reason, ErrSendNotStarted) {
 		reason = ErrSendNotStarted
 	}
 	title := "Send admission denied"

@@ -208,8 +208,7 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	durable, ok := w.EmailMessageMapRepository.(repository.ArrivalAdmission)
 	pending := &repository.PendingArrival{Arrival: arrival, Bounce: bounce, Complaint: complaint}
 	body := &repository.ArrivalBody{Plain: []byte(capBody(msg.BodyPlain)), HTML: []byte(capBody(msg.BodyHTML))}
-	postgres := config.PostgresMessageBodies()
-	if postgres {
+	if w.postgresBodies {
 		if !ok {
 			return repository.ErrArrivalOutboxUnsupported
 		}
@@ -217,7 +216,7 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 		err = durable.AdmitArrival(ctx, mapping, pending)
 	}
 	// A pre-switch backend can still confirm a blob-backed arrival through v1.
-	if !postgres || errors.Is(err, repository.ErrArrivalOutboxUnsupported) {
+	if !w.postgresBodies || errors.Is(err, repository.ErrArrivalOutboxUnsupported) {
 		pending.Body = nil
 		if err := w.StoreBody(ctx, data.ID, &emsg.EmailBlob{PlainText: body.Plain, HTMLBody: body.HTML}); err != nil {
 			return err
@@ -232,7 +231,7 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 			w.Terminate()
 			return err
 		}
-		if postgres || !errors.Is(err, repository.ErrArrivalOutboxUnsupported) {
+		if w.postgresBodies || !errors.Is(err, repository.ErrArrivalOutboxUnsupported) {
 			return err
 		}
 		log.Warn().Str("email_id", w.ID.String()).Msg("sync: legacy arrival publication; upgrade backend and consumer before workers for crash durability")

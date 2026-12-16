@@ -144,12 +144,15 @@ func (r *httpEmailMessageMapRepository) AdmitArrival(ctx context.Context, data E
 	}
 	r.authed(req)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := r.client.Do(req)
+	// The configured transport can switch origins. Never follow a server-supplied redirect.
+	client := *r.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("arrival admission: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.Request == nil || resp.Request.URL.String() != req.URL.String() || resp.Request.Method != req.Method {
+	if resp.Request == nil || resp.Request.Method != req.Method {
 		return ErrArrivalAdmissionUnconfirmed
 	}
 	acks := resp.Header.Values("X-Warmbly-Arrival-Durable")
