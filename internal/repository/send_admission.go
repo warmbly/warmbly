@@ -89,7 +89,7 @@ type OutboundReservation struct {
 
 type OutboundAdmissionRepository interface {
 	ReserveOutbound(context.Context, OutboundReservation) (uuid.UUID, error)
-	InspectOutbound(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*WarmupDispatchState, error)
+	InspectOutbound(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, bool) (*WarmupDispatchState, error)
 	BeginOutbound(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) (*WarmupDispatchState, error)
 	FinishOutbound(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, models.SendEmailResult) error
 	// CancelOutbound releases a send that never started; reason is what the campaign log records.
@@ -438,7 +438,7 @@ func checkCampaignReservation(ctx context.Context, tx pgx.Tx, task uuid.UUID) er
 	return nil
 }
 
-func (r *taskRepository) InspectOutbound(ctx context.Context, task, mailbox, worker uuid.UUID) (*WarmupDispatchState, error) {
+func (r *taskRepository) InspectOutbound(ctx context.Context, task, mailbox, worker uuid.UUID, withBody bool) (*WarmupDispatchState, error) {
 	var nonce *uuid.UUID
 	var started *time.Time
 	var released bool
@@ -446,7 +446,17 @@ func (r *taskRepository) InspectOutbound(ctx context.Context, task, mailbox, wor
 	var raw []byte
 	var org *uuid.UUID
 	var recipients []string
-	err := r.db.QueryRow(ctx, `SELECT t.send_executor_nonce,t.send_executor_started_at,t.send_executor_result,t.send_released_at IS NOT NULL,t.status='cancelled' OR t.campaign_send_isolated_at IS NOT NULL,ea.organization_id,t.send_recipients FROM tasks t JOIN email_accounts ea ON ea.id=t.email_account_id WHERE t.id=$1 AND t.email_account_id=$2 AND (t.send_executor_nonce IS NULL OR t.send_executor_worker=$3)`, task, mailbox, worker).Scan(&nonce, &started, &raw, &released, &cancelled, &org, &recipients)
+	var body []byte
+	err := r.db.QueryRow(ctx, `SELECT t.send_executor_nonce,t.send_executor_started_at,t.send_executor_result,
+		t.send_released_at IS NOT NULL,t.status='cancelled' OR t.campaign_send_isolated_at IS NOT NULL,ea.organization_id,t.send_recipients,
+		CASE WHEN $4 AND ea.worker_id=$3 AND t.status='completed' AND t.campaign_send_isolated_at IS NULL
+			AND t.send_executor_started_at IS NULL AND t.send_released_at IS NULL AND t.send_result_applied_at IS NULL THEN (
+			SELECT b.payload FROM outbound_message_bodies b
+			WHERE b.task_id=t.id AND b.nonce=t.send_executor_nonce AND b.email_id=ea.id AND b.organization_id=ea.organization_id
+		) END
+		FROM tasks t JOIN email_accounts ea ON ea.id=t.email_account_id
+		WHERE t.id=$1 AND t.email_account_id=$2 AND (t.send_executor_nonce IS NULL OR t.send_executor_worker=$3)`,
+		task, mailbox, worker, withBody).Scan(&nonce, &started, &raw, &released, &cancelled, &org, &recipients, &body)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &WarmupDispatchState{State: "denied"}, nil
 	}
@@ -469,7 +479,7 @@ func (r *taskRepository) InspectOutbound(ctx context.Context, task, mailbox, wor
 	if started != nil {
 		return &WarmupDispatchState{State: "started"}, nil
 	}
-	return &WarmupDispatchState{State: "authorized", OrganizationID: org, Recipients: recipients}, nil
+	return &WarmupDispatchState{State: "authorized", OrganizationID: org, Recipients: recipients, Body: body}, nil
 }
 
 func (r *taskRepository) BeginOutbound(ctx context.Context, task, mailbox, worker, nonce uuid.UUID) (*WarmupDispatchState, error) {
@@ -498,7 +508,7 @@ func (r *taskRepository) BeginOutbound(ctx context.Context, task, mailbox, worke
 		if err = tx.Commit(ctx); err != nil {
 			return nil, err
 		}
-		return r.InspectOutbound(ctx, task, mailbox, worker)
+		return r.InspectOutbound(ctx, task, mailbox, worker, false)
 	}
 	lane, err := sendAuthority(ctx, tx, task, mailbox, org, worker, provider, true)
 	if err == nil {

@@ -86,7 +86,7 @@ The data is split into groups. Every export includes **Workspace**; the rest are
 | Automations | Automations, connected integrations (including [Clay](./clay.mdx) defaults and events), saved [Apollo](./apollo.mdx) imports, lead sync sources, and the workspace's CRM mode: whether it runs on [HubSpot](./hubspot.mdx), its setup choices, the owner matches, and which Warmbly record is which HubSpot record |
 | Assistant | Remie sessions and messages (including conversations held in [Slack](./slack.mdx)), skills, MCP servers, and AI settings |
 | Warmup | Warmup participation, routing rules, statistics and inbox placement history, appeals, expiring reconnect-recognition fingerprints, and the standing of every penalised address, current or removed, so a move is not a way past a block |
-| Inbox | Unified inbox threads, message bodies, conversation labels, mailbox sync state, and completed automatic-tagging verdicts with their raw probabilities |
+| Inbox | Unified inbox threads, previews, searchable text, conversation labels, mailbox sync state, completed automatic-tagging verdicts and, with credentials included, full Postgres message bodies |
 | Send history | Queued and completed send tasks with their payloads, and the click-tracking links of campaign sends and direct mail |
 | Delivery events | Bounces, complaints, opens, clicks, [placement tests](./placement-tests.mdx) and batches with where each copy landed, and website page views with the browser records that tie them to contacts |
 | Verification evidence | What real mail showed about each contact's address (deliveries, opens, replies, bounces), so verdicts and confidence survive the move |
@@ -94,6 +94,8 @@ The data is split into groups. Every export includes **Workspace**; the rest are
 | Billing history | Subscription, credit ledger, and referral records |
 
 [CompanyEnrich](./companyenrich.mdx) connections travel with integrations, and their encrypted API keys travel only when credentials are included. The contact fields filled by enrichment travel with contacts. On-demand queries add no saved import or background job to restart.
+
+To move full text and HTML stored in [Postgres](../development/data-control.mdx#message-bodies), select **Inbox**, include credentials and enter the same passphrase on import. Use a destination that supports Postgres bodies, even if it writes new mail to the blob store. Without the passphrase, previews and searchable text still travel. Original bodies kept as separate objects require the source blob store or a full-instance backup.
 
 Inbox, send history, delivery events, and logs are the ones that grow without limit. Turn them off and you get a small archive that still rebuilds a working workspace; leave them on for a faithful copy.
 
@@ -141,7 +143,7 @@ Turn on **Include mailbox credentials** and Warmbly decrypts them, then re-seals
 Warmbly does not keep it on either instance. If you lose it, the credentials inside that archive cannot be recovered and you have to export again. Use at least 12 characters and put it in a password manager before you close the page.
 </Callout>
 
-Leave the option off and the credential fields travel empty. Everything else imports normally, and each mailbox arrives marked for reconnection: open it on the destination and sign in again, exactly like connecting it the first time.
+Leave the option off and the credential fields travel empty. The Inbox group keeps previews and searchable text but omits encrypted Postgres originals. Each mailbox arrives marked for reconnection. Open it on the destination and sign in again.
 
 Integrations follow the same rule. Their API keys, OAuth tokens and settings are re-sealed for the destination when the archive carries credentials, and keep working. An integration whose credentials did not come across, because the export ran without them or the source could not decrypt one, arrives marked for reconnection, and the import report names each one by provider and label. A [Calendly](./meetings.mdx), Cal.com or [Clay](./clay.mdx) connection in that state also stops accepting deliveries at its old inbound URL; reconnect it and give the provider the new URL.
 
@@ -259,6 +261,8 @@ If you have shell access to the source, `warmblyctl org export` writes the same 
 <Fold>
 
 ## What does not travel
+
+Live worker dispatches, hidden warmup originals and bodies awaiting verification stay with the source instance. Let active sends settle before moving a workspace.
 
 Pending mailbox arrivals and their delivery queue are instance-local. Provider mappings whose arrivals are still pending are excluded too. Let the source consumer finish its pending arrivals before exporting; importing the archive does not replay that source queue. A [full-instance backup](../development/data-control.mdx#mailbox-sync-recovery-data) instead preserves the queue together with its keys and message-body storage.
 

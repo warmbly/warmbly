@@ -261,7 +261,7 @@ func newNodeAgent(workerID uuid.UUID, bindIP string, controlPlane nodebackend.Ba
 		reportedIP = bindIP
 	}
 	return nodeagent.New(nodeagent.Config{
-		WarmupSendProtocol: 2,
+		WarmupSendProtocol: 3,
 		SyncWakeProtocol:   1,
 		NodeID:             workerID,
 		Role:               models.NodeRoleWorker,

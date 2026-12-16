@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/app/cipher"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/infrastructure/codec"
 	"github.com/warmbly/warmbly/internal/infrastructure/eventbus"
 	"github.com/warmbly/warmbly/internal/infrastructure/kafka"
@@ -22,7 +23,7 @@ import (
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
-// Publisher handles event publishing to Kafka and S3 storage
+// Publisher sends events and stores their message payloads.
 type Publisher interface {
 	// Storage
 	StoreEmailBody(ctx context.Context, taskID, orgID uuid.UUID, plainText, htmlBody string) (string, error)
@@ -78,9 +79,7 @@ type SendEmailParams struct {
 	TrackingInfo   *models.TrackingInfo
 	WarmupToken    string
 	UnsubscribeURL string
-	// Attachments are file refs put into the emsg EmailBlob inside the S3 body
-	// object (reached by the worker via BodyS3Key). They are deliberately NOT
-	// added to models.SendEmail / the Avro event — the Kafka contract is fixed.
+	// File references ride in EMSG to preserve the published event contract.
 	Attachments []models.AttachmentRef
 	// FromName is the mailbox display name at publish time. It travels in the
 	// emsg blob for the same reason attachments do, and lets a renamed mailbox
@@ -95,17 +94,8 @@ type SendEmailParams struct {
 	ReplyTo string
 }
 
-// sender is the identity a message goes out under, carried together because
-// the halves are one decision and are read as a set.
-type sender struct {
-	Name          string
-	Email         string
-	ReplyTo       string
-	References    string
-	DispatchNonce string
-}
-
 type publisher struct {
+	bodies        *repository.MessageBodyRepository
 	bus           eventbus.EventBus
 	storageClient storage.Store
 	codec         codec.Codec
@@ -120,8 +110,9 @@ type publisher struct {
 // NewPublisher creates a new event publisher. bus is the transport (Kafka or
 // NATS); codec is the serialization (Avro or JSON). Both come from FromEnv
 // constructors in cmd/*/main.go.
-func NewPublisher(bus eventbus.EventBus, storageClient storage.Store, c codec.Codec, cipherService cipher.CipherService) Publisher {
+func NewPublisher(bus eventbus.EventBus, storageClient storage.Store, c codec.Codec, cipherService cipher.CipherService, bodies *repository.MessageBodyRepository) Publisher {
 	return &publisher{
+		bodies:        bodies,
 		bus:           bus,
 		storageClient: storageClient,
 		codec:         c,
@@ -130,25 +121,33 @@ func NewPublisher(bus eventbus.EventBus, storageClient storage.Store, c codec.Co
 	}
 }
 
-// PublishSendEmail stores email body in S3 and publishes a send email event to the worker
+// PublishSendEmail persists the immutable payload before publishing its reference.
 func (p *publisher) PublishSendEmail(ctx context.Context, workerID uuid.UUID, params *SendEmailParams) error {
-	// Store email body (and attachment refs) in S3. The attachment refs ride
-	// inside the emsg blob so the worker receives them via BodyS3Key without any
-	// change to the Avro event contract.
 	if p.bus == nil {
 		return fmt.Errorf("event bus not configured; cannot hand send %s to a worker", params.TaskID)
-	}
-	if p.storageClient == nil {
-		// The worker reads the body from object storage; without it the send
-		// would be published body-less and fail there.
-		return fmt.Errorf("object storage not configured; cannot hand send %s to a worker", params.TaskID)
 	}
 	references, err := mailhdr.References(params.References)
 	if err != nil {
 		return err
 	}
-	s3Key, err := p.storeEmailBody(ctx, params.TaskID, params.OrgID, params.BodyPlain, params.BodyHTML, params.Attachments,
-		sender{Name: params.FromName, Email: params.FromEmail, ReplyTo: params.ReplyTo, References: references, DispatchNonce: params.DispatchNonce})
+	body := &emsg.EmailBlob{
+		PlainText: []byte(params.BodyPlain), HTMLBody: []byte(params.BodyHTML),
+		FromName: params.FromName, FromEmail: params.FromEmail, ReplyTo: params.ReplyTo,
+		References: references, DispatchNonce: params.DispatchNonce,
+	}
+	for _, a := range params.Attachments {
+		body.Attachments = append(body.Attachments, emsg.Attachment{S3Key: a.S3Key, Filename: a.Filename, MimeType: a.MimeType})
+	}
+	var bodyKey string
+	if config.PostgresMessageBodies() {
+		if p.bodies == nil {
+			return errors.New("message body repository unavailable")
+		}
+		bodyKey, err = p.bodies.StoreDispatch(ctx, params.OrgID, params.EmailID, params.TaskID, workerID, body)
+	}
+	if err == nil && bodyKey == "" {
+		bodyKey, err = p.storeBlob(ctx, params.TaskID, params.OrgID, body)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to store email body: %w", err)
 	}
@@ -188,7 +187,7 @@ func (p *publisher) PublishSendEmail(ctx context.Context, workerID uuid.UUID, pa
 		Cc:             params.CC,
 		Bcc:            params.BCC,
 		Subject:        subject,
-		BodyS3Key:      s3Key,
+		BodyS3Key:      bodyKey,
 		MessageID:      params.MessageID,
 		InReplyTo:      params.InReplyTo,
 		Parent:         parent,
@@ -208,62 +207,28 @@ func (p *publisher) PublishSendEmail(ctx context.Context, workerID uuid.UUID, pa
 	return p.publish(workerTopic, params.EmailID.String(), workerEvent)
 }
 
-// StoreEmailBody stores email body in S3 and returns the S3 key. It is the
-// interface method; the attachment-aware path goes through storeEmailBody.
+// StoreEmailBody is the legacy object-only entry point without a dispatch reservation.
 func (p *publisher) StoreEmailBody(ctx context.Context, taskID, orgID uuid.UUID, plainText, htmlBody string) (string, error) {
-	return p.storeEmailBody(ctx, taskID, orgID, plainText, htmlBody, nil, sender{})
+	return p.storeBlob(ctx, taskID, orgID, &emsg.EmailBlob{PlainText: []byte(plainText), HTMLBody: []byte(htmlBody)})
 }
 
-// storeEmailBody encodes the email body plus attachment refs into the emsg blob
-// and uploads it to object storage, returning the S3 key. Bodies are encrypted
-// with the organization DEK before encoding; attachment refs and the from name
-// are plaintext metadata (the bytes refs point to are stored separately and the
-// worker fetches them by key).
-func (p *publisher) storeEmailBody(ctx context.Context, taskID, orgID uuid.UUID, plainText, htmlBody string, attachments []models.AttachmentRef, from sender) (string, error) {
+func (p *publisher) storeBlob(ctx context.Context, taskID, orgID uuid.UUID, blob *emsg.EmailBlob) (string, error) {
 	if p.storageClient == nil {
-		return "", nil
+		return "", errors.New("object storage unavailable")
 	}
-
-	encPlainText := plainText
-	encHTMLBody := htmlBody
 	if p.cipherService != nil {
 		c, err := p.cipherService.Cipher(ctx, orgID)
 		if err != nil {
 			return "", fmt.Errorf("failed to get cipher: %w", err)
 		}
-		if plainText != "" {
-			encPlainText, err = c.Encrypt(ctx, plainText)
+		for _, part := range []*[]byte{&blob.PlainText, &blob.HTMLBody} {
+			sealed, err := c.Encrypt(ctx, string(*part))
 			if err != nil {
-				return "", fmt.Errorf("failed to encrypt plain body: %w", err)
+				return "", fmt.Errorf("failed to encrypt body: %w", err)
 			}
-		}
-		if htmlBody != "" {
-			encHTMLBody, err = c.Encrypt(ctx, htmlBody)
-			if err != nil {
-				return "", fmt.Errorf("failed to encrypt html body: %w", err)
-			}
+			*part = []byte(sealed)
 		}
 	}
-
-	// Create email blob. Attachment refs are carried inside the blob so the
-	// worker can fetch each file's bytes from object storage at send time.
-	blob := &emsg.EmailBlob{
-		PlainText:     []byte(encPlainText),
-		HTMLBody:      []byte(encHTMLBody),
-		FromName:      from.Name,
-		FromEmail:     from.Email,
-		ReplyTo:       from.ReplyTo,
-		References:    from.References,
-		DispatchNonce: from.DispatchNonce,
-	}
-	for _, a := range attachments {
-		blob.Attachments = append(blob.Attachments, emsg.Attachment{
-			S3Key:    a.S3Key,
-			Filename: a.Filename,
-			MimeType: a.MimeType,
-		})
-	}
-
 	data, err := blob.EncodeBinary()
 	if err != nil {
 		return "", fmt.Errorf("failed to encode email blob: %w", err)

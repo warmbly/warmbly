@@ -147,6 +147,8 @@ func (t *Table) OwnerScope() string {
 	return t.Scope
 }
 
+const mailboxBodiesTable = "mailbox_message_bodies"
+
 // Scope fragments. Written as subqueries rather than joins so every scope is a
 // plain WHERE clause and the reader can stay a single generic SELECT.
 const (
@@ -887,6 +889,18 @@ var Tables = []Table{
 		ResetOnImport: []string{"campaign_reply_claimed_at", "campaign_reply_claim_token", "campaign_reply_processed_at"},
 	},
 	{
+		Name: mailboxBodiesTable, Group: models.OrgDataGroupInbox,
+		Scope: scopeOrg + ` AND unfiled_since IS NULL AND email_id IN ` + orgMailboxes + `
+			AND EXISTS (SELECT 1 FROM unibox_emails u WHERE u.email_id=mailbox_message_bodies.email_id AND u.id=mailbox_message_bodies.id)
+			AND NOT EXISTS (SELECT 1 FROM unibox_pending_emails p WHERE p.email_account_id=mailbox_message_bodies.email_id AND p.id=mailbox_message_bodies.id)
+			AND NOT EXISTS (SELECT 1 FROM sync_arrival_outbox o WHERE o.email_id=mailbox_message_bodies.email_id AND o.id=mailbox_message_bodies.id AND o.stage=0)`,
+		Owner:           scopeOrg + ` AND email_id IN ` + orgMailboxes,
+		Secrets:         []SecretColumn{{Column: "payload", Domain: KeyDomainOrgDEK}},
+		ExcludeOnExport: []string{"sent_digest", "unfiled_since"},
+		ResetOnImport:   []string{"sent_digest", "unfiled_since"},
+		Note:            "Only visible mailbox copies travel, sealed for the archive. Warmup and pending deliveries stay local.",
+	},
+	{
 		Name: "unibox_thread_labels", Group: models.OrgDataGroupInbox,
 		Scope: scopeOrg,
 	},
@@ -1165,6 +1179,7 @@ var Tables = []Table{
 // with the reason. Kept as data so the docs page and the coverage test both
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
+	"outbound_message_bodies":          "Encrypted executor payloads belong to a live reservation on the source worker. Only full-instance backups retain them.",
 	"store_accounts":                   "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_quotes":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_graphkit_connection":        "The instance's own GraphKit connection, not workspace data; its secrets are sealed under this instance's key.",

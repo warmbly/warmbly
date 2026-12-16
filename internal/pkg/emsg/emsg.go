@@ -23,7 +23,7 @@ const (
 	FlagDispatchNonce uint32 = 1 << 7
 )
 
-// Attachment is a single attachment reference carried inside the S3 body blob.
+// Attachment is a single attachment reference carried inside the dispatch payload.
 // Only the metadata travels here; the worker fetches the bytes from object
 // storage by S3Key. Keeping these refs in the blob (not the Avro Kafka event)
 // preserves the published worker event contract.
@@ -61,7 +61,7 @@ type EmailBlob struct {
 // where each body section is uint32-length-prefixed and only present when its
 // flag bit is set. The attachments section, when present, is a uint32 count
 // followed by that many (s3key, filename, mimetype) triples of length-prefixed
-// strings. Attachment metadata travels here (inside the S3 body blob), not in
+// strings. Attachment metadata travels here (inside the body payload), not in
 // the Avro Kafka event, so the published worker event contract is unchanged.
 // The identity sections sit last, in flag order, so a worker that predates
 // any of them decodes the rest of the blob untouched and simply never reads the
@@ -150,6 +150,37 @@ func (b *EmailBlob) EncodeBinary() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// ValidateMailboxBody accepts exactly the two bounded text sections exported for a mailbox.
+func ValidateMailboxBody(data []byte, maxPart int) error {
+	invalid := errors.New("invalid mailbox body")
+	if len(data) < 9 || string(data[:4]) != Magic || data[4] != Version {
+		return invalid
+	}
+	flags := binary.BigEndian.Uint32(data[5:9])
+	if flags&^(FlagPlainText|FlagHTMLBody) != 0 {
+		return invalid
+	}
+	data = data[9:]
+	for _, bit := range []uint32{FlagPlainText, FlagHTMLBody} {
+		if flags&bit == 0 {
+			continue
+		}
+		if len(data) < 4 {
+			return invalid
+		}
+		n := binary.BigEndian.Uint32(data[:4])
+		data = data[4:]
+		if n == 0 || uint64(n) > uint64(maxPart) || uint64(n) > uint64(len(data)) {
+			return invalid
+		}
+		data = data[n:]
+	}
+	if len(data) != 0 {
+		return invalid
+	}
+	return nil
+}
+
 // DecodeBinary parses a binary blob into an EmailBlob struct.
 func DecodeBinary(r io.Reader) (*EmailBlob, error) {
 	header := make([]byte, 9)
@@ -181,11 +212,16 @@ func DecodeBinary(r io.Reader) (*EmailBlob, error) {
 
 	b := &EmailBlob{}
 
+	var err error
 	if flags&FlagPlainText != 0 {
-		b.PlainText, _ = readSection()
+		if b.PlainText, err = readSection(); err != nil {
+			return nil, err
+		}
 	}
 	if flags&FlagHTMLBody != 0 {
-		b.HTMLBody, _ = readSection()
+		if b.HTMLBody, err = readSection(); err != nil {
+			return nil, err
+		}
 	}
 
 	if flags&FlagAttachments != 0 {

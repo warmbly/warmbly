@@ -157,6 +157,10 @@ func (s *service) ImportFrom(
 		if !ok || mt.Rows == 0 {
 			continue
 		}
+		if t.Name == mailboxBodiesTable && archiveKey == nil {
+			result.Warnings = append(result.Warnings, "The original mailbox bodies require the export passphrase. Inbox previews and searchable text still travel.")
+			continue
+		}
 		entry, ok := entries[dataPath(t.Name)]
 		if !ok {
 			continue
@@ -452,7 +456,10 @@ func (s *service) importTable(
 		return 0, nil, err
 	}
 
-	if skipped := mt.Rows - total; skipped > 0 && ic.conflict == models.OrgImportConflictSkip {
+	if skipped := mt.Rows - total; skipped > 0 && t.Name == mailboxBodiesTable {
+		warnings = append(warnings, fmt.Sprintf(
+			"Skipped %d original message bodies that already existed or had no matching inbox message.", skipped))
+	} else if skipped > 0 && ic.conflict == models.OrgImportConflictSkip {
 		warnings = append(warnings, fmt.Sprintf(
 			"%s: %d row(s) already existed here and were kept as they are.", t.Name, skipped))
 	}
@@ -530,6 +537,9 @@ func (s *service) importRow(
 		rule(ic.rules, obj)
 	}
 
+	if t.Name == mailboxBodiesTable {
+		return importMailboxBody(obj, ic.orgCipher, ic.archiveKey)
+	}
 	for _, sc := range t.Secrets {
 		raw, ok := obj[sc.Column]
 		if sc.Plaintext != "" && !IsSealed(jsonString(raw)) {

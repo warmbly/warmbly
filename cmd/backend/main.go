@@ -1404,7 +1404,8 @@ func main() {
 			}()
 		}
 
-		eventsPublisher := events.NewPublisher(bus, s3, codecImpl, cipherService)
+		messageBodies := repository.NewMessageBodyRepository(primaryDB, cipherService)
+		eventsPublisher := events.NewPublisher(bus, s3, codecImpl, cipherService, messageBodies)
 
 		// apiCfg.Hostname is the bind address, not a reachable base. Building
 		// the mailbox-connect redirect_uri from it sends the provider
@@ -1786,7 +1787,7 @@ func main() {
 		// needs the Cloud Tasks client for best-effort DeleteTask, and
 		// tasksClient isn't initialised until the Cloud Tasks config
 		// block runs.
-		uniboxService = unibox.NewService(cache, s3, uniboxRepository, taskRepository, tasksClient)
+		uniboxService = unibox.NewService(cache, s3, uniboxRepository, taskRepository, tasksClient, messageBodies)
 		// Read and unread in the unibox are carried out to the mailbox itself,
 		// so a thread read here is read in Gmail too.
 		uniboxService.WireProviderRelay(eventsPublisher)

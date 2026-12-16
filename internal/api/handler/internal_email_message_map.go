@@ -15,14 +15,28 @@ import (
 )
 
 func (h *Handler) InternalAdmitEmailArrival(c *gin.Context) {
+	h.admitEmailArrival(c, false)
+}
+
+func (h *Handler) InternalAdmitEmailArrivalWithBody(c *gin.Context) {
+	h.admitEmailArrival(c, true)
+}
+
+func (h *Handler) admitEmailArrival(c *gin.Context, withBody bool) {
 	var p struct {
 		Map     emailMessageMapPayload     `json:"map"`
 		Pending *repository.PendingArrival `json:"pending"`
+		Body    *repository.ArrivalBody    `json:"body,omitempty"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)).Decode(&p); err != nil {
+	limit, proof := int64(4<<20), "1"
+	if withBody {
+		limit, proof = 6<<20, "2"
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit)).Decode(&p); err != nil || p.Pending == nil || (p.Body != nil) != withBody {
 		c.Status(http.StatusBadRequest)
 		return
 	}
+	p.Pending.Body = p.Body
 	if user, mailbox := mapScope(p.Map.UserID, p.Map.EmailID); !h.nodeMailbox(c, "email_message_map.arrival", http.StatusNotFound, user, mailbox) {
 		return
 	}
@@ -43,7 +57,33 @@ func (h *Handler) InternalAdmitEmailArrival(c *gin.Context) {
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
-	c.Header("X-Warmbly-Arrival-Durable", "1")
+	c.Header("X-Warmbly-Arrival-Durable", proof)
+	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) InternalRetireWarmupBody(c *gin.Context) {
+	var req repository.WarmupBodyRemoval
+	if err := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)).Decode(&req); err != nil ||
+		req.WorkerID == uuid.Nil || req.MailboxID == uuid.Nil || (req.InternalID == uuid.Nil && req.MessageID == "") {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	if !h.nodeWorkerMailbox(c, "email_message_map.retire_body", http.StatusForbidden, req.WorkerID, req.MailboxID) {
+		return
+	}
+	repo, ok := h.EmailMessageMap.(repository.WarmupBodyRemover)
+	if !ok {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	removed, err := repo.RemoveWarmupBody(c.Request.Context(), req)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	if removed {
+		c.Header("X-Warmbly-Body-Removed", "1")
+	}
 	c.Status(http.StatusNoContent)
 }
 

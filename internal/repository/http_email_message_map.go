@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/pkg/nodeauth"
 )
 
@@ -65,6 +66,31 @@ func (r *httpEmailMessageMapRepository) endpoint() string {
 	return r.baseURL + "/api/v1/internal/email-message-map"
 }
 
+func (r *httpEmailMessageMapRepository) RemoveWarmupBody(ctx context.Context, removal WarmupBodyRemoval) (bool, error) {
+	body, err := json.Marshal(removal)
+	if err != nil {
+		return false, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint()+"/retire-body", bytes.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	r.authed(req)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound && !config.PostgresMessageBodies() {
+		return false, nil
+	}
+	if resp.StatusCode != http.StatusNoContent {
+		return false, &ControlPlaneHTTPError{Status: resp.StatusCode}
+	}
+	return resp.Header.Get("X-Warmbly-Body-Removed") == "1", nil
+}
+
 func (r *httpEmailMessageMapRepository) authed(req *http.Request) {
 	nodeauth.Authorize(req, r.token)
 	req.Header.Set("User-Agent", "warmbly-worker/email-message-map-http")
@@ -97,14 +123,23 @@ func (r *httpEmailMessageMapRepository) Add(ctx context.Context, data EmailMessa
 }
 
 func (r *httpEmailMessageMapRepository) AdmitArrival(ctx context.Context, data EmailMessageData, pending *PendingArrival) error {
+	if pending == nil {
+		return ErrArrivalAdmissionUnconfirmed
+	}
+	path, proof := "/arrival", "1"
+	if pending.Body != nil {
+		// An older endpoint must never commit a mapping while ignoring the body.
+		path, proof = "/arrival/body", "2"
+	}
 	body, err := json.Marshal(struct {
 		Map     emailMessageMapPayload `json:"map"`
 		Pending *PendingArrival        `json:"pending"`
-	}{emailMessageMapPayload(data), pending})
+		Body    *ArrivalBody           `json:"body,omitempty"`
+	}{emailMessageMapPayload(data), pending, pending.Body})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint()+"/arrival", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint()+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -125,7 +160,7 @@ func (r *httpEmailMessageMapRepository) AdmitArrival(ctx context.Context, data E
 			return ErrArrivalMailboxOwnershipLost
 		}
 	}
-	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-Warmbly-Arrival-Durable") != "1" {
+	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-Warmbly-Arrival-Durable") != proof {
 		return &ControlPlaneHTTPError{Status: resp.StatusCode}
 	}
 	return nil

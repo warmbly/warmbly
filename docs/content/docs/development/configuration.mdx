@@ -390,7 +390,8 @@ An empty `CREDENTIALS_ENCRYPTION_KEY` does not fail at boot. It disables sealing
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
 | `BLOB_PROVIDER` | `filesystem`, `s3`, or `brokered` (hold no bucket credential and ask the control plane to sign each operation; the bytes still travel directly). A joining node is given `brokered` automatically wherever the instance runs `s3` | `filesystem` under compose, `s3` for a bare binary | yes |
-| `BLOB_FS_ROOT` | Directory for stored bodies, attachments, avatars and email body images. The backend, the consumer and every worker on the host must share it | `/data/blobs` | yes |
+| `MESSAGE_BODY_STORE` | `blob` uses the configured blob provider. `postgres` stores new plain-text and HTML bodies in the primary database. See [the rollout order](#switch-message-bodies-to-postgres) | `blob` | yes |
+| `BLOB_FS_ROOT` | Directory for file-backed bodies, attachments, avatars and email body images. The backend, the consumer and every worker on the host must share it | `/data/blobs` | yes |
 | `BLOB_BUCKET` | Bucket name when `BLOB_PROVIDER=s3` | unset | yes |
 | `BLOB_PUBLIC_BASE_URL` | Public base for the backend's `/public` route. Images placed in an email body are served from here, so it has to be an address a recipient's mail client can reach | derived | yes |
 | `CAMPAIGN_ATTACHMENT_DOWNLOAD_PROXY` | `true` serves private campaign downloads through the API with `nosniff`, attachment disposition and a 15-minute file-scoped capability. Upgrade every backend before enabling it. Hosted operators can use the [scoped backend configuration workflow](./aws-fargate.mdx#configure-private-attachment-downloads) | `false` | yes |
@@ -401,6 +402,16 @@ An empty `CREDENTIALS_ENCRYPTION_KEY` does not fail at boot. It disables sealing
 On `filesystem`, a remote worker writes blobs to its own disk rather than a volume the backend can read. Use `s3` with a bucket both sides reach when workers run off-host.
 
 The attachment download proxy works with filesystem and S3-compatible stores and requires no cloud account. Keep it disabled during a rolling upgrade from v0.6.72 until every backend supports the download route. Before rolling back to v0.6.72, disable it and allow the 15-minute download-link lifetime to elapse. Attachment rows, stored bytes and worker messages retain their existing format in both versions.
+
+### Switch message bodies to Postgres
+
+1. Apply the additive migration through the usual upgrade process. Keep `MESSAGE_BODY_STORE=blob` while the previous release can run. Upgrade the backend, then consumers, workers and any separate `warmblyctl` installation used for workspace moves.
+2. Wait until all running and rollback versions can read both formats and the workers have advertised send protocol 3. This also applies before importing a workspace archive that contains Postgres originals, even when new writes still use blobs. Check database disk, write capacity and backup space for the extra data.
+3. Set `MESSAGE_BODY_STORE=postgres` on the backend, consumers and workers, then restart them. Refresh the environment of joined nodes. Workers use the internal API and need no database credentials. Leave the blob provider configured for attachments, images and earlier messages.
+
+The switch affects new writes. Every supported body size uses the same store. A send to an older worker still uses a blob. A worker configured to store arrivals in Postgres retries if the backend cannot acknowledge both the body and its mapping. Existing objects stay in place and the inbox reads both stores.
+
+To switch new writes back, restore `MESSAGE_BODY_STORE=blob` and restart the same services. Keep the schema, organization keys, blob store and a version with both readers for as long as Postgres bodies or queued references exist. An older binary cannot read those records. See [message storage and backups](./data-control.mdx#message-bodies).
 
 ## Event bus
 

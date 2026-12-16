@@ -157,7 +157,7 @@ A real path is the default, because it is the choice that makes backup and migra
 Then, behind one prompt: an external Postgres or Redis (the bundled container is left out entirely when you bring your own), and where message bodies, attachments and avatars go.
 
 <Callout type="warn" title="Filesystem blobs are local to one machine">
-A worker running on another host writes to its own disk. Once you scale workers out, blob storage has to be S3-compatible or bodies go missing. The wizard offers MinIO, R2, B2 and AWS.
+A worker running on another host cannot read the backend's local files. Use shared S3-compatible storage for files and blob-backed message bodies. The wizard offers MinIO, R2, B2 and AWS.
 </Callout>
 
 </Step>
@@ -318,6 +318,8 @@ Do not use forwarding to suppressed recipients until every backend handling subm
 The mailbox lookup optimization adds concurrent indexes for normalized send Message-IDs and exact IMAP folder generations, without rewriting existing records. Index construction uses temporary disk space and I/O, so confirm database headroom before upgrading a busy instance and wait for migrations to finish. The new batch message-map endpoint needs no configuration: old workers still use single-message reads, and new workers use that route when an old backend does not support batches. Upgrade the backend first to get the performance benefit, then workers. Sync cadence, draft-deletion reconciliation and durable arrival requirements stay unchanged.
 
 For durable mailbox arrivals, upgrade the backend, let its migrations complete, then upgrade and start the consumer before upgrading workers. The backend admits each new provider map and its organization-encrypted arrival payload in one database transaction; the consumer delivers pending stages after restart. Workers continue using internal HTTP endpoints and do not need database access. Preserve the instance's organization keys and body storage with the database, as described in [data control](./data-control.mdx#mailbox-sync-recovery-data).
+
+The installer keeps the existing blob store for message bodies. To store new text and HTML in Postgres, follow the [staged switch](./configuration.mdx#switch-message-bodies-to-postgres) after upgrading every service and rollback image. Keep the blob store for files and previous messages.
 
 An old worker with a new backend still writes legacy map-only records. A new worker with an old backend falls back only when the durable internal endpoint is absent (HTTP 404 or 405). Neither mixed-version path has the new durable-admission guarantee. A backend failure or an acknowledgement without the durable marker is not treated as success. When a conflicting map has no retained pending payload, the backend fails closed instead of claiming a durable admission; this includes a retry after the pending row has already been delivered and removed. Ordinary map lookup still deduplicates that message.
 

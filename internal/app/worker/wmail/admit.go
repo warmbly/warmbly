@@ -177,15 +177,6 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	if err != nil {
 		return err
 	}
-	// Body first: a map entry without a body would make the message "known"
-	// on the next pass and never retried, while an orphaned body is harmless.
-	if err := w.StoreBody(ctx, data.ID, &emsg.EmailBlob{
-		HTMLBody:  []byte(capBody(msg.BodyHTML)),
-		PlainText: []byte(capBody(msg.BodyPlain)),
-	}); err != nil {
-		return err
-	}
-
 	mapping := repository.EmailMessageData{
 		UserID:    w.UserID.String(),
 		EmailID:   w.ID.String(),
@@ -214,14 +205,25 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 		Message:                 data,
 		ReportOriginalMessageID: reportAbout,
 	}
-	if durable, ok := w.EmailMessageMapRepository.(repository.ArrivalAdmission); ok {
-		err := durable.AdmitArrival(ctx, mapping, &repository.PendingArrival{Arrival: arrival, Bounce: bounce, Complaint: complaint})
+	durable, ok := w.EmailMessageMapRepository.(repository.ArrivalAdmission)
+	pending := &repository.PendingArrival{Arrival: arrival, Bounce: bounce, Complaint: complaint}
+	body := &repository.ArrivalBody{Plain: []byte(capBody(msg.BodyPlain)), HTML: []byte(capBody(msg.BodyHTML))}
+	if config.PostgresMessageBodies() {
+		if !ok {
+			return repository.ErrArrivalOutboxUnsupported
+		}
+		pending.Body = body
+	} else if err := w.StoreBody(ctx, data.ID, &emsg.EmailBlob{PlainText: body.Plain, HTMLBody: body.HTML}); err != nil {
+		return err
+	}
+	if ok {
+		err := durable.AdmitArrival(ctx, mapping, pending)
 		if errors.Is(err, repository.ErrArrivalMailboxOwnershipLost) {
 			log.Warn().Str("email_id", w.ID.String()).Msg("sync: mailbox ownership revoked; worker generation retired, arrival unacknowledged")
 			w.Terminate()
 			return err
 		}
-		if !errors.Is(err, repository.ErrArrivalOutboxUnsupported) {
+		if pending.Body != nil || !errors.Is(err, repository.ErrArrivalOutboxUnsupported) {
 			return err
 		}
 		log.Warn().Str("email_id", w.ID.String()).Msg("sync: legacy arrival publication; upgrade backend and consumer before workers for crash durability")

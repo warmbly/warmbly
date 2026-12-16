@@ -510,7 +510,7 @@ func main() {
 		advancedService.WireBounceJudge(typeSafeClient)
 	}
 
-	eventsPublisher := events.NewPublisher(consumerBus, s3Client, consumerCodec, cipherService)
+	eventsPublisher := events.NewPublisher(consumerBus, s3Client, consumerCodec, cipherService, repository.NewMessageBodyRepository(primaryDB, cipherService))
 
 	// Every consumer loop records to scheduled_job_runs, so the admin panel
 	// lists it next to the backend's and can ask it to run now.

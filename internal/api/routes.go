@@ -207,6 +207,8 @@ func Run(
 		node.POST("/email-message-map/lookup", h.InternalLookupEmailMessageMaps)
 		node.PUT("/email-message-map", h.InternalPutEmailMessageMap)
 		node.POST("/email-message-map/arrival", h.InternalAdmitEmailArrival)
+		node.POST("/email-message-map/arrival/body", h.InternalAdmitEmailArrivalWithBody)
+		node.POST("/email-message-map/retire-body", h.InternalRetireWarmupBody)
 		node.DELETE("/email-message-map", h.InternalDeleteEmailMessageMap)
 
 		// Sync governor priority lane: "is this new message a reply to

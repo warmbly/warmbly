@@ -657,7 +657,12 @@ func (r *orgTransferRepository) InsertBatch(
 	q := `INSERT INTO public.` + quoteIdent(table) + ` AS dest (` + quoted + `)
 	      SELECT ` + quoted + `
 	        FROM jsonb_populate_recordset(NULL::public.` + quoteIdent(table) + `, $1::jsonb) AS incoming`
-	if guard := importSendOverwriteGuard(table, indexed); guard != "" && table != "tasks" && table != "send_recovery_resolutions" {
+	if table == "mailbox_message_bodies" {
+		// An inbox row can be skipped on conflict or removed while the archive is being written.
+		q += ` WHERE EXISTS (SELECT 1 FROM unibox_emails u JOIN email_accounts a ON a.id=u.email_id
+			WHERE u.id=incoming.id AND u.email_id=incoming.email_id AND a.organization_id=incoming.organization_id
+			FOR SHARE OF u)`
+	} else if guard := importSendOverwriteGuard(table, indexed); guard != "" && table != "tasks" && table != "send_recovery_resolutions" {
 		// New child keys cannot inject archive payload or execution evidence into a retained local task.
 		q += ` WHERE NOT (` + strings.ReplaceAll(guard, "dest.", "incoming.") + `)`
 	}

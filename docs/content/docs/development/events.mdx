@@ -62,6 +62,8 @@ The backend drives workers with a `{type, body}` envelope (`internal/models/even
 
 Types: `SEND_EMAIL`, `ADD_EMAIL`, `REMOVE_EMAIL`, `EMAIL_VALIDATION`, `WARMUP_ACTION`, `MESSAGE_SEEN`, `MESSAGE_FOLDER`, `MAILBOX_IDENTITY`, `SYNC_WAKE`. Each has a typed body struct in `internal/models/` (for example `models.SendEmail` for `SEND_EMAIL`).
 
+`SEND_EMAIL` keeps the same body reference field on both buses. A worker advertising send protocol 3 accepts either an object key or a `pg-emsg/v1/` reference. In [Postgres mode](./configuration.mdx#switch-message-bodies-to-postgres), the assigned worker retrieves the sealed payload during its dispatch check, verifies the reference and gets authorization to start before contacting the provider. Attachment bytes still come from the file store.
+
 A worker reads its topic one command at a time, so nothing slow runs on that loop. `ADD_EMAIL` connects the mailbox in the background (a republish for a mailbox already loading is ignored, and a command for it waits for that load), and a mailbox that cannot be loaded raises the same `EMAIL_AUTH_ERROR` or `EMAIL_SERVER_ERROR` a failed sync would, so it shows the error instead of looking connected. On Kafka, a handled message's offset is stored and committed in the background rather than with a synchronous commit per message.
 
 The backend's worker reconciler ships `ADD_EMAIL` at once for a mailbox with no worker, on a worker that stopped heartbeating, or moved to another worker. Every other active mailbox is re-shipped once every 30 minutes as a safety net, each at its own point in the interval.

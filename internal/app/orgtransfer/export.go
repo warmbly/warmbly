@@ -107,6 +107,9 @@ func (s *service) ExportTo(
 	}
 
 	for i, t := range tables {
+		if t.Name == mailboxBodiesTable && archiveKey == nil {
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -229,6 +232,9 @@ func (s *service) exportRow(
 		obj[exclusion.Column] = stripped
 	}
 
+	if t.Name == mailboxBodiesTable {
+		return exportMailboxBody(obj, orgCipher, archiveKey)
+	}
 	for _, sc := range t.Secrets {
 		// A row not yet sealed carries its value only in the clear column, which stands in for it.
 		var clear string

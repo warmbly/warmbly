@@ -167,12 +167,12 @@ type UniboxRepository interface {
 }
 
 // UniboxBodyTarget is one message awaiting a search-text backfill. UserID is
-// the mailbox owner and EmailID the mailbox account; the body's object-storage
-// key is built from both.
+// the mailbox owner and EmailID the mailbox account for legacy blob keys.
 type UniboxBodyTarget struct {
-	ID      uuid.UUID
-	UserID  uuid.UUID
-	EmailID uuid.UUID
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	EmailID        uuid.UUID
 }
 
 type uniboxRepository struct {
@@ -1423,7 +1423,10 @@ func (r *uniboxRepository) Delete(ctx context.Context, userID, id uuid.UUID) err
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `DELETE FROM unibox_pending_emails WHERE user_id=$1 AND id=$2`, userID, id); err != nil {
+	if _, err := tx.Exec(ctx, `WITH removed AS (
+		DELETE FROM unibox_pending_emails WHERE user_id=$1 AND id=$2 RETURNING email_account_id,id
+	) DELETE FROM mailbox_message_bodies b USING removed r, email_accounts a
+		WHERE a.id=r.email_account_id AND b.organization_id=a.organization_id AND b.email_id=a.id AND b.id=r.id`, userID, id); err != nil {
 		return err
 	}
 	// Take a fresh snapshot after waiting for any pending-to-visible transition.
@@ -1463,9 +1466,11 @@ func (r *uniboxRepository) DeleteByFolderPaths(ctx context.Context, emailID uuid
 		  AND m.email_id = p.email_account_id AND m.message_id = p.payload->'message'->>'message_id'`, emailID, folderPaths); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, `
-		DELETE FROM unibox_pending_emails
-		WHERE email_account_id = $1 AND payload->'message'->>'folder_path' = ANY($2)`, emailID, folderPaths); err != nil {
+	if _, err := tx.Exec(ctx, `WITH removed AS (
+		DELETE FROM unibox_pending_emails WHERE email_account_id=$1 AND payload->'message'->>'folder_path'=ANY($2)
+		RETURNING email_account_id,id
+	) DELETE FROM mailbox_message_bodies b USING removed r, email_accounts a
+		WHERE a.id=r.email_account_id AND b.organization_id=a.organization_id AND b.email_id=a.id AND b.id=r.id`, emailID, folderPaths); err != nil {
 		return 0, err
 	}
 	tag, err := tx.Exec(ctx, `DELETE FROM unibox_emails WHERE email_id = $1 AND folder_path = ANY($2)`, emailID, folderPaths)
@@ -2104,10 +2109,10 @@ func (r *uniboxRepository) overview(ctx context.Context, orgID uuid.UUID, accoun
 // out to be empty and stays that way.
 func (r *uniboxRepository) ListMissingBodyText(ctx context.Context, afterID uuid.UUID, limit int) ([]UniboxBodyTarget, error) {
 	query := `
-		SELECT id, user_id, email_id
-		FROM unibox_emails
-		WHERE body_text = '' AND id > $1
-		ORDER BY id
+		SELECT a.organization_id, u.id, u.user_id, u.email_id
+		FROM unibox_emails u JOIN email_accounts a ON a.id=u.email_id
+		WHERE u.body_text = '' AND u.id > $1
+		ORDER BY u.id
 		LIMIT $2
 	`
 	rows, err := r.db.Query(ctx, query, afterID, limit)
@@ -2119,7 +2124,7 @@ func (r *uniboxRepository) ListMissingBodyText(ctx context.Context, afterID uuid
 	out := make([]UniboxBodyTarget, 0, limit)
 	for rows.Next() {
 		var t UniboxBodyTarget
-		if err := rows.Scan(&t.ID, &t.UserID, &t.EmailID); err != nil {
+		if err := rows.Scan(&t.OrganizationID, &t.ID, &t.UserID, &t.EmailID); err != nil {
 			return nil, err
 		}
 		out = append(out, t)

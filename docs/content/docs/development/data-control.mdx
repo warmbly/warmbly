@@ -19,8 +19,8 @@ Every store's location is one variable in `.env`. Compose reads a source startin
 
 | Variable | Holds | Default |
 |---|---|---|
-| `WARMBLY_PG_DATA` | Postgres: organizations, users, mailboxes (credentials sealed), contacts, campaigns, the audit trail | `<data root>/postgres` |
-| `WARMBLY_BLOBS` | Message bodies, attachments, avatars, logos and email body images | `<data root>/blobs` |
+| `WARMBLY_PG_DATA` | Organizations, users, mailboxes, contacts, campaigns, audit trail and optional Postgres message bodies | `<data root>/postgres` |
+| `WARMBLY_BLOBS` | Attachments, avatars, logos, email body images and bodies stored with the default provider | `<data root>/blobs` |
 | `WARMBLY_NATS_DATA` | The event bus's JetStream state | `<data root>/nats` |
 | `WARMBLY_REDIS_DATA` | Cache and rate-limit counters. Disposable | `<data root>/redis` |
 | `WARMBLY_WORKER_STATE` | A worker's own id and sync cursors. Disposable | `<data root>/worker` |
@@ -56,8 +56,17 @@ AWS_ENDPOINT_URL_S3=https://<account>.r2.cloudflarestorage.com
 ```
 
 <Callout type="warn" title="Filesystem blobs stop working when workers run off-host">
-A remote worker writes bodies to its own disk, so the dashboard on the control-plane host finds nothing. Any deployment with workers on more than one machine needs S3-compatible blob storage. This is the one storage choice that is not just a preference.
+A remote worker cannot see files on the control-plane host's local disk. Use shared S3-compatible storage for attachments and blob-backed bodies when workers run on other machines.
 </Callout>
+
+### Message bodies
+
+By default the blob provider holds the full plain-text and HTML parts. With [`MESSAGE_BODY_STORE=postgres`](./configuration.mdx#switch-message-bodies-to-postgres), the primary database holds new originals encrypted under the workspace data key. Sync keeps up to 512 KiB per part in either store. Large supported messages stay in Postgres. Attachments, images and existing objects keep their original locations.
+
+- `outbound_message_bodies` holds one payload per send reservation. Warmbly removes the payload when the attempt settles or the reservation ends. An uncertain outcome keeps its payload through reconciliation.
+- `mailbox_message_bodies` holds each synchronized copy separately from the inbox preview and searchable text. The backend saves it with the provider mapping and delivery event in one transaction. Finishing delivery leaves the original available for reading and forwarding. Removing an inbox row removes its Postgres body. Warmup copies follow the mailbox's retention setting.
+
+Back up the database, keys and blob store together, even after switching. There is no automatic copy of old objects or second copy of new originals in the other store. A [workspace archive](../guides/workspace-export-import.mdx) can carry visible Postgres originals in the Inbox group when you include credentials and supply an export passphrase. Pending delivery, hidden warmup copies and live worker dispatches stay on the source instance.
 
 ## What is kept, and for how long
 
@@ -133,7 +142,7 @@ Warmup keeps the standing of every penalised mailbox (score, state, and any bloc
 
 ### Pending inbox verification
 
-Mail whose warmup verification is temporarily unavailable waits in the `unibox_pending_emails` Postgres table. It holds the sync event, including message metadata and bounded searchable body text, until verification succeeds or the mailbox is deleted. The consumer retries it automatically after restarts. Full bodies remain in blob storage. This pending queue is included in instance backups but excluded from workspace exports, whose destination re-syncs provider mail.
+Mail whose warmup verification is temporarily unavailable waits in the `unibox_pending_emails` Postgres table. It holds the sync event, including message metadata and bounded searchable body text, until verification succeeds or the mailbox is deleted. The consumer retries it automatically after restarts. Full bodies remain in their [original store](#message-bodies). This pending queue is included in instance backups but excluded from workspace exports, whose destination re-syncs provider mail.
 
 ### Placement comparison copies
 
@@ -237,7 +246,7 @@ Disconnecting a mailbox, or deleting the workspace holding it, removes its rows 
 | Owed | What happens |
 |---|---|
 | The OAuth grant | A Gmail mailbox's refresh token is sent to Google's revocation endpoint, which invalidates it and removes the instance from the customer's third-party access list. Microsoft publishes no per-application revocation endpoint, so an Outlook mailbox's tokens are destroyed locally and the customer removes the app themselves |
-| The message bodies | Everything the mailbox wrote under `users/<user>/emails/<mailbox>/` in the blob store is deleted, whether that is a filesystem path or an S3 bucket |
+| The message bodies | Deleting the mailbox removes its Postgres originals and dispatches. Erasure also deletes its `users/<user>/emails/<mailbox>/` prefix in the blob store |
 
 While an erasure is outstanding its row holds a copy of the mailbox's OAuth refresh token, still sealed under the key that sealed the mailbox's credentials, because the row it was read from goes with the mailbox and the token is what the revocation sends. It is destroyed with the rest of the row when the erasure finishes.
 
