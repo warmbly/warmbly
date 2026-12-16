@@ -13,7 +13,9 @@ import { activityLine, deriveTrack, stepCount, stepsDone, type StepCount, type T
 import { cn } from "@/lib/utils";
 import { DoneIllustration } from "./Illustrations";
 import MicrosoftApproval from "./MicrosoftApproval";
+import DomainInUse from "./DomainInUse";
 import { waitingForApproval } from "@/lib/buy/approval";
+import { domainsInUse } from "@/lib/buy/domainInUse";
 import { EASE, HOVER_LIFT, PRESS_SPRING } from "@/lib/buy/motion";
 
 const NODE = 28;
@@ -31,6 +33,7 @@ export default function SetupTrack({ order, loading, onBuyMore }: { order: Order
         <div>
             <Progress track={track} />
             {order && waitingForApproval(order).length > 0 && <MicrosoftApproval order={order} />}
+            {order && domainsInUse(order).length > 0 && <DomainInUse order={order} />}
             <AnimatePresence mode="wait" initial={false}>
                 {done && order ? (
                     <motion.div key="done" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
