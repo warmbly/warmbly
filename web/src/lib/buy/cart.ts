@@ -337,7 +337,11 @@ export function cartReducer(cart: Cart, action: CartAction): Cart {
             const domain = `${action.label.trim().toLowerCase()}.${action.parent}`;
             if (cart.domains.some((d) => d.domain === domain)) return cart;
             const entry: CartDomain = { domain, kind: "subdomain", years: 0, provider: null, providerFixed: false, custom: null, admin: 0, parent: action.parent };
-            return { ...cart, domains: [...cart.domains, entry] };
+            // Listed right under its parent, after the parent's earlier subdomains.
+            let at = cart.domains.findIndex((d) => d.domain === action.parent);
+            if (at < 0) return { ...cart, domains: [...cart.domains, entry] };
+            while (at + 1 < cart.domains.length && cart.domains[at + 1].parent === action.parent) at++;
+            return { ...cart, domains: [...cart.domains.slice(0, at + 1), entry, ...cart.domains.slice(at + 1)] };
         }
         case "remove": {
             // A subdomain of a domain registered with this order cannot be ordered without it.

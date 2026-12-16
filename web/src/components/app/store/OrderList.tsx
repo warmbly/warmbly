@@ -53,7 +53,7 @@ export default function OrderList({
                     </span>
                 )}
             </div>
-            <ul className="mt-2 grid gap-2.5 2xl:grid-cols-2 items-start">
+            <ul className="mt-2 grid gap-2.5">
                 <AnimatePresence initial={false} mode="popLayout">
                     {cart.domains.map((d) => (
                         <motion.li
@@ -63,8 +63,11 @@ export default function OrderList({
                             animate={{ opacity: 1, x: 0, scale: 1 }}
                             exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.95, transition: { duration: 0.16, ease: EASE } }}
                             transition={reduced ? { duration: 0.15 } : CARD_SPRING}
-                            className="min-w-0"
+                            className={cn("min-w-0", d.kind === "subdomain" && "relative pl-5 sm:pl-7")}
                         >
+                            {d.kind === "subdomain" && (
+                                <CornerDownRightIcon aria-hidden className="absolute left-0.5 sm:left-2 top-3.5 w-3.5 h-3.5 text-slate-300" />
+                            )}
                             <DomainCard cart={cart} d={d} dispatch={dispatch} limits={limits} providers={providers} sharedForward={newCount > 1} />
                         </motion.li>
                     ))}
@@ -130,7 +133,18 @@ function DomainCard({
     return (
         <article aria-label={d.domain} className={cn("rounded-xl border bg-white transition-colors", issue ? "border-amber-200" : "border-slate-200 hover:border-slate-300")}>
             <header className="pl-3.5 pr-2 pt-2.5 flex items-center gap-2 min-w-0">
-                <span className="text-[13.5px] font-semibold text-slate-900 min-w-0 [overflow-wrap:anywhere]">{d.domain}</span>
+                <span className="text-[13.5px] font-semibold text-slate-900 min-w-0 break-words">
+                    {d.domain.split(".").map((part, i) => (
+                        <React.Fragment key={i}>
+                            {i > 0 && (
+                                <>
+                                    .<wbr />
+                                </>
+                            )}
+                            {part}
+                        </React.Fragment>
+                    ))}
+                </span>
                 <span className="shrink-0 h-[18px] px-1.5 rounded-full bg-slate-50 border border-slate-200 text-slate-500 text-[10.5px] font-medium inline-flex items-center">
                     {d.kind === "owned" ? "Already yours" : d.kind === "subdomain" ? "Subdomain" : `${d.years} ${d.years === 1 ? "year" : "years"}`}
                 </span>
