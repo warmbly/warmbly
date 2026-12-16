@@ -6,6 +6,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -271,7 +272,7 @@ func classifyInput(msg *models.EmailMessageStoreData) replyclassify.Input {
 	if strings.TrimSpace(body) == "" {
 		body = msg.Snippet
 	}
-	return replyclassify.Input{Headers: h, Subject: msg.Subject, BodyText: body}
+	return replyclassify.Input{Headers: h, Subject: msg.Subject, BodyText: body, VerificationText: msg.VerificationText}
 }
 
 func senderAddress(from []string) string {
@@ -322,11 +323,18 @@ func (p *InboxPoster) describe(ctx context.Context, orgID uuid.UUID, acct *model
 		tags = append(tags, "Negative")
 	case replyclassify.ClassUnsubscribe:
 		tags = append(tags, "Unsubscribe")
+	case replyclassify.ClassSenderVerification:
+		// Keep the one-time link in the mailbox.
+		info.Subject = "Sender verification requested"
+		info.Excerpt = quoteBlock("Review this sender verification request in Unibox.")
+		tags = append(tags, "Verify sender")
 	}
 	if p.d.Threads != nil {
 		if labels, err := p.d.Threads.ListThreadLabels(ctx, orgID, msg.ThreadID); err == nil {
 			for _, l := range labels {
-				tags = append(tags, escapeMrkdwn(l.Title))
+				if label := escapeMrkdwn(l.Title); !slices.Contains(tags, label) {
+					tags = append(tags, label)
+				}
 			}
 		}
 	}

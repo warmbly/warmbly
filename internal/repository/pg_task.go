@@ -20,12 +20,14 @@ type Task struct {
 	Status         string
 	MessageID      string
 	// ReplyTo is the address the send's Reply-To header named, empty for none.
-	ReplyTo       string
-	ScheduledAt   *time.Time
-	CompletedAt   *time.Time
-	CloudTaskName *string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ReplyTo string
+	// GetTaskByMessageID reads the actual envelope, including copies, at send time.
+	SendRecipients []string `json:"-"`
+	ScheduledAt    *time.Time
+	CompletedAt    *time.Time
+	CloudTaskName  *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // CampaignTask represents campaign-specific task data
@@ -377,7 +379,7 @@ func (r *taskRepository) GetTaskByMessageID(ctx context.Context, messageID strin
 		return nil, nil
 	}
 	query := `
-		SELECT id, task_type, email_account_id, status, message_id, reply_to,
+		SELECT id, task_type, email_account_id, status, message_id, reply_to, send_recipients,
 		       scheduled_at, completed_at, cloud_task_name, created_at, updated_at
 		FROM tasks
 		WHERE message_id = $1 OR message_id = $2
@@ -393,6 +395,7 @@ func (r *taskRepository) GetTaskByMessageID(ctx context.Context, messageID strin
 		&task.Status,
 		&task.MessageID,
 		&task.ReplyTo,
+		&task.SendRecipients,
 		&task.ScheduledAt,
 		&task.CompletedAt,
 		&task.CloudTaskName,

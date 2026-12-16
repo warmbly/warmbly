@@ -268,7 +268,7 @@ func (r *analyticsRepository) GetCampaignSummary(ctx context.Context, orgID, cam
 			COUNT(CASE WHEN ccp.replied_at IS NOT NULL AND ccp.reply_class = 'unsubscribe' THEN 1 END) as unsubscribe_replies,
 			COUNT(CASE WHEN ccp.replied_at IS NOT NULL AND ccp.reply_class NOT IN ('positive', 'neutral', 'negative', 'unsubscribe') THEN 1 END) as unclassified_replies,
 			COUNT(CASE WHEN ccp.replied_at IS NULL AND ccp.reply_class = 'out_of_office' THEN 1 END) as out_of_office_replies,
-			COUNT(CASE WHEN ccp.replied_at IS NULL AND ccp.reply_class = 'auto_reply' THEN 1 END) as auto_replies,
+			COUNT(CASE WHEN ccp.replied_at IS NULL AND ccp.reply_class IN ('auto_reply', 'sender_verification') THEN 1 END) as auto_replies,
 			COUNT(CASE WHEN ccp.bounced_at IS NOT NULL THEN 1 END) as bounces,
 			` + openTrackedCount + ` as open_tracked_sent,
 			` + clickTrackedCount + ` as click_tracked_sent,

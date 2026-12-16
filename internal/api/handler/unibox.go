@@ -1012,3 +1012,65 @@ func (h *Handler) ListUniboxSnoozes(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"data": resp})
 }
+
+func (h *Handler) PendingSenderVerifications(c *gin.Context) {
+	defer boundUniboxRead(c)()
+	if !h.gateUnibox(c) {
+		return
+	}
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.Handle(c, errx.ErrUser)
+		return
+	}
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "25"))
+	if err != nil || limit < 1 {
+		errx.Handle(c, invalidUniboxFilter("limit must be a positive integer"))
+		return
+	}
+	page, xerr := h.UniboxService.PendingVerifications(c.Request.Context(), *orgID, restrictedMailboxes(c), c.Query("cursor"), limit)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, page)
+}
+
+func (h *Handler) ResolveSenderVerification(c *gin.Context) {
+	if !h.gateUnibox(c) {
+		return
+	}
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.Handle(c, errx.ErrUser)
+		return
+	}
+	if middleware.IsScopeRestricted(c) {
+		errx.Handle(c, errx.ErrForbidden)
+		return
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		errx.Handle(c, errx.New(errx.BadRequest, "invalid message id"))
+		return
+	}
+	ctx := c.Request.Context()
+	if xerr := h.uniboxMessagesAllowed(c, *orgID, []uuid.UUID{id}, nil); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	campaign, changed, xerr := h.UniboxService.ResolveVerification(ctx, *orgID, id)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	if campaign != nil {
+		h.CampaignService.WakeCampaigns(ctx, *orgID, []string{campaign.String()})
+	}
+	if changed {
+		h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityUnibox, &id, nil, map[string]string{
+			"action": "resolve_sender_verification",
+		})
+	}
+	c.Status(http.StatusNoContent)
+}

@@ -22,7 +22,7 @@ func (r *contactRepository) ListCampaignStates(ctx context.Context, orgID, conta
 		SELECT cam.id, cam.name, cam.status, c.subscribed, ` + undeliverableClause("cam.id") + `,
 		       cl.email_account_id, COALESCE(sender.email, ''), cam.follow_up_sender,
 		       ` + leadHoldColumns + `
-		FROM campaign_leads cl
+		FROM campaign_leads cl ` + verificationJoin + `
 		JOIN campaigns cam ON cam.id = cl.campaign_id AND cam.organization_id = $2
 		JOIN contacts c ON c.id = cl.contact_id AND c.organization_id = $2
 		LEFT JOIN email_accounts sender ON sender.id = cl.email_account_id

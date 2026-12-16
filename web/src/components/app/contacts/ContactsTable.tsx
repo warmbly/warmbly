@@ -644,7 +644,7 @@ export default function ContactsTable({
     const resumeLead = useResumeLead();
     const canSend = usePermission("SEND_CAMPAIGNS");
     // An approval needs the send permission; lifting any other hold needs campaign write access.
-    const canLiftHold = React.useCallback((source?: string) => (source === "review" ? canSend : campaignWrite.allowed), [canSend, campaignWrite.allowed]);
+    const canLiftHold = React.useCallback((source?: string) => (source !== "sender_verification" && (source === "review" ? canSend : campaignWrite.allowed)), [canSend, campaignWrite.allowed]);
     const queryClient = useQueryClient();
     const resumeOne = React.useCallback(
         (contactId: string, source?: string) => {

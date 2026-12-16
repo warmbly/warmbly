@@ -22,6 +22,7 @@ const INBOX_AGGREGATES: QueryKey[] = [
   ['unibox', 'search'],
   ['unibox', 'incoming'],
   ['unibox', 'scheduled'],
+  ['unibox', 'verifications'],
   ['analytics'],
 ]
 

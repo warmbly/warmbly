@@ -25,6 +25,7 @@ func TestRecordedIntentFollowsTheVerdict(t *testing.T) {
 		{replyclassify.Result{Class: replyclassify.ClassNeutral, Source: replyclassify.SourceModel}, models.ReplyIntentNeutral, true},
 		{replyclassify.Result{Class: replyclassify.ClassOutOfOffice, Source: replyclassify.SourceHeader}, models.ReplyIntentOutOfOffice, true},
 		{replyclassify.Result{Class: replyclassify.ClassAutoReply, Source: replyclassify.SourceHeader}, models.ReplyIntentAutomated, true},
+		{replyclassify.Result{Class: replyclassify.ClassSenderVerification, Source: replyclassify.SourceHeader}, models.ReplyIntentAutomated, true},
 		// The tagger was unsure: neutral, never the keyword list's guess.
 		{replyclassify.Result{Class: replyclassify.ClassUnknown, Source: replyclassify.SourceModel}, models.ReplyIntentNeutral, true},
 		{replyclassify.Result{Class: replyclassify.ClassUnknown}, "", false},
@@ -135,6 +136,194 @@ func TestProcessIncomingReplyRecordsTheTaggerVerdictEverywhere(t *testing.T) {
 			}
 			if reply["intent"] != tc.wantIntent {
 				t.Errorf("webhook intent = %v, want %q", reply["intent"], tc.wantIntent)
+			}
+		})
+	}
+}
+
+func TestProcessIncomingReplySenderVerificationIsAutomatedAndExposesLink(t *testing.T) {
+	orgID, accountID, contactID := uuid.New(), uuid.New(), uuid.New()
+	lead := "lead@prospect.test"
+	account := &models.Email{ID: accountID, OrganizationID: &orgID, Email: "sender@warmbly.test"}
+	service, progress := newIncomingReplyService(account, &models.Contact{ID: contactID, Email: lead}, contactID)
+	service.repo = &optOutAdvancedRepo{incomingReplyAdvancedRepo: progress.advanced}
+	service.contactRepo = &optOutContactRepo{incomingReplyContactRepo: service.contactRepo.(incomingReplyContactRepo)}
+	events := &capturedEvents{}
+	service.dispatcher = events
+	id := uuid.New()
+	service.inboxTags = verdictStore{res: &repository.InboxTagResult{Kind: inboxtag.KindSenderVerification, KindConfidence: 1}}
+
+	xerr := service.ProcessIncomingReply(context.Background(), accountID, &models.EmailMessageStoreData{
+		ID:        id,
+		EmailID:   accountID,
+		MessageID: "<notice@example.org>",
+		Folder:    models.FolderInbox,
+		Flags:     []string{"X-Mailinblack:invitation", "Auto-Submitted:auto-replied"},
+		FromAddr:  []string{"Mailinblack <antispam@mailinblack.com>"},
+		ToAddr:    []string{account.Email},
+		InReplyTo: []string{"<step-1@warmbly.test>"},
+		Subject:   "Demande d'authentification",
+		Snippet:   "Votre email est en attente.",
+		BodyText:  "Votre email est en attente. Cliquez pour prouver que vous êtes humain : https://protect.mailinblack.com/invitation?token=abc123",
+	})
+	if xerr != nil {
+		t.Fatal(xerr)
+	}
+	if progress.verificationID != id || progress.completed != 1 {
+		t.Fatalf("verification %s, completed %d", progress.verificationID, progress.completed)
+	}
+	if progress.replied != 0 {
+		t.Errorf("RecordEmailReplied called %d times, want 0 (sender_verification must not count as a human reply)", progress.replied)
+	}
+	if progress.class != replyclassify.ClassSenderVerification {
+		t.Errorf("reply_class = %q, want %q", progress.class, replyclassify.ClassSenderVerification)
+	}
+	reply := events.data[models.WebhookEventCampaignReplyReceived]
+	if reply == nil {
+		t.Fatal("no campaign.reply_received event")
+	}
+	if reply["intent"] != string(models.ReplyIntentAutomated) {
+		t.Errorf("webhook intent = %v, want %q", reply["intent"], models.ReplyIntentAutomated)
+	}
+	if reply["reply_class"] != replyclassify.ClassSenderVerification {
+		t.Errorf("webhook reply_class = %v, want %q", reply["reply_class"], replyclassify.ClassSenderVerification)
+	}
+	if reply["verification_provider"] != replyclassify.VerificationProviderMailinblack {
+		t.Errorf("webhook verification_provider = %v, want %q", reply["verification_provider"], replyclassify.VerificationProviderMailinblack)
+	}
+	if reply["verification_url"] != "https://protect.mailinblack.com/invitation?token=abc123" {
+		t.Errorf("webhook verification_url = %v", reply["verification_url"])
+	}
+	if events.data[models.WebhookEventInboxReplyReceived] != nil {
+		t.Errorf("inbox.reply_received should not fire for automated sender_verification")
+	}
+}
+
+func TestVerificationHoldPrecedesReplyCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		fail, repair bool
+	}{
+		{"offline without reply automations", false, false},
+		{"failed hold leaves the claim retryable", true, false},
+		{"repair reads the stored verdict", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			org, contact := uuid.New(), uuid.New()
+			account := &models.Email{ID: uuid.New(), OrganizationID: &org, Email: "sender@example.org"}
+			s, progress := newIncomingReplyService(account, &models.Contact{ID: contact, Email: "recipient@example.org"}, contact)
+			progress.advanced.intentOff = true
+			if tc.fail {
+				progress.verificationErr = context.DeadlineExceeded
+			}
+			msg := &models.EmailMessageStoreData{ID: uuid.New(), EmailID: account.ID, Folder: models.FolderInbox,
+				MessageID: "<challenge@example.org>", FromAddr: []string{"relay@challenge.example.org"}, ToAddr: []string{account.Email},
+				InReplyTo: []string{"<step@example.org>"}, Flags: []string{"Auto-Submitted:auto-replied"},
+				VerificationText: replyclassify.VerificationText("", `<a href="https://verify.example.org/challenge?id=42">確認</a>`)}
+			if tc.repair {
+				msg.VerificationText = ""
+				msg.VerificationPending = new(true)
+			}
+			err := s.ProcessIncomingReply(t.Context(), account.ID, msg)
+			if (err != nil) != tc.fail || progress.verificationID != msg.ID || progress.replied != 0 {
+				t.Fatalf("hold=%v, replied=%d, error=%v", progress.verificationID, progress.replied, err)
+			}
+			if tc.fail {
+				if progress.completed != 0 {
+					t.Fatal("failed hold completed the reply")
+				}
+			} else if progress.completed != 1 || progress.class != replyclassify.ClassSenderVerification {
+				t.Fatalf("completed=%d, class=%q", progress.completed, progress.class)
+			}
+		})
+	}
+}
+
+type queuedVerificationUniboxRepo struct {
+	repository.UniboxRepository
+	accountID uuid.UUID
+	messageID uuid.UUID
+	calls     int
+	err       error
+}
+
+func (r *queuedVerificationUniboxRepo) QueueSenderVerification(_ context.Context, accountID, id uuid.UUID) error {
+	r.calls++
+	r.accountID, r.messageID = accountID, id
+	return r.err
+}
+
+func TestProcessIncomingReplyVerificationQueuesUniboxWhenNotOwnedByLead(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		recipients []string
+		fromAddr   string
+		copies     []models.CampaignLeadCC
+		queueErr   error
+	}{
+		{
+			name:       "multi-recipient original send queues without holding lead",
+			recipients: []string{"recipient@example.org", "colleague@example.org"},
+			fromAddr:   "relay@challenge.example.org",
+		},
+		{
+			name:       "copied sender queues without holding lead",
+			recipients: []string{"recipient@example.org"},
+			fromAddr:   "cc@example.org",
+			copies:     []models.CampaignLeadCC{{Email: "cc@example.org"}},
+		},
+		{
+			name:       "empty send recipients queues without holding lead",
+			recipients: nil,
+			fromAddr:   "relay@challenge.example.org",
+		},
+		{
+			name:       "queue failure leaves reply claim retryable",
+			recipients: []string{"recipient@example.org", "colleague@example.org"},
+			fromAddr:   "relay@challenge.example.org",
+			queueErr:   context.DeadlineExceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			org, contact := uuid.New(), uuid.New()
+			account := &models.Email{ID: uuid.New(), OrganizationID: &org, Email: "sender@example.org"}
+			s, progress := newIncomingReplyService(account, &models.Contact{ID: contact, Email: "recipient@example.org"}, contact)
+			progress.advanced.intentOff = true
+			progress.copies = tc.copies
+			taskRepo := s.taskRepo.(incomingReplyTaskRepo)
+			taskRepo.task.SendRecipients = tc.recipients
+			s.taskRepo = taskRepo
+			queueRepo := &queuedVerificationUniboxRepo{err: tc.queueErr}
+			s.uniboxRepo = queueRepo
+
+			msg := &models.EmailMessageStoreData{
+				ID:               uuid.New(),
+				EmailID:          account.ID,
+				Folder:           models.FolderInbox,
+				MessageID:        "<challenge@example.org>",
+				FromAddr:         []string{tc.fromAddr},
+				ToAddr:           []string{account.Email},
+				InReplyTo:        []string{"<step@example.org>"},
+				Flags:            []string{"X-Sender-Verification:required"},
+				VerificationText: replyclassify.VerificationText("", `<a href="https://verify.example.org/challenge?id=42">Verify</a>`),
+			}
+
+			err := s.ProcessIncomingReply(t.Context(), account.ID, msg)
+			if (err != nil) != (tc.queueErr != nil) {
+				t.Fatalf("ProcessIncomingReply() err = %v, wantErr=%v", err, tc.queueErr != nil)
+			}
+			if progress.verificationID != uuid.Nil {
+				t.Errorf("HoldForVerification called for %s, want not called", progress.verificationID)
+			}
+			if queueRepo.calls != 1 || queueRepo.accountID != account.ID || queueRepo.messageID != msg.ID {
+				t.Errorf("QueueSenderVerification calls=%d account=%s msg=%s", queueRepo.calls, queueRepo.accountID, queueRepo.messageID)
+			}
+			if tc.queueErr != nil {
+				if progress.completed != 0 {
+					t.Errorf("completed = %d, want 0 when QueueSenderVerification fails", progress.completed)
+				}
+			} else if progress.completed != 1 || progress.replied != 0 {
+				t.Errorf("completed=%d replied=%d, want 1 and 0", progress.completed, progress.replied)
 			}
 		})
 	}

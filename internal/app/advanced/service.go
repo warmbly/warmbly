@@ -736,6 +736,14 @@ func (s *service) unsubscribe(ctx context.Context, organizationID, campaignID, c
 	return nil
 }
 
+// A threaded notice from a gateway identifies the lead only on a single-recipient send.
+func verificationForLead(sender, lead string, recipients []string) bool {
+	if lead == "" || (len(recipients) > 0 && !strings.EqualFold(recipients[0], lead)) {
+		return false
+	}
+	return strings.EqualFold(sender, lead) || len(recipients) == 1
+}
+
 // isLeadCopy reports whether sender is one of the contacts copied on the
 // lead's emails rather than the lead answering from another address. A failed
 // read is an error, never "not a copy", which would charge the lead.
@@ -1264,7 +1272,7 @@ func verdictIntent(r replyclassify.Result) (models.ReplyIntentType, float64, boo
 		return models.ReplyIntentNegative, r.Confidence, true
 	case replyclassify.ClassNeutral:
 		return models.ReplyIntentNeutral, r.Confidence, true
-	case replyclassify.ClassOutOfOffice, replyclassify.ClassAutoReply:
+	case replyclassify.ClassOutOfOffice, replyclassify.ClassAutoReply, replyclassify.ClassSenderVerification:
 		intent, conf := automatedIntent(r)
 		return intent, conf, true
 	case replyclassify.ClassUnknown:
@@ -1409,27 +1417,48 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		return nil
 	}
 
+	input := replyclassify.Input{
+		Headers:          buildReplyHeaders(msg),
+		Subject:          msg.Subject,
+		BodyText:         firstNonEmpty(msg.BodyText, msg.Snippet),
+		VerificationText: msg.VerificationText,
+		OrganizationID:   *account.OrganizationID,
+		MessageID:        msg.MessageID,
+	}
 	kind := inboxtag.DeterministicKind(inboxtag.Message{
-		Headers: buildReplyHeaders(msg), Subject: msg.Subject,
-		BodyText: firstNonEmpty(msg.BodyText, msg.Snippet), InReplyTo: msg.InReplyTo,
+		Headers: input.Headers, Subject: input.Subject, BodyText: input.BodyText,
+		VerificationText: input.VerificationText, InReplyTo: msg.InReplyTo,
 	}, nil)
+	if kind == inboxtag.KindBounceHard || kind == inboxtag.KindBounceSoft || replyclassify.IsSystemReport(input) {
+		return nil
+	}
 	var verdict replyclassify.Result
+	// A definite challenge or its stored queue entry takes precedence over legacy automatic tags.
+	if msg.VerificationPending != nil {
+		kind = inboxtag.KindSenderVerification
+		verdict = replyclassify.Result{Class: replyclassify.ClassSenderVerification, Confidence: 1, Source: replyclassify.SourceHeader}
+	}
 	// tagged is the inbox-tagging verdict, carried on the reply event so an
 	// automation filters on the labels the inbox shows.
 	var tagged *repository.InboxTagResult
 	if s.inboxTags != nil && msg.MessageID != "" {
 		stored, tagErr := s.inboxTags.GetByMessageID(ctx, *account.OrganizationID, msg.MessageID)
-		if tagErr == nil {
+		if tagErr == nil && stored != nil && (kind != inboxtag.KindSenderVerification || stored.Kind == kind) {
 			tagged = stored
-		}
-		if tagErr == nil && stored != nil && stored.KindConfidence >= inboxtag.ConfFloor && stored.ReviewReason != "kind" {
-			if inboxtag.IsAutomatedKind(stored.Kind) {
+			if stored.KindConfidence >= inboxtag.ConfFloor && stored.ReviewReason != "kind" && inboxtag.IsAutomatedKind(stored.Kind) {
 				kind = stored.Kind
 				verdict = replyclassify.Result{
 					Class:      inboxtag.ReplyClassFor(stored.Kind, stored.Intent),
 					Confidence: stored.KindConfidence, Source: replyclassify.SourceModel,
 				}
 			}
+		}
+	}
+	if verdict.Class == replyclassify.ClassSenderVerification {
+		sv, _ := replyclassify.VerificationOf(input)
+		verdict.VerificationURL, verdict.VerificationProvider = sv.URL, sv.Provider
+		if tagged != nil && tagged.KindSource == replyclassify.SourceHeader {
+			verdict.Source = replyclassify.SourceHeader
 		}
 	}
 	switch kind {
@@ -1442,6 +1471,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		return toErrx(err)
 	}
 
+	input.Languages = settings.InboxTagging.Languages
 	sender := parseSenderEmail(msg.FromAddr)
 	if sender == "" {
 		return nil
@@ -1482,6 +1512,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	// counts as the lead's reply, but the copy's own away message or opt-out
 	// is about the copy, not the lead.
 	var senderIsCopy bool
+	var sendRecipients []string
 
 	// First, try exact message threading via In-Reply-To, then References, so
 	// a colleague answering the lead's own reply still finds our send.
@@ -1541,6 +1572,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 			return toErrx(cerr)
 		}
 		senderIsCopy = isCopy
+		sendRecipients = task.SendRecipients
 		break
 	}
 
@@ -1606,14 +1638,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 			return toErrx(err)
 		}
 		if len(leads) > 0 && verdict.Class == "" {
-			verdict = replyclassify.ClassifyKnown(ctx, replyclassify.Input{
-				Headers:        buildReplyHeaders(msg),
-				Subject:        msg.Subject,
-				BodyText:       firstNonEmpty(msg.BodyText, msg.Snippet),
-				OrganizationID: *account.OrganizationID,
-				MessageID:      msg.MessageID,
-				Languages:      settings.InboxTagging.Languages,
-			})
+			verdict = replyclassify.ClassifyKnown(ctx, input)
 		}
 		if len(leads) > 0 && !replyclassify.IsAutomated(verdict.Class) {
 			claimToken, err := s.campaignProgressRepo.ClaimIncomingReply(ctx, emailAccountID, msg.ID)
@@ -1643,12 +1668,16 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		// not already classified. So one contact spamming replies costs at most a
 		// single model call, and trivial/boilerplate bodies never reach the model.
 		gate := func() bool {
-			if !replyclassify.WorthModeling(replyclassify.Input{BodyText: msg.Snippet}) {
+			if !replyclassify.WorthModeling(replyclassify.Input{BodyText: msg.Snippet, VerificationText: msg.VerificationText}) {
 				return false
 			}
 			if prior, perr := s.campaignProgressRepo.GetLatestReplyClass(ctx, ctID, cID); perr == nil &&
 				prior != "" && prior != replyclassify.ClassUnknown {
-				return false
+				// A prior OOO or generic auto-reply on an earlier step must not suppress a later verification candidate.
+				sv, _ := replyclassify.VerificationOf(input)
+				if !sv.At || (prior != replyclassify.ClassOutOfOffice && prior != replyclassify.ClassAutoReply) {
+					return false
+				}
 			}
 			return true
 		}
@@ -1664,17 +1693,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 
 		replyResult := verdict
 		if replyResult.Class == "" {
-			replyResult = replyclassify.ClassifyGated(ctx, replyclassify.Input{
-				Headers: buildReplyHeaders(msg),
-				Subject: msg.Subject,
-				// The whole reply, so an opt-out past the preview is read.
-				BodyText: firstNonEmpty(msg.BodyText, msg.Snippet),
-				// The typed layer answers from the tagger's stored verdict for
-				// this message, so a reply is judged once.
-				OrganizationID: *account.OrganizationID,
-				MessageID:      msg.MessageID,
-				Languages:      settings.InboxTagging.Languages,
-			}, gate)
+			replyResult = replyclassify.ClassifyGated(ctx, input, gate)
 		}
 
 		// Always persist the classifier verdict so reply_* branches can route on
@@ -1682,11 +1701,27 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		// for every reply, so OOO/unsubscribe stay correct even when the gate
 		// skipped the model.
 		verdict = replyResult
-		_ = s.campaignProgressRepo.RecordReplyClassification(ctx, cID, ctID, sID, replyResult.Class, replyResult.Source, replyResult.Confidence)
+		if replyResult.Class == replyclassify.ClassSenderVerification {
+			// A gateway can answer for any To, CC or BCC recipient of the original send.
+			if !senderIsCopy && verificationForLead(sender, contactEmail, sendRecipients) {
+				if err := s.campaignProgressRepo.HoldForVerification(ctx, *account.OrganizationID, msg.ID, replyClaimToken, cID, ctID); err != nil {
+					return toErrx(err)
+				}
+			} else if s.uniboxRepo != nil {
+				if err := s.uniboxRepo.QueueSenderVerification(ctx, emailAccountID, msg.ID); err != nil {
+					return toErrx(err)
+				}
+			}
+		}
+		if err := s.campaignProgressRepo.RecordReplyClassification(ctx, cID, ctID, sID, replyResult.Class, replyResult.Source, replyResult.Confidence); err != nil {
+			return toErrx(err)
+		}
 		// The tagging verdict for this message was stored before this hook ran;
 		// copy a confident human-reply intent so reply_intent branches can route on
 		// it, ahead of the instant matcher below.
-		s.recordReplyIntent(ctx, *account.OrganizationID, msg.MessageID, replyResult.Class, cID, ctID, sID)
+		if replyResult.Class != replyclassify.ClassSenderVerification {
+			s.recordReplyIntent(ctx, *account.OrganizationID, msg.MessageID, replyResult.Class, cID, ctID, sID)
+		}
 
 		// OOO trap fix: only a HUMAN reply stamps replied_at. An auto_reply /
 		// out_of_office must NOT count as a reply, or it would (a) trip
@@ -1798,14 +1833,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	// address. The header and lexicon layers are free, so answer "is this a
 	// human" for every inbound message; only the model layer is worth gating.
 	if verdict.Class == "" {
-		verdict = replyclassify.ClassifyKnown(ctx, replyclassify.Input{
-			Headers:        buildReplyHeaders(msg),
-			Subject:        msg.Subject,
-			BodyText:       firstNonEmpty(msg.BodyText, msg.Snippet),
-			OrganizationID: *account.OrganizationID,
-			MessageID:      msg.MessageID,
-			Languages:      settings.InboxTagging.Languages,
-		})
+		verdict = replyclassify.ClassifyKnown(ctx, input)
 	}
 	if replyClaimToken == uuid.Nil && !replyClaimCompleted {
 		claimToken, err := s.campaignProgressRepo.ClaimIncomingReply(ctx, emailAccountID, msg.ID)
@@ -1908,6 +1936,9 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		"reply_class":   verdict.Class,
 		"classified_by": verdict.Source,
 	}
+	if verdict.Class == replyclassify.ClassSenderVerification && verdict.VerificationProvider != "" {
+		metadata["verification_provider"] = verdict.VerificationProvider
+	}
 	if msg.ID != uuid.Nil {
 		metadata["unibox_message_id"] = msg.ID.String()
 	}
@@ -1982,6 +2013,16 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 	if contactID != nil {
 		payload["contact_id"] = contactID.String()
 	}
+	if verdict.Class == replyclassify.ClassSenderVerification {
+		payload["reply_class"] = replyclassify.ClassSenderVerification
+		payload["unibox_message_id"] = msg.ID.String()
+		if verdict.VerificationProvider != "" {
+			payload["verification_provider"] = verdict.VerificationProvider
+		}
+		if verdict.VerificationURL != "" && (msg.BodyText != "" || msg.VerificationText != "") {
+			payload["verification_url"] = verdict.VerificationURL
+		}
+	}
 	addTagVerdict(payload, tagged)
 	s.emit(ctx, *account.OrganizationID, models.WebhookEventCampaignReplyReceived, payload)
 	if !models.IsAutomatedIntent(intent) && s.answersWorkspaceSend(ctx, msg, *account.OrganizationID) {
@@ -2012,7 +2053,9 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 			// through it rather than only the vacation-worded ones.
 			cat = models.NotifInboundOOO
 			title = "Out-of-office from " + sender
-			if intent == models.ReplyIntentAutomated {
+			if verdict.Class == replyclassify.ClassSenderVerification {
+				title = "Verification requested by " + sender
+			} else if intent == models.ReplyIntentAutomated {
 				title = "Automatic reply from " + sender
 			}
 			// Say what happened to their sequence, not only that mail arrived.

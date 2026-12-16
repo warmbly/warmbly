@@ -782,6 +782,18 @@ var InboundClassificationHeaders = []string{
 	"List-Id",
 	// The thread's ancestry, so a reply further down the thread still finds our send.
 	"References",
+	// Anti-spam challenge-response gateways (Mailinblack, Altospam, Boxbe, etc.)
+	// that hold outreach until the sender completes a one-time verification.
+	"X-Mailinblack",
+	"X-MIB",
+	"X-MIB-Id",
+	"X-Mailinblack-Id",
+	"X-Altospam",
+	"X-Boxbe-Notice",
+	"X-SpamArrest",
+	"X-Challenge-Response",
+	"X-Sender-Verification",
+	"X-TMDA",
 }
 
 // ContactsWithoutEmail lets a contact be created with a social handle and no email. It stays off until every

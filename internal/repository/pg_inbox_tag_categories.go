@@ -33,6 +33,7 @@ var tagColors = map[string]string{
 	"Bounced":         "#b91c1c",
 	"Out of office":   "#a16207",
 	"Auto-reply":      "#a16207",
+	"Verify sender":   "#a16207",
 	"Notification":    "#64748b",
 	"Action required": "#dc2626",
 	"Sales pitch":     "#7c3aed",

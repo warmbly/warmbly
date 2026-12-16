@@ -58,7 +58,7 @@ Auth: **Scope** `WEBHOOKS` · **Org permission** `manage_settings`.
     {
       "type": "campaign.reply_received",
       "category": "campaign",
-      "description": "A human reply lands for a campaign thread.",
+      "description": "A reply lands on a campaign thread, including auto-replies and sender verification notices.",
       "firehose": false,
       "deprecated": false
     },
@@ -360,6 +360,8 @@ There is no `version` field in the payload. If an event's payload ever changes i
 
 ### Reply received payload
 
+For a [sender verification request](../../guides/unibox.mdx#verify-a-sender), `inbox.email_received` can include `classification: "sender_verification"` from the offline detector. The campaign event uses `reply_class: "sender_verification"` with `intent: "automated"`. Its `unibox_message_id` identifies the same message as the inbox event's `message_id`. Use that ID to find the request in [the pending list](../endpoints.mdx#unibox). Both can include `verification_provider` and `verification_url` when available. Treat the URL as sensitive and untrusted. Do not fetch it automatically or log it.
+
 `campaign.reply_received` carries `contact_email`, `intent` and `confidence` (the reply classifier's verdict, the same one the campaign's reply counts show; the workspace keyword lists decide only a reply the classifier could not), `subject`, `snippet`, `action_taken`, `thread_id` and `email_account_id`. `contact_id` and `campaign_id` are optional, included only when the reply is linked to the corresponding contact or campaign. When [inbox tagging](../../guides/inbox-tagging.mdx) judged the message it also carries the stored verdict:
 
 ```json
@@ -513,7 +515,7 @@ The full catalog is available at `GET /webhooks/event-types`. Below is the compl
 | `campaign.email_opened` | A person opens a tracked email. The payload carries `origin` when the open said anything about itself: the mail client, app or webmail, device and location, as on a [contact timeline](./contacts.mdx#list-a-contacts-timeline) event. Automated opens (mail privacy proxies, fetches inside seconds of the send) do not fire it. | yes |
 | `campaign.email_clicked` | A person clicks a tracked link. The payload carries the `url`, the link's `link_label`, and `origin` with the device and browser the link opened in. Automated clicks (security gateways walking the links) do not fire it. | yes |
 | `campaign.email_bounced` | A campaign email bounces. | |
-| `campaign.reply_received` | A human reply lands for a campaign thread. | |
+| `campaign.reply_received` | A reply or automated notice lands for a campaign thread. | |
 | `campaign.unsubscribed` | A recipient opts out. `source` is `one_click` (the mail client's button), `link` (the link in the email), `reply` (a reply asking to stop) or `action` (a sequence's unsubscribe step). | |
 | `campaign.deliverability_warning` | The campaign's rolling bounce or complaint rate enters the early-warning band. | |
 | `campaign.action` | **Deprecated, never delivered.** It is only the trigger of automations a campaign step runs. | |

@@ -14,7 +14,7 @@ import type { SearchParams } from "@/lib/routerSearch";
 import { useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast/headless";
 import type Sequence from "@/lib/api/models/app/campaigns/sequences/Sequence";
-import type { SequenceBranch } from "@/lib/api/models/app/campaigns/sequences/Branching";
+import { isReplyBranchField, type SequenceBranch } from "@/lib/api/models/app/campaigns/sequences/Branching";
 import type { SequenceActionType } from "@/lib/api/models/app/campaigns/sequences/Action";
 import useSequences from "@/lib/api/hooks/app/campaigns/sequences/useSequences";
 import useCreateSequence from "@/lib/api/hooks/app/campaigns/sequences/useCreateSequence";
@@ -87,7 +87,6 @@ const MAX_STEPS = 50;
 const MAX_WAIT_DAYS = 60;
 const MOVE_PENDING = "Wait for the step move to finish, then try again.";
 const SEQ_KEY = (id: string) => ["campaigns", id, "sequences"] as const;
-const POSITIVE_REPLY_FIELDS = ["replied", "reply_positive", "reply_negative", "reply_neutral", "reply_automated"];
 
 // A path with a draft is a new condition not saved yet.
 type Selection = { kind: "entry" } | { kind: "review" } | { kind: "step"; id: string } | { kind: "path"; stepId: string; port: string; draft?: SequenceBranch } | null;
@@ -218,7 +217,7 @@ export default function CampaignFlow({ campaignId }: { campaignId: string }) {
     const layout = React.useMemo(() => layoutFlow(campaignSource(steps, sizeOf, note)), [steps, note]);
     const order = React.useMemo(() => layout.nodes.filter((n) => n.kind === "step").map((n) => n.ref), [layout]);
     const hasReplyBranch = React.useMemo(
-        () => steps.some((s) => (s.conditions?.branches ?? []).some((b) => (b.conditions ?? []).some((c) => POSITIVE_REPLY_FIELDS.includes(c.field)))),
+        () => steps.some((s) => (s.conditions?.branches ?? []).some((b) => (b.conditions ?? []).some((c) => c.field === "replied" || isReplyBranchField(c.field)))),
         [steps],
     );
 

@@ -395,13 +395,13 @@ function CampaignsSection({
                                 >
                                     {line.text}
                                 </span>
-                                {canWrite && s.hold ? (
+                                {canWrite && s.hold && s.hold.source !== "sender_verification" ? (
                                     <ResumeLeadButton
                                         campaignId={s.campaign_id}
                                         contactId={contactId}
                                         confirmText={s.hold.source === "cc" ? CC_RESUME_CONFIRM : undefined}
                                     />
-                                ) : canWrite && leadCanBePaused(s) ? (
+                                ) : canWrite && !s.hold && leadCanBePaused(s) ? (
                                     <PauseLeadButton
                                         campaign={{ id: s.campaign_id, name: s.campaign_name }}
                                         lead={{ id: contactId, name: contactName }}

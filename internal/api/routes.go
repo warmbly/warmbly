@@ -1353,6 +1353,8 @@ func Run(
 			unibox.Use(m.RateLimitMiddleware(models.RateLimitRead))
 			{
 				unibox.GET("", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxIncoming)
+				unibox.GET("/verifications", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.PendingSenderVerifications)
+				unibox.POST("/verifications/:id/resolve", m.RequireOrganization(), m.RequireAccess(models.PermAccessUnibox, models.APIPermWriteUnibox), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.ResolveSenderVerification)
 				unibox.GET("/count", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUnseenCount)
 				unibox.GET("/overview", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxOverview)
 				unibox.GET("/thread", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxThread)

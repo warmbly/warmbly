@@ -37,6 +37,26 @@ Reply in the thread. **From** starts on the mailbox that holds the message.
 
 </Steps>
 
+## Verify a sender
+
+A recipient's mail filter may hold a message until you confirm who sent it. Open **Unibox → Verify sender** (`/app/unibox/verifications`) to review pending notices across your accessible mailboxes, oldest first. Each row represents one message, even when several requests share a thread. Reading a notice leaves it in the queue.
+
+1. Expand the message and check the sender, recipient and destination. Treat every link as untrusted. Warmbly checks the URL format locally and cannot verify who controls the site.
+2. If you recognize the request, choose **Verify manually** and follow the instructions on the provider's site. Warmbly never opens the link for you. If there is no suitable link, review the original message.
+3. Return to Unibox and choose **Mark resolved** in the confirmation dialog after completing the request. Cancel if the provider did not accept it. You can also mark a false alarm resolved directly from the message. You need unrestricted inbox access and permission to manage campaigns. Opening the link alone leaves the request pending. The provider does not report success to Warmbly.
+
+The queue starts with new arrivals. Older messages can still show a manual link when opened. Warmbly uses message headers, sender addresses, unquoted wording and links. Technical signals can identify a request even in an unfamiliar language. Recognition is best effort. A brand name or a discussion about spam filters alone does not establish a request. The **Verify sender** label uses [automatic tagging](./inbox-tagging.mdx), but the queue also collects definite notices when tagging is off.
+
+### What happens to follow-ups
+
+A request linked to a campaign lead holds that lead in the campaign it answers. Other leads and campaigns continue. If a message went to several recipients and Warmbly cannot tell whose filter sent the request, the notice stays in the queue without pausing the primary lead. The same applies to a notice without a matching send.
+
+On a self-hosted instance, upgrade all consumers and schedulers before relying on holds. During a rolling upgrade or rollback, older consumers can miss new requests. With migration `000435` in place, the database still blocks new sends for existing holds, even if an older scheduler tries to send. Use an upgraded Unibox to resolve them.
+
+After the last pending request for the lead in that campaign clears, normal scheduling resumes. Other pauses, approvals, sending windows and suppression rules still apply. The hold depends on the stored notice, so retain it until review. Permanently deleting it removes its queue entry and the associated hold.
+
+A request does not count as a human reply for **Stop on reply** or **Replied**. The `reply_automated` branch covers automatic acknowledgements and out-of-office replies. Review verification requests in **Unibox → Verify sender**.
+
 ## Good to know
 
 - Verified warmup mail stays out of Unibox and does not raise the unread count.
@@ -152,6 +172,7 @@ The initial import that runs when a mailbox is first connected covers Inbox, Sen
 | Unread | At least one unread message |
 | Awaiting reply | You wrote last and they have not answered |
 | Agent drafts | Conversations where the [inbox agent](./inbox-agent.mdx) has a reply waiting for review |
+| [Verify sender](./unibox.mdx#verify-a-sender) | Pending requests, one row per message, oldest first |
 | Snoozed | Snoozed for later |
 | Scheduled | Sends queued from the workspace's mailboxes |
 

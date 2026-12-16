@@ -49,6 +49,15 @@ type EmailMessage struct { // used for sending to the user
 	// BodyPlain holds only the preview snippet. Clients show a notice instead
 	// of presenting a partial message as the whole thing.
 	BodyTruncated bool `json:"body_truncated"`
+
+	SenderVerification *SenderVerification `json:"sender_verification,omitempty"`
+}
+
+// SenderVerification describes a notice that requires manual review.
+type SenderVerification struct {
+	Pending  bool   `json:"pending"`
+	Provider string `json:"provider,omitempty"`
+	URL      string `json:"url,omitempty"`
 }
 
 // ForwardedMessage is a stored message as a forward carries it: the envelope
@@ -156,6 +165,10 @@ type EmailMessageStoreData struct {
 	SentDate       time.Time `json:"sent_date" avro:"sent_date"`
 	Snippet        string    `json:"snippet" avro:"snippet"`
 	Seen           bool      `json:"seen" avro:"seen"`
+	// VerificationPending is read locally for inbox detail and repair. Nil means unclassified.
+	VerificationPending *bool `json:"-" avro:"-"`
+	// The unquoted text with HTML actions retained for offline classification.
+	VerificationText string `json:"verification_text,omitempty" avro:"verification_text"`
 	// BodyText is a bounded plain-text rendering of the message, carried on the
 	// new-email event so the consumer can make the message findable by what it
 	// says. The full body goes to object storage, never here.
@@ -168,7 +181,7 @@ type EmailMessageStoreData struct {
 // and NUL, and an unlabelled 8-bit header or body carries both.
 func (e *EmailMessageStoreData) ValidText() {
 	for _, s := range []*string{&e.FolderPath, &e.Folder, &e.ProviderFolder, &e.ThreadID, &e.MessageID,
-		&e.GmailID, &e.ParentID, &e.Subject, &e.Snippet, &e.BodyText} {
+		&e.GmailID, &e.ParentID, &e.Subject, &e.Snippet, &e.BodyText, &e.VerificationText} {
 		*s = validText(*s)
 	}
 	for _, list := range [][]string{e.Flags, e.BCC, e.CC, e.FromAddr, e.InReplyTo, e.ReplyTo, e.ToAddr} {
@@ -513,8 +526,10 @@ type UniboxOverview struct {
 	// waiting for human review (M10).
 	AwaitingAgentDraft int64 `json:"awaiting_agent_draft"`
 	// Drafts counts each visible thread once across mailbox and pending agent drafts.
-	Drafts           int64 `json:"drafts"`
-	ScheduledPending int64 `json:"scheduled_pending"`
+	Drafts int64 `json:"drafts"`
+	// PendingVerifications counts unresolved sender verification notices across accessible mailboxes.
+	PendingVerifications int64 `json:"pending_verifications"`
+	ScheduledPending     int64 `json:"scheduled_pending"`
 	// ScheduledPendingMax is the hard cap on pending scheduled email
 	// tasks per workspace. The dashboard shows current/max so the user
 	// sees how close they are to the limit before hitting it.

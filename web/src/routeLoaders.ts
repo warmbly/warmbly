@@ -99,6 +99,7 @@ import { automationQuery } from "./lib/api/hooks/app/automations/useAutomation";
 import { integrationConnectionsQuery } from "./lib/api/hooks/app/integrations/useIntegrationConnections";
 import { integrationCatalogQuery } from "./lib/api/hooks/app/integrations/useIntegrationCatalog";
 import { auditLogsQuery } from "./lib/api/hooks/app/audit/useAuditLogs";
+import { verificationsQuery } from "./lib/api/hooks/app/unibox/verifications";
 import { uniboxOverviewQuery } from "./lib/api/hooks/app/unibox/useUniboxOverview";
 import { uniboxSearchQuery } from "./lib/api/hooks/app/unibox/useUniboxSearch";
 import { webhookDropsQuery, webhooksListQuery } from "./lib/api/hooks/app/webhooks/useWebhooks";
@@ -420,6 +421,7 @@ function uniboxFirstSearch(urlScope: string, ref: string | undefined): [UniboxSe
         case "today":
         case "week":
         case "scheduled":
+        case "verifications":
         case "tag":
         case "view":
             return null;
@@ -440,6 +442,7 @@ export const uniboxLoader = pageLoader((qc, { params, search }) => {
     const list = first ? uniboxSearchQuery(...first) : null;
     return [
         qc.getQueryData(uniboxOverviewQuery.queryKey) === undefined && qc.prefetchQuery(uniboxOverviewQuery),
+        params.scope === "verifications" && qc.getQueryData(verificationsQuery.queryKey) === undefined && qc.prefetchInfiniteQuery(verificationsQuery),
         social && qc.getQueryData(socialConversationsQuery().queryKey) === undefined && qc.prefetchInfiniteQuery(socialConversationsQuery()),
         !!list && qc.getQueryData(list.queryKey) === undefined && qc.prefetchInfiniteQuery(list),
     ];
