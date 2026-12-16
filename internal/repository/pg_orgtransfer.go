@@ -66,9 +66,8 @@ type OrgTransferRepository interface {
 
 	// ---- import ----
 
-	// CountExisting reports how many of the supplied primary-key values are
-	// already present, for the preflight report.
-	CountExisting(ctx context.Context, table string, pk []string, rows []json.RawMessage) (int64, error)
+	// CountExisting estimates matching rows for the import preview.
+	CountExisting(ctx context.Context, orgID uuid.UUID, table string, pk []string, rows []json.RawMessage) (int64, error)
 	// CountForeignRows counts rows whose primary key is already held by a row
 	// outside owner, or whose reference resolves to a row outside its
 	// target's owner. Every owner is a WHERE fragment with $1 the organization
@@ -440,13 +439,34 @@ func (r *orgTransferRepository) ArchiveMembers(ctx context.Context, orgID uuid.U
 
 // ---------- import ----------
 
-func (r *orgTransferRepository) CountExisting(ctx context.Context, table string, pk []string, rows []json.RawMessage) (int64, error) {
+// Independent inbox syncs can record the same event or suppression under different IDs.
+func importConflictKey(table string, pk []string) []string {
+	switch table {
+	case "contact_verification_evidence":
+		return []string{"contact_id", "kind", "ref"}
+	case "suppressed_recipients":
+		return []string{"organization_id", "email"}
+	}
+	return pk
+}
+
+func (r *orgTransferRepository) CountExisting(ctx context.Context, orgID uuid.UUID, table string, pk []string, rows []json.RawMessage) (int64, error) {
 	if len(pk) == 0 || len(rows) == 0 {
 		return 0, nil
 	}
 	payload, err := json.Marshal(rows)
 	if err != nil {
 		return 0, err
+	}
+	args := []any{payload}
+	match := matchClause(importConflictKey(table, pk))
+	switch table {
+	case "contact_verification_evidence":
+		match += ` AND e.contact_id IN (SELECT id FROM contacts WHERE organization_id=$2)`
+		args = append(args, orgID)
+	case "suppressed_recipients":
+		match = `e.organization_id=$2 AND e.email=c.email`
+		args = append(args, orgID)
 	}
 	// Compare the candidate keys against the live table by projecting both
 	// sides through the table's own row type, so a uuid in the archive matches
@@ -456,10 +476,10 @@ func (r *orgTransferRepository) CountExisting(ctx context.Context, table string,
 		  FROM jsonb_populate_recordset(NULL::public.` + quoteIdent(table) + `, $1::jsonb) AS c
 		 WHERE EXISTS (
 		       SELECT 1 FROM public.` + quoteIdent(table) + ` AS e
-		        WHERE ` + matchClause(pk) + `
+		        WHERE ` + match + `
 		 )`
 	var n int64
-	if err := r.DB.QueryRow(ctx, q, payload).Scan(&n); err != nil {
+	if err := r.DB.QueryRow(ctx, q, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count existing %s: %w", table, err)
 	}
 	return n, nil
@@ -601,6 +621,14 @@ func importSendOverwriteGuard(table string, indexed bool) string {
 func importSendColumnValue(table, column string, indexed bool) string {
 	value := "EXCLUDED." + quoteIdent(column)
 	switch table {
+	case "suppressed_recipients":
+		switch column {
+		case "kind":
+			return "dest.kind"
+		case "expires_at":
+			// A permanent suppression on either side stays permanent.
+			return `CASE WHEN dest.expires_at IS NULL OR EXCLUDED.expires_at IS NULL THEN NULL ELSE GREATEST(dest.expires_at,EXCLUDED.expires_at) END`
+		}
 	case "email_accounts":
 		switch column {
 		case "send_recovery_hold", "send_recovery_task_id", "send_recovery_reason", "send_recovery_probes", "send_recovery_probe_at":
@@ -670,8 +698,12 @@ func (r *orgTransferRepository) InsertBatch(
 	switch {
 	case conflict == models.OrgImportConflictOverwrite && len(pk) > 0:
 		sets := make([]string, 0, len(cols))
+		conflictKey := importConflictKey(table, pk)
 		key := make(map[string]bool, len(pk))
 		for _, c := range pk {
+			key[c] = true
+		}
+		for _, c := range conflictKey {
 			key[c] = true
 		}
 		for _, c := range cols {
@@ -687,7 +719,7 @@ func (r *orgTransferRepository) InsertBatch(
 			// Every column is part of the key, so there is nothing to update.
 			q += ` ON CONFLICT DO NOTHING`
 		} else {
-			q += ` ON CONFLICT (` + quoteIdents(pk) + `) DO UPDATE SET ` + strings.Join(sets, ", ")
+			q += ` ON CONFLICT (` + quoteIdents(conflictKey) + `) DO UPDATE SET ` + strings.Join(sets, ", ")
 			var conditions []string
 			if owner != "" {
 				// The owner sits in its own FROM, since here an unqualified column is ambiguous with EXCLUDED.

@@ -351,7 +351,7 @@ func (s *service) countConflicts(ctx context.Context, orgID uuid.UUID, t *Table,
 	if err != nil {
 		return 0, 0, err
 	}
-	existing, err := s.repo.CountExisting(ctx, t.Name, pk, rows)
+	existing, err := s.repo.CountExisting(ctx, orgID, t.Name, pk, rows)
 	if err != nil {
 		return 0, 0, err
 	}
