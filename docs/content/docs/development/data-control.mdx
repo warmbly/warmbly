@@ -66,7 +66,26 @@ By default the blob provider holds the full plain-text and HTML parts. With [`ME
 - `outbound_message_bodies` holds one payload per send reservation. Warmbly removes the payload when the attempt settles or the reservation ends. An uncertain outcome keeps its payload through reconciliation.
 - `mailbox_message_bodies` holds each synchronized copy separately from the inbox preview and searchable text. The backend saves it with the provider mapping and delivery event in one transaction. Finishing delivery leaves the original available for reading and forwarding. Removing an inbox row removes its Postgres body. Hidden and ignored copies remain protected during delivery and verification retries. The retention sweep removes unfiled originals after the mailbox's warmup mail retention period and the last pending retry.
 
-Back up the database, keys and blob store together, even after switching. There is no automatic copy of old objects or second copy of new originals in the other store. A [workspace archive](../guides/workspace-export-import.mdx) can carry visible Postgres originals in the Inbox group when you include credentials and supply an export passphrase. Pending delivery, hidden warmup copies and live worker dispatches stay on the source instance.
+Back up the database, keys and blob store together, even after switching. New Postgres bodies have no duplicate in the blob store. A [workspace archive](../guides/workspace-export-import.mdx) can carry visible Postgres originals in the Inbox group when you include credentials and supply an export passphrase. Pending delivery, hidden warmup copies, live dispatches and the copy queue stay on the source instance.
+
+### Copy existing inbox messages
+
+When you [enable Postgres storage](./configuration.mdx#switch-message-bodies-to-postgres), one backend automatically copies existing inbox originals from the filesystem or bucket. It validates each file, encrypts the original text and HTML under the workspace key and leaves the source file untouched. It never resends mail, calls an AI model or recreates missing originals from previews. Attachments, images, temporary unfiled copies and sends already in flight keep their existing storage and lifetimes.
+
+The backend processes up to 32 entries at a time and saves its place after each page. A restart or a change of leader resumes the scan. Messages that arrive as blobs during the switch or a pause join a local queue, even after the initial scan finishes. Switching the backend back to `blob` pauses the job. Keep enough space for both copies, database write-ahead logs and backups. Budget for one object read per original plus retries.
+
+Look for `mailbox body migration progress` in the backend logs. To check the scan and outstanding work, run these read-only queries on the primary database.
+
+```sql
+SELECT COALESCE((value->>'done')::boolean, false) AS scan_finished, updated_at
+FROM admin_settings WHERE key = 'unibox.mailbox_body_backfill';
+
+SELECT COALESCE(last_error, 'waiting') AS status, count(*) AS messages,
+       min(retry_at) AS next_attempt
+FROM mailbox_body_backfill GROUP BY last_error;
+```
+
+No checkpoint row means the copy has not started. A finished scan and an empty queue mean the job has caught up. For `missing` or `invalid`, restore a valid original at its previous location if one exists. Older messages may never have had a file. For `read` or `encryption`, check storage access or the workspace keys. Retries start after one minute and slow down to once every 30 days for missing or invalid files and once a day for other failures. Other messages keep moving. Removing an inbox row also removes its pending work.
 
 ## What is kept, and for how long
 

@@ -603,7 +603,7 @@ Writes one workspace to a single archive file: the organization, its members and
 It holds every mailbox password and refresh token in the workspace, protected only by the passphrase you type. Warmbly stores that passphrase nowhere, so losing it means exporting again, and anyone holding both the file and the passphrase can send mail as those mailboxes.
 </Callout>
 
-Without `--with-credentials` the credential fields travel empty and every mailbox arrives on the destination needing a reconnect. Inbox previews and searchable text still travel. To include original Postgres message bodies, select the Inbox group and use `--with-credentials`.
+Without `--with-credentials` the credential fields travel empty and every mailbox arrives on the destination needing a reconnect. Inbox previews and searchable text still travel. To include original Postgres message bodies, select the Inbox group and use `--with-credentials`. If you recently enabled Postgres storage, [check the copy progress](./data-control.mdx#copy-existing-inbox-messages) before exporting. Only originals already in Postgres are included.
 
 Progress goes to stderr and the archive to the file, so `--out -` streams cleanly:
 
@@ -632,7 +632,7 @@ Applies an archive to a workspace on this instance. It always prints what the ar
 
 Run it with `--dry-run` first. The report is the same preflight the dashboard shows, and it costs nothing. The admin panel offers the same import, preflight included, under **Instance > Transfers**.
 
-To restore original Postgres messages from a format 3 archive, complete the [Postgres storage rollout](./configuration.mdx#switch-message-bodies-to-postgres) on the destination. Run the upgraded CLI with `MESSAGE_BODY_STORE=postgres` and `--with-credentials`. If the destination still writes blobs, omit the Inbox group or import without credentials to leave the sealed originals out.
+To restore original Postgres messages from a format 3 archive, complete the [Postgres storage rollout](./configuration.mdx#switch-message-bodies-to-postgres) on the destination. Use the destination's own database, Redis cache and key provider. Run the upgraded CLI with `MESSAGE_BODY_STORE=postgres` and `--with-credentials`. If the destination still writes blobs, omit the Inbox group or import without credentials to leave the sealed originals out.
 
 The whole import runs in one transaction: if any part fails, nothing lands and the workspace is untouched. Members are matched to accounts on this instance by email address, and anyone without one has their rows reassigned to the workspace owner, named in the report before you commit. An archive carries no password material, so it can never create an account here.
 

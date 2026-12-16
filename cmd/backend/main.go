@@ -2553,6 +2553,9 @@ func main() {
 		// before bodies were indexed, so search covers the whole archive and not
 		// just new mail. Walks the table once, then returns.
 		elector.Go("unibox_body_backfill", uniboxService.StartBodyTextBackfill)
+		if config.PostgresMessageBodies() {
+			elector.Go("mailbox_body_backfill", uniboxService.StartMailboxBodyBackfill)
+		}
 
 		// Writes every active campaign's first-email AI copy ahead of its send, like a generated column.
 		if leadReviewService != nil {

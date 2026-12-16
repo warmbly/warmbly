@@ -390,7 +390,7 @@ An empty `CREDENTIALS_ENCRYPTION_KEY` does not fail at boot. It disables sealing
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
 | `BLOB_PROVIDER` | `filesystem`, `s3`, or `brokered` (hold no bucket credential and ask the control plane to sign each operation; the bytes still travel directly). A joining node is given `brokered` automatically wherever the instance runs `s3` | `filesystem` under compose, `s3` for a bare binary | yes |
-| `MESSAGE_BODY_STORE` | `blob` uses the configured blob provider. `postgres` stores new plain-text and HTML bodies in the primary database. See [the rollout order](#switch-message-bodies-to-postgres) | `blob` | yes |
+| `MESSAGE_BODY_STORE` | `blob` uses the configured blob provider. `postgres` stores new plain-text and HTML bodies in the primary database and automatically copies existing inbox originals. See [the rollout order](#switch-message-bodies-to-postgres) | `blob` | yes |
 | `BLOB_FS_ROOT` | Directory for file-backed bodies, attachments, avatars and email body images. The backend, the consumer and every worker on the host must share it | `/data/blobs` | yes |
 | `BLOB_BUCKET` | Bucket name when `BLOB_PROVIDER=s3` | unset | yes |
 | `BLOB_PUBLIC_BASE_URL` | Public base for the backend's `/public` route. Images placed in an email body are served from here, so it has to be an address a recipient's mail client can reach | derived | yes |
@@ -405,15 +405,17 @@ The attachment download proxy works with filesystem and S3-compatible stores and
 
 ### Switch message bodies to Postgres
 
-1. Leave `MESSAGE_BODY_STORE` unset or set to `blob`. Apply migration `000433` through the usual upgrade process. It adds empty tables and triggers without rewriting existing messages. Upgrade the backend, then consumers, workers and any separate `warmblyctl` used for workspace moves.
-2. Keep the default until every running service and every image you may roll back to can read both formats. Check database disk, write capacity and backup space. Keep the blob provider configured for earlier messages, attachments and images.
+1. Leave `MESSAGE_BODY_STORE` unset or set to `blob`. The hosted migration job or the default self-host backend startup applies migration `000433` automatically. It adds empty tables and triggers without copying messages. Upgrade the backend, then consumers, workers and any separate `warmblyctl` used for workspace moves.
+2. Keep the default until every running service and every image you may roll back to can read both formats. Check database disk, write capacity and backup space for both existing and incoming mail. Keep the blob provider configured for earlier messages, attachments and images.
 3. Set `MESSAGE_BODY_STORE=postgres` on the backend and consumers, then on workers. Restart each service and refresh the environment of joined nodes. Workers use the internal API and need no database credentials. Check that their heartbeats now advertise send protocol 3. Until then, sends to protocol 2 workers still use blobs.
 
-The switch affects new writes of every supported size. An upgraded worker that finds the Postgres arrival endpoint unavailable (HTTP 404 or 405) can store the body as a blob and request a durable receipt through the previous endpoint. A timeout, server error or missing receipt leaves the arrival unacknowledged. Existing objects stay in place and the inbox reads both stores.
+The elected backend starts the [background copy](./data-control.mdx#copy-existing-inbox-messages) automatically when it runs with `postgres`. No separate command is needed. The inbox reads both stores throughout. The copy leaves source objects in place.
+
+An upgraded worker that finds the Postgres arrival endpoint unavailable (HTTP 404 or 405) can store the body as a blob and request a durable receipt through the previous endpoint. A timeout, server error or missing receipt leaves the arrival unacknowledged.
 
 **Rolling back before activation.** If the database is clean at `000433` and you need to run the previous backend (v0.9.26), keep the upgraded Compose definition and set `DB_MIGRATIONS_ON_START=false` on that backend. Its startup migrator only knows versions through `000432`. With startup migrations disabled it checks that the database is ready and accepts the newer schema. If you use an older Compose file, pass the variable explicitly in the backend's `environment`. Restore the self-host default of `true` for the next upgrade unless you run a separate migration job. Never force a migration version or downgrade the schema.
 
-**Rolling back after activation.** Switch new writes back with `MESSAGE_BODY_STORE=blob` and restart the same services. This leaves existing Postgres bodies and queued references in place. Once you have written or imported any, keep a release that reads both formats, the schema, organization keys and blob store. v0.9.26 cannot read those originals. See [message storage and backups](./data-control.mdx#message-bodies).
+**Rolling back after activation.** Set `MESSAGE_BODY_STORE=blob` and restart the same services to pause copying and send new writes to the blob store. The checkpoint, pending work, Postgres bodies and queued references survive. Switching back to `postgres` resumes the copy. Keep a release that reads both formats, the schema, organization keys and blob store. v0.9.26 cannot read Postgres-only originals. See [message storage and backups](./data-control.mdx#message-bodies).
 
 ## Event bus
 
@@ -502,7 +504,7 @@ Upgrade the backend, realtime and dashboard images together to the same release;
 
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
-| `REDIS` | Redis connection string. Carries inline credentials, so it is never returned by any API | the compose redis | yes |
+| `REDIS` | Redis connection string. Give each independent Warmbly installation its own cache, including during workspace moves and restore rehearsals. Carries inline credentials, so it is never returned by any API | the compose redis | yes |
 | `REDIS_URL` | The realtime service's own name for the same instance | the compose redis | yes |
 
 Redis holds rate limit counters, the organization key cache, the realtime bridge and the first-run setup token. Flushing it on an unclaimed instance destroys the claim link along with every pending auth session.

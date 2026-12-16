@@ -18,7 +18,7 @@ func KMSProvider() string { return providerOr("KMS_PROVIDER", "aws") }
 // Default s3.
 func BlobProvider() string { return providerOr("BLOB_PROVIDER", "s3") }
 
-// PostgresMessageBodies controls new writes only. Both formats remain readable.
+// PostgresMessageBodies enables database writes and the inbox backfill. Both formats remain readable.
 func PostgresMessageBodies() bool { return providerOr("MESSAGE_BODY_STORE", "blob") == "postgres" }
 
 // EventBusProvider returns the selected event bus ("kafka" | "nats").

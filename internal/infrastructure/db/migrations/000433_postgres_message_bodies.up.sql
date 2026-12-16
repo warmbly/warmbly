@@ -27,6 +27,15 @@ CREATE INDEX mailbox_message_bodies_org ON mailbox_message_bodies(organization_i
 CREATE INDEX mailbox_message_bodies_sent ON mailbox_message_bodies(email_id, sent_digest) WHERE sent_digest IS NOT NULL;
 CREATE INDEX mailbox_message_bodies_unfiled ON mailbox_message_bodies(email_id, unfiled_since) WHERE unfiled_since IS NOT NULL;
 
+-- Late blob arrivals and retries. No body bytes or object keys.
+CREATE TABLE mailbox_body_backfill (
+    id uuid PRIMARY KEY REFERENCES unibox_emails(id) ON DELETE CASCADE,
+    retry_at timestamptz NOT NULL DEFAULT now(),
+    attempts integer NOT NULL DEFAULT 0,
+    last_error text CHECK (last_error IN ('missing', 'invalid', 'read', 'encryption'))
+);
+CREATE INDEX mailbox_body_backfill_due ON mailbox_body_backfill(retry_at, id);
+
 -- Release only the settled reservation. Unknown outcomes keep their payload through reconciliation.
 CREATE FUNCTION retire_outbound_message_body() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -52,6 +61,10 @@ BEGIN
         FROM email_accounts a
         WHERE b.email_id = NEW.email_id AND b.id = NEW.id
           AND a.id = b.email_id AND a.organization_id = b.organization_id;
+        -- A legacy arrival can land behind the migration cursor during a rolling upgrade.
+        IF NOT FOUND AND EXISTS (SELECT 1 FROM admin_settings WHERE key = 'unibox.mailbox_body_backfill') THEN
+            INSERT INTO mailbox_body_backfill(id) VALUES (NEW.id) ON CONFLICT DO NOTHING;
+        END IF;
     ELSE
         DELETE FROM mailbox_message_bodies b USING email_accounts a
         WHERE b.email_id = OLD.email_id AND b.id = OLD.id

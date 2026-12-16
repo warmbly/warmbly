@@ -171,7 +171,9 @@ switches. Put passwords, tokens, encryption material and credential-bearing
 connection strings in Secrets Manager. Reference both stores from ECS task
 definitions. Running tasks must be replaced to pick up updated injected values.
 
-For [Postgres message bodies](./configuration.mdx#switch-message-bodies-to-postgres), leave `MESSAGE_BODY_STORE` unset through the upgrade and the previous release's rollback window. Once every reader and rollback image supports both stores, set it to `postgres` in the backend and consumer entries of `service_configuration`. Replace the tasks and refresh worker environments from the upgraded backend. Check for send protocol 3 on worker heartbeats after the refresh. Keep the bucket and its permissions for files and previously stored mail.
+For [Postgres message bodies](./configuration.mdx#switch-message-bodies-to-postgres), leave `MESSAGE_BODY_STORE` unset through the upgrade and the previous release's rollback window. Once every reader and rollback image supports both stores, set it to `postgres` in the backend and consumer entries of `service_configuration`. Replace the tasks and refresh worker environments from the upgraded backend. Check for send protocol 3 on worker heartbeats after the refresh.
+
+The migration task prepares the schema. The elected backend [copies existing inbox bodies](./data-control.mdx#copy-existing-inbox-messages) from S3 in the background after activation. Allow for S3 reads, Postgres disk growth, write-ahead logs and backups. Keep the bucket and its permissions for source objects, attachments and images.
 
 The foundation also creates a separate rotation secret. It holds the state of a
 [key rotation](#rotate-keys) in progress, including the pending and previous

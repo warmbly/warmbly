@@ -97,6 +97,7 @@ type UniboxService interface {
 	// before bodies were indexed. Runs until the archive is caught up, then
 	// returns; blocking, so callers run it in a goroutine.
 	StartBodyTextBackfill(ctx context.Context)
+	StartMailboxBodyBackfill(ctx context.Context)
 
 	// WireProviderRelay attaches the worker bus, after which a read/unread
 	// change or a filing made here is carried out to the mailbox provider too.

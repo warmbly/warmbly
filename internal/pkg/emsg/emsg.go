@@ -150,6 +150,11 @@ func (b *EmailBlob) EncodeBinary() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// MaxMailboxBodySize includes the header and both length-prefixed text parts.
+func MaxMailboxBodySize(maxPart int) int64 {
+	return int64(len(Magic)+1+4) + 2*(4+int64(maxPart))
+}
+
 // ValidateMailboxBody accepts exactly the two bounded text sections exported for a mailbox.
 func ValidateMailboxBody(data []byte, maxPart int) error {
 	invalid := errors.New("invalid mailbox body")
