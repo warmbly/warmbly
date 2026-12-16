@@ -80,7 +80,7 @@ The summary shows what is due today and what you pay each month after it, line b
 
 A domain is registered for its extension's shortest term, which is one year for most and two for some, such as `.ai`. Search shows the term next to the price, the price covers the whole term, and the renewal price is per year after it. Privacy is turned on wherever the extension allows it, so your contact details are not published in the public registration record. Premium names, which a registry prices above its standard rate, are not offered.
 
-Each domain uses one mail provider. To have both Google and Microsoft mailboxes, buy them on separate domains. You can add more mailboxes to a domain you already bought later, up to 5 on that domain, and nothing is charged for the domain again.
+Each domain uses one mail provider. To have both Google and Microsoft mailboxes, buy them on separate domains, or put one set on a [subdomain](#mailboxes-on-a-subdomain), which costs nothing beyond its mailboxes. You can add more mailboxes to a domain you already bought later, up to 5 on that domain, and nothing is charged for the domain again.
 
 </Fold>
 
@@ -144,6 +144,26 @@ If the nameservers or records later change so they no longer point at Warmbly, t
 To stop using a connected domain, choose **Remove domain** on its page. Cancel its mailboxes first; a domain that still has mailboxes cannot be removed. Removing it stops Warmbly looking after its records, and the domain stays registered where it is. A domain you bought here leaves by [transfer](#taking-a-domain-elsewhere) instead.
 
 A domain that another workspace bought or is already connecting cannot be added, and neither can one already in your workspace; the message says which.
+
+</Fold>
+
+<Fold>
+
+## Mailboxes on a subdomain
+
+A subdomain such as `sales.acme.com` can take mailboxes of its own, so its outreach builds a reputation apart from the domain it sits under. In your order, choose **Add a subdomain** on a domain's card and type the part before the dot, such as `sales`. The subdomain gets its own card, with mailboxes for your senders like any other domain.
+
+- **Nothing to register.** A subdomain costs nothing beyond its mailboxes, and it has no renewal, website forward or transfer of its own.
+- **Its own account.** It gets its own Google Workspace or Microsoft 365 account, separate from any mailboxes on the domain above it. Each subdomain uses one mail provider, chosen on its card.
+- **One level down.** `sales.acme.com` works; `a.sales.acme.com` does not. `www` and `autodiscover` are kept for the website and mail setup.
+- **Under a domain in the order or in your workspace.** The domain above it can be one you are buying in the same order, one you bought here, or one you connected that is active. Removing a domain you are buying from the order removes its subdomains too.
+
+Its records live in the DNS of the domain above it, under the subdomain's name, next to that domain's own records:
+
+- When Warmbly holds that DNS (a domain bought here or connected by nameservers) or writes it through your Cloudflare account, Warmbly adds and keeps the subdomain's records itself.
+- When you add that domain's records by hand, you add the subdomain's too. Its page lists them as named in the DNS of the domain above it (`sales`, `_dmarc.sales`), and Warmbly checks them and emails you what is still missing, as for [records added by hand](#records-added-by-hand).
+
+A record on the domain above it that would clash with the subdomain's mail is refused, and one already there is listed on the subdomain as in the way. A domain whose mail provider hosts its DNS cannot take subdomains. To remove a subdomain, cancel its mailboxes, then choose **Remove domain** on its page. The domain above it cannot be removed while it has subdomains.
 
 </Fold>
 

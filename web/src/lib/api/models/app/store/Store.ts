@@ -201,7 +201,8 @@ export interface RecordsCheck {
 }
 
 export interface DomainConnection {
-    method: ConnectMethod;
+    /** How it was connected; "subdomain" when its records live in its parent's DNS. */
+    method: ConnectMethod | "subdomain";
     status: ConnectionStatus | string;
     /** A pending connection expires 48 hours after it was made. */
     expires_at: Date | string | null;
@@ -263,6 +264,8 @@ export interface StoreDomain {
     /** The pair the domain should be delegated to. */
     nameservers: string[];
     connection: DomainConnection | null;
+    /** A subdomain's parent, whose DNS holds its records; null or absent for any other domain. */
+    parent_domain?: string | null;
     dns_conflicts: DnsConflict[];
     owner_verification: { status: "pending" | "verified" | string; email: string; deadline: Date | string | null } | null;
     transfer: { status: "requested" | string; requested_at: Date | string; auto_approve_at: Date | string | null } | null;

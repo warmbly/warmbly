@@ -105,7 +105,7 @@ func stateConflict(op string) *errx.Error {
 	case strings.HasPrefix(op, "dns."):
 		return errx.NewWithIdentifier(errx.Conflict, CodeDNSNotHosted, "This domain's DNS is at its own provider. Change the record there.")
 	case op == "domain.remove":
-		return errx.NewWithIdentifier(errx.Conflict, CodeDomainInUse, "This domain still has mailboxes. Cancel them before removing it.")
+		return errx.NewWithIdentifier(errx.Conflict, CodeDomainInUse, "This domain still has mailboxes or subdomains. Cancel the mailboxes and remove the subdomains first.")
 	case op == "mailbox.resume":
 		return errx.NewWithIdentifier(errx.Conflict, CodeMailboxNotCancellable, "This mailbox's cancellation already took effect.")
 	case op == "mailbox.cancel":
