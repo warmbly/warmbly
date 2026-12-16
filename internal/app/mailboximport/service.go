@@ -1071,6 +1071,8 @@ type ListRow struct {
 	VendorConnectionID *uuid.UUID
 	VendorMailboxID    string
 	VendorProvider     string
+	// VendorBrokered connects through tokens the vendor mints, never through credentials.
+	VendorBrokered bool
 }
 
 // ListInput is an import of picked mailboxes rather than a file.
@@ -1130,6 +1132,7 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 			p := payload{
 				Name: strings.TrimSpace(r.Name), NameGiven: strings.TrimSpace(r.Name) != "",
 				GrantID: r.GrantID, VendorConnectionID: r.VendorConnectionID, VendorMailboxID: r.VendorMailboxID, VendorProvider: r.VendorProvider,
+				VendorBrokered: r.VendorBrokered,
 			}
 			if p.Name == "" {
 				p.Name = nameFromEmail(email)
@@ -1139,6 +1142,10 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 				p.MailHost, p.AuthMethod = "google_workspace", models.MailAuthDelegated
 			case r.GrantID != nil:
 				p.MailHost, p.AuthMethod = "microsoft365", models.MailAuthDelegated
+			case r.VendorBrokered && r.VendorProvider == models.GrantProviderGoogle:
+				p.MailHost = "google_workspace"
+			case r.VendorBrokered:
+				p.MailHost = "microsoft365"
 			}
 			ins.MailHost = p.MailHost
 			p.TrackingDomain, p.RedirectURL = domainChoices(in.Options, ins.Domain)

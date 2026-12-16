@@ -9,11 +9,11 @@ Every endpoint in this group requires both **Scope** `API_KEYS` (for API-key cal
 
 ## The permission bitmask
 
-A key's `permissions` field is a `uint64` bitmask. Each grant is a single bit, and a key is allowed to perform a request only when its mask contains every bit the route requires. Combine bits with bitwise OR. The full list of bit names and values, along with the `read_only` and `full_access` presets, is available from the [permissions endpoint](#list-available-permissions) below and documented in [API permissions](/api/permissions/). Unknown bits are rejected on create so a stale client cannot accidentally grant a future scope.
+A key's `permissions` field is a `uint64` bitmask. Each grant is a single bit, and a key is allowed to perform a request only when its mask contains every bit the route requires. Combine bits with bitwise OR. The full list of bit names and values, along with the `read_only` and `full_access` presets, is available from the [permissions endpoint](#list-available-permissions) below and documented in [API permissions](../permissions.mdx). Unknown bits are rejected on create so a stale client cannot accidentally grant a future scope.
 
 ## The plaintext secret is shown once
 
-When you create a key, the response includes a `secret` field containing the full plaintext key. This is the only time the secret is ever returned. Warmbly stores only a hash plus a short prefix and suffix for display, so the plaintext cannot be recovered later. Capture it at creation time and store it securely. If it is lost, revoke the key and create a new one. See [Authentication](/api/authentication/) for how to present the key on requests.
+When you create a key, the response includes a `secret` field containing the full plaintext key. This is the only time the secret is ever returned. Warmbly stores only a hash plus a short prefix and suffix for display, so the plaintext cannot be recovered later. Capture it at creation time and store it securely. If it is lost, revoke the key and create a new one. See [Authentication](../authentication.mdx) for how to present the key on requests.
 
 ## List API keys
 
@@ -120,7 +120,7 @@ Auth: **Scope** `API_KEYS` · **Org permission** `manage_api_keys`
 }
 ```
 
-This endpoint mutates state and supports [`Idempotency-Key`](/api/authentication/) for safe retries.
+This endpoint mutates state and supports [`Idempotency-Key`](../authentication.mdx) for safe retries.
 
 ## List available permissions
 
@@ -410,4 +410,4 @@ All endpoints use the shared error envelope with stable `code` and `request_id` 
 - `404` when the `:id` path value is not a valid UUID or the key does not belong to the organization.
 - `409` when deleting a key that can still authenticate. Revoke it first.
 
-See [Error codes](/api/error-codes/) for the full list.
+See [Error codes](../error-codes.mdx) for the full list.

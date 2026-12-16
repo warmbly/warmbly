@@ -45,7 +45,7 @@ describe("refusedRegistrantFields", () => {
     });
 
     it("falls back to the comma list in reason", () => {
-        expect(refusedRegistrantFields({ status: 400, code: "contact_invalid", error: "x", message: "x", reason: "email,postal_code" })).toEqual(["email", "postal_code"]);
+        expect(refusedRegistrantFields({ status: 400, code: "contact_invalid", error: "x", message: "x", reason: "city,postal_code" })).toEqual(["city", "postal_code"]);
     });
 
     it("is empty for another code", () => {

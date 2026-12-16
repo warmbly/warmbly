@@ -26,6 +26,8 @@ type domainDetails struct {
 	Conflicts         []graphkit.DNSConflict `json:"conflicts"`
 	OwnerVerification *OwnerVerification     `json:"owner_verification"`
 	Transfer          *TransferRequest       `json:"transfer"`
+	// Parent is a subdomain's parent domain; "" for any other domain.
+	Parent string `json:"parent,omitempty"`
 }
 
 func detailsOf(d *graphkit.Domain) domainDetails {
@@ -33,9 +35,12 @@ func detailsOf(d *graphkit.Domain) domainDetails {
 	if out.ForwardingStatus == "" {
 		out.ForwardingStatus = "none"
 	}
+	if d.ParentDomain != nil {
+		out.Parent = *d.ParentDomain
+	}
 	if !d.Registered() {
 		method := d.Connection
-		if method != graphkit.ConnectionNameservers && method != graphkit.ConnectionCloudflare {
+		if method != graphkit.ConnectionNameservers && method != graphkit.ConnectionCloudflare && method != graphkit.ConnectionSubdomain {
 			method = graphkit.ConnectionManual
 		}
 		out.Connection = &DomainConnection{Method: method, Status: d.ConnectionStatus, ExpiresAt: d.ConnectionExpiresAt,
@@ -122,6 +127,10 @@ func domainView(d *models.StoreDomain) Domain {
 			out.ForwardingStatus = det.ForwardingStatus
 		}
 		out.Connection, out.OwnerVerification, out.Transfer = det.Connection, det.OwnerVerification, det.Transfer
+		if det.Parent != "" {
+			parent := det.Parent
+			out.ParentDomain = &parent
+		}
 		for _, c := range det.Conflicts {
 			v := DNSConflict{Type: c.Type, Name: c.Name, Content: c.Content}
 			if c.RecordID != nil && *c.RecordID != "" {

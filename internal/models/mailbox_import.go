@@ -416,6 +416,10 @@ type VendorConnection struct {
 	Mailboxes      int        `json:"mailboxes"`
 	// AgencyConnectionID names the agency's account this connection was made from; only agency staff use it.
 	AgencyConnectionID *uuid.UUID `json:"agency_connection_id,omitempty"`
+	// AutoAdd imports the connection's new mailboxes as they appear; only a linked GraphKit workspace offers it.
+	AutoAdd bool `json:"auto_add"`
+	// CreatedBy is who connected it; an automatic import runs as them.
+	CreatedBy *uuid.UUID `json:"-"`
 	// Credentials is the sealed field map; never serialized.
 	Credentials string `json:"-"`
 }
@@ -454,15 +458,19 @@ type AgencyVendorAccountClient struct {
 
 // VendorMailbox is one mailbox in a vendor account, as the picker shows it.
 type VendorMailbox struct {
-	ID        string     `json:"id"`
-	Email     string     `json:"email"`
-	Name      string     `json:"name"`
-	Domain    string     `json:"domain"`
-	Provider  string     `json:"provider"`
-	Status    string     `json:"status"`
-	Workspace string     `json:"workspace,omitempty"`
-	Connected bool       `json:"connected"`
-	AccountID *uuid.UUID `json:"email_account_id,omitempty"`
+	ID        string `json:"id"`
+	Email     string `json:"email"`
+	Name      string `json:"name"`
+	Domain    string `json:"domain"`
+	Provider  string `json:"provider"`
+	Status    string `json:"status"`
+	Workspace string `json:"workspace,omitempty"`
+	// Admin is the domain's administrator mailbox, where the vendor says.
+	Admin bool `json:"admin,omitempty"`
+	// Authorizing is a mailbox the vendor is still authorizing Warmbly on; it connects once that is done.
+	Authorizing bool       `json:"authorizing,omitempty"`
+	Connected   bool       `json:"connected"`
+	AccountID   *uuid.UUID `json:"email_account_id,omitempty"`
 }
 
 // SendingDomain is one domain the workspace sends from, with what makes it look like a real business.

@@ -49,7 +49,7 @@ const COPY: Record<string, string> = {
     plan_required: "Buying domains and mailboxes needs a Warmbly plan. Choose a plan to continue.",
     domain_registered_elsewhere: "This domain is registered elsewhere, so renewals and transfers happen at its registrar.",
     domain_registered_here: "This domain was bought through Warmbly. Transfer it out instead of removing it.",
-    domain_in_use: "This domain still has mailboxes. Cancel them first, then remove the domain.",
+    domain_in_use: "This domain still has mailboxes or subdomains. Cancel the mailboxes and remove the subdomains first.",
     dns_record_managed: "Warmbly keeps that record for mail delivery, so it cannot be changed.",
     dns_record_conflict: "That record clashes with one mail needs. Remove or change the clashing record first.",
     dns_record_invalid: "That record is not valid. Check the name and the value.",

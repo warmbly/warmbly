@@ -22,7 +22,7 @@ func checkStorePurchases(ctx context.Context, d Deps, _ Input) *Finding {
 	}
 	return result(CategoryData, SeverityError, "Purchases are live but GraphKit is not configured",
 		fmt.Sprintf("%s and %s bought here are still live. Renewals, monthly billing and Google mailbox connections are paused until GraphKit is configured. "+
-			"Add the GraphKit API key under Setup and health > Integrations, or set GRAPHKIT_API_KEY.", plural(mailboxes, "mailbox", "mailboxes"), plural(domains, "domain", "domains")),
+			"Connect GraphKit under Setup and health > Integrations, or set GRAPHKIT_API_KEY.", plural(mailboxes, "mailbox", "mailboxes"), plural(domains, "domain", "domains")),
 		docsStore)
 }
 

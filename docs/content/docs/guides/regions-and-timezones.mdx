@@ -11,7 +11,7 @@ Warmbly works out where each contact is from the data you already have: the time
 
 <Step>
 
-Import your contacts with whatever location columns your export has. `Country`, `State`, `City`, `Location` and `Time Zone` are kept automatically; see [importing](/guides/contacts-crm/#mapping-into-your-custom-fields).
+Import your contacts with whatever location columns your export has. `Country`, `State`, `City`, `Location` and `Time Zone` are kept automatically; see [importing](./contacts-crm.mdx#mapping-into-your-custom-fields).
 
 </Step>
 
@@ -88,7 +88,7 @@ The segment editor's **Location** group has four fields:
 | Timezone | Any timezone, searchable by city or country |
 | Location known | Whether anything on the record places the contact |
 
-**Split by region** on a segment page creates one segment per world region from the segment's members, plus one for members with no known region if you tick it, so every member lands in exactly one. Each shows its count before you create it, and each is a live segment: a contact whose location changes moves to the right one. See [segments](/guides/segments/).
+**Split by region** on a segment page creates one segment per world region from the segment's members, plus one for members with no known region if you tick it, so every member lands in exactly one. Each shows its count before you create it, and each is a live segment: a contact whose location changes moves to the right one. See [segments](./segments.mdx).
 
 </Fold>
 
@@ -98,9 +98,9 @@ The segment editor's **Location** group has four fields:
 
 A campaign's schedule is read either on the campaign's timezone (the default) or on each lead's own. In local-time mode one campaign covers every region: a weekday `9-5` window reaches each lead between 9 and 5 where they are, and while one lead waits for their morning the campaign keeps sending to the leads whose day is open.
 
-**Where your leads are** on the Schedule tab counts the campaign's leads by timezone, shows the time it is there now, and in campaign-timezone mode shows where today's window lands on their clock, which is the quickest way to see that a New York schedule reaches Tokyo overnight. Leads with no location are counted separately, with the timezone they will be sent on. See [scheduling](/guides/campaigns/#sending-in-each-leads-local-time).
+**Where your leads are** on the Schedule tab counts the campaign's leads by timezone, shows the time it is there now, and in campaign-timezone mode shows where today's window lands on their clock, which is the quickest way to see that a New York schedule reaches Tokyo overnight. Leads with no location are counted separately, with the timezone they will be sent on. See [scheduling](./campaigns.mdx#sending-in-each-leads-local-time).
 
-The workspace's [send-time optimization](/guides/sending-behavior/#sending-in-the-recipients-timezone) uses the same location to hold sends for preferred delivery hours, and works with either mode.
+The workspace's [send-time optimization](./sending-behavior.mdx#sending-in-the-recipients-timezone) uses the same location to hold sends for preferred delivery hours, and works with either mode.
 
 </Fold>
 
@@ -108,7 +108,7 @@ The workspace's [send-time optimization](/guides/sending-behavior/#sending-in-th
 
 ## Mailboxes for a region
 
-A mailbox's timezone decides its day: when it warms up, when its [working hours](/guides/sending-behavior/) run, and its `8am` to `8pm` sending band. Set it per mailbox on the **Settings** tab of its drawer, for many at once under **Settings > Profile > Timezones**, or with a `timezone` column in a [mailbox import](/guides/mailbox-import/). A mailbox with no timezone follows the workspace's.
+A mailbox's timezone decides its day: when it warms up, when its [working hours](./sending-behavior.mdx) run, and its `8am` to `8pm` sending band. Set it per mailbox on the **Settings** tab of its drawer, for many at once under **Settings > Profile > Timezones**, or with a `timezone` column in a [mailbox import](./mailbox-import.mdx). A mailbox with no timezone follows the workspace's.
 
 A campaign in local-time mode still respects every mailbox's hours. A lead whose working day never overlaps any of the campaign's mailboxes waits until one can reach them, so for a region far from your team, add mailboxes set to that region's timezone, or give the region its own campaign with those mailboxes as senders.
 
@@ -118,8 +118,8 @@ A campaign in local-time mode still respects every mailbox's hours. A lead whose
 
 ## Exports, imports and the API
 
-A [workspace export](/guides/workspace-export-import/) carries the contact fields location is read from; the destination works location out again on arrival.
+A [workspace export](./workspace-export-import.mdx) carries the contact fields location is read from; the destination works location out again on arrival.
 
-In the API, a campaign's `timezone_mode` is `campaign` or `recipient`, and `GET /campaigns/:id/lead-timezones` returns its leads by timezone. Segment conditions take the fields `world_region`, `country`, `timezone` and `location_known`. See [campaigns](/api/reference/campaigns/) and [segments](/api/reference/contacts/#segments).
+In the API, a campaign's `timezone_mode` is `campaign` or `recipient`, and `GET /campaigns/:id/lead-timezones` returns its leads by timezone. Segment conditions take the fields `world_region`, `country`, `timezone` and `location_known`. See [campaigns](../api/reference/campaigns.mdx) and [segments](../api/reference/contacts.mdx#segments).
 
 </Fold>

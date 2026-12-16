@@ -145,7 +145,9 @@ type StoreMailbox struct {
 	// ActionRequired is the step only a person can take before the mailbox connects (ActionMicrosoftConsent), nil when none.
 	ActionRequired *string
 	// ActionReason is why it fell to a person: what stopped the automatic approval (ConsentReason*), nil when unknown.
-	ActionReason     *string
+	ActionReason *string
+	// FailureReason is why a failed mailbox failed, when the provider said (StoreFailureDomainInUse), nil otherwise.
+	FailureReason    *string
 	BillingFailures  int
 	PendingChargeKey *string
 	// PendingChargeMicros is what the pending charge takes for this mailbox, fixed when it was reserved.

@@ -45,13 +45,13 @@ Remie is Warmbly's AI assistant: a chat panel in the dashboard that reads across
 
 Open Remie from the blue blob in the top bar or `Cmd/Ctrl + I`. The panel follows you between pages.
 
-The same assistant also answers in Slack, when you mention `@Warmbly` or message it. See [Slack](/guides/slack/#the-assistant).
+The same assistant also answers in Slack, when you mention `@Warmbly` or message it. See [Slack](./slack.mdx#the-assistant).
 
 <Callout type="info" title="What it can and cannot do">
 Remie acts as you: only what your role allows, only in your workspace, never another organization's data. Every change asks first. **Sending, starting things that send, and changing who has access are never auto-approved**, even with "Always allow" on.
 </Callout>
 
-Remie needs a paid plan; a free trial has no AI allowance and the AI surfaces stay locked. Beyond that, access is the **Use AI** role permission (on for admins and managers, off for viewers); without it Remie and AI drafting are hidden. Admins can cap per-member spend by day, week, or month. See [Balance and usage](/guides/ai-credits/) and [Team and roles](/guides/team-roles/).
+Remie needs a paid plan; a free trial has no AI allowance and the AI surfaces stay locked. Beyond that, access is the **Use AI** role permission (on for admins and managers, off for viewers); without it Remie and AI drafting are hidden. Admins can cap per-member spend by day, week, or month. See [Balance and usage](./ai-credits.mdx) and [Team and roles](./team-roles.mdx).
 
 </Fold>
 
@@ -82,7 +82,7 @@ Docked, the panel resizes by dragging its inner edge, which also takes the keybo
 
 ## Suggestions and tips
 
-Remie reads what the [Advisor](/guides/advisor/) measures in your workspace and suggests fixes for it, never generic prompts. An empty conversation lists them under **Suggested for you**, one line per kind of problem ("3 new mailboxes are sending at full volume"). Choosing one asks Remie to fix it: it checks the current state, proposes the smallest change, and shows each one as an approval card first.
+Remie reads what the [Advisor](./advisor.mdx) measures in your workspace and suggests fixes for it, never generic prompts. An empty conversation lists them under **Suggested for you**, one line per kind of problem ("3 new mailboxes are sending at full volume"). Choosing one asks Remie to fix it: it checks the current state, proposes the smallest change, and shows each one as an approval card first.
 
 Now and then Remie also offers one of these in a small bubble under the blob in the top bar, with **Fix with Remie** and **Not now**. Tips are deliberately rare so they stay worth reading:
 
@@ -111,10 +111,10 @@ These preferences are yours alone, kept in your browser for each workspace.
 - Run the CRM end to end: deals, tasks, notes, pipelines, stages
 - Read and manage automations, including enabling one
 - Manage the team, workspace and voice settings, plan and limits, API keys, and webhooks
-- List connected integrations, give you a link to connect one, and set up [Slack](/guides/slack/): notification channels, the inbox channel, and where the assistant answers
+- List connected integrations, give you a link to connect one, and set up [Slack](./slack.mdx): notification channels, the inbox channel, and where the assistant answers
 - Search the web and read a public page
 - Explain how a feature works from these docs, with a link to the page it read
-- Reach anything else your role allows through the [Warmbly API](/api/), described below
+- Reach anything else your role allows through the [Warmbly API](../api/index.mdx), described below
 
 It knows what page you are on, so "summarize this campaign" and "draft a reply here" resolve correctly.
 
@@ -122,9 +122,9 @@ Remie keeps a core set of tools in view and finds the rest on demand by searchin
 
 ### Everything else, through the API
 
-When no dedicated tool covers a request (reply templates, A/B variants, sending domains, lead searches, imports, integration settings and so on), Remie looks up the matching [API endpoint](/api/), reads its documentation, and calls it as you. The call goes through the same checks as the dashboard: your role's permissions, your workspace, your rate limits. Reads run on their own; every change asks, and **Always allow** is never offered for it.
+When no dedicated tool covers a request (reply templates, A/B variants, sending domains, lead searches, imports, integration settings and so on), Remie looks up the matching [API endpoint](../api/index.mdx), reads its documentation, and calls it as you. The call goes through the same checks as the dashboard: your role's permissions, your workspace, your rate limits. Reads run on their own; every change asks, and **Always allow** is never offered for it.
 
-Some things stay out of reach on purpose. Remie cannot send mail, start a campaign or run a placement test this way (each has its own tool, which shows you exactly what goes out), approve leads waiting for [review](/guides/campaigns/#review-before-sending) or turn review off (do that on an email step's **Review** tab under **Steps**, or, when no step sends an email, from the waiting leads' **Review** panel on **Steps**), sign in or change account security, manage API keys, webhooks or OAuth apps, upload files, or enter a credential such as a password or API key, which belongs in the dashboard where it is sealed. Fields that hold a credential are withheld from anything Remie reads.
+Some things stay out of reach on purpose. Remie cannot send mail, start a campaign or run a placement test this way (each has its own tool, which shows you exactly what goes out), approve leads waiting for [review](./campaigns.mdx#review-before-sending) or turn review off (do that on an email step's **Review** tab under **Steps**, or, when no step sends an email, from the waiting leads' **Review** panel on **Steps**), sign in or change account security, manage API keys, webhooks or OAuth apps, upload files, or enter a credential such as a password or API key, which belongs in the dashboard where it is sealed. Fields that hold a credential are withheld from anything Remie reads.
 
 </Fold>
 
@@ -140,7 +140,7 @@ Some actions always ask, and **Always allow** is never offered for them:
 - starting or stopping a campaign, enabling an automation, starting warmup, releasing a mailbox's send hold or a lead's hold, and adding leads to a campaign, since each puts mail in motion
 - inviting or removing a member, changing a member's role, and creating, editing or revoking an API key
 - changes made through the general API tool (`api_write`)
-- tools from [connected MCP servers](/guides/connect-mcp-tools/)
+- tools from [connected MCP servers](./connect-mcp-tools.mdx)
 
 Inviting or removing a member, changing a member's role, creating or editing an API key or a webhook endpoint, and rotating a webhook signing secret also need the same recent confirmation as doing it in Settings: if you have not confirmed it is you in the last five minutes, Remie stops and asks you to confirm in the dashboard first. From Slack, do these in the dashboard.
 
@@ -150,7 +150,7 @@ Each approval decides one specific action: approving a card that is no longer wa
 
 Settings > Workspace > Remie lists every action that is always allowed, who allowed it and when. A member with Manage settings can **Revoke** one, after which it asks again.
 
-**Drafts stay drafts.** Campaigns Remie builds are never started and automations are left disabled; you get a button to open them in the real editor. Copy it writes is grounded in your workspace [voice profile](/guides/unibox/) and follows the same human-writing rules as the rest of Warmbly.
+**Drafts stay drafts.** Campaigns Remie builds are never started and automations are left disabled; you get a button to open them in the real editor. Copy it writes is grounded in your workspace [voice profile](./unibox.mdx) and follows the same human-writing rules as the rest of Warmbly.
 
 </Fold>
 

@@ -106,7 +106,7 @@ Under **What rows become** on the Clay page, choose what applies to every row:
 - what happens when the contact already exists: **Update it** (fills in what Clay sends and never blanks a field) or **Leave it alone**;
 - whether new contacts start subscribed.
 
-Contacts get the source **Clay**, so a [segment](/guides/segments/) can select them. A suppressed address is never added. Adding a contact to a campaign follows the campaign's mailboxes, caps and spacing like any other lead.
+Contacts get the source **Clay**, so a [segment](./segments.mdx) can select them. A suppressed address is never added. Adding a contact to a campaign follows the campaign's mailboxes, caps and spacing like any other lead.
 
 ## Send events to Clay
 
@@ -134,10 +134,10 @@ Choose the events to send, save, and use **Send a test row** to check that Clay 
 
 The events are: prospect replies, email sent, email opened, link clicked, email bounces, contact unsubscribes, meeting booked and meeting canceled. Each one adds a row with the event, the contact's email and name, the campaign, and the event's details as flat columns.
 
-To send to more than one Clay table, use an [automation](/guides/automations/) with the **Send a row to Clay** action. It sends to the connection's table unless the step names another table webhook. The connection's auth token is only sent to its own table, so a table named on a step needs a webhook source without a token.
+To send to more than one Clay table, use an [automation](./automations.mdx) with the **Send a row to Clay** action. It sends to the connection's table unless the step names another table webhook. The connection's auth token is only sent to its own table, so a table named on a step needs a webhook source without a token.
 
 **Stop sending** removes the webhook URL, the token and the chosen events.
 
 ## What moves with a workspace export
 
-The Clay connection moves with a [workspace export](/guides/workspace-export-import/) like other integrations, with its defaults and its chosen events. The table webhook and token travel only in an archive that includes credentials; otherwise paste them again. The inbound URL travels the same way, sealed inside an archive that includes credentials. It then keeps its path on the new instance, so change the address in your Clay columns to the new instance's, or make a new URL there. Without credentials the connection arrives marked for reconnection and its old URL accepts nothing; reconnect it on the new instance and paste the new URL into your Clay columns.
+The Clay connection moves with a [workspace export](./workspace-export-import.mdx) like other integrations, with its defaults and its chosen events. The table webhook and token travel only in an archive that includes credentials; otherwise paste them again. The inbound URL travels the same way, sealed inside an archive that includes credentials. It then keeps its path on the new instance, so change the address in your Clay columns to the new instance's, or make a new URL there. Without credentials the connection arrives marked for reconnection and its old URL accepts nothing; reconnect it on the new instance and paste the new URL into your Clay columns.

@@ -260,21 +260,27 @@ func newNodeAgent(workerID uuid.UUID, bindIP string, controlPlane nodebackend.Ba
 	if reportedIP == "" && bindIP != "default route" {
 		reportedIP = bindIP
 	}
+	// The protocol advertises support. The backend decides when new bodies can use it.
+	protocol := 2
+	if config.SupportsPostgresMessageBodies() {
+		protocol = 3
+	}
 	return nodeagent.New(nodeagent.Config{
-		WarmupSendProtocol: 2,
-		SyncWakeProtocol:   1,
-		NodeID:             workerID,
-		Role:               models.NodeRoleWorker,
-		Name:               os.Getenv("WARMBLY_NODE_NAME"),
-		Region:             nodeRegion(),
-		Address:            reportedIP,
-		CapacityTarget:     workerCapacityTarget(),
-		Capacity:           workerCapacityFromMemory(mailboxes),
-		Version:            buildVersion(),
-		BaseURL:            controlPlane.BaseURL(os.Getenv("ENCRYPTED_KEYS_BACKEND_URL")),
-		HTTPClient:         controlPlane.Client(10 * time.Second),
-		Token:              config.NodeAPIToken(),
-		Credential:         nodeauth.FromEnv().Credential,
+		WarmupSendProtocol:   protocol,
+		OnMessageBodiesReady: config.SetMessageBodiesReady,
+		SyncWakeProtocol:     1,
+		NodeID:               workerID,
+		Role:                 models.NodeRoleWorker,
+		Name:                 os.Getenv("WARMBLY_NODE_NAME"),
+		Region:               nodeRegion(),
+		Address:              reportedIP,
+		CapacityTarget:       workerCapacityTarget(),
+		Capacity:             workerCapacityFromMemory(mailboxes),
+		Version:              buildVersion(),
+		BaseURL:              controlPlane.BaseURL(os.Getenv("ENCRYPTED_KEYS_BACKEND_URL")),
+		HTTPClient:           controlPlane.Client(10 * time.Second),
+		Token:                config.NodeAPIToken(),
+		Credential:           nodeauth.FromEnv().Credential,
 		// Written for the host-side updater installed by `warmbly join`.
 		TargetVersionPath: os.Getenv("WARMBLY_TARGET_VERSION_PATH"),
 		Condition:         wsmtp.EgressCondition,

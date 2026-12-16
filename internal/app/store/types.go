@@ -223,6 +223,7 @@ type DNSRecordPatch struct {
 
 // DomainConnection is how far a domain registered elsewhere is connected.
 type DomainConnection struct {
+	// Method is nameservers, cloudflare, manual, or subdomain (its records live in its parent's DNS).
 	Method             string     `json:"method"`
 	Status             string     `json:"status"`
 	ExpiresAt          *time.Time `json:"expires_at"`
@@ -265,16 +266,18 @@ type Domain struct {
 	Source   string `json:"source"`
 	Provider string `json:"provider"`
 	// Renewable is a purchased domain that renewal, auto-renew and transfer-out apply to.
-	Renewable         bool               `json:"renewable"`
-	ExpiresAt         *time.Time         `json:"expires_at"`
-	AutoRenew         bool               `json:"auto_renew"`
-	RenewMicros       int64              `json:"renew_micros"`
-	ForwardingURL     string             `json:"forwarding_url"`
-	ForwardingStatus  string             `json:"forwarding_status"`
-	MailAuth          MailAuth           `json:"mail_auth"`
-	MailboxCount      int                `json:"mailbox_count"`
-	Nameservers       []string           `json:"nameservers"`
-	Connection        *DomainConnection  `json:"connection"`
+	Renewable        bool              `json:"renewable"`
+	ExpiresAt        *time.Time        `json:"expires_at"`
+	AutoRenew        bool              `json:"auto_renew"`
+	RenewMicros      int64             `json:"renew_micros"`
+	ForwardingURL    string            `json:"forwarding_url"`
+	ForwardingStatus string            `json:"forwarding_status"`
+	MailAuth         MailAuth          `json:"mail_auth"`
+	MailboxCount     int               `json:"mailbox_count"`
+	Nameservers      []string          `json:"nameservers"`
+	Connection       *DomainConnection `json:"connection"`
+	// ParentDomain is a subdomain's parent, whose DNS holds its records; null for any other domain.
+	ParentDomain      *string            `json:"parent_domain"`
 	DNSConflicts      []DNSConflict      `json:"dns_conflicts"`
 	OwnerVerification *OwnerVerification `json:"owner_verification"`
 	Transfer          *TransferRequest   `json:"transfer"`
@@ -316,6 +319,9 @@ type Mailbox struct {
 	ActionRequired *string `json:"action_required"`
 	// ActionReason is why the automatic approval left it to the administrator, set only with ActionRequired.
 	ActionReason *string `json:"action_reason"`
+	// FailureReason is domain_in_use on a failed Google mailbox whose domain already has an active Google Workspace
+	// subscription, else null.
+	FailureReason *string `json:"failure_reason"`
 	// Photo is the profile photo at the provider: none, pending (sent, not taken yet) or set.
 	Photo     string    `json:"photo"`
 	CreatedAt time.Time `json:"created_at"`

@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/delegation"
 	"github.com/warmbly/warmbly/internal/app/mailboximport"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -119,6 +121,45 @@ func (h *Handler) StartMicrosoftMailboxGrant(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"url": u, "state": state})
+}
+
+type microsoftConsentLinkRequest struct {
+	Domain string `json:"domain"`
+}
+
+// microsoftConsentLinkResponse is a single-use consent URL, or url null and consented true when the tenant's grant already works.
+type microsoftConsentLinkResponse struct {
+	URL       *string    `json:"url"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Consented bool       `json:"consented"`
+}
+
+// CreateMicrosoftConsentLink is POST /emails/grants/microsoft/consent-links: an hour-long, single-use
+// link through which a Global Administrator of the domain's tenant approves Warmbly with no Warmbly
+// session. The grant appears in GET /emails/grants once they have; nothing changes until then.
+func (h *Handler) CreateMicrosoftConsentLink(c *gin.Context) {
+	orgID, userID, ok := h.grantsReady(c)
+	if !ok {
+		return
+	}
+	var req microsoftConsentLinkRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+	back := strings.TrimRight(config.DashboardBaseURL(c.Request.Context()), "/") + "/app/emails/domains"
+	consent, xerr := h.DelegationService.StartWorkspaceMicrosoftConsent(c.Request.Context(), orgID, userID, req.Domain, back)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	if consent.Consented {
+		c.JSON(http.StatusOK, microsoftConsentLinkResponse{Consented: true})
+		return
+	}
+	u, at := consent.URL, consent.ExpiresAt.UTC()
+	c.JSON(http.StatusOK, microsoftConsentLinkResponse{URL: &u, ExpiresAt: &at})
 }
 
 type finishMicrosoftGrantRequest struct {

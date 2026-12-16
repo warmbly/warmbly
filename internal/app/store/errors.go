@@ -69,7 +69,7 @@ var errDisabled = errx.NewWithIdentifier(errx.NotFound, CodeDisabled,
 	"Buying domains and mailboxes is not set up on this instance. An instance admin turns it on under Setup and health > Integrations in the admin panel.")
 
 // NotConfiguredMessage answers an operator's store request while no GraphKit API key is configured.
-const NotConfiguredMessage = "The store is not configured on this instance. Add a GraphKit API key under Setup and health > Integrations, or set GRAPHKIT_API_KEY."
+const NotConfiguredMessage = "The store is not configured on this instance. Connect GraphKit under Setup and health > Integrations, or set GRAPHKIT_API_KEY."
 
 var errSalesPaused = errx.NewWithIdentifier(errx.ServiceUnavailable, CodeSalesPaused,
 	"Buying new domains and mailboxes is paused for now and will be available again soon. What you already bought is not affected.")
@@ -105,7 +105,7 @@ func stateConflict(op string) *errx.Error {
 	case strings.HasPrefix(op, "dns."):
 		return errx.NewWithIdentifier(errx.Conflict, CodeDNSNotHosted, "This domain's DNS is at its own provider. Change the record there.")
 	case op == "domain.remove":
-		return errx.NewWithIdentifier(errx.Conflict, CodeDomainInUse, "This domain still has mailboxes. Cancel them before removing it.")
+		return errx.NewWithIdentifier(errx.Conflict, CodeDomainInUse, "This domain still has mailboxes or subdomains. Cancel the mailboxes and remove the subdomains first.")
 	case op == "mailbox.resume":
 		return errx.NewWithIdentifier(errx.Conflict, CodeMailboxNotCancellable, "This mailbox's cancellation already took effect.")
 	case op == "mailbox.cancel":
@@ -292,6 +292,11 @@ func cleanQuery(q string) (string, *errx.Error) {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if !queryRe.MatchString(q) {
 		return "", errx.NewWithIdentifier(errx.BadRequest, "invalid_query", "Enter a word or a domain name to search for.")
+	}
+	q = strings.TrimPrefix(q, "www.")
+	// Only a name one level under its TLD is registered; a subdomain is added under it in the order.
+	if strings.Count(q, ".") > 1 {
+		return "", errx.NewWithIdentifier(errx.BadRequest, "invalid_query", "Search for the domain itself, like example.com. A subdomain is added under it in the order.")
 	}
 	return q, nil
 }

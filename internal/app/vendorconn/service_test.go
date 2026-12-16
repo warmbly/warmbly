@@ -133,6 +133,16 @@ func (m *memVendors) SetStatus(_ context.Context, id uuid.UUID, status, last str
 	}
 	return nil
 }
+func (m *memVendors) SetAutoAdd(_ context.Context, _, id uuid.UUID, on bool) (bool, error) {
+	c, ok := m.conns[id]
+	if ok {
+		c.AutoAdd = on
+	}
+	return ok, nil
+}
+func (m *memVendors) AutoAddConnections(context.Context, string, int) ([]models.VendorConnection, error) {
+	return nil, nil
+}
 func (m *memVendors) ReconnectCandidates(context.Context, int) ([]repository.VendorReconnect, error) {
 	return nil, nil
 }

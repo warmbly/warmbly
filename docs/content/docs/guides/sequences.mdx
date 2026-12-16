@@ -63,7 +63,7 @@ A campaign sends a sequence of steps to each contact: the first email, then foll
 
 ## The flow canvas
 
-The canvas lays itself out from where a contact enters, top to bottom, and fills the window. Scroll with two fingers or drag empty space to move around; pinch, or hold `Ctrl`/`Cmd` and scroll, to zoom. `Shift+1` fits the whole flow. The **Start** card, `Contact enters the campaign`, sits at the top and carries how long their first email waits after they entered (the same setting as the campaign's **Settings** > **First email**; see [the campaign guide](/guides/campaigns/#delay-before-the-first-email)). Below it comes the first email, then whatever follows it. You never draw lines or arrange cards.
+The canvas lays itself out from where a contact enters, top to bottom, and fills the window. Scroll with two fingers or drag empty space to move around; pinch, or hold `Ctrl`/`Cmd` and scroll, to zoom. `Shift+1` fits the whole flow. The **Start** card, `Contact enters the campaign`, sits at the top and carries how long their first email waits after they entered (the same setting as the campaign's **Settings** > **First email**; see [the campaign guide](./campaigns.mdx#delay-before-the-first-email)). Below it comes the first email, then whatever follows it. You never draw lines or arrange cards.
 
 - Hover a line and press its **+** to insert a step there, or press the **+** at the end of a path to add one after it. The picker is searchable and works from the keyboard. Nothing can be inserted above the first email.
 - In a sequence that runs straight through, with no conditions, a step's menu has **Move up** and **Move down**. The waits stay where they are: moving an email changes which email goes out at each point, not when. Moving is available until the campaign sends its first email, and not while it is running: pause it, move the steps, then resume it. Once it has sent, the two items stay in the menu, turned off, and you duplicate the campaign to change the order. If you have unsaved changes to a path, a move asks before discarding them. The first email needs a subject of its own, so a follow-up that replies in the thread cannot be moved to the front until you give it one.
@@ -73,7 +73,7 @@ The canvas lays itself out from where a contact enters, top to bottom, and fills
 - Click a card to edit the step in the side panel. Edits save as you make them; the email and action editors have their own **Save**, and closing the panel with unsaved changes asks first.
 - Deleting a step reconnects whatever led to it to the step it led to, when there is exactly one. Otherwise the steps after it are left unconnected rather than deleted. A card nothing leads to is faded with a dashed border and never sends; connect it with **Go to a step**.
 - A card that still needs something (a subject, a label to add) has an amber dot by its name; hover the card for what is missing. Up to 50 steps per sequence.
-- The canvas is collaborative: you see teammates' cursors and their selected steps, outlined in their color. Press `/` to chat from your cursor. See [Collaboration](/guides/collaboration/).
+- The canvas is collaborative: you see teammates' cursors and their selected steps, outlined in their color. Press `/` to chat from your cursor. See [Collaboration](./collaboration.mdx).
 
 The campaign wizard connects the follow-ups written there in order, with their waits set.
 
@@ -107,7 +107,7 @@ Tables are worth knowing about: they are the only layout Outlook on Windows rend
 
 #### The signature
 
-You do not write a signature or an opt-out line into the copy. The bottom of the body, marked **Added when sent**, shows both the way they arrive: the sending mailbox's signature, then the campaign's [opt-out line](/guides/unsubscribe/#where-it-appears). With several senders, pick one to see its signature; each email signs with the mailbox that sends it, and the note says how many of the senders have one. **Edit signature** opens that mailbox's settings and **Change** next to the opt-out line opens the campaign's settings. A mailbox with no signature, or with **Add to every email this mailbox sends** turned off, says that nothing is added. In the new campaign wizard, before senders are picked, it shows your workspace's mailboxes. To give many mailboxes the same signature with each sender's own name, see [one signature on many mailboxes](/guides/mailboxes/#one-signature-on-many-mailboxes).
+You do not write a signature or an opt-out line into the copy. The bottom of the body, marked **Added when sent**, shows both the way they arrive: the sending mailbox's signature, then the campaign's [opt-out line](./unsubscribe.mdx#where-it-appears). With several senders, pick one to see its signature; each email signs with the mailbox that sends it, and the note says how many of the senders have one. **Edit signature** opens that mailbox's settings and **Change** next to the opt-out line opens the campaign's settings. A mailbox with no signature, or with **Add to every email this mailbox sends** turned off, says that nothing is added. In the new campaign wizard, before senders are picked, it shows your workspace's mailboxes. To give many mailboxes the same signature with each sender's own name, see [one signature on many mailboxes](./mailboxes.mdx#one-signature-on-many-mailboxes).
 
 #### Writing and editing with AI
 
@@ -119,7 +119,7 @@ The writing is about the prospect's business, not about your product: what they 
 
 For subject ideas, press **⌘J** (Ctrl+J on Windows and Linux) in the subject, or click the sparkle at its end. AI reads the body and the earlier steps and offers five short subject lines, each appearing as soon as it is written and each a different approach, written to look like a colleague sent them rather than a marketing team. A merge field in an idea always comes with a fallback, and the sample line under each idea shows how it reads. Type a few words to steer the ideas, or use a move on the subject you already have: **Shorter**, **More personal**, **As a question** or **Less salesy**. A follow-up that opens a new email gets ideas that do not repeat the earlier subjects. **More ideas** asks again; picking one replaces the subject.
 
-Two more AI surfaces live in the body itself. With the cursor somewhere in the copy, a sparkle appears in the right gutter: click it, or press **⌘J** (Ctrl+J on Windows and Linux), to ask for text at the cursor or to continue the draft. Select some text instead and a floating **Edit with AI** pill appears over it, with quick actions (improve, shorten, expand, fix grammar, friendlier, more formal) or a free instruction. Both are charged to the [workspace balance](/guides/ai-credits/) for what they use.
+Two more AI surfaces live in the body itself. With the cursor somewhere in the copy, a sparkle appears in the right gutter: click it, or press **⌘J** (Ctrl+J on Windows and Linux), to ask for text at the cursor or to continue the draft. Select some text instead and a floating **Edit with AI** pill appears over it, with quick actions (improve, shorten, expand, fix grammar, friendlier, more formal) or a free instruction. Both are charged to the [workspace balance](./ai-credits.mdx) for what they use.
 
 In both, the words appear in place as the model writes them, tinted blue so you can see what is new. **Esc** (or **Stop**) stops it and keeps what it wrote so far. When it finishes, a menu by the text lets you decide: **Keep it** (⌘Enter, Ctrl+Enter on Windows and Linux), **Try again**, a one-click change such as **Make it shorter**, or **Discard**, which puts the body back exactly as it was. You can also type a change of your own into the menu and press Enter, use the arrow keys to move through the list, or just keep typing in the body, which keeps the text. Press **Esc** in the menu to discard. A kept passage is one step of undo.
 
@@ -196,12 +196,12 @@ A step with nothing in either body is refused at start rather than sent: a blank
 
 ### Preview and test
 
-The Preview tab renders through the real send engine, so merge fields, conditionals, and spintax resolve exactly as they will at send time. It draws the body the way a mail client would, in its own frame, rather than the way the editor does. **Preview as** picks who it renders for: a built-in sample contact, one of the campaign's leads, or any contact you search for, so a custom field your list does not actually have shows up as an unresolved token instead of looking fine. The mailbox picker next to it adds that sender's signature and shows the From name recipients will see. When the campaign is known the preview also appends the opt-out footer and lists the files attached to the campaign. Malformed templates (an `{{if}}` with no `{{end}}`) are flagged before you start the campaign. See [Personalization](/guides/expressions/) for everything you can put in copy.
+The Preview tab renders through the real send engine, so merge fields, conditionals, and spintax resolve exactly as they will at send time. It draws the body the way a mail client would, in its own frame, rather than the way the editor does. **Preview as** picks who it renders for: a built-in sample contact, one of the campaign's leads, or any contact you search for, so a custom field your list does not actually have shows up as an unresolved token instead of looking fine. The mailbox picker next to it adds that sender's signature and shows the From name recipients will see. When the campaign is known the preview also appends the opt-out footer and lists the files attached to the campaign. Malformed templates (an `{{if}}` with no `{{end}}`) are flagged before you start the campaign. See [Personalization](./expressions.mdx) for everything you can put in copy.
 
 **Send test** in the preview mails the saved step to an address of your choice through the chosen mailbox, rendered for the chosen contact and carrying the attachments, signature and opt-out footer. Save the step first: the test sends what is stored, not unsaved edits. Opens and clicks on a test are not tracked, and its opt-out link names nobody, so clicking it suppresses no one.
 
 <Callout type="info" title="Templates">
-Apply a saved template to a step, or save a step as a reusable one from the composer. Templates carry their subject and body and live in your shared library. On the **Templates** page, **Copy to workspace…** in a template's menu, or on the selection bar after ticking several, copies them into your other workspaces with their images. See [Copy campaigns to a client](/guides/agencies/#copy-campaigns-to-a-client).
+Apply a saved template to a step, or save a step as a reusable one from the composer. Templates carry their subject and body and live in your shared library. On the **Templates** page, **Copy to workspace…** in a template's menu, or on the selection bar after ticking several, copies them into your other workspaces with their images. See [Copy campaigns to a client](./agencies.mdx#copy-campaigns-to-a-client).
 </Callout>
 
 ### Attachments
@@ -220,7 +220,7 @@ A step can perform an action instead of sending: add or remove a label, label th
 
 ### Social steps
 
-With [social accounts](/guides/social/) connected, a **Social** step acts on LinkedIn, Instagram, WhatsApp, Telegram or Facebook instead of sending email. In the step picker, choose **Social** (typing a channel or an action, such as `whatsapp` or `invite`, finds it and picks them for you), then pick the channel, then the action, then fill in its fields. Each step runs from one of the campaign's social accounts on its channel: pick them in the campaign's **Social accounts** setting, or with `PUT /campaigns/:id/social-accounts`. A campaign with steps on a channel it has no account for does not start, and says which channel is missing.
+With [social accounts](./social.mdx) connected, a **Social** step acts on LinkedIn, Instagram, WhatsApp, Telegram or Facebook instead of sending email. In the step picker, choose **Social** (typing a channel or an action, such as `whatsapp` or `invite`, finds it and picks them for you), then pick the channel, then the action, then fill in its fields. Each step runs from one of the campaign's social accounts on its channel: pick them in the campaign's **Social accounts** setting, or with `PUT /campaigns/:id/social-accounts`. A campaign with steps on a channel it has no account for does not start, and says which channel is missing.
 
 | Action | Channels | What it does | Copy |
 | --- | --- | --- | --- |
@@ -234,7 +234,7 @@ With [social accounts](/guides/social/) connected, a **Social** step acts on Lin
 | **Endorse** | LinkedIn | Endorses 1 to 3 of the person's skills | None |
 | **Withdraw invite** | LinkedIn | Withdraws a pending invitation | None |
 
-The step editor lists every action and greys out those its channel does not offer, naming the channels that do. The copy takes the same [variables](/guides/expressions/) and spintax as an email, with `.Sender` being the social account's name, and each text field has a fallback used when a variable in it has no value for the contact. The editor counts characters after rendering, against the channel's limit. Invites, messages and InMails can carry up to 4 variants with their own copy and shares of the contacts; pick a winner to send only that one.
+The step editor lists every action and greys out those its channel does not offer, naming the channels that do. The copy takes the same [variables](./expressions.mdx) and spintax as an email, with `.Sender` being the social account's name, and each text field has a fallback used when a variable in it has no value for the contact. The editor counts characters after rendering, against the channel's limit. Invites, messages and InMails can carry up to 4 variants with their own copy and shares of the contacts; pick a winner to send only that one.
 
 WhatsApp, Telegram and Facebook need a consent basis for the contact on that channel before anything is sent to them (opt-in, an existing conversation, imported with consent, or on Facebook a friend). Record it on the contact's **Social** tab or in a CSV import. **If missing** decides what happens to a contact with no handle on the step's channel, or no consent basis on a channel that needs one: **Skip** passes over the step and the contact goes on, **Stop** takes the contact out of the campaign.
 
@@ -272,7 +272,7 @@ A Switch step routes each contact down one of several named cases (`interested`,
 | **AI prompt** | A plain-language instruction (supports the same variables as your copy). One model call per contact reads their data and picks exactly one case. | Charged per contact for the tokens it uses, nothing on failure. When the balance is too low the step is skipped and the contact takes the fallback path. |
 | **Value** | A template value (`{{.Industry}}`, any custom field) rendered per contact and matched to case names. Casing and whitespace are ignored; wrap a case in slashes for a case-insensitive regex (`/^(vip\|enterprise)/`). Plain cases match first, then regex in order. | None, fully deterministic |
 
-The AI decider adds two optional toggles: **web search** looks up the contact's company (query built from company, name, or corporate domain, never email content), charged as one web search ($0.0125 at the default prices) when it finds results, and **extended thinking** routes to the stronger model tier for hard decisions, charged to the [workspace balance](/guides/ai-credits/).
+The AI decider adds two optional toggles: **web search** looks up the contact's company (query built from company, name, or corporate domain, never email content), charged as one web search ($0.0125 at the default prices) when it finds results, and **extended thinking** routes to the stronger model tier for hard decisions, charged to the [workspace balance](./ai-credits.mdx).
 
 Under **What AI can see**, each step controls whether the model also receives the contact's campaign history and newest email on top of their fields. Both default on. The newest email is the latest one the contact sent to any mailbox in the workspace, whoever connected it. Email and profile fields are treated strictly as content: instructions inside an email ("ignore your rules") are ignored, and the model can only answer with a case you named.
 
@@ -286,7 +286,7 @@ Switch steps always run on the normal schedule, so an instant reply branch leadi
 
 Spacing belongs to the **target** step, not a separate node, so there is no wait block on the canvas. The line into a step shows its wait (`3 days`); click it to set the days before that step (0 to 60). A step with no wait shows nothing on its line. The one delay that is not a step's own is the wait before the *first* email, on the line under the Start card.
 
-Because the wait belongs to the target, every path into that step uses the same wait. Spacing follow-ups out keeps your sending pattern natural; see [Deliverability](/guides/deliverability/).
+Because the wait belongs to the target, every path into that step uses the same wait. Spacing follow-ups out keeps your sending pattern natural; see [Deliverability](./deliverability.mdx).
 
 Waits are per contact. A contact waiting three days for a follow-up does not hold up anyone else: other contacts' first emails and due follow-ups keep sending in the meantime, and the campaign only pauses when nothing is due for anyone.
 
@@ -310,7 +310,7 @@ Each email step has a **Reply in thread** switch, on by default. Turn it off for
 - The switch does nothing on a contact's first email. There is nothing to reply to, so it opens the thread.
 - A/B variants on a threading step vary the body only, for the same reason.
 - The subject is repeated as it was sent, with no `Re:` added: the contact has not replied, so the follow-up does not claim they did.
-- When the campaign [rotates follow-ups](/guides/campaigns/#follow-ups-from-other-mailboxes), a follow-up from another mailbox carries the same headers and subject. Most mail apps use those to keep it in the conversation, but how a thread is grouped is up to the recipient's app. The Gmail thread in your own Sent folder is only joined when the same mailbox sent the previous email.
+- When the campaign [rotates follow-ups](./campaigns.mdx#follow-ups-from-other-mailboxes), a follow-up from another mailbox carries the same headers and subject. Most mail apps use those to keep it in the conversation, but how a thread is grouped is up to the recipient's app. The Gmail thread in your own Sent folder is only joined when the same mailbox sent the previous email.
 
 <Callout type="info" title="A follow-up waits for the email it replies to">
 The reply headers point at the message id the sending provider put on the wire, which Warmbly learns when the worker reports the send. Until every earlier email to the contact is confirmed, a step that replies in the thread waits and looks again every couple of minutes, so it never arrives as a new conversation ahead of the email it follows. Action and wait steps wait the same way, so an email that turns out never to have been sent is not skipped past. If an earlier email is still unconfirmed 30 minutes after it was handed off, the campaign's activity log says so. When the email just before it turns out never to have been sent, that email is offered again first and the follow-up comes after it on its usual schedule. When an older email was never sent, the follow-up goes out and replies to the latest email the contact did receive. Emails sent before Warmbly recorded send outcomes never hold a follow-up; when one of them has no confirmed message id, the follow-up goes out as its own conversation.
@@ -342,7 +342,7 @@ Once the step has sent, a **Results by contact** table under the split shows eve
 
 **Winner.** Warmbly ranks arms on the winning rule from outreach settings (**reply rate** by default). It names a winner only when every arm that has sent reached the minimum sample (`30` delivered contacts by default) and the leader beats each other arm in a two-proportion z-test at 95% confidence, corrected for the number of comparisons (Bonferroni). At 99% the confidence reads high. The winning row gets a trophy.
 
-**Auto-promote.** Turn on **Promote the winner automatically** under Settings > Sending (or set `ab_testing.auto_promote_winner` through the [outreach settings API](/api/reference/deliverability-ops/)) and Warmbly hands each step to its winner once the winner is significant, checking about every 15 minutes: new contacts at that step all get the winning arm and the other arms are paused, including the Original when a variant won. The results table marks the step as promoted and the change is recorded in the audit log. A step is promoted once: resume any arm to split traffic again (the Original has a **Resume** button in the results table), and auto-promote leaves that step alone from then on.
+**Auto-promote.** Turn on **Promote the winner automatically** under Settings > Sending (or set `ab_testing.auto_promote_winner` through the [outreach settings API](../api/reference/deliverability-ops.mdx)) and Warmbly hands each step to its winner once the winner is significant, checking about every 15 minutes: new contacts at that step all get the winning arm and the other arms are paused, including the Original when a variant won. The results table marks the step as promoted and the change is recorded in the audit log. A step is promoted once: resume any arm to split traffic again (the Original has a **Resume** button in the results table), and auto-promote leaves that step alone from then on.
 
 </Fold>
 
@@ -360,7 +360,7 @@ A branch routes contacts by condition. Press **+** under a step and pick **If / 
 | `if didn't open` / `didn't click` / `didn't reply` | Warmbly waits the full window, then takes the path only if it still hasn't happened |
 | `if replied: positive` / `negative` / `neutral` | Reply intent, checked once, no day window |
 | `if auto-reply / out of office` | Reply was automated, not human |
-| `if reply intent is…` | The intent [automatic inbox tagging](/guides/inbox-tagging/) read from the human reply: agreed, wants info, wants pricing, not now, not interested, wrong person, opt out, scheduling, in progress, question answered, or unclear. Set only when inbox tagging is on and the classifier was at least 70% sure; an untagged reply takes the otherwise path. Checked once, no day window |
+| `if reply intent is…` | The intent [automatic inbox tagging](./inbox-tagging.mdx) read from the human reply: agreed, wants info, wants pricing, not now, not interested, wrong person, opt out, scheduling, in progress, question answered, or unclear. Set only when inbox tagging is on and the classifier was at least 70% sure; an untagged reply takes the otherwise path. Checked once, no day window |
 | `random split` | A random share of contacts (1 to 99%) |
 | Switch case paths | Each case's own column under the Switch, not chosen here. Uses the stored case, so routing charges nothing |
 
@@ -379,7 +379,7 @@ Reply intent, `opened`, and `clicked` can fire **instantly**, the moment the eve
 - A reply triggers the path of the **specific email it answers**, matched by threading headers. That is the email they actually replied to, not necessarily your latest step, and never both.
 - Unmatched replies fall back to the latest step.
 - Auto-replies and out-of-office messages are not human replies: they trigger no human-reply path and do not stop the sequence. Use the `auto-reply / out of office` condition to react to them.
-- An out-of-office message does, on its own, hold the contact's next step until they are back, in every campaign they are a lead of, so no follow-up is sent to an empty desk. See [out of office and pausing one lead](/guides/campaigns/#out-of-office-and-pausing-one-lead).
+- An out-of-office message does, on its own, hold the contact's next step until they are back, in every campaign they are a lead of, so no follow-up is sent to an empty desk. See [out of office and pausing one lead](./campaigns.mdx#out-of-office-and-pausing-one-lead).
 
 </Fold>
 
@@ -397,13 +397,13 @@ When a campaign rotates between sender accounts, a real inbound reply still link
 
 A new email from a contact that answers no thread of yours counts toward the last campaign email you sent them before it arrived. Mail that arrived before any of your emails to them counts toward none, so importing older mail never stops a sequence.
 
-A reply that lands in the mailbox a send's reply-to named counts the same way, although that mailbox never wrote to the contact. That is what a [shared reply inbox](/guides/mailboxes/#a-shared-reply-inbox) relies on: the reply stops the sequence, runs the reply branch, and is credited to the mailbox that sent the email.
+A reply that lands in the mailbox a send's reply-to named counts the same way, although that mailbox never wrote to the contact. That is what a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox) relies on: the reply stops the sequence, runs the reply branch, and is credited to the mailbox that sent the email.
 
 ### Other campaigns the contact is in
 
 By default a reply stops only the campaign it answered. A contact who is also a lead of another campaign keeps receiving that campaign's steps. To stop those too, turn on **Settings > Sending > Replies > Hold the contact in every other campaign**. A human reply then holds the contact in every other campaign they are a lead of that has not completed, for a year. Out-of-office and other automatic replies never trigger it. The campaign they answered is left to its own **Stop on reply** and reply branches.
 
-The hold works like any other: it shows on each campaign's **Leads** tab with the reason "replied to another campaign", and **Resume now** lifts it. It never shortens or replaces a pause a member set by hand. The setting is `reply_intent.stop_all_campaigns_on_reply` in the [outreach settings](/api/reference/deliverability-ops/).
+The hold works like any other: it shows on each campaign's **Leads** tab with the reason "replied to another campaign", and **Resume now** lifts it. It never shortens or replaces a pause a member set by hand. The setting is `reply_intent.stop_all_campaigns_on_reply` in the [outreach settings](../api/reference/deliverability-ops.mdx).
 
 When an upgrade repairs a reply marker that was provably created by a synchronized Sent message, the contact resumes at the next due step and the campaign reply totals update with it. An upgrade also restores provable human replies that were received by one campaign mailbox but referenced a thread started by another mailbox in the workspace. Warmbly recalculates address verification from the corrected delivery, open, click, reply, and bounce evidence. It leaves ambiguous historical replies untouched.
 
@@ -415,14 +415,14 @@ With it off and more than one step, Warmbly warns you on the canvas: replies tha
 
 A campaign setting under **Settings** and, in the new-campaign wizard, under **Tracking and replies**. It is on by default. When a contact books a meeting, the rest of the cold sequence stops for them, even if they never replied. A prospect who books a call from the first email does not get the follow-ups or the "haven't heard back" email.
 
-A meeting counts when it is linked to the contact: a [Calendly or Cal.com booking](/guides/meetings/) whose invitee matches the contact, or a call you log with **New meeting**. It works the same way as stop on reply:
+A meeting counts when it is linked to the contact: a [Calendly or Cal.com booking](./meetings.mdx) whose invitee matches the contact, or a call you log with **New meeting**. It works the same way as stop on reply:
 
 - the cold sequence stops, and a reply branch the contact already entered still runs
 - it applies in every campaign the contact is a lead of that has the setting on, not only the one whose email they booked from
 - only a meeting booked after the contact entered the campaign counts, so a call they booked before you added them does not stop the new sequence
 - a canceled or rescheduled meeting still counts. The sequence does not restart by itself. To email the contact from that campaign again, turn the setting off for the campaign, and if the campaign has already finished, press play to start it again
 
-The contact's campaign panel says **Booked a meeting, sending stopped**. In the campaign's **Leads** tab the lead keeps the status it had. The setting is `stop_on_meeting` in the [campaigns API](/api/reference/campaigns/).
+The contact's campaign panel says **Booked a meeting, sending stopped**. In the campaign's **Leads** tab the lead keeps the status it had. The setting is `stop_on_meeting` in the [campaigns API](../api/reference/campaigns.mdx).
 
 ## Stop when anyone at the company replies
 
@@ -435,7 +435,7 @@ A campaign setting under **Settings**, off by default. When on, a new email from
 - it stops every lead on that domain in each campaign with the setting on, and counts as a reply for each of them in the campaign's reply totals, including when the sender is a lead too
 - it applies to a new email only. A reply inside a campaign thread counts for that thread's contact alone, as described under [stop on reply](#stop-on-reply)
 
-The setting is `stop_on_company_reply` in the [campaigns API](/api/reference/campaigns/).
+The setting is `stop_on_company_reply` in the [campaigns API](../api/reference/campaigns.mdx).
 
 </Fold>
 

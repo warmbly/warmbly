@@ -22,8 +22,10 @@ export interface PickItem {
     group?: string;
     /** Shows a Google / Microsoft / SMTP badge when set. */
     provider?: "google" | "microsoft" | "smtp" | "";
-    status?: { label: string; cls: string };
+    status?: { label: string; cls: string; title?: string };
     connected: boolean;
+    /** Left out of "select every mailbox", such as a workspace's administrator; still pickable by hand. */
+    skipByDefault?: boolean;
     /** Connected here on its own sign-in; picking it moves it onto this source, keeping its history. */
     upgrade?: boolean;
     /** Set when the row cannot be picked, with why. */
@@ -140,7 +142,7 @@ export default function PickTable({
     };
 
     // What "select the group" picks: rows that would be new here, or that move onto this source.
-    const wanted = (i: PickItem) => !i.disabledReason && (!i.connected || !!i.upgrade);
+    const wanted = (i: PickItem) => !i.disabledReason && !i.skipByDefault && (!i.connected || !!i.upgrade);
     const setGroupPicked = (rows: PickItem[], on: boolean) =>
         setSelected((prev) => {
             const next = new Set(prev);
@@ -318,7 +320,11 @@ export default function PickTable({
                                     ) : (
                                         item.connected && <Pill className="text-emerald-700 bg-emerald-50">Connected</Pill>
                                     )}
-                                    {item.status && <Pill className={item.status.cls}>{item.status.label}</Pill>}
+                                    {item.status && (
+                                        <Pill className={item.status.cls} title={item.status.title}>
+                                            {item.status.label}
+                                        </Pill>
+                                    )}
                                 </span>
                             </button>
                         );

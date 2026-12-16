@@ -83,6 +83,7 @@ import useEmailTrackingDomain from "@/lib/api/hooks/app/emails/useEmailTrackingD
 import useVerifyEmailTrackingDomain from "@/lib/api/hooks/app/emails/useVerifyEmailTrackingDomain";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
+import { useSetVendorAutoAdd, useVendorConnections } from "@/lib/api/hooks/app/emails/useMailboxVendors";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import reauthEmailOAuth from "@/lib/api/client/app/emails/reauthEmailOAuth";
 import onboardOAuthFinish from "@/lib/api/client/app/emails/onboardOAuthFinish";
@@ -307,6 +308,38 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
             <span className="text-slate-500">{label}</span>
             <span className="text-slate-900 truncate text-right">{children}</span>
         </div>
+    );
+}
+
+// A mailbox from a linked GraphKit workspace names the workspace and carries its auto-add switch.
+function LinkedVendorRows({ connectionId }: { connectionId: string | null }) {
+    const conns = useVendorConnections();
+    const autoAdd = useSetVendorAutoAdd();
+    const conn = conns.data?.data.find((c) => c.id === connectionId);
+    return (
+        <>
+            <Row label="Imported from">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <ProviderLogo id="graphkit" size="sm" />
+                    <span className="truncate">GraphKit{conn ? ` · ${conn.label}` : ""}</span>
+                </span>
+            </Row>
+            {conn && conn.status === "active" && (
+                <Row label="Add new mailboxes on their own">
+                    <span className="inline-flex items-center gap-2">
+                        <span className="text-[11.5px] text-slate-500">{conn.auto_add ? "On" : "Off"}</span>
+                        <Toggle
+                            value={conn.auto_add}
+                            ariaLabel={`Add new mailboxes from ${conn.label} on their own`}
+                            disabled={autoAdd.isPending}
+                            onChange={(enabled) =>
+                                autoAdd.mutate({ id: conn.id, enabled }, { onError: (e) => toast.error(buildError(e as unknown as AppError)) })
+                            }
+                        />
+                    </span>
+                </Row>
+            )}
+        </>
     );
 }
 
@@ -921,13 +954,17 @@ function OverviewTab({ status, loading, mailbox, warmup, warmupState, onOpenSign
                         <span className="truncate">{mailboxConnectionLabel(mailbox)}</span>
                     </span>
                 </Row>
-                {mailbox.vendor && (
-                    <Row label="Imported from">
-                        <span className="inline-flex items-center gap-1.5 min-w-0">
-                            <ProviderLogo id={mailbox.vendor} size="sm" />
-                            <span className="truncate">{vendorLabel(mailbox.vendor)}</span>
-                        </span>
-                    </Row>
+                {mailbox.vendor === "graphkit" ? (
+                    <LinkedVendorRows connectionId={mailbox.vendor_connection_id ?? null} />
+                ) : (
+                    mailbox.vendor && (
+                        <Row label="Imported from">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                                <ProviderLogo id={mailbox.vendor} size="sm" />
+                                <span className="truncate">{vendorLabel(mailbox.vendor)}</span>
+                            </span>
+                        </Row>
+                    )
                 )}
                 {mailbox.auth_method === "delegated" && <DelegatedGrantNotice mailbox={mailbox} />}
                 <Row label="Tracking domain">{mailbox.tracking_domain || <span className="text-slate-400">Not set</span>}</Row>
@@ -968,7 +1005,7 @@ function OverviewTab({ status, loading, mailbox, warmup, warmupState, onOpenSign
     );
 }
 
-// The reply target is held over the last seven UTC days, so that window is the one to compare it with.
+// The reply target is held each UTC day; a week of them shows whether it holds without one day's noise.
 function weekReplyShare(warmup?: WarmupAnalytics): number | null {
     const since = utcDay(new Date(Date.now() - 6 * 86_400_000));
     let sent = 0, replied = 0;
@@ -1693,7 +1730,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                 {baseOverMax && (
                     <p className="text-[11px] text-rose-600 -mt-3">Starting volume can't exceed the maximum.</p>
                 )}
-                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies over the last 7 UTC days, when eligible mail is available. Anything below 50% aims at 50%, because providers junk a reply less often than a new thread. 0% turns replies off.">
+                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies each UTC day, when eligible mail is available. Anything below 50% aims at 50%, because providers junk a reply less often than a new thread. 0% turns replies off.">
                     <NumField value={form.warmup_reply_rate} onChange={(v) => update({ warmup_reply_rate: v })} suffix="%" min={cloudMin} />
                 </FieldShell>
                 {/* Warmbly Cloud writes its own content, so the segment only applies to warmup sent from here. */}

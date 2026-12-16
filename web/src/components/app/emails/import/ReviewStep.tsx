@@ -7,7 +7,6 @@ import type {
     DomainDetection,
     ImportLeg,
     MailboxImportPreview,
-    MailboxImportSettings,
     OnExisting,
 } from "@/lib/api/models/app/emails/MailboxImport";
 import { mailHostLabel, mailHostLogo } from "@/lib/mailHost";
@@ -16,6 +15,7 @@ import { PREVIEW_STATUS, linesText, plural } from "./importFields";
 import { Banner, HostMark, Linkified, Pill, SectionLabel, StatCard } from "./parts";
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
 import { OnExistingChoice, SettingsSection } from "./SettingsSection";
+import type { ImportBatch } from "./useImportSettings";
 import { DomainChoicesPanel } from "./DomainChoices";
 import { offersChoices, type DomainPicks } from "./domainChoiceRules";
 
@@ -40,8 +40,7 @@ export default function ReviewStep({
     onEditMapping,
     onExisting,
     setOnExisting,
-    settings,
-    setSettings,
+    batch,
     domainPicks,
     setDomainPicks,
     onAllowance,
@@ -52,8 +51,7 @@ export default function ReviewStep({
     onEditMapping: () => void;
     onExisting: OnExisting;
     setOnExisting: (v: OnExisting) => void;
-    settings: MailboxImportSettings;
-    setSettings: React.Dispatch<React.SetStateAction<MailboxImportSettings>>;
+    batch: ImportBatch;
     domainPicks: DomainPicks;
     setDomainPicks: React.Dispatch<React.SetStateAction<DomainPicks>>;
     onAllowance?: () => void;
@@ -151,7 +149,7 @@ export default function ReviewStep({
 
             <OnExistingChoice source="file" value={onExisting} onChange={setOnExisting} />
 
-            <SettingsSection settings={settings} setSettings={setSettings} fromFile note="A value in the file wins over these for its row, except warmup set to Off." />
+            <SettingsSection batch={batch} fromFile note="A value in the file wins over these for its row, except warmup set to Off." />
         </div>
     );
 }

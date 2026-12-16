@@ -29,6 +29,19 @@ function statusPill(status: string): PickItem["status"] {
 }
 
 function toItem(m: VendorMailbox, labelWorkspace: boolean): PickItem {
+    let status = statusPill(m.status);
+    if (m.authorizing)
+        status = {
+            label: "Authorizing",
+            cls: "text-sky-700 bg-sky-50",
+            title: "The vendor is still authorizing it. Import it now and it connects on its own once that finishes.",
+        };
+    else if (m.admin)
+        status = {
+            label: "Admin",
+            cls: "text-slate-600 bg-slate-100",
+            title: "The workspace's administrator mailbox. Left out of Select every mailbox, so it is only imported if you pick it.",
+        };
     return {
         id: m.id,
         email: m.email,
@@ -36,19 +49,23 @@ function toItem(m: VendorMailbox, labelWorkspace: boolean): PickItem {
         domain: m.domain,
         group: labelWorkspace ? m.workspace : undefined,
         provider: m.provider,
-        status: statusPill(m.status),
+        status,
         connected: m.connected,
+        skipByDefault: m.admin && !m.connected,
     };
 }
 
 export default function VendorImportWizard({
     initialConnectionId,
+    startOnPick,
     onDone,
     onAllowance,
     onDirtyChange,
 }: {
     /** The account already picked when the wizard opens, such as one an agency holds for this client. */
     initialConnectionId?: string;
+    /** Opens on the mailbox list of the initial account, as after linking it. */
+    startOnPick?: boolean;
     onDone: () => void;
     onAllowance?: () => void;
     onDirtyChange?: (dirty: boolean) => void;
@@ -70,10 +87,13 @@ export default function VendorImportWizard({
         return mailboxes?.map((m) => toItem(m, several));
     }, [mailboxes]);
 
+    const linked = conn?.vendor === "graphkit";
     const sourceIssue = !conn
         ? "Pick a vendor account, or connect one."
         : conn.status === "invalid"
-          ? "The vendor refuses this account's key. Update it first."
+          ? linked
+              ? "This GraphKit workspace is no longer linked. Link it again first."
+              : "The vendor refuses this account's key. Update it first."
           : null;
 
     const microsoft = (mailboxes ?? []).filter((m) => m.provider === "microsoft");
@@ -83,6 +103,7 @@ export default function VendorImportWizard({
         <SourceImportWizard
             sourceLabel="Account"
             sourceKey={connId}
+            startOnPick={startOnPick}
             sourceIssue={sourceIssue}
             sourceDirty={formDirty}
             renderSource={(next) => (
@@ -104,11 +125,22 @@ export default function VendorImportWizard({
                     {conn && (
                         <p className="text-[11.5px] text-slate-500">
                             Mailboxes in <span className="text-slate-700 font-medium">{conn.label}</span>
-                            {conn.label !== vendorLabel(conn.vendor) ? ` at ${vendorLabel(conn.vendor)}` : ""}. Each one's credentials are
-                            read from the vendor while the import runs, never before.
+                            {conn.label !== vendorLabel(conn.vendor) ? ` at ${vendorLabel(conn.vendor)}` : ""}.{" "}
+                            {linked
+                                ? "Each one connects through Google or Microsoft authorization, with no password. The administrator mailbox is left out unless you pick it."
+                                : "Each one's credentials are read from the vendor while the import runs, never before."}
                         </p>
                     )}
-                    {microsoft.length > 0 && (
+                    {linked && conn?.auto_add && (
+                        <div className="rounded-md border border-emerald-200 bg-emerald-50/60 px-3 py-2.5 flex items-start gap-2">
+                            <InfoIcon className="w-3.5 h-3.5 text-emerald-600 mt-0.5 shrink-0" />
+                            <p className="min-w-0 text-[11.5px] text-emerald-900/90 leading-relaxed">
+                                New mailboxes added to this workspace later are imported on their own, with this workspace's default settings.
+                                Turn that off from the account's menu.
+                            </p>
+                        </div>
+                    )}
+                    {!linked && microsoft.length > 0 && (
                         <div className="rounded-md border border-sky-200 bg-sky-50/60 px-3 py-2.5 flex items-start gap-2">
                             <InfoIcon className="w-3.5 h-3.5 text-sky-600 mt-0.5 shrink-0" />
                             <div className="min-w-0 text-[11.5px] text-sky-900/90 leading-relaxed">

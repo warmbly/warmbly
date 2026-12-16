@@ -8,14 +8,14 @@ import (
 	"unicode/utf8"
 )
 
-// Dashboard lists whose layout a member can save. A new list gets a constant
-// here before the dashboard can persist a layout for it.
+// Dashboard views with preferences saved per member and workspace.
 const (
 	ViewContacts      = "contacts"
 	ViewCampaignLeads = "campaign_leads"
 	// ViewUniboxRail is the unibox scope rail. It has no columns or sort; its
 	// layout is a UniboxRailLayout.
-	ViewUniboxRail = "unibox_rail"
+	ViewUniboxRail    = "unibox_rail"
+	ViewMailboxImport = "mailbox_import"
 )
 
 // KnownViews is the set of view names GET/PUT /me/views/:view accepts.
@@ -23,12 +23,22 @@ var KnownViews = map[string]bool{
 	ViewContacts:      true,
 	ViewCampaignLeads: true,
 	ViewUniboxRail:    true,
+	ViewMailboxImport: true,
 }
 
 // ViewHasLayout reports whether a view saves a layout document rather than
 // columns and a sort.
 func ViewHasLayout(view string) bool {
-	return view == ViewUniboxRail
+	return view == ViewUniboxRail || view == ViewMailboxImport
+}
+
+// MailboxImportPreferences holds only choices that carry over to another batch.
+type MailboxImportPreferences struct {
+	Warmup          *bool `json:"warmup,omitempty"`
+	WarmupStart     *int  `json:"warmup_start,omitempty"`
+	WarmupMax       *int  `json:"warmup_max,omitempty"`
+	WarmupIncrease  *int  `json:"warmup_increase,omitempty"`
+	WarmupReplyRate *int  `json:"warmup_reply_rate,omitempty"`
 }
 
 // ViewBuiltinColumns lists the built-in column ids each view can render, in

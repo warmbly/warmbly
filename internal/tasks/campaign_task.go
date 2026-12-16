@@ -985,7 +985,9 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		//   - anything else: the step is given back as a failed attempt, so a
 		//     lead that can never be handed off is dropped after the usual
 		//     number of tries instead of being retried every minute for ever
+		released := errors.Is(err, errDispatchReleased)
 		switch {
+		case released: // CancelOutbound already released and logged this reservation.
 		case errors.Is(err, ErrSendDispatchUnknown):
 		case errors.Is(err, ErrWorkerOffline), errors.Is(err, ErrWorkerUnconfirmed) || errors.Is(err, repository.ErrSendAdmissionDenied):
 			relCtx, cancel := failurePathContext(ctx)
@@ -1005,10 +1007,12 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 			}
 		}
 		failureCode := campaignDispatchFailureCode(err)
-		s.taskRepo.RecordTaskFailure(ctx, taskID, "Send failed", err.Error())
+		if !released {
+			s.taskRepo.RecordTaskFailure(ctx, taskID, "Send failed", err.Error())
+		}
 		// A send held back before it left is a postponement, not something to act on.
 		deferredMessage, deferred := models.AdmissionDeferredMessage(contact.Email, failureCode)
-		if s.campaignLogRepo != nil {
+		if !released && s.campaignLogRepo != nil {
 			eventType, level := "email_failed", "error"
 			message := fmt.Sprintf("%s%s's email, will retry: %s", models.DispatchFailedLogPrefix, contact.Email, err.Error())
 			if deferred {

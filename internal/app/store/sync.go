@@ -79,6 +79,15 @@ func (s *Service) apply(ctx context.Context, ev graphkit.Event) error {
 	if err != nil {
 		return nil
 	}
+	if strings.HasPrefix(ev.Type, "mailbox_link.") || strings.HasPrefix(ev.Type, "linked_mailbox.") {
+		s.mu.Lock()
+		l := s.linked
+		s.mu.Unlock()
+		if l != nil {
+			return l.ApplyLinkedEvent(ctx, orgID, ev)
+		}
+		return nil
+	}
 	if strings.HasPrefix(ev.Type, "social.") {
 		// The add-on ignores a workspace it never set up here, as for another instance on the same key.
 		if sc := s.socialAddon(); sc != nil {

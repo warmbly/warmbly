@@ -27,6 +27,7 @@ func TestSealedColumnsCoverEveryInstanceKeySecret(t *testing.T) {
 		"agency_vendor_connections.credentials",
 		"cloud_link.token",
 		"mailbox_erasures.refresh_token",
+		"store_graphkit_connect_attempts.code_verifier",
 		"store_graphkit_connection.api_key",
 		"store_graphkit_connection.webhook_secret",
 		"store_graphkit_connection.webhook_secret_previous",

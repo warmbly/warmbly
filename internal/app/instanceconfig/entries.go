@@ -722,8 +722,14 @@ var table = []Entry{
 
 	// Storage.
 	{
+		Key: "MESSAGE_BODY_STORE", Group: GroupStorage, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "auto copies inbox originals and switches new writes to Postgres when rollback supports both stores. blob pauses copying and keeps new writes in file storage. postgres requires compatible readers.",
+		DocsAnchor: docsStorage,
+		Resolve:    func(*Runtime) string { return config.MessageBodyStore() },
+	},
+	{
 		Key: "BLOB_PROVIDER", Group: GroupStorage, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "filesystem stores email bodies, attachments and avatars on disk; s3 stores them in any S3-compatible bucket; brokered holds no bucket credential and asks this instance to sign each operation, which is what a node off this machine should run.",
+		Effect:     "filesystem keeps attachments, avatars and file-backed messages on disk. s3 uses a shared bucket. brokered lets remote nodes request signed operations without a bucket credential.",
 		DocsAnchor: docsStorage,
 		Resolve:    func(*Runtime) string { return config.BlobProvider() },
 	},
@@ -973,6 +979,18 @@ var table = []Entry{
 		Effect:     "A path to the same service account key, read when GOOGLE_WORKSPACE_DELEGATION_KEY is unset.",
 		DocsAnchor: docsWorkers,
 		Resolve:    envValue("GOOGLE_WORKSPACE_DELEGATION_KEY_FILE"),
+	},
+	{
+		Key: "GOOGLE_WORKSPACE_GRANT_KEY", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "A Google Cloud service account key (JSON) that new Google Workspace domain grants are made with. Every grant tries it first and falls back to GOOGLE_WORKSPACE_DELEGATION_KEY. Unset takes no new Google grants.",
+		DocsAnchor: docsWorkers,
+		Resolve:    envValue("GOOGLE_WORKSPACE_GRANT_KEY"),
+	},
+	{
+		Key: "GOOGLE_WORKSPACE_GRANT_KEY_FILE", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "A path to the same service account key, read when GOOGLE_WORKSPACE_GRANT_KEY is unset.",
+		DocsAnchor: docsWorkers,
+		Resolve:    envValue("GOOGLE_WORKSPACE_GRANT_KEY_FILE"),
 	},
 	{
 		Key: "MAILHOST_ISPDB", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,

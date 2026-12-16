@@ -3,7 +3,7 @@ title: Inbox agent
 description: When someone replies, the inbox agent drafts a suggested reply in your voice and holds it in the unibox for you to approve, edit, or discard. It never sends on its own.
 ---
 
-The inbox agent watches your replies. When a real person replies to one of your campaigns, it reads the thread, drafts a suggested reply in your [voice](/guides/unibox/#ai-reply-drafts), and attaches it to the conversation for you to review. You approve and send it, edit it first, or discard it. Nothing is ever sent because the agent wrote it: a person decides every time.
+The inbox agent watches your replies. When a real person replies to one of your campaigns, it reads the thread, drafts a suggested reply in your [voice](./unibox.mdx#ai-reply-drafts), and attaches it to the conversation for you to review. You approve and send it, edit it first, or discard it. Nothing is ever sent because the agent wrote it: a person decides every time.
 
 This is a paid feature and it is off until you turn it on.
 
@@ -12,7 +12,7 @@ This is a paid feature and it is off until you turn it on.
 Open **Settings, Workspace** and find **Inbox agent** (it needs the **Manage settings** permission). Toggle **Draft replies for me** on. From then on, every inbound human reply to a campaign gets a draft.
 
 <Callout type="info" title="Paid and opt-in">
-The inbox agent is available on paid plans and is off by default. Turning it on is an explicit choice, and each reply it drafts is charged to the workspace balance for the tokens it uses, typically $0.05 to $0.06. See [Balance and usage](/guides/ai-credits/).
+The inbox agent is available on paid plans and is off by default. Turning it on is an explicit choice, and each reply it drafts is charged to the workspace balance for the tokens it uses, typically $0.05 to $0.06. See [Balance and usage](./ai-credits.mdx).
 </Callout>
 
 ## What triggers a draft
@@ -37,16 +37,16 @@ A new draft appears in three places:
 From the draft box you can:
 
 - **Edit** the text right there. The box is editable, so tweak a line, fix a detail, or rewrite it before sending.
-- **Approve and send.** Sends the text as it stands (with your edits) through the normal reply path, from the same mailbox, threaded to their reply. A reply in a [shared reply inbox](/guides/mailboxes/#a-shared-reply-inbox) is answered from the mailbox that emailed them instead. This is the only action that sends.
+- **Approve and send.** Sends the text as it stands (with your edits) through the normal reply path, from the same mailbox, threaded to their reply. A reply in a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox) is answered from the mailbox that emailed them instead. This is the only action that sends.
 - **Discard.** Dismisses the draft without sending. Use it when the reply is better handled by hand.
 
 Each thread holds at most one pending draft at a time, and once you approve or discard it the draft is resolved. Sending or scheduling any other reply on the thread resolves it too, whether it goes from the unibox, Remie, Slack, an MCP client or the API: a reply that carries the draft's text marks it sent, and any other reply discards it. The thread then gets a new draft when the next reply arrives.
 
-[Remie](/guides/ai-assistant/) and a connected [MCP client](/api/mcp/) can write a draft too, with `draft_reply`. It lands in the same places, is reviewed the same way, and replaces the thread's pending draft if there is one. Such a draft answers the thread's newest message: a reply goes to its sender, and a follow-up after one of your own messages goes to the person that message was written to, never to your own mailbox. Its subject is the thread's, skipping an auto-reply such as an out-of-office, unless the draft sets its own.
+[Remie](./ai-assistant.mdx) and a connected [MCP client](../api/mcp.mdx) can write a draft too, with `draft_reply`. It lands in the same places, is reviewed the same way, and replaces the thread's pending draft if there is one. Such a draft answers the thread's newest message: a reply goes to its sender, and a follow-up after one of your own messages goes to the person that message was written to, never to your own mailbox. Its subject is the thread's, skipping an auto-reply such as an out-of-office, unless the draft sets its own.
 
 ## What the draft is grounded in
 
-The agent writes with the same context as an [AI reply draft](/guides/unibox/#ai-reply-drafts): the full thread so far, read as the messages themselves rather than their preview lines, what Warmbly knows about the contact (their name, company, and any custom fields on their record), your workspace [voice profile](/guides/unibox/#ai-reply-drafts) (what you sell, who you sell to, your house voice), and any [enabled skills](/guides/ai-skills/). The more you fill in your voice profile and keep contact records complete, the more the drafts sound like you and speak to the person.
+The agent writes with the same context as an [AI reply draft](./unibox.mdx#ai-reply-drafts): the full thread so far, read as the messages themselves rather than their preview lines, what Warmbly knows about the contact (their name, company, and any custom fields on their record), your workspace [voice profile](./unibox.mdx#ai-reply-drafts) (what you sell, who you sell to, your house voice), and any [enabled skills](./ai-skills.mdx). The more you fill in your voice profile and keep contact records complete, the more the drafts sound like you and speak to the person.
 
 ## Cost and failures
 
@@ -60,6 +60,6 @@ Toggle **Draft replies for me** off under **Settings, Workspace**. New replies s
 
 ## See also
 
-- [Unified inbox](/guides/unibox/) for the inbox and the manual AI reply draft.
-- [Balance and usage](/guides/ai-credits/) for costs and the balance.
-- [AI skills](/guides/ai-skills/) for playbooks the agent follows.
+- [Unified inbox](./unibox.mdx) for the inbox and the manual AI reply draft.
+- [Balance and usage](./ai-credits.mdx) for costs and the balance.
+- [AI skills](./ai-skills.mdx) for playbooks the agent follows.

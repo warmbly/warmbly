@@ -11,7 +11,7 @@ A fresh instance has no accounts and is described as **unclaimed**. Claiming it 
 curl -fsSL https://warmbly.com/install.sh | sh
 ```
 
-The [installer](/development/install/) starts the stack and prints the claim link when it finishes. From a clone it is the same two steps and a build:
+The [installer](./install.mdx) starts the stack and prints the claim link when it finishes. From a clone it is the same two steps and a build:
 
 ```bash
 git clone https://github.com/warmbly/warmbly && cd warmbly
@@ -84,9 +84,9 @@ Both pin the same compose project (`-p warmbly`), the same `warmbly_postgres_dat
   Why:                      https://docs.warmbly.com/development/first-run/
 ```
 
-That command creates the account, an organization and a trial, and grants every platform admin bit. The password is the one you type: it prompts for it twice on a terminal, and refuses on a non-TTY rather than creating a passwordless account, so pass `--password-stdin` from a script. Then sign in at `APP_URL` with that password. See [user create](/development/warmblyctl/#user-create).
+That command creates the account, an organization and a trial, and grants every platform admin bit. The password is the one you type: it prompts for it twice on a terminal, and refuses on a non-TTY rather than creating a passwordless account, so pass `--password-stdin` from a script. Then sign in at `APP_URL` with that password. See [user create](./warmblyctl.mdx#user-create).
 
-If one of the existing accounts is yours and you only lost the password, use `warmblyctl user reset-password` instead. Every recovery command is listed under [recovering access](/development/accounts-and-access/#recovering-access).
+If one of the existing accounts is yours and you only lost the password, use `warmblyctl user reset-password` instead. Every recovery command is listed under [recovering access](./accounts-and-access.mdx#recovering-access).
 
 The destructive alternative is to start over:
 
@@ -167,7 +167,7 @@ Checks
 
 The exact wording moves with the state: an unclaimed instance says so and tells you to print a setup link instead. `--json` prints the same facts as a machine-readable document, which is what `make claim` reads.
 
-The **Checks** section holds the same findings the admin panel's Setup and health page shows, and `warmblyctl status` exits non-zero when any of them is at error severity, which makes `make doctor` usable as a post-deploy gate. Every check is documented on [Instance health](/development/instance-health/).
+The **Checks** section holds the same findings the admin panel's Setup and health page shows, and `warmblyctl status` exits non-zero when any of them is at error severity, which makes `make doctor` usable as a post-deploy gate. Every check is documented on [Instance health](./instance-health.mdx).
 
 ## Before anyone else can reach it
 
@@ -198,7 +198,7 @@ Set `APP_ENV=prod` last, and only once the other five hold real values. That is 
 `KMS_LOCAL_MASTER_KEY` and `CREDENTIALS_ENCRYPTION_KEY` seal every stored credential and message body. Losing them is unrecoverable, and a database backup without them cannot be decrypted.
 </Callout>
 
-Full detail, including which values must be identical across services: [secrets](/development/configuration/#secrets).
+Full detail, including which values must be identical across services: [secrets](./configuration.mdx#secrets).
 
 ## Demo data
 
@@ -216,12 +216,12 @@ The seeder runs only when `APP_ENV` is `dev`, `development` or `local`. An unset
 
 Seeding also spends the first-launch exemption, so a seeded instance never issues a claim link again. That is fine when you seeded on purpose; it is the surprise described in [if the instance already has accounts](#if-the-instance-already-has-accounts) when you did not.
 
-For a demo where mail actually flows end to end, with sends, replies, opens and clicks, see the [sandbox](/development/sandbox/).
+For a demo where mail actually flows end to end, with sends, replies, opens and clicks, see the [sandbox](./sandbox.mdx).
 
 ## See also
 
-- [Accounts and access](/development/accounts-and-access/) for registration modes, invitations and recovery
-- [warmblyctl](/development/warmblyctl/) for every command and flag on this page
-- [Configuration reference](/development/configuration/) for every environment variable
-- [Instance health](/development/instance-health/) for the checks that run against a new install
-- [Self-hosting](/development/deployment-guide/) for the full deployment walkthrough
+- [Accounts and access](./accounts-and-access.mdx) for registration modes, invitations and recovery
+- [warmblyctl](./warmblyctl.mdx) for every command and flag on this page
+- [Configuration reference](./configuration.mdx) for every environment variable
+- [Instance health](./instance-health.mdx) for the checks that run against a new install
+- [Self-hosting](./deployment-guide.mdx) for the full deployment walkthrough

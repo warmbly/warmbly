@@ -33,7 +33,7 @@ const REGISTRANT_AUTOCOMPLETE: Partial<Record<RegistrantField, string>> = {
     country: "country",
 };
 const REGISTRANT_PLACEHOLDER: Partial<Record<RegistrantField, string>> = { phone: PHONE_EXAMPLE };
-const WIDE: RegistrantField[] = ["organization", "email", "address1", "address2"];
+const WIDE: RegistrantField[] = ["organization", "address1", "address2"];
 
 interface Props {
     cart: Cart;
@@ -325,7 +325,11 @@ function Lines({ cart, prices, checkout, monthlyMicros }: { cart: Cart; prices: 
                                 <div className="py-2.5">
                                     <div className="flex items-baseline justify-between gap-3">
                                         <span className="min-w-0 [overflow-wrap:anywhere] text-[12.5px] font-medium text-slate-900">{d.domain}</span>
-                                        {d.kind === "owned" ? <span className="text-[11.5px] text-slate-400 shrink-0">Yours</span> : <Amount micros={domainAmount} pending={checkout.quoteLoading} />}
+                                        {d.kind === "new" ? (
+                                            <Amount micros={domainAmount} pending={checkout.quoteLoading} />
+                                        ) : (
+                                            <span className="text-[11.5px] text-slate-400 shrink-0">{d.kind === "owned" ? "Yours" : `Subdomain of ${d.parent}`}</span>
+                                        )}
                                     </div>
                                     {d.kind === "new" && (
                                         <div className="text-[11px] text-slate-500">

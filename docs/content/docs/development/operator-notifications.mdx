@@ -5,7 +5,7 @@ description: Send instance events to Discord, Slack, a signed webhook, or an ema
 
 Your instance can tell you when something happens on it: a new signup, a worker going offline, a workspace asking for more capacity. Configure the destinations in the admin panel under **Instance > Configuration > Notifications**, also reachable from **Notifications** in the account menu at the bottom of the sidebar and from the `Cmd K` palette.
 
-These are operator alerts, not customer alerts. They are instance-wide and go to you. The per-workspace event delivery your customers configure is [Webhooks](/guides/webhooks/), which is a separate, queued and retried system.
+These are operator alerts, not customer alerts. They are instance-wide and go to you. The per-workspace event delivery your customers configure is [Webhooks](../guides/webhooks.mdx), which is a separate, queued and retried system.
 
 ## Channels
 
@@ -69,7 +69,7 @@ A chat webhook URL is a bearer credential: anyone holding it can post to that ch
 | Warmup dispatch is overdue | Active, sending-enabled mailboxes have pending warmup tasks at least an hour past their intended schedule; this is not a provider-error diagnosis |
 | Warmup ban appealed | A blocked mailbox asks to rejoin the warmup pool |
 | Workspace risk escalated | Risk scoring moves a workspace into a different posture |
-| Domain and mailbox store unavailable | GraphKit refuses this instance's partner account: the partner is suspended, `GRAPHKIT_API_KEY` is refused, or the partner balance is too low for orders and renewals. Workspaces only see the store as unavailable, so this is how you learn the cause. Sent at most once an hour per cause; event key `store.unavailable`. See [domain and mailbox store](/development/configuration/#domain-and-mailbox-store) |
+| Domain and mailbox store unavailable | GraphKit refuses this instance's partner account: the partner is suspended, `GRAPHKIT_API_KEY` is refused, or the partner balance is too low for orders and renewals. Workspaces only see the store as unavailable, so this is how you learn the cause. Sent at most once an hour per cause; event key `store.unavailable`. See [domain and mailbox store](./configuration.mdx#domain-and-mailbox-store) |
 | Admin signed in | An account holding platform admin access starts a new session, in the admin panel or the dashboard. The alert names the account, sign-in method, whether a second factor was presented, the device (flagged when it is new), the location and the IP address. Sent only to channels that tick it |
 | Admin access changed | Admin permissions are granted to, changed for, or revoked from an account in the admin panel, with who made the change. Saving permissions unchanged sends nothing. A change made with `warmblyctl` on the server is not reported |
 
@@ -83,7 +83,7 @@ Warmup operations are checked every five minutes. Loading and overdue-dispatch a
 
 The event keys are `warmup.worker_loading` and `warmup.dispatch_overdue`. Existing catch-all channels receive them automatically. Channels restricted to selected events must opt into the new events. If no destination is configured, there is no administrator message to deliver; configure one under **Instance > Configuration > Notifications**. Delivery remains best effort, like other operator alerts.
 
-The same deduplicated signals go through the central error reporter to configured PostHog/Sentry destinations, or local logs when neither is configured. Error tracking includes the category and aggregate counts/delay only, never mailbox addresses, credentials, message content or worker/workspace IDs. Operator destinations can include the affected worker ID for investigation. A Redis outage is recorded as a monitor failure rather than producing an undeduplicated alert on every retry. See [Configuration](/development/configuration/) for reporter settings.
+The same deduplicated signals go through the central error reporter to configured PostHog/Sentry destinations, or local logs when neither is configured. Error tracking includes the category and aggregate counts/delay only, never mailbox addresses, credentials, message content or worker/workspace IDs. Operator destinations can include the affected worker ID for investigation. A Redis outage is recorded as a monitor failure rather than producing an undeduplicated alert on every retry. See [Configuration](./configuration.mdx) for reporter settings.
 
 ## Delivery behaviour
 

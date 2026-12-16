@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/fleetnode"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/errs"
@@ -197,6 +198,10 @@ func (h *Handler) FleetHeartbeat(c *gin.Context) {
 		log.Warn().Str("node_id", beat.NodeID.String()).Msg("fleet: node heartbeats without its own node credential; it will be refused once NODE_REQUIRE_NODE_CREDENTIAL is on. Update it, or join it again if it predates node credentials")
 	}
 	beat.Address = heartbeatAddress(beat.Address)
+	// Record only a protocol both sides can use, including while publishers roll separately.
+	if beat.WarmupSendProtocol >= 3 && !config.PostgresMessageBodies() {
+		beat.WarmupSendProtocol = 2
+	}
 	reply, err := h.FleetNodes.Heartbeat(c.Request.Context(), beat)
 	if err != nil {
 		switch {
@@ -215,6 +220,7 @@ func (h *Handler) FleetHeartbeat(c *gin.Context) {
 		return
 	}
 
+	reply.PostgresMessageBodies = beat.Role == models.NodeRoleWorker && beat.WarmupSendProtocol >= 3 && !beat.Stopping
 	// A worker that just booted holds no mailboxes: they live in memory only.
 	// Reload them now instead of leaving it to the reconciler's next pass,
 	// during which every send to it would fail with "not found". A worker that

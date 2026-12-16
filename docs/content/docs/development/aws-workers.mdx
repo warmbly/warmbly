@@ -66,12 +66,12 @@ table's default route.
 
 ## Prepare the join token
 
-Set [`FLEET_JOIN_TOKEN_PARAMETER`](/development/configuration/#workers) on the
+Set [`FLEET_JOIN_TOKEN_PARAMETER`](./configuration.mdx#workers) on the
 backend to the parameter name, `/<name>/fleet/join-token` unless
 `fleet_join_token_parameter` changes it, and give the backend's role
 `ssm:GetParameter` and `ssm:PutParameter` on it. When the parameter uses a
 customer managed key (`fleet_join_token_kms_key_arn`), also set
-[`FLEET_JOIN_TOKEN_KMS_KEY`](/development/configuration/#workers) to that key and
+[`FLEET_JOIN_TOKEN_KMS_KEY`](./configuration.mdx#workers) to that key and
 give the backend's role `kms:Encrypt`, `kms:GenerateDataKey` and `kms:Decrypt`
 on it. The backend checks the parameter when it starts and then every hour, or
 five minutes after a failed check. When the parameter is missing, holds a token
@@ -164,7 +164,7 @@ token parameter, the cap's ceiling, the metric contract and `nat_ipv4_addresses`
 | `nat_instance_type` | `t4g.micro` | Graviton type for each zone's NAT instance |
 | `nat_conntrack_max` | `524288` | Connection-tracking entries per NAT instance |
 | `nats_security_group_id` | `null` | NATS broker security group the fleet may reach on 4222 |
-| `backend_internal_port` | `null` | The runtime root's `target_tls_port`. Set, fleet workers and fixed worker hosts may reach the backend's private TLS listener on it; see [Keep fleet traffic inside the VPC](/development/aws-fargate/#keep-fleet-traffic-inside-the-vpc) |
+| `backend_internal_port` | `null` | The runtime root's `target_tls_port`. Set, fleet workers and fixed worker hosts may reach the backend's private TLS listener on it; see [Keep fleet traffic inside the VPC](./aws-fargate.mdx#keep-fleet-traffic-inside-the-vpc) |
 
 ## How the fleet scales
 
@@ -279,7 +279,7 @@ The condition holds the ceiling in IAM as well, whatever the tag says.
 ### Metric contract
 
 The backend publishes the fleet's metrics every minute when its
-[`FLEET_METRICS_CLOUDWATCH`](/development/configuration/#workers) is set to the
+[`FLEET_METRICS_CLOUDWATCH`](./configuration.mdx#workers) is set to the
 root's `name`. It uses the AWS default credential chain, so the backend's role
 needs `cloudwatch:PutMetricData`. The values come from worker heartbeats: each
 worker reports its host's memory in use and in total about every 100 seconds.
@@ -365,7 +365,7 @@ permission, so there is no shell on them. Replace an unhealthy worker
 (terminate it; the group launches another) rather than repairing it. Each
 worker keeps itself on the fleet's version through the standard
 `warmbly-node-update` timer, exactly like a machine joined by hand. See
-[updates](/development/updates/) and [warmblyctl fleet](/development/warmblyctl/#fleet).
+[updates](./updates.mdx) and [warmblyctl fleet](./warmblyctl.mdx#fleet).
 
 ## Cost notes
 

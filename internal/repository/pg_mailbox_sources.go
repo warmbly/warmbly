@@ -209,6 +209,10 @@ type VendorConnectionRepository interface {
 	Delete(ctx context.Context, orgID, id uuid.UUID) (bool, error)
 	// Update replaces the label and, when sealed is not empty, the credentials.
 	Update(ctx context.Context, orgID, id uuid.UUID, label, sealed string) (bool, error)
+	// SetAutoAdd turns importing a connection's new mailboxes as they appear on or off.
+	SetAutoAdd(ctx context.Context, orgID, id uuid.UUID, on bool) (bool, error)
+	// AutoAddConnections are connections of vendor that import new mailboxes on their own, across organizations.
+	AutoAddConnections(ctx context.Context, vendor string, limit int) ([]models.VendorConnection, error)
 	SetStatus(ctx context.Context, id uuid.UUID, status, lastError string) error
 	// ReconnectCandidates are vendor-linked SMTP/IMAP mailboxes out of work on a credential error.
 	ReconnectCandidates(ctx context.Context, limit int) ([]VendorReconnect, error)
@@ -227,19 +231,19 @@ func NewVendorConnectionRepository(database *db.DB) VendorConnectionRepository {
 }
 
 const vendorColumns = `c.id, c.organization_id, c.vendor, c.label, c.status, c.last_error, c.last_used_at, c.created_at,
-	(SELECT count(*) FROM email_accounts ea WHERE ea.vendor_connection_id = c.id), c.credentials, c.agency_connection_id`
+	(SELECT count(*) FROM email_accounts ea WHERE ea.vendor_connection_id = c.id), c.credentials, c.agency_connection_id, c.auto_add, c.created_by`
 
 func scanVendor(row pgx.Row, c *models.VendorConnection) error {
 	return row.Scan(&c.ID, &c.OrganizationID, &c.Vendor, &c.Label, &c.Status, &c.LastError, &c.LastUsedAt, &c.CreatedAt,
-		&c.Mailboxes, &c.Credentials, &c.AgencyConnectionID)
+		&c.Mailboxes, &c.Credentials, &c.AgencyConnectionID, &c.AutoAdd, &c.CreatedBy)
 }
 
 func (r *vendorConnectionRepository) Create(ctx context.Context, c *models.VendorConnection, createdBy uuid.UUID) error {
 	query := `
-		INSERT INTO mailbox_vendor_connections (id, organization_id, vendor, label, credentials, status, created_by, last_used_at)
-		VALUES ($1, $2, $3, $4, $5, 'active', $6, now())
+		INSERT INTO mailbox_vendor_connections (id, organization_id, vendor, label, credentials, status, created_by, last_used_at, auto_add)
+		VALUES ($1, $2, $3, $4, $5, 'active', $6, now(), $7)
 		RETURNING created_at`
-	if err := r.DB.QueryRow(ctx, query, c.ID, c.OrganizationID, c.Vendor, c.Label, c.Credentials, createdBy).Scan(&c.CreatedAt); err != nil {
+	if err := r.DB.QueryRow(ctx, query, c.ID, c.OrganizationID, c.Vendor, c.Label, c.Credentials, createdBy, c.AutoAdd).Scan(&c.CreatedAt); err != nil {
 		db.CaptureError(err, query, nil, "queryrow")
 		return err
 	}
@@ -375,4 +379,36 @@ func (r *domainGrantRepository) AwaitsGoogleGrant(ctx context.Context, orgID uui
 		return false, err
 	}
 	return ok, nil
+}
+
+func (r *vendorConnectionRepository) SetAutoAdd(ctx context.Context, orgID, id uuid.UUID, on bool) (bool, error) {
+	query := `UPDATE mailbox_vendor_connections SET auto_add = $3, updated_at = now() WHERE organization_id = $1 AND id = $2`
+	tag, err := r.DB.Exec(ctx, query, orgID, id, on)
+	if err != nil {
+		db.CaptureError(err, query, nil, "exec")
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (r *vendorConnectionRepository) AutoAddConnections(ctx context.Context, vendor string, limit int) ([]models.VendorConnection, error) {
+	query := `SELECT ` + vendorColumns + ` FROM mailbox_vendor_connections c
+		WHERE c.vendor = $1 AND c.auto_add AND c.status = 'active' ORDER BY c.last_used_at NULLS FIRST LIMIT $2`
+	rows, err := r.DB.Query(ctx, query, vendor, limit)
+	if err != nil {
+		db.CaptureError(err, query, nil, "query")
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]models.VendorConnection, 0)
+	for rows.Next() {
+		var c models.VendorConnection
+		if err := scanVendor(rows, &c); err != nil {
+			db.CaptureError(err, query, nil, "scan")
+			return nil, err
+		}
+		c.Credentials = ""
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }

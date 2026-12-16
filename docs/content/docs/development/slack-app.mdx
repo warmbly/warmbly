@@ -3,9 +3,9 @@ title: Slack app
 description: "Create the Slack app a self-hosted instance needs for Warmbly for Slack: the manifest, request URLs, scopes, events and environment variables."
 ---
 
-[Warmbly for Slack](/guides/slack/) (the assistant in Slack, the inbox channel, and channel and DM notifications) runs through a Slack app. Warmbly Cloud uses Warmbly's own. A self-hosted instance needs one of its own, because Slack sends every event and button press for an app to the single set of request URLs in that app's configuration. One Slack app cannot serve two instances.
+[Warmbly for Slack](../guides/slack.mdx) (the assistant in Slack, the inbox channel, and channel and DM notifications) runs through a Slack app. Warmbly Cloud uses Warmbly's own. A self-hosted instance needs one of its own, because Slack sends every event and button press for an app to the single set of request URLs in that app's configuration. One Slack app cannot serve two instances.
 
-Until the app's credentials are set, the dashboard's Slack panel reports Slack as not set up, and the Slack request URLs answer `503` with [`slack_not_configured`](/api/error-codes/#slack_not_configured).
+Until the app's credentials are set, the dashboard's Slack panel reports Slack as not set up, and the Slack request URLs answer `503` with [`slack_not_configured`](../api/error-codes.mdx#slack_not_configured).
 
 ## What it needs from your network
 
@@ -64,7 +64,7 @@ Slack checks the events URL by sending it a challenge, and the backend only answ
 
 ### Connect a workspace
 
-In the dashboard, open **Integrations > Slack** and select **Connect**. See [connect Slack](/guides/slack/#connect-slack).
+In the dashboard, open **Integrations > Slack** and select **Connect**. See [connect Slack](../guides/slack.mdx#connect-slack).
 
 </Step>
 
@@ -136,7 +136,7 @@ It also turns on the **Home** and **Messages** tabs, the assistant view with its
 
 The request URLs and the OAuth redirect are built on `API_PUBLIC_URL`, which every install already sets. `BACKEND_PUBLIC_URL` overrides it when the URL third parties call differs from the one the dashboard uses.
 
-All three need a restart and belong on the backend and the consumer. Treat the client secret and the signing secret like any other credential: to rotate one, regenerate it in **Basic Information**, update `.env`, and restart. See also the [configuration reference](/development/configuration/#integrations).
+All three need a restart and belong on the backend and the consumer. Treat the client secret and the signing secret like any other credential: to rotate one, regenerate it in **Basic Information**, update `.env`, and restart. See also the [configuration reference](./configuration.mdx#integrations).
 
 ## One workspace or many
 
@@ -156,6 +156,6 @@ Slack's assistant pane, the side panel opened from Slack's AI apps entry, appear
 
 ## See also
 
-- [Slack](/guides/slack/) for what members see and do
-- [Configuration reference](/development/configuration/)
-- [Operator notifications](/development/operator-notifications/), a separate Slack incoming webhook for alerts to you
+- [Slack](../guides/slack.mdx) for what members see and do
+- [Configuration reference](./configuration.mdx)
+- [Operator notifications](./operator-notifications.mdx), a separate Slack incoming webhook for alerts to you
