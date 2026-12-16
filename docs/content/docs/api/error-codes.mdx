@@ -1536,7 +1536,7 @@ A `403` whose `code` is `mailbox_allowance_reached` comes from every path that c
 
 #### `contact_limit_reached`
 
-A `403` whose `code` is `contact_limit_reached` comes from `POST /contacts` and from starting a contact import. A Google Sheets sync refused this way records the same message as its last error, and a Salesforce import fails with it. It is not a permission problem: the new contacts would take the workspace past its contact limit. The limit and the count are the workspace's, whichever member adds the contacts, and an address the workspace already holds is an update, not a new contact. The limit is the plan's (`100` on the free trial), unless an approved limit increase raised it. The import preview reports the same refusal in `problem` before anything is uploaded. A form submission over the limit is still stored, without becoming a contact. Nothing was added.
+A `403` whose `code` is `contact_limit_reached` comes from `POST /contacts` and from starting a contact import. A Google Sheets sync refused this way records the same message as its last error, and a Salesforce import fails with it. It is not a permission problem: the new contacts would take the workspace past its contact limit. The limit and the count are the workspace's, whichever member adds the contacts, and an address the workspace already holds is an update, not a new contact. The limit is `100` on the free trial and a fair-use ceiling of `1,000,000` on a paid plan, unless an approved limit increase raised it. The import preview reports the same refusal in `problem` before anything is uploaded. A form submission over the limit is still stored, without becoming a contact. Nothing was added.
 
 ```json
 {
@@ -1549,7 +1549,7 @@ A `403` whose `code` is `contact_limit_reached` comes from `POST /contacts` and 
 
 **How to fix:**
 - Read `limits.max_contacts` and `counts.total_contacts` from `GET /organization/current/limits` to see how much room is left
-- Submit a limit-increase request for `max_contacts` via `POST /organization/:orgId/limit-requests`, or move to a plan with more contacts. An approved request raises the limit immediately
+- Submit a limit-increase request for `max_contacts` via `POST /organization/:orgId/limit-requests`, or, on the free trial, choose a paid plan. An approved request raises the limit immediately
 - Import fewer new contacts, or remove contacts you no longer need, then retry
 
 #### `invalid_attachment`
