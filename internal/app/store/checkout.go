@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -628,6 +629,7 @@ func (s *Service) applyOrder(ctx context.Context, row *models.StoreOrder, o *gra
 	var snap quoteSnapshot
 	_ = json.Unmarshal(row.Quote, &snap)
 	var firstErr, refundErr error
+	var inUse []string
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
 			firstErr = err
@@ -659,6 +661,11 @@ func (s *Service) applyOrder(ctx context.Context, row *models.StoreOrder, o *gra
 					s.adoptOrderSignature(ctx, box, snap)
 				}
 			}
+			// Matched by domain, so the reason lands on every failed mailbox of the line, listed or not.
+			if it.Status == "failed" && it.ErrorCode == graphkit.CodeDomainInUse {
+				inUse = append(inUse, it.Domain)
+				keep(s.Repo.SetOrderMailboxesFailure(ctx, orgID, row.ID, it.Domain, models.StoreFailureDomainInUse))
+			}
 		}
 		if it.RefundedMicros > 0 {
 			if err := s.refundItem(ctx, row, snap, it); err != nil {
@@ -683,14 +690,15 @@ func (s *Service) applyOrder(ctx context.Context, row *models.StoreOrder, o *gra
 	before, err := s.Repo.UpdateOrderState(ctx, orgID, row.ID, status, stepsJSON(o.Steps), completed)
 	keep(err)
 	if err == nil && before == models.StoreOrderProcessing && status != models.StoreOrderProcessing {
-		s.notifyOrderDone(ctx, row, status)
+		s.notifyOrderDone(ctx, row, status, inUse)
 	}
 	s.publish(ctx, orgID, pubsub.StoreEvent{BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventStoreOrderUpdated}, ID: row.ID.String(), Status: status})
 	return firstErr
 }
 
 // notifyOrderDone tells the workspace an order finished; live mailbox setup can take days, so nobody is watching.
-func (s *Service) notifyOrderDone(ctx context.Context, row *models.StoreOrder, status string) {
+// inUse are the domains whose Google mailboxes Google refused for an existing Google Workspace subscription.
+func (s *Service) notifyOrderDone(ctx context.Context, row *models.StoreOrder, status string, inUse []string) {
 	link := "/app/emails/buy/orders/" + row.ID.String()
 	switch status {
 	case models.StoreOrderCompleted:
@@ -698,11 +706,26 @@ func (s *Service) notifyOrderDone(ctx context.Context, row *models.StoreOrder, s
 			"Everything in your order is set up. Purchased mailboxes connect to Warmbly on their own and start warming up.", link, "store_order_"+row.ID.String())
 	case models.StoreOrderPartiallyFailed:
 		s.notifyMailboxes(ctx, row.OrganizationID, models.NotifBillingAlert, "Part of your order could not be set up",
-			"Some items in your order could not be set up and were refunded to your balance. The rest is ready.", link, "store_order_"+row.ID.String())
+			"Some items in your order could not be set up and were refunded to your balance. The rest is ready."+domainInUseNote(inUse), link, "store_order_"+row.ID.String())
 	case models.StoreOrderFailed:
 		s.notifyMailboxes(ctx, row.OrganizationID, models.NotifBillingAlert, "Your order could not be set up",
-			"We could not set up your order, and it was refunded to your balance.", link, "store_order_"+row.ID.String())
+			"We could not set up your order, and it was refunded to your balance."+domainInUseNote(inUse), link, "store_order_"+row.ID.String())
 	}
+}
+
+// domainInUseNote says which domains Google refused for an existing Google Workspace subscription and what to do, "" for none.
+func domainInUseNote(domains []string) string {
+	slices.Sort(domains)
+	domains = slices.Compact(domains)
+	switch len(domains) {
+	case 0:
+		return ""
+	case 1:
+		return " Google refused " + domains[0] + " because it already has a Google Workspace subscription. Remove the domain from that Workspace" +
+			" and order again once Google releases it, or order on a subdomain like mail." + domains[0] + "."
+	}
+	return " Google refused " + strings.Join(domains[:len(domains)-1], ", ") + " and " + domains[len(domains)-1] +
+		" because they already have a Google Workspace subscription. Remove them from their Workspace and order again once Google releases them, or order on a subdomain instead."
 }
 
 // refundItem gives back the retail line behind an item GraphKit refunded, once.

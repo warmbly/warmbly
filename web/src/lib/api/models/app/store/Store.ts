@@ -328,6 +328,8 @@ export interface StoreMailbox {
     action_required?: "microsoft_consent" | null;
     /** Why the automatic approval with the domain's admin mailbox left that step to a person. */
     action_reason?: ConsentReason | null;
+    /** On a failed mailbox, why it failed: domain_in_use when Google refused a domain that already has an active Google Workspace subscription. */
+    failure_reason?: "domain_in_use" | null;
     created_at: Date | string;
     /** The domain's Google Workspace / Microsoft 365 admin. */
     is_admin: boolean;

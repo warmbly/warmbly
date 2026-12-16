@@ -88255,6 +88255,17 @@
             ],
             "description": "With action_required, why the background approval stopped: mfa_required, wrong_password, not_admin, wrong_tenant, sign_in_blocked, no_admin_sign_in or failed. Treat an unknown value as failed."
           },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "domain_in_use",
+              null
+            ],
+            "description": "On a failed mailbox, why it failed when the provider said: domain_in_use when Google refused the domain because it already has an active Google Workspace subscription. Otherwise null. Treat an unknown value as an unexplained failure."
+          },
           "photo": {
             "type": "string",
             "enum": [
@@ -88286,6 +88297,7 @@
           "connect_state",
           "action_required",
           "action_reason",
+          "failure_reason",
           "photo",
           "created_at"
         ]

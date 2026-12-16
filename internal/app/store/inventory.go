@@ -140,7 +140,16 @@ func mailboxView(m *models.StoreMailbox, unplanned bool) Mailbox {
 	return Mailbox{ID: m.ID, Email: m.Email, DomainID: m.DomainID, Provider: m.Provider, Status: m.Status, FirstName: m.FirstName,
 		LastName: m.LastName, IsAdmin: m.IsAdmin, Paused: unplanned && liveStatus(m.Status), MonthlyMicros: int64(m.MonthlyRetailMicros),
 		PaidThrough: m.PaidThrough, CancelsAt: m.CancelsAt, CancelledAt: m.CancelledAt, EmailAccountID: m.EmailAccountID, ConnectState: m.ConnectState,
-		ActionRequired: actionRequired(m), ActionReason: actionReason(m), Photo: photoState(m), CreatedAt: m.CreatedAt}
+		ActionRequired: actionRequired(m), ActionReason: actionReason(m), FailureReason: failureReason(m), Photo: photoState(m), CreatedAt: m.CreatedAt}
+}
+
+// failureReason is why a failed mailbox failed, when known.
+func failureReason(m *models.StoreMailbox) *string {
+	if m.FailureReason == nil || m.Status != graphkit.MailboxFailed {
+		return nil
+	}
+	r := *m.FailureReason
+	return &r
 }
 
 // photoState is none, pending (chosen, not taken by the provider yet) or set.

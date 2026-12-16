@@ -316,6 +316,9 @@ type Mailbox struct {
 	ActionRequired *string `json:"action_required"`
 	// ActionReason is why the automatic approval left it to the administrator, set only with ActionRequired.
 	ActionReason *string `json:"action_reason"`
+	// FailureReason is domain_in_use on a failed Google mailbox whose domain already has an active Google Workspace
+	// subscription, else null.
+	FailureReason *string `json:"failure_reason"`
 	// Photo is the profile photo at the provider: none, pending (sent, not taken yet) or set.
 	Photo     string    `json:"photo"`
 	CreatedAt time.Time `json:"created_at"`
