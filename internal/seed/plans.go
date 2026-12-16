@@ -69,9 +69,10 @@ func seedPlans(ctx context.Context, pool *pgxpool.Pool, r *Result) error {
 		},
 		// Paid plans mirror the pricing page: mailboxes are unlimited on every
 		// one (max_email_accounts nil, the fair-use allowance derives from the
-		// daily sends), and the daily sends are the marketed numbers.
+		// daily sends), and the daily sends are the marketed numbers. Contacts
+		// are fair use: 0 leaves only the product ceiling (config.HardCapContacts).
 		{
-			id: PlanStarterID, name: "Starter", maxContacts: 1_000, dailyEmails: 150,
+			id: PlanStarterID, name: "Starter", maxContacts: 0, dailyEmails: 150,
 			ai: false, accountLimit: 0, price: 29, discounted: 29,
 			duration: DurationMonthID, savings: 0, public: true,
 			dedicatedWorkers: 0, dailyCampaignLimit: intPtr(150),
@@ -80,7 +81,7 @@ func seedPlans(ctx context.Context, pool *pgxpool.Pool, r *Result) error {
 			monthlyAllowance: 5 * models.MicroPerUSD,
 		},
 		{
-			id: PlanProMonthlyID, name: "Grow", maxContacts: 25_000, dailyEmails: 3_000,
+			id: PlanProMonthlyID, name: "Grow", maxContacts: 0, dailyEmails: 3_000,
 			ai: true, accountLimit: 0, price: 89, discounted: 89,
 			duration: DurationMonthID, savings: 0, public: true,
 			dedicatedWorkers: 0, dailyCampaignLimit: intPtr(3_000),
@@ -89,7 +90,7 @@ func seedPlans(ctx context.Context, pool *pgxpool.Pool, r *Result) error {
 			monthlyAllowance: 15 * models.MicroPerUSD,
 		},
 		{
-			id: PlanProYearlyID, name: "Grow (Annual)", maxContacts: 25_000, dailyEmails: 3_000,
+			id: PlanProYearlyID, name: "Grow (Annual)", maxContacts: 0, dailyEmails: 3_000,
 			ai: true, accountLimit: 0, price: 1068, discounted: 852,
 			duration: DurationYearID, savings: 20, public: true,
 			dedicatedWorkers: 0, dailyCampaignLimit: intPtr(3_000),
@@ -98,7 +99,7 @@ func seedPlans(ctx context.Context, pool *pgxpool.Pool, r *Result) error {
 			monthlyAllowance: 15 * models.MicroPerUSD,
 		},
 		{
-			id: PlanEnterpriseID, name: "Business", maxContacts: 1_000_000, dailyEmails: 15_000,
+			id: PlanEnterpriseID, name: "Business", maxContacts: 0, dailyEmails: 15_000,
 			ai: true, accountLimit: 0, price: 329, discounted: 329,
 			duration: DurationMonthID, savings: 0, public: true,
 			dedicatedWorkers: 1, dailyCampaignLimit: intPtr(15_000),
