@@ -720,6 +720,18 @@ func (r *memRepo) ListMailboxesByOrder(_ context.Context, orgID, orderID uuid.UU
 	return out, nil
 }
 
+func (r *memRepo) SetOrderMailboxesFailure(_ context.Context, orgID, orderID uuid.UUID, domain, reason string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, m := range r.mailboxes {
+		_, host, _ := strings.Cut(m.Email, "@")
+		if m.OrganizationID == orgID && m.OrderID != nil && *m.OrderID == orderID && host == strings.ToLower(domain) && m.Status == "failed" {
+			m.FailureReason = &reason
+		}
+	}
+	return nil
+}
+
 func (r *memRepo) SetMailboxNames(_ context.Context, orgID, id uuid.UUID, first, last string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

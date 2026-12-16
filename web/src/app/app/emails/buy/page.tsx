@@ -135,13 +135,15 @@ function Checkout({ status }: { status: StoreStatus }) {
     const checkout = useCheckout({ cart, status, prices, onPrices: mergePrices, onPlaced });
 
     const inOrder = React.useCallback((d: string) => cart.domains.some((x) => x.domain === d), [cart.domains]);
-    const onToggle = (r: DomainSearchResult) => {
+    const onToggle = (r: DomainSearchResult, withLabel?: string) => {
         if (inOrder(r.domain)) dispatch({ type: "remove", domain: r.domain });
         else {
             mergePrices({ [r.domain]: { price_micros: r.price_micros, renew_micros: r.renew_micros } });
             dispatch({ type: "add", domain: r.domain, years: r.years });
+            if (withLabel) dispatch({ type: "add_subdomain", parent: r.domain, label: withLabel });
         }
     };
+    const onAddSubdomain = (label: string, parent: string) => dispatch({ type: "add_subdomain", parent, label });
     const onToggleOwned = (d: StoreDomain) => {
         if (inOrder(d.name)) dispatch({ type: "remove", domain: d.name });
         else dispatch({ type: "add_owned", owned: ownedFromDomain(d) });
@@ -171,6 +173,7 @@ function Checkout({ status }: { status: StoreStatus }) {
                     inOrder={inOrder}
                     onToggle={onToggle}
                     onToggleOwned={onToggleOwned}
+                    onAddSubdomain={onAddSubdomain}
                     atCost={status.domain_markup === "at_cost"}
                     hasOrder={cart.domains.length > 0}
                 />

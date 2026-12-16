@@ -201,7 +201,8 @@ export interface RecordsCheck {
 }
 
 export interface DomainConnection {
-    method: ConnectMethod;
+    /** How it was connected; "subdomain" when its records live in its parent's DNS. */
+    method: ConnectMethod | "subdomain";
     status: ConnectionStatus | string;
     /** A pending connection expires 48 hours after it was made. */
     expires_at: Date | string | null;
@@ -263,6 +264,8 @@ export interface StoreDomain {
     /** The pair the domain should be delegated to. */
     nameservers: string[];
     connection: DomainConnection | null;
+    /** A subdomain's parent, whose DNS holds its records; null or absent for any other domain. */
+    parent_domain?: string | null;
     dns_conflicts: DnsConflict[];
     owner_verification: { status: "pending" | "verified" | string; email: string; deadline: Date | string | null } | null;
     transfer: { status: "requested" | string; requested_at: Date | string; auto_approve_at: Date | string | null } | null;
@@ -328,6 +331,8 @@ export interface StoreMailbox {
     action_required?: "microsoft_consent" | null;
     /** Why the automatic approval with the domain's admin mailbox left that step to a person. */
     action_reason?: ConsentReason | null;
+    /** On a failed mailbox, why it failed: domain_in_use when Google refused a domain that already has an active Google Workspace subscription. */
+    failure_reason?: "domain_in_use" | null;
     created_at: Date | string;
     /** The domain's Google Workspace / Microsoft 365 admin. */
     is_admin: boolean;
