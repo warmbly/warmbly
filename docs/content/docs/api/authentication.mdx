@@ -96,7 +96,7 @@ For a restricted session, `/auth/me` returns only conversation categories applie
 
 ## OAuth access tokens
 
-After a member approves your app, use its **access token** (prefix `wmat_`) in the `Authorization: Bearer` header. Access depends on the granted scopes and the approving member's current role. OAuth tokens cannot manage API keys or OAuth apps. The built-in GraphKit client can only register, verify and remove [webhooks for its own connection](./reference/webhooks.mdx#graphkit-connection-webhooks). See [OAuth](./oauth.mdx) for the full flow.
+After a member approves your app, use its **access token** (prefix `wmat_`) in the `Authorization: Bearer` header. Access depends on the granted scopes and the approving member's current role. OAuth tokens cannot manage API keys or OAuth apps. The built-in GraphKit client needs workspace-wide access and all six permissions to refresh its tokens. It can only register, verify and remove [webhooks for its own connection](./reference/webhooks.mdx#graphkit-connection-webhooks). See [OAuth](./oauth.mdx) for the full flow.
 
 ## Agency API keys
 

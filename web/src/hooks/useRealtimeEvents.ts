@@ -713,7 +713,7 @@ export function useRealtimeEvents() {
           // A teammate created, edited, deleted or rotated a secret of one of the workspace's apps.
           oauth_application: [['oauth-apps']],
           // A member's app authorization ended, by them or by a workspace admin.
-          oauth_authorization: [['oauth-authorized-apps']],
+          oauth_authorization: [['oauth-authorized-apps'], ['webhooks']],
           // Advisor: a background evaluation that opened or resolved findings,
           // or a teammate applying/snoozing/dismissing one. Refreshes every
           // strip and every nav badge at once.

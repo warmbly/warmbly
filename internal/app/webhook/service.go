@@ -903,7 +903,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 		domains, derr := w.appDomains(ctx, *endpoint.OAuthApplicationID)
 		if derr == nil {
 			if u, perr := url.Parse(endpoint.URL); perr == nil && !whdomain.HostAllowed(u.Hostname(), domains) {
-				_ = w.repo.DisableEndpoint(ctx, endpoint.ID, challenge, "URL host left the app's allowed webhook domains")
+				_, _ = w.repo.DisableEndpoint(ctx, endpoint.ID, challenge, "URL host left the app's allowed webhook domains", nil)
 				w.fail(ctx, d, nil, "host not in app allowed domains", "")
 				return
 			}
@@ -919,7 +919,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 
 	target, err := w.repo.GetDeliveryTarget(ctx, endpoint, challenge)
 	if errors.Is(err, repository.ErrWebhookDeliveryPaused) {
-		// The endpoint paused after this batch was claimed. Leave the unsent attempt queued.
+		// Access or endpoint health changed after the claim. The unsent attempt stays queued.
 		_ = w.repo.DeferDelivery(ctx, d.ID, time.Now().UTC())
 		return
 	}
@@ -1020,8 +1020,12 @@ func (w *DeliveryWorker) fail(ctx context.Context, d *models.WebhookDelivery, st
 	// Hysteretic auto-disable: only after sustained failure, so a brief outage
 	// never trips it. Stops the platform from hammering a dead/unwilling target.
 	if firstFailure != nil && consecutive >= 5 && time.Since(*firstFailure) >= w.autoDisableAfter {
-		_ = w.repo.DisableEndpoint(ctx, d.EndpointID, challenge, "auto-disabled after sustained delivery failures")
-		log.Warn().Str("endpoint_id", d.EndpointID.String()).Msg("Auto-disabled webhook endpoint after sustained failures")
+		disabled, err := w.repo.DisableEndpoint(ctx, d.EndpointID, challenge, "auto-disabled after sustained delivery failures", firstFailure)
+		if err != nil {
+			log.Warn().Err(err).Str("endpoint_id", d.EndpointID.String()).Msg("Failed to auto-disable webhook endpoint")
+		} else if disabled {
+			log.Warn().Str("endpoint_id", d.EndpointID.String()).Msg("Auto-disabled webhook endpoint after sustained failures")
+		}
 	}
 
 	if d.AttemptCount >= d.MaxAttempts {

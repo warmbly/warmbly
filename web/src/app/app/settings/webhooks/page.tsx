@@ -732,9 +732,11 @@ function OverviewTab({ endpoint }: { endpoint: WebhookEndpoint }) {
                                 : endpoint.verified_at ? "GraphKit verified this connection." : "Waiting for GraphKit to verify this connection."}
                     </p>
                     <p>
-                        To verify or disconnect, open the connection in GraphKit under Integrations → Email → Webhook.
-                        You can also revoke access in Warmbly under Settings → Security → Authorized apps.
+                        In GraphKit, open Integrations → Email. Use the connection’s Webhook tab to verify it
+                        or choose Disconnect from its actions menu.
                     </p>
+                    <p>To revoke your own GraphKit access, go to Settings → Security → Authorized apps.</p>
+                    <p>To revoke access for another member, go to Settings → OAuth apps → Authorized apps.</p>
                 </div>
             ) : (
                 <WebhookControls endpoint={endpoint} />

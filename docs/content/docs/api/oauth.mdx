@@ -201,6 +201,8 @@ curl "https://api.warmbly.com/v1/campaigns" \
 
 Access tokens last one hour. Exchange the refresh token for a new pair before or after expiry. Refresh tokens **rotate**: each exchange issues a new pair, so always store the latest one.
 
+The built-in GraphKit connection requires workspace-wide access and all six permissions on every refresh, including retries. If the member loses any of them, Warmbly returns `invalid_grant` without rotating the current token. Restore the member's permissions and retry with the current token while it is still valid. Expiry and revocation require a new authorization.
+
 For 30 seconds after a refresh token is exchanged, presenting it again from the same client returns the same pair that exchange issued: the identical access and refresh tokens, not another new pair, and the grant stays live. Two sessions or workers that refresh the same token at once, or a retry after a lost response, therefore end up holding one shared pair. `expires_in` on a repeated answer counts down from the original exchange.
 
 Outside that window, presenting a refresh token that was already exchanged **revokes the grant**, so the user has to authorize again ([RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). Only the token the latest exchange replaced gets the window; an older one is refused with `invalid_grant`. Keep refreshes for one grant close together or serialized, and share the newest refresh token between sessions.

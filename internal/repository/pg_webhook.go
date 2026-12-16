@@ -57,7 +57,7 @@ type WebhookRepository interface {
 	ArmVerification(ctx context.Context, orgID, endpointID uuid.UUID, token string, grantID *uuid.UUID) error
 	MarkVerified(ctx context.Context, endpointID uuid.UUID, challenge string, ownershipConfirmed bool) error
 	GetVerificationToken(ctx context.Context, endpointID uuid.UUID) (string, error)
-	DisableEndpoint(ctx context.Context, endpointID uuid.UUID, challenge, reason string) error
+	DisableEndpoint(ctx context.Context, endpointID uuid.UUID, challenge, reason string, firstFailure *time.Time) (bool, error)
 
 	// Deliveries
 	EnqueueDelivery(ctx context.Context, delivery *models.WebhookDelivery) error
@@ -229,15 +229,15 @@ func (r *webhookRepository) CreateEndpoint(ctx context.Context, endpoint *models
 	return err
 }
 
-// Recheck the grant in the same statement that arms, reads or restores the callback.
-const activeConnectionGrant = `EXISTS (
-	SELECT 1 FROM oauth_access_grants
-	WHERE id = webhook_endpoints.oauth_grant_id AND organization_id = webhook_endpoints.organization_id
-	AND application_id = $1 AND scopes = $2 AND ` + grantIsLive + grantHolderNotBanned + grantAppIsUsable + `
-	AND EXISTS (SELECT 1 FROM organization_members m
-	    WHERE m.organization_id = oauth_access_grants.organization_id AND m.user_id = oauth_access_grants.user_id
-	    AND (m.role = 'owner' OR (m.access_scope = 'workspace' AND (m.permissions & $3::smallint) = $3)))
-)`
+// A live grant with reduced member permissions returns false. A retired grant returns no row.
+const connectionGrantAccess = `
+	SELECT (m.role = 'owner' OR (m.access_scope = 'workspace' AND (m.permissions & $3::smallint) = $3)) AS allowed
+	FROM oauth_access_grants
+	JOIN organization_members m ON m.organization_id = oauth_access_grants.organization_id
+	    AND m.user_id = oauth_access_grants.user_id
+	WHERE oauth_access_grants.id = webhook_endpoints.oauth_grant_id
+	AND oauth_access_grants.organization_id = webhook_endpoints.organization_id
+	AND application_id = $1 AND scopes = $2 AND ` + grantIsLive + grantHolderNotBanned + grantAppIsUsable
 
 func connectionGrantArgs(args ...any) []any {
 	return append([]any{models.GraphKitOAuthApplicationID, models.GraphKitOAuthScopes,
@@ -249,7 +249,11 @@ func (r *webhookRepository) UpdateEndpoint(ctx context.Context, endpoint *models
 	endpoint.EventTypes = textArray(endpoint.EventTypes)
 	cmd, err := r.db.Exec(ctx, `
 		UPDATE webhook_endpoints
-		SET url = $1, description = $2, event_types = $3, enabled = $4, updated_at = $5
+		SET url = $1, description = $2, event_types = $3, enabled = $4, updated_at = $5,
+		    auto_disabled_at = CASE WHEN NOT $4 THEN auto_disabled_at END,
+		    disabled_reason = CASE WHEN NOT $4 THEN disabled_reason END,
+		    first_failure_at = CASE WHEN $4 AND NOT enabled THEN NULL ELSE first_failure_at END,
+		    consecutive_failures = CASE WHEN $4 AND NOT enabled THEN 0 ELSE consecutive_failures END
 		WHERE id = $6 AND organization_id = $7 AND oauth_grant_id IS NULL
 	`,
 		endpoint.URL, endpoint.Description, endpoint.EventTypes, endpoint.Enabled,
@@ -327,15 +331,17 @@ func (r *webhookRepository) GetEndpointByID(ctx context.Context, endpointID uuid
 }
 
 func (r *webhookRepository) GetDeliveryTarget(ctx context.Context, endpoint *models.WebhookEndpoint, challenge string) (*WebhookDeliveryTarget, error) {
-	var secret string
-	var enabled bool
+	var stored *string
 	err := r.db.QueryRow(ctx, `
-		SELECT secret, enabled FROM webhook_endpoints WHERE id = $4 AND organization_id = $5
+		SELECT CASE WHEN oauth_grant_id IS NULL OR (access.allowed AND (enabled OR $7 <> '')) THEN secret END
+		FROM webhook_endpoints
+		LEFT JOIN LATERAL (`+connectionGrantAccess+`) access ON true
+		WHERE id = $4 AND organization_id = $5
 		AND oauth_grant_id IS NOT DISTINCT FROM $6
-		AND (oauth_grant_id IS NULL OR ((enabled OR auto_disabled_at IS NOT NULL) AND `+activeConnectionGrant+`
+		AND (oauth_grant_id IS NULL OR ((enabled OR auto_disabled_at IS NOT NULL) AND access.allowed IS NOT NULL
 		    AND (($7 <> '' AND verification_token = $7) OR ($7 = '' AND verified_at IS NOT NULL AND ownership_confirmed))))`,
 		connectionGrantArgs(endpoint.ID, endpoint.OrganizationID, endpoint.OAuthGrantID, challenge)...,
-	).Scan(&secret, &enabled)
+	).Scan(&stored)
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -343,9 +349,10 @@ func (r *webhookRepository) GetDeliveryTarget(ctx context.Context, endpoint *mod
 		return nil, err
 	}
 
-	if endpoint.OAuthGrantID != nil && !enabled && challenge == "" {
+	if stored == nil {
 		return nil, ErrWebhookDeliveryPaused
 	}
+	secret := *stored
 	plain, legacy := r.openSecret(secret)
 	if plain == "" && secret != "" {
 		return nil, errors.New("webhook signing secret is unreadable under this instance's key; rotate it")
@@ -394,7 +401,7 @@ func (r *webhookRepository) ArmVerification(ctx context.Context, orgID, endpoint
 		// The sealed destination is immutable, so a recheck preserves its existing proof.
 		query = `UPDATE webhook_endpoints SET verification_token = $4, updated_at = NOW()
 			WHERE id = $5 AND organization_id = $6 AND oauth_grant_id = $7
-			AND (enabled OR auto_disabled_at IS NOT NULL) AND ` + activeConnectionGrant
+			AND (enabled OR auto_disabled_at IS NOT NULL) AND (` + connectionGrantAccess + `)`
 		args = connectionGrantArgs(token, endpointID, orgID, *grantID)
 	}
 	cmd, err := r.db.Exec(ctx, query, args...)
@@ -414,15 +421,15 @@ func (r *webhookRepository) MarkVerified(ctx context.Context, endpointID uuid.UU
 		    ownership_confirmed = ownership_confirmed OR $5,
 		    enabled = enabled OR oauth_grant_id IS NOT NULL,
 		    verification_token = CASE WHEN oauth_grant_id IS NULL THEN verification_token ELSE '' END,
-		    auto_disabled_at = NULL,
-		    disabled_reason = NULL,
+		    auto_disabled_at = CASE WHEN oauth_grant_id IS NULL AND NOT enabled THEN auto_disabled_at END,
+		    disabled_reason = CASE WHEN oauth_grant_id IS NULL AND NOT enabled THEN disabled_reason END,
 		    last_success_at = NOW(),
 		    consecutive_failures = 0,
 		    last_failure_reason = NULL,
 		    first_failure_at = NULL,
 		    updated_at = NOW()
 		WHERE id = $4 AND verification_token = $6 AND $6 <> ''
-		AND (oauth_grant_id IS NULL OR ($5 AND (enabled OR auto_disabled_at IS NOT NULL) AND `+activeConnectionGrant+`))
+		AND (oauth_grant_id IS NULL OR ($5 AND (enabled OR auto_disabled_at IS NOT NULL) AND (`+connectionGrantAccess+`)))
 	`, connectionGrantArgs(endpointID, ownershipConfirmed, challenge)...)
 	if err == nil && cmd.RowsAffected() == 0 {
 		return ErrWebhookEndpointNotFound
@@ -430,14 +437,16 @@ func (r *webhookRepository) MarkVerified(ctx context.Context, endpointID uuid.UU
 	return err
 }
 
-func (r *webhookRepository) DisableEndpoint(ctx context.Context, endpointID uuid.UUID, challenge, reason string) error {
-	_, err := r.db.Exec(ctx, `
+// A successful delivery clears the streak. Domain-policy holds are independent of delivery health.
+func (r *webhookRepository) DisableEndpoint(ctx context.Context, endpointID uuid.UUID, challenge, reason string, firstFailure *time.Time) (bool, error) {
+	cmd, err := r.db.Exec(ctx, `
 		UPDATE webhook_endpoints
 		SET enabled = false, auto_disabled_at = NOW(), disabled_reason = $2, updated_at = NOW(),
 		    verification_token = CASE WHEN oauth_grant_id IS NULL THEN verification_token ELSE '' END
 		WHERE id = $1 AND ($3 = '' OR verification_token = $3) AND (oauth_grant_id IS NULL OR enabled)
-	`, endpointID, reason, challenge)
-	return err
+		  AND ($4::timestamptz IS NULL OR first_failure_at = $4)
+	`, endpointID, reason, challenge, firstFailure)
+	return cmd.RowsAffected() > 0, err
 }
 
 func (r *webhookRepository) ListEndpointsForOrg(ctx context.Context, orgID uuid.UUID) ([]models.WebhookEndpoint, error) {
@@ -654,17 +663,21 @@ func scanDelivery(row pgx.Row, d *models.WebhookDelivery) error {
 // dispatch, marks them in_flight, and returns them. The SKIP LOCKED clause
 // lets multiple dispatcher workers run concurrently without colliding.
 func (r *webhookRepository) ClaimDueDeliveries(ctx context.Context, limit int) ([]models.WebhookDelivery, error) {
+	// Keep the grant lookup per endpoint so PostgreSQL can reuse it across a paused backlog.
 	rows, err := r.db.Query(ctx, `
 		WITH claimed AS (
-			SELECT id FROM webhook_deliveries d
-			WHERE status IN ('pending', 'grant_pending')
-			  AND next_attempt_at <= NOW()
-			  AND (status = 'pending' OR event_type = $4 OR NOT EXISTS (
-			      SELECT 1 FROM webhook_endpoints
-			      WHERE id = d.endpoint_id AND organization_id = d.organization_id
-			        AND NOT enabled AND auto_disabled_at IS NOT NULL AND `+activeConnectionGrant+`
-			  ))
-			ORDER BY next_attempt_at ASC
+			SELECT d.id FROM webhook_deliveries d
+			LEFT JOIN LATERAL (
+			    SELECT access.allowed, NOT enabled AND auto_disabled_at IS NOT NULL AS paused
+			    FROM webhook_endpoints
+			    CROSS JOIN LATERAL (`+connectionGrantAccess+`) access
+			    WHERE d.status = 'grant_pending' AND id = d.endpoint_id AND organization_id = d.organization_id
+			    LIMIT 1
+			) callback ON true
+			WHERE d.status IN ('pending', 'grant_pending')
+			  AND d.next_attempt_at <= NOW()
+			  AND (callback.allowed IS NULL OR (callback.allowed AND (NOT callback.paused OR d.event_type = $4)))
+			ORDER BY d.next_attempt_at ASC
 			FOR UPDATE OF d SKIP LOCKED
 			LIMIT $5
 		)

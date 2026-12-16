@@ -37,11 +37,13 @@ Start in **Integrations → Email** in GraphKit. You can also start from its **E
 2. Sign in to Warmbly if needed. Check the workspace, the permissions and the return address (`api.graphkit.com`). If you belong to several workspaces, select the one you want to connect.
 3. Choose **Authorize**. Warmbly may ask you to confirm your identity. GraphKit saves the connection and registers a signed webhook for replies, bounces and unsubscribes.
 
-If setup is interrupted or Warmbly pauses delivery, open the connection's **Webhook** tab in GraphKit and choose **Verify webhook**. Check **Settings → Webhooks** in Warmbly for the result. A successful check resumes queued deliveries on the same webhook. If the webhook was removed, GraphKit registers a new one.
+If setup is interrupted or Warmbly disables the webhook after repeated failures, open the connection's **Webhook** tab in GraphKit and choose **Verify webhook**. Check **Settings → Webhooks** in Warmbly for the result. A successful check resumes queued deliveries on the same webhook. If the webhook was removed, GraphKit registers a new one.
 
 You need workspace-wide access in Warmbly and a role that can read and manage campaigns and contacts and manage workspace settings. GraphKit can update campaigns and work with contacts in bulk, including removing them. This connection cannot launch campaigns, send mail or manage API keys. You do not need to register an app or create a key.
 
-Disconnect a single connection in GraphKit. To end all your GraphKit connections in this workspace, open **Settings → Security → Authorized apps** in Warmbly and choose **Revoke** beside GraphKit. Credential managers can revoke access for a specific member under **Settings → OAuth apps → Authorized apps**.
+If the member who authorized GraphKit temporarily loses these permissions, pending deliveries wait. They resume automatically when the member regains access, provided the webhook is enabled and the connection is still valid. If GraphKit shows a connection error, choose **Check** beside the connection after restoring access.
+
+To disconnect one connection, open **Integrations → Email** in GraphKit and choose **Disconnect** from the connection's actions menu. To end all your GraphKit connections in this workspace, open **Settings → Security → Authorized apps** in Warmbly and choose **Revoke** beside GraphKit. Credential managers can revoke access for a specific member under **Settings → OAuth apps → Authorized apps**.
 
 On a phone, choose **Copy URL** under **Settings → Security → Authorized apps**. Credential managers can also copy the URL from **Settings → OAuth apps**. It contains no credentials. Paste it into a [compatible MCP client](../api/mcp.mdx#connect-from-the-dashboard) to connect other tools. For GraphKit, [self-hosted instances](../development/configuration.mdx#allow-graphkit-to-connect-to-warmbly) need a public HTTPS address.
 

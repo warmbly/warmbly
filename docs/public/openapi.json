@@ -50033,7 +50033,7 @@
       "post": {
         "operationId": "webhooks_verify_webhook_endpoint",
         "summary": "Verify webhook endpoint",
-        "description": "Request a signed verification challenge. Scope WEBHOOKS, org permission manage_settings. Only the owning GraphKit connection can request a challenge on its managed endpoint. Echoing the current challenge resumes auto-disabled delivery.",
+        "description": "Request a signed verification challenge. Scope WEBHOOKS, org permission manage_settings. Only the owning GraphKit connection can request a challenge on its managed endpoint. Echoing the current challenge resumes delivery automatically only for GraphKit-managed endpoints. Re-enable other auto-disabled endpoints separately.",
         "tags": [
           "webhooks"
         ],

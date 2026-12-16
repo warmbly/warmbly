@@ -313,6 +313,18 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 	return resp, nil
 }
 
+// GraphKit needs the complete grant on both rotation and a retry within the reuse grace.
+func refreshScopes(g *models.OAuthAccessGrant) (uint64, error) {
+	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
+	if g.ApplicationID == models.GraphKitOAuthApplicationID && (g.Holder.IsRestricted() || g.Scopes != models.GraphKitOAuthScopes || scopes != g.Scopes) {
+		return 0, errInvalidGrant("GraphKit requires workspace-wide access and its full set of permissions")
+	}
+	if scopes == 0 {
+		return 0, errInvalidGrant("the member who authorized this app no longer holds any of its permissions")
+	}
+	return scopes, nil
+}
+
 // RefreshToken handles grant_type=refresh_token with rotation: the presented
 // refresh token is consumed and a fresh access+refresh pair issued. Within
 // OAuthRefreshReuseGrace the replaced token answers with that same pair.
@@ -342,9 +354,9 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 	if g.RefreshExpiresAt != nil && g.RefreshExpiresAt.Before(time.Now().UTC()) {
 		return nil, errInvalidGrant("refresh token expired")
 	}
-	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
-	if scopes == 0 {
-		return nil, errInvalidGrant("the member who authorized this app no longer holds any of its permissions")
+	scopes, err := refreshScopes(g)
+	if err != nil {
+		return nil, err
 	}
 	access, err := randomToken(models.OAuthAccessTokenPrefix)
 	if err != nil {

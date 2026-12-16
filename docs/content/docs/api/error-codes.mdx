@@ -600,7 +600,7 @@ The OAuth consent and token endpoints answer in the [RFC 6749](https://www.rfc-e
 - `access_denied` at consent means the member cannot grant any requested scope or the app needs all its scopes and some are missing. Choose another workspace or ask an admin to connect.
 - `invalid_client_metadata` means the client's registration or [metadata document](./oauth.mdx#client-id-metadata-documents) could not be validated. Check the public URL, client ID and supported permissions.
 - `invalid_request` can indicate a changed workspace or expired consent preview. Review the current request again. Repeating a parameter on `POST /oauth/token` or `POST /oauth/revoke` also returns this error ([RFC 6749 section 3.2](https://www.rfc-editor.org/rfc/rfc6749#section-3.2)).
-- `invalid_grant` on refresh means the token is unknown, expired, revoked or reused outside the [rotation window](./oauth.mdx#token-lifetimes), or the member no longer holds any of its scopes.
+- `invalid_grant` on refresh means the token is unknown, expired, revoked or reused outside the [rotation window](./oauth.mdx#token-lifetimes), or the member no longer holds any of its scopes. The built-in GraphKit client also receives this error if the member loses workspace-wide access or any required permission. That refusal leaves the current refresh token in place.
 - `500` `server_error` carries a fixed description and a `request_id`.
 
 #### CRM provider refusals

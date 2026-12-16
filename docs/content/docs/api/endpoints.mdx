@@ -959,7 +959,7 @@ The `listing` routes publish an app to the [community directory](./oauth.mdx#pub
 | POST | `/tasks/dlq/:id/replay` | `SEND_CAMPAIGNS` |
 | GET/POST/PATCH/DELETE | `/webhooks[/:id]` | `WEBHOOKS` ([GraphKit](./reference/webhooks.mdx#graphkit-connection-webhooks) can only create, verify and delete its own callback) |
 | POST | `/webhooks/:id/rotate-secret` | `WEBHOOKS` |
-| POST | `/webhooks/:id/verify` | `WEBHOOKS` |
+| POST | `/webhooks/:id/verify` | `WEBHOOKS` (only [GraphKit-managed webhooks](./reference/webhooks.mdx#graphkit-connection-webhooks) resume automatically after verification) |
 | GET | `/webhooks/event-types` | `WEBHOOKS` |
 | GET | `/webhooks/deliveries` | `WEBHOOKS` |
 | GET | `/webhooks/:id/deliveries` | `WEBHOOKS` |
@@ -1530,7 +1530,7 @@ The dashboard's display-only `POST /v1/dashboard-image` endpoint accepts a sessi
 - `POST /webhook/campaign`, `/webhook/email`, `/webhook/user-email` (Google OIDC token from Cloud Tasks)
 - `GET /addresses/google/callback`, `GET /addresses/outlook/callback` (OAuth bouncer pages)
 - `GET /addresses/link/:token`, `POST /addresses/link/:token/continue` (the page a [Partnership sign-in link](../guides/partnership.mdx#google-and-microsoft-mailboxes-sign-in-links) opens, per-IP rate limited. The secret in the path is the only credential; it is single use, and the provider callback completes only in the browser that pressed Continue)
-- `POST /oauth/token`, `POST /oauth/revoke` (OAuth token endpoints, authenticated by the client's id and secret, or PKCE for public clients)
+- `POST /oauth/token`, `POST /oauth/revoke` (OAuth token endpoints, authenticated by the client's id and secret, or PKCE at code exchange for public clients). The built-in GraphKit client needs workspace-wide access and all six approved permissions to refresh.
 - `POST /oauth/register` (OAuth dynamic client registration, RFC 7591; open and per-IP rate-limited)
 - `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-protected-resource/v1/mcp` ([OAuth discovery metadata](./oauth.mdx#discovery), including issuer identification and [client ID metadata documents](./oauth.mdx#client-id-metadata-documents))
 

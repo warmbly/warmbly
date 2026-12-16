@@ -225,7 +225,7 @@ The challenge is signed with the endpoint's secret, so you can verify it exactly
 
 ### Responding to the challenge
 
-For simple reachability (dashboard-registered endpoints): respond with any `2xx`. The endpoint is marked verified.
+For a dashboard-registered endpoint, respond with any `2xx` to confirm reachability. If the endpoint is disabled, turn it back on separately. Only [GraphKit-managed endpoints](#graphkit-connection-webhooks) resume delivery automatically after a successful challenge.
 
 For URL ownership proof (required for OAuth-app-registered endpoints): additionally echo the `challenge` value back. You may return it in the JSON response body:
 
@@ -649,7 +649,9 @@ Each grant has one callback. GraphKit saves its signing secret before requesting
 
 If repeated failures cause Warmbly to disable the endpoint, its queued deliveries pause without using up attempts. Warmbly does not queue new events for a disabled endpoint. In GraphKit, open the connection's **Webhook** tab and choose **Verify webhook**. Only this connection can request a new signed challenge. Warmbly resumes delivery when GraphKit echoes the current challenge successfully. The endpoint ID, signing secret and delivery history stay in place.
 
-Each delivery requires an active grant and a member who still has workspace-wide access and all six GraphKit permissions. Revoking one grant removes its callback and leaves other connections in place. Suspending GraphKit removes its callbacks and their queued deliveries across the instance. After an operator lifts the suspension, choose **Verify webhook** to register a replacement.
+Each delivery requires an active grant and a member with workspace-wide access and all six GraphKit permissions. If the member loses any required access, pending deliveries wait without using up attempts. Restoring access resumes delivery on an enabled endpoint while the grant is still valid. An auto-disabled endpoint also needs a successful challenge.
+
+Revoking one grant removes its callback and queued deliveries and leaves other connections in place. Suspending GraphKit removes its callbacks and their queued deliveries across the instance. After an operator lifts the suspension, choose **Verify webhook** to register a replacement.
 
 These endpoints include `managed_by: "graphkit"` and omit the private query string from `url`. You can inspect verification and delivery history under **Settings → Webhooks**. GraphKit manages the signing secret. Direct endpoint edits and manual secret rotation are unavailable.
 

@@ -85,9 +85,9 @@ func (s *Service) replayRotation(ctx context.Context, appID uuid.UUID, refreshTo
 	if !ok || hashToken(p.Access) != g.AccessTokenHash || hashToken(p.Refresh) != g.RefreshTokenHash {
 		return nil, nil
 	}
-	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
-	if scopes == 0 {
-		return nil, errInvalidGrant("the member who authorized this app no longer holds any of its permissions")
+	scopes, err := refreshScopes(g)
+	if err != nil {
+		return nil, err
 	}
 	expiresIn := int(time.Until(g.AccessExpiresAt).Seconds())
 	if expiresIn < 1 {

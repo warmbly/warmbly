@@ -184,9 +184,11 @@ If your endpoint returns a non-`2xx` response (or times out), Warmbly retries wi
 
 Redirects are never followed. `3xx` responses are treated as failures.
 
-If an endpoint fails continuously over a sustained window, Warmbly auto-disables it to protect both your downstream systems and any third-party receiving infrastructure. Re-enable it in Settings once the receiver is healthy, then use the delivery log to redeliver any abandoned events you need to recover.
+If an endpoint fails continuously, Warmbly automatically disables it. Once your receiver is healthy, open the endpoint in **Settings → Webhooks**. On the **Settings** tab, turn on **Enabled** and choose **Save changes**. Sending a test alone leaves it disabled. Use the delivery log to redeliver any abandoned events you need to recover.
 
-For a webhook marked **Managed by GraphKit**, open the connection under **Integrations → Email** in GraphKit. On the **Webhook** tab, choose **Verify webhook**. A successful response resumes pending deliveries on the original endpoint. Warmbly does not queue new events during the pause.
+For an auto-disabled webhook marked **Managed by GraphKit**, open the connection under **Integrations → Email** in GraphKit. On the **Webhook** tab, choose **Verify webhook**. A successful response resumes pending deliveries on the original endpoint. Warmbly does not queue new events while the endpoint is disabled.
+
+If the member who connected GraphKit temporarily loses the [required permissions](./integrations.mdx#connect-warmbly-to-graphkit), queued deliveries wait without using up retries. Restoring those permissions resumes delivery on an enabled webhook while the connection is still valid. Revoking access removes the webhook and its queue.
 
 </Fold>
 
