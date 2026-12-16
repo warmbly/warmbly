@@ -3,7 +3,7 @@
   "info": {
     "title": "Warmbly API",
     "version": "1.0.0",
-    "description": "The Warmbly API lets you drive mailboxes, campaigns, contacts, the unibox, CRM, and more programmatically. Authenticate with an API key as a Bearer token. All paths are relative to the versioned base URL.",
+    "description": "The Warmbly API lets you drive mailboxes, campaigns, contacts, the unibox, CRM, and more programmatically. Send an API key or an OAuth access token as a Bearer token. All paths are relative to the versioned base URL.",
     "contact": {
       "name": "Warmbly",
       "url": "https://docs.warmbly.com"
@@ -15941,7 +15941,7 @@
           "webhooks"
         ],
         "summary": "Delete a webhook endpoint",
-        "description": "Deletes a subscription and cascades to its delivery history. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
+        "description": "Deletes a subscription and its delivery history. Requires the `WEBHOOKS` scope and the `manage_settings` org permission. For a GraphKit-managed endpoint, use the OAuth access token for the connection that registered it.",
         "security": [
           {
             "bearerAuth": []
@@ -49943,7 +49943,7 @@
       "post": {
         "operationId": "webhooks_redeliver_webhook_delivery",
         "summary": "Redeliver webhook delivery",
-        "description": "Redeliver webhook delivery. Scope WEBHOOKS, org permission manage_settings.",
+        "description": "Requeue a delivery with its original event ID. Scope WEBHOOKS, org permission manage_settings. GraphKit verification challenges return 404. Request a new challenge from the owning connection in GraphKit.",
         "tags": [
           "webhooks"
         ],
@@ -50033,7 +50033,7 @@
       "post": {
         "operationId": "webhooks_verify_webhook_endpoint",
         "summary": "Verify webhook endpoint",
-        "description": "Request a signed verification challenge. Scope WEBHOOKS, org permission manage_settings. Only the owning GraphKit connection can request a challenge on its managed endpoint. Echoing the current challenge resumes delivery automatically only for GraphKit-managed endpoints. Re-enable other auto-disabled endpoints separately.",
+        "description": "Request a signed verification challenge. Scope WEBHOOKS, org permission manage_settings. A GraphKit-managed endpoint requires the OAuth access token for the connection that registered it. Echoing the current challenge resumes delivery automatically only for GraphKit-managed endpoints. Re-enable other auto-disabled endpoints separately.",
         "tags": [
           "webhooks"
         ],
@@ -64145,7 +64145,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A Warmbly API key (wmbly_...) sent as a Bearer token."
+        "description": "Send a Warmbly API key (wmbly_...) or OAuth access token (wmat_...) in the Authorization header using the Bearer scheme. Verifying or removing a GraphKit-managed webhook requires the owning connection's OAuth access token."
       }
     },
     "parameters": {

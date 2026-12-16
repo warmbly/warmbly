@@ -115,7 +115,7 @@ type Service interface {
 	// Endpoint CRUD.
 	CreateEndpoint(ctx context.Context, orgID uuid.UUID, in EndpointInput) (*models.WebhookEndpointWithSecret, error)
 	UpdateEndpoint(ctx context.Context, orgID, endpointID uuid.UUID, url, description string, eventTypes []string, enabled bool) (*models.WebhookEndpoint, error)
-	DeleteEndpoint(ctx context.Context, orgID, endpointID uuid.UUID) error
+	DeleteEndpoint(ctx context.Context, orgID, endpointID uuid.UUID, grantID *uuid.UUID) error
 	RotateSecret(ctx context.Context, orgID, endpointID uuid.UUID) (string, error)
 	GetEndpoint(ctx context.Context, orgID, endpointID uuid.UUID) (*models.WebhookEndpoint, error)
 	ListEndpoints(ctx context.Context, orgID uuid.UUID) ([]models.WebhookEndpoint, error)
@@ -410,8 +410,8 @@ func (s *service) UpdateEndpoint(ctx context.Context, orgID, endpointID uuid.UUI
 	return s.repo.GetEndpoint(ctx, orgID, endpointID)
 }
 
-func (s *service) DeleteEndpoint(ctx context.Context, orgID, endpointID uuid.UUID) error {
-	return s.repo.DeleteEndpoint(ctx, orgID, endpointID)
+func (s *service) DeleteEndpoint(ctx context.Context, orgID, endpointID uuid.UUID, grantID *uuid.UUID) error {
+	return s.repo.DeleteEndpoint(ctx, orgID, endpointID, grantID)
 }
 
 func (s *service) RotateSecret(ctx context.Context, orgID, endpointID uuid.UUID) (string, error) {
@@ -883,7 +883,7 @@ func (w *DeliveryWorker) rateLimited(ctx context.Context, endpointID uuid.UUID) 
 func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery) {
 	challenge := challengeToken(d)
 	if d.EventType == string(models.WebhookEventEndpointTest) && challenge == "" {
-		_ = w.repo.MarkAbandoned(ctx, d.ID, "missing webhook challenge")
+		_ = w.repo.MarkAbandoned(ctx, d, "missing webhook challenge")
 		return
 	}
 	endpoint, err := w.repo.GetEndpoint(ctx, d.OrganizationID, d.EndpointID)
@@ -893,7 +893,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 	}
 	if endpoint.OAuthGrantID != nil && challenge == "" && (!slices.Contains(endpoint.EventTypes, d.EventType) ||
 		!models.EventAllowedByScopes(models.WebhookEventType(d.EventType), models.GraphKitOAuthScopes)) {
-		_ = w.repo.MarkAbandoned(ctx, d.ID, "webhook event is outside this connection's subscription")
+		_ = w.repo.MarkAbandoned(ctx, d, "webhook event is outside this connection's subscription")
 		return
 	}
 
@@ -903,7 +903,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 		domains, derr := w.appDomains(ctx, *endpoint.OAuthApplicationID)
 		if derr == nil {
 			if u, perr := url.Parse(endpoint.URL); perr == nil && !whdomain.HostAllowed(u.Hostname(), domains) {
-				_, _ = w.repo.DisableEndpoint(ctx, endpoint.ID, challenge, "URL host left the app's allowed webhook domains", nil)
+				_, _ = w.repo.DisableEndpoint(ctx, d, challenge, "URL host left the app's allowed webhook domains", nil)
 				w.fail(ctx, d, nil, "host not in app allowed domains", "")
 				return
 			}
@@ -913,14 +913,14 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 	// Per-endpoint delivery rate limit: defer (don't drop, don't count the
 	// attempt) so a single victim URL can't be fanned at high velocity.
 	if w.rateLimited(ctx, d.EndpointID) {
-		_ = w.repo.DeferDelivery(ctx, d.ID, time.Now().UTC().Add(time.Second))
+		_ = w.repo.DeferDelivery(ctx, d, time.Now().UTC().Add(time.Second))
 		return
 	}
 
-	target, err := w.repo.GetDeliveryTarget(ctx, endpoint, challenge)
+	target, err := w.repo.GetDeliveryTarget(ctx, d, endpoint, challenge)
 	if errors.Is(err, repository.ErrWebhookDeliveryPaused) {
 		// Access or endpoint health changed after the claim. The unsent attempt stays queued.
-		_ = w.repo.DeferDelivery(ctx, d.ID, time.Now().UTC())
+		_ = w.repo.DeferDelivery(ctx, d, time.Now().UTC())
 		return
 	}
 	if err != nil {
@@ -928,7 +928,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 		return
 	}
 	if target == nil {
-		_ = w.repo.MarkAbandoned(ctx, d.ID, "webhook registration changed")
+		_ = w.repo.MarkAbandoned(ctx, d, "webhook registration changed")
 		return
 	}
 
@@ -974,14 +974,14 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 	// retry.
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if challenge != "" {
-			if err := w.settleVerification(ctx, endpoint, challenge, bodyExcerpt, respHeaderEcho); err != nil {
+			if err := w.settleVerification(ctx, d, endpoint, challenge, bodyExcerpt, respHeaderEcho); err != nil {
 				w.fail(ctx, d, &resp.StatusCode, err.Error(), "")
 				return
 			}
 		} else {
-			_ = w.repo.UpdateEndpointHealthOnSuccess(ctx, d.EndpointID, challenge)
+			_ = w.repo.UpdateEndpointHealthOnSuccess(ctx, d, challenge)
 		}
-		if err := w.repo.MarkDelivered(ctx, d.ID, resp.StatusCode); err != nil {
+		if err := w.repo.MarkDelivered(ctx, d, resp.StatusCode); err != nil {
 			log.Warn().Err(err).Msg("Failed to mark webhook delivered")
 		}
 		return
@@ -992,15 +992,15 @@ func (w *DeliveryWorker) deliver(ctx context.Context, d *models.WebhookDelivery)
 // settleVerification marks an endpoint verified after a successful challenge. A
 // 2xx proves reachability (enough for org-level endpoints); echoing the
 // challenge proves URL control and is REQUIRED for app-scoped endpoints.
-func (w *DeliveryWorker) settleVerification(ctx context.Context, endpoint *models.WebhookEndpoint, token, bodyExcerpt, headerEcho string) error {
+func (w *DeliveryWorker) settleVerification(ctx context.Context, d *models.WebhookDelivery, endpoint *models.WebhookEndpoint, token, bodyExcerpt, headerEcho string) error {
 	echoed := token != "" && (strings.Contains(bodyExcerpt, token) || headerEcho == token)
 	if endpoint.OAuthApplicationID != nil && !echoed {
 		if endpoint.OAuthGrantID != nil {
 			return errors.New("connection did not echo the webhook challenge")
 		}
-		return w.repo.UpdateEndpointHealthOnSuccess(ctx, endpoint.ID, token)
+		return w.repo.UpdateEndpointHealthOnSuccess(ctx, d, token)
 	}
-	if err := w.repo.MarkVerified(ctx, endpoint.ID, token, echoed); err != nil {
+	if err := w.repo.MarkVerified(ctx, d, token, echoed); err != nil {
 		log.Warn().Err(err).Msg("Failed to mark webhook endpoint verified")
 		return errors.New("could not confirm the webhook challenge")
 	}
@@ -1009,9 +1009,9 @@ func (w *DeliveryWorker) settleVerification(ctx context.Context, endpoint *model
 
 func (w *DeliveryWorker) fail(ctx context.Context, d *models.WebhookDelivery, status *int, reason, bodyExcerpt string) {
 	challenge := challengeToken(d)
-	consecutive, firstFailure, herr := w.repo.UpdateEndpointHealthOnFailure(ctx, d.EndpointID, challenge, reason)
+	consecutive, firstFailure, herr := w.repo.UpdateEndpointHealthOnFailure(ctx, d, challenge, reason)
 	if errors.Is(herr, repository.ErrWebhookEndpointNotFound) {
-		_ = w.repo.MarkAbandoned(ctx, d.ID, "webhook registration changed")
+		_ = w.repo.MarkAbandoned(ctx, d, "webhook registration changed")
 		return
 	}
 	if herr != nil {
@@ -1020,7 +1020,7 @@ func (w *DeliveryWorker) fail(ctx context.Context, d *models.WebhookDelivery, st
 	// Hysteretic auto-disable: only after sustained failure, so a brief outage
 	// never trips it. Stops the platform from hammering a dead/unwilling target.
 	if firstFailure != nil && consecutive >= 5 && time.Since(*firstFailure) >= w.autoDisableAfter {
-		disabled, err := w.repo.DisableEndpoint(ctx, d.EndpointID, challenge, "auto-disabled after sustained delivery failures", firstFailure)
+		disabled, err := w.repo.DisableEndpoint(ctx, d, challenge, "auto-disabled after sustained delivery failures", firstFailure)
 		if err != nil {
 			log.Warn().Err(err).Str("endpoint_id", d.EndpointID.String()).Msg("Failed to auto-disable webhook endpoint")
 		} else if disabled {
@@ -1029,13 +1029,13 @@ func (w *DeliveryWorker) fail(ctx context.Context, d *models.WebhookDelivery, st
 	}
 
 	if d.AttemptCount >= d.MaxAttempts {
-		if err := w.repo.MarkAbandoned(ctx, d.ID, reason); err != nil {
+		if err := w.repo.MarkAbandoned(ctx, d, reason); err != nil {
 			log.Warn().Err(err).Msg("Failed to mark webhook abandoned")
 		}
 		return
 	}
 	nextAttempt := time.Now().UTC().Add(backoffFor(d.AttemptCount))
-	if err := w.repo.MarkRetry(ctx, d.ID, nextAttempt, status, reason, bodyExcerpt); err != nil {
+	if err := w.repo.MarkRetry(ctx, d, nextAttempt, status, reason, bodyExcerpt); err != nil {
 		log.Warn().Err(err).Msg("Failed to schedule webhook retry")
 	}
 }

@@ -957,13 +957,13 @@ The `listing` routes publish an app to the [community directory](./oauth.mdx#pub
 | DELETE | `/suppressions/:id` | `WRITE_CONTACTS` |
 | GET | `/tasks/dlq` | `SEND_CAMPAIGNS` |
 | POST | `/tasks/dlq/:id/replay` | `SEND_CAMPAIGNS` |
-| GET/POST/PATCH/DELETE | `/webhooks[/:id]` | `WEBHOOKS` ([GraphKit](./reference/webhooks.mdx#graphkit-connection-webhooks) can only create, verify and delete its own callback) |
+| GET/POST/PATCH/DELETE | `/webhooks[/:id]` | `WEBHOOKS` (only the owning [GraphKit connection](./reference/webhooks.mdx#graphkit-connection-webhooks) can create or delete its managed callback) |
 | POST | `/webhooks/:id/rotate-secret` | `WEBHOOKS` |
-| POST | `/webhooks/:id/verify` | `WEBHOOKS` (only [GraphKit-managed webhooks](./reference/webhooks.mdx#graphkit-connection-webhooks) resume automatically after verification) |
+| POST | `/webhooks/:id/verify` | `WEBHOOKS` ([GraphKit-managed webhooks](./reference/webhooks.mdx#graphkit-connection-webhooks) require the owning connection's OAuth access token and resume automatically after verification) |
 | GET | `/webhooks/event-types` | `WEBHOOKS` |
 | GET | `/webhooks/deliveries` | `WEBHOOKS` |
 | GET | `/webhooks/:id/deliveries` | `WEBHOOKS` |
-| POST | `/webhooks/deliveries/:deliveryId/redeliver` | `WEBHOOKS` |
+| POST | `/webhooks/deliveries/:deliveryId/redeliver` | `WEBHOOKS` (excludes [GraphKit verification challenges](./reference/webhooks.mdx#graphkit-connection-webhooks)) |
 | GET | `/webhooks/throttle-drops` | `WEBHOOKS` |
 | GET/POST/DELETE | `/integrations/*` (except `/integrations/slack/*`, which is [JWT only](#slack), and `/integrations/bookings`) | `INTEGRATIONS` |
 | GET | `/integrations/bookings` | `READ_CONTACTS` |

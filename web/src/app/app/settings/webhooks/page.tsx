@@ -893,7 +893,7 @@ function DeliveriesTab({ endpoint, catalog }: { endpoint: WebhookEndpoint; catal
             ) : (
                 <div className="rounded-md border border-slate-200 divide-y divide-slate-100">
                     {rows.map((d) => (
-                        <DeliveryRow key={d.id} delivery={d} />
+                        <DeliveryRow key={d.id} delivery={d} managedBy={endpoint.managed_by} />
                     ))}
                 </div>
             )}
@@ -915,7 +915,7 @@ function DeliveriesTab({ endpoint, catalog }: { endpoint: WebhookEndpoint; catal
     );
 }
 
-function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
+function DeliveryRow({ delivery, managedBy }: { delivery: WebhookDelivery; managedBy: WebhookEndpoint["managed_by"] }) {
     const [open, setOpen] = React.useState(false);
     const redeliver = useRedeliverDelivery();
 
@@ -986,19 +986,23 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
                                     {prettyPayload}
                                 </pre>
                             </div>
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-[10.5px] text-slate-400">
                                     Last attempt {formatRelative(delivery.last_attempt_at ?? delivery.created_at)}
                                 </span>
-                                <button
-                                    type="button"
-                                    onClick={onRedeliver}
-                                    disabled={redeliver.isPending}
-                                    className="h-7 px-2.5 rounded-md border border-slate-200 text-[11.5px] text-slate-700 hover:bg-white disabled:opacity-60 inline-flex items-center gap-1.5"
-                                >
-                                    {redeliver.isPending ? <Loader2Icon className="w-3.5 h-3.5 animate-spin" /> : <RefreshCwIcon className="w-3.5 h-3.5" />}
-                                    Redeliver
-                                </button>
+                                {managedBy === "graphkit" && delivery.event_type === "webhook.test" ? (
+                                    <span className="text-[11.5px] text-slate-600">To retry, choose Verify webhook in GraphKit.</span>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={onRedeliver}
+                                        disabled={redeliver.isPending}
+                                        className="h-7 px-2.5 rounded-md border border-slate-200 text-[11.5px] text-slate-700 hover:bg-white disabled:opacity-60 inline-flex items-center gap-1.5"
+                                    >
+                                        {redeliver.isPending ? <Loader2Icon className="w-3.5 h-3.5 animate-spin" /> : <RefreshCwIcon className="w-3.5 h-3.5" />}
+                                        Redeliver
+                                    </button>
+                                )}
                             </div>
                         </div>
                     </motion.div>

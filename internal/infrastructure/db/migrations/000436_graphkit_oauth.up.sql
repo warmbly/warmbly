@@ -67,6 +67,26 @@ CREATE TRIGGER protect_connection_callback
     BEFORE UPDATE OF url, oauth_callback_hash, oauth_grant_id, secret, event_types, verified_at, enabled ON webhook_endpoints
     FOR EACH ROW WHEN (OLD.oauth_grant_id IS NOT NULL) EXECUTE FUNCTION protect_connection_callback();
 
+-- A live connection permits only its own delete. Parent retirement still cascades during rollback.
+CREATE FUNCTION protect_connection_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.oauth_grant_id::text IS DISTINCT FROM current_setting('warmbly.webhook_grant', true)
+       AND EXISTS (
+           SELECT 1 FROM oauth_access_grants g
+           JOIN oauth_applications a ON a.id = g.application_id
+           JOIN organizations o ON o.id = g.organization_id
+           WHERE g.id = OLD.oauth_grant_id AND g.organization_id = OLD.organization_id
+             AND g.revoked_at IS NULL AND a.suspended_at IS NULL AND a.status <> 'disabled'
+       ) THEN
+        RETURN NULL;
+    END IF;
+    RETURN OLD;
+END;
+$$;
+
+CREATE TRIGGER protect_connection_delete BEFORE DELETE ON webhook_endpoints
+    FOR EACH ROW WHEN (OLD.oauth_grant_id IS NOT NULL) EXECUTE FUNCTION protect_connection_delete();
+
 CREATE FUNCTION retire_oauth_grant_endpoints() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM webhook_endpoints WHERE oauth_grant_id = NEW.id AND organization_id = NEW.organization_id;
@@ -100,6 +120,10 @@ CREATE FUNCTION queue_grant_delivery() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM webhook_endpoints
                WHERE id = NEW.endpoint_id AND organization_id = NEW.organization_id AND oauth_grant_id IS NOT NULL) THEN
+        -- Only a worker settling an active claim can requeue the same connection challenge.
+        IF TG_OP = 'UPDATE' AND NEW.event_type = 'webhook.test' AND OLD.status <> 'in_flight' THEN
+            RETURN NULL;
+        END IF;
         NEW.status := 'grant_pending';
     END IF;
     RETURN NEW;

@@ -56,9 +56,7 @@ type OAuthRepository interface {
 	// GetRotationReplay reads the app's usable grant that rotated away from this refresh token within the window.
 	GetRotationReplay(ctx context.Context, appID uuid.UUID, previousRefreshHash string, within time.Duration) (*models.OAuthAccessGrant, error)
 	TouchGrantLastUsed(ctx context.Context, id uuid.UUID) error
-	// RevokeGrant ends one live grant for reason and returns it, or nil when it was not live.
-	RevokeGrant(ctx context.Context, id uuid.UUID, reason models.OAuthGrantRevokeReason) (*models.OAuthRevokedGrant, error)
-	// RevokeGrantByPreviousRefresh ends the app's grant whose rotated-away refresh token has this hash, as reuse.
+	// RevokeGrantByPreviousRefresh ends a grant only for its last replaced token outside the reuse grace.
 	RevokeGrantByPreviousRefresh(ctx context.Context, appID uuid.UUID, refreshHash string) ([]models.OAuthRevokedGrant, error)
 	// RevokeGrantByTokenHash ends the app's grant holding this access or refresh token, as revoked by the client.
 	RevokeGrantByTokenHash(ctx context.Context, appID uuid.UUID, hash string) ([]models.OAuthRevokedGrant, error)
@@ -502,7 +500,8 @@ func (r *oauthRepository) RotateGrantTokens(ctx context.Context, id uuid.UUID, o
 	tag, err := r.db.Exec(ctx, `
 		UPDATE oauth_access_grants SET previous_refresh_token_hash=refresh_token_hash, access_token_hash=$2, refresh_token_hash=$3,
 			access_expires_at=$4, refresh_expires_at=$5, last_used_at=now(), refresh_rotated_at=now(), refresh_replay_sealed=$7
-		WHERE id=$1 AND refresh_token_hash=$6 AND revoked_at IS NULL`, id, accessHash, refresh, accessExp, refreshExp, oldRefreshHash, replay)
+		WHERE id=$1 AND refresh_token_hash=$6 AND `+grantIsLive+grantHolderIsMember+grantHolderNotBanned+grantAppIsUsable,
+		id, accessHash, refresh, accessExp, refreshExp, oldRefreshHash, replay)
 	if err != nil {
 		return false, err
 	}
@@ -537,20 +536,14 @@ func (r *oauthRepository) revokeGrantsWhere(ctx context.Context, reason models.O
 }
 
 func (r *oauthRepository) RevokeGrantByPreviousRefresh(ctx context.Context, appID uuid.UUID, refreshHash string) ([]models.OAuthRevokedGrant, error) {
-	return r.revokeGrantsWhere(ctx, models.OAuthRevokedRefreshReuse, `application_id = $2 AND previous_refresh_token_hash = $3`, appID, refreshHash)
+	return r.revokeGrantsWhere(ctx, models.OAuthRevokedRefreshReuse, `application_id = $2 AND previous_refresh_token_hash = $3
+		AND (refresh_rotated_at IS NULL OR refresh_rotated_at <= now() - make_interval(secs => $4))`,
+		appID, refreshHash, models.OAuthRefreshReuseGrace.Seconds())
 }
 
 func (r *oauthRepository) TouchGrantLastUsed(ctx context.Context, id uuid.UUID) error {
 	_, err := r.db.Exec(ctx, `UPDATE oauth_access_grants SET last_used_at=now() WHERE id=$1`, id)
 	return err
-}
-
-func (r *oauthRepository) RevokeGrant(ctx context.Context, id uuid.UUID, reason models.OAuthGrantRevokeReason) (*models.OAuthRevokedGrant, error) {
-	revoked, err := r.revokeGrantsWhere(ctx, reason, `id = $2`, id)
-	if err != nil || len(revoked) == 0 {
-		return nil, err
-	}
-	return &revoked[0], nil
 }
 
 // RevokeGrantByTokenHash also matches a replaced refresh token while the grace still lets it replay.

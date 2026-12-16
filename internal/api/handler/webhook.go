@@ -209,7 +209,11 @@ func (h *Handler) DeleteWebhookEndpoint(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.BadRequest, "invalid endpoint id"))
 		return
 	}
-	if err := h.WebhookService.DeleteEndpoint(c.Request.Context(), orgID, endpointID); err != nil {
+	var connectionGrant *uuid.UUID
+	if app := middleware.GetOAuthApplicationID(c); app != nil && *app == models.GraphKitOAuthApplicationID {
+		connectionGrant = middleware.GetOAuthGrantID(c)
+	}
+	if err := h.WebhookService.DeleteEndpoint(c.Request.Context(), orgID, endpointID, connectionGrant); err != nil {
 		errx.JSON(c, webhookError(err))
 		return
 	}

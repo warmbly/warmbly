@@ -83,7 +83,7 @@ After creation the endpoint is **unverified** and will receive only a challenge 
 
 ## Verifying your endpoint
 
-Warmbly sends a `POST` to your URL with `X-Warmbly-Event: webhook.test` immediately after creation (and whenever you click **Send test** in the dashboard or call `POST /webhooks/{id}/verify`). The body is:
+Warmbly sends a `POST` to your URL with `X-Warmbly-Event: webhook.test` when you create a webhook in the dashboard, click **Send test** or call `POST /webhooks/{id}/verify`. GraphKit requests verification after saving its signing secret. The body looks like this:
 
 ```json
 {
@@ -141,7 +141,9 @@ If an event was throttled rather than delivered, it appears in `GET /webhooks/th
 
 ## Redelivering a failed event
 
-In the dashboard, open any failed delivery and click **Redeliver**. Programmatically, call `POST /webhooks/deliveries/{deliveryId}/redeliver`. Redelivery re-enqueues the event with its original payload, and the same `X-Warmbly-Event-Id` value, so your idempotency logic will dedupe it correctly if the original delivery eventually arrived.
+In the dashboard, open the failed delivery and click **Redeliver**. Programmatically, call `POST /webhooks/deliveries/{deliveryId}/redeliver`. Redelivery re-enqueues the event with its original payload and the same `X-Warmbly-Event-Id` value, so your idempotency logic can deduplicate it if the original delivery arrived.
+
+For a GraphKit verification event (`webhook.test`), choose **Verify webhook** on the connection's **Webhook** tab in GraphKit to request a fresh challenge. **Redeliver** remains available for campaign events.
 
 </Fold>
 
@@ -188,7 +190,7 @@ If an endpoint fails continuously, Warmbly automatically disables it. Once your 
 
 For an auto-disabled webhook marked **Managed by GraphKit**, open the connection under **Integrations → Email** in GraphKit. On the **Webhook** tab, choose **Verify webhook**. A successful response resumes pending deliveries on the original endpoint. Warmbly does not queue new events while the endpoint is disabled.
 
-If the member who connected GraphKit temporarily loses the [required permissions](./integrations.mdx#connect-warmbly-to-graphkit), queued deliveries wait without using up retries. Restoring those permissions resumes delivery on an enabled webhook while the connection is still valid. Revoking access removes the webhook and its queue.
+If the member who connected GraphKit temporarily loses the [required permissions](./integrations.mdx#connect-warmbly-to-graphkit) or an operator blocks their sign-in, queued deliveries wait without using up retries. Restoring access resumes delivery on an enabled webhook while the connection is still valid. To remove a managed webhook, disconnect it in GraphKit or revoke the app's access in Warmbly. Either action removes the webhook and its queue.
 
 </Fold>
 

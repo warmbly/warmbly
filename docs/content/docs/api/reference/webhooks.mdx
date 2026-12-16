@@ -160,7 +160,7 @@ Same shape as create. All fields are replaced with the values sent, so send the 
 
 `DELETE /webhooks/:id`
 
-Deletes a subscription and cascades to its delivery history.
+Deletes a subscription and its delivery history. Only the [GraphKit connection](#graphkit-connection-webhooks) that registered a managed endpoint can delete it through this route. Other callers receive `404` for that endpoint.
 
 Auth: **Scope** `WEBHOOKS` · **Org permission** `manage_settings`.
 
@@ -314,7 +314,9 @@ Delivery `status` is one of `pending`, `in_flight`, `delivered`, `failed`, or `a
 
 `POST /webhooks/deliveries/:deliveryId/redeliver`
 
-Manually re-enqueues a delivery regardless of its current status. Useful for replaying a failed or abandoned delivery after you have fixed the receiver. The redelivery is a new attempt with its own retry lifecycle, but it carries the same `event_id` so your idempotency key logic will dedupe it correctly.
+Re-enqueues a delivery with the same `event_id` and a fresh retry count. Use this after fixing the receiver and deduplicate by `event_id` in case the original delivery arrived.
+
+For [GraphKit verification challenges](#graphkit-connection-webhooks) this route returns `404`. Choose **Verify webhook** in GraphKit to request a fresh challenge. You can still redeliver campaign events.
 
 Auth: **Scope** `WEBHOOKS` · **Org permission** `manage_settings`.
 
@@ -645,11 +647,13 @@ These events are in the catalog with `deprecated: true` and are never delivered.
 
 The built-in [GraphKit connection](../../guides/integrations.mdx#connect-warmbly-to-graphkit) uses `POST /webhooks`, `POST /webhooks/:id/verify` and `DELETE /webhooks/:id` only for its own callback on `api.graphkit.com`. It can subscribe to `campaign.reply_received`, `campaign.email_bounced` and `campaign.unsubscribed`.
 
-Each grant has one callback. GraphKit saves its signing secret before requesting the signed challenge. If the registration response is lost, retrying with the same unverified destination replaces the secret on that endpoint. Only the current challenge can verify the registration or change its health. Rechecking an already verified callback keeps its existing verification and queued deliveries.
+Each grant has one callback. To verify or delete it, GraphKit sends that grant's OAuth access token in the `Authorization: Bearer wmat_...` header. A workspace API key cannot manage the callback.
+
+GraphKit saves its signing secret before requesting the signed challenge. If the registration response is lost, retrying with the same unverified destination replaces the secret on that endpoint. Only the current challenge can verify the registration or change its health. Rechecking an already verified callback keeps its existing verification and queued deliveries.
 
 If repeated failures cause Warmbly to disable the endpoint, its queued deliveries pause without using up attempts. Warmbly does not queue new events for a disabled endpoint. In GraphKit, open the connection's **Webhook** tab and choose **Verify webhook**. Only this connection can request a new signed challenge. Warmbly resumes delivery when GraphKit echoes the current challenge successfully. The endpoint ID, signing secret and delivery history stay in place.
 
-Each delivery requires an active grant and a member with workspace-wide access and all six GraphKit permissions. If the member loses any required access, pending deliveries wait without using up attempts. Restoring access resumes delivery on an enabled endpoint while the grant is still valid. An auto-disabled endpoint also needs a successful challenge.
+Each delivery requires an active grant and a member with workspace-wide access and all six GraphKit permissions. If the member loses required permissions or an operator temporarily blocks their sign-in, queued deliveries wait without using up attempts. Restoring access resumes delivery on an enabled endpoint while the grant is still valid. An auto-disabled endpoint also needs a successful challenge.
 
 Revoking one grant removes its callback and queued deliveries and leaves other connections in place. Suspending GraphKit removes its callbacks and their queued deliveries across the instance. After an operator lifts the suspension, choose **Verify webhook** to register a replacement.
 

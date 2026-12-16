@@ -338,15 +338,7 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 		return nil, errServer("token lookup failed")
 	}
 	if g == nil {
-		if resp, rerr := s.replayRotation(ctx, app.ID, refreshToken); resp != nil || rerr != nil {
-			return resp, rerr
-		}
-		// A refresh token the grant rotated away from was replayed after the grace: end the grant (RFC 9700 4.14.2).
-		if revoked, rerr := s.repo.RevokeGrantByPreviousRefresh(ctx, app.ID, hashToken(refreshToken)); rerr == nil && len(revoked) > 0 {
-			s.auditRevoked(ctx, revoked, models.OAuthRevokedRefreshReuse)
-			s.ReconcileAppEndpoints(ctx, app.ID)
-		}
-		return nil, errInvalidGrant("invalid refresh token")
+		return s.replayRotation(ctx, app.ID, refreshToken)
 	}
 	if g.RevokedAt != nil || g.ApplicationID != app.ID {
 		return nil, errInvalidGrant("invalid refresh token")
@@ -377,16 +369,7 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 		return nil, errServer("could not rotate token")
 	}
 	if !rotated {
-		// A concurrent refresh of the same token won the swap: answer with the pair it issued.
-		if resp, rerr := s.replayRotation(ctx, app.ID, refreshToken); resp != nil || rerr != nil {
-			return resp, rerr
-		}
-		// A refresh token presented twice outside the grace ends the grant (RFC 9700 4.14.2).
-		if revoked, rerr := s.repo.RevokeGrant(ctx, g.ID, models.OAuthRevokedRefreshReuse); rerr == nil && revoked != nil {
-			s.auditRevoked(ctx, []models.OAuthRevokedGrant{*revoked}, models.OAuthRevokedRefreshReuse)
-			s.ReconcileAppEndpoints(ctx, g.ApplicationID)
-		}
-		return nil, errInvalidGrant("invalid refresh token")
+		return s.replayRotation(ctx, app.ID, refreshToken)
 	}
 	return &TokenResponse{
 		AccessToken:  access,
