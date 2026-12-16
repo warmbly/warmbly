@@ -11,7 +11,7 @@ const REGISTRANT: Record<string, string> = {
   postal_code: "94105",
 };
 
-test("add a subdomain with its own mailboxes under a domain in the order, and buy both", async ({ page, proof }) => {
+test("search for a subdomain, buy it with its parent, and add another under the parent in the order", async ({ page, proof }) => {
   test.setTimeout(180_000);
   await page.route("**/v1/auth/me", async (route) => {
     const response = await route.fetch();
@@ -20,16 +20,23 @@ test("add a subdomain with its own mailboxes under a domain in the order, and bu
 
   await page.goto("/app/emails/buy");
   await expect(page.getByRole("heading", { name: "Buy mailboxes" })).toBeVisible();
-  await page.getByPlaceholder("Your brand, like acme").pressSequentially("tailspin", { delay: 60 });
-  const exact = page.getByRole("button", { name: /^Add tailspin\.com for/ });
+  await page.getByPlaceholder("Your brand, like acme").pressSequentially("sales.tailspin.com", { delay: 50 });
+  const exact = page.getByRole("button", { name: /^Add tailspin\.com with sales\.tailspin\.com for/ });
   await expect(exact).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("status").filter({ hasText: "is a subdomain, so you buy tailspin.com" })).toBeVisible();
+  await proof.chapter("Subdomain", "Searching for a subdomain offers the domain to buy, with the subdomain under it");
+  await proof.dwell();
+  await proof.shot("search-subdomain", { caption: "sales.tailspin.com is a subdomain: buy tailspin.com and sales comes with it" });
   await exact.click();
 
   const order = page.getByRole("region", { name: "Your order" });
-  const parent = order.getByRole("article", { name: "tailspin.com" });
+  const parent = order.getByRole("article", { name: "tailspin.com", exact: true });
   await expect(parent).toBeVisible();
-  await proof.chapter("Subdomain", "Any domain in the order can take a subdomain with mailboxes of its own");
-  await proof.shot("order-parent", { caption: "A new domain in the order, with Add a subdomain next to its website forward" });
+  await expect(order.getByRole("article", { name: "sales.tailspin.com" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "is in your order, under tailspin.com" })).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await proof.dwell();
+  await proof.shot("order-parent", { caption: "One press adds both: the domain, and its subdomain listed under it" });
 
   await parent.getByRole("button", { name: "Add a subdomain" }).click();
   const input = parent.getByLabel("Subdomain with its own mailboxes");
@@ -40,19 +47,21 @@ test("add a subdomain with its own mailboxes under a domain in the order, and bu
   await proof.shot("subdomain-refused", { caption: "Names the website or mail setup needs are refused before asking the server" });
 
   await input.fill("");
-  await input.pressSequentially("sales", { delay: 60 });
+  await input.pressSequentially("team", { delay: 60 });
   await proof.dwell();
   await proof.shot("subdomain-typing", { caption: "Type the part before the dot; the domain is filled in after it" });
   await input.press("Enter");
 
+  // Each subdomain is listed under its parent, the newest after the earlier ones.
+  await expect(order.getByRole("article")).toHaveText([/^tailspin\.com/, /^sales\.tailspin\.com/, /^team\.tailspin\.com/]);
   const sub = order.getByRole("article", { name: "sales.tailspin.com" });
   await expect(sub).toBeVisible();
   await expect(sub.getByText("Subdomain", { exact: true })).toBeVisible();
   await expect(sub.getByText(/with its records in the DNS of tailspin\.com/)).toBeVisible();
   const summary = page.getByRole("region", { name: "Order summary" });
-  await expect(summary.getByText("Subdomain of tailspin.com")).toBeVisible();
+  await expect(summary.getByText("Subdomain of tailspin.com")).toHaveCount(2);
   await proof.dwell();
-  await proof.shot("order-subdomain", { caption: "sales.tailspin.com gets its own card and mailboxes; the summary charges only its mailboxes" });
+  await proof.shot("order-subdomain", { caption: "Each subdomain gets its own card and mailboxes under its parent; the summary charges only its mailboxes" });
 
   // The registrant is asked for once per workspace: fill whatever this one still lacks.
   const country = page.locator("#registrant-country");
@@ -83,7 +92,7 @@ test("add a subdomain with its own mailboxes under a domain in the order, and bu
   await expect(page.getByText(/mailboxes are ready/)).toBeVisible({ timeout: 120_000 });
   await proof.chapter("Ready", "The domain and its subdomain set up in one order");
   await proof.dwell();
-  await proof.shot("setup-done", { caption: "Both set up: mailboxes on tailspin.com and on sales.tailspin.com" });
+  await proof.shot("setup-done", { caption: "All set up: mailboxes on tailspin.com and on both of its subdomains" });
 
   await page.goto("/app/emails/domains");
   await page.getByRole("tab", { name: "Purchased" }).or(page.getByRole("button", { name: "Purchased" })).first().click();

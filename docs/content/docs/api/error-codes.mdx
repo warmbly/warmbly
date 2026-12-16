@@ -850,7 +850,7 @@ The [Buy mailboxes](../guides/buy-mailboxes.mdx) routes (`/store/*`, see [domain
 |--------|--------|---------|
 | `contact_invalid` | 400 | The registrant is incomplete or a field is malformed: `phone` must be `+CC.NUMBER` and `country` an ISO 3166-1 alpha-2 code. `details.fields` names the refused fields |
 | `store_items_invalid` | 400 | The quote's `items` are empty, too many, or malformed: an unknown `type` or `provider`, a domain name that is not one, mailbox names that cannot be used, more than one `admin` mailbox on a line, `admin` on a domain that already has an admin, or a mailbox `signature` with an unknown `template`, a phone or website that cannot be used, or an address the quote does not buy. `POST /store/domains/connect` answers it for a `domain` that is not a domain name. The `message` says which |
-| `invalid_query` | 400 | `GET /store/domains/search` with a `q` that is not a word or a domain name |
+| `invalid_query` | 400 | `GET /store/domains/search` with a `q` that is not a word or a domain name, or that names a subdomain (search for `example.com`, then add the subdomain under it in the order) |
 | `invalid_cursor` | 400 | A store list route was sent a `cursor` it did not issue |
 | `invalid_limit` | 400 | A store list route was sent a `limit` outside 1 to 100 |
 | `forwarding_url_invalid` | 400 | `forwarding_url` is not a full `https://` address |

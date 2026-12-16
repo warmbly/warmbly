@@ -313,7 +313,7 @@ function nextSenderId(cart: Cart): string {
 export function cartReducer(cart: Cart, action: CartAction): Cart {
     switch (action.type) {
         case "add": {
-            if (cart.domains.some((d) => d.domain === action.domain)) return cart;
+            if (!isRegistrable(action.domain) || cart.domains.some((d) => d.domain === action.domain)) return cart;
             const provider = action.provider && action.provider !== cart.provider ? action.provider : null;
             const entry: CartDomain = { domain: action.domain, kind: "new", years: clampYears(action.years), provider, providerFixed: false, custom: null, admin: 0 };
             return { ...cart, domains: [...cart.domains, entry] };
@@ -623,6 +623,19 @@ function parsePatterns(v: unknown): AddressPattern[] | null {
 }
 
 /** Why a subdomain label cannot be added under parent, or null. One label, and not one the mail setup or a website uses. */
+/** Only a name one level under its TLD is bought or connected; anything deeper is a subdomain. */
+export function isRegistrable(domain: string): boolean {
+    const parts = domain.split(".");
+    return parts.length === 2 && parts.every(Boolean);
+}
+
+/** A search for sales.acme.com names a subdomain of acme.com. */
+export function splitSubdomain(term: string): { label: string; parent: string } | null {
+    const parts = term.split(".");
+    if (parts.length < 3 || !parts.every(Boolean)) return null;
+    return { label: parts.slice(0, -2).join("."), parent: parts.slice(-2).join(".") };
+}
+
 export function subdomainLabelProblem(cart: Pick<Cart, "domains">, parent: string, raw: string): string | null {
     const label = raw.trim().toLowerCase();
     if (!label) return "Type the part before the dot, like sales.";
@@ -755,7 +768,9 @@ export function parseStoredCart(raw: string | null, now = Date.now()): Cart | nu
     if (!senders) return null;
     // Only a count the buyer set is stored (perSenderSet); an earlier fixed `perSender` reads as automatic.
     const perSender = typeof data.perSenderSet === "number" ? Math.max(1, Math.min(DEFAULT_LIMITS.max, Math.floor(data.perSenderSet))) : null;
-    const domains = data.domains.map((d) => parseDomainV3(d, senders, senders.length * effectivePerSender({ senders, perSender })));
+    // A name that cannot be registered, or a subdomain under one, is left out rather than failing every quote.
+    const kept = data.domains.filter((d) => !isObj(d) || !isStr(d.domain) || (d.kind === "subdomain" ? isStr(d.parent) && isRegistrable(d.parent) : isRegistrable(d.domain)));
+    const domains = kept.map((d) => parseDomainV3(d, senders, senders.length * effectivePerSender({ senders, perSender })));
     if (domains.some((d) => d === null)) return null;
     return {
         senders,

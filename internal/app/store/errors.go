@@ -293,6 +293,11 @@ func cleanQuery(q string) (string, *errx.Error) {
 	if !queryRe.MatchString(q) {
 		return "", errx.NewWithIdentifier(errx.BadRequest, "invalid_query", "Enter a word or a domain name to search for.")
 	}
+	q = strings.TrimPrefix(q, "www.")
+	// Only a name one level under its TLD is registered; a subdomain is added under it in the order.
+	if strings.Count(q, ".") > 1 {
+		return "", errx.NewWithIdentifier(errx.BadRequest, "invalid_query", "Search for the domain itself, like example.com. A subdomain is added under it in the order.")
+	}
 	return q, nil
 }
 
