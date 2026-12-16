@@ -615,7 +615,8 @@ function EndpointDrawer({
     catalog: WebhookEventDescriptor[];
     onClose: () => void;
 }) {
-    const [tab, setTab] = useBrowseState<string>(`settings.webhooks.${endpoint.id}.tab`, "overview", webhookTabSchema);
+    const [selected, setTab] = useBrowseState<string>(`settings.webhooks.${endpoint.id}.tab`, "overview", webhookTabSchema);
+    const tab = endpoint.managed_by && selected === "settings" ? "overview" : selected;
     return (
         <AnimatePresence>
             <motion.div
@@ -651,6 +652,7 @@ function EndpointDrawer({
                 {/* Tabs */}
                 <div className="shrink-0 px-3 flex items-center gap-1 border-b border-slate-200 overflow-x-auto">
                     {DRAWER_TABS.map((t) => {
+                        if (endpoint.managed_by && t.key === "settings") return null;
                         const active = tab === t.key;
                         return (
                             <button
@@ -687,35 +689,15 @@ function EndpointDrawer({
 }
 
 function OverviewTab({ endpoint }: { endpoint: WebhookEndpoint }) {
-    const rotate = useRotateWebhookSecret();
-    const verify = useVerifyWebhook();
-    const confirm = useConfirm();
-    const [secret, setSecret] = React.useState<string | null>(null);
-
-    const onRotate = () =>
-        confirm.show("Rotate this endpoint's signing secret? The current secret stops working immediately.", async () => {
-            const res = await rotate.mutateAsync(endpoint.id);
-            setSecret(res.secret);
-        });
-
-    const onTest = async () => {
-        try {
-            await verify.mutateAsync(endpoint.id);
-            toast.success("Test sent. Your endpoint verifies on a 2xx.");
-        } catch (e) {
-            toast.error((e as { message?: string })?.message ?? "Could not send the test event");
-        }
-    };
-
     return (
         <div className="p-5 space-y-5">
             <div>
                 <Label>Endpoint URL</Label>
                 <div className="flex items-center gap-1.5">
-                    <code className="flex-1 truncate rounded-md border border-slate-200 bg-slate-50 px-2 h-7 inline-flex items-center text-[11.5px] font-mono text-slate-700">
+                    <code className="min-w-0 flex-1 truncate rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11.5px] font-mono text-slate-700">
                         {endpoint.url}
                     </code>
-                    <CopyButton value={endpoint.url} />
+                    {!endpoint.managed_by && <CopyButton value={endpoint.url} />}
                 </div>
             </div>
 
@@ -739,6 +721,45 @@ function OverviewTab({ endpoint }: { endpoint: WebhookEndpoint }) {
                 </div>
             )}
 
+            {endpoint.managed_by === "graphkit" ? (
+                <div className="space-y-1 border-t border-slate-200 pt-4 text-[12px] leading-relaxed text-slate-600">
+                    <p className="font-medium text-slate-900">Managed by GraphKit</p>
+                    <p>{endpoint.verified_at ? "GraphKit verified this connection." : "Waiting for GraphKit to verify this connection."}</p>
+                    <p>
+                        To register the webhook again or disconnect it, open this connection in GraphKit under Integrations → Email.
+                        You can also revoke access in Warmbly under Settings → OAuth apps → Authorized apps.
+                    </p>
+                </div>
+            ) : (
+                <WebhookControls endpoint={endpoint} />
+            )}
+        </div>
+    );
+}
+
+function WebhookControls({ endpoint }: { endpoint: WebhookEndpoint }) {
+    const rotate = useRotateWebhookSecret();
+    const verify = useVerifyWebhook();
+    const confirm = useConfirm();
+    const [secret, setSecret] = React.useState<string | null>(null);
+
+    const onRotate = () =>
+        confirm.show("Rotate this endpoint's signing secret? The current secret stops working immediately.", async () => {
+            const res = await rotate.mutateAsync(endpoint.id);
+            setSecret(res.secret);
+        });
+
+    const onTest = async () => {
+        try {
+            await verify.mutateAsync(endpoint.id);
+            toast.success("Test sent. Your endpoint verifies on a 2xx.");
+        } catch (e) {
+            toast.error((e as { message?: string })?.message ?? "Could not send the test event");
+        }
+    };
+
+    return (
+        <>
             <div className="border-t border-slate-200 pt-4 space-y-2.5">
                 <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Verification</div>
                 <p className="text-[11.5px] text-slate-500 leading-relaxed">
@@ -783,7 +804,7 @@ function OverviewTab({ endpoint }: { endpoint: WebhookEndpoint }) {
                     </div>
                 )}
             </div>
-        </div>
+        </>
     );
 }
 

@@ -72,8 +72,9 @@ export function createListHeadRefresh(queryClient: QueryClient, fallback: Invali
         if (!hidden) {
             for (const query of queryClient.getQueryCache().findAll({ ...filters, type: "active" })) {
                 const data = query.state.data as SearchData | undefined;
-                const [root, kind] = query.queryKey as unknown[];
-                if (root === "unibox" && kind === "search" && (data?.pages.length ?? 0) > 1) {
+                const [root, kind, params] = query.queryKey as [string, string, UniboxSearchParams?];
+                // In oldest-first order an arrival moves a thread towards the end, so refresh all loaded pages.
+                if (root === "unibox" && kind === "search" && params?.sortBy !== "oldest" && (data?.pages.length ?? 0) > 1) {
                     heads.push(query);
                     headHashes.add(query.queryHash);
                 }

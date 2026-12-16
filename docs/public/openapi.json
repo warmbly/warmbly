@@ -9887,6 +9887,105 @@
         }
       }
     },
+    "/contacts/{id}/emails/{task_id}": {
+      "get": {
+        "operationId": "contacts_emails_get",
+        "summary": "Read a sent email",
+        "description": "Read a contact's campaign email from the sending mailbox's synced Sent copy without marking it read. Requires both READ_CONTACTS and READ_UNIBOX and access to the sending mailbox.",
+        "tags": [
+          "contacts"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Contact ID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "description": "Task ID of the campaign send.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniboxEmail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid contact or task ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Contacts and Inbox access required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No matching Sent copy is available.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/contacts/{id}/timeline": {
       "get": {
         "tags": [
@@ -10717,10 +10816,37 @@
             }
           },
           {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Order conversations by their latest matching message. Keep the order and filters unchanged while paging.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "newest",
+                "oldest"
+              ],
+              "default": "newest"
+            }
+          },
+          {
+            "name": "read_state",
+            "in": "query",
+            "required": false,
+            "description": "Unread conversations have an unread matching message. Read conversations have none. Omit for both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "read",
+                "unread"
+              ]
+            }
+          },
+          {
             "name": "unseen",
             "in": "query",
             "required": false,
-            "description": "`true` returns only threads with unread messages.",
+            "description": "Legacy unread filter. True selects unread threads and false leaves the list unfiltered. An explicit read_state takes precedence.",
             "schema": {
               "type": "boolean"
             }
@@ -10831,7 +10957,7 @@
             }
           },
           "400": {
-            "description": "Invalid cursor, limit, folder, date, `campaign_id` or `contact_id`, or no organization selected.",
+            "description": "Invalid cursor, limit, folder, date, sort, read_state, campaign_id or contact_id, or no organization selected.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15633,7 +15759,7 @@
           "webhooks"
         ],
         "summary": "Create a webhook endpoint",
-        "description": "Creates a new event subscription. The `url` must be HTTPS and resolve to a publicly routable host (loopback, private, and link-local targets are rejected unless the server runs with unsafe webhook URLs enabled for local or self-hosted development). The response is the only time the signing `secret` (prefixed `whsec_`) is returned, so capture it immediately. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
+        "description": "Creates a new event subscription. The `url` must be HTTPS and resolve to a publicly routable host (loopback, private, and link-local targets are rejected unless the server runs with unsafe webhook URLs enabled for local or self-hosted development). Save the signing `secret` (prefixed `whsec_`) from this response. The built-in GraphKit client can register one callback per grant for replies, bounces and unsubscribes. It requests verification after saving the secret. Retrying the same unverified callback replaces its secret. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
         "security": [
           {
             "bearerAuth": []
@@ -15715,7 +15841,7 @@
           "webhooks"
         ],
         "summary": "Update a webhook endpoint",
-        "description": "Replaces the endpoint's url, description, event filter, and enabled state with the values sent (send the complete desired state; `event_types` is overwritten, not merged). The signing secret is not changed here; use the rotate-secret endpoint. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
+        "description": "Replaces the endpoint's url, description, event filter, and enabled state. Send the complete desired state, including all `event_types`. Use the rotate-secret endpoint to change the signing secret. Endpoints managed by GraphKit cannot be edited directly. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
         "security": [
           {
             "bearerAuth": []
@@ -15900,7 +16026,7 @@
           "webhooks"
         ],
         "summary": "Rotate the signing secret",
-        "description": "Issues a new HMAC signing secret and returns it once. In-flight deliveries already signed continue to verify against the old secret until they settle; new deliveries use the new secret. Update your `X-Warmbly-Signature` verifier promptly. Requires the `WEBHOOKS` scope and the `manage_settings` org permission. For a user session it also needs a recent confirmation (`POST /auth/reauth`); without one it answers 403 with code `reauth_required`.",
+        "description": "Issues a new HMAC signing secret and returns it once. In-flight deliveries already signed continue to verify against the old secret until they settle. New deliveries use the new secret. Update your `X-Warmbly-Signature` verifier promptly. For endpoints managed by GraphKit, register the webhook again in GraphKit. Requires the `WEBHOOKS` scope and the `manage_settings` org permission. A user session also needs recent confirmation (`POST /auth/reauth`). Without it the response is 403 with code `reauth_required`.",
         "security": [
           {
             "bearerAuth": []
@@ -70135,7 +70261,8 @@
           },
           "task_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "For email_sent, identifies the campaign send when known. Use it to read the saved Sent copy."
           },
           "subject": {
             "type": "string"
@@ -73126,7 +73253,12 @@
           "url": {
             "type": "string",
             "format": "uri",
-            "description": "HTTPS URL that receives POST callbacks."
+            "description": "HTTPS URL that receives POST callbacks. A managed connection omits its private query string."
+          },
+          "managed_by": {
+            "type": "string",
+            "description": "Present for connection-managed endpoints. GraphKit manages its own signing secret and callback.",
+            "example": "graphkit"
           },
           "description": {
             "type": "string",

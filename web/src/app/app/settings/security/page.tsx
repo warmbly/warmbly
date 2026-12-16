@@ -1,5 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { RowLink, Section, SectionShell } from "../_components/SectionShell";
+import { PersonalAuthorizations } from "../_components/AuthorizedApps";
+import { ServerUrl } from "../oauth-apps/parts";
 import PasskeyManager from "./PasskeyManager";
 import SessionManager from "./SessionManager";
 import TwoFactorManager from "./TwoFactorManager";
@@ -53,15 +55,12 @@ export default function SecuritySettingsPage() {
                 />
             </Section>
 
-            <Section
-                eyebrow="Authorized apps"
-                description="Third-party apps connected to your account."
-            >
-                <p className="text-[12px] text-slate-500 leading-relaxed">
-                    No apps connected yet. OAuth-connected services show up here when you grant
-                    them access.
-                </p>
-            </Section>
+            <div id="authorized-apps">
+                <Section eyebrow="Authorized apps" description="Apps you connected to this workspace.">
+                    <PersonalAuthorizations />
+                    <ServerUrl />
+                </Section>
+            </div>
 
             <Section
                 eyebrow="Email security"

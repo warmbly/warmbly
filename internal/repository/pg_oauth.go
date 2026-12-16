@@ -21,6 +21,7 @@ import (
 type OAuthRepository interface {
 	// Applications
 	CreateApplication(ctx context.Context, a *models.OAuthApplication) error
+	UpsertMetadataClient(ctx context.Context, a *models.OAuthApplication) error
 	ListApplications(ctx context.Context, orgID uuid.UUID) ([]models.OAuthApplication, error)
 	GetApplication(ctx context.Context, orgID, id uuid.UUID) (*models.OAuthApplication, error)
 	GetApplicationByClientID(ctx context.Context, clientID string) (*models.OAuthApplication, error)
@@ -205,6 +206,19 @@ func (r *oauthRepository) CreateApplication(ctx context.Context, a *models.OAuth
 		a.ClientID, a.ClientSecretHash, a.RedirectURIs, a.AllowedWebhookDomains,
 		a.WebhookURL, a.WebhookEvents, webhookSecret, int64(a.Scopes), string(a.Status), a.IsPublic, a.DynamicallyRegistered, now)
 	return err
+}
+
+// A metadata refresh keeps the client ID, outstanding grants and any operator suspension.
+func (r *oauthRepository) UpsertMetadataClient(ctx context.Context, a *models.OAuthApplication) error {
+	row := r.db.QueryRow(ctx, `
+		INSERT INTO oauth_applications (client_id, name, redirect_uris, scopes, is_public, dynamically_registered)
+		VALUES ($1, $2, $3, $4, true, true)
+		ON CONFLICT (client_id) DO UPDATE SET
+			name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, scopes = EXCLUDED.scopes, updated_at = now()
+		WHERE oauth_applications.organization_id IS NULL AND oauth_applications.created_by IS NULL
+			AND oauth_applications.dynamically_registered AND oauth_applications.is_public
+		RETURNING `+oauthAppCols, a.ClientID, a.Name, a.RedirectURIs, int64(a.Scopes))
+	return scanOAuthApp(row, a)
 }
 
 func (r *oauthRepository) ListApplications(ctx context.Context, orgID uuid.UUID) ([]models.OAuthApplication, error) {

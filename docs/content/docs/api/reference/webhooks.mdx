@@ -641,6 +641,14 @@ These events are in the catalog with `deprecated: true` and are never delivered.
 | `inbox.email_deleted` | As above. | `inbox.email_received`, `inbox.reply_received` |
 | `email_account.health_changed` | The mailbox health shown in the dashboard is its warmup health, which already has an event. | `warmup.health_changed` |
 
+## GraphKit connection webhooks
+
+The built-in [GraphKit connection](../../guides/integrations.mdx#connect-warmbly-to-graphkit) uses `POST /webhooks`, `POST /webhooks/:id/verify` and `DELETE /webhooks/:id` only for its own callback on `api.graphkit.com`. It can subscribe to `campaign.reply_received`, `campaign.email_bounced` and `campaign.unsubscribed`.
+
+Each grant has one callback. GraphKit saves its signing secret before requesting the signed challenge. If the registration response is lost, retrying with the same unverified destination replaces the secret on that endpoint. Revoking a grant removes its callback and leaves other connections in place.
+
+These endpoints include `managed_by: "graphkit"` and omit the private query string from `url`. You can inspect verification and delivery history under **Settings → Webhooks**. Manage registration and signing secrets in GraphKit by registering the webhook again. Direct endpoint edits and manual secret rotation are unavailable.
+
 ## OAuth app-level subscriptions
 
 OAuth apps can receive events without registering per-org endpoints manually. Set `webhook_url` and `webhook_events` on the app once, and Warmbly automatically materializes a managed endpoint for every org that authorizes the app. Events are gated by the intersection of the app's declared events and the org's granted scopes. The app signs all deliveries with a single shared `whsec_` secret, verifiable with the same scheme documented in [Verifying signatures](#verifying-signatures).

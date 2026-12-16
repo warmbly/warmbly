@@ -73,6 +73,7 @@ func scanAdminOAuthApp(row pgx.Row) (*models.AdminOAuthApp, error) {
 	if orgID != nil {
 		a.OrganizationID = *orgID
 	}
+	a.BuiltIn = orgID == nil && a.ID == models.GraphKitOAuthApplicationID
 	if createdBy != nil {
 		a.CreatedBy = *createdBy
 	}
@@ -87,7 +88,7 @@ func scanAdminOAuthApp(row pgx.Row) (*models.AdminOAuthApp, error) {
 func adminOAuthAppFilter(s *models.AdminOAuthAppSearch, first int) (string, []any) {
 	// Dynamically registered clients belong to nobody until a person approves
 	// them; they are MCP plumbing, not apps anyone published.
-	where := []string{"a.organization_id IS NOT NULL"}
+	where := []string{"NOT a.dynamically_registered"}
 	args := []any{}
 	next := func(v any) string {
 		args = append(args, v)

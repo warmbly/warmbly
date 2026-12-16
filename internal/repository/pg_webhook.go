@@ -41,6 +41,7 @@ type WebhookRepository interface {
 	// subscribe to the given event type. Firehose events match only when listed
 	// explicitly (never via the empty-filter wildcard).
 	MatchingEndpoints(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType) ([]models.WebhookEndpoint, error)
+	GrantAllowsDelivery(ctx context.Context, endpoint *models.WebhookEndpoint, event models.WebhookEventType) (bool, error)
 
 	// App-materialized endpoints (OAuth app-level webhook subscriptions). One row
 	// per (app, org); reconciliation upserts them from the app config + grants.
@@ -144,14 +145,16 @@ func (r *webhookRepository) openSecret(stored string) (string, bool) {
 // endpointCols is the shared column projection so every read scans identically.
 const endpointCols = `id, organization_id, url, description, event_types, enabled,
 	last_success_at, last_failure_at, last_failure_reason, consecutive_failures,
-	oauth_application_id, created_by, verified_at, ownership_confirmed,
+	COALESCE(oauth_application_id, (SELECT application_id FROM oauth_access_grants g
+	    WHERE g.id = webhook_endpoints.oauth_grant_id AND g.organization_id = webhook_endpoints.organization_id)),
+	oauth_grant_id, created_by, verified_at, ownership_confirmed,
 	auto_disabled_at, disabled_reason, created_at, updated_at`
 
 func scanEndpoint(row pgx.Row, e *models.WebhookEndpoint) error {
 	return row.Scan(
 		&e.ID, &e.OrganizationID, &e.URL, &e.Description, &e.EventTypes, &e.Enabled,
 		&e.LastSuccessAt, &e.LastFailureAt, &e.LastFailureReason, &e.ConsecutiveFailures,
-		&e.OAuthApplicationID, &e.CreatedBy, &e.VerifiedAt, &e.OwnershipConfirmed,
+		&e.OAuthApplicationID, &e.OAuthGrantID, &e.CreatedBy, &e.VerifiedAt, &e.OwnershipConfirmed,
 		&e.AutoDisabledAt, &e.DisabledReason, &e.CreatedAt, &e.UpdatedAt,
 	)
 }
@@ -173,19 +176,48 @@ func (r *webhookRepository) CreateEndpoint(ctx context.Context, endpoint *models
 		return serr
 	}
 
-	_, err := r.db.Exec(ctx, `
+	// A retry after a lost response can replace the unverified secret at the same destination.
+	err := r.db.QueryRow(ctx, `
 		INSERT INTO webhook_endpoints (
 			id, organization_id, url, description, secret, event_types,
-			enabled, oauth_application_id, created_by, verification_token,
+			enabled, oauth_application_id, oauth_grant_id, created_by, verification_token,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
-	`,
+		) SELECT $1, $2, $3, $4, $5, $6, $7,
+		    CASE WHEN $12::uuid IS NULL THEN $8::uuid END, $12, $9, $10, $11, $11
+		WHERE $12::uuid IS NULL OR EXISTS (
+		    SELECT 1 FROM oauth_access_grants WHERE id = $12 AND organization_id = $2
+		    AND application_id = $8 AND user_id = $9 AND `+grantIsLive+` FOR SHARE
+		)
+		ON CONFLICT (oauth_grant_id) WHERE oauth_grant_id IS NOT NULL
+		DO UPDATE SET secret = EXCLUDED.secret, verification_token = EXCLUDED.verification_token,
+		    description = EXCLUDED.description, event_types = EXCLUDED.event_types,
+		    enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at
+		WHERE webhook_endpoints.organization_id = EXCLUDED.organization_id
+		    AND webhook_endpoints.url = EXCLUDED.url AND webhook_endpoints.verified_at IS NULL
+		RETURNING id, created_at`,
 		endpoint.ID, endpoint.OrganizationID, endpoint.URL, endpoint.Description,
 		sealed, endpoint.EventTypes, endpoint.Enabled,
 		endpoint.OAuthApplicationID, endpoint.CreatedBy, verificationToken,
-		endpoint.CreatedAt,
-	)
+		endpoint.CreatedAt, endpoint.OAuthGrantID,
+	).Scan(&endpoint.ID, &endpoint.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrWebhookEndpointNotFound
+	}
 	return err
+}
+
+func (r *webhookRepository) GrantAllowsDelivery(ctx context.Context, endpoint *models.WebhookEndpoint, event models.WebhookEventType) (bool, error) {
+	if endpoint.OAuthApplicationID == nil || endpoint.OAuthGrantID == nil {
+		return false, nil
+	}
+	repo := oauthRepository{db: r.db}
+	g, err := repo.usableGrant(ctx, "id = $1 AND organization_id = $2 AND application_id = $3 AND "+grantIsLive,
+		*endpoint.OAuthGrantID, endpoint.OrganizationID, *endpoint.OAuthApplicationID)
+	if err != nil || g == nil {
+		return false, err
+	}
+	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
+	return scopes&models.APIPermWebhooks != 0 && (event == models.WebhookEventEndpointTest || models.EventAllowedByScopes(event, scopes)), nil
 }
 
 func (r *webhookRepository) UpdateEndpoint(ctx context.Context, endpoint *models.WebhookEndpoint) error {
@@ -214,7 +246,7 @@ func (r *webhookRepository) RotateSecret(ctx context.Context, orgID, endpointID 
 		return serr
 	}
 	cmd, err := r.db.Exec(ctx,
-		`UPDATE webhook_endpoints SET secret = $1, updated_at = NOW() WHERE id = $2 AND organization_id = $3`,
+		`UPDATE webhook_endpoints SET secret = $1, updated_at = NOW() WHERE id = $2 AND organization_id = $3 AND oauth_grant_id IS NULL`,
 		sealed, endpointID, orgID,
 	)
 	if err != nil {

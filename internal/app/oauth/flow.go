@@ -15,6 +15,10 @@ import (
 
 // AuthorizeRequest holds the (un-trusted) /authorize parameters.
 type AuthorizeRequest struct {
+	// Issuer comes from the authorization server, never from a browser parameter.
+	Issuer string
+	// Only the signed-in consent preview may fetch a public client's metadata.
+	ClientIP            string
 	ResponseType        string
 	ClientID            string
 	RedirectURI         string
@@ -54,13 +58,16 @@ type ConsentInfo struct {
 	// Scopes is what approving grants: the request narrowed to the approving member's role.
 	Scopes []string `json:"scopes"`
 	// WithheldScopes were requested but fall outside the member's role, so they are not granted.
-	WithheldScopes []string `json:"withheld_scopes"`
-	State          string   `json:"state"`
-	// OrganizationName is the workspace that receives the grant.
-	OrganizationName string `json:"organization_name"`
-	// Verified is a registered app the instance's operators feature in the directory.
+	WithheldScopes   []string  `json:"withheld_scopes"`
+	State            string    `json:"state"`
+	Issuer           string    `json:"issuer"`
+	OrganizationID   uuid.UUID `json:"organization_id"`
+	OrganizationName string    `json:"organization_name"`
+	// Verified identifies an instance-owned integration or a featured directory app.
 	Verified bool `json:"verified"`
-	// SelfRegistered is a client that registered itself (RFC 7591), so nobody vouches for its name.
+	// RequiresAllScopes is set when the integration cannot use a partial grant.
+	RequiresAllScopes bool `json:"requires_all_scopes,omitempty"`
+	// SelfRegistered clients choose their own names, including clients identified by URL.
 	SelfRegistered bool `json:"self_registered"`
 	// LaunchCampaigns is the launch option and its default; nil when this client cannot be offered it.
 	LaunchCampaigns *LaunchOption `json:"launch_campaigns,omitempty"`
@@ -128,22 +135,25 @@ func (s *Service) AuthorizeDetails(ctx context.Context, roleCap uint64, req Auth
 		// Rows stored before these rules are held to them on the way out too.
 		name = dcrClientName(app.Name)
 		website = ""
+	} else if app.BuiltInGraphKit() {
+		verified = true
 	} else if featured, ferr := s.repo.IsFeatured(ctx, app.ID); ferr == nil {
 		verified = featured
 	}
 	return &ConsentInfo{
-		ClientID:        app.ClientID,
-		Name:            name,
-		Description:     app.Description,
-		LogoURL:         app.LogoURL,
-		WebsiteURL:      website,
-		RedirectURI:     req.RedirectURI,
-		Scopes:          ScopeList(granted),
-		WithheldScopes:  ScopeList(withheld),
-		State:           req.State,
-		Verified:        verified,
-		SelfRegistered:  app.DynamicallyRegistered,
-		LaunchCampaigns: launch,
+		ClientID:          app.ClientID,
+		Name:              name,
+		Description:       app.Description,
+		LogoURL:           app.LogoURL,
+		WebsiteURL:        website,
+		RedirectURI:       req.RedirectURI,
+		Scopes:            ScopeList(granted),
+		WithheldScopes:    ScopeList(withheld),
+		State:             req.State,
+		Verified:          verified,
+		RequiresAllScopes: app.BuiltInGraphKit(),
+		SelfRegistered:    app.DynamicallyRegistered,
+		LaunchCampaigns:   launch,
 	}, nil
 }
 
@@ -159,7 +169,10 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	if req.LaunchCampaigns != nil {
 		launch = *req.LaunchCampaigns
 	}
-	scopes, _ := grantableScopes(app, requested, roleCap, launch)
+	scopes, withheld := grantableScopes(app, requested, roleCap, launch)
+	if app.BuiltInGraphKit() && withheld != 0 {
+		return "", errAccessDenied("GraphKit needs access to campaigns, contacts and webhooks. Choose another workspace or ask a workspace admin to connect it.")
+	}
 	if scopes == 0 {
 		return "", errNothingGrantable()
 	}
@@ -185,7 +198,7 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	if err := s.repo.CreateAuthorizationCode(ctx, ac); err != nil {
 		return "", errServer("could not store code")
 	}
-	return buildRedirect(req.RedirectURI, code, req.State), nil
+	return buildRedirect(req.RedirectURI, code, req.State, req.Issuer), nil
 }
 
 // validateAuthorize enforces response_type=code, a known active client, an exact
@@ -194,9 +207,16 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	if req.ResponseType != "code" {
 		return nil, 0, errInvalidRequest("response_type must be 'code'")
 	}
-	app, err := s.repo.GetApplicationByClientID(ctx, strings.TrimSpace(req.ClientID))
+	clientID := strings.TrimSpace(req.ClientID)
+	app, err := s.repo.GetApplicationByClientID(ctx, clientID)
 	if err != nil {
 		return nil, 0, errServer("client lookup failed")
+	}
+	if strings.HasPrefix(clientID, "https://") {
+		app, err = s.metadataClient(ctx, clientID, req, app)
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	if app == nil || !app.Usable() {
 		return nil, 0, errUnauthorizedClient("unknown, disabled or suspended client")
@@ -221,6 +241,9 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	}
 	if mask&^app.Scopes != 0 {
 		return nil, 0, errInvalidScope("requested scope exceeds what this app may request")
+	}
+	if app.BuiltInGraphKit() && mask != app.Scopes {
+		return nil, 0, errInvalidScope("GraphKit requires its full set of permissions")
 	}
 	return app, mask, nil
 }
@@ -459,14 +482,17 @@ func redirectAllowed(app *models.OAuthApplication, uri string) bool {
 	return false
 }
 
-// buildRedirect appends ?code=&state= to the (already-validated) redirect URI.
-func buildRedirect(redirectURI, code, state string) string {
+// RFC 9207 lets a client serving several instances bind the code to its issuer.
+func buildRedirect(redirectURI, code, state, issuer string) string {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		return redirectURI
 	}
 	q := u.Query()
 	q.Set("code", code)
+	if issuer != "" {
+		q.Set("iss", issuer)
+	}
 	if state != "" {
 		q.Set("state", state)
 	}

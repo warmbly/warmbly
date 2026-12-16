@@ -1,6 +1,7 @@
 import Request from "../../Request";
 
 export interface AuthorizeConsentInput {
+    organization_id?: string;
     response_type: string;
     client_id: string;
     redirect_uri: string;

@@ -13,6 +13,7 @@ export function useAuthorizedApps({ poll = false }: { poll?: boolean } = {}) {
         queryKey: ["oauth-authorized-apps", "list"],
         queryFn: () => listAuthorizedApps(),
         staleTime: 5_000,
+        refetchOnWindowFocus: true,
         refetchInterval: poll ? 3_000 : false,
     });
 }
@@ -39,6 +40,7 @@ export function useWorkspaceAuthorizations() {
         queryKey: ["oauth-authorized-apps", "workspace"],
         queryFn: () => listWorkspaceAuthorizations(),
         staleTime: 5_000,
+        refetchOnWindowFocus: true,
     });
 }
 

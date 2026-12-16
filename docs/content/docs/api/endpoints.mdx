@@ -511,6 +511,7 @@ The `cc` calls under the same path set the contacts copied on every email to one
 | PATCH | `/contacts/:id` | `WRITE_CONTACTS` |
 | DELETE | `/contacts/:id` | `WRITE_CONTACTS` |
 | GET | `/contacts/:id/emails` | `READ_CONTACTS` |
+| GET | `/contacts/:id/emails/:task_id` | `READ_CONTACTS` and `READ_UNIBOX` |
 | GET | `/contacts/:id/timeline` | `READ_CONTACTS` |
 | GET | `/contacts/:id/campaigns` | `READ_CONTACTS` |
 | GET | `/contacts/:id/segments` | `READ_CONTACTS` |
@@ -742,6 +743,8 @@ The same `WRITE_EMAILS` mailbox PATCH accepts `test_mode` (`diagnostic`, `off`, 
 
 `GET /unibox` also accepts `address=<value>` (matches sender or recipient, for "every conversation with this person") and `direction=sent|received` (resolved against your own mailbox addresses).
 
+Use `sort=oldest` to see the oldest conversations first or keep the default `sort=newest`. Filter by `read_state=read` or `read_state=unread`. Keep the same filters and order when passing a cursor. See [List incoming mail](./reference/unibox.mdx#list-incoming-mail).
+
 The `agent-drafts` endpoints back the [inbox agent](../guides/inbox-agent.mdx): the agent drafts a suggested reply on an inbound human reply and holds it here for review. `GET` lists the pending drafts; `approve` sends one (optionally with an edited `body`) through the normal reply path and is safe to retry with an `Idempotency-Key`; `discard` dismisses it. Approving is the only path that sends. An approval claims the draft in one step and sends the draft as it stood at that moment, so a concurrent `PUT /unibox/ai-drafts/by-thread` either lands before the claim and is what gets sent, or comes after it and leaves the approved draft unchanged. An edited `body` replaces only the text; the recipient, subject and threading are the claimed draft's.
 
 `PUT /unibox/ai-drafts/by-thread` lets an API key hand in a reply it wrote itself, for the team to review in the same Drafts view. Send `thread_id`, `body` (plain text, up to 8000 characters) and `source` (a short label naming the tool that wrote it, such as `my-agent`, up to 40 letters, digits, dots, dashes or underscores, kept as the draft's model). `intent_class` (up to 40 characters) and `confidence` (0 to 1) are optional. The draft answers the newest message on the thread that came from someone else: it replaces the body of the thread's pending draft (and points it at that message if it answered an older one, under a new `id`, so an approval of the version that answered the older message sends nothing), or creates a pending draft addressed to that sender with the subject `Re: ...`. The response is `{"id", "status": "pending", "created"}`, and repeating the call is safe. It never sends and never changes an approved or discarded draft: `404 thread_not_found` when the workspace has no inbound message on the thread, `409 already_sent` when an approved draft already answers the newest inbound message, and `409 draft_discarded` when a discarded one does. A resolved draft answers the message it was written for, so a reply that arrives later (even one synced after the approval but dated before it) gets a fresh pending draft. A key limited to certain mailboxes can only draft on threads that arrive in them.
@@ -954,7 +957,7 @@ The `listing` routes publish an app to the [community directory](./oauth.mdx#pub
 | DELETE | `/suppressions/:id` | `WRITE_CONTACTS` |
 | GET | `/tasks/dlq` | `SEND_CAMPAIGNS` |
 | POST | `/tasks/dlq/:id/replay` | `SEND_CAMPAIGNS` |
-| GET/POST/PATCH/DELETE | `/webhooks[/:id]` | `WEBHOOKS` |
+| GET/POST/PATCH/DELETE | `/webhooks[/:id]` | `WEBHOOKS` ([GraphKit](./reference/webhooks.mdx#graphkit-connection-webhooks) can only create, verify and delete its own callback) |
 | POST | `/webhooks/:id/rotate-secret` | `WEBHOOKS` |
 | POST | `/webhooks/:id/verify` | `WEBHOOKS` |
 | GET | `/webhooks/event-types` | `WEBHOOKS` |
@@ -1153,7 +1156,7 @@ Alongside them, `api_url` is this API's own public base (for a copyable example 
 - `POST /emails/onboarding/oauth/reauth/:id`, `PUT /emails/onboarding/smtp-imap/:id` (reconnect an existing mailbox after a credential change; JWT permission `MANAGE_EMAILS`)
 - `POST /emails/onboarding/smtp-imap/:id/certificates/check` and `POST /emails/onboarding/smtp-imap/:id/certificates/confirm` (JWT permission `MANAGE_EMAILS`), for an SMTP/IMAP mailbox that trusts a server on its own certificate. `check` runs a connection test and answers the shape of `GET /emails/:id/certificates` with `observed` filled in for each server; it stores nothing. `confirm` takes `{"smtp_pin": "...", "imap_pin": "..."}`, a SHA-256 fingerprint for each server the mailbox trusts on its own certificate, tests against exactly those, stores them and loads the mailbox back onto its worker, clearing a `TLS_CERTIFICATE_CHANGED` or `TLS_CERTIFICATE_UNCONFIRMED` error. `400` `mailbox_certificate_not_pinned` when neither server is trusted that way, `400` `invalid_tls_pin` for a missing or malformed fingerprint, and the connect errors (`mailbox_tls_failed` and friends) when the test fails. The body is the desired state, so it takes no `Idempotency-Key`. Publishes `AUDIT_CREATED` with `entity_type` `email_account`
 - `POST /emails/onboarding/app-password/:id` (JWT permission `MANAGE_EMAILS`): move a mailbox off per-mailbox Google sign-in onto Gmail's IMAP and SMTP with `app_password`, a 16-letter Google app password (spaces are ignored). The password is checked against Gmail's servers before anything is stored, with the same refusals as an SMTP/IMAP connect; on success the mailbox becomes `smtp_imap` in place, keeps its imported mail, campaigns and warmup, and answers `200` with the mailbox. `409` `mailbox_not_google_signin` for any other mailbox, including one already switched, so a repeat changes nothing and takes no `Idempotency-Key`; `400` `app_password_invalid` when the value is not 16 letters. Publishes `AUDIT_CREATED` with `entity_type` `email_account`
-- `GET /oauth/authorize/details`, `POST /oauth/authorize` (the consent flow: a human approves a third-party app, and the grant carries only the scopes the member's role covers, with `send_campaigns` only when the member ticks the [launch option](./oauth.mdx#launching-campaigns)). `POST /oauth/authorize` requires a recent confirmation (`POST /auth/reauth`), like creating an API key
+- `GET /oauth/authorize/details` shows the issuer, workspace (`organization_id`), scopes, withheld permissions and any requirement for all scopes (`requires_all_scopes`). `POST /oauth/authorize` checks the optional `organization_id` against the active workspace, requires a recent confirmation (`POST /auth/reauth`) and returns a redirect carrying the issuer (`iss`). Approval grants only permissions covered by the member's role, with `send_campaigns` subject to the [launch option](./oauth.mdx#launching-campaigns). [GraphKit](./oauth.mdx#connect-without-registering-an-app) needs all six requested permissions.
 - `GET /oauth/authorized-apps`, `DELETE /oauth/authorized-apps/:id`, `DELETE /oauth/authorized-apps/:id/launch` (apps the user has authorized, and withdrawing an app's launch access while keeping it connected; a withdrawal publishes `AUDIT_CREATED` only when it removed access, and a repeat answers `200` with no event)
 - `GET /oauth/workspace-authorizations`, `DELETE /oauth/workspace-authorizations/:id/members/:userId`, `DELETE /oauth/workspace-authorizations/:id/members/:userId/launch` (every member's authorized apps, revoking one, and withdrawing one's launch access, which publishes `AUDIT_CREATED` only when it removed access while a full revoke always does; JWT permission `MANAGE_API_KEYS` or `MANAGE_SETTINGS`). A revoke succeeds when there is nothing to revoke and publishes `AUDIT_CREATED` with `entity_type` `oauth_authorization`
 - `POST /getaway` (websocket bootstrap)
@@ -1509,7 +1512,7 @@ The two `/integrations/slack/link` routes that take a code do not need a workspa
 
 ## MCP server
 
-`POST /v1/mcp` exposes the tool registry over the [Model Context Protocol](./mcp.mdx) streamable-HTTP transport. It accepts an API key or an OAuth 2.1 access token holding `AI_AGENT` (an unauthenticated request gets the RFC 9728 discovery challenge). Each tool is gated by its scope, `tools/list` reflects only what the credential allows, and send-class tools are never exposed. Per-key rate limits apply.
+`POST /v1/mcp` exposes the tool registry over the [Model Context Protocol](./mcp.mdx) streamable-HTTP transport. It accepts an API key or an OAuth 2.1 access token. An unauthenticated request gets the RFC 9728 discovery challenge. Each tool checks its own scope, and `tools/list` reflects what the credential allows. Web search and playbooks require `AI_AGENT`. Sending tools are never exposed. Per-key rate limits apply.
 
 ## Public
 
@@ -1529,7 +1532,7 @@ The dashboard's display-only `POST /v1/dashboard-image` endpoint accepts a sessi
 - `GET /addresses/link/:token`, `POST /addresses/link/:token/continue` (the page a [Partnership sign-in link](../guides/partnership.mdx#google-and-microsoft-mailboxes-sign-in-links) opens, per-IP rate limited. The secret in the path is the only credential; it is single use, and the provider callback completes only in the browser that pressed Continue)
 - `POST /oauth/token`, `POST /oauth/revoke` (OAuth token endpoints, authenticated by the client's id and secret, or PKCE for public clients)
 - `POST /oauth/register` (OAuth dynamic client registration, RFC 7591; open and per-IP rate-limited)
-- `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource` (OAuth discovery metadata)
+- `GET /.well-known/oauth-authorization-server`, `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-protected-resource/v1/mcp` ([OAuth discovery metadata](./oauth.mdx#discovery), including issuer identification and [client ID metadata documents](./oauth.mdx#client-id-metadata-documents))
 
 On the backend's host but outside `/v1`, called by Slack and never by an API key or a session:
 

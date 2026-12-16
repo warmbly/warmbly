@@ -142,6 +142,29 @@ Recording against a stack the harness did not start is possible but explicit:
 whatever happens to answer on the default ports, which is usually another
 session's stack.
 
+## Agent setup and GraphKit consent
+
+Run `pnpm proof agent-setup` on `lite` with no agents connected. It copies
+the instance URL from the header and settings, signs in a local public
+client with PKCE and revokes that grant from Security. The GraphKit
+walkthrough stops on the local consent screen before the browser leaves
+the instance. If the account also belongs to a read-only workspace,
+set `QA_VIEWER_WORKSPACE` to its name to record the role check and switch back.
+
+## Inbox filters, message size and a lead's sent email
+
+Run `pnpm proof unibox-filters` on the rich seed (`lite`). It uses the seeded
+conversations' order and read states, so record before changing their flags.
+
+Run `pnpm proof unibox-message-size` on `lite` after the filter walkthrough.
+The flow adds synthetic long headers and a wide quoted table to the short
+seeded bounce in the browser response. It leaves the stored body untouched.
+
+Run `pnpm proof contact-sent-email` on `sandbox` after the worker sends
+“Closing the loop” to Diana Fox and syncs the sending mailbox's Sent folder.
+The first full sync can follow the send by several minutes. This flow reads
+the actual sandbox message, so a send event alone is too early.
+
 ## Unibox Drafts proof fixtures
 
 Apply `fixtures/unibox-drafts.sql` to this worktree's isolated rich-seed database,

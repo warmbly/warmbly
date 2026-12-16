@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -40,6 +41,48 @@ type webhookEndpointPayload struct {
 	Description string   `json:"description"`
 	EventTypes  []string `json:"event_types"`
 	Enabled     *bool    `json:"enabled"`
+}
+
+// ScopeConnectionWebhooks lets a GraphKit connection register, verify and retire only its own callback.
+func (h *Handler) ScopeConnectionWebhooks(c *gin.Context) {
+	app := middleware.GetOAuthApplicationID(c)
+	if app == nil || *app != models.GraphKitOAuthApplicationID {
+		c.Next()
+		return
+	}
+	grant := middleware.GetOAuthGrantID(c)
+	org := middleware.GetOrganizationID(c)
+	path := c.FullPath()
+	create := c.Request.Method == http.MethodPost && strings.HasSuffix(path, "/webhooks")
+	verify := c.Request.Method == http.MethodPost && strings.HasSuffix(path, "/webhooks/:id/verify")
+	remove := c.Request.Method == http.MethodDelete && strings.HasSuffix(path, "/webhooks/:id")
+	if grant == nil || org == nil || !(create || verify || remove) {
+		c.Abort()
+		errx.JSON(c, errx.New(errx.Forbidden, "This operation is unavailable for this connection."))
+		return
+	}
+	if create {
+		c.Next()
+		return
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.Abort()
+		errx.JSON(c, webhookError(repository.ErrWebhookEndpointNotFound))
+		return
+	}
+	endpoint, err := h.WebhookService.GetEndpoint(c.Request.Context(), *org, id)
+	if err != nil {
+		c.Abort()
+		errx.JSON(c, webhookError(err))
+		return
+	}
+	if endpoint == nil || endpoint.OAuthGrantID == nil || *endpoint.OAuthGrantID != *grant {
+		c.Abort()
+		errx.JSON(c, webhookError(repository.ErrWebhookEndpointNotFound))
+		return
+	}
+	c.Next()
 }
 
 // ListWebhookEventCatalog serves the full outbound event vocabulary so
@@ -100,6 +143,9 @@ func (h *Handler) CreateWebhookEndpoint(c *gin.Context) {
 		Enabled:            enabled,
 		OAuthApplicationID: middleware.GetOAuthApplicationID(c),
 	}
+	if in.OAuthApplicationID != nil && *in.OAuthApplicationID == models.GraphKitOAuthApplicationID {
+		in.OAuthGrantID = middleware.GetOAuthGrantID(c)
+	}
 	if uid, err := middleware.GetUserUUID(c); err == nil {
 		in.CreatedBy = &uid
 	}
@@ -109,7 +155,8 @@ func (h *Handler) CreateWebhookEndpoint(c *gin.Context) {
 		return
 	}
 	endpointID := endpoint.ID
-	h.auditOrg(c, models.AuditActionCreate, models.AuditEntityWebhook, &endpointID, nil, map[string]string{"url": endpoint.URL})
+	auditURL, _, _ := strings.Cut(endpoint.URL, "?")
+	h.auditOrg(c, models.AuditActionCreate, models.AuditEntityWebhook, &endpointID, nil, map[string]string{"url": auditURL})
 	c.JSON(http.StatusCreated, endpoint)
 }
 

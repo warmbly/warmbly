@@ -45,11 +45,7 @@ import {
 } from "@/lib/api/hooks/app/oauth/useOAuthApps";
 import { useWebhookEventCatalog } from "@/lib/api/hooks/app/webhooks/useWebhooks";
 import listOAuthAppWebhookDeliveries from "@/lib/api/client/app/oauth/listOAuthAppWebhookDeliveries";
-import {
-    useRevokeWorkspaceAuthorization,
-    useRevokeWorkspaceAuthorizationLaunch,
-    useWorkspaceAuthorizations,
-} from "@/lib/api/hooks/app/oauth/useAuthorizedApps";
+import { WorkspaceAuthorizations } from "../_components/AuthorizedApps";
 import type { OAuthApplication } from "@/lib/api/models/app/oauth/OAuthApp";
 import type {
     WebhookDelivery,
@@ -60,7 +56,7 @@ import type {
 import { SectionShell } from "../_components/SectionShell";
 import { AvatarUploader } from "@/components/app/avatar/AvatarUploader";
 import AppListingPanel from "./AppListingPanel";
-import { AppLogo, CopyButton, EventPicker } from "./parts";
+import { AppLogo, CopyButton, EventPicker, ServerUrl } from "./parts";
 import RegisterAppDialog from "./RegisterAppDialog";
 import { hasBits, toggleBits } from "@/lib/bitmask";
 
@@ -779,76 +775,26 @@ function EditModal({ app, onClose }: { app: OAuthApplication; onClose: () => voi
     );
 }
 
-function AuthorizedTab() {
-    const authorized = useWorkspaceAuthorizations();
-    const revoke = useRevokeWorkspaceAuthorization();
-    const revokeLaunch = useRevokeWorkspaceAuthorizationLaunch();
-    const confirm = useConfirm();
-    const apps = authorized.data?.authorizations ?? [];
-
-    if (apps.length === 0) {
-        return <EmptyBlock title="No authorized apps" body="Apps anyone in this workspace connects via OAuth will appear here." />;
-    }
+export default function OAuthAppsPage() {
+    const canRegister = usePermission("MANAGE_API_KEYS");
+    const canManageSettings = usePermission("MANAGE_SETTINGS");
+    if (canRegister) return <DeveloperApps />;
+    if (!canManageSettings) return <NoAccess feature="OAuth apps" permissionLabel="Manage API keys or manage settings" />;
     return (
-        <div className="space-y-2">
-            {apps.map((a) => (
-                <div key={`${a.application_id}:${a.user_id}`} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 p-3">
-                    <AppLogo name={a.name} url={a.logo_url} size="md" />
-                    <div className="min-w-[12rem] flex-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                            <span className="text-[13px] font-semibold text-slate-800 truncate">{a.name}</span>
-                            {a.launch_campaigns && (
-                                <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-700 ring-1 ring-amber-200">
-                                    Can launch campaigns
-                                </span>
-                            )}
-                        </div>
-                        <div className="text-[11.5px] text-slate-400 truncate">
-                            Authorized by {a.user_name || a.user_email || "a former member"} on {new Date(a.authorized_at).toLocaleDateString()}
-                        </div>
-                    </div>
-                    {/* Below the details on a narrow screen, so the badge never runs into them. */}
-                    <div className="ml-auto flex shrink-0 items-center gap-2">
-                        {a.launch_campaigns && (
-                            <button
-                                onClick={() =>
-                                    confirm.show(
-                                        `Stop "${a.name}" from launching and pausing campaigns for ${a.user_name || a.user_email || "this member"}? It stays connected with its other access.`,
-                                        async () => {
-                                            await revokeLaunch.mutateAsync({ applicationId: a.application_id, userId: a.user_id });
-                                            toast.success("Launch access removed");
-                                        },
-                                    )
-                                }
-                                className="h-7 shrink-0 px-2.5 rounded-md border border-slate-200 text-[12px] text-slate-600 hover:bg-slate-50"
-                            >
-                                Stop launching
-                            </button>
-                        )}
-                        <button
-                            onClick={() =>
-                                confirm.show(`Revoke "${a.name}" for ${a.user_name || a.user_email || "this member"}? Its tokens stop working immediately.`, async () => {
-                                    await revoke.mutateAsync({ applicationId: a.application_id, userId: a.user_id });
-                                })
-                            }
-                            className="h-7 px-2.5 rounded-md border border-slate-200 text-[12px] text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200"
-                        >
-                            Revoke
-                        </button>
-                    </div>
-                </div>
-            ))}
-        </div>
+        <SectionShell title="OAuth apps" description="Review the apps members have connected to this workspace.">
+            <div className="px-4 py-5 md:px-8 md:py-6">
+                <ServerUrl />
+                <h3 className="mb-3 text-[12.5px] font-medium text-slate-900">Authorized apps</h3>
+                <WorkspaceAuthorizations />
+            </div>
+        </SectionShell>
     );
 }
 
-export default function OAuthAppsPage() {
-    const canManage = usePermission("MANAGE_API_KEYS");
+function DeveloperApps() {
     const apps = useOAuthApps();
     const [tab, setTab] = useBrowseState("settings.oauth-apps.tab", "apps", oauthAppsTabSchema);
     const [createOpen, setCreateOpen] = React.useState(false);
-
-    if (!canManage) return <NoAccess feature="OAuth apps" permissionLabel="Manage API keys" />;
 
     const list = apps.data?.applications ?? [];
     const access = apps.data?.developer_access;
@@ -871,6 +817,7 @@ export default function OAuthAppsPage() {
             }
         >
             <div className="px-4 py-5 md:px-8 md:py-6">
+                <ServerUrl />
                 {access?.blocked && (
                     <div className="mb-4 rounded-md bg-amber-50 px-3 py-2.5 text-[12.5px] text-amber-900 leading-relaxed">
                         The instance’s administrators have blocked this workspace from registering and publishing apps
@@ -910,7 +857,14 @@ export default function OAuthAppsPage() {
                         transition={{ duration: 0.15, ease: "easeOut" }}
                     >
                         {tab === "apps" ? (
-                            list.length === 0 ? (
+                            apps.isPending ? (
+                                <p role="status" className="text-[12px] text-slate-500">Loading OAuth apps…</p>
+                            ) : apps.isError ? (
+                                <p role="alert" className="text-[12px] text-slate-600">
+                                    Could not load OAuth apps.{" "}
+                                    <button type="button" className="text-sky-700 hover:underline" disabled={apps.isFetching} onClick={() => void apps.refetch()}>Try again</button>
+                                </p>
+                            ) : list.length === 0 ? (
                                 <EmptyBlock
                                     title="No OAuth apps yet"
                                     body="Register an app to let it request scoped access to Warmbly accounts via OAuth2."
@@ -923,7 +877,7 @@ export default function OAuthAppsPage() {
                                 </div>
                             )
                         ) : (
-                            <AuthorizedTab />
+                            <WorkspaceAuthorizations />
                         )}
                     </motion.div>
                 </AnimatePresence>
