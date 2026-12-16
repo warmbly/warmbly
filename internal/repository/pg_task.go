@@ -138,6 +138,8 @@ type TaskRepository interface {
 	// Scheduling queries (CRITICAL for "next best time" calculation)
 	CountEmailsSentToday(ctx context.Context, accountID uuid.UUID) (int, error)
 	GetLastEmailTime(ctx context.Context, accountID uuid.UUID) (*time.Time, error)
+	// LastOtherDispatchAt excludes the current task and its own mailbox claim when checking spacing.
+	LastOtherDispatchAt(ctx context.Context, accountID, taskID uuid.UUID) (*time.Time, error)
 	// GetLastEmailTimes is GetLastEmailTime for a pool in one read (every
 	// dispatched task type, as the min-gap clock counts them).
 	GetLastEmailTimes(ctx context.Context, accountIDs []uuid.UUID) (map[uuid.UUID]time.Time, error)
@@ -778,6 +780,20 @@ func (r *taskRepository) GetLastEmailTime(ctx context.Context, accountID uuid.UU
 	}
 
 	return lastTime, err
+}
+
+// All outbound mail shares the spacing clock, including sends before local midnight.
+const lastOtherDispatchSQL = `
+	SELECT COALESCE(completed_at, updated_at) FROM tasks
+	WHERE email_account_id = $1 AND id <> $2 AND status IN ('active', 'completed')
+	  AND task_type IN ('warmup', 'campaign', 'email', 'placement') AND message_id <> ''
+	  AND COALESCE(completed_at, updated_at) IS NOT NULL
+	ORDER BY COALESCE(completed_at, updated_at) DESC NULLS LAST LIMIT 1`
+
+func (r *taskRepository) LastOtherDispatchAt(ctx context.Context, accountID, taskID uuid.UUID) (*time.Time, error) {
+	var last *time.Time
+	err := r.db.QueryRow(ctx, `SELECT (`+lastOtherDispatchSQL+`)`, accountID, taskID).Scan(&last)
+	return last, err
 }
 
 const lastSendTimesSQL = `
