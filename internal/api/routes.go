@@ -167,8 +167,12 @@ func Run(
 
 	// PostHog reverse proxy. Content blockers drop requests to posthog.com, so
 	// the frontends are pointed here and this forwards them. Public by
-	// necessity: it serves the browser before anyone has signed in.
-	r.Any("/ingest/*path", m.PublicIPRateLimitMiddleware(), h.PostHogProxy)
+	// necessity: it serves the browser before anyone has signed in. Only
+	// registered on an instance that uses PostHog, so a self-host that never
+	// configured it answers 404 instead of relaying to posthog.com.
+	if h.PostHogProxyEnabled {
+		r.Any("/ingest/*path", m.PublicIPRateLimitMiddleware(), h.PostHogProxy)
+	}
 
 	// Internal backend-to-backend endpoints, in two groups by caller.
 	//

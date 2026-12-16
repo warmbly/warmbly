@@ -24,6 +24,23 @@ import (
 //
 // Point the frontends at it with POSTHOG_HOST (dashboard and admin) or
 // PUBLIC_POSTHOG_HOST (marketing) set to https://<api host>/ingest.
+//
+// The route only exists on an instance that uses PostHog; see
+// PostHogProxyConfigured.
+
+// PostHogProxyConfigured reports whether this backend serves /ingest. It does
+// when the backend has a PostHog key, or when the operator names an upstream
+// with POSTHOG_PROXY_INGEST or POSTHOG_PROXY_ASSETS (for a browser-only key).
+// Otherwise the route is never registered: an instance that never turned
+// PostHog on must not relay anonymous requests, and their callers' addresses,
+// to posthog.com.
+func PostHogProxyConfigured(serverKey string) bool {
+	if strings.TrimSpace(serverKey) != "" {
+		return true
+	}
+	return strings.TrimSpace(os.Getenv("POSTHOG_PROXY_INGEST")) != "" ||
+		strings.TrimSpace(os.Getenv("POSTHOG_PROXY_ASSETS")) != ""
+}
 
 const (
 	// Ingestion and asset traffic are different hosts upstream: posthog-js
