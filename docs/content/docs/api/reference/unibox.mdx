@@ -403,7 +403,7 @@ Forwarding discloses the message, so it takes `READ_UNIBOX` as well as `WRITE_UN
 
 Stores one file for the workspace, to send with a reply (`attachment_ids` on [`POST /unibox/reply`](#reply-from-the-inbox)) or with an [inbox agent](../../guides/inbox-agent.mdx) draft (`attachment_ids` on `PUT /unibox/ai-drafts/by-thread`). Send it as multipart form data in a `file` field. Requires an active organization. Auth: **Scope** `WRITE_UNIBOX` · **Org permission** `access_unibox`.
 
-The file must be one of the [campaign attachment formats](../../guides/campaigns.mdx#campaign-attachments), with content that matches its name: PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP or ZIP, up to 15 MB. Anything else answers `400` `invalid_attachment` and nothing is stored. The file counts toward the workspace's storage quota, like campaign attachments and email images; a file that would pass the quota answers `400` `storage_limit_reached`.
+The file must be one of the [campaign attachment formats](../../guides/campaigns.mdx#campaign-attachments), with content that matches its name: PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP or ZIP, up to 15 MB. An empty file, or one over 15 MB, answers `400` `bad_request`; any other unsupported file answers `400` `invalid_attachment`. Nothing is stored in either case. The file counts toward the workspace's storage quota, like campaign attachments and email images; a file that would pass the quota answers `400` `storage_limit_reached`.
 
 A self-hosted server accepts files only once its operator sets [`UNIBOX_ATTACHMENTS`](../../development/configuration.mdx#storage). Until then this endpoint, and `attachment_ids` anywhere, answer `503` `attachments_unavailable` and nothing is stored or queued.
 

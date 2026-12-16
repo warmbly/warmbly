@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/infrastructure/storage"
+	"github.com/warmbly/warmbly/internal/models"
 )
 
 // Internal blob brokering, used by nodes that hold no credential for the
@@ -35,7 +36,7 @@ import (
 //
 //	emails/       transport bodies the backend wrote for a send
 //	attachments/         campaign attachments the send pipeline references
-//	unibox-attachments/  files a unibox reply or approved agent draft carries
+//	unibox-attachments/  files a unibox reply or approved agent draft carries (read only)
 //	users/               mailbox bodies a sync stores
 //
 // It has to grow when a node starts touching a new prefix. A miss is a refused
@@ -102,6 +103,13 @@ func (h *Handler) InternalPresignBlob(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{
 			"error": "key " + req.Key + " is outside the prefixes a node may reach",
 		})
+		return
+	}
+	// A node only reads unibox files to deliver them; only the backend's
+	// upload path writes them, so a send fetches the bytes the reviewer saw.
+	if strings.HasPrefix(req.Key, models.UniboxAttachmentKeyPrefix) && op != storage.PresignOpGet && op != storage.PresignOpHead {
+		logBrokerAccess(c, "blob.presign."+string(op), req.Key, false, "unibox files are read-only for nodes")
+		c.JSON(http.StatusForbidden, gin.H{"error": "nodes may only read " + models.UniboxAttachmentKeyPrefix + " objects"})
 		return
 	}
 	if !h.nodeInScope(c, "blob.presign", http.StatusForbidden, func(ctx context.Context, node uuid.UUID) (bool, error) {
