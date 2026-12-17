@@ -289,8 +289,8 @@ type Domain struct {
 // ConnectRequest is the body of POST /v1/store/domains/connect.
 type ConnectRequest struct {
 	Domain string `json:"domain"`
-	// Method is nameservers (move the domain's DNS here), cloudflare (Warmbly writes the records in the
-	// workspace's Cloudflare account) or manual (add records at its DNS provider).
+	// Method is nameservers (move the domain's DNS here) or cloudflare (Warmbly writes the records in
+	// the workspace's Cloudflare account). manual, records added by hand, is refused.
 	Method string `json:"method"`
 	// CloudflareAccountID is required for cloudflare.
 	CloudflareAccountID *uuid.UUID `json:"cloudflare_account_id"`

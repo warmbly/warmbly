@@ -268,10 +268,10 @@ func TestStoreCommandBodies(t *testing.T) {
 	})
 
 	t.Run("connect", func(t *testing.T) {
-		r := runAgainst(t, "store", "domains", "connect", "acme.com", "--method", "manual")
+		r := runAgainst(t, "store", "domains", "connect", "acme.com", "--method", "nameservers")
 		var req store.ConnectRequest
 		strictDecode(t, r.body, &req)
-		if r.path != "/v1/store/domains/connect" || req.Domain != "acme.com" || req.Method != "manual" {
+		if r.path != "/v1/store/domains/connect" || req.Domain != "acme.com" || req.Method != "nameservers" {
 			t.Fatalf("sent %s %s", r.path, r.body)
 		}
 	})
