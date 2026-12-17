@@ -266,7 +266,7 @@ func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount) *Ne
 		out.ChargeOn = s.now()
 	}
 	for i := range rows {
-		out.AmountMicros += int64(rows[i].MonthlyRetailMicros)
+		out.AmountMicros += int64(rows[i].RenewalMicros())
 	}
 	return out
 }
@@ -274,15 +274,17 @@ func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount) *Ne
 // bundleReason is the ledger and invoice line for a month's mailboxes.
 func bundleReason(rows []models.StoreMailbox) string {
 	latest := rows[0].PaidThrough
+	price := reserved(&rows[0])
 	same := true
-	for _, m := range rows {
+	for i := range rows {
+		m := &rows[i]
 		if m.PaidThrough.After(latest) {
 			latest = m.PaidThrough
 		}
-		same = same && m.MonthlyRetailMicros == rows[0].MonthlyRetailMicros
+		same = same && reserved(m) == price
 	}
 	if same {
-		return fmt.Sprintf("Mailboxes · %d × %s · %s", len(rows), usd(int64(rows[0].MonthlyRetailMicros)), monthLabel(latest))
+		return fmt.Sprintf("Mailboxes · %d × %s · %s", len(rows), usd(price), monthLabel(latest))
 	}
 	return fmt.Sprintf("Mailboxes · %d · %s", len(rows), monthLabel(latest))
 }
@@ -360,7 +362,7 @@ func reserved(m *models.StoreMailbox) int64 {
 	if m.PendingChargeMicros > 0 {
 		return int64(m.PendingChargeMicros)
 	}
-	return int64(m.MonthlyRetailMicros)
+	return int64(m.RenewalMicros())
 }
 
 // refreshCancelled reads again from GraphKit the batch's mailboxes cancelled by the
@@ -601,15 +603,21 @@ func (s *Service) refundMonth(ctx context.Context, m *models.StoreMailbox) {
 // applyPriceChange keeps a mailbox's price above what GraphKit charges for
 // its next period: a rise carries the margin over and is announced first.
 func (s *Service) applyPriceChange(ctx context.Context, row *models.StoreMailbox, m *graphkit.Mailbox) {
-	if m.NextPeriodMonthlyMicros == nil || *m.NextPeriodMonthlyMicros <= m.MonthlyMicros {
+	if m.NextPeriodMonthlyMicros == nil {
 		return
 	}
-	margin := max(int64(row.MonthlyRetailMicros)-m.MonthlyMicros, 0)
-	next := ceilCent(*m.NextPeriodMonthlyMicros + margin)
+	// GraphKit includes the anniversary increase in both totals. Warmbly applies it once at renewal.
+	currentBase := m.MonthlyMicros - m.MonthlySurchargeMicros
+	nextBase := *m.NextPeriodMonthlyMicros - m.NextPeriodSurchargeMicros
+	if nextBase <= currentBase {
+		return
+	}
+	margin := max(int64(row.MonthlyRetailMicros)-currentBase, 0)
+	next := ceilCent(nextBase + margin)
 	if next <= int64(row.MonthlyRetailMicros) {
 		return
 	}
-	before := row.MonthlyRetailMicros
+	before := row.RenewalMicros()
 	if err := s.Repo.SetMailboxRetail(ctx, row.OrganizationID, row.ID, models.Micro(next)); err != nil {
 		log.Warn().Err(err).Str("store_mailbox_id", row.ID.String()).Msg("store: recording a price change failed")
 		return
@@ -621,7 +629,7 @@ func (s *Service) applyPriceChange(ctx context.Context, row *models.StoreMailbox
 	}
 	s.notify(ctx, row.OrganizationID, "Mailbox price change for "+row.Email,
 		fmt.Sprintf("The provider's price for %s goes up, so its monthly price changes from %s to %s from %s.",
-			row.Email, usd(int64(before)), usd(next), from.Format("Jan 2, 2006")),
+			row.Email, usd(int64(before)), usd(int64(row.RenewalMicros())), from.Format("Jan 2, 2006")),
 		mailboxesLink, "store_mailbox_price_"+row.ID.String())
 }
 

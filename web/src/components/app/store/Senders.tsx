@@ -219,7 +219,7 @@ export default function Senders({
                                         value: p,
                                         name: paused.includes(p) ? `${PROVIDER_NAMES[p]}, paused for now` : PROVIDER_NAMES[p],
                                         disabled: paused.includes(p),
-                                        hint: paused.includes(p) ? "Paused for now, back soon" : monthlyMicros > 0 ? `${fmtMonthly(monthlyMicros)} each` : undefined,
+                                        hint: paused.includes(p) ? "Paused for now, back soon" : monthlyMicros > 0 ? `${fmtMonthly(monthlyMicros)} each in year one` : undefined,
                                         label: (
                                             <>
                                                 <ProviderLogo id={p} size="xs" framed={false} />

@@ -53,6 +53,7 @@ export interface StoreStatus {
     metered: boolean;
     currency: string;
     mailbox_monthly_micros: number;
+    after_first_year_increase_micros?: number;
     domain_markup: "at_cost" | "markup" | string;
     limits: { mailboxes_per_domain_max: number; mailboxes_per_domain_recommended: number };
     providers: StoreProvider[];
@@ -163,6 +164,7 @@ export interface Quote {
     lines: QuoteLine[];
     due_now_micros: number;
     recurring_monthly_micros: number;
+    after_first_year_increase_micros?: number;
     yearly_domain_renewal_micros: number;
     payment: QuotePayment;
 }
@@ -320,7 +322,9 @@ export interface StoreMailbox {
     status: string;
     first_name: string;
     last_name: string;
+    /** Next renewal, including the first-anniversary increase when due. */
     monthly_micros: number;
+    after_first_year_monthly_micros?: number;
     paid_through: Date | string | null;
     cancels_at: Date | string | null;
     /** When the ended mailbox was switched off in Warmbly; its history stays until it is disconnected. */
@@ -383,6 +387,9 @@ export interface Order {
     due_now_micros: number;
     charged_micros: number;
     refunded_micros: number;
+    mailbox_count?: number;
+    recurring_monthly_micros?: number;
+    after_first_year_increase_micros?: number;
     steps: OrderStep[];
     domains: StoreDomain[];
     mailboxes: StoreMailbox[];
