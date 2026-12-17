@@ -74,7 +74,7 @@ const GROUPS: SectionGroup[] = [
         items: [
             { path: "profile", label: "Profile", icon: UserIcon, description: "Personal information.", scoped: true },
             { path: "notifications", label: "Notifications", icon: BellIcon, description: "What you get notified about.", scoped: true },
-            { path: "security", label: "Security", icon: ShieldIcon, description: "Password, 2FA, active sessions.", scoped: true },
+            { path: "security", label: "Security", icon: ShieldIcon, description: "Password, 2FA, active sessions and authorized apps.", scoped: true },
         ],
     },
     {
@@ -98,7 +98,7 @@ const GROUPS: SectionGroup[] = [
         label: "Developers",
         items: [
             { path: "mailbox-sign-in", label: "Mailbox sign-in", icon: KeyRoundIcon, description: "Your own Google and Microsoft OAuth apps for mailbox sign-in.", permission: "MANAGE_EMAILS", partnerOnly: true },
-            { path: "oauth-apps", label: "OAuth apps", icon: BoxesIcon, description: "Apps that connect via OAuth2, and the apps you've authorized.", permission: "MANAGE_API_KEYS" },
+            { path: "oauth-apps", label: "OAuth apps", icon: BoxesIcon, description: "Apps authorized by members of this workspace." },
             { path: "webhooks", label: "Webhooks", icon: WebhookIcon, description: "Realtime HTTP callbacks for workspace events.", permission: "MANAGE_SETTINGS" },
             { path: "connections", label: "Connections", icon: PlugIcon, description: "External MCP servers that add tools to the AI.", permission: "MANAGE_SETTINGS" },
         ],
@@ -209,7 +209,7 @@ function SettingsLayoutInner() {
                     (s.path !== "warmbly-cloud" || hasCloudLink) &&
                     (!s.partnerOnly || access.partnership || keepsOAuthApps) &&
                     (s.permission !== "MANAGE_EMAILS" || canManageEmails) &&
-                    (s.permission !== "MANAGE_API_KEYS" || canManageApiKeys) &&
+                    (s.path !== "oauth-apps" || canManageApiKeys || canManageSettings) &&
                     (s.permission !== "MANAGE_SETTINGS" || canManageSettings) &&
                     (s.permission !== "VIEW_ANALYTICS" || canViewAnalytics) &&
                     (s.permission !== "MANAGE_CONTACTS" || canManageContacts) &&

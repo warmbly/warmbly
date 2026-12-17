@@ -384,8 +384,11 @@ type MailSearchParams struct {
 	// ("received"), resolved against the org's own mailbox addresses.
 	// nil = both directions.
 	Direction *string
-	Unseen    *bool
-	Subject   *string
+	// Unseen selects conversations with unread messages (true) or without any (false).
+	Unseen *bool
+	// OldestFirst changes the order of conversations, never their representative message.
+	OldestFirst bool
+	Subject     *string
 	// Since is the inclusive lower bound on internal_date.
 	Since *time.Time
 	// Before is the exclusive upper bound on internal_date.

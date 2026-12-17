@@ -157,10 +157,28 @@ func (h *Handler) GetUniboxIncoming(c *gin.Context) {
 		params.Subject = &subject
 	}
 
-	// Parse unseen filter
-	if unseenStr := c.Query("unseen"); unseenStr == "true" {
-		unseen := true
+	switch c.Query("sort") {
+	case "", "newest":
+	case "oldest":
+		params.OldestFirst = true
+	default:
+		errx.Handle(c, invalidUniboxFilter("sort must be newest or oldest."))
+		return
+	}
+
+	// Older clients use unseen=true for unread and unseen=false for no filter.
+	switch state := c.Query("read_state"); state {
+	case "read", "unread":
+		unseen := state == "unread"
 		params.Unseen = &unseen
+	case "":
+		if c.Query("unseen") == "true" {
+			unseen := true
+			params.Unseen = &unseen
+		}
+	default:
+		errx.Handle(c, invalidUniboxFilter("read_state must be read or unread."))
+		return
 	}
 
 	// Snoozed scope. snoozed=true → only snoozed; snoozed=any → no

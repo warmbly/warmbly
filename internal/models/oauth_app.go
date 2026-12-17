@@ -13,6 +13,16 @@ import (
 
 type OAuthAppStatus string
 
+// GraphKitOAuthApplicationID identifies the instance-owned public client installed by migration 000436.
+var GraphKitOAuthApplicationID = uuid.MustParse("0a4d027d-145d-4f58-9fdc-cfe369c0e379")
+
+const GraphKitOAuthScopes = APIPermReadCampaigns | APIPermWriteCampaigns | APIPermReadContacts |
+	APIPermWriteContacts | APIPermBulkContacts | APIPermWebhooks
+
+func (a *OAuthApplication) BuiltInGraphKit() bool {
+	return a.ID == GraphKitOAuthApplicationID && a.OrganizationID == uuid.Nil && a.IsPublic && !a.DynamicallyRegistered
+}
+
 const (
 	OAuthAppActive   OAuthAppStatus = "active"
 	OAuthAppDisabled OAuthAppStatus = "disabled"
@@ -89,8 +99,7 @@ type OAuthApplication struct {
 	// apps, and every MCP client registered via Dynamic Client Registration). The
 	// token endpoint accepts no secret for these and PKCE is mandatory.
 	IsPublic bool `json:"is_public"`
-	// DynamicallyRegistered is true for clients created at runtime via the RFC 7591
-	// registration endpoint (no owning org/user until a human grants access).
+	// DynamicallyRegistered marks self-registration via RFC 7591 or a client ID metadata document.
 	DynamicallyRegistered bool `json:"dynamically_registered"`
 	// SuspendedAt is an operator's suspension; the owner cannot lift it.
 	SuspendedAt     *time.Time `json:"suspended_at,omitempty"`
@@ -223,6 +232,7 @@ type OAuthDeveloperAccess struct {
 // AdminOAuthApp is an app as the operator's moderation list shows it.
 type AdminOAuthApp struct {
 	ID               uuid.UUID       `json:"id"`
+	BuiltIn          bool            `json:"built_in,omitempty"`
 	OrganizationID   uuid.UUID       `json:"organization_id"`
 	OrganizationName string          `json:"organization_name"`
 	CreatedBy        uuid.UUID       `json:"created_by"`

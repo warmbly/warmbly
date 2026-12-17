@@ -559,7 +559,10 @@ type WebhookEndpoint struct {
 	// stay within the owning app's allowed_webhook_domains on every write and
 	// delivery; nil for normal org-level endpoints.
 	OAuthApplicationID *uuid.UUID `json:"oauth_application_id,omitempty"`
-	CreatedBy          *uuid.UUID `json:"created_by,omitempty"`
+	// A connection-specific subscription ends with this grant.
+	OAuthGrantID *uuid.UUID `json:"-"`
+	ManagedBy    string     `json:"managed_by,omitempty"`
+	CreatedBy    *uuid.UUID `json:"created_by,omitempty"`
 	// VerifiedAt is non-nil once the endpoint proved it accepts our challenge.
 	// Only verified endpoints receive the real event stream.
 	VerifiedAt *time.Time `json:"verified_at,omitempty"`

@@ -56,6 +56,8 @@ export interface OAuthApplicationInput {
 
 // The consent screen payload (GET /oauth/authorize/details).
 export interface OAuthConsentInfo {
+    issuer: string;
+    organization_id: string;
     client_id: string;
     name: string;
     description: string;
@@ -69,9 +71,10 @@ export interface OAuthConsentInfo {
     state: string;
     // The workspace that receives the grant.
     organization_name: string;
-    // A registered app the instance features in its directory.
+    // A built-in integration or an app the instance features in its directory.
     verified: boolean;
-    // Registered itself (RFC 7591), so nobody vouches for its name.
+    requires_all_scopes?: boolean;
+    // Registered itself or supplied a client metadata document.
     self_registered: boolean;
     // The launch option and its starting state; absent when not offered or from an older backend.
     launch_campaigns?: { allowed: boolean; default?: boolean };
@@ -86,7 +89,7 @@ export interface OAuthAuthorizedApp {
     scopes: number;
     authorized_at: Date;
     last_used_at?: Date;
-    // Registered itself (RFC 7591), which is how MCP agents connect. Absent from older backends.
+    // Self-registered MCP clients, including clients identified by URL. Absent from older backends.
     self_registered?: boolean;
     // The member let the app launch and pause campaigns. Absent from older backends.
     launch_campaigns?: boolean;

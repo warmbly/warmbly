@@ -383,7 +383,9 @@ var Tables = []Table{
 	{
 		Name: "oauth_access_grants", Group: models.OrgDataGroupCore,
 		PartnerRefs:   []string{"application_id"},
-		Scope:         scopeOrg,
+		Scope:         scopeOrg + " AND application_id <> '" + models.GraphKitOAuthApplicationID.String() + "'",
+		Owner:         scopeOrg,
+		Note:          "GraphKit pins authorization to the issuing instance. Reconnect it on the destination.",
 		ResetOnImport: []string{"last_used_at", "refresh_rotated_at", "refresh_replay_sealed"},
 	},
 	{
@@ -391,7 +393,9 @@ var Tables = []Table{
 		// oauth_application_id, so the app has to exist first.
 		Name: "webhook_endpoints", Group: models.OrgDataGroupCore,
 		PartnerRefs:   []string{"oauth_application_id"},
-		Scope:         scopeOrg,
+		Scope:         scopeOrg + " AND oauth_grant_id IS NULL",
+		Owner:         scopeOrg,
+		Note:          "GraphKit registers a new callback when the destination is connected.",
 		ResetOnImport: []string{"last_success_at", "last_failure_at", "last_failure_reason", "consecutive_failures", "first_failure_at", "auto_disabled_at", "disabled_reason"},
 		// The signing secret is sealed under the instance key, so it has to be
 		// re-sealed on the way across or the destination hands the receiver
@@ -1081,7 +1085,9 @@ var Tables = []Table{
 	},
 	{
 		Name: "webhook_deliveries", Group: models.OrgDataGroupEvents,
-		Scope: scopeOrg,
+		Scope: scopeOrg + " AND endpoint_id IN (SELECT id FROM webhook_endpoints WHERE organization_id = $1 AND oauth_grant_id IS NULL)",
+		Owner: scopeOrg,
+		Note:  "Delivery history travels only with its endpoint.",
 	},
 	{
 		Name: "webhook_event_drops", Group: models.OrgDataGroupEvents,

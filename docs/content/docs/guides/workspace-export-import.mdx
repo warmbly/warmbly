@@ -155,6 +155,8 @@ Either way, an SMTP/IMAP mailbox keeps its [server certificate](./mailboxes.mdx#
 
 Webhook signing secrets follow the same rule, including the one an [OAuth app](../api/oauth.mdx#receiving-events-as-an-app-webhooks) signs its deliveries with. Without the option, rotate the app's webhook secret on the destination before relying on its deliveries.
 
+The [GraphKit email connection](./integrations.mdx#connect-warmbly-to-graphkit) stays with the instance that authorized it. Even with credentials included, its authorization, webhook and delivery history stay on the source. Connect the destination in GraphKit using its server URL, update any steps that use the old connection, then disconnect the source.
+
 </Fold>
 
 <Fold>

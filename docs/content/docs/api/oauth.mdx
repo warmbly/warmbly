@@ -7,6 +7,12 @@ API keys are for your own scripts. When you build an app that other people conne
 
 Warmbly implements the OAuth 2.1 authorization-code flow with PKCE. Confidential apps (registered in the dashboard) hold a client secret; public clients (native, mobile, and CLI apps, including MCP clients that self-register) use PKCE with no secret. The implicit and password grants are not supported.
 
+## Connect without registering an app
+
+Members can [connect GraphKit](../guides/integrations.mdx#connect-warmbly-to-graphkit) directly or copy the instance's [MCP URL](./mcp.mdx#connect-from-the-dashboard) for a client that registers itself. Neither path requires a member to create API keys or client credentials.
+
+Warmbly Cloud and self-hosted instances include the public client `wmcid_graphkit`. It uses S256 PKCE, returns only to `https://api.graphkit.com/email-oauth/warmbly/callback` and needs all six scopes together (`read_campaigns`, `write_campaigns`, `read_contacts`, `write_contacts`, `bulk_contacts`, `webhooks`). Its [webhook access](./reference/webhooks.mdx#graphkit-connection-webhooks) is limited to the connection being authorized. There is no launch permission. A separate approval creates a separate grant.
+
 ## Register your app
 
 In the dashboard, open **Settings -> OAuth apps** and register an application. You provide:
@@ -39,7 +45,7 @@ Operators can also **block** a workspace or a person from registering and publis
 
 ## Public clients and dynamic registration
 
-Native apps, CLI tools, and MCP clients cannot safely hold a secret. They connect as public clients: no client secret, and PKCE is mandatory rather than optional. There are two ways to get a public `client_id`.
+Native apps, CLI tools and MCP clients can connect as public clients with mandatory PKCE and no client secret.
 
 Self-register at runtime with Dynamic Client Registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)). This is the path MCP clients use, so a user connects with one command:
 
@@ -73,6 +79,26 @@ Nobody vouches for a self-registered client, so the consent screen shows only wh
 
 For a public client the token exchange sends no `client_secret`, only the PKCE `code_verifier`. Everything else in the flow below is identical. If you are connecting an AI assistant, you do not run any of this by hand: see the [MCP server](./mcp.mdx) page for the one-command setup.
 
+### Client ID metadata documents
+
+If your client publishes its metadata, use the document's URL as `client_id` throughout authorization, token exchange, refresh and revocation. Skip the registration request when [discovery](#discovery) reports `client_id_metadata_document_supported: true`.
+
+Serve a JSON document directly at a public HTTPS URL with a path, such as `https://example.com/oauth/client.json`. Use port 443, with no redirects, URL credentials, query string or fragment. The document must fit in 64 KiB.
+
+```json
+{
+  "client_id": "https://example.com/oauth/client.json",
+  "client_name": "Example client",
+  "redirect_uris": ["https://example.com/oauth/callback"],
+  "response_types": ["code"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "token_endpoint_auth_method": "none",
+  "scope": "read_contacts"
+}
+```
+
+The `client_id` must match the document URL exactly. Each redirect must match a listed URI. The optional `scope` can narrow the available permissions. The same approval, PKCE, naming and launch rules apply as for other self-registered clients. Warmbly reads the document when preparing consent and caches it for one hour. If the preview expires, review the request again.
+
 ## Scopes
 
 OAuth scopes are the same permissions as API keys, lowercased (for example `read_campaigns`, `write_contacts`). See the [permission reference](./permissions.mdx) for the full list. A token carries the intersection of three sets:
@@ -87,7 +113,7 @@ So an app asking a Viewer for `write_contacts` gets only the read scopes that Vi
 
 `send_campaigns` starts and pauses campaigns and sends email from the workspace's mailboxes (`POST /emails/:id/send`), so the consent screen shows it as a separate **Launch and pause campaigns** option, and the grant carries `send_campaigns` only when that option is ticked at approval. It is offered to a self-registered client, where it starts unticked, and to a registered app that may request it and asked for it (or sent an empty `scope`), where it starts ticked because the app's request is what the member is approving. Either way the member can change it before approving. The option is disabled when the member's role does not include `send_campaigns`, and approving without it grants exactly what it would have otherwise. A ticked option adds `send_campaigns` and nothing else.
 
-`GET /oauth/authorize/details` answers `launch_campaigns: {"allowed": bool, "default": bool}` when the option is offered and omits it otherwise. The dashboard sends the choice as `"launch_campaigns": true` or `false` in the `POST /oauth/authorize` body; a body without it takes the default. When the member declines it, the dashboard also leaves `send_campaigns` out of the `scope` it posts, and withdrawing launch access also removes it from any authorization code the app has not exchanged yet.
+`GET /oauth/authorize/details` answers `launch_campaigns: {"allowed": bool, "default": bool}` when the option is offered and omits it otherwise. The dashboard sends the choice as `"launch_campaigns": true` or `false` inside the `consent` object in `POST /oauth/authorize`. An omitted choice takes the default. When the member declines it, the dashboard also leaves `send_campaigns` out of the `scope` it posts, and withdrawing launch access also removes it from any authorization code the app has not exchanged yet.
 
 The member can withdraw launch access later without disconnecting the app: `DELETE /oauth/authorized-apps/{application_id}/launch` (session only) removes `send_campaigns` from their grants for that app and returns `{"launch_campaigns": false}`. The next request with the app's token no longer holds it. It succeeds when there is nothing to remove.
 
@@ -114,17 +140,29 @@ https://app.warmbly.com/oauth/authorize
   &code_challenge_method=S256
 ```
 
-`state` is yours to verify on return (CSRF protection). The `code_challenge` and `code_challenge_method` are optional; if you include them, `code_challenge_method` must be `S256`.
+Verify `state` on return. Public clients must include `code_challenge` and `code_challenge_method=S256`. PKCE is optional for confidential clients and uses the same method.
 
 ### 2. The user approves
 
-Warmbly shows the app, the workspace that will receive access, the scopes it will get, where approving sends access (the redirect URI's host, or an app on this device for a loopback or private-use redirect), and an authorize or deny choice. An app is marked **Unverified app** unless it is a registered (not self-registered) app the instance features in its [community directory](#publish-to-the-community-directory), and an unverified app also carries a **Not affiliated with Warmbly** notice that asks the member to approve only a connection they started themselves. Approving asks the member to confirm it is them when they have not signed in or re-authenticated in the last few minutes, because the approval hands your app a standing credential. On approval the browser is redirected back to your `redirect_uri` with a single-use code:
+Warmbly shows the app, the workspace, the requested permissions and the destination of the code. A member can switch workspaces and review the permissions available there. The built-in GraphKit integration and apps featured in the [community directory](#publish-to-the-community-directory) are verified. Other apps carry an **Unverified app** notice. Approve only a connection you started yourself. Warmbly asks for confirmation if the member has not signed in or re-authenticated recently.
+
+The dashboard's `GET /oauth/authorize/details` response includes `organization_id` and `issuer`. An app that needs the complete permission set also has `requires_all_scopes: true`, so a role missing any requested permission cannot approve it.
+
+The dashboard posts the reviewed `organization_id` and `issuer` to `POST /oauth/authorize` with the authorization parameters and selected permissions inside `consent`. If the active workspace or issuer changes, choose **Review again**. An empty scope on the initial request previews the app's registered permissions. The dashboard always names at least one permission at approval.
+
+An older dashboard can still submit a flat request for an existing registered client. GraphKit and clients identified by a metadata URL require workspace confirmation. During an upgrade, if Warmbly cannot confirm the workspace, finish updating the dashboard and API servers and start again.
+
+For a launch-only approval, the dashboard sends `scope: "send_campaigns"` and `launch_campaigns: true`. A self-registered client receives only `send_campaigns`, even if its metadata changes during review. It cannot request this permission itself. If a server running v0.9.28 declines this approval during an upgrade, choose **Review again** once all API servers are up to date.
+
+On approval the browser returns to your `redirect_uri` with a single-use code.
 
 ```
-https://yourapp.com/oauth/callback?code=wmac_...&state=<your-state>
+https://yourapp.com/oauth/callback?code=wmac_...&state=<your-state>&iss=https%3A%2F%2Fapi.warmbly.com
 ```
 
-If the user denies, the redirect carries `?error=access_denied&state=...` instead.
+On denial the browser returns `error=access_denied`, the original `state` and `iss`. Validate the state and compare the single decoded `iss` value to the issuer you selected before starting the flow ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)). Only exchange a code with that issuer's token endpoint.
+
+If discovery advertised issuer identification and the response has no `iss`, stop before exchanging the code. During a rolling upgrade, start a new authorization after the API servers and dashboard have finished updating.
 
 ### 3. Exchange the code for tokens
 
@@ -163,7 +201,11 @@ curl "https://api.warmbly.com/v1/campaigns" \
 
 Access tokens last one hour. Exchange the refresh token for a new pair before or after expiry. Refresh tokens **rotate**: each exchange issues a new pair, so always store the latest one.
 
-For 30 seconds after a refresh token is exchanged, presenting it again from the same client returns the same pair that exchange issued: the identical access and refresh tokens, not another new pair, and the grant stays live. Two sessions or workers that refresh the same token at once, or a retry after a lost response, therefore end up holding one shared pair. `expires_in` on a repeated answer counts down from the original exchange.
+The built-in GraphKit connection requires workspace-wide access and all six permissions on every refresh, including retries. If the member loses any of them, Warmbly returns `invalid_grant` without rotating the current token. Restore the member's permissions and retry with the current token while it is still valid. Expiry and revocation require a new authorization.
+
+For 30 seconds after an exchange, an authorized retry from the same client with the replaced refresh token returns the same access and refresh tokens. Two workers refreshing at once or a client retrying after a lost response can share that pair. The `expires_in` value counts down from the original exchange.
+
+While a member's sign-in is blocked, Warmbly refuses refreshes, including retries. A retry within those 30 seconds leaves the grant in place. The block does not extend the window. After access returns, use the latest refresh token or authorize again if the latest pair was lost and the window has closed.
 
 Outside that window, presenting a refresh token that was already exchanged **revokes the grant**, so the user has to authorize again ([RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2)). Only the token the latest exchange replaced gets the window; an older one is refused with `invalid_grant`. Keep refreshes for one grant close together or serialized, and share the newest refresh token between sessions.
 
@@ -186,7 +228,7 @@ curl -X POST "https://api.warmbly.com/v1/oauth/revoke" \
   -d client_secret=wmcs_...
 ```
 
-Users can also revoke your app themselves, and members who manage the workspace's credentials (`manage_api_keys` or `manage_settings`) can revoke any member's authorization under **Settings -> OAuth apps -> Authorized apps**. Either invalidates every token that member's authorization issued. A user who is removed from a workspace loses every authorization they granted in it the same way, so expect `invalid_grant` on the next refresh.
+Members can revoke your app under **Settings → Security → Authorized apps**. Members who manage the workspace's credentials (`manage_api_keys` or `manage_settings`) can revoke any member's authorization under **Settings → OAuth apps → Authorized apps**. Either action invalidates every grant for this app and member in the selected workspace. A user who is removed from a workspace loses every authorization they granted in it the same way, so expect `invalid_grant` on the next refresh.
 
 A revocation by the member, by a credentials manager, by the app itself or for refresh-token reuse is recorded in the workspace audit log as an `oauth_authorization` entry with action `revoke`, the app as its entity, and `user_id` and `reason` in its metadata. No token is written to the log. `reason` is `member_revoked` (the member revoked the app), `workspace_revoked` (a credentials manager revoked it for a member), `client_revoked` (the app called the revoke endpoint) or `refresh_token_reuse` (a replaced refresh token was presented after the 30-second window). A reuse or client revocation has no acting member, so the log shows it as System. Grants ended because the member left the workspace (`member_removed`), changed their password (`password_changed`) or by an instance operator (`operator_revoked`) record that reason on the grant but are not written to the workspace audit log; an operator's revocation is in the instance's admin audit log.
 
@@ -220,7 +262,7 @@ Authorization-server metadata ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414
 GET https://api.warmbly.com/.well-known/oauth-authorization-server
 ```
 
-It lists the authorization, token, revocation, and registration endpoints, the supported scopes, `code` as the only response type, `authorization_code` and `refresh_token` grants, `S256` as the only PKCE method, and `none` (public), `client_secret_basic`, and `client_secret_post` as the client authentication methods.
+It lists the authorization, token, revocation, and registration endpoints, the supported scopes, `code` as the only response type, `authorization_code` and `refresh_token` grants, `S256` as the only PKCE method, and `none` (public), `client_secret_basic`, and `client_secret_post` as the client authentication methods. The flag `authorization_response_iss_parameter_supported: true` announces issuer identification on the redirect.
 
 Protected-resource metadata for the MCP endpoint ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)):
 

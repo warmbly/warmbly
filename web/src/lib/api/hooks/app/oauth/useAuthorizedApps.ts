@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import listAuthorizedApps from "@/lib/api/client/app/oauth/listAuthorizedApps";
 import revokeAuthorizedApp from "@/lib/api/client/app/oauth/revokeAuthorizedApp";
@@ -13,15 +13,21 @@ export function useAuthorizedApps({ poll = false }: { poll?: boolean } = {}) {
         queryKey: ["oauth-authorized-apps", "list"],
         queryFn: () => listAuthorizedApps(),
         staleTime: 5_000,
+        refetchOnWindowFocus: true,
         refetchInterval: poll ? 3_000 : false,
     });
+}
+
+function refreshAfterRevocation(qc: QueryClient) {
+    void qc.invalidateQueries({ queryKey: ["oauth-authorized-apps"] });
+    void qc.invalidateQueries({ queryKey: ["webhooks"] });
 }
 
 export function useRevokeAuthorizedApp() {
     const qc = useQueryClient();
     return useMutation({
         mutationFn: (applicationId: string) => revokeAuthorizedApp(applicationId),
-        onSuccess: () => void qc.invalidateQueries({ queryKey: ["oauth-authorized-apps"] }),
+        onSuccess: () => refreshAfterRevocation(qc),
     });
 }
 
@@ -39,6 +45,7 @@ export function useWorkspaceAuthorizations() {
         queryKey: ["oauth-authorized-apps", "workspace"],
         queryFn: () => listWorkspaceAuthorizations(),
         staleTime: 5_000,
+        refetchOnWindowFocus: true,
     });
 }
 
@@ -47,7 +54,7 @@ export function useRevokeWorkspaceAuthorization() {
     return useMutation({
         mutationFn: ({ applicationId, userId }: { applicationId: string; userId: string }) =>
             revokeWorkspaceAuthorization(applicationId, userId),
-        onSuccess: () => void qc.invalidateQueries({ queryKey: ["oauth-authorized-apps"] }),
+        onSuccess: () => refreshAfterRevocation(qc),
     });
 }
 

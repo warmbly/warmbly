@@ -604,13 +604,7 @@ func Run(
 		jwtOnly := base.Group("")
 		jwtOnly.Use(m.AuthMiddleware(), m.ResourceScopeGate(), h.PartnerReadOnlyGate())
 
-		// Warmbly MCP server: exposes the shared tool registry over the MCP
-		// streamable-HTTP transport. Accepts an API key (static header) or an OAuth
-		// 2.1 access token (one-command `claude mcp add` + browser sign-in); an
-		// unauthenticated request gets the RFC 9728 discovery challenge. The caller
-		// needs AI_AGENT (MCPEndpoint checks it), each tool is gated by its
-		// RequiredAPIPerm, send-class tools are never exposed, and per-key rate
-		// limits apply.
+		// MCP discovers OAuth through RFC 9728. Each tool checks its own permission.
 		mcpServer := base.Group("/mcp")
 		mcpServer.Use(m.MCPAuthMiddleware(), m.ResourceScopeGate(), m.APIKeyUsageMiddleware(), m.RateLimitMiddleware(models.RateLimitWrite))
 		mcpServer.POST("", h.MCPEndpoint)
@@ -1129,11 +1123,7 @@ func Run(
 				skillsGroup.DELETE("/:id", m.RequireAccess(models.PermManageSettings, models.APIPermAIAgent), skillWrite, h.DeleteSkill)
 			}
 
-			// REST tool surface for non-MCP agents (Hermes/OpenAI-style function
-			// calling). Gated on use_ai (JWT) or AI_AGENT (key), matching the MCP
-			// endpoint; the registry then enforces each tool's own permission
-			// bits, the list reflects only what the caller may use, and
-			// send-class tools are never exposed.
+			// REST tool calls check use_ai for sessions and per-tool permissions for all callers.
 			agentTools := protected.Group("/ai/tools")
 			agentTools.Use(m.RequireOrganization())
 			{
@@ -1240,6 +1230,8 @@ func Run(
 				// the contact, and the merged activity timeline.
 				contacts.GET("/:id", m.RequireAccess(models.PermViewContacts, models.APIPermReadContacts), h.GetContact)
 				contacts.GET("/:id/emails", m.RequireAccess(models.PermViewContacts, models.APIPermReadContacts), h.ListContactEmails)
+				contacts.GET("/:id/emails/:task_id", m.RequireAccess(models.PermViewContacts, models.APIPermReadContacts),
+					m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetContactEmail)
 				contacts.GET("/:id/timeline", m.RequireAccess(models.PermViewContacts, models.APIPermReadContacts), h.ListContactTimeline)
 				contacts.GET("/:id/campaigns", m.RequireAccess(models.PermViewContacts, models.APIPermReadContacts), h.ListContactCampaignStates)
 				contacts.GET("/:id/segments", m.RequireAccess(models.PermViewContacts, models.APIPermReadContacts), h.ListContactSegments)
@@ -1542,6 +1534,7 @@ func Run(
 			// Customer-facing webhooks (org-scoped).
 			webhooks := protected.Group("/webhooks")
 			webhooks.Use(m.RequireOrganization(), m.RequireAccess(models.PermManageSettings, models.APIPermWebhooks), m.RateLimitMiddleware(models.RateLimitWrite))
+			webhooks.Use(h.ScopeConnectionWebhooks)
 			{
 				webhooks.GET("", h.ListWebhookEndpoints)
 				webhooks.POST("", middleware.RequireFreshAuth(), h.CreateWebhookEndpoint)

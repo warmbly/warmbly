@@ -10,6 +10,7 @@
 // only its own search box and focused row.
 
 import React from "react";
+import { startOfDay, subDays } from "date-fns";
 import { AnimatePresence, motion } from "framer-motion";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { CheckIcon, PanelLeftIcon, SearchIcon, XIcon } from "lucide-react";
@@ -80,22 +81,6 @@ const NO_ROWS: ReturnType<typeof useUniboxSearch>["emails"] = [];
 // Views where an empty list means the work is done rather than that nothing
 // ever landed there.
 const CAUGHT_UP_SCOPES = new Set(["folder:inbox", "unread", "awaiting", "all"]);
-
-function bucketFor(d: Date): Bucket {
-  const now = new Date();
-  const today = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime();
-  const yesterday = today - 24 * 60 * 60 * 1000;
-  const weekStart = today - 6 * 24 * 60 * 60 * 1000;
-  const t = d.getTime();
-  if (t >= today) return "today";
-  if (t >= yesterday) return "yesterday";
-  if (t >= weekStart) return "week";
-  return "earlier";
-}
 
 interface ConversationListProps {
   /** Identity of the current scope. */
@@ -317,9 +302,17 @@ export function ConversationList({
     fetchNextPage,
   ]);
 
-  // Rows and their time-bucket headers as one flat sequence. The server orders
-  // newest first, so one pass keeps both the order and the grouping.
+  // Group in server order so both sort directions keep the same local-day boundaries.
   const items = React.useMemo(() => {
+    const today = startOfDay(new Date());
+    const yesterday = subDays(today, 1);
+    const weekStart = subDays(today, 6);
+    function bucketFor(d: Date): Bucket {
+      if (d >= today) return "today";
+      if (d >= yesterday) return "yesterday";
+      if (d >= weekStart) return "week";
+      return "earlier";
+    }
     const out: ListItem[] = [];
     let last: Bucket | null = null;
     for (const e of emails) {

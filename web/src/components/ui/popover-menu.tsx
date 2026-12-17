@@ -45,6 +45,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import useClickOutside from "@/hooks/useClickOutside";
+import { PopoverLayer } from "./popover-layer";
 
 interface MenuCtx {
     id: string;
@@ -158,6 +159,7 @@ export function PopoverMenuContent({
     "aria-label"?: string;
 }) {
     const { open, setOpen, triggerRef, side, align, sideOffset, anchorPoint } = useMenu();
+    const layer = useContext(PopoverLayer);
     const ref = useRef<HTMLDivElement>(null);
     // Where focus was when the menu opened, so closing gives it back.
     const returnFocus = useRef<HTMLElement | null>(null);
@@ -340,9 +342,7 @@ export function PopoverMenuContent({
                         maxWidth: "calc(100vw - 16px)",
                         width: matchTriggerWidth ? pos?.width : undefined,
                         visibility: pos ? "visible" : "hidden",
-                        // Above the contact/import drawers (z-110..130) but
-                        // below the global confirm dialog (z-200).
-                        zIndex: 150,
+                        zIndex: layer,
                         transformOrigin,
                         willChange: "transform, opacity",
                     }}
@@ -356,7 +356,7 @@ export function PopoverMenuContent({
                     )}
                     onClick={(e) => e.stopPropagation()}
                 >
-                    {children}
+                    <PopoverLayer.Provider value={layer + 1}>{children}</PopoverLayer.Provider>
                 </motion.div>
             )}
         </AnimatePresence>,
