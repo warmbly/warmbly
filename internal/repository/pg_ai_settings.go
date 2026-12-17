@@ -27,7 +27,7 @@ type AISettingsRepository interface {
 
 	// UpsertAutoReload writes automatic reload. Turning it on clears a
 	// recorded failure.
-	UpsertAutoReload(ctx context.Context, orgID uuid.UUID, enabled bool, threshold, amount, monthlyLimit models.Micro) (*models.AISpendSettings, error)
+	UpsertAutoReload(ctx context.Context, orgID uuid.UUID, enabled bool, threshold, amount, monthlyLimit models.Micro, forMailboxes bool) (*models.AISpendSettings, error)
 
 	// DisableAutoReload turns reload off and records why, only while it is
 	// on. Returns true when this call turned it off.
@@ -53,12 +53,18 @@ func NewAISettingsRepository(database *db.DB) AISettingsRepository {
 	return &aiSettingsRepository{DB: database}
 }
 
+// A manual edit on an older server also releases the store's control of these settings.
+const mailboxReload = `EXISTS (SELECT 1 FROM store_accounts a
+	WHERE a.organization_id = org_ai_settings.org_id AND a.reload_managed
+	AND a.reload_threshold_micros = org_ai_settings.auto_reload_threshold_micro
+	AND a.reload_amount_micros = org_ai_settings.auto_reload_amount_micro)`
+
 const aiSettingsCols = `org_id, spend_limit_daily_micro, spend_limit_weekly_micro, spend_limit_monthly_micro,
 	member_limit_daily_micro, member_limit_weekly_micro, member_limit_monthly_micro,
 	low_balance_threshold_micro, low_balance_notified_at, balance_out_notified_at,
 	auto_reload_enabled, auto_reload_threshold_micro, auto_reload_amount_micro, auto_reload_monthly_limit_micro,
 	COALESCE(auto_reload_failure_code, ''), auto_reload_failed_at, ai_overage_enabled, ai_overage_monthly_limit_micro,
-	created_at, updated_at`
+	created_at, updated_at, auto_reload_enabled AND ` + mailboxReload
 
 func scanAISettings(row pgx.Row, s *models.AISpendSettings) error {
 	return row.Scan(
@@ -67,7 +73,7 @@ func scanAISettings(row pgx.Row, s *models.AISpendSettings) error {
 		&s.LowBalanceThreshold, &s.LowBalanceNotifiedAt, &s.BalanceOutNotifiedAt,
 		&s.AutoReloadEnabled, &s.AutoReloadThreshold, &s.AutoReloadAmount, &s.AutoReloadMonthlyMax,
 		&s.AutoReloadFailureCode, &s.AutoReloadFailedAt, &s.AIOverageEnabled, &s.AIOverageMonthlyLimit,
-		&s.CreatedAt, &s.UpdatedAt,
+		&s.CreatedAt, &s.UpdatedAt, &s.AutoReloadForMailboxes,
 	)
 }
 
@@ -118,11 +124,19 @@ func (r *aiSettingsRepository) UpsertOverage(ctx context.Context, orgID uuid.UUI
 		orgID, enabled, monthlyLimit)
 }
 
-func (r *aiSettingsRepository) UpsertAutoReload(ctx context.Context, orgID uuid.UUID, enabled bool, threshold, amount, monthlyLimit models.Micro) (*models.AISpendSettings, error) {
-	return r.one(ctx, `
+func (r *aiSettingsRepository) UpsertAutoReload(ctx context.Context, orgID uuid.UUID, enabled bool, threshold, amount, monthlyLimit models.Micro, forMailboxes bool) (*models.AISpendSettings, error) {
+	// Change ownership and billing together, before any worker can charge on the new settings.
+	s, err := r.one(ctx, `
+		WITH ownership AS (
+			UPDATE store_accounts SET reload_decided = true, reload_managed = $6,
+				reload_threshold_micros = CASE WHEN $6 THEN $3::bigint ELSE 0 END,
+				reload_amount_micros = CASE WHEN $6 THEN $4::bigint ELSE 0 END, updated_at = now()
+			WHERE organization_id = $1 AND (NOT $6 OR NOT reload_decided OR reload_managed)
+			RETURNING organization_id
+		)
 		INSERT INTO org_ai_settings
 			(org_id, auto_reload_enabled, auto_reload_threshold_micro, auto_reload_amount_micro, auto_reload_monthly_limit_micro)
-		VALUES ($1, $2, $3, $4, $5)
+		SELECT $1, $2, $3, $4, $5 WHERE NOT $6 OR EXISTS (SELECT 1 FROM ownership)
 		ON CONFLICT (org_id) DO UPDATE SET
 			auto_reload_enabled = EXCLUDED.auto_reload_enabled,
 			auto_reload_threshold_micro = EXCLUDED.auto_reload_threshold_micro,
@@ -132,7 +146,12 @@ func (r *aiSettingsRepository) UpsertAutoReload(ctx context.Context, orgID uuid.
 			auto_reload_failed_at = CASE WHEN EXCLUDED.auto_reload_enabled THEN NULL ELSE org_ai_settings.auto_reload_failed_at END,
 			updated_at = now()
 		RETURNING `+aiSettingsCols,
-		orgID, enabled, threshold, amount, monthlyLimit)
+		orgID, enabled, threshold, amount, monthlyLimit, forMailboxes)
+	if s != nil {
+		// RETURNING sees the snapshot before the ownership update.
+		s.AutoReloadForMailboxes = enabled && forMailboxes
+	}
+	return s, err
 }
 
 func (r *aiSettingsRepository) DisableAutoReload(ctx context.Context, orgID uuid.UUID, failureCode string) (bool, error) {
@@ -171,13 +190,15 @@ func (r *aiSettingsRepository) RearmNotices(ctx context.Context, orgID uuid.UUID
 
 func (r *aiSettingsRepository) AutoReloadDue(ctx context.Context, limit int) ([]uuid.UUID, error) {
 	rows, err := r.DB.Query(ctx, `
-		SELECT s.org_id
-		FROM org_ai_settings s
-		JOIN credit_ledger l ON l.org_id = s.org_id
-		WHERE s.auto_reload_enabled
-		  AND l.balance_micro + l.purchased_micro < s.auto_reload_threshold_micro
+		SELECT org_ai_settings.org_id
+		FROM org_ai_settings
+		JOIN credit_ledger l ON l.org_id = org_ai_settings.org_id
+		WHERE auto_reload_enabled
+		  AND CASE WHEN `+mailboxReload+`
+		        THEN l.mailbox_renewal_debited_at IS NULL AND l.purchased_micro < auto_reload_threshold_micro
+		        ELSE l.balance_micro + l.purchased_micro < auto_reload_threshold_micro END
 		  AND NOT EXISTS (SELECT 1 FROM credit_auto_topup_attempts a
-		                  WHERE a.organization_id = s.org_id AND a.status = 'pending')
+		                  WHERE a.organization_id = org_ai_settings.org_id AND a.status = 'pending')
 		LIMIT $1`, limit)
 	if err != nil {
 		return nil, err

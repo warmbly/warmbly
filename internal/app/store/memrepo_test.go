@@ -1367,6 +1367,7 @@ func (c *memCredits) net(org uuid.UUID) models.Micro {
 // key seen before replays its outcome and never reaches the card again.
 type memCards struct {
 	mu      sync.Mutex
+	repo    *memRepo
 	credits *memCredits
 	card    bool
 	// decline refuses new charges with this code until the card is replaced.
@@ -1443,7 +1444,42 @@ func (m *memCards) SetAutoReload(_ context.Context, org uuid.UUID, enabled bool,
 		return nil, balance.ErrNoPaymentMethod
 	}
 	cfg := m.settings(org)
+	cfg.AutoReloadForMailboxes = false
 	cfg.AutoReloadEnabled, cfg.AutoReloadThreshold, cfg.AutoReloadAmount, cfg.AutoReloadMonthlyMax = enabled, threshold, amount, limit
 	m.reload[org] = cfg
 	return cfg, nil
+}
+
+func (m *memCards) SetMailboxReload(ctx context.Context, org uuid.UUID, threshold, amount, limit models.Micro) error {
+	if _, err := m.SetAutoReload(ctx, org, true, threshold, amount, limit); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.reload[org].AutoReloadForMailboxes = true
+	m.mu.Unlock()
+	return m.repo.SetReloadState(ctx, org, true, threshold, amount)
+}
+
+func (m *memCards) ReloadForBundle(_ context.Context, org uuid.UUID) error {
+	return m.reloadBalance(org, true)
+}
+
+func (m *memCards) reloadBalance(org uuid.UUID, beforeBundle bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cfg := m.settings(org)
+	m.credits.mu.Lock()
+	defer m.credits.mu.Unlock()
+	available := m.credits.balance[org]
+	if !cfg.AutoReloadForMailboxes {
+		available += m.credits.monthly[org]
+	} else if !beforeBundle && len(m.credits.order) > 0 && strings.HasPrefix(m.credits.order[len(m.credits.order)-1], models.MailboxRenewalKeyPrefix) {
+		return nil
+	}
+	if amount := balance.ReloadAmount(cfg, available, 0); amount > 0 {
+		m.keys = append(m.keys, "auto_reload")
+		m.topUps = append(m.topUps, amount)
+		m.credits.balance[org] += amount
+	}
+	return nil
 }

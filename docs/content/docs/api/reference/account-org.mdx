@@ -2402,6 +2402,8 @@ The workspace balance in US dollars: the plan's monthly allowance plus money the
   "charge_in_progress": false,
   "auto_reload": {
     "enabled": true,
+    "store_managed": false,
+    "minimum_usd": 10,
     "threshold_usd": 5,
     "amount_usd": 25,
     "monthly_limit_usd": 250,
@@ -2427,7 +2429,9 @@ The workspace balance in US dollars: the plan's monthly allowance plus money the
 
 `burn` is what the balance pays for a day, for a "lasts about N days" estimate: a month of [bought mailboxes](../../guides/buy-mailboxes.mdx) over 30 days, each auto-renewing domain charged in the next 60 days over the days until its charge, and the average daily AI spend over the last 30 days. `billing_day` is the day of the month the mailboxes are billed, `null` before the first one.
 
-`payment_method` is `null` with no saved card. `retry_at` and `retry_reason` are set while a declined automatic reload waits for its next try (1, 6 and 18 hours after the attempts before it). `failure_code` and `failed_at` record why automatic reload last turned itself off: `card_declined`, `authentication_required`, `no_payment_method`, `payment_failed`, or `unavailable` when Stripe could not be reached after 8 tries. A reload waiting for its next try is canceled when automatic reload is turned off or the balance is back above `threshold_usd`.
+`auto_reload.store_managed` means the trigger follows mailbox renewals and compares `purchased_usd` with `threshold_usd`. Manual settings compare `balance_usd` instead. `auto_reload.minimum_usd` is the smallest automatic top-up allowed when the monthly budget runs low. Existing manual amounts below $10 keep the old $5 floor until edited.
+
+`payment_method` is `null` with no saved card. `retry_at` and `retry_reason` are set while a declined automatic reload waits for its next try (1, 6 and 18 hours after the attempts before it). `failure_code` and `failed_at` record why automatic reload last turned itself off: `card_declined`, `authentication_required`, `no_payment_method`, `payment_failed`, or `unavailable` when Stripe could not be reached after 8 tries. A retry is canceled if automatic reload is turned off, the applicable balance reaches `threshold_usd` or the charge would exceed the monthly limit.
 
 #### Add money on the saved card
 
@@ -2477,10 +2481,10 @@ No body. Returns `{"client_secret": "seti_..._secret_...", "publishable_key": "p
 |-------|------|----------|-------------|
 | `enabled` | boolean | yes | Turns automatic reload on or off. Turning it on needs a saved card and an active paid plan. |
 | `threshold_usd` | number | yes | Reload when the balance falls below this, `0.01` to `1000`. |
-| `amount_usd` | number | yes | What each reload adds, `5` to `5000`, more than `threshold_usd`. Each reload charges it plus the 3% processing fee. |
+| `amount_usd` | number | yes | Minimum to add, `10` to `5000`. It can equal or be below `threshold_usd`. A larger shortfall is covered in whole cents, within the monthly limit. The card pays a separate 3% processing fee. |
 | `monthly_limit_usd` | number | yes | The most reloaded in a calendar month (added to the balance, the fee not counted), at least `amount_usd` and at most `50000`. |
 
-Answers with the body of `GET /subscription/balance`. Refusals: `422` `recharge_too_small` (the amount is not above the threshold), `422` `monthly_limit_too_small` (the limit is below one reload or above the maximum), `409` `payment_method_required`.
+Answers with the body of `GET /subscription/balance`. Saving takes over from the store. A $15 trigger and $10 minimum leave $15 unchanged and bring $14 to $24. Refusals include `422` `recharge_too_small` (below $10), `422` `monthly_limit_too_small` (the limit is below one reload or above the maximum) and `409` `payment_method_required`.
 
 #### List invoices
 

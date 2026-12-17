@@ -14,6 +14,9 @@ export type AutoReloadFailure = "card_declined" | "authentication_required" | "n
 
 export interface AutoReload {
     enabled: boolean;
+    /** Mailbox renewals draw only from the money added to the balance. */
+    store_managed?: boolean;
+    minimum_usd?: number;
     threshold_usd: number;
     amount_usd: number;
     monthly_limit_usd: number;

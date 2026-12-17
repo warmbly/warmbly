@@ -207,7 +207,7 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 		}
 	case run:
 		// The run's date moves with its reservation, so a run happens once and leaves no mailbox a month behind.
-		key = "store:mailboxes:" + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
+		key = models.MailboxRenewalKeyPrefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
 		var ran bool
 		ran, err = s.Repo.ReserveRun(ctx, orgID, rows, key, *acct.NextBillAnchor, next)
 		seats := 0
@@ -218,7 +218,7 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 			key = ""
 		}
 	default:
-		key = "store:mailboxes:" + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
+		key = models.MailboxRenewalKeyPrefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
 		if len(rows) > 0 {
 			if _, err = s.Repo.ReserveMailboxCharge(ctx, orgID, rows, key); err != nil {
 				key = ""

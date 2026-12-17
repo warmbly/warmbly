@@ -164,18 +164,25 @@ func (s *Service) payment(ctx context.Context, orgID uuid.UUID, due, addMonthly 
 	if !s.metered() {
 		return Payment{}
 	}
-	bal, card := s.balanceAndCard(ctx, orgID)
 	cfg := s.reloadSettings(ctx, orgID)
+	p := s.chargePlan(ctx, orgID, cfg, due, false)
+	if cfg != nil {
+		ar := s.reloadPlan(ctx, orgID, cfg, p.Card != nil, addMonthly)
+		p.AutoReload = &ar
+	}
+	return p
+}
+
+func (s *Service) chargePlan(ctx context.Context, orgID uuid.UUID, cfg *models.AISpendSettings, due int64, renewal bool) Payment {
+	bal, card := s.balanceAndCard(ctx, orgID)
 	p := plan(due, bal, card != nil, s.cardFloor(ctx, cfg))
-	if p.CardChargeMicros > 0 && card != nil {
-		// The reload the debit would set off rides on this card charge, so the card is charged once.
+	// A managed renewal pays the current bill without collecting next month's funds.
+	if p.CardChargeMicros > 0 && card != nil && cfg != nil && !(renewal && cfg.AutoReloadForMailboxes) {
 		extra := s.reloadHeadroom(ctx, orgID, cfg, p.CardChargeMicros-due)
 		p.CardChargeMicros += extra
 		p.BalanceAfterMicros += extra
 	}
 	p.Card = card
-	ar := s.reloadPlan(ctx, orgID, cfg, card != nil, addMonthly)
-	p.AutoReload = &ar
 	return p
 }
 
@@ -479,7 +486,7 @@ func (s *Service) collect(ctx context.Context, orgID uuid.UUID, due int64, key, 
 	if !s.metered() || due <= 0 {
 		return nil
 	}
-	pay := s.payment(ctx, orgID, due, 0)
+	pay := s.chargePlan(ctx, orgID, s.reloadSettings(ctx, orgID), due, strings.HasPrefix(key, models.MailboxRenewalKeyPrefix))
 	if pay.CardChargeMicros == 0 {
 		return nil
 	}

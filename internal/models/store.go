@@ -7,6 +7,9 @@ import (
 	"github.com/google/uuid"
 )
 
+// MailboxRenewalKeyPrefix identifies a monthly bundle debit in the credit ledger.
+const MailboxRenewalKeyPrefix = "store:mailboxes:"
+
 // Store order statuses. "charging" is before GraphKit accepted the order.
 const (
 	StoreOrderCharging        = "charging"
