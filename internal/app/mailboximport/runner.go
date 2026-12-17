@@ -180,19 +180,37 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 	userID := w.CreatedBy.String()
 	orgID := w.OrgID
 
+	// A grant can resolve an alias to a different address. Resume the exact mailbox we saved.
+	if w.Attempts > 1 && w.AccountID != nil {
+		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), w.AccountID.String())
+		if xerr != nil && !errors.Is(xerr, errx.ErrNotFound) {
+			// Leave the checkpoint intact for the next claim.
+			return
+		}
+		if xerr == nil && acc != nil {
+			var updated bool
+			if w.AccountUpdated != nil {
+				updated = *w.AccountUpdated
+			} else {
+				// A worker from the previous release saved only the account ID.
+				updated = acc.CreatedAt.Before(w.ImportCreatedAt)
+			}
+			s.recordConnection(ctx, w, p, acc, settings, updated)
+			return
+		}
+	}
+
 	existing, xerr := s.mailboxes.FindInOrganization(rowCtx, orgID, w.Email)
 	if xerr != nil {
 		s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, causeInfo(causeInternal).Title, nil, true)
 		return
 	}
 
-	// Resume a saved connection after a restart, including an in-place move onto a grant.
-	if existing != nil && w.Attempts > 1 {
+	// A worker may have created the mailbox and stopped before saving its ID.
+	if existing != nil && w.Attempts > 1 && w.AccountID == nil && w.AccountUpdated == nil {
 		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), existing.ID.String())
-		ours := w.AccountID != nil && existing.ID == *w.AccountID
-		if xerr == nil && acc != nil && (ours || acc.CreatedAt.After(w.ImportCreatedAt)) {
-			updated := acc.CreatedAt.Before(w.ImportCreatedAt)
-			s.recordConnection(ctx, w, p, acc, settings, updated)
+		if xerr == nil && acc != nil && acc.CreatedAt.After(w.ImportCreatedAt) {
+			s.recordConnection(ctx, w, p, acc, settings, false)
 			return
 		}
 	}
@@ -284,7 +302,7 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, causeInfo(causeInternal).Title, nil, true)
 			return
 		}
-		acc, xerr := s.delegator.Connect(rowCtx, orgID, userID, *p.GrantID, w.Email, p.Name)
+		acc, updated, xerr := s.delegator.Connect(rowCtx, orgID, userID, *p.GrantID, w.Email, p.Name, w.OnExisting == "skip")
 		if xerr != nil {
 			if errors.Is(xerr, errx.ErrEmailOnboardAlreadyExists) {
 				s.finish(ctx, w, models.ImportRowSkipped, "already_connected", "", "Already in this workspace.", nil, false)
@@ -293,7 +311,6 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			s.fail(ctx, w, xerr)
 			return
 		}
-		updated := existing != nil && existing.ID == acc.ID
 		s.recordConnection(ctx, w, p, acc, settings, updated)
 		return
 	}
@@ -386,8 +403,13 @@ func unanswered(xerr *errx.Error) bool {
 
 func (s *Service) recordConnection(ctx context.Context, w repository.ImportWorkRow, p payload, acc *models.Email, settings models.MailboxImportSettings, updated bool) {
 	// Recorded first, so a restart before the row is finished resumes here instead of skipping the mailbox.
-	if w.AccountID == nil || *w.AccountID != acc.ID {
-		_ = s.repo.SetRowAccount(ctx, w.ImportID, w.Line, w.Attempts, acc.ID)
+	if w.AccountID == nil || *w.AccountID != acc.ID || w.AccountUpdated == nil {
+		saved, err := s.repo.SetRowAccount(ctx, w.ImportID, w.Line, w.Attempts, acc.ID, updated)
+		if err != nil {
+			log.Error().Err(err).Str("import_id", w.ImportID.String()).Int("line", w.Line).Msg("mailbox import: saving the row's mailbox failed")
+		} else if !saved {
+			return
+		}
 	}
 	status, action := models.ImportRowConnected, models.AuditActionConnect
 	if updated {

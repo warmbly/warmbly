@@ -398,7 +398,7 @@ A setting that cannot be applied does not fail the row: the mailbox connects and
 
 ## While it runs
 
-The import runs on the server. Closing the tab does not stop it, and everyone in the workspace who can manage mailboxes sees its progress live, with the mailbox list filling in behind it. A server restart does not lose rows either: a row being connected at the time is picked up again, and a mailbox it had already created is finished with the import's settings rather than skipped as one that was already there. **Recent imports** in the dialog, and the **Imports** button on the Accounts page, reopen one later.
+The import runs on the server. Closing the tab does not stop it, and everyone in the workspace who can manage mailboxes sees its progress live. After a server restart, Warmbly resumes unfinished rows and applies the remaining settings. Once it has saved the mailbox and its result, a new mailbox stays **Connected** and a mailbox moved onto an admin grant stays **Updated**. Reopen an import from **Recent imports** in the dialog or **Imports** on the Accounts page.
 
 The **Imports** menu says what each import is doing: how many mailboxes it has checked so far, how many the inbox vendor is still authorizing, how many need a sign-in or failed. A badge on the button counts the imports that need you. It stays current while it is open. The **×** on an import hides it from the list for everyone in the workspace; a running import is stopped first, after a confirmation, and mailboxes it already connected stay connected. A hidden import's history is kept.
 
