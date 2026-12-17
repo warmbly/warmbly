@@ -180,7 +180,7 @@ export interface OrderStep {
 export type MailAuthState = "ok" | "pending" | "failed" | string;
 
 export type StoreDomainSource = "purchased" | "connected";
-export type ConnectMethod = "nameservers" | "cloudflare" | "manual";
+export type ConnectMethod = "nameservers" | "cloudflare";
 export type ConnectionStatus = "pending" | "active" | "moved" | "expired";
 
 /** A DNS host recognised from a domain's nameservers. */
@@ -202,7 +202,7 @@ export interface RecordsCheck {
 
 export interface DomainConnection {
     /** How it was connected; "subdomain" when its records live in its parent's DNS. */
-    method: ConnectMethod | "subdomain";
+    method: ConnectMethod | "manual" | "subdomain";
     status: ConnectionStatus | string;
     /** A pending connection expires 48 hours after it was made. */
     expires_at: Date | string | null;

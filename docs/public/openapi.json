@@ -57442,7 +57442,7 @@
       "post": {
         "operationId": "store_connect_domain",
         "summary": "Connect a domain",
-        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. cloudflare has Warmbly write the records in the workspace's Cloudflare account (cloudflare_account_id) and is active at once; nameservers copies the records the domain serves today; manual has the customer add the records in dns at the current DNS provider, starting with the ownership one; a domain whose DNS is in Cloudflare cannot use it (422 cloudflare_connect_required). Scope MANAGE_STORE, org permission manage_emails.",
+        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. cloudflare has Warmbly write the records in the workspace's Cloudflare account (cloudflare_account_id) and is active at once; nameservers copies the records the domain serves today. manual (records added by hand) is no longer offered: 422 cloudflare_connect_required when the DNS is in Cloudflare, otherwise 400 store_items_invalid. Domains connected that way before keep working. Scope MANAGE_STORE, org permission manage_emails.",
         "tags": [
           "store"
         ],
@@ -57470,8 +57470,7 @@
                     "type": "string",
                     "enum": [
                       "nameservers",
-                      "cloudflare",
-                      "manual"
+                      "cloudflare"
                     ]
                   },
                   "cloudflare_account_id": {

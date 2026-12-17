@@ -108,7 +108,6 @@ On **Buy new mailboxes**, open **Use a domain I already own** under the search a
 |--------|-------------|-------------------|
 | **Connect Cloudflare** (recommended when the DNS is in Cloudflare) | Connect the Cloudflare account that holds the domain, by signing in with Cloudflare or with an API token | Adds every record the domain needs in your Cloudflare zone and keeps them up to date, including those for mailboxes you add later. The domain is connected at once and nothing else in the zone changes |
 | **Change nameservers** (recommended otherwise) | At your registrar, replace the domain's nameservers with the two Warmbly shows, and turn DNSSEC off if it is on, or the change does not take | Copies the records the domain serves today, so your website and other services keep working, then keeps every mail record right from then on |
-| **Add DNS records** (not offered when the DNS is in Cloudflare) | Keep your DNS where it is and add the records Warmbly lists at your DNS provider, starting with the ownership record | Watches for the records, marks each one found or not found yet, and emails you the ones still missing |
 
 The domain's page shows where the connection stands and updates live: waiting for the nameservers or records, connected, or moved away. Warmbly checks on its own, often at first, and **Check now** checks straight away. Members with **Manage mailboxes** get a notification when the domain connects.
 
@@ -123,6 +122,8 @@ The domain's page shows where the connection stands and updates live: waiting fo
 The token is stored encrypted and never shown again. Warmbly uses it only to add and update the domain's records. A connected Cloudflare account appears for every domain you connect afterwards, so you only do this once.
 
 ### Records added by hand
+
+Adding the records yourself at another DNS provider is no longer offered for new domains: mailboxes waited on records typed in by hand, sometimes for days. A domain connected that way before keeps working as described here, and can move to Cloudflare or Warmbly's nameservers at any time.
 
 When you add the records yourself, the domain's page lists each one with **Found** or **Not found yet**, names your DNS provider and links to its guide for adding a record. If records are still missing a while after you connected the domain, members with **Manage mailboxes** get an email listing exactly which ones to add, with a reminder after a day and again after three days, and another email once they are all in place.
 
