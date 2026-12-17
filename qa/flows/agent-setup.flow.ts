@@ -180,4 +180,16 @@ test("copy the Warmbly server URL and review GraphKit access", async ({ page, pr
     await expect(workspace).toHaveText(owner.trim());
     await expect(approve).toBeEnabled();
   }
+
+  params.set("client_id", "wmcid_graphkit_mailboxes");
+  params.set("scope", "read_emails write_emails");
+  await page.goto(`/oauth/authorize?${params}`);
+  await expect(page.getByRole("heading", { name: "GraphKit Mailboxes" })).toBeVisible();
+  await expect(page.getByText(/Warmup sends email/)).toBeVisible();
+  await expect(approve).toBeEnabled();
+  await proof.shot("graphkit-mailboxes", { caption: "Approve mailbox controls separately from campaign access" });
+  await page.getByRole("button", { name: "2 permissions" }).click();
+  const mailboxAccess = page.getByRole("dialog", { name: "All 2 permissions" });
+  await expect(mailboxAccess.getByText("read_emails", { exact: true })).toBeVisible();
+  await expect(mailboxAccess.getByText("write_emails", { exact: true })).toBeVisible();
 });

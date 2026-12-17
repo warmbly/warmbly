@@ -993,7 +993,7 @@ While nothing is connected, `GET /store/status` answers `enabled: false` with `r
 
 ### Allow GraphKit to connect to Warmbly
 
-The [GraphKit email connection](../guides/integrations.mdx#connect-warmbly-to-graphkit) is available on self-hosted Warmbly without an OAuth secret, an infrastructure account or a Warmbly Cloud link. Upgrading the backend and applying its migrations installs the public GraphKit client. No workspace shares data until a member approves access. An operator can suspend GraphKit under **Developer apps** in the admin panel.
+The [GraphKit email connection](../guides/integrations.mdx#connect-warmbly-to-graphkit) is available on self-hosted Warmbly without an OAuth secret, an infrastructure account or a Warmbly Cloud link. Upgrading the backend and applying its migrations installs the public **GraphKit** and **GraphKit Mailboxes** clients. No workspace shares data until a member approves access. An operator can suspend either client under **Developer apps** in the admin panel. Mailbox approval is optional. Importing mailboxes from GraphKit also requires a [linked workspace](../guides/mailbox-import.mdx#link-a-graphkit-workspace).
 
 Use public HTTPS origins on port 443 for `API_PUBLIC_URL` (for example `https://api.example.com`) and `APP_URL` (for example `https://app.example.com`). Set the dashboard's API origin to the same API address. Serve `/.well-known/oauth-authorization-server` and `/v1` on that API host without redirects, and allow outbound HTTPS to `api.graphkit.com` for webhook verification and events. Private-only installations can continue to use Warmbly without GraphKit.
 

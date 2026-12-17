@@ -13,6 +13,8 @@ Members can [connect GraphKit](../guides/integrations.mdx#connect-warmbly-to-gra
 
 Warmbly Cloud and self-hosted instances include the public client `wmcid_graphkit`. It uses S256 PKCE, returns only to `https://api.graphkit.com/email-oauth/warmbly/callback` and needs all six scopes together (`read_campaigns`, `write_campaigns`, `read_contacts`, `write_contacts`, `bulk_contacts`, `webhooks`). Its [webhook access](./reference/webhooks.mdx#graphkit-connection-webhooks) is limited to the connection being authorized. There is no launch permission. A separate approval creates a separate grant.
 
+The optional **GraphKit Mailboxes** client (`wmcid_graphkit_mailboxes`) uses the same callback and S256 PKCE. It requires both `read_emails` and `write_emails` in the same workspace you connected. It can start warmup, which sends email. It has no campaign launch, inbox or webhook scope. Approving or revoking mailbox access leaves the campaign grant and webhook in place.
+
 ## Register your app
 
 In the dashboard, open **Settings -> OAuth apps** and register an application. You provide:
@@ -203,7 +205,7 @@ curl "https://api.warmbly.com/v1/campaigns" \
 
 Access tokens last one hour. Exchange the refresh token for a new pair before or after expiry. Refresh tokens **rotate**: each exchange issues a new pair, so always store the latest one.
 
-The built-in GraphKit connection requires workspace-wide access and all six permissions on every refresh, including retries. If the member loses any of them, Warmbly returns `invalid_grant` without rotating the current token. Restore the member's permissions and retry with the current token while it is still valid. Expiry and revocation require a new authorization.
+Each built-in GraphKit client requires workspace-wide access and its complete set of permissions on every refresh, including retries. If the member loses any of them, Warmbly returns `invalid_grant` without rotating the current token. Restore the member's permissions and retry with the current token while it is still valid. Expiry and revocation require a new authorization.
 
 For 30 seconds after an exchange, an authorized retry from the same client with the replaced refresh token returns the same access and refresh tokens. Two workers refreshing at once or a client retrying after a lost response can share that pair. The `expires_in` value counts down from the original exchange.
 
