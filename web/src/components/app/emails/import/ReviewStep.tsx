@@ -100,6 +100,14 @@ export default function ReviewStep({
                 </p>
             )}
 
+            {!previewing && newCount === 0 && s.existing > 0 && (
+                <Banner tone="amber" title="No new mailboxes to add">
+                    {onExisting === "update"
+                        ? `This will update ${plural(s.existing, "existing mailbox", "existing mailboxes")}. Check the addresses and domains below if you expected to add new ones.`
+                        : "Skip leaves the existing mailboxes unchanged. Choose Update or use a list with new addresses."}
+                </Banner>
+            )}
+
             {full ? (
                 <Banner tone="red" title="Your mailbox allowance is full">
                     New mailboxes in this list cannot be connected until the allowance is raised.{" "}
@@ -145,7 +153,7 @@ export default function ReviewStep({
                 </div>
             )}
 
-            <RowsPreview preview={preview} />
+            <RowsPreview preview={preview} onExisting={onExisting} />
 
             <OnExistingChoice source="file" value={onExisting} onChange={setOnExisting} />
 
@@ -283,7 +291,7 @@ function AuthDot({ on, label, hint }: { on: boolean; label: string; hint?: strin
     );
 }
 
-function RowsPreview({ preview }: { preview: MailboxImportPreview }) {
+function RowsPreview({ preview, onExisting }: { preview: MailboxImportPreview; onExisting: OnExisting }) {
     const [page, setPage] = React.useState(0);
     const rows = preview.rows;
     const pages = Math.max(1, Math.ceil(rows.length / ROWS_PER_PAGE));
@@ -332,7 +340,7 @@ function RowsPreview({ preview }: { preview: MailboxImportPreview }) {
                             <th className="px-3 py-1.5 text-[10px] font-medium text-slate-400 uppercase tracking-[0.14em] w-12">Line</th>
                             <th className="px-3 py-1.5 text-[10px] font-medium text-slate-400 uppercase tracking-[0.14em]">Email</th>
                             <th className="hidden md:table-cell px-3 py-1.5 text-[10px] font-medium text-slate-400 uppercase tracking-[0.14em] w-40">Host</th>
-                            <th className="px-3 py-1.5 text-[10px] font-medium text-slate-400 uppercase tracking-[0.14em] w-32">Status</th>
+                            <th className="px-3 py-1.5 text-[10px] font-medium text-slate-400 uppercase tracking-[0.14em] w-28 sm:w-32">Status</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -342,7 +350,7 @@ function RowsPreview({ preview }: { preview: MailboxImportPreview }) {
                                 <tr key={r.line} className="border-b border-slate-100 last:border-b-0 align-top">
                                     <td className="px-3 py-1.5 text-[11px] text-slate-500 font-mono">{r.line}</td>
                                     <td className="px-3 py-1.5 min-w-0">
-                                        <div className="text-[11.5px] text-slate-800 truncate">{r.email || <span className="text-slate-300">no address</span>}</div>
+                                        <div className="text-[11.5px] text-slate-800 wrap-anywhere">{r.email || <span className="text-slate-300">no address</span>}</div>
                                         {r.problem && <div className="text-[11px] text-red-600 leading-snug mt-0.5">{r.problem}</div>}
                                     </td>
                                     <td className="hidden md:table-cell px-3 py-1.5 text-[11.5px] text-slate-600">
@@ -352,7 +360,9 @@ function RowsPreview({ preview }: { preview: MailboxImportPreview }) {
                                         </span>
                                     </td>
                                     <td className="px-3 py-1.5">
-                                        <Pill className={st.cls}>{st.label}</Pill>
+                                        <Pill className={st.cls}>
+                                            {r.status === "existing" ? (onExisting === "update" ? "Will update" : "Will skip") : st.label}
+                                        </Pill>
                                     </td>
                                 </tr>
                             );

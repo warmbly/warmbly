@@ -180,6 +180,13 @@ export function plural(n: number, one: string, many: string): string {
     return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }
 
+export function importAction(newCount: number, updateCount: number): string {
+    if (newCount && updateCount) return `Import ${newCount.toLocaleString()}, update ${updateCount.toLocaleString()}`;
+    if (updateCount) return `Update ${plural(updateCount, "mailbox", "mailboxes")}`;
+    if (newCount) return `Import ${plural(newCount, "mailbox", "mailboxes")}`;
+    return "Nothing to import";
+}
+
 /** What an import read its rows from: the file, the pasted list, the vendor account or the admin grant. */
 export function importSourceName(job: { source: string; filename: string; vendor: string }): string {
     if (job.source === "paste") return "Pasted list";
