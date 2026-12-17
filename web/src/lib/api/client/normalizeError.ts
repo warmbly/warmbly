@@ -61,7 +61,7 @@ export function normalizeError(error: unknown): AppError {
 
         return {
             error: data.error || "Unknown Error",
-            message: data.message || "Unexpected error occured.",
+            message: data.message || (typeof data.error_description === "string" && data.error_description) || "Unexpected error occurred.",
             status,
             code: data.code,
             reason: data.reason,

@@ -880,9 +880,19 @@ Returns a `data` array plus a `pagination` envelope.
 
 `opened_at` is a person's open, as it is in `engagement` and in campaign analytics. A fetch by a mail client's prefetch or a security gateway is reported as `machine_opened_at` instead, so a row is never presented as read by the recipient when only a machine touched it. At most one of the two is present.
 
+## Read a sent email
+
+`GET /contacts/:id/emails/:task_id`
+
+Use the contact UUID and the `task_id` from a sent email or an `email_sent` timeline event. Warmbly looks up the provider's Message-ID in the sending mailbox and returns the [saved message](./unibox.mdx#get-a-message-by-id) without marking it read. The response includes the original subject and recipients, plain text and sanitized HTML. When `body_truncated` is true, `body_plain` contains only the preview.
+
+API keys need both `READ_CONTACTS` and `READ_UNIBOX`. Members need `view_contacts` and `access_unibox`. Inbox feature access and mailbox and campaign restrictions apply. A missing, unsynced or inaccessible Sent copy returns `404`. A caller without the required permissions or Inbox feature receives `403`.
+
 ## List a contact's timeline
 
 `GET /contacts/:id/timeline`
+
+An `email_sent` event carries the rendered subject when recorded and a `task_id` when the send can be identified. Use that ID to [read the sent email](#read-a-sent-email). The timeline itself does not include message bodies.
 
 Returns the selected organization's merged activity feed for a contact: sends, opens, clicks (one per link, naming the link), replies, bounces, deliverability and suppression events, notes, meeting bookings, and lifecycle events (the contact's creation with its first-touch source, and every time it joined or left a campaign or gained or lost a label). Every member with permission to view contacts receives the same timeline, regardless of who created the contact or its campaigns. A request with no selected organization returns `400`, and a contact outside the selected organization returns `404`.
 

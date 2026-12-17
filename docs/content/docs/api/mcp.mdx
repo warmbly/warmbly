@@ -17,7 +17,9 @@ There are two ways to connect. OAuth is the one-command path: you run a single `
 
 The quickest way is **Copy setup prompt** in the dashboard header. It copies a prompt with your instance's MCP address and the setup command for Claude Code, Codex, Cursor and VS Code. Paste it into your agent, and the agent adds the server and opens the sign-in page for you to approve. The prompt holds no key or token.
 
-The menu waits for up to 10 minutes after you copy, and shows the agent as soon as it signs in. From then on, the header shows your connected agents and when each last worked. It also has a way to connect another one.
+If the app asks for a server address, choose **Copy URL** in the same menu or under **Settings → Security → Authorized apps**. Paste it into a remote MCP client that supports OAuth discovery and PKCE with dynamic registration or a [client ID metadata document](./oauth.mdx#client-id-metadata-documents). Choose a workspace in Warmbly, review the permissions and select **Authorize**. The address also works with [GraphKit's self-hosted connection](../guides/integrations.mdx#connect-warmbly-to-graphkit). Copying it grants no access.
+
+The menu watches for an agent for up to 10 minutes after you copy the prompt, or while the menu stays open after you copy the URL. From then on, the header shows your connected agents and when each last worked. You can still copy the URL to add another app.
 
 ## Connect with OAuth
 
@@ -44,7 +46,7 @@ Add the server with just its URL, and the client runs the OAuth flow on first us
 ```
 
 <Callout type="info" title="What you are approving">
-The consent screen marks a self-registered client as **Not affiliated with Warmbly**, names where approving sends access, and shows exactly which scopes the client will get: the ones it asks for that your role in the workspace covers, so a connected client never does more than you could yourself. API-key management is never one of them. Launching campaigns is not included by default either: the screen has a separate **Launch and pause campaigns** option, unticked, and only when you tick it does the client get `SEND_CAMPAIGNS`, which lets `set_campaign_status` start and pause campaigns. Nothing else changes with it: replies and new emails are still only drafted. The option is greyed out when your role cannot launch campaigns. You can withdraw launch access later without disconnecting the client, or revoke the client entirely, from **Settings > OAuth apps > Authorized apps** in your dashboard.
+The consent screen marks a self-registered client as **Not affiliated with Warmbly**, names where approving sends access, and shows exactly which scopes the client will get: the ones it asks for that your role in the workspace covers, so a connected client never does more than you could yourself. API-key management is never one of them. Launching campaigns is not included by default either: the screen has a separate **Launch and pause campaigns** option, unticked, and only when you tick it does the client get `SEND_CAMPAIGNS`, which lets `set_campaign_status` start and pause campaigns. Nothing else changes with it: replies and new emails are still only drafted. The option is greyed out when your role cannot launch campaigns. You can withdraw launch access later without disconnecting the client, or revoke the client entirely, from **Settings → Security → Authorized apps** in your dashboard.
 </Callout>
 
 ## Connect with an API key
@@ -276,7 +278,7 @@ The one-command flow is standard MCP authorization, so any spec-compliant client
 
 - `GET /.well-known/oauth-protected-resource`: the resource, its name (`resource_name`, so a client can show "Warmbly" before sign-in) and its authorization server ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)).
 - `GET /.well-known/oauth-authorization-server`: the authorize, token, and registration endpoints ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)).
-- `POST /v1/oauth/register`: dynamic client registration, so the client mints a public (PKCE) `client_id` with no manual app setup ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)).
+- Clients can identify themselves with a [client ID metadata document](./oauth.mdx#client-id-metadata-documents) or obtain a public client ID through `POST /v1/oauth/register` ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591)).
 - Authorization code with PKCE (S256) in the browser, then `POST /v1/oauth/token` for a short-lived access token and a rotating refresh token.
 
 The same discovery drives Warmbly's OAuth server for any client. See the [OAuth 2.1](./oauth.mdx) page for the full authorization-server reference.

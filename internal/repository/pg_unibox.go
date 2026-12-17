@@ -46,6 +46,7 @@ type UniboxRepository interface {
 	// is built from (emails/<ownerID>/<id>), so the body still resolves under
 	// the owner even when a different teammate opens it.
 	GetByIDForOrg(ctx context.Context, orgID, id uuid.UUID) (*models.EmailMessageStoreData, uuid.UUID, error)
+	ContactSentMessageID(ctx context.Context, orgID uuid.UUID, lookup models.ContactEmailLookup) (uuid.UUID, error)
 	GetByThread(ctx context.Context, orgID, emailID uuid.UUID, threadID string, limit int, cursor string) (*models.MailSearchResult, error)
 	// GetByThreadWithin is GetByThread held to the allowed mailboxes before paging; nil allows every mailbox.
 	GetByThreadWithin(ctx context.Context, orgID, emailID uuid.UUID, threadID string, limit int, cursor string, allowed []uuid.UUID) (*models.MailSearchResult, error)
@@ -517,6 +518,32 @@ func (r *uniboxRepository) getMessage(ctx context.Context, userID, emailID, id u
 	return &e, nil
 }
 
+// The provider's Message-ID identifies the send within its own mailbox, even on a shared thread.
+func (r *uniboxRepository) ContactSentMessageID(ctx context.Context, orgID uuid.UUID, lookup models.ContactEmailLookup) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := r.db.QueryRow(ctx, `
+		SELECT ue.id
+		FROM campaign_tasks ct
+		JOIN contacts c ON c.id = ct.contact_id AND c.organization_id = $1
+		JOIN campaigns cam ON cam.id = ct.campaign_id AND cam.organization_id = $1
+		JOIN tasks t ON t.id = ct.task_id AND t.task_type = 'campaign'
+		JOIN email_accounts ea ON ea.id = t.email_account_id AND ea.organization_id = $1
+		JOIN unibox_emails ue ON ue.email_id = ea.id
+		WHERE ct.contact_id = $2 AND ct.task_id = $3
+		  AND ($4::uuid[] IS NULL OR ea.id = ANY($4))
+		  AND ($5::uuid[] IS NULL OR cam.id = ANY($5))
+		  AND `+completedSendTaskSQL("t")+`
+		  AND btrim(t.message_id, '<> ') <> ''
+		  AND (ue.folder = $6 OR ue.provider_folder = $6)
+		  AND ue.message_id IN (t.message_id, btrim(t.message_id, '<> '), '<' || btrim(t.message_id, '<> ') || '>')
+		ORDER BY ue.internal_date DESC, ue.id DESC
+		LIMIT 1`, orgID, lookup.ContactID, lookup.TaskID, lookup.AllowedAccounts, lookup.AllowedCampaigns, models.FolderSent).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrEmailNotFound
+	}
+	return id, err
+}
+
 // GetByIDForOrg reads a single message scoped to the org's mailboxes (not the
 // caller's user_id), mirroring GetByThread, so a non-owner teammate who sees a
 // message in the org-scoped list can open it. It also returns the row's owner
@@ -710,11 +737,11 @@ func (r *uniboxRepository) GetBySender(ctx context.Context, orgID uuid.UUID, sen
 // conversation labels.
 //
 // Filter altitude:
-//   - row-level filters (snooze scope, unseen, date window, subject,
+//   - row-level filters (snooze scope, date window, subject,
 //     sender, mailbox) run inside the matching subquery, so the
 //     representative + counts reflect the matched messages; with no
 //     content filter (the default inbox) that's the whole thread.
-//   - thread/representative-level filters (awaiting reply, category)
+//   - thread/representative-level filters (read state, awaiting reply, category)
 //     and keyset pagination run on the collapsed row.
 func (r *uniboxRepository) Search(ctx context.Context, orgID uuid.UUID, params *models.MailSearchParams) (*models.MailSearchResult, error) {
 	query, args := uniboxSearchQuery(orgID, params)
@@ -778,12 +805,6 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 				  AND s.thread_id = ue.thread_id
 				  AND s.snoozed_until > NOW()
 			)`
-	}
-
-	if params.Unseen != nil && *params.Unseen {
-		inner += fmt.Sprintf(` AND ue.seen = $%d`, argPos)
-		args = append(args, false)
-		argPos++
 	}
 
 	if params.Since != nil {
@@ -928,6 +949,16 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 			  OR b.id = ANY(ARRAY(SELECT id FROM scope_hits WHERE thread_id = '')))`
 	}
 
+	// Read state belongs to the whole matching thread, including older unread messages.
+	if params.Unseen != nil {
+		query += fmt.Sprintf(`
+			AND (NOT b.seen OR (b.thread_id <> '' AND EXISTS (
+				SELECT 1 FROM matched unread WHERE unread.thread_id = b.thread_id AND NOT unread.seen
+			))) = $%d`, argPos)
+		args = append(args, *params.Unseen)
+		argPos++
+	}
+
 	// Awaiting reply: the representative (latest) message is from one of
 	// the user's own mailboxes — i.e. they're waiting on the recipient.
 	if params.AwaitingReply != nil && *params.AwaitingReply {
@@ -978,20 +1009,24 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 			)`
 	}
 
+	order, after := "b.internal_date DESC, b.id DESC", "<"
+	if params.OldestFirst {
+		order, after = "b.internal_date ASC, b.id ASC", ">"
+	}
 	if params.Cursor != "" {
 		cursorID, err := uuid.Parse(params.Cursor)
 		if err == nil {
 			query += fmt.Sprintf(`
-				AND (b.internal_date, b.id) < (
+				AND (b.internal_date, b.id) %s (
 					SELECT internal_date, id FROM unibox_emails
 					WHERE id = $%d AND email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
-				)`, argPos)
+				)`, after, argPos)
 			args = append(args, cursorID)
 			argPos++
 		}
 	}
 
-	query += fmt.Sprintf(` ORDER BY b.internal_date DESC, b.id DESC LIMIT $%d`, argPos)
+	query += fmt.Sprintf(` ORDER BY %s LIMIT $%d`, order, argPos)
 	args = append(args, params.PageSize+1)
 
 	// The filtered campaign wins when a conversation answers more than one.
@@ -1031,7 +1066,7 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 			ORDER BY %scm.internal_date DESC, t.created_at DESC
 			LIMIT 1
 		) camp ON true
-		ORDER BY b.internal_date DESC, b.id DESC`, strings.Join(outerCols, ", "), messageKeysSQL("cm"), campaignMailboxScope, campaignOrder)
+		ORDER BY %s`, strings.Join(outerCols, ", "), messageKeysSQL("cm"), campaignMailboxScope, campaignOrder, order)
 	return query, args
 }
 

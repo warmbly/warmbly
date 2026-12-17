@@ -63,7 +63,7 @@ func (d Deps) registerWebhookTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "delete_webhook",
-		Description: "Delete a webhook endpoint. Destructive; requires user approval.",
+		Description: "Delete a workspace webhook endpoint with user approval. GraphKit manages its own endpoints.",
 		InputSchema: objectSchema(map[string]any{
 			"webhook_id": strProp("The endpoint's UUID."),
 		}, "webhook_id"),
@@ -194,7 +194,7 @@ func (d Deps) deleteWebhook(ctx context.Context, inv Invocation, args json.RawMe
 	if err != nil {
 		return "", err
 	}
-	if derr := d.Webhooks.DeleteEndpoint(ctx, inv.OrgID, wid); derr != nil {
+	if derr := d.Webhooks.DeleteEndpoint(ctx, inv.OrgID, wid, nil); derr != nil {
 		return "", derr
 	}
 	d.logAudit(ctx, inv, models.AuditActionDelete, models.AuditEntityWebhook, &wid, nil)
@@ -231,7 +231,7 @@ func (d Deps) verifyWebhook(ctx context.Context, inv Invocation, args json.RawMe
 	if err != nil {
 		return "", err
 	}
-	if verr := d.Webhooks.VerifyEndpoint(ctx, inv.OrgID, wid); verr != nil {
+	if verr := d.Webhooks.VerifyEndpoint(ctx, inv.OrgID, wid, nil); verr != nil {
 		return "", verr
 	}
 	return jsonResult(map[string]any{"ok": true, "webhook_id": wid.String()})

@@ -286,7 +286,7 @@ func (r *adminSendsRepository) WebhookHealth(ctx context.Context, lease time.Dur
 	}
 	if err := r.db.QueryRow(ctx, `
 		SELECT COUNT(*) FILTER (WHERE status = 'in_flight' AND updated_at < NOW() - make_interval(secs => $1)),
-		       COUNT(*) FILTER (WHERE status = 'pending' AND next_attempt_at <= NOW()),
+		       COUNT(*) FILTER (WHERE status IN ('pending', 'grant_pending') AND next_attempt_at <= NOW()),
 		       COUNT(*) FILTER (WHERE status = 'delivered' AND updated_at >= NOW() - INTERVAL '24 hours'),
 		       COUNT(*) FILTER (WHERE status = 'failed' AND updated_at >= NOW() - INTERVAL '24 hours'),
 		       COUNT(*) FILTER (WHERE status = 'abandoned' AND updated_at >= NOW() - INTERVAL '24 hours')
