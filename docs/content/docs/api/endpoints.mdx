@@ -112,10 +112,10 @@ The [mailbox import](../guides/mailbox-import.mdx) routes under `/emails/imports
 | POST | `/emails/imports/:id/cancel` | `WRITE_EMAILS` |
 | POST | `/emails/imports/:id/dismiss` | `WRITE_EMAILS` |
 
-- `POST /emails/imports/preview`: what an import of this input would do, row by row and domain by domain, without doing any of it
+- `POST /emails/imports/preview`: what an import of this input would do, row by row and domain by domain, without doing any of it. A valid row matching a mailbox in the workspace counts as `existing` even if a new mailbox at that provider would need sign-in
 - `POST /emails/imports`: store the rows and connect them in the background; answers `201` with the import
 - `GET /emails/imports`: the workspace's imports, newest first
-- `GET /emails/imports/:id`: one import with its counts and its failures grouped by `cause`
+- `GET /emails/imports/:id`: one import with its counts and its failures grouped by `cause`. `counts.connected` and `counts.updated` are separate. Updating an existing mailbox, including moving it onto an admin grant in place, counts as `updated`
 - `GET /emails/imports/:id/rows`: an import's rows by line, filtered by `status` (comma-separated) and `cause`. For an API key or OAuth token each row's `fields` is `null`
 - `PATCH /emails/imports/:id/rows/:line`: correct one failed row, or give a row waiting for sign-in a password instead (`password`, `app_password`, `username`, `smtp`, `imap`), and queue it again
 - `POST /emails/imports/:id/retry`: requeue failed rows, all of them or those with one `cause` or the listed `lines`, optionally with one new `password` for all, which needs `CONNECT_EMAILS` from a key

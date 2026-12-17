@@ -149,9 +149,8 @@ type EmailService interface {
 	WireCloudCredentials(r CloudCredentialRefresher)
 	// WireCloudWarmup relays warmup edits for Cloud-warmed mailboxes to Warmbly Cloud.
 	WireCloudWarmup(r CloudWarmupRelay)
-	// ConnectDelegated stores a Gmail or Outlook mailbox reached through an
-	// administrator's grant and loads it; tokens are minted per use.
-	ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, *errx.Error)
+	// ConnectDelegated returns the mailbox and whether it was updated in place.
+	ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error)
 	// SwitchToAppPassword moves a per-mailbox Google sign-in onto an app password in place.
 	SwitchToAppPassword(ctx context.Context, orgID *uuid.UUID, accountID uuid.UUID, appPassword string) (*models.Email, *errx.Error)
 	// ReactivateDelegated puts a delegated mailbox back to work after its grant recovered.
