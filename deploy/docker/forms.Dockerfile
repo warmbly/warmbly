@@ -7,11 +7,11 @@
 # dependency.
 # Builders run on $BUILDPLATFORM and cross-compile / emit static assets for
 # $TARGETARCH (no QEMU).
-FROM --platform=$BUILDPLATFORM node:22-alpine AS appbuilder
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine AS appbuilder
 WORKDIR /app
 # No TTY in a build: CI=true makes pnpm reinstall instead of prompting.
 ENV CI=true
-RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
+RUN npm install -g corepack@0.36.0 && corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY forms/package.json forms/pnpm-lock.yaml forms/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY forms/ .
