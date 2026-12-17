@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stripe/stripe-go/v86"
@@ -238,14 +239,35 @@ func addChargeLine(ctx context.Context, c *models.SavedCardCharge, invoiceID str
 	return err
 }
 
+// stripeDescriptionMax is the longest description Stripe accepts on an invoice: a longer one is
+// refused with a 400, so the charge never reaches the card.
+const stripeDescriptionMax = 500
+
 func chargeDescription(c *models.SavedCardCharge) string {
 	if c.Kind == models.SavedCardStore && c.Description != "" {
-		return c.Description
+		return fitDescription(c.Description, stripeDescriptionMax)
 	}
 	if c.Kind == models.SavedCardAutoReload {
 		return fmt.Sprintf("Warmbly balance, automatic reload of $%.2f", c.Amount.USD())
 	}
 	return fmt.Sprintf("Warmbly balance, $%.2f added", c.Amount.USD())
+}
+
+// fitDescription keeps a store charge's description within max characters. A store order lists
+// one line per domain and mailbox set ("; " between them), so a large order runs past Stripe's
+// limit: whole lines are kept while they fit, then how many more there were.
+func fitDescription(s string, max int) string {
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	parts := strings.Split(s, "; ")
+	for n := len(parts) - 1; n >= 1; n-- {
+		out := strings.Join(parts[:n], "; ") + fmt.Sprintf("; and %d more", len(parts)-n)
+		if utf8.RuneCountInString(out) <= max {
+			return out
+		}
+	}
+	return string([]rune(s)[:max-1]) + "…"
 }
 
 // refusal reads a Stripe error as a card refusal; ok=false means anything
