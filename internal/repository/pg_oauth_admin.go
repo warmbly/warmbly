@@ -73,7 +73,7 @@ func scanAdminOAuthApp(row pgx.Row) (*models.AdminOAuthApp, error) {
 	if orgID != nil {
 		a.OrganizationID = *orgID
 	}
-	a.BuiltIn = orgID == nil && a.ID == models.GraphKitOAuthApplicationID
+	a.BuiltIn = orgID == nil && models.GraphKitRequiredScopes(a.ID) != 0
 	if createdBy != nil {
 		a.CreatedBy = *createdBy
 	}

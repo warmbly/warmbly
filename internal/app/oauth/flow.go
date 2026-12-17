@@ -179,6 +179,9 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	}
 	scopes, withheld := grantableScopes(app, requested, roleCap, launch)
 	if app.BuiltInGraphKit() && withheld != 0 {
+		if app.ID == models.GraphKitMailboxApplicationID {
+			return "", errAccessDenied("GraphKit needs permission to view and manage mailboxes. Ask a workspace admin to approve mailbox access.")
+		}
 		return "", errAccessDenied("GraphKit needs access to campaigns, contacts and webhooks. Choose another workspace or ask a workspace admin to connect it.")
 	}
 	if scopes == 0 {
@@ -255,7 +258,7 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	if mask&^app.Scopes != 0 {
 		return nil, 0, errInvalidScope("requested scope exceeds what this app may request")
 	}
-	if app.BuiltInGraphKit() && mask != models.GraphKitOAuthScopes {
+	if app.BuiltInGraphKit() && mask != models.GraphKitRequiredScopes(app.ID) {
 		return nil, 0, errInvalidScope("GraphKit requires its full set of permissions")
 	}
 	return app, mask, nil
@@ -278,7 +281,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 	if ac.ApplicationID != app.ID {
 		return nil, errInvalidGrant("authorization code was issued to a different client")
 	}
-	if app.BuiltInGraphKit() && (ac.Scopes != models.GraphKitOAuthScopes || ac.Scopes != app.Scopes) {
+	if app.BuiltInGraphKit() && (ac.Scopes != models.GraphKitRequiredScopes(app.ID) || ac.Scopes != app.Scopes) {
 		return nil, errInvalidGrant("GraphKit requires its full set of permissions")
 	}
 	if ac.RedirectURI != redirectURI {
@@ -316,7 +319,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 // GraphKit needs the complete grant on both rotation and a retry within the reuse grace.
 func refreshScopes(g *models.OAuthAccessGrant) (uint64, error) {
 	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
-	if g.ApplicationID == models.GraphKitOAuthApplicationID && (g.Holder.IsRestricted() || g.Scopes != models.GraphKitOAuthScopes || scopes != g.Scopes) {
+	if required := models.GraphKitRequiredScopes(g.ApplicationID); required != 0 && (g.Holder.IsRestricted() || g.Scopes != required || scopes != g.Scopes) {
 		return 0, errInvalidGrant("GraphKit requires workspace-wide access and its full set of permissions")
 	}
 	if scopes == 0 {

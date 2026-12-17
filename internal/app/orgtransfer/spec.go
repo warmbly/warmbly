@@ -383,7 +383,7 @@ var Tables = []Table{
 	{
 		Name: "oauth_access_grants", Group: models.OrgDataGroupCore,
 		PartnerRefs:   []string{"application_id"},
-		Scope:         scopeOrg + " AND application_id <> '" + models.GraphKitOAuthApplicationID.String() + "'",
+		Scope:         scopeOrg + " AND application_id NOT IN ('" + models.GraphKitOAuthApplicationID.String() + "', '" + models.GraphKitMailboxApplicationID.String() + "')",
 		Owner:         scopeOrg,
 		Note:          "GraphKit pins authorization to the issuing instance. Reconnect it on the destination.",
 		ResetOnImport: []string{"last_used_at", "refresh_rotated_at", "refresh_replay_sealed"},

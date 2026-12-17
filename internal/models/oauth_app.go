@@ -13,14 +13,29 @@ import (
 
 type OAuthAppStatus string
 
-// GraphKitOAuthApplicationID identifies the instance-owned public client installed by migration 000436.
-var GraphKitOAuthApplicationID = uuid.MustParse("0a4d027d-145d-4f58-9fdc-cfe369c0e379")
+// The two instance-owned clients keep campaign and mailbox approvals independent.
+var (
+	GraphKitOAuthApplicationID   = uuid.MustParse("0a4d027d-145d-4f58-9fdc-cfe369c0e379")
+	GraphKitMailboxApplicationID = uuid.MustParse("7e2e17ba-bd6e-4dbd-9b96-2d46d725b802")
+)
 
 const GraphKitOAuthScopes = APIPermReadCampaigns | APIPermWriteCampaigns | APIPermReadContacts |
 	APIPermWriteContacts | APIPermBulkContacts | APIPermWebhooks
 
+// GraphKitRequiredScopes returns zero for other applications.
+func GraphKitRequiredScopes(id uuid.UUID) uint64 {
+	switch id {
+	case GraphKitOAuthApplicationID:
+		return GraphKitOAuthScopes
+	case GraphKitMailboxApplicationID:
+		return APIPermReadEmails | APIPermWriteEmails
+	default:
+		return 0
+	}
+}
+
 func (a *OAuthApplication) BuiltInGraphKit() bool {
-	return a.ID == GraphKitOAuthApplicationID && a.OrganizationID == uuid.Nil && a.IsPublic && !a.DynamicallyRegistered
+	return GraphKitRequiredScopes(a.ID) != 0 && a.OrganizationID == uuid.Nil && a.IsPublic && !a.DynamicallyRegistered
 }
 
 const (

@@ -243,7 +243,7 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
         );
     }
 
-    const graphKit = info.verified && !info.self_registered && info.client_id === "wmcid_graphkit";
+    const graphKit = info.verified && !info.self_registered && (info.client_id === "wmcid_graphkit" || info.client_id === "wmcid_graphkit_mailboxes");
 
     return (
         <article className="grid w-full min-w-0 max-w-[464px] overflow-clip rounded-[18px] border border-slate-900/10 bg-white shadow-[0_12px_32px_-10px_rgba(32,55,72,0.14),0_2px_6px_-2px_rgba(32,55,72,0.06)] [overflow-wrap:anywhere] min-[42rem]:max-w-[858px] min-[42rem]:grid-cols-[39%_minmax(0,1fr)] dark:border-slate-300 dark:bg-[#1a1e25]">

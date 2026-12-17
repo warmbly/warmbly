@@ -2,6 +2,7 @@ import {
     ChevronRightIcon,
     KeyRoundIcon,
     MailMinusIcon,
+    MailboxIcon,
     MegaphoneIcon,
     SendIcon,
     UsersRoundIcon,
@@ -48,6 +49,16 @@ function permissionRows(scopes: string[], graphKit: boolean) {
     const rows = GROUPS.filter((group) => group.scopes.every((s) => remaining.has(s)));
     for (const group of rows) {
         for (const scope of group.scopes) remaining.delete(scope);
+    }
+    if (graphKit && remaining.has("read_emails") && remaining.has("write_emails")) {
+        remaining.delete("read_emails");
+        remaining.delete("write_emails");
+        rows.push({
+            scopes: ["read_emails", "write_emails"],
+            title: "Mailboxes",
+            description: "GraphKit and its connected AI tools can view all mailboxes, edit limits and schedules, control warmup, import from linked vendors and disconnect mailboxes.",
+            icon: MailboxIcon,
+        });
     }
     if (graphKit && remaining.delete("webhooks")) {
         rows.push({
@@ -164,7 +175,9 @@ export default function RequestedAccess({ info, graphKit, launch, onLaunchChange
             {graphKit && (
                 <div className="flex items-start gap-3 border-t border-slate-200 pt-4 text-[13px] leading-normal text-pretty text-slate-600 sm:gap-3.5">
                     <MailMinusIcon aria-hidden className="mt-px h-[17px] w-[19px] shrink-0" strokeWidth={1.75} />
-                    <p>GraphKit can’t send email or launch campaigns.</p>
+                    <p>{info.client_id === "wmcid_graphkit_mailboxes"
+                        ? "Warmup sends email. This access doesn’t let GraphKit launch campaigns."
+                        : "GraphKit can’t send email or launch campaigns."}</p>
                 </div>
             )}
             {launchOption && (
