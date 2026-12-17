@@ -341,7 +341,8 @@ func (s *Service) ConnectDomain(ctx context.Context, orgID uuid.UUID, in Connect
 			return nil, errx.NewWithIdentifier(errx.Unprocessable, CodeCloudflareConnectRequired,
 				"The DNS for "+name+" is in Cloudflare. Connect your Cloudflare account and Warmbly adds the records there for you.")
 		}
-		return nil, itemsErr("Adding records by hand is no longer offered. Change the domain's nameservers, or connect the Cloudflare account that holds its DNS.")
+		return nil, errx.NewWithIdentifier(errx.Unprocessable, CodeConnectMethodUnavailable,
+			"Adding records by hand is no longer offered. Change the domain's nameservers, or connect the Cloudflare account that holds its DNS.")
 	}
 	gid := ""
 	if method == graphkit.ConnectionCloudflare {

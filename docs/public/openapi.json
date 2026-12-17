@@ -57442,7 +57442,7 @@
       "post": {
         "operationId": "store_connect_domain",
         "summary": "Connect a domain",
-        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. cloudflare has Warmbly write the records in the workspace's Cloudflare account (cloudflare_account_id) and is active at once; nameservers copies the records the domain serves today. manual (records added by hand) is no longer offered from 2026-12-17, for every client version with no transition window: 422 cloudflare_connect_required when the DNS is in Cloudflare, otherwise 400 store_items_invalid. Send nameservers or cloudflare instead. Domains connected that way before keep working. Scope MANAGE_STORE, org permission manage_emails.",
+        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. cloudflare has Warmbly write the records in the workspace's Cloudflare account (cloudflare_account_id) and is active at once; nameservers copies the records the domain serves today. manual (records added by hand) is no longer offered from 2026-12-17, for every client version with no transition window: 422 cloudflare_connect_required when the DNS is in Cloudflare, otherwise 422 connect_method_unavailable. Send nameservers or cloudflare instead. Domains connected that way before keep working. Scope MANAGE_STORE, org permission manage_emails.",
         "tags": [
           "store"
         ],
@@ -57559,7 +57559,7 @@
             }
           },
           "422": {
-            "description": "cloudflare_zone_missing: the Cloudflare account does not hold the domain or its token cannot edit it; cloudflare_connect_required: the domain's DNS is in Cloudflare, so connect it with the cloudflare method.",
+            "description": "cloudflare_zone_missing: the Cloudflare account does not hold the domain or its token cannot edit it; cloudflare_connect_required: the domain's DNS is in Cloudflare, so connect it with the cloudflare method; connect_method_unavailable: manual (records added by hand) is no longer offered, so send nameservers or cloudflare.",
             "content": {
               "application/json": {
                 "schema": {
