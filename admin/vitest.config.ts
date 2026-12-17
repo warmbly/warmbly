@@ -4,6 +4,8 @@ import path from "path";
 export default defineConfig({
     test: {
         environment: "jsdom",
+        // Let jsdom supply Web Storage instead of Node's file-backed globals.
+        execArgv: ["--no-experimental-webstorage"],
         globals: true,
         include: ["src/**/*.{test,spec}.{ts,tsx}"],
     },
