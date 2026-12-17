@@ -144,7 +144,9 @@ Verify `state` on return. Public clients must include `code_challenge` and `code
 
 ### 2. The user approves
 
-Warmbly shows the app, the workspace, the requested permissions and the destination of the code. A member can switch workspaces and review the permissions available there. The built-in GraphKit integration and apps featured in the [community directory](#publish-to-the-community-directory) are verified. Other apps carry an **Unverified app** notice. Approve only a connection you started yourself. Warmbly asks for confirmation if the member has not signed in or re-authenticated recently.
+Warmbly shows the app, the workspace, the requested permissions and the destination of the code. Under **Requested access**, select the permission count to see the exact OAuth scope names. Permissions outside your role appear under **Not included**. Switching workspaces refreshes the list for your role there.
+
+The built-in GraphKit integration and apps featured in the [community directory](#publish-to-the-community-directory) are verified. Other apps carry an **Unverified app** notice. Approve only a connection you started yourself. Warmbly asks for confirmation if you have not signed in or re-authenticated recently.
 
 The dashboard's `GET /oauth/authorize/details` response includes `organization_id` and `issuer`. An app that needs the complete permission set also has `requires_all_scopes: true`, so a role missing any requested permission cannot approve it.
 

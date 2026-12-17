@@ -159,6 +159,13 @@ test("copy the Warmbly server URL and review GraphKit access", async ({ page, pr
   await page.setViewportSize({ width: 1920, height: 1080 });
   await expect(approve).toBeInViewport();
   await proof.shot("graphkit-consent", { caption: "Review the workspace, access and return address before authorizing" });
+  await page.getByRole("button", { name: "6 permissions" }).click();
+  const permissions = page.getByRole("dialog", { name: "All 6 permissions" });
+  await expect(permissions.getByText("bulk_contacts", { exact: true })).toBeVisible();
+  await expect(permissions.getByText("webhooks", { exact: true })).toBeVisible();
+  await proof.shot("graphkit-permissions", { caption: "See the individual permissions behind each group" });
+  await permissions.getByRole("button", { name: "Close" }).click();
+  await expect(permissions).toBeHidden();
   if (process.env.QA_VIEWER_WORKSPACE) {
     const workspace = page.getByRole("button", { name: "Warmbly workspace" });
     await expect(workspace).toBeVisible();
