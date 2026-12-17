@@ -83,7 +83,7 @@ func (s *Service) monthlyMailboxes(ctx context.Context, orgID uuid.UUID) int64 {
 	for i := range boxes {
 		m := &boxes[i]
 		if m.Status == "active" || m.Status == "suspended" || m.Status == "provisioning" || (m.Status == "cancelling" && m.UnpaidCancel) {
-			total += int64(m.MonthlyRetailMicros)
+			total += int64(m.RenewalMicros())
 		}
 	}
 	return total

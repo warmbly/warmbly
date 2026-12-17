@@ -594,6 +594,9 @@ func (r *memRepo) UpsertMailbox(_ context.Context, m *models.StoreMailbox) (*mod
 			}
 			ex.Email, ex.Status, ex.FirstName, ex.LastName, ex.CancelsAt, ex.ConnectMethod = m.Email, m.Status, m.FirstName, m.LastName, m.CancelsAt, m.ConnectMethod
 			ex.IsAdmin = m.IsAdmin
+			if !m.CreatedAt.IsZero() && m.CreatedAt.Before(ex.CreatedAt) {
+				ex.CreatedAt = m.CreatedAt
+			}
 			if m.PeriodEnd != nil {
 				if !r.aligned[ex.ID] {
 					ex.PaidThrough = *m.PeriodEnd
@@ -609,7 +612,10 @@ func (r *memRepo) UpsertMailbox(_ context.Context, m *models.StoreMailbox) (*mod
 		}
 	}
 	n := cp(m)
-	n.ConnectState, n.CreatedAt = models.StoreConnectWaiting, r.now()
+	n.ConnectState = models.StoreConnectWaiting
+	if n.CreatedAt.IsZero() {
+		n.CreatedAt = r.now()
+	}
 	if m.PeriodEnd != nil {
 		n.PaidThrough = *m.PeriodEnd
 		r.aligned[n.ID] = true
@@ -1016,7 +1022,7 @@ func (r *memRepo) ReserveMailboxCharge(_ context.Context, orgID uuid.UUID, rows 
 	for i := range rows {
 		if m := r.mailbox(orgID, rows[i].ID); m != nil && m.PendingChargeKey == nil && m.PaidThrough.Equal(rows[i].PaidThrough) {
 			k := key
-			m.PendingChargeKey, m.PendingChargeMicros = &k, m.MonthlyRetailMicros
+			m.PendingChargeKey, m.PendingChargeMicros = &k, m.RenewalMicros()
 			r.attempted[m.ID] = r.now()
 			n++
 		}

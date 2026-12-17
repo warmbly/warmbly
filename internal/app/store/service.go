@@ -417,6 +417,9 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		out.NextBundle = s.nextBundle(ctx, acct)
 	}
 	if out.Metered {
+		if monthly > 0 {
+			out.AfterFirstYearIncreaseMicros = models.StoreMailboxIncreaseMicros
+		}
 		bal, card := s.balanceAndCard(ctx, orgID)
 		out.Balance = &BalanceView{BalanceMicros: bal, Card: card}
 	}

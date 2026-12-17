@@ -1,6 +1,8 @@
 // The site-wide FAQ, shared by /faq/ and the agent-facing text files.
 // Product answers follow CLAUDE.md and the docs; residency, SOC 2 and
 // billing answers are the company's own statements.
+import { mailboxPriceLadder } from './addons';
+
 export const faqGroups = [
   {
     id: 'warmup', title: 'Warmup',
@@ -24,7 +26,7 @@ export const faqGroups = [
   {
     id: 'mailboxes', title: 'Buying mailboxes',
     items: [
-      ['Can I buy mailboxes and domains inside Warmbly?', 'Yes, on any paid plan. Search for a domain, set the people the mailboxes send as, and pay. Warmbly registers the domain, publishes its MX, SPF, DKIM and DMARC records, creates Google Workspace or Microsoft 365 mailboxes and connects them with warmup on. Mailboxes are $3 each a month, $2.80 on Agency and $2.50 on Agency Pro, and domains are sold at cost.'],
+      ['Can I buy mailboxes and domains inside Warmbly?', `Yes, on any paid plan. Search for a domain, set the people the mailboxes send as, and pay. Warmbly registers the domain, publishes its MX, SPF, DKIM and DMARC records, creates Google Workspace or Microsoft 365 mailboxes and connects them with warmup on. Mailboxes are ${mailboxPriceLadder}. Domains are sold at cost.`],
       ['How long until purchased mailboxes are ready?', 'The domain and its records usually take a few minutes. Creating the mailboxes at Google or Microsoft can take from a few hours to a couple of days. The order page shows each step live and you get a notification when it is ready.'],
       ['Can I put mailboxes on a domain I already own?', 'Yes, and nothing is charged for the domain. Connect it through your Cloudflare account, by changing its nameservers, or by adding the DNS records yourself, then buy mailboxes on it.'],
       ['Can I take a purchased domain elsewhere?', 'Yes. Transfer out on the domain unlocks it and gives you its transfer code. Copy its mail records first, or cancel its mailboxes, because moving the registration does not move the mailboxes.'],

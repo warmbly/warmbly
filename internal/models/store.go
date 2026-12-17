@@ -115,6 +115,9 @@ type StoreDomain struct {
 	UpdatedAt        time.Time
 }
 
+// StoreMailboxIncreaseMicros is the monthly increase per purchased mailbox after its first year.
+const StoreMailboxIncreaseMicros = 2_000_000
+
 // StoreMailbox is a mailbox a workspace bought.
 type StoreMailbox struct {
 	ID                  uuid.UUID
@@ -128,7 +131,7 @@ type StoreMailbox struct {
 	FirstName           string
 	LastName            string
 	IsAdmin             bool
-	MonthlyRetailMicros Micro
+	MonthlyRetailMicros Micro // plan or provider-adjusted base, excluding the first-anniversary increase
 	PaidThrough         time.Time
 	// PeriodEnd is GraphKit's current_period_end: its next month is charged to the partner then.
 	PeriodEnd *time.Time
@@ -166,6 +169,19 @@ type StoreMailbox struct {
 	SignatureProviderAt *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+}
+
+// RenewalMicros prices the month starting at PaidThrough, even when collected in advance.
+func (m *StoreMailbox) RenewalMicros() Micro {
+	start := m.CreatedAt.UTC()
+	anniversary := start.AddDate(1, 0, 0)
+	if anniversary.Month() != start.Month() { // February 29 renews on February 28.
+		anniversary = anniversary.AddDate(0, 0, -1)
+	}
+	if m.MonthlyRetailMicros <= 0 || start.IsZero() || m.PaidThrough.Before(anniversary) {
+		return m.MonthlyRetailMicros
+	}
+	return m.MonthlyRetailMicros + StoreMailboxIncreaseMicros
 }
 
 // StorePhotoKeyPrefix is where uploaded mailbox photos live: store-photos/<organization id>/<photo id>.jpg, never served publicly.
@@ -238,9 +254,10 @@ type StoreAdminCounts struct {
 
 // StoreLiveMailboxes is how many live purchased mailboxes one provider has and what they bill a month.
 type StoreLiveMailboxes struct {
-	Provider      string
-	Count         int
-	MonthlyMicros Micro
+	Provider       string
+	Count          int
+	AfterFirstYear int
+	MonthlyMicros  Micro
 }
 
 // StoreOrgSummary is one workspace's purchased infrastructure, for an agency's overview.

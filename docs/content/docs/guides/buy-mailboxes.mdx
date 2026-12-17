@@ -1,6 +1,6 @@
 ---
 title: Buy mailboxes
-description: "Buy domains and Google Workspace or Microsoft 365 mailboxes inside Warmbly. Domains at cost, mailboxes from $2.50 to $3 a month by plan, set up and connected for you with warmup on."
+description: "Buy domains and Google Workspace or Microsoft 365 mailboxes inside Warmbly. Domains at cost. Mailboxes cost $2.50 to $3 a month by plan for the first year, then $2 more per month."
 ---
 
 Buy new sending domains and Google Workspace or Microsoft 365 mailboxes on them without leaving Warmbly, or put new mailboxes on a domain you already own. Warmbly registers the domain, publishes its mail records, creates the mailboxes and connects them to your workspace with warmup on.
@@ -46,7 +46,7 @@ The summary turns into the setup as it happens. The new mailboxes appear on **Ma
 ## Good to know
 
 - Buying needs a Warmbly plan. Without one, the buy page offers the plans instead of the checkout. See [billing](./billing.mdx).
-- Domains are sold at cost. Mailboxes are $3 per mailbox per month, Google or Microsoft alike, $2.80 on the Agency plan and $2.50 on Agency Pro.
+- Domains are sold at cost. Google and Microsoft mailboxes each cost $3/month in the first year, $2.80 on Agency and $2.50 on Agency Pro. After the first year, each mailbox costs an extra $2/month.
 - If a provider cannot take new mailboxes when you order, the order fails before anything is charged, or is refunded in full if it was already charged, and you can order those mailboxes from the other provider.
 - New mailbox orders can be paused for a short while. The buy page says so up front, and you can still buy domains on their own until mailboxes are available again. When only one provider is paused, the provider picker shows it greyed out with "Paused for now, back soon", and the other one stays available.
 - Some domain endings register for at least two years, such as `.ai`. The price shown covers that whole first term.
@@ -71,12 +71,12 @@ The summary turns into the setup as it happens. The new mailboxes appear on **Ma
 | Item | Price | When you pay |
 |------|-------|--------------|
 | A domain | At cost, the price shown in search | Its first term when you order, then each yearly renewal |
-| A Google Workspace mailbox | $3 per month, $2.80 on Agency, $2.50 on Agency Pro | The first month when you order, then monthly |
-| A Microsoft 365 mailbox | $3 per month, $2.80 on Agency, $2.50 on Agency Pro | The first month when you order, then monthly |
+| A Google Workspace mailbox | $3/month in year one, then $5. Agency pays $2.80 then $4.80. Agency Pro pays $2.50 then $4.50 | The first month when you order, then monthly |
+| A Microsoft 365 mailbox | $3/month in year one, then $5. Agency pays $2.80 then $4.80. Agency Pro pays $2.50 then $4.50 | The first month when you order, then monthly |
 
-A mailbox is priced by the plan the workspace is on, and a client workspace of an agency pays its agency's rate. When the plan changes, mailboxes you already have move to the new plan's price from their next month, and a notice tells you when that happens.
+A client workspace pays its agency's rate. When you change plans, your mailboxes move to the new plan's rate at their next renewal. Each mailbox keeps its original purchase date.
 
-The summary shows what is due today and what you pay each month after it, line by line. It is priced again as you change the order, and each price is held for 15 minutes, so what you see is what you are charged. Domain prices are set by the registries and change from time to time; if one changed before you paid, Warmbly shows the new total and asks you to confirm it, and nothing is charged until you do.
+Checkout and the saved order show the monthly mailbox total for the first year and the total after that. For example, three mailboxes at $3 each cost $9/month in year one and $15/month from year two. Only the first month and any domains are due today. It is priced again as you change the order, and each price is held for 15 minutes, so what you see is what you are charged. Domain prices are set by the registries and change from time to time; if one changed before you paid, Warmbly shows the new total and asks you to confirm it, and nothing is charged until you do.
 
 A domain is registered for its extension's shortest term, which is one year for most and two for some, such as `.ai`. Search shows the term next to the price, the price covers the whole term, and the renewal price is per year after it. Privacy is turned on wherever the extension allows it, so your contact details are not published in the public registration record. Premium names, which a registry prices above its standard rate, are not offered.
 
@@ -339,7 +339,7 @@ A domain bought here also gets its open and click [tracking host](./sending-doma
 
 Purchased domains are listed on the **Purchased** tab of **Domains**: each with its expiry date, an **Auto-renew** switch, **Renew now**, its forwarding URL and its DNS records. Domains you connected are listed there too, marked as renewed at their registrar, with their connection status in place of the renewal controls.
 
-A purchased mailbox has a **Subscription** card in its drawer, with its monthly price, the date it is paid through, and the button to cancel or resume it. While it is live, its **Danger zone** offers **Cancel subscription** in place of **Disconnect**, and its row menu on **Mailboxes** shows **Cancel subscription** too, which opens the drawer there.
+A purchased mailbox has a **Subscription** card in its drawer, with its next renewal price, the price after year one, the date it is paid through, and the button to cancel or resume it. While it is live, its **Danger zone** offers **Cancel subscription** in place of **Disconnect**, and its row menu on **Mailboxes** shows **Cancel subscription** too, which opens the drawer there.
 
 ### DNS records
 
@@ -365,7 +365,7 @@ If another registrar asks to take a domain you bought here, members with **Manag
 
 Every purchase is kept as an order. Open **Orders** from the header of **Mailboxes**, from the **Add account** menu there, from the store, or from the **Purchased** tab of **Domains** to see them all, newest first, at `/app/emails/buy/orders`. Each order shows its status (being charged, setting up, completed, partly failed or failed), what it contained, what was charged and anything refunded to the balance.
 
-Open an order to see its lines one by one, the charge and each refund. An order that is still setting up shows the same live setup track you saw after paying, so you can follow it from here or share the link with a teammate. The track updates as each step lands, and keeps moving every couple of seconds even when the live connection to Warmbly is interrupted. Members with **Manage mailboxes** can see orders.
+Open an order to see the charge, refunds and both monthly mailbox totals. An order that is still setting up shows the same live setup track you saw after paying, so you can follow it from here or share the link with a teammate. The track updates as each step lands, and keeps moving every couple of seconds even when the live connection to Warmbly is interrupted. Members with **Manage mailboxes** can see orders.
 
 </Fold>
 
@@ -394,11 +394,13 @@ Renewal and payment notices go to members with **Manage billing**, as billing al
 
 ## Mailbox billing
 
+The first renewal whose service period starts on or after a mailbox's first anniversary costs **$2 more per month**. This increase applies once. It stays at $2 in later years. If you buy another mailbox later, it gets its own first year at the lower rate. The same rule applies when your workspace pays a few days in advance. The service period determines the price.
+
 A mailbox's first month is paid when you buy it. After that, every mailbox in the workspace is billed together once a month, on the workspace's billing day: the day of the month you bought your first mailbox (the 28th for a first purchase on the 29th, 30th or 31st). Each month's charge is made a few days before the billing day (5 by default) and covers every mailbox whose next month starts before the following billing day, so mailboxes bought on different days still mean one charge a month, as one line such as "Mailboxes · 12 × $3.00 · Dec 2026". A mailbox's next month is always paid before it starts. The **Subscription** card shows the date it is paid through and the date of the next charge.
 
 The charge comes out of the workspace balance; when the balance falls short, your saved card tops it up, by at least $10, with nobody needing to be there.
 
-If the provider raises a mailbox's price, Warmbly tells you before the month at the new price, and that month is charged at it. A mailbox whose price was raised this way keeps its own price when your plan changes.
+If the provider changes its base price separately, Warmbly tells you before the month at the new price, and that month is charged at it. A mailbox whose price was raised this way keeps its own price when your plan changes.
 
 [Social accounts](./social.mdx#pricing) Warmbly bills, on any channel, are collected in the same monthly charge, on the same billing day, named on the same line, such as "Mailboxes · 12 × $3.00 · Dec 2026 + Social accounts · 2 × $49.00 · Dec 2026". The billing day comes from your first purchased mailbox or first social account, whichever came first.
 

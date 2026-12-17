@@ -13,6 +13,7 @@ import { fmtMonthly } from "@/lib/buy/money";
 import { storeErrorMessage } from "@/lib/buy/errors";
 import { shortDate as day, storeMailboxEnded } from "@/lib/buy/purchased";
 import PhotoPicker from "./PhotoPicker";
+import { MailboxRateNote } from "./MailboxRenewals";
 import { PressButton } from "./Press";
 import StorePaused from "./StorePaused";
 import { useCancelAtPeriodEnd, usePurchasedMailbox, useStorePausedStatus } from "./usePurchasedMailbox";
@@ -44,7 +45,7 @@ function Card({ m }: { m: StoreMailbox }) {
 
     const askResume = () =>
         confirm.show(
-            `Keep ${m.email}? It renews for ${fmtMonthly(m.monthly_micros)} on ${ends ?? "its renewal date"} as before.`,
+            `Keep ${m.email}? It renews for ${fmtMonthly(m.monthly_micros)} on ${ends ?? "its renewal date"}.`,
             async () => {
                 try {
                     await resume.mutateAsync(m.id);
@@ -79,6 +80,7 @@ function Card({ m }: { m: StoreMailbox }) {
                             ? "Bought through Warmbly. No longer billed."
                             : `Bought through Warmbly. ${paid ? `Paid through ${paid}. ` : ""}${nextCharge && !m.cancels_at ? `Next charge ${nextCharge} with your other mailboxes.` : "Billed monthly with your other mailboxes."}`}
                     </div>
+                    {!ended && <MailboxRateNote mailbox={m} />}
                 </div>
             </div>
             {m.paused && !ended && (

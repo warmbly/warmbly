@@ -53,8 +53,9 @@ type TLDPrice struct {
 
 // MailboxPrice is the partner's monthly price for a provider.
 type MailboxPrice struct {
-	Provider      string `json:"provider"`
-	MonthlyMicros int64  `json:"monthly_micros"`
+	Provider                     string `json:"provider"`
+	MonthlyMicros                int64  `json:"monthly_micros"`
+	AfterFirstYearIncreaseMicros int64  `json:"after_first_year_increase_micros"`
 	// Scheduled is the next announced price, applied from its effective date.
 	Scheduled *ScheduledPrice `json:"scheduled"`
 	// OrdersPaused is set while GraphKit takes no new mailboxes of this provider on live keys.
@@ -556,6 +557,9 @@ type Mailbox struct {
 	IsAdmin       bool    `json:"is_admin"`
 	PhotoURL      *string `json:"photo_url"`
 	MonthlyMicros int64   `json:"monthly_micros"`
+	// Both monthly prices include the corresponding first-anniversary surcharge.
+	MonthlySurchargeMicros    int64 `json:"monthly_surcharge_micros"`
+	NextPeriodSurchargeMicros int64 `json:"next_period_surcharge_micros"`
 	// NextPeriodMonthlyMicros is the price of the period starting at CurrentPeriodEnd; nil unless active or suspended.
 	NextPeriodMonthlyMicros *int64     `json:"next_period_monthly_micros"`
 	CurrentPeriodEnd        *time.Time `json:"current_period_end"`

@@ -3,7 +3,7 @@ import ScaledStage from '../../ScaledStage.astro';
 import Glyph from '../Glyph.astro';
 import Ico from '../social/Ico.astro';
 import { WINDOW, FLOAT, EYEBROW } from '../../../lib/scene';
-import { MAILBOX_PRICE } from '../../../lib/addons';
+import { MAILBOX_INCREASE, MAILBOX_PRICE } from '../../../lib/addons';
 
 /**
  * The buy page (web/src/app/app/emails/buy/page.tsx): domain search, the
@@ -129,7 +129,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
         <span class={EYEBROW}>Due today</span>
         <span class="text-[26px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-slate-900">{usd(due)}</span>
       </div>
-      <div class="mt-2 text-[11.5px] text-slate-500">Then ${monthly}/mo, from your balance</div>
+      <div class="mt-2 text-[11.5px] text-slate-500">Mailboxes ${monthly}/mo in year one, then ${monthly + order.length * perDomain * MAILBOX_INCREASE}/mo (+${MAILBOX_INCREASE}/mo each).</div>
       <div class="mt-1.5 flex items-center justify-between text-[11.5px] text-slate-500"><span>Balance</span><span class="tabular-nums text-slate-700">{usd(balance)} → {usd(balance - due)}</span></div>
     </div>
     <div class="px-4 pb-4 pt-3.5">

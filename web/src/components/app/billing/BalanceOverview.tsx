@@ -30,7 +30,12 @@ export default function BalanceOverview({
         <div className={cn("grid grid-cols-1 gap-3", storeOn && "lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]")}>
             <BalanceCard b={b} canBuy={canBuy} onAddFunds={onAddFunds} onPaymentMethod={onPaymentMethod} />
             {storeOn && status && (
-                <RatesPanel monthlyMicros={status.mailbox_monthly_micros} atCost={status.domain_markup === "at_cost"} billingDay={b.burn?.billing_day ?? status.billing_day ?? null} />
+                <RatesPanel
+                    monthlyMicros={status.mailbox_monthly_micros}
+                    increase={status.after_first_year_increase_micros}
+                    atCost={status.domain_markup === "at_cost"}
+                    billingDay={b.burn?.billing_day ?? status.billing_day ?? null}
+                />
             )}
         </div>
     );
@@ -189,7 +194,7 @@ function NoticeButton({ onClick, children }: { onClick: () => void; children: Re
     );
 }
 
-function RatesPanel({ monthlyMicros, atCost, billingDay }: { monthlyMicros: number; atCost: boolean; billingDay: number | null }) {
+function RatesPanel({ monthlyMicros, increase, atCost, billingDay }: { monthlyMicros: number; increase?: number; atCost: boolean; billingDay: number | null }) {
     const rows: { icon: React.ReactNode; label: string; value: string }[] = [
         { icon: <ProviderLogo id="google" size="sm" />, label: "Google mailbox", value: fmtMonthly(monthlyMicros) },
         { icon: <ProviderLogo id="microsoft" size="sm" />, label: "Microsoft mailbox", value: fmtMonthly(monthlyMicros) },
@@ -216,6 +221,7 @@ function RatesPanel({ monthlyMicros, atCost, billingDay }: { monthlyMicros: numb
                 ))}
             </ul>
             <p className="mt-2 text-[11.5px] text-slate-500 leading-relaxed">
+                {!!increase && `After the first year, each mailbox costs ${fmtMonthly(monthlyMicros + increase)} (+${fmtMonthly(increase)}). `}
                 {billingDay
                     ? `Paid from your balance on your monthly billing day, the ${ordinal(billingDay)}.`
                     : "Paid from your balance on your monthly billing day, set by your first mailbox."}
