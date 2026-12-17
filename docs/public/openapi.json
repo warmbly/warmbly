@@ -12034,6 +12034,105 @@
         }
       }
     },
+    "/unibox/{id}/attachments/{attachmentId}": {
+      "get": {
+        "operationId": "unibox_attachment_download",
+        "summary": "Download a file of a message",
+        "description": "The content of one available file of a message, always as a download. The message's read state does not change.",
+        "tags": [
+          "unibox"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "UUID of the message.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "attachmentId",
+            "in": "path",
+            "required": true,
+            "description": "The file's id in the message's attachments.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message id or no organization selected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope/permission, or organization lacks unified-inbox access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Message or file not found, or the file was left in the mailbox.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/crm/pipelines": {
       "get": {
         "operationId": "crm_list_pipelines",
@@ -70963,6 +71062,32 @@
           "body_truncated": {
             "type": "boolean",
             "description": "True when the stored body could not be read, so body_plain holds only the preview snippet."
+          },
+          "attachments": {
+            "type": "array",
+            "description": "Files that came with a message synced from an IMAP mailbox.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "mime_type": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer",
+                  "description": "In bytes; an estimate when available is false."
+                },
+                "available": {
+                  "type": "boolean",
+                  "description": "False when the file was left in the mailbox and cannot be downloaded."
+                }
+              }
+            }
           }
         }
       },

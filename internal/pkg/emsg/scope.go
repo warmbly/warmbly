@@ -24,3 +24,7 @@ func DispatchScope(task, mailbox, worker uuid.UUID) []byte {
 func MailboxScope(mailbox, message uuid.UUID) []byte {
 	return []byte(fmt.Sprintf("mailbox/v1/%s/%s", mailbox, message))
 }
+
+func FileScope(mailbox, message uuid.UUID, file string) []byte {
+	return []byte(fmt.Sprintf("file/v1/%s/%s/%s", mailbox, message, file))
+}

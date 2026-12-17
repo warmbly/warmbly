@@ -65,6 +65,7 @@ New installations store plain text and HTML in Postgres, encrypted under the wor
 
 - `outbound_message_bodies` holds one payload per send reservation. Warmbly removes the payload when the attempt settles or the reservation ends. An uncertain outcome keeps its payload through reconciliation.
 - `mailbox_message_bodies` holds each synchronized copy separately from the inbox preview and searchable text. The backend saves it with the provider mapping and delivery event in one transaction. Finishing delivery leaves the original available for reading and forwarding. Removing an inbox row deletes its Postgres body unless delivery or verification can still replay it. Hidden and ignored copies remain protected during delivery and verification retries. The retention sweep removes unfiled originals after the mailbox's warmup mail retention period and the last pending retry.
+- With [`MAILBOX_ATTACHMENTS_MAX_MB`](./configuration.mdx#mailbox-sync) set, `users/<user>/emails/<mailbox>/<message>/files/` in the blob store holds the files of received mail, encrypted. They stay until the mailbox is deleted.
 
 Back up the database, keys and blob store together, even after switching. New Postgres bodies have no duplicate in the blob store. A [workspace archive](../guides/workspace-export-import.mdx) can carry visible Postgres originals in the Inbox group when you include credentials and supply an export passphrase. Pending delivery, hidden warmup copies, live dispatches and the copy queue stay on the source instance.
 

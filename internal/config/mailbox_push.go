@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,6 +36,13 @@ const (
 func ImapIdleEnabled() bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("IMAP_IDLE")))
 	return v != "false" && v != "0" && v != "off"
+}
+
+// MailboxAttachmentsMaxBytes is how many bytes of attached files a worker keeps
+// per received message. Zero, the default, lists them without keeping any.
+func MailboxAttachmentsMaxBytes() int64 {
+	mb, _ := strconv.ParseInt(strings.TrimSpace(os.Getenv("MAILBOX_ATTACHMENTS_MAX_MB")), 10, 64)
+	return min(max(mb, 0), 25) << 20
 }
 
 // GraphPushEnabled reports whether Outlook mailboxes subscribe to Graph change

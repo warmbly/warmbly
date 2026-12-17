@@ -1410,6 +1410,7 @@ func Run(
 				// Keep /:id last — gin treats it as a catch-all so any
 				// fixed-name routes (above) must register first.
 				unibox.GET("/:id", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxEmail)
+				unibox.GET("/:id/attachments/:attachmentId", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.DownloadUniboxAttachment)
 			}
 
 			// API key management. JWT users need PermManageAPIKeys; API keys

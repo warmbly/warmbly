@@ -893,6 +893,12 @@ var table = []Entry{
 		Resolve:    envOr("IMAP_IDLE", "true"),
 	},
 	{
+		Key: "MAILBOX_ATTACHMENTS_MAX_MB", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "How many megabytes of attached files a worker keeps per message an IMAP mailbox receives, up to 25, so they can be downloaded. 0 lists files and leaves them in the mailbox.",
+		DocsAnchor: docsMailboxSync,
+		Resolve:    envOr("MAILBOX_ATTACHMENTS_MAX_MB", "0"),
+	},
+	{
 		Key: "GRAPH_PUSH", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "Outlook mailboxes subscribe to Microsoft Graph change notifications at the backend's public HTTPS URL instead of only polling.",
 		DocsAnchor: docsMailboxSync,

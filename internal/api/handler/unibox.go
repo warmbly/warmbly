@@ -12,6 +12,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/emailsend"
 	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/infrastructure/storage"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 )
@@ -335,6 +336,34 @@ func (h *Handler) GetUniboxEmail(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, resp)
+}
+
+// DownloadUniboxAttachment serves one file of a message. It is whatever the
+// sender attached, so it is only ever handed over as a download.
+func (h *Handler) DownloadUniboxAttachment(c *gin.Context) {
+	orgID := middleware.GetOrganizationID(c)
+	id, err := uuid.Parse(c.Param("id"))
+	if orgID == nil || err != nil {
+		errx.Handle(c, errx.ErrUser)
+		return
+	}
+	if !h.gateUnibox(c) {
+		return
+	}
+	if xerr := h.uniboxMessagesAllowed(c, *orgID, []uuid.UUID{id}, nil); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	file, xerr := h.UniboxService.GetFile(c.Request.Context(), *orgID, id, c.Param("attachmentId"))
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Header("Content-Disposition", storage.DownloadDisposition(file.Filename))
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'none'")
+	c.Data(http.StatusOK, storage.DownloadType(file.MimeType), file.Content)
 }
 
 func (h *Handler) GetUniboxThread(c *gin.Context) {

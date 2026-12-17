@@ -207,7 +207,7 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	}
 	durable, ok := w.EmailMessageMapRepository.(repository.ArrivalAdmission)
 	pending := &repository.PendingArrival{Arrival: arrival, Bounce: bounce, Complaint: complaint}
-	body := &repository.ArrivalBody{Plain: []byte(capBody(msg.BodyPlain)), HTML: []byte(capBody(msg.BodyHTML))}
+	body := &repository.ArrivalBody{Plain: []byte(capBody(msg.BodyPlain)), HTML: []byte(capBody(msg.BodyHTML)), Files: w.storeFiles(ctx, data.ID, msg.Files)}
 	// A heartbeat can change the store between arrivals, never halfway through one.
 	postgresBodies := w.usePostgresBodies != nil && w.usePostgresBodies()
 	if postgresBodies {
@@ -220,7 +220,7 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	// A pre-switch backend can still confirm a blob-backed arrival through v1.
 	if !postgresBodies || errors.Is(err, repository.ErrArrivalOutboxUnsupported) {
 		pending.Body = nil
-		if err := w.StoreBody(ctx, data.ID, &emsg.EmailBlob{PlainText: body.Plain, HTMLBody: body.HTML}); err != nil {
+		if err := w.StoreBody(ctx, data.ID, &emsg.EmailBlob{PlainText: body.Plain, HTMLBody: body.HTML, ReceivedFiles: body.Files}); err != nil {
 			return err
 		}
 		if ok {

@@ -104,6 +104,18 @@ func (r *MessageBodyRepository) MailboxBody(ctx context.Context, org, mailbox, m
 	return emsg.DecodeBinary(bytes.NewReader(plain))
 }
 
+// OpenFile unseals a file a worker stored beside a mailbox body.
+func (r *MessageBodyRepository) OpenFile(ctx context.Context, org, mailbox, message uuid.UUID, file string, sealed []byte) ([]byte, error) {
+	if r.keys == nil {
+		return nil, errors.New("mailbox file decryption unavailable")
+	}
+	key, err := r.keys.Cipher(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	return key.OpenBytes(sealed, emsg.FileScope(mailbox, message, file))
+}
+
 func sentMessageDigest(raw string) []byte {
 	id := strings.Trim(strings.TrimSpace(raw), "<>")
 	if id == "" {

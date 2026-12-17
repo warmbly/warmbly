@@ -551,9 +551,27 @@ Returns a single message by its UUID, including the full envelope and body. Auth
   "internal_date": "2026-06-11T14:22:09Z",
   "mod_seq": 90210,
   "body_plain": "Thanks for the details...",
-  "body_html": "<p>Thanks for the details...</p>"
+  "body_html": "<p>Thanks for the details...</p>",
+  "attachments": [
+    {"id": "2", "filename": "pricing.pdf", "mime_type": "application/pdf", "size": 48213, "available": true}
+  ]
 }
 ```
+
+`attachments` lists the files that came with a message synced from an IMAP mailbox. It is empty for Gmail and Outlook mailboxes, and for mail synced before files were listed. A file is `available` when the instance [keeps a copy](../../development/configuration.mdx#mailbox-sync). Otherwise it is only in the mailbox, and `size` is an estimate.
+
+## Download a file of a message
+
+`GET /unibox/:id/attachments/:attachmentId`
+
+Returns the content of one `available` file, always as a download. The message's read state does not change. Auth: **Scope** `READ_UNIBOX` · **Org permission** `access_unibox`.
+
+| Parameter | In | Type | Description |
+| --- | --- | --- | --- |
+| `id` | path | string | UUID of the message. |
+| `attachmentId` | path | string | The file's `id` in the message's `attachments`. |
+
+`404` when the file does not exist or was left in the mailbox.
 
 ## Errors
 

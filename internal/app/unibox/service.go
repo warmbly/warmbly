@@ -93,6 +93,8 @@ type UniboxService interface {
 	ThreadGrounding(ctx context.Context, orgID uuid.UUID, threadID string, limit int) ([]models.MessageGrounding, *errx.Error)
 	AddressGrounding(ctx context.Context, orgID uuid.UUID, address string, limit int) ([]models.MessageGrounding, *errx.Error)
 
+	GetFile(ctx context.Context, orgID, id uuid.UUID, fileID string) (*models.ReceivedFile, *errx.Error)
+
 	// StartBodyTextBackfill fills in the searchable text of messages stored
 	// before bodies were indexed. Runs until the archive is caught up, then
 	// returns; blocking, so callers run it in a goroutine.
