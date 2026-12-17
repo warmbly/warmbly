@@ -341,6 +341,8 @@ func (h *Handler) GetUniboxEmail(c *gin.Context) {
 // DownloadUniboxAttachment serves one file of a message. It is whatever the
 // sender attached, so it is only ever handed over as a download.
 func (h *Handler) DownloadUniboxAttachment(c *gin.Context) {
+	defer boundUniboxRead(c)()
+
 	orgID := middleware.GetOrganizationID(c)
 	id, err := uuid.Parse(c.Param("id"))
 	if orgID == nil || err != nil {

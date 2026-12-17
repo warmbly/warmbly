@@ -558,7 +558,7 @@ Returns a single message by its UUID, including the full envelope and body. Auth
 }
 ```
 
-`attachments` lists the files that came with a message synced from an IMAP mailbox. It is empty for Gmail and Outlook mailboxes, and for mail synced before files were listed. A file is `available` when the instance [keeps a copy](../../development/configuration.mdx#mailbox-sync). Otherwise it is only in the mailbox, and `size` is an estimate.
+`attachments` lists the files that came with a message synced from an IMAP mailbox, up to 20. Any beyond that are left out. It is empty for Gmail and Outlook mailboxes, and for mail synced before files were listed. A file is `available` when the instance [keeps a copy](../../development/configuration.mdx#mailbox-sync). Otherwise it is only in the mailbox, and `size` is an estimate.
 
 ## Download a file of a message
 

@@ -208,6 +208,7 @@ func Run(
 		node.PUT("/email-message-map", h.InternalPutEmailMessageMap)
 		node.POST("/email-message-map/arrival", h.InternalAdmitEmailArrival)
 		node.POST("/email-message-map/arrival/body", h.InternalAdmitEmailArrivalWithBody)
+		node.POST("/email-message-map/arrival/body/files", h.InternalAdmitEmailArrivalWithBody)
 		node.POST("/email-message-map/retire-body", h.InternalRetireWarmupBody)
 		node.DELETE("/email-message-map", h.InternalDeleteEmailMessageMap)
 

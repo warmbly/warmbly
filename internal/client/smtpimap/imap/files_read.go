@@ -1,8 +1,12 @@
 package imap
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/base64"
+	"io"
 	"mime"
+	"mime/quotedprintable"
 	"strings"
 
 	"github.com/emersion/go-imap/v2"
@@ -37,21 +41,28 @@ func fetchFiles(c *imapclient.Client, uid imap.UID, bs imap.BodyStructure, budge
 			return true
 		}
 		file := models.ReceivedFile{ID: partKey(path), Filename: name, MimeType: mediaType, Size: int64(single.Size)}
-		if strings.EqualFold(single.Encoding, "base64") {
+		least := file.Size
+		switch strings.ToLower(single.Encoding) {
+		case "base64":
 			// 57 bytes travel as a 76-character line and its CRLF.
 			file.Size = file.Size * 57 / 78
+			least = file.Size
+		case "quoted-printable":
+			// At worst, 25 bytes do.
+			least = file.Size * 25 / 78
 		}
-		if file.Size > 0 && file.Size <= budget {
+		if budget > 0 && file.Size > 0 && least <= budget {
 			// No encoding reaches four times the content, so a part cut here decodes past the budget.
 			raw, err := fetchSections(c, uid, []*imap.FetchItemBodySection{{
 				Peek:    true,
 				Part:    append([]int(nil), path...),
 				Partial: &imap.SectionPartial{Offset: 0, Size: 4 * budget},
 			}})
-			content := decodeTransferEncoding(raw[file.ID], single.Encoding)
 			if err != nil {
 				log.Warn().Err(err).Uint32("uid", uint32(uid)).Msg("imap: attached file could not be read; listing it without its content")
 				budget = 0
+			} else if content, derr := decodeFile(raw[file.ID], single.Encoding); derr != nil {
+				log.Warn().Err(derr).Uint32("uid", uint32(uid)).Msg("imap: attached file could not be decoded; listing it without its content")
 			} else if size := int64(len(content)); size > 0 && size <= budget {
 				file.Content, file.Size = content, size
 				budget -= size
@@ -61,6 +72,20 @@ func fetchFiles(c *imapclient.Client, uid imap.UID, bs imap.BodyStructure, budge
 		return true
 	})
 	return files
+}
+
+// decodeFile reverses a file's transfer encoding. Unlike a body, a file that
+// only decodes in part is no use, so any error counts.
+func decodeFile(raw []byte, encoding string) ([]byte, error) {
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "quoted-printable":
+		return io.ReadAll(quotedprintable.NewReader(bytes.NewReader(raw)))
+	case "base64":
+		// Some senders leave the padding out.
+		return base64.RawStdEncoding.DecodeString(strings.TrimRight(string(stripWhitespace(raw)), "="))
+	default:
+		return raw, nil
+	}
 }
 
 // partFilename is the sender's name for a part, bounded. Re-parsing the

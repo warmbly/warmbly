@@ -807,6 +807,8 @@ How quickly a worker sees new mail. Every mailbox gets a full check of all its f
 | `GMAIL_PUSH_SUBSCRIPTION` | Read by the consumer. A pull subscription on that topic, `projects/<project>/subscriptions/<id>`, it reads notifications from instead of a push subscription. Needs no public endpoint | unset | yes |
 | `GOOGLE_APPLICATION_CREDENTIALS_JSON` | Read by the consumer for Gmail push: a Google service account key (JSON) holding **Pub/Sub Subscriber** on the subscription. Unset uses Application Default Credentials. The backend reads the same variable for Cloud Tasks callbacks when `TASKS_PROVIDER=gcloud` | unset | yes |
 
+**Received files and v0.9.28.** Upgrade the backend before the workers. A worker that reaches a v0.9.28 backend stores the body of a message with files in the blob store, list included. The list shows once the backend is upgraded. After a rollback to v0.9.28, messages with files stay readable, without their list. A workspace archive exported from that rollback with such a message in it is refused by v0.9.28: import it on a newer release.
+
 ## Integrations
 
 | Variable | What it does | Default |
