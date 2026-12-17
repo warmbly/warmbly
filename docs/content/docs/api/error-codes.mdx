@@ -1393,7 +1393,7 @@ Returned when validation fails on the request data.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `recharge_too_small` | 422 | `amount_usd` is not more than `threshold_usd`, so a reload would not lift the balance back above the point that triggers it |
+| `recharge_too_small` | 422 | Set `amount_usd` to at least $10 to enable automatic reload. It can be less than or equal to `threshold_usd`. |
 | `monthly_limit_too_small` | 422 | `monthly_limit_usd` is below one reload (`amount_usd`) or above $50,000 |
 
 ### 500 Internal Server Error

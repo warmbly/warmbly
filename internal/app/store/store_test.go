@@ -142,7 +142,7 @@ func newHarness(t *testing.T) *harness {
 		notes: &memNotifier{}, org: uuid.New(), user: uuid.New()}
 	h.fake.SetClock(h.clock.now)
 	h.repo.now = h.clock.now
-	h.cards = &memCards{credits: h.credits}
+	h.cards = &memCards{credits: h.credits, repo: h.repo}
 	h.s = New(Deps{API: h.fake, Repo: h.repo, Credits: h.credits, Cards: h.cards, Retail: h.retail,
 		Delegator: h.delegator, Notifier: h.notes, Now: h.clock.now})
 	ctx := context.Background()

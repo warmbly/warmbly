@@ -66,12 +66,12 @@ function BalanceCard({ b, canBuy, onAddFunds, onPaymentMethod }: { b: Balance; c
         <section aria-label="Balance" className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
                 <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Balance</span>
                         {alert && (
                             <span className={cn("inline-flex items-center gap-1 text-[10.5px] font-medium", alert === "out" ? "text-red-600" : "text-amber-600")}>
                                 <span className={cn("size-1.5 rounded-full", alert === "out" ? "bg-red-500" : "bg-amber-500")} />
-                                {alert === "out" ? "Used up, AI is paused" : reloadCovers(b) ? "Low, tops up automatically" : "Running low"}
+                                {alert === "out" ? "Used up, AI is paused" : ar?.store_managed ? "Low mailbox funds" : reloadCovers(b) ? "Low, tops up automatically" : "Running low"}
                             </span>
                         )}
                     </div>
@@ -136,9 +136,11 @@ function BalanceCard({ b, canBuy, onAddFunds, onPaymentMethod }: { b: Balance; c
                     <p className="flex items-center gap-1.5 text-[11.5px] text-slate-500">
                         <RefreshCwIcon className="w-3 h-3 text-slate-400 shrink-0" />
                         <span className="min-w-0">
-                            {ar.enabled
-                                ? `Auto top-up adds ${fmtUsdTrim(ar.amount_usd)} (charged ${fmtUsd(topUpCharge(ar.amount_usd).totalUsd)} with the 3% processing fee) when the balance drops below ${fmtUsd(ar.threshold_usd)}, up to ${fmtUsdTrim(ar.monthly_limit_usd)} a month.`
-                                : "Auto top-up is off."}{" "}
+                            {!ar.enabled
+                                ? "Auto top-up is off."
+                                : ar.store_managed || ar.amount_usd < ar.threshold_usd
+                                  ? `When ${ar.store_managed ? "your added funds fall" : "your balance falls"} below ${fmtUsd(ar.threshold_usd)}, auto top-up adds at least ${fmtUsdTrim(ar.amount_usd)} to cover the shortfall, up to ${fmtUsdTrim(ar.monthly_limit_usd)} a month. A 3% processing fee applies.`
+                                  : `Auto top-up adds ${fmtUsdTrim(ar.amount_usd)} (charged ${fmtUsd(topUpCharge(ar.amount_usd).totalUsd)} with the 3% processing fee) when the balance drops below ${fmtUsd(ar.threshold_usd)}, up to ${fmtUsdTrim(ar.monthly_limit_usd)} a month.`}{" "}
                             {(ar.enabled || canBuy) && (
                                 <button type="button" onClick={() => onAddFunds("auto")} className="font-medium text-sky-700 hover:text-sky-900 transition-colors">
                                     {ar.enabled ? "Change" : "Turn on"}
