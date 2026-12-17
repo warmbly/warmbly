@@ -16,9 +16,6 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 )
 
-// maxFileParts bounds how many files one message lists.
-const maxFileParts = 20
-
 // fetchFiles lists the files of a message and reads those that fit in budget
 // bytes together. Text read as the body, report parts and images the HTML shows
 // by Content-ID are not files. One that cannot be read is listed without its
@@ -30,8 +27,8 @@ func fetchFiles(c *imapclient.Client, uid imap.UID, bs imap.BodyStructure, budge
 	}
 	bs.Walk(func(path []int, part imap.BodyStructure) bool {
 		single, ok := part.(*imap.BodyStructureSinglePart)
-		if !ok || len(files) >= maxFileParts {
-			return len(files) < maxFileParts
+		if !ok || len(files) >= models.MaxReceivedFiles {
+			return len(files) < models.MaxReceivedFiles
 		}
 		mediaType, name, disp := single.MediaType(), partFilename(single), single.Disposition()
 		attached := disp != nil && strings.EqualFold(disp.Value, "attachment")

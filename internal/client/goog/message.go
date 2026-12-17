@@ -237,5 +237,6 @@ func GmailMessageToEmailData(msg *gmail.Message) *models.EmailMessageData {
 		Snippet:   stdhtml.UnescapeString(msg.Snippet),
 		BodyPlain: plain,
 		BodyHTML:  html,
+		Files:     receivedFiles(msg.Payload),
 	}
 }

@@ -39,7 +39,7 @@ const deltaSelect = "id,isRead"
 // complete EmailMessageData (envelope, threading, body) plus internetMessageHeaders
 // so the warmup verification token survives into sync.
 const msgSelect = "id,parentFolderId,internetMessageId,conversationId,subject,bodyPreview,isRead," +
-	"receivedDateTime,from,sender,toRecipients,ccRecipients,bccRecipients,replyTo,body,internetMessageHeaders"
+	"receivedDateTime,from,sender,toRecipients,ccRecipients,bccRecipients,replyTo,body,hasAttachments,internetMessageHeaders"
 
 // deltaPagesPerPass bounds one folder's walk per tick, like Gmail's
 // historyPagesPerPass: a mailbox far behind, or held by fair use so its

@@ -71192,7 +71192,7 @@
           },
           "attachments": {
             "type": "array",
-            "description": "Files that came with a message synced from an IMAP mailbox.",
+            "description": "Files that came with a message.",
             "items": {
               "type": "object",
               "properties": {

@@ -267,6 +267,16 @@ func (w *WMail) graphStore(ctx context.Context, msg *models.EmailMessageData) er
 		UpdatedAt:    now,
 		CreatedAt:    now,
 	}
+	if msg.HasFiles {
+		files, err := w.GraphData.Client.ListFiles(ctx, msg.GmailID)
+		if err != nil {
+			log.Warn().Err(err).Str("email_id", w.ID.String()).Msg("sync: attached files could not be listed; storing the message without them")
+		}
+		msg.Files = files
+	}
+	w.readFiles(ctx, msg, func(file models.ReceivedFile, limit int64) ([]byte, error) {
+		return w.GraphData.Client.ReadFile(ctx, msg.GmailID, file.ProviderID, limit)
+	})
 	return w.storeNew(ctx, msg, data, msg.GmailID)
 }
 

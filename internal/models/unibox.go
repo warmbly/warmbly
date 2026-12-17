@@ -53,6 +53,9 @@ type EmailMessage struct { // used for sending to the user
 	Attachments []ReceivedFile `json:"attachments"`
 }
 
+// MaxReceivedFiles bounds how many files one received message lists.
+const MaxReceivedFiles = 20
+
 // ReceivedFile is a file that came with a message.
 type ReceivedFile struct {
 	// ID names the file inside its message.
@@ -64,6 +67,8 @@ type ReceivedFile struct {
 	// Available is false for a file left in the mailbox.
 	Available bool   `json:"available"`
 	Content   []byte `json:"-"`
+	// ProviderID is how the provider's API reads the file during sync; it is never stored.
+	ProviderID string `json:"-"`
 }
 
 // ForwardedMessage is a stored message as a forward carries it: the envelope
@@ -133,6 +138,8 @@ type EmailMessageData struct { // used when for kafka when an email arrives
 
 	// Files stay with the body, never on the bus.
 	Files []ReceivedFile `json:"-"`
+	// HasFiles asks the worker to list files a provider does not send with the message.
+	HasFiles bool `json:"-"`
 }
 
 type EmailMessageStoreData struct {

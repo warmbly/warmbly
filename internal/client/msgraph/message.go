@@ -29,6 +29,7 @@ type GraphMessage struct {
 	BccRecipients          []graphRecipient `json:"bccRecipients"`
 	ReplyTo                []graphRecipient `json:"replyTo"`
 	Body                   *graphItemBody   `json:"body"`
+	HasAttachments         bool             `json:"hasAttachments"`
 	InternetMessageHeaders []graphHeader    `json:"internetMessageHeaders"`
 
 	// Removed is set (with a reason) on delta items that were deleted or moved
@@ -125,6 +126,8 @@ func (m *GraphMessage) toEmailData() *models.EmailMessageData {
 		Flags:        flags,
 		BodyPlain:    plain,
 		BodyHTML:     html,
+		// Graph leaves a file sent inline out of hasAttachments, so a mixed message is asked about too.
+		HasFiles: m.HasAttachments || strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.header("Content-Type"))), "multipart/mixed"),
 	}
 }
 
