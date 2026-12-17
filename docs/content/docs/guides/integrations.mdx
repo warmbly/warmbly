@@ -31,7 +31,7 @@ Sign in to the provider for a one-click connection, or paste an API key or webho
 
 ## Connect Warmbly to GraphKit
 
-Start in **Integrations → Email** in GraphKit. You can also start from its **Email** page. You need permission to manage integrations in GraphKit.
+Start in **Integrations → Email platforms** in GraphKit. You can also start from **Integrations → Sending**. You need permission to manage integrations in GraphKit.
 
 1. For Warmbly Cloud, choose **Connect** beside Warmbly. For a self-hosted instance, open Warmbly's agent menu in the header and choose **Copy URL**. In GraphKit, choose **Self-hosted**, paste the URL and select **Continue to Warmbly**.
 2. Sign in to Warmbly if needed. Check the workspace and the return address (`api.graphkit.com`). If you belong to several workspaces, choose the one you want to connect.
@@ -44,13 +44,13 @@ You need workspace-wide access in Warmbly and a role that can read and manage ca
 
 If the member who authorized GraphKit temporarily loses these permissions or an operator blocks their sign-in, pending deliveries wait. They resume automatically when the member regains access, provided the webhook is enabled and the connection is still valid. If GraphKit shows a connection error, choose **Check** beside the connection after restoring access.
 
-To disconnect one connection, open **Integrations → Email** in GraphKit and choose **Disconnect** from the connection's actions menu. To end your authorizations in this workspace, open **Settings → Security → Authorized apps** in Warmbly and choose **Revoke** beside **GraphKit** and, if listed, **GraphKit Mailboxes**. Credential managers can revoke access for a specific member under **Settings → OAuth apps → Authorized apps**.
+To disconnect one connection, open **Integrations → Email platforms** in GraphKit and choose **Disconnect** from the connection's actions menu. To end your authorizations in this workspace, open **Settings → Security → Authorized apps** in Warmbly and choose **Revoke** beside **GraphKit** and, if listed, **GraphKit Mailboxes**. Credential managers can revoke access for a specific member under **Settings → OAuth apps → Authorized apps**.
 
 ### Manage mailboxes in GraphKit
 
-On GraphKit's **Email** page, choose **Allow mailbox access** beside your connected Warmbly plan. In Warmbly, select the same workspace, review **Mailboxes** and choose **Authorize**. You need workspace-wide access and permission to view campaigns and manage mailboxes. This separate approval leaves the signed webhook in place. You can use your existing Warmbly plan without buying GraphKit's Email add-on.
+In GraphKit, open **Integrations → Sending** and choose **Allow mailbox access** beside your connected Warmbly plan. In Warmbly, select the same workspace, review **Mailboxes** and choose **Authorize**. You need workspace-wide access and permission to view campaigns and manage mailboxes. This separate approval leaves the signed webhook in place. You can use your existing Warmbly plan without buying GraphKit's Email add-on.
 
-GraphKit members and connected AI tools with the appropriate GraphKit permissions can list the workspace's mailboxes, change sending limits and schedules, control warmup and disconnect mailboxes from Warmbly. Starting or resuming [warmup](./warmup.mdx) sends real email. Pausing keeps the ramp. Stopping resets it. Disconnecting a mailbox removes it from Warmbly and leaves its provider subscription in place.
+GraphKit members and connected AI tools with the appropriate GraphKit permissions can list the workspace's mailboxes, change sending limits and schedules, control warmup and disconnect mailboxes from Warmbly. Starting or resuming [warmup](./warmup.mdx) sends real email. Both **Pause** and **Stop** keep the ramp history. **Stop** also turns off diagnostic participation and lifts the cold sending ceiling. Disconnecting a mailbox removes it from Warmbly and leaves its provider subscription in place.
 
 To import existing GraphKit mailboxes, first [link the GraphKit workspace](./mailbox-import.mdx#link-a-graphkit-workspace) in Warmbly. Select the addresses in GraphKit and start warmup once they appear in Warmbly. Already connected mailboxes need no import.
 
