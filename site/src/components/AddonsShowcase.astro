@@ -2,7 +2,7 @@
 import Icon from './Icon.astro';
 import SetupTrackScene from './scenes/mailboxes/SetupTrackScene.astro';
 import AccountsScene from './scenes/social/AccountsScene.astro';
-import { MAILBOXES_PER_DOMAIN, channelList, mailboxPriceRange, socialPrice } from '../lib/addons';
+import { MAILBOXES_PER_DOMAIN, MAILBOX_INCREASE, channelList, mailboxPriceRange, money, socialPrice } from '../lib/addons';
 
 /**
  * Landing page section for the two things bought per unit inside the app:
@@ -15,7 +15,7 @@ const cards = [
     eyebrow: 'Mailboxes and domains',
     title: 'Buy the mailboxes you send from.',
     text: 'Search a domain, pick Google Workspace or Microsoft 365, and pay. Warmbly registers the domain, publishes SPF, DKIM and DMARC, creates the mailboxes and connects them, then starts their warmup.',
-    facts: [`${mailboxPriceRange} a mailbox a month`, 'Domains at cost', `Up to ${MAILBOXES_PER_DOMAIN} on a domain`],
+    facts: [`${mailboxPriceRange}/mo in year one, then +${money(MAILBOX_INCREASE)}/mo per mailbox`, 'Domains at cost', `Up to ${MAILBOXES_PER_DOMAIN} on a domain`],
     link: 'How buying mailboxes works',
   },
   {

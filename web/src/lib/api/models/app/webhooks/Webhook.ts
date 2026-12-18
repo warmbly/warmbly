@@ -23,6 +23,7 @@ export interface WebhookEndpoint {
     last_failure_reason?: string;
     consecutive_failures: number;
     oauth_application_id?: string;
+    managed_by?: "graphkit";
     created_by?: string;
     verified_at?: Date;
     ownership_confirmed: boolean;

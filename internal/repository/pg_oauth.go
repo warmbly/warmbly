@@ -21,6 +21,7 @@ import (
 type OAuthRepository interface {
 	// Applications
 	CreateApplication(ctx context.Context, a *models.OAuthApplication) error
+	UpsertMetadataClient(ctx context.Context, a *models.OAuthApplication) error
 	ListApplications(ctx context.Context, orgID uuid.UUID) ([]models.OAuthApplication, error)
 	GetApplication(ctx context.Context, orgID, id uuid.UUID) (*models.OAuthApplication, error)
 	GetApplicationByClientID(ctx context.Context, clientID string) (*models.OAuthApplication, error)
@@ -55,9 +56,7 @@ type OAuthRepository interface {
 	// GetRotationReplay reads the app's usable grant that rotated away from this refresh token within the window.
 	GetRotationReplay(ctx context.Context, appID uuid.UUID, previousRefreshHash string, within time.Duration) (*models.OAuthAccessGrant, error)
 	TouchGrantLastUsed(ctx context.Context, id uuid.UUID) error
-	// RevokeGrant ends one live grant for reason and returns it, or nil when it was not live.
-	RevokeGrant(ctx context.Context, id uuid.UUID, reason models.OAuthGrantRevokeReason) (*models.OAuthRevokedGrant, error)
-	// RevokeGrantByPreviousRefresh ends the app's grant whose rotated-away refresh token has this hash, as reuse.
+	// RevokeGrantByPreviousRefresh ends a grant only for its last replaced token outside the reuse grace.
 	RevokeGrantByPreviousRefresh(ctx context.Context, appID uuid.UUID, refreshHash string) ([]models.OAuthRevokedGrant, error)
 	// RevokeGrantByTokenHash ends the app's grant holding this access or refresh token, as revoked by the client.
 	RevokeGrantByTokenHash(ctx context.Context, appID uuid.UUID, hash string) ([]models.OAuthRevokedGrant, error)
@@ -136,9 +135,11 @@ func (r *oauthRepository) openWebhookSecret(ctx context.Context, a *models.OAuth
 	}
 }
 
+// issuer_bound is active only on servers that enforce the new public-client contract.
 const oauthAppCols = `id, organization_id, created_by, name, description, logo_url, website_url,
 	client_id, client_secret_hash, redirect_uris, allowed_webhook_domains,
-	webhook_url, webhook_events, webhook_secret, scopes, status, is_public, dynamically_registered,
+	webhook_url, webhook_events, webhook_secret, scopes,
+	CASE WHEN status = 'issuer_bound' THEN 'active' ELSE status END, is_public, dynamically_registered,
 	suspended_at, suspended_reason, created_at, updated_at`
 
 // nullableUUID renders uuid.Nil as SQL NULL, so a dynamically-registered client
@@ -205,6 +206,20 @@ func (r *oauthRepository) CreateApplication(ctx context.Context, a *models.OAuth
 		a.ClientID, a.ClientSecretHash, a.RedirectURIs, a.AllowedWebhookDomains,
 		a.WebhookURL, a.WebhookEvents, webhookSecret, int64(a.Scopes), string(a.Status), a.IsPublic, a.DynamicallyRegistered, now)
 	return err
+}
+
+// A metadata refresh keeps the client ID, outstanding grants and any operator suspension.
+func (r *oauthRepository) UpsertMetadataClient(ctx context.Context, a *models.OAuthApplication) error {
+	row := r.db.QueryRow(ctx, `
+		INSERT INTO oauth_applications (client_id, name, redirect_uris, scopes, is_public, dynamically_registered, status)
+		VALUES ($1, $2, $3, $4, true, true, 'issuer_bound')
+		ON CONFLICT (client_id) DO UPDATE SET
+			name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, scopes = EXCLUDED.scopes, updated_at = now()
+		WHERE oauth_applications.organization_id IS NULL AND oauth_applications.created_by IS NULL
+			AND oauth_applications.dynamically_registered AND oauth_applications.is_public
+			AND oauth_applications.status = 'issuer_bound' AND oauth_applications.suspended_at IS NULL
+		RETURNING `+oauthAppCols, a.ClientID, a.Name, a.RedirectURIs, int64(a.Scopes))
+	return scanOAuthApp(row, a)
 }
 
 func (r *oauthRepository) ListApplications(ctx context.Context, orgID uuid.UUID) ([]models.OAuthApplication, error) {
@@ -434,7 +449,7 @@ const grantHolderNotBanned = ` AND NOT EXISTS (SELECT 1 FROM users u
 
 // A token works only while its app is enabled by its owner and not suspended.
 const grantAppIsUsable = ` AND EXISTS (SELECT 1 FROM oauth_applications a
-	WHERE a.id = oauth_access_grants.application_id AND a.status = 'active' AND a.suspended_at IS NULL)`
+	WHERE a.id = oauth_access_grants.application_id AND a.status IN ('active', 'issuer_bound') AND a.suspended_at IS NULL)`
 
 // grantByTokenHash reads a usable grant by one of its token hashes, with its holder's current membership.
 func (r *oauthRepository) grantByTokenHash(ctx context.Context, column, hash string) (*models.OAuthAccessGrant, error) {
@@ -485,7 +500,8 @@ func (r *oauthRepository) RotateGrantTokens(ctx context.Context, id uuid.UUID, o
 	tag, err := r.db.Exec(ctx, `
 		UPDATE oauth_access_grants SET previous_refresh_token_hash=refresh_token_hash, access_token_hash=$2, refresh_token_hash=$3,
 			access_expires_at=$4, refresh_expires_at=$5, last_used_at=now(), refresh_rotated_at=now(), refresh_replay_sealed=$7
-		WHERE id=$1 AND refresh_token_hash=$6 AND revoked_at IS NULL`, id, accessHash, refresh, accessExp, refreshExp, oldRefreshHash, replay)
+		WHERE id=$1 AND refresh_token_hash=$6 AND `+grantIsLive+grantHolderIsMember+grantHolderNotBanned+grantAppIsUsable,
+		id, accessHash, refresh, accessExp, refreshExp, oldRefreshHash, replay)
 	if err != nil {
 		return false, err
 	}
@@ -520,20 +536,14 @@ func (r *oauthRepository) revokeGrantsWhere(ctx context.Context, reason models.O
 }
 
 func (r *oauthRepository) RevokeGrantByPreviousRefresh(ctx context.Context, appID uuid.UUID, refreshHash string) ([]models.OAuthRevokedGrant, error) {
-	return r.revokeGrantsWhere(ctx, models.OAuthRevokedRefreshReuse, `application_id = $2 AND previous_refresh_token_hash = $3`, appID, refreshHash)
+	return r.revokeGrantsWhere(ctx, models.OAuthRevokedRefreshReuse, `application_id = $2 AND previous_refresh_token_hash = $3
+		AND (refresh_rotated_at IS NULL OR refresh_rotated_at <= now() - make_interval(secs => $4))`,
+		appID, refreshHash, models.OAuthRefreshReuseGrace.Seconds())
 }
 
 func (r *oauthRepository) TouchGrantLastUsed(ctx context.Context, id uuid.UUID) error {
 	_, err := r.db.Exec(ctx, `UPDATE oauth_access_grants SET last_used_at=now() WHERE id=$1`, id)
 	return err
-}
-
-func (r *oauthRepository) RevokeGrant(ctx context.Context, id uuid.UUID, reason models.OAuthGrantRevokeReason) (*models.OAuthRevokedGrant, error) {
-	revoked, err := r.revokeGrantsWhere(ctx, reason, `id = $2`, id)
-	if err != nil || len(revoked) == 0 {
-		return nil, err
-	}
-	return &revoked[0], nil
 }
 
 // RevokeGrantByTokenHash also matches a replaced refresh token while the grace still lets it replay.

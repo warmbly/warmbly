@@ -135,8 +135,9 @@ func buildRows(bc buildContext, body [][]string, firstLine int) []builtRow {
 				r.status, r.cause, r.problem = models.ImportPreviewDuplicate, causeDuplicateRow, "Listed earlier in the file."
 			} else {
 				seen[key] = true
-				if _, ok := bc.existing[key]; ok && r.status != models.ImportPreviewNeedsSignin {
-					r.status = models.ImportPreviewExisting
+				if _, ok := bc.existing[key]; ok {
+					// The runner updates or skips a match even when a new mailbox would need sign-in.
+					r.status, r.cause = models.ImportPreviewExisting, ""
 				}
 			}
 		}

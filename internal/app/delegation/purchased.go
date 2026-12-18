@@ -117,7 +117,7 @@ func (s *Service) ConnectPartnerDelegated(ctx context.Context, orgID, userID uui
 		return nil, xerr
 	}
 	if g != nil {
-		return s.connect(ctx, orgID, userID.String(), g.ID, address, name, true)
+		return s.connectPurchased(ctx, orgID, userID, g.ID, address, name)
 	}
 	if !vouched {
 		return nil, errPartnerDomainUnproven
@@ -184,7 +184,14 @@ func (s *Service) ConnectPurchased(ctx context.Context, orgID, userID uuid.UUID,
 	if xerr != nil {
 		return nil, xerr
 	}
-	return s.connect(ctx, orgID, userID.String(), g.ID, strings.ToLower(strings.TrimSpace(address)), name, true)
+	return s.connectPurchased(ctx, orgID, userID, g.ID, address, name)
+}
+
+func (s *Service) connectPurchased(ctx context.Context, orgID, userID, grantID uuid.UUID, address, name string) (*models.Email, *errx.Error) {
+	acc, _, xerr := s.connect(ctx, orgID, userID.String(), models.NewDelegatedAccount{
+		GrantID: grantID, Email: strings.ToLower(strings.TrimSpace(address)), Name: name, Purchased: true,
+	})
+	return acc, xerr
 }
 
 // BrokeredGrant is the workspace's grant over address's domain for a mailbox a vendor mints tokens for (Google) or

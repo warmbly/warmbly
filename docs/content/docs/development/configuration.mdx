@@ -283,6 +283,8 @@ Content blockers drop requests to `posthog.com`, so analytics and error reportin
 
 Nothing else changes: the key stays the same, and the proxy forwards the payload untouched. It is on the backend rather than in each frontend because there are three of them, and a proxy copied three times drifts three ways.
 
+A self-hosted backend serves `/ingest` only when PostHog is on: when it has `POSTHOG_KEY` or `WARMBLY_POSTHOG_KEY`, or when `POSTHOG_PROXY_INGEST` or `POSTHOG_PROXY_ASSETS` is set. Otherwise the route does not exist and answers 404, so an instance that never turned PostHog on does not relay anything to it. The checkout's Compose file passes all four to the backend. If you run the backend some other way and set only the browser key on the web and admin containers, give the backend `WARMBLY_POSTHOG_KEY` or `POSTHOG_PROXY_INGEST` too.
+
 The proxy forwards only what PostHog needs to read the request. Cookies and `Authorization` stay on this side, so a session for your instance is never handed to a third party, and the caller's address goes in `X-Forwarded-For` so visitors are geolocated rather than your server.
 
 ## Captcha
@@ -991,6 +993,18 @@ You do not need to contact GraphKit for a key. A GraphKit account and organizati
 
 While nothing is connected, `GET /store/status` answers `enabled: false` with `reason: not_configured`, every other store route answers `404` `store_disabled`, and the dashboard shows buying as locked: **Add account** lists **Buy new mailboxes** with a lock, and the buy page says the instance is not connected to GraphKit yet. An instance admin holding `manage_settings` sees a button to the admin panel there (when [`ADMIN_URL`](#addresses) is known); everyone else is asked to send their operator a note. A workspace a partner manages never shows it. This locked state is self-host only: with `DEPLOYMENT_MODE=cloud` the status carries `locked: false` and the dashboard shows no store until a key is added.
 
+### Allow GraphKit to connect to Warmbly
+
+The [GraphKit email connection](../guides/integrations.mdx#connect-warmbly-to-graphkit) is available on self-hosted Warmbly without an OAuth secret, an infrastructure account or a Warmbly Cloud link. Upgrading the backend and applying its migrations installs the public **GraphKit** and **GraphKit Mailboxes** clients. No workspace shares data until a member approves access. An operator can suspend either client under **Developer apps** in the admin panel. Mailbox approval is optional. Importing mailboxes from GraphKit also requires a [linked workspace](../guides/mailbox-import.mdx#link-a-graphkit-workspace).
+
+Use public HTTPS origins on port 443 for `API_PUBLIC_URL` (for example `https://api.example.com`) and `APP_URL` (for example `https://app.example.com`). Set the dashboard's API origin to the same API address. Serve `/.well-known/oauth-authorization-server` and `/v1` on that API host without redirects, and allow outbound HTTPS to `api.graphkit.com` for webhook verification and events. Private-only installations can continue to use Warmbly without GraphKit.
+
+Finish upgrading all API servers and the dashboard before connecting GraphKit or using a client metadata URL. Existing API keys and tokens for previously registered apps keep working. The updated dashboard requires the server to confirm the reviewed workspace and issuer. If an approval overlaps an upgrade, reload the dashboard and start a new authorization after the rollout. A client expecting an issuer must reject a response without one.
+
+For an application rollback to v0.9.28, first confirm the database finished migrating and `schema_migrations.dirty` is false. A failed migration blocks startup on both versions. Keep the upgraded database and set `DB_MIGRATIONS_ON_START=false` on the older backend. Roll the dashboard back with the API to approve existing registered apps. GraphKit and metadata URL clients pause on that version. GraphKit deliveries stay queued until an upgraded backend can check the grant. Restore the normal migration setting on upgrade. An operator suspension removes GraphKit callbacks. Once the operator restores access, choose **Verify webhook** for each connection in GraphKit.
+
+The following infrastructure connection is separate. It lets Warmbly use GraphKit to supply domains and mailboxes.
+
 ### Connecting GraphKit
 
 1. In the admin panel, open **Setup and health > Integrations**. The **Domains and mailboxes (GraphKit)** card shows **Connect GraphKit** while nothing is connected. Tick **Sandbox (test key)** first to connect with a test key instead of a live one.
@@ -1108,7 +1122,7 @@ Set both and every error goes to both. Each variable is read by one process, so 
 |---|---|---|---|
 | `POSTHOG_KEY` | backend, consumer, worker | Server-side error tracking, and the server-side product events below | unset |
 | `WARMBLY_POSTHOG_UI_HOST` / `PUBLIC_POSTHOG_UI_HOST` | Where PostHog's own app is, used for toolbar and session-replay links. Only differs from the host above when you proxy, and it must when you do | `https://us.posthog.com` | yes (build or container start) |
-| `POSTHOG_PROXY_INGEST` | Upstream the `/ingest` reverse proxy forwards capture traffic to. The frontends are pointed at `https://<api host>/ingest` so content blockers, which drop requests to posthog.com, do not silently remove your analytics and error reporting | `https://us.i.posthog.com` | yes |
+| `POSTHOG_PROXY_INGEST` | Upstream the `/ingest` reverse proxy forwards capture traffic to. The frontends are pointed at `https://<api host>/ingest` so content blockers, which drop requests to posthog.com, do not silently remove your analytics and error reporting. On a self-host, setting it also turns the proxy on when the backend has no PostHog key; with no key and no upstream, `/ingest` is not served | `https://us.i.posthog.com` | yes |
 | `POSTHOG_PROXY_ASSETS` | Upstream for `/ingest/static/*`. PostHog serves its browser bundle from a different host than it ingests on, and sending one to the other 404s | `https://us-assets.i.posthog.com` | yes |
 | `POSTHOG_KEY` | forms service | The forms service's own errors. It reads its own environment, like tracking | unset |
 | `POSTHOG_KEY` | tracking service | Rust errors and panics, posted to the capture endpoint directly | unset |

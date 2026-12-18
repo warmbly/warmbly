@@ -31,11 +31,6 @@ const METHODS: { key: ConnectMethod; title: string; note: string }[] = [
         title: "Change nameservers",
         note: "Two values at your registrar. Warmbly keeps every record right from then on.",
     },
-    {
-        key: "manual",
-        title: "Add DNS records",
-        note: "Keep your DNS where it is and add a few records yourself.",
-    },
 ];
 
 // Answers that end a request without running it free its idempotency key.
@@ -68,8 +63,8 @@ export default function OwnDomainPanel({
     const lookup = useStoreDomainLookup(settled && looksLikeDomain(settled) ? settled : "");
     const found = lookup.data && lookup.data.domain === domain ? lookup.data : undefined;
     const onCloudflare = found?.dns_provider?.connect === "cloudflare";
-    // DNS in Cloudflare: Warmbly writes the records there through the account, so adding them by hand is not offered.
-    const methods = METHODS.filter((m) => (m.key === "cloudflare" ? onCloudflare || picked === "cloudflare" : m.key !== "manual" || !onCloudflare));
+    // Cloudflare is offered when the DNS is there (Warmbly writes the records through the account); nameservers always.
+    const methods = METHODS.filter((m) => m.key !== "cloudflare" || onCloudflare || picked === "cloudflare");
     const recommended: ConnectMethod = found?.recommended_method ?? "nameservers";
     const method: ConnectMethod = picked && methods.some((m) => m.key === picked) ? picked : recommended;
     const yours = (list.data?.data ?? []).filter(
@@ -167,7 +162,7 @@ export default function OwnDomainPanel({
                             <div
                                 role="radiogroup"
                                 aria-label="How to connect it"
-                                className={cn("grid grid-cols-1 gap-2", methods.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2")}
+                                className={cn("grid grid-cols-1 gap-2", methods.length > 1 && "sm:grid-cols-2")}
                             >
                                 {methods.map((m) => {
                                     const on = method === m.key;

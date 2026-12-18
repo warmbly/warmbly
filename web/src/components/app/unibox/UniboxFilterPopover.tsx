@@ -73,7 +73,8 @@ function fromIso(s: string): Date | undefined {
   return s ? new Date(`${s}T00:00:00`) : undefined;
 }
 function shortDate(d: Date): string {
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year });
 }
 
 // ── What the user added on top of the scope ────────────────────────
@@ -142,7 +143,7 @@ export function UniboxFilterButton({
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
-  const active = countUserFilters(params, base);
+  const active = countUserFilters(params, base) + Number(params.sortBy === "oldest");
   return (
     <PopoverMenu align="end" open={open} onOpenChange={onOpenChange}>
       <PopoverMenuTrigger asChild>
@@ -165,8 +166,8 @@ export function UniboxFilterButton({
           )}
         </button>
       </PopoverMenuTrigger>
-      <PopoverMenuContent minWidth={300} className="p-0 w-[300px]">
-        <FilterPanel params={params} base={base} setParams={setParams} />
+      <PopoverMenuContent role="dialog" aria-label="Filters" minWidth={300} className="p-0 w-[340px]">
+        <FilterPanel params={params} base={base} setParams={setParams} active={active} />
       </PopoverMenuContent>
     </PopoverMenu>
   );
@@ -176,10 +177,12 @@ function FilterPanel({
   params,
   base,
   setParams,
+  active,
 }: {
   params: UniboxSearchParams;
   base: UniboxSearchParams;
   setParams: Setter;
+  active: number;
 }) {
   const accounts = useAppStore((s) => s.emails);
   const { user } = useUserProfile();
@@ -188,7 +191,6 @@ function FilterPanel({
     [user.categories],
   );
   const tags = user.tags ?? [];
-  const active = countUserFilters(params, base);
 
   // What the scope owns is not offered here.
   const canReadState = base.unseen === undefined;
@@ -238,7 +240,7 @@ function FilterPanel({
 
   const clear = () => {
     setCustomOpen(false);
-    setParams((s) => ({ ...base, sortBy: s.sortBy }));
+    setParams({ ...base, sortBy: "newest" });
   };
 
   return (
@@ -289,15 +291,19 @@ function FilterPanel({
                 <div className="flex items-center gap-1.5">
                   <DatePicker
                     value={toIso(params.since)}
+                    maxDate={params.until}
                     onChange={(v) => setParams((s) => ({ ...s, since: fromIso(v), datePreset: "custom" }))}
                     placeholder="From"
+                    display="MMM d"
                     className="flex-1 min-w-0"
                   />
                   <span className="text-slate-300">to</span>
                   <DatePicker
                     value={toIso(params.until)}
+                    minDate={params.since}
                     onChange={(v) => setParams((s) => ({ ...s, until: fromIso(v), datePreset: "custom" }))}
                     placeholder="Until"
+                    display="MMM d"
                     className="flex-1 min-w-0"
                   />
                 </div>
@@ -386,6 +392,13 @@ export function UniboxFilterChips({
 
   const chips: { key: string; label: string; remove: () => void }[] = [];
 
+  if (u.oldest) {
+    chips.push({
+      key: "sort",
+      label: "Oldest first",
+      remove: () => setParams((s) => ({ ...s, sortBy: "newest" })),
+    });
+  }
   if (u.unseen !== undefined) {
     chips.push({
       key: "unseen",
@@ -476,7 +489,7 @@ export function UniboxFilterChips({
       {chips.length > 1 && (
         <button
           type="button"
-          onClick={() => setParams((s) => ({ ...base, sortBy: s.sortBy }))}
+          onClick={() => setParams({ ...base, sortBy: "newest" })}
           className="h-6 px-1.5 rounded text-[11.5px] text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
         >
           Clear
@@ -498,7 +511,7 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className={cn("flex gap-3", top ? "items-start" : "items-center")}>
+    <div className={cn("flex gap-3 max-[360px]:flex-col max-[360px]:gap-1 max-[360px]:items-stretch", top ? "items-start" : "items-center")}>
       <span className={cn("w-14 shrink-0 text-[11.5px] text-slate-400", top && "pt-1")}>
         {label}
       </span>
@@ -517,7 +530,7 @@ function Segmented<T extends string | boolean | undefined>({
   options: { id: T; label: string }[];
 }) {
   return (
-    <div className="inline-flex w-full items-stretch rounded-md bg-slate-100 p-0.5">
+    <div className="inline-flex w-full flex-wrap items-stretch rounded-md bg-slate-100 p-0.5">
       {options.map((o) => {
         const on = value === o.id;
         return (
@@ -527,7 +540,7 @@ function Segmented<T extends string | boolean | undefined>({
             onClick={() => onChange(o.id)}
             aria-pressed={on}
             className={cn(
-              "flex-1 h-6 px-2 rounded text-[11.5px] font-medium transition-colors truncate",
+              "flex-auto h-6 px-1 rounded text-[11.5px] font-medium transition-colors whitespace-nowrap",
               on
                 ? "bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]"
                 : "text-slate-500 hover:text-slate-800",

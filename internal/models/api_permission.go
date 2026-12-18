@@ -240,6 +240,17 @@ var apiPermissionRoleNeeds = map[uint64]OrganizationPermission{
 	APIPermManageTeam:   PermManageTeam,
 }
 
+// RequiredMemberPermissions is the combined role requirement for a set of API scopes.
+func RequiredMemberPermissions(scopes uint64) OrganizationPermission {
+	var required OrganizationPermission
+	for bit, need := range apiPermissionRoleNeeds {
+		if scopes&bit != 0 {
+			required |= need
+		}
+	}
+	return required
+}
+
 // APIPermissionsForMember is the widest API scope set a member may delegate to a key or an app.
 func APIPermissionsForMember(perms OrganizationPermission, owner bool) uint64 {
 	if owner {

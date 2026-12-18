@@ -177,7 +177,7 @@ function Checkout({ status }: { status: StoreStatus }) {
                     atCost={status.domain_markup === "at_cost"}
                     hasOrder={cart.domains.length > 0}
                 />
-                <Senders cart={cart} dispatch={dispatch} limits={limits} paused={pausedProviders} monthlyMicros={status.mailbox_monthly_micros} photos={!!status.photos}
+                <Senders cart={cart} dispatch={dispatch} limits={limits} paused={pausedProviders} monthlyMicros={status.metered ? status.mailbox_monthly_micros : 0} photos={!!status.photos}
                     profileUrl={profileUrl}
                     nudged={checkout.nudge > 0}
                 />
