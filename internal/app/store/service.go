@@ -44,8 +44,8 @@ type Credits interface {
 type Cards interface {
 	ChargeStore(ctx context.Context, orgID uuid.UUID, amount models.Micro, key, description string, offSession bool) (*balance.TopUpResult, error)
 	State(ctx context.Context, orgID uuid.UUID) (*balance.State, error)
-	// SetAutoReload is the balance's automatic reload, which the store sizes to the mailboxes.
-	SetAutoReload(ctx context.Context, orgID uuid.UUID, enabled bool, threshold, amount, monthlyLimit models.Micro) (*models.AISpendSettings, error)
+	SetMailboxReload(ctx context.Context, orgID uuid.UUID, threshold, amount, monthlyLimit models.Micro) error
+	ReloadForBundle(ctx context.Context, orgID uuid.UUID) error
 }
 
 // Retail is the instance's store price list.
@@ -417,6 +417,9 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		out.NextBundle = s.nextBundle(ctx, acct)
 	}
 	if out.Metered {
+		if monthly > 0 {
+			out.AfterFirstYearIncreaseMicros = models.StoreMailboxIncreaseMicros
+		}
 		bal, card := s.balanceAndCard(ctx, orgID)
 		out.Balance = &BalanceView{BalanceMicros: bal, Card: card}
 	}

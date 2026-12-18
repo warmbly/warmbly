@@ -25,6 +25,18 @@ func (s *uniboxService) Peek(ctx context.Context, orgID, id uuid.UUID) (*models.
 	return s.getByID(ctx, orgID, id, false)
 }
 
+func (s *uniboxService) PeekContactEmail(ctx context.Context, orgID uuid.UUID, lookup models.ContactEmailLookup) (*models.EmailMessage, *errx.Error) {
+	id, err := s.uniboxRepository.ContactSentMessageID(ctx, orgID, lookup)
+	if errors.Is(err, repository.ErrEmailNotFound) {
+		return nil, errx.New(errx.NotFound, "message not found")
+	}
+	if err != nil {
+		errs.CaptureException(err)
+		return nil, errx.InternalError()
+	}
+	return s.Peek(ctx, orgID, id)
+}
+
 func (s *uniboxService) getByID(ctx context.Context, orgID, id uuid.UUID, markSeen bool) (*models.EmailMessage, *errx.Error) {
 	var resp models.EmailMessage
 	var snippet string

@@ -21,23 +21,22 @@ const isAgent = (a: OAuthAuthorizedApp) => a.self_registered !== false;
 const byLastUsed = (apps: OAuthAuthorizedApp[]) =>
     apps.filter(isAgent).sort((a, b) => String(b.last_used_at ?? "").localeCompare(String(a.last_used_at ?? "")));
 
-function useSetupPrompt(): string {
-    const workspace = useAppStore((s) => s.currentOrganization?.name) ?? "my workspace";
-    return agentSetupPrompt({ url: mcpServerUrl(API_URL || window.location.origin), workspaceName: workspace });
-}
+type CopyKind = "prompt" | "url";
 
 /**
  * The member's AI agents in this workspace. With none, one click copies the setup prompt and opens
  * the three steps with the first done, then watches for the agent to sign in.
  */
 export function AgentMenu() {
-    const prompt = useSetupPrompt();
+    const workspaceName = useAppStore((s) => s.currentOrganization?.name) ?? "my workspace";
+    const url = mcpServerUrl(API_URL || window.location.origin);
+    const prompt = agentSetupPrompt({ url, workspaceName });
     const [open, setOpen] = useState(false);
     // Set once the prompt is on the clipboard: when, and how many agents there were then.
-    const [copied, setCopied] = useState<{ at: number; had: number } | null>(null);
+    const [copied, setCopied] = useState<{ at: number; had: number; kind: CopyKind } | null>(null);
     // The button says "Copied" for a moment; the menu keeps waiting far longer.
-    const [flash, setFlash] = useState(false);
-    const apps = useAuthorizedApps({ poll: !!copied });
+    const [flash, setFlash] = useState<CopyKind | null>(null);
+    const apps = useAuthorizedApps({ poll: copied?.kind === "prompt" || (open && copied?.kind === "url") });
     const mine = byLastUsed(apps.data?.authorized_apps ?? []);
     const count = mine.length;
 
@@ -54,17 +53,17 @@ export function AgentMenu() {
 
     useEffect(() => {
         if (!flash) return;
-        const t = setTimeout(() => setFlash(false), 2000);
+        const t = setTimeout(() => setFlash(null), 2000);
         return () => clearTimeout(t);
     }, [flash]);
 
-    const copy = async () => {
+    const copy = async (kind: CopyKind = "prompt") => {
         try {
-            await navigator.clipboard.writeText(prompt);
-            setCopied({ at: Date.now(), had: count });
-            setFlash(true);
+            await navigator.clipboard.writeText(kind === "url" ? url : prompt);
+            setCopied({ at: Date.now(), had: count, kind });
+            setFlash(kind);
         } catch {
-            toast.error("Could not copy. Open the prompt below and copy it by hand.");
+            toast.error(kind === "url" ? "Select the server URL and copy it by hand." : "Could not copy the setup prompt. You can copy the server URL instead.");
         }
     };
 
@@ -96,27 +95,53 @@ export function AgentMenu() {
                     <button
                         type="button"
                         aria-haspopup="dialog"
-                        aria-label="Copy setup prompt for an AI agent"
+                        aria-label={apps.isError ? "AI agent setup" : "Copy setup prompt for an AI agent"}
+                        disabled={apps.isPending}
                         className="h-7 pl-2 xl:pl-2.5 pr-1 inline-flex items-center gap-2 rounded-md bg-sky-600 text-white text-[12.5px] font-medium shadow-sm shadow-sky-900/10 hover:bg-sky-700 data-[state=open]:bg-sky-700 transition-colors"
                     >
-                        {flash ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
-                        <span className="hidden xl:inline whitespace-nowrap" aria-live="polite">{flash ? "Copied" : label}</span>
+                        {apps.isPending ? <Loader2 className="size-3.5 animate-spin" /> : flash ? <Check className="size-3.5 shrink-0" /> : <Copy className="size-3.5 shrink-0" />}
+                        <span className="hidden xl:inline whitespace-nowrap" aria-live="polite">{flash ? "Copied" : apps.isError ? "AI agent setup" : label}</span>
                         <AgentStack size={20} ring="ring-sky-600" />
                     </button>
                 )}
             </PopoverMenuTrigger>
-            <PopoverMenuContent role="dialog" aria-label="AI agents" minWidth={340} className="w-[360px] max-w-[calc(100vw-16px)] p-2">
-                {count === 0 ? (
-                    <Setup prompt={prompt} copied={!!copied} flash={flash} onCopy={() => void copy()} />
-                ) : (
-                    <Connected apps={mine} copied={!!copied} flash={flash} onCopy={() => void copy()} onNavigate={() => setOpen(false)} />
+            <PopoverMenuContent role="dialog" aria-label="AI agents" minWidth={0} className="w-[360px] max-w-[calc(100vw-16px)] overflow-y-auto p-2">
+                {apps.isError && (
+                    <p role="alert" className="px-2 pt-2 text-[12px] text-slate-600">
+                        Could not load connected agents.{" "}
+                        <button type="button" className="text-sky-700 hover:underline" disabled={apps.isFetching} onClick={() => void apps.refetch()}>Try again</button>
+                    </p>
                 )}
+                {count === 0 ? (
+                    <Setup prompt={prompt} copied={copied?.kind} flash={flash === "prompt"} onCopy={() => void copy()} />
+                ) : (
+                    <Connected apps={mine} copied={copied?.kind} flash={flash === "prompt"} onCopy={() => void copy()} onNavigate={() => setOpen(false)} />
+                )}
+                <div className="mx-2 mt-1 grid min-w-0 gap-1.5 border-t border-slate-100 pt-3 pb-2">
+                    <p className="text-[12px] text-slate-600">Server URL for GraphKit and MCP clients</p>
+                    <div className="flex items-center gap-2">
+                        <code className="min-w-0 flex-1 select-all text-[11.5px] break-all text-slate-700">{url}</code>
+                        <button
+                            type="button"
+                            onClick={() => void copy("url")}
+                            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-slate-200 px-2.5 text-[12px] font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                            {flash === "url" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                            <span aria-live="polite">{flash === "url" ? "Copied" : "Copy URL"}</span>
+                        </button>
+                    </div>
+                    {!!apps.data?.authorized_apps?.length && (
+                        <Link to="/app/settings/security" hash="authorized-apps" onClick={() => setOpen(false)} className="mt-1 text-[12px] text-sky-700 hover:underline">
+                            Manage authorized apps
+                        </Link>
+                    )}
+                </div>
             </PopoverMenuContent>
         </PopoverMenu>
     );
 }
 
-function Setup({ prompt, copied, flash, onCopy }: { prompt: string; copied: boolean; flash: boolean; onCopy: () => void }) {
+function Setup({ prompt, copied, flash, onCopy }: { prompt: string; copied?: CopyKind; flash: boolean; onCopy: () => void }) {
     const [reading, setReading] = useState(false);
     return (
         <div className="grid gap-3.5 p-2">
@@ -127,14 +152,14 @@ function Setup({ prompt, copied, flash, onCopy }: { prompt: string; copied: bool
                 </p>
             </div>
             <ol className="grid">
-                <Step n={1} done={copied}>{copied ? "Prompt copied" : "Copy the prompt"}</Step>
+                <Step n={1} done={!!copied}>{copied === "url" ? "Server URL copied" : copied ? "Prompt copied" : "Copy the prompt or URL"}</Step>
                 <Step n={2}>
-                    <span className="min-w-0 flex-1 truncate">Paste it into your agent</span>
+                    <span className="min-w-0 flex-1">{copied === "url" ? "Paste it into GraphKit or your MCP client" : "Paste it into your agent"}</span>
                     <AgentStack size={20} ring="ring-slate-100" />
                 </Step>
                 <Step n={3}>Approve the sign-in page it opens</Step>
             </ol>
-            {copied && (
+            {copied === "prompt" && (
                 <p role="status" className="flex h-9 items-center gap-2 rounded-md bg-slate-50 px-3 text-[12px] text-slate-600">
                     <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-sky-600" />
                     Waiting for your agent to connect
@@ -149,7 +174,7 @@ function Setup({ prompt, copied, flash, onCopy }: { prompt: string; copied: bool
                         copied ? "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50" : "bg-sky-600 text-white hover:bg-sky-700",
                     )}
                 >
-                    <CopyLabel copied={copied} flash={flash} />
+                    <CopyLabel copied={copied === "prompt"} flash={flash} />
                 </button>
                 <button
                     type="button"
@@ -171,13 +196,13 @@ function Setup({ prompt, copied, flash, onCopy }: { prompt: string; copied: bool
                 rel="noreferrer"
                 className="text-[11.5px] text-slate-500 hover:text-sky-700 transition-colors"
             >
-                Prefer an API key or the CLI? Read the MCP docs
+                Read the MCP setup guide
             </a>
         </div>
     );
 }
 
-function Connected({ apps, copied, flash, onCopy, onNavigate }: { apps: OAuthAuthorizedApp[]; copied: boolean; flash: boolean; onCopy: () => void; onNavigate: () => void }) {
+function Connected({ apps, copied, flash, onCopy, onNavigate }: { apps: OAuthAuthorizedApp[]; copied?: CopyKind; flash: boolean; onCopy: () => void; onNavigate: () => void }) {
     return (
         <div className="grid gap-1">
             <p className="px-2 pt-1.5 pb-1 text-[10px] uppercase tracking-[0.14em] text-slate-400">Connected agents</p>
@@ -185,7 +210,8 @@ function Connected({ apps, copied, flash, onCopy, onNavigate }: { apps: OAuthAut
                 {apps.map((a) => (
                     <li key={a.application_id}>
                         <Link
-                            to="/app/settings/oauth-apps"
+                            to="/app/settings/security"
+                            hash="authorized-apps"
                             onClick={onNavigate}
                             className="flex h-11 items-center gap-2.5 rounded-md px-2 hover:bg-slate-50 transition-colors"
                         >
@@ -210,8 +236,8 @@ function Connected({ apps, copied, flash, onCopy, onNavigate }: { apps: OAuthAut
             <div className="mt-1 flex h-11 items-center gap-2.5 border-t border-slate-100 pt-1 pl-2 pr-1">
                 {copied ? (
                     <>
-                        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-sky-600" />
-                        <span className="min-w-0 flex-1 truncate text-[12px] text-slate-500">Copied. Paste it into the agent.</span>
+                        {copied === "url" ? <Check className="size-3.5 shrink-0 text-emerald-600" /> : <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-600" />}
+                        <span role="status" className="min-w-0 flex-1 text-[12px] text-slate-500">{copied === "url" ? "Add the URL to your app." : "Paste the prompt into your agent."}</span>
                     </>
                 ) : (
                     <span className="min-w-0 flex-1 truncate text-[12px] text-slate-500">Connect another agent</span>
@@ -221,7 +247,7 @@ function Connected({ apps, copied, flash, onCopy, onNavigate }: { apps: OAuthAut
                     onClick={onCopy}
                     className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 transition-colors"
                 >
-                    <CopyLabel copied={copied} flash={flash} />
+                    <CopyLabel copied={copied === "prompt"} flash={flash} />
                 </button>
             </div>
         </div>

@@ -44,8 +44,9 @@ type ImportWorkRow struct {
 	Attempts   int
 	// Code is the row's recorded code; set only by ParkedRows.
 	Code string
-	// AccountID is the mailbox an earlier claim of the row created; set by Claim.
-	AccountID *uuid.UUID
+	// Older claims recorded the mailbox ID without the operation.
+	AccountID      *uuid.UUID
+	AccountUpdated *bool
 	// ImportCreatedAt is when the import started; set by Claim.
 	ImportCreatedAt time.Time
 }
@@ -87,8 +88,8 @@ type MailboxImportRepository interface {
 	// FinishRow records a row's outcome. With attempt > 0 it only applies to that claim of the row, so a
 	// replica whose lease lapsed cannot overwrite the outcome another replica recorded.
 	FinishRow(ctx context.Context, id uuid.UUID, line, attempt int, status, code, cause, message string, accountID *uuid.UUID, keepPayload bool) error
-	// SetRowAccount records the mailbox a claimed row just created, before its settings are applied.
-	SetRowAccount(ctx context.Context, id uuid.UUID, line, attempt int, accountID uuid.UUID) error
+	// SetRowAccount saves the mailbox and operation together, returning false if the claim expired.
+	SetRowAccount(ctx context.Context, id uuid.UUID, line, attempt int, accountID uuid.UUID, updated bool) (bool, error)
 	// Release hands a claimed row that never started back to the queue without counting the claim.
 	Release(ctx context.Context, id uuid.UUID, line, attempt int) error
 	// Touch renews a claimed row's lease when work on it starts; false when another replica has it now.
@@ -419,6 +420,7 @@ func (r *mailboxImportRepository) Requeue(ctx context.Context, id uuid.UUID, lin
 	query := `
 		UPDATE mailbox_import_rows
 		SET status = 'queued', lease_until = NULL, attempts = 0, code = '', cause = '', message = '',
+		    email_account_id = NULL, account_updated = NULL,
 		    payload = CASE WHEN $3 = '' THEN payload ELSE $3 END, updated_at = now()
 		WHERE import_id = $1 AND line = $2
 		  AND (status = 'failed' OR (status = 'needs_signin' AND cause <> '` + ParkedVendorCause + `'))`
@@ -495,7 +497,8 @@ func (r *mailboxImportRepository) Claim(ctx context.Context, limit int, lease ti
 		SET status = 'running', lease_until = now() + $2::interval, attempts = r.attempts + 1, updated_at = now()
 		FROM due, mailbox_imports i
 		WHERE r.import_id = due.import_id AND r.line = due.line AND i.id = r.import_id
-		RETURNING r.import_id, i.organization_id, i.created_by, i.on_existing, i.settings, r.line, r.email, r.mail_host, r.payload, r.attempts, r.email_account_id, i.created_at`
+		RETURNING r.import_id, i.organization_id, i.created_by, i.on_existing, i.settings, r.line,
+		          r.email, r.mail_host, r.payload, r.attempts, r.email_account_id, r.account_updated, i.created_at`
 	rows, err := r.DB.Query(ctx, query, limit, lease.String())
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
@@ -505,7 +508,8 @@ func (r *mailboxImportRepository) Claim(ctx context.Context, limit int, lease ti
 	var out []ImportWorkRow
 	for rows.Next() {
 		var w ImportWorkRow
-		if err := rows.Scan(&w.ImportID, &w.OrgID, &w.CreatedBy, &w.OnExisting, &w.Settings, &w.Line, &w.Email, &w.MailHost, &w.Payload, &w.Attempts, &w.AccountID, &w.ImportCreatedAt); err != nil {
+		if err := rows.Scan(&w.ImportID, &w.OrgID, &w.CreatedBy, &w.OnExisting, &w.Settings, &w.Line,
+			&w.Email, &w.MailHost, &w.Payload, &w.Attempts, &w.AccountID, &w.AccountUpdated, &w.ImportCreatedAt); err != nil {
 			db.CaptureError(err, query, nil, "scan")
 			return nil, err
 		}
@@ -518,7 +522,7 @@ func (r *mailboxImportRepository) FinishRow(ctx context.Context, id uuid.UUID, l
 	query := `
 		UPDATE mailbox_import_rows
 		SET status = $3, code = $4, cause = $5, message = $6,
-		    email_account_id = COALESCE($7, email_account_id),
+		    email_account_id = COALESCE($7, email_account_id), account_updated = NULL,
 		    payload = CASE WHEN $8 THEN payload ELSE '' END,
 		    lease_until = NULL, updated_at = now()
 		WHERE import_id = $1 AND line = $2
@@ -533,14 +537,15 @@ func (r *mailboxImportRepository) FinishRow(ctx context.Context, id uuid.UUID, l
 	return nil
 }
 
-func (r *mailboxImportRepository) SetRowAccount(ctx context.Context, id uuid.UUID, line, attempt int, accountID uuid.UUID) error {
-	query := `UPDATE mailbox_import_rows SET email_account_id = $4
+func (r *mailboxImportRepository) SetRowAccount(ctx context.Context, id uuid.UUID, line, attempt int, accountID uuid.UUID, updated bool) (bool, error) {
+	query := `UPDATE mailbox_import_rows SET email_account_id = $4, account_updated = $5
 		WHERE import_id = $1 AND line = $2 AND status = 'running' AND attempts = $3`
-	if _, err := r.DB.Exec(ctx, query, id, line, attempt, accountID); err != nil {
+	tag, err := r.DB.Exec(ctx, query, id, line, attempt, accountID, updated)
+	if err != nil {
 		db.CaptureError(err, query, nil, "exec")
-		return err
+		return false, err
 	}
-	return nil
+	return tag.RowsAffected() > 0, nil
 }
 
 func (r *mailboxImportRepository) Release(ctx context.Context, id uuid.UUID, line, attempt int) error {

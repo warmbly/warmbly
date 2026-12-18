@@ -48,6 +48,7 @@ export default function BalanceBanner() {
         }
     };
     const out = kind === "out";
+    const mailboxes = !out && ar?.enabled && ar.store_managed;
 
     return (
         <div
@@ -59,8 +60,8 @@ export default function BalanceBanner() {
         >
             <WalletIcon className={cn("w-3.5 h-3.5 shrink-0", out ? "text-amber-600" : "text-sky-600")} aria-hidden />
             <p className="min-w-0 flex-1 text-[12.5px] leading-[18px] text-slate-700">
-                <span className="font-medium text-slate-900">{out ? "The balance is used up." : "The balance is running low."}</span>{" "}
-                {out ? "AI features are paused until money is added." : `${fmtUsd(b.balance_usd)} left. AI features pause when it runs out.`}
+                <span className="font-medium text-slate-900">{out ? "The balance is used up." : mailboxes ? "Mailbox funds are running low." : "The balance is running low."}</span>{" "}
+                {out ? "AI features are paused until money is added." : mailboxes ? `${fmtUsd(b.purchased_usd)} in added funds left for renewals.` : `${fmtUsd(b.balance_usd)} left. AI features pause when it runs out.`}
                 {ar?.failure_code && !ar.enabled ? " Automatic reload turned off after a failed payment." : ""}
             </p>
             <div className="flex shrink-0 items-center gap-1.5">

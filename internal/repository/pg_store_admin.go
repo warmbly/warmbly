@@ -215,10 +215,18 @@ func (r *storeRepository) AdminCounts(ctx context.Context, now time.Time) (*mode
 	return &c, nil
 }
 
+// Match StoreMailbox.RenewalMicros when aggregating across workspaces.
+const storeAfterFirstYear = `monthly_retail_micros > 0 AND
+	(paid_through AT TIME ZONE 'UTC') >= (created_at AT TIME ZONE 'UTC') + interval '1 year'`
+
 func (r *storeRepository) LiveMailboxesByProvider(ctx context.Context) ([]models.StoreLiveMailboxes, error) {
-	query := `SELECT provider, count(*), COALESCE(sum(monthly_retail_micros), 0) FROM store_mailboxes
+	// Wholesale follows the provider period even if the workspace prepaid or has a free mailbox.
+	query := `SELECT provider, count(*), count(*) FILTER (WHERE
+		(COALESCE(period_end, paid_through) AT TIME ZONE 'UTC') >= (created_at AT TIME ZONE 'UTC') + interval '1 year'),
+		COALESCE(sum(monthly_retail_micros + CASE WHEN ` + storeAfterFirstYear + ` THEN $1::bigint ELSE 0 END), 0)
+		FROM store_mailboxes
 		WHERE ` + storeLiveMailbox + ` GROUP BY provider ORDER BY provider`
-	rows, err := r.db.Query(ctx, query)
+	rows, err := r.db.Query(ctx, query, models.StoreMailboxIncreaseMicros)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
 		return nil, err
@@ -227,7 +235,7 @@ func (r *storeRepository) LiveMailboxesByProvider(ctx context.Context) ([]models
 	out := []models.StoreLiveMailboxes{}
 	for rows.Next() {
 		var l models.StoreLiveMailboxes
-		if err := rows.Scan(&l.Provider, &l.Count, &l.MonthlyMicros); err != nil {
+		if err := rows.Scan(&l.Provider, &l.Count, &l.AfterFirstYear, &l.MonthlyMicros); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -283,7 +291,8 @@ func (r *storeRepository) OrgSummaries(ctx context.Context, orgIDs []uuid.UUID, 
 			SELECT organization_id,
 			       count(*) FILTER (WHERE ` + storeLiveMailbox + `) AS live,
 			       count(*) FILTER (WHERE ` + storeLiveMailbox + ` AND email_account_id IS NOT NULL) AS connected,
-			       COALESCE(sum(monthly_retail_micros) FILTER (WHERE status IN ('active', 'suspended') AND cancels_at IS NULL), 0) AS monthly,
+			       COALESCE(sum(monthly_retail_micros + CASE WHEN ` + storeAfterFirstYear + ` THEN $3::bigint ELSE 0 END)
+			           FILTER (WHERE status IN ('active', 'suspended') AND cancels_at IS NULL), 0) AS monthly,
 			       count(*) FILTER (WHERE connect_state = 'failed' AND email_account_id IS NULL AND status = 'active') AS connect_failed,
 			       count(*) FILTER (WHERE billing_failures > 0 AND ` + storeLiveMailbox + `) AS billing_failed
 			FROM store_mailboxes WHERE organization_id = ANY($1) GROUP BY organization_id),
@@ -300,7 +309,7 @@ func (r *storeRepository) OrgSummaries(ctx context.Context, orgIDs []uuid.UUID, 
 		LEFT JOIN boxes b ON b.organization_id = o.id
 		LEFT JOIN ords x ON x.organization_id = o.id
 		WHERE d.organization_id IS NOT NULL OR b.organization_id IS NOT NULL OR x.organization_id IS NOT NULL`
-	rows, err := r.db.Query(ctx, query, orgIDs, now)
+	rows, err := r.db.Query(ctx, query, orgIDs, now, models.StoreMailboxIncreaseMicros)
 	if err != nil {
 		db.CaptureError(err, "store org summaries", nil, "query")
 		return nil, err

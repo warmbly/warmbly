@@ -735,6 +735,7 @@ type NewDelegatedAccount struct {
 	Email          string
 	MailHost       string
 	GrantID        uuid.UUID
+	SkipExisting   bool
 	// Subject is who tokens are minted for: the address (Google) or the Graph user id (Microsoft).
 	Subject string
 	// Purchased: see NewSMTPIMAPAccount.

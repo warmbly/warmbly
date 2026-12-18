@@ -43,7 +43,8 @@ func (f *fakeSettings) Get(context.Context, uuid.UUID) (*models.AISpendSettings,
 	return f.cfg, nil
 }
 func (f *fakeSettings) RearmNotices(context.Context, uuid.UUID) error { return nil }
-func (f *fakeSettings) UpsertAutoReload(_ context.Context, _ uuid.UUID, enabled bool, threshold, amount, limit models.Micro) (*models.AISpendSettings, error) {
+func (f *fakeSettings) UpsertAutoReload(_ context.Context, _ uuid.UUID, enabled bool, threshold, amount, limit models.Micro, forMailboxes bool) (*models.AISpendSettings, error) {
+	f.cfg.AutoReloadForMailboxes = forMailboxes
 	f.cfg.AutoReloadEnabled, f.cfg.AutoReloadThreshold, f.cfg.AutoReloadAmount, f.cfg.AutoReloadMonthlyMax = enabled, threshold, amount, limit
 	return f.cfg, nil
 }

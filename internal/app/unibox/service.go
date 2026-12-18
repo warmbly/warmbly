@@ -26,6 +26,7 @@ type UniboxService interface {
 	) (*models.EmailMessage, *errx.Error)
 	// Peek is GetByID without marking the message read.
 	Peek(ctx context.Context, orgID, id uuid.UUID) (*models.EmailMessage, *errx.Error)
+	PeekContactEmail(ctx context.Context, orgID uuid.UUID, lookup models.ContactEmailLookup) (*models.EmailMessage, *errx.Error)
 	// ForwardSource is the message a forward carries, read without marking it
 	// seen. NotFound when the id names no message in the organization.
 	ForwardSource(ctx context.Context, orgID, id uuid.UUID) (*models.ForwardedMessage, *errx.Error)

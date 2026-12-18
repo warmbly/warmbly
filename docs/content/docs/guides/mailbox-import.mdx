@@ -25,7 +25,7 @@ Upload a CSV, TSV or XLSX file, or paste a list such as `address:password`, one 
 
 <Step>
 
-Check the preview: each column is matched for you and can be reassigned by hand.
+Check the addresses and domains under **Review**. The preview shows the first 100 rows. If the addresses look wrong, check the **Email** column in your file and its mapping under **Columns**. The final button shows how many mailboxes you are adding and how many you are updating.
 
 </Step>
 
@@ -343,6 +343,10 @@ An address already in the workspace, connected by anyone, is matched case-insens
 - **Update** (the default): the new password replaces the stored one after it is verified against the server, and the mapped settings are applied. The sender name changes only when the file names one.
 - **Skip**: the mailbox is left as it is and the row is marked skipped.
 
+If **Review** says **No new mailboxes to add**, check the **Email** column under **Rows**. Each matching address shows **Will update** or **Will skip**. Choose **Skip** if you only want to add new addresses and leave existing mailboxes alone.
+
+After you [disconnect a mailbox](./mailboxes.mdx#pausing-and-disconnecting), you can import that exact address again with its credentials or sign in again. A previous import stays in the history for a while, but it does not reserve the address or keep a reusable copy of the password from a successful row.
+
 A mailbox connected with Google or Microsoft sign-in only takes the settings; there is no password to replace. When an active grant covers its domain, the row moves it onto the grant instead, in place, keeping its history, campaigns and warmup (see [moving off per-mailbox Google sign-in](./mailboxes.mdx#moving-off-per-mailbox-google-sign-in)); **Skip** leaves it as it is. When the same address appears twice in one file, only the first row is imported and the later ones are skipped as **Listed twice in the file**.
 
 </Fold>
@@ -394,9 +398,11 @@ A setting that cannot be applied does not fail the row: the mailbox connects and
 
 ## While it runs
 
-The import runs on the server. Closing the tab does not stop it, and everyone in the workspace who can manage mailboxes sees its progress live, with the mailbox list filling in behind it. A server restart does not lose rows either: a row being connected at the time is picked up again, and a mailbox it had already created is finished with the import's settings rather than skipped as one that was already there. **Recent imports** in the dialog, and the **Imports** button on the Accounts page, reopen one later.
+The import runs on the server. Closing the tab does not stop it, and everyone in the workspace who can manage mailboxes sees its progress live. After a server restart, Warmbly resumes unfinished rows and applies the remaining settings. Once it has saved the mailbox and its result, a new mailbox stays **Connected** and a mailbox moved onto an admin grant stays **Updated**. Reopen an import from **Recent imports** in the dialog or **Imports** on the Accounts page.
 
 The **Imports** menu says what each import is doing: how many mailboxes it has checked so far, how many the inbox vendor is still authorizing, how many need a sign-in or failed. A badge on the button counts the imports that need you. It stays current while it is open. The **×** on an import hides it from the list for everyone in the workspace; a running import is stopped first, after a confirmation, and mailboxes it already connected stay connected. A hidden import's history is kept.
+
+Open an import and select **Connected** or **Updated** to see the addresses in each group. **0 connected** and **2 updated** means the import changed two existing mailboxes and added none. The number of mailboxes in **Accounts** stays the same.
 
 Rows connect 8 at a time, and at most 3 at once against any one mail host, since providers throttle bursts of sign-ins from one address. Each credential is verified against the live server before it is saved, exactly like a single connect, so wrong credentials fail here rather than at the first send. The check runs on the worker the mailbox is going to be placed on, so the provider sees the sign-in come from the address the mailbox will keep using. When a worker does not answer, the check moves to another one, and a row whose check no worker answered is tried again a few times before it is reported as **No worker available**.
 

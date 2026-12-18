@@ -47,7 +47,7 @@ func NewOAuthAdminRepository(db *pgxpool.Pool) OAuthAdminRepository {
 const adminOAuthAppSelect = `
 	SELECT a.id, a.organization_id, COALESCE(o.name, ''), a.created_by, COALESCE(u.email, ''),
 		a.name, a.description, a.logo_url, a.website_url, a.client_id, a.redirect_uris, a.webhook_url,
-		a.scopes, a.status, a.is_public, a.suspended_at, a.suspended_reason,
+		a.scopes, CASE WHEN a.status = 'issuer_bound' THEN 'active' ELSE a.status END, a.is_public, a.suspended_at, a.suspended_reason,
 		(SELECT count(DISTINCT g.organization_id) FROM oauth_access_grants g
 			WHERE g.application_id = a.id AND g.revoked_at IS NULL AND (g.refresh_expires_at IS NULL OR g.refresh_expires_at > now()))::int,
 		COALESCE(l.slug, ''), COALESCE(l.status, ''),
@@ -73,6 +73,7 @@ func scanAdminOAuthApp(row pgx.Row) (*models.AdminOAuthApp, error) {
 	if orgID != nil {
 		a.OrganizationID = *orgID
 	}
+	a.BuiltIn = orgID == nil && models.GraphKitRequiredScopes(a.ID) != 0
 	if createdBy != nil {
 		a.CreatedBy = *createdBy
 	}
@@ -87,7 +88,7 @@ func scanAdminOAuthApp(row pgx.Row) (*models.AdminOAuthApp, error) {
 func adminOAuthAppFilter(s *models.AdminOAuthAppSearch, first int) (string, []any) {
 	// Dynamically registered clients belong to nobody until a person approves
 	// them; they are MCP plumbing, not apps anyone published.
-	where := []string{"a.organization_id IS NOT NULL"}
+	where := []string{"NOT a.dynamically_registered"}
 	args := []any{}
 	next := func(v any) string {
 		args = append(args, v)
@@ -97,7 +98,7 @@ func adminOAuthAppFilter(s *models.AdminOAuthAppSearch, first int) (string, []an
 	case "suspended":
 		where = append(where, "a.suspended_at IS NOT NULL")
 	case "active":
-		where = append(where, "a.suspended_at IS NULL AND a.status = 'active'")
+		where = append(where, "a.suspended_at IS NULL AND a.status IN ('active', 'issuer_bound')")
 	case "disabled":
 		where = append(where, "a.suspended_at IS NULL AND a.status = 'disabled'")
 	}

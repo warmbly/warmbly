@@ -693,23 +693,7 @@ func TestExpiredQuoteRetriedTwiceOrdersOnce(t *testing.T) {
 
 // reloadIfLow is the balance's own automatic reload, set off by every debit that leaves the balance under its threshold.
 func (m *memCards) reloadIfLow(org uuid.UUID) {
-	cfg := m.settings(org)
-	if !cfg.AutoReloadEnabled {
-		return
-	}
-	m.credits.mu.Lock()
-	whole := m.credits.balance[org] + m.credits.monthly[org]
-	m.credits.mu.Unlock()
-	if whole >= cfg.AutoReloadThreshold {
-		return
-	}
-	m.mu.Lock()
-	m.keys = append(m.keys, "auto_reload")
-	m.topUps = append(m.topUps, cfg.AutoReloadAmount)
-	m.mu.Unlock()
-	m.credits.mu.Lock()
-	m.credits.balance[org] += cfg.AutoReloadAmount
-	m.credits.mu.Unlock()
+	_ = m.reloadBalance(org, false)
 }
 
 // The store's top-up before the bundle and the balance's own reload after the bundle's debit never both charge the card.

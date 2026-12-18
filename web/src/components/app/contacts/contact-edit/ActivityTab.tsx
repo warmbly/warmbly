@@ -18,6 +18,7 @@
 
 import React from "react";
 import useBrowseState from "@/hooks/useBrowseState";
+import useFeatureAccess from "@/hooks/useFeatureAccess";
 import { activityFiltersSchema } from "@/lib/browse-contacts-campaigns";
 import { AnimatePresence, motion } from "framer-motion";
 import { DatePicker } from "@/components/ui/DatePicker";
@@ -65,6 +66,7 @@ import { usePauseLead } from "@/lib/api/hooks/app/campaigns/useLeadHold";
 import { CC_RESUME_CONFIRM, leadCanBePaused } from "@/lib/leadHold";
 import { PauseLeadButton, ResumeLeadButton } from "@/components/app/contacts/LeadHoldButtons";
 import LeadCCBar from "./LeadCCBar";
+import SentEmail from "./SentEmail";
 import toast from "react-hot-toast/headless";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
@@ -126,6 +128,8 @@ const LIFECYCLE_TYPES: ContactTimelineEventType[] = [
 ];
 
 export default function ActivityTab({ contactId, contactName }: { contactId: string; contactName: string }) {
+    const inboxAccess = useFeatureAccess();
+    const canReadEmail = usePermission("ACCESS_UNIBOX") && (inboxAccess.loading ? undefined : inboxAccess.hasInbox);
     const {
         events,
         isLoading,
@@ -239,7 +243,9 @@ export default function ActivityTab({ contactId, contactName }: { contactId: str
                 <div className="rounded-md border border-slate-200 bg-white overflow-hidden">
                     {visible.map((e, i) => (
                         <EventRow
-                            key={`${e.type}-${e.at}-${i}`}
+                            key={e.type === "email_sent" && e.task_id ? e.task_id : `${e.type}-${e.at}-${i}`}
+                            contactId={contactId}
+                            canReadEmail={canReadEmail}
                             event={e}
                             highlight={query}
                         />
@@ -916,7 +922,7 @@ function DateRange({
     function setPreset(days: number) {
         const end = new Date();
         const start = new Date();
-        start.setDate(start.getDate() - days);
+        start.setDate(start.getDate() - (days - 1));
         setFrom(toInput(start));
         setTo(toInput(end));
     }
@@ -926,6 +932,7 @@ function DateRange({
             <button
                 type="button"
                 onClick={() => setOpen((v) => !v)}
+                aria-expanded={open}
                 className={`h-6 px-2 rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
                     active
                         ? "bg-slate-900 text-white hover:bg-slate-800"
@@ -946,8 +953,10 @@ function DateRange({
                             </label>
                             <DatePicker
                                 value={from}
+                                maxDate={to ? new Date(to + "T00:00:00") : undefined}
                                 onChange={setFrom}
                                 placeholder="From"
+                                display="MMM d"
                                 clearable={false}
                                 className="w-full"
                             />
@@ -958,8 +967,10 @@ function DateRange({
                             </label>
                             <DatePicker
                                 value={to}
+                                minDate={from ? new Date(from + "T00:00:00") : undefined}
                                 onChange={setTo}
                                 placeholder="To"
+                                display="MMM d"
                                 clearable={false}
                                 className="w-full"
                             />
@@ -1063,9 +1074,13 @@ function SkeletonList() {
 // Collapsed: icon, label, subject, a one-line meta. Expanded (click): every
 // field the event carries, as a label/value grid.
 function EventRow({
+    contactId,
+    canReadEmail,
     event,
     highlight,
 }: {
+    contactId: string;
+    canReadEmail: boolean | undefined;
     event: ContactTimelineEvent;
     highlight: string;
 }) {
@@ -1095,9 +1110,12 @@ function EventRow({
                             )}
                             {event.machine && <MachineBadge reason={event.machine_reason} />}
                             {event.subject && (
-                                <span className="text-[11.5px] text-slate-600 truncate">
+                                <span className={`text-[11.5px] text-slate-600 ${open && event.type === "email_sent" ? "min-w-0 wrap-anywhere" : "truncate"}`}>
                                     · <Highlight text={event.subject} q={highlight} />
                                 </span>
+                            )}
+                            {event.type === "email_sent" && event.task_id && canReadEmail && !open && (
+                                <span className="shrink-0 text-[11px] font-medium text-sky-700">View email</span>
                             )}
                         </div>
                         <EventMeta event={event} highlight={highlight} />
@@ -1128,6 +1146,14 @@ function EventRow({
                         transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
                         className="overflow-hidden"
                     >
+                        {event.type === "email_sent" && (
+                            <div className="mx-3 mb-2.5 sm:ml-9 text-[12px] text-slate-500">
+                                {!event.task_id ? "There’s no saved message linked to this send."
+                                    : canReadEmail === undefined ? <p role="status">Checking Inbox access…</p>
+                                    : !canReadEmail ? "Inbox access is required to view the sent email."
+                                    : <SentEmail contactId={contactId} taskId={event.task_id} accountId={event.email_account_id} />}
+                            </div>
+                        )}
                         <div className="mx-3 mb-2.5 ml-9 rounded-md border border-slate-200 bg-slate-50/60 px-2.5 py-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
                             {details.map(([k, v]) => (
                                 <React.Fragment key={k}>
@@ -1165,7 +1191,7 @@ function detailsFor(e: ContactTimelineEvent): [string, React.ReactNode][] {
     }
     add("Campaign", e.campaign_name);
     add("Step", e.step_name);
-    add("Subject", e.subject);
+    if (e.type !== "email_sent") add("Subject", e.subject);
     if (e.email_account_email) {
         add(
             "Mailbox",
@@ -1523,7 +1549,7 @@ function EventMeta({
     if (parts.length === 0) return null;
 
     return (
-        <div className="text-[11px] text-slate-500 mt-0.5 flex gap-1.5 flex-wrap items-center">
+        <div className="text-[11px] text-slate-500 mt-0.5 flex gap-1.5 flex-wrap items-center wrap-anywhere">
             {parts.map((p, i) => (
                 <React.Fragment key={i}>
                     {p}
@@ -1691,7 +1717,8 @@ function fmtChip(d: string): string {
     if (!d) return "";
     const dt = new Date(d + "T00:00:00");
     if (Number.isNaN(dt.getTime())) return d;
-    return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const year = dt.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+    return dt.toLocaleDateString(undefined, { month: "short", day: "numeric", year });
 }
 
 function toInput(d: Date): string {
