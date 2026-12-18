@@ -398,6 +398,10 @@ func (r *dangerZoneRepository) HardDeleteOrganization(ctx context.Context, orgID
 	if err := storePurchasesEnded(ctx, tx, []uuid.UUID{orgID}); err != nil {
 		return nil, err
 	}
+	// Read before the delete: the rows naming the workspace's files cascade with it.
+	if _, err := EnqueueWorkspaceObjectErasures(ctx, tx, []uuid.UUID{orgID}); err != nil {
+		return nil, err
+	}
 	placements, err := eraseAndDelete(ctx, tx, `a.organization_id = $1`, []any{orgID},
 		deletion{`DELETE FROM organizations WHERE id = $1`, []any{orgID}})
 	if err != nil {
@@ -454,6 +458,10 @@ func (r *dangerZoneRepository) HardDeleteUser(ctx context.Context, userID uuid.U
 		UPDATE subscriptions s SET user_id = o.owner_user_id
 		  FROM organizations o
 		 WHERE o.id = s.organization_id AND s.user_id = $1 AND s.organization_id <> ALL($2)`, userID, owned); err != nil {
+		return nil, err
+	}
+	// The owned workspaces' files, recorded before their rows cascade away.
+	if _, err := EnqueueWorkspaceObjectErasures(ctx, tx, owned); err != nil {
 		return nil, err
 	}
 	// organizations.owner_user_id deliberately has no delete action, so the
