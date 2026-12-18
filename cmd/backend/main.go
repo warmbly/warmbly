@@ -2275,7 +2275,7 @@ func main() {
 			storeService.WireSignIns(connectLinkService, repository.NewStoreSignInLinkRepository(primaryDB.Pool))
 			connectLinkService.WirePartnerLinks(storeService.SignInLinks())
 		}
-		graphKitWorkspaceService = &graphkitworkspace.Service{Repo: repository.GraphKitWorkspaces{Pool: primaryDB.Pool}, Cipher: cipherService, Cache: cache}
+		graphKitWorkspaceService = &graphkitworkspace.Service{Publisher: streamingPublisher, Repo: repository.GraphKitWorkspaces{Pool: primaryDB.Pool}, Cipher: cipherService, Cache: cache}
 		if oauthService != nil {
 			oauthService.WireGraphKitRevocation(graphKitWorkspaceService.Revoke)
 		}

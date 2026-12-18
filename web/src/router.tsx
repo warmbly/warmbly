@@ -413,6 +413,7 @@ const integrationsRoute = createRoute({
     getParentRoute: () => appRoute,
     path: "integrations",
     component: page(dashboardPages.integrations),
+    loader: loaders.integrationsLoader,
     staticData: { title: "Integrations", stableParams: ["_splat"] },
 });
 const integrationsIndex = createRoute({ getParentRoute: () => integrationsRoute, path: "/" });

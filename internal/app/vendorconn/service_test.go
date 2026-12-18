@@ -91,7 +91,7 @@ func (m *memVendors) Create(_ context.Context, c *models.VendorConnection, _ uui
 	m.conns[c.ID] = &cp
 	return nil
 }
-func (m *memVendors) SaveGraphKitLink(ctx context.Context, orgID, userID, _ uuid.UUID, label string) (uuid.UUID, error) {
+func (m *memVendors) SaveGraphKitLink(ctx context.Context, orgID, userID uuid.UUID, _ *repository.GraphKitWorkspace, label string) (uuid.UUID, error) {
 	for _, c := range m.conns {
 		if c.OrganizationID == orgID && c.Vendor == mailvendor.VendorGraphKit {
 			c.Label, c.Status, c.LastError = label, "active", ""
@@ -138,11 +138,12 @@ func (m *memVendors) Update(_ context.Context, org, id uuid.UUID, label, sealed 
 	}
 	return true, nil
 }
-func (m *memVendors) SetStatus(_ context.Context, id uuid.UUID, status, last string) error {
-	if c, ok := m.conns[id]; ok {
+func (m *memVendors) SetStatus(_ context.Context, link *models.VendorConnection, status, last string) (bool, error) {
+	if c, ok := m.conns[link.ID]; ok && c.OrganizationID == link.OrganizationID {
 		c.Status, c.LastError = status, last
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 func (m *memVendors) SetAutoAdd(_ context.Context, _, id uuid.UUID, on bool) (bool, error) {
 	c, ok := m.conns[id]

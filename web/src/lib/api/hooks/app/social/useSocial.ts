@@ -349,6 +349,8 @@ export function useCompleteSocialLink() {
         mutationFn: completeSocialLink,
         onSuccess: (s: SocialStatus) => {
             qc.setQueryData(socialStatusQuery.queryKey, s);
+        },
+        onSettled: () => {
             void qc.invalidateQueries({ queryKey: SOCIAL_KEY });
             void qc.invalidateQueries({ queryKey: ["graphkit-connection"] });
         },

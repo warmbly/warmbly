@@ -126,5 +126,6 @@ func (s *Service) CompleteSocial(ctx context.Context, orgID, userID uuid.UUID, c
 	}
 	// The link is committed. A leftover verifier expires and can only resolve the same active grant.
 	_ = s.Cache.Del(ctx, cacheKey).Err()
+	s.linkChanged(ctx, orgID)
 	return nil
 }

@@ -142,19 +142,19 @@ func (r GraphKitWorkspaces) SaveSocial(ctx context.Context, c GraphKitWorkspace)
 
 // Check the granting member and application on every use, including background jobs.
 func (r GraphKitWorkspaces) Get(ctx context.Context, orgID uuid.UUID) (*GraphKitWorkspace, error) {
-	return r.get(ctx, orgID, false)
+	return getGraphKitWorkspace(ctx, r.Pool, orgID, false)
 }
 
 func (r GraphKitWorkspaces) Social(ctx context.Context, orgID uuid.UUID) (*GraphKitWorkspace, error) {
-	return r.get(ctx, orgID, true)
+	return getGraphKitWorkspace(ctx, r.Pool, orgID, true)
 }
 
-func (r GraphKitWorkspaces) get(ctx context.Context, orgID uuid.UUID, social bool) (*GraphKitWorkspace, error) {
+func getGraphKitWorkspace(ctx context.Context, q graphKitReader, orgID uuid.UUID, social bool) (*GraphKitWorkspace, error) {
 	c := GraphKitWorkspace{GraphKitPlan: GraphKitPlan{OrgID: orgID}}
 	var member models.OrganizationMember
 	var banned, usable bool
 	var scopes uint64
-	err := r.Pool.QueryRow(ctx, `SELECT COALESCE(c.grant_id,$3),c.workspace_id,c.connection_id,c.workspace_name,c.account_token_encrypted,c.agent_token_encrypted,
+	err := q.QueryRow(ctx, `SELECT COALESCE(c.grant_id,$3),c.workspace_id,c.connection_id,c.workspace_name,c.account_token_encrypted,c.agent_token_encrypted,
 		c.social_enabled,c.mailboxes_enabled,c.events_cursor,c.accounts_synced_at IS NOT NULL,COALESCE(g.user_id,c.social_user_id,$3),COALESCE(g.scopes,0),
 		CASE WHEN c.kind='social' THEN m.user_id IS NULL ELSE g.id IS NULL OR NOT (`+grantIsLiveAs+`) END,
 		COALESCE(a.suspended_at IS NULL AND a.status='workspace_bound',false), c.kind='social',
@@ -181,6 +181,32 @@ func (r GraphKitWorkspaces) get(ctx context.Context, orgID uuid.UUID, social boo
 	return &c, nil
 }
 
+// A zero source names the instance's partner.
+type SocialSource struct {
+	ConnectionID, GrantID uuid.UUID
+}
+
+func (c *GraphKitWorkspace) SocialSource() SocialSource {
+	if c == nil {
+		return SocialSource{}
+	}
+	return SocialSource{ConnectionID: c.ConnectionID, GrantID: c.GrantID}
+}
+
+func lockSocialSource(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, expected SocialSource) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id=$1 FOR NO KEY UPDATE`, orgID); err != nil {
+		return err
+	}
+	current, err := getGraphKitWorkspace(ctx, tx, orgID, true)
+	if err != nil {
+		return err
+	}
+	if current.SocialSource() != expected || current != nil && !current.Active {
+		return ErrGraphKitWorkspaceConflict
+	}
+	return nil
+}
+
 // Only the reconciler walks organizations. Credential reads and cursor updates remain tenant-scoped.
 func (r GraphKitWorkspaces) Page(ctx context.Context, after uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := r.Pool.Query(ctx, `SELECT DISTINCT organization_id FROM graphkit_workspace_connections WHERE organization_id>$1 ORDER BY organization_id LIMIT 100`, after)
@@ -192,7 +218,7 @@ func (r GraphKitWorkspaces) Page(ctx context.Context, after uuid.UUID) ([]uuid.U
 
 func (r GraphKitWorkspaces) MarkSynced(ctx context.Context, c *GraphKitWorkspace) error {
 	_, err := r.Pool.Exec(ctx, `UPDATE graphkit_workspace_connections SET accounts_synced_at=now() WHERE organization_id=$1 AND connection_id=$2
-		AND grant_id IS NOT DISTINCT FROM $3`, c.OrgID, c.ConnectionID, c.grant())
+		AND grant_id IS NOT DISTINCT FROM $3 AND social_enabled`, c.OrgID, c.ConnectionID, c.grant())
 	return err
 }
 
@@ -218,7 +244,7 @@ const (
 )
 
 // Use the locked row's flags so a delayed event never retires a replacement or a separate link.
-func (r GraphKitWorkspaces) Release(ctx context.Context, c *GraphKitWorkspace, area GraphKitAccess) error {
+func (r GraphKitWorkspaces) Release(ctx context.Context, c *GraphKitWorkspace, area GraphKitAccess, observedAt *time.Time) error {
 	retire := area == GraphKitAll || (area == GraphKitSocial && c.SocialOnly)
 	social, mailboxes := retire || area == GraphKitSocial, retire || area == GraphKitMailboxes
 	tx, err := r.Pool.Begin(ctx)
@@ -230,14 +256,19 @@ func (r GraphKitWorkspaces) Release(ctx context.Context, c *GraphKitWorkspace, a
 		return err
 	}
 	var hasSocial, hasMailboxes bool
-	err = tx.QueryRow(ctx, `SELECT social_enabled,mailboxes_enabled FROM graphkit_workspace_connections
+	var updatedAt time.Time
+	err = tx.QueryRow(ctx, `SELECT social_enabled,mailboxes_enabled,updated_at FROM graphkit_workspace_connections
 		WHERE organization_id=$1 AND connection_id=$2 AND grant_id IS NOT DISTINCT FROM $3 FOR UPDATE`,
-		c.OrgID, c.ConnectionID, c.grant()).Scan(&hasSocial, &hasMailboxes)
+		c.OrgID, c.ConnectionID, c.grant()).Scan(&hasSocial, &hasMailboxes, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	// A stale observation must retry from the same cursor. An explicit unlink still wins.
+	if observedAt != nil && !updatedAt.Equal(*observedAt) {
+		return ErrGraphKitWorkspaceConflict
 	}
 	if retire && c.GrantID != uuid.Nil {
 		if _, err = tx.Exec(ctx, `UPDATE oauth_access_grants SET revoked_at=now(),revoked_reason='client_revoked'
@@ -259,8 +290,12 @@ func (r GraphKitWorkspaces) Release(ctx context.Context, c *GraphKitWorkspace, a
 		if _, err = tx.Exec(ctx, `UPDATE social_workspaces SET mode='none',workspace_name=NULL,linked_at=NULL,link_session_id=NULL,updated_at=now() WHERE organization_id=$1 AND mode='linked'`, c.OrgID); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE social_accounts SET status='removed',removed_at=now(),updated_at=now()
-			WHERE organization_id=$1 AND billing_mode='linked' AND removed_at IS NULL`, c.OrgID); err != nil {
+		// The link ended without a final per-action receipt. Never claim these steps were delivered or cancelled.
+		if _, err = tx.Exec(ctx, `UPDATE social_actions SET status='failed', error_code='link_ended', completed_at=now(), updated_at=now()
+			WHERE organization_id=$1 AND graphkit_connection_id=$2 AND status IN ('pending','queued','running')`, c.OrgID, c.ConnectionID); err != nil {
+			return err
+		}
+		if err = retireLinkedAccounts(ctx, tx, c.OrgID); err != nil {
 			return err
 		}
 	}

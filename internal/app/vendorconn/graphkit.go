@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -91,20 +90,29 @@ func (c linkedClient) Verify(ctx context.Context) error {
 func (c linkedClient) List(ctx context.Context) ([]mailvendor.Mailbox, error) {
 	var out []mailvendor.Mailbox
 	cursor := ""
+	limit := 1000
 	for len(out) < mailvendor.MaxMailboxes {
-		page, err := c.api.ListLinkedMailboxes(ctx, c.ext, cursor, 100)
+		page, err := c.api.ListLinkedMailboxes(ctx, c.ext, cursor, limit)
+		if limit > 100 && graphkit.CodeOf(err) == graphkit.CodeInvalidRequest {
+			// A rolling deployment can still serve the earlier page-size ceiling.
+			limit = 100
+			continue
+		}
 		if err != nil {
 			return nil, graphKitErr(err)
 		}
 		for _, m := range page.Data {
 			out = append(out, linkedMailbox(m))
 		}
-		if !page.Pagination.HasMore || page.Pagination.NextCursor == "" {
+		if !page.Pagination.HasMore {
 			break
+		}
+		if len(page.Data) == 0 || page.Pagination.NextCursor == "" || page.Pagination.NextCursor == cursor {
+			return nil, errors.New("GraphKit returned an incomplete mailbox list")
 		}
 		cursor = page.Pagination.NextCursor
 	}
-	return out, nil
+	return out[:min(len(out), mailvendor.MaxMailboxes)], nil
 }
 
 // Credentials is empty: a linked mailbox connects through a grant, never a password.
@@ -268,11 +276,7 @@ func (s *Service) CompleteGraphKitLink(ctx context.Context, orgID, userID uuid.U
 	if ls.Workspace != nil && strings.TrimSpace(ls.Workspace.Name) != "" {
 		label = ls.Workspace.Name
 	}
-	var grant uuid.UUID
-	if pair != nil {
-		grant = pair.GrantID
-	}
-	id, err := s.repo.SaveGraphKitLink(ctx, orgID, userID, grant, cleanLabel(label, mailvendor.VendorGraphKit))
+	id, err := s.repo.SaveGraphKitLink(ctx, orgID, userID, pair, cleanLabel(label, mailvendor.VendorGraphKit))
 	if errors.Is(err, repository.ErrGraphKitWorkspaceConflict) {
 		return nil, errx.New(errx.Conflict, "Check the current GraphKit link before linking again.")
 	}
@@ -415,7 +419,7 @@ func (s *Service) LinkedGoogleToken(ctx context.Context, orgID uuid.UUID, email 
 	if xerr != nil {
 		return nil, true, xerr
 	}
-	if c == nil {
+	if c == nil || c.Status != "active" {
 		return nil, false, nil
 	}
 	api, err := s.linkedAPI(ctx, orgID)
@@ -460,31 +464,35 @@ func gmailOnly(scopes []string) bool {
 // ApplyLinkedEvent is GraphKit's mailbox_link.* and linked_mailbox.* webhooks: the link ending marks the
 // connection unlinked, and a mailbox appearing or turning ready refreshes the list and imports it when asked to.
 func (s *Service) ApplyLinkedEvent(ctx context.Context, orgID uuid.UUID, ev graphkit.Event) error {
-	if ok, err := s.Workspace.AcceptEvent(ctx, orgID, ev, false); err != nil || !ok {
-		return err
-	}
 	c, xerr := s.graphKitConnection(ctx, orgID)
 	if xerr != nil {
 		return xerr
 	}
-	if c == nil {
+	if c == nil || c.Status != "active" {
 		return nil
+	}
+	if _, ok, err := s.Workspace.AcceptEvent(ctx, orgID, ev, repository.GraphKitMailboxes); err != nil || !ok {
+		return err
 	}
 	s.lists.Delete(c.ID)
 	switch ev.Type {
 	case graphkit.EventMailboxLinkUpdated:
-		var l graphkit.MailboxLink
-		if err := json.Unmarshal(ev.Data, &l); err != nil {
-			log.Warn().Err(err).Str("event_id", ev.ID).Msg("vendor connection: skipping an unreadable mailbox_link event")
-			return nil
+		// Webhooks can arrive after a later link was completed.
+		api, err := s.linkedAPI(ctx, orgID)
+		if err != nil || api == nil {
+			return err
 		}
-		if l.Status != graphkit.MailboxLinkLinked {
+		link, err := api.GetMailboxLink(ctx, graphKitExt(orgID))
+		if err != nil {
+			return err
+		}
+		if link.Status != graphkit.MailboxLinkLinked {
 			s.forget(c.ID)
-			return s.repo.SetStatus(ctx, c.ID, "invalid", "This GraphKit workspace is no longer linked. Link it again to keep its mailboxes up to date.")
+			_, err = s.repo.SetStatus(ctx, c, "invalid", "This GraphKit workspace is no longer linked. Link it again to keep its mailboxes up to date.")
 		}
-		return s.repo.SetStatus(ctx, c.ID, "active", "")
+		return err
 	case graphkit.EventLinkedMailboxUpdated:
-		if c.AutoAdd && c.Status == "active" {
+		if c.AutoAdd {
 			go s.autoAdd(context.WithoutCancel(ctx), c.ID, orgID)
 		}
 	}

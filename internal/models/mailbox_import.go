@@ -407,6 +407,7 @@ type MailboxSigninSwitch struct {
 type VendorConnection struct {
 	ID             uuid.UUID  `json:"id"`
 	OrganizationID uuid.UUID  `json:"-"`
+	UpdatedAt      time.Time  `json:"-"`
 	Vendor         string     `json:"vendor"`
 	Label          string     `json:"label"`
 	Status         string     `json:"status"`
@@ -653,4 +654,12 @@ type VendorDomainLink struct {
 	ForwardingReviewed bool     `json:"forwarding_reviewed"`
 	CanDNS             bool     `json:"can_dns"`
 	DNSTypes           []string `json:"dns_types"`
+}
+
+// VendorMailboxPage counts eligible active mailboxes across the whole selection.
+type VendorMailboxPage struct {
+	Data              []VendorMailbox `json:"data"`
+	AvailableNonAdmin int             `json:"available_non_admin"`
+	AvailableAdmin    int             `json:"available_admin"`
+	NextOffset        int             `json:"next_offset,omitempty"`
 }

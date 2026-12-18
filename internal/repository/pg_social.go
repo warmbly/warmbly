@@ -25,20 +25,17 @@ type SocialRepository interface {
 	OrganizationExists(ctx context.Context, orgID uuid.UUID) (bool, error)
 	GetWorkspace(ctx context.Context, orgID uuid.UUID) (*models.SocialWorkspace, error)
 	// SetWorkspace records the mode GraphKit reported; a link session id is kept unless replaced.
-	SetWorkspace(ctx context.Context, orgID uuid.UUID, mode string, name *string, linkedAt *time.Time) error
+	SetWorkspace(ctx context.Context, orgID uuid.UUID, source SocialSource, mode string, name *string, linkedAt *time.Time) (bool, error)
 	SetLinkSession(ctx context.Context, orgID uuid.UUID, sessionID *string) error
 
-	// UpsertAccount records GraphKit's view of an account, by its GraphKit id, within the workspace. Only revive (a
-	// connect that succeeded) brings back a removed store seat; a snapshot older than the stored one is ignored.
-	UpsertAccount(ctx context.Context, a *models.SocialAccount, revive bool, snapshotAt *time.Time) (*models.SocialAccount, error)
+	// Only a successful connect revives a removed store seat.
+	UpsertSocialAccounts(ctx context.Context, orgID uuid.UUID, source SocialSource, snapshots []SocialSnapshot, revive bool) ([]*models.SocialAccount, error)
 	GetAccount(ctx context.Context, orgID, id uuid.UUID) (*models.SocialAccount, error)
 	GetAccountByGraphKitID(ctx context.Context, orgID uuid.UUID, graphkitID string) (*models.SocialAccount, error)
 	// ListAccounts is the workspace's accounts newest first; removed ones only when withRemoved.
 	ListAccounts(ctx context.Context, orgID uuid.UUID, after *models.StorePage, limit int, withRemoved bool) ([]models.SocialAccount, error)
 	CountAccounts(ctx context.Context, orgID uuid.UUID) (int, error)
 	MarkRemoved(ctx context.Context, orgID, id uuid.UUID, at time.Time) error
-	// ForgetLinkedAccounts marks removed every linked-mode account of a workspace whose link ended.
-	ForgetLinkedAccounts(ctx context.Context, orgID uuid.UUID, at time.Time) (int64, error)
 	// SetSeatBilling starts a store-billed seat's month: paid through until, collected by key for micros.
 	SetSeatBilling(ctx context.Context, orgID, id uuid.UUID, mode string, monthly models.Micro, paidThrough *time.Time, paidKey *string, paidMicros models.Micro) error
 
@@ -124,7 +121,7 @@ type SocialRepository interface {
 	ApplyActionUpdate(ctx context.Context, orgID uuid.UUID, u SocialActionUpdate) (row *models.SocialActionRow, changed bool, err error)
 	// ActionsToStop are queued campaign actions, across workspaces, whose contact replied, opted out, was suppressed or left
 	// the campaign, or whose campaign was paused or deleted; contactID narrows it to one contact.
-	ActionsToStop(ctx context.Context, contactID *uuid.UUID, limit int) ([]SocialActionStop, error)
+	ActionsToStop(ctx context.Context, contactID *uuid.UUID, after models.StorePage, limit int) ([]SocialActionStop, error)
 	// StickyAccount is the account a contact keeps on a channel in a campaign: the one bound or used before, else one
 	// connected to or inviting them.
 	StickyAccount(ctx context.Context, orgID, campaignID, contactID uuid.UUID, channel string, candidates []uuid.UUID) (*uuid.UUID, error)
@@ -139,7 +136,7 @@ type SocialRepository interface {
 	// SetOpenProfile records a campaign contact's LinkedIn Open Profile as the profiles call read it.
 	SetOpenProfile(ctx context.Context, orgID, campaignID, contactID uuid.UUID, open bool) error
 	// OpenProfileChecks are campaign contacts, across workspaces, an Open Profile branch is waiting on.
-	OpenProfileChecks(ctx context.Context, limit int) ([]OpenProfileCheck, error)
+	OpenProfileChecks(ctx context.Context, after OpenProfileCheck, limit int) ([]OpenProfileCheck, error)
 	// ContactIDsByHandle are the workspace's contacts with a normalized handle on a channel.
 	ContactIDsByHandle(ctx context.Context, orgID uuid.UUID, channel, normalized string) ([]uuid.UUID, error)
 	// ContactIdentity is a contact's identity on a channel, nil when it has none.
@@ -219,11 +216,31 @@ func (r *socialRepository) GetWorkspace(ctx context.Context, orgID uuid.UUID) (*
 	return &w, nil
 }
 
-func (r *socialRepository) SetWorkspace(ctx context.Context, orgID uuid.UUID, mode string, name *string, linkedAt *time.Time) error {
-	return r.exec(ctx, `INSERT INTO social_workspaces (organization_id, mode, workspace_name, linked_at, updated_at)
+func (r *socialRepository) SetWorkspace(ctx context.Context, orgID uuid.UUID, source SocialSource, mode string, name *string, linkedAt *time.Time) (bool, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockSocialSource(ctx, tx, orgID, source); err != nil {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO social_workspaces (organization_id, mode, workspace_name, linked_at, updated_at)
 		VALUES ($1, $2, $3, $4, now())
 		ON CONFLICT (organization_id) DO UPDATE SET mode = EXCLUDED.mode, workspace_name = EXCLUDED.workspace_name,
-			linked_at = EXCLUDED.linked_at, updated_at = now()`, orgID, mode, name, linkedAt)
+			linked_at = EXCLUDED.linked_at, updated_at = now()
+		WHERE (social_workspaces.mode, social_workspaces.workspace_name, social_workspaces.linked_at)
+		    IS DISTINCT FROM (EXCLUDED.mode, EXCLUDED.workspace_name, EXCLUDED.linked_at)`, orgID, mode, name, linkedAt)
+	if err != nil {
+		return false, err
+	}
+	changed := tag.RowsAffected() > 0
+	if changed && mode != models.SocialModeLinked {
+		if err := retireLinkedAccounts(ctx, tx, orgID); err != nil {
+			return false, err
+		}
+	}
+	return changed, tx.Commit(ctx)
 }
 
 func (r *socialRepository) SetLinkSession(ctx context.Context, orgID uuid.UUID, sessionID *string) error {
@@ -274,7 +291,38 @@ func (r *socialRepository) accounts(ctx context.Context, query string, args ...a
 	return out, rows.Err()
 }
 
-func (r *socialRepository) UpsertAccount(ctx context.Context, a *models.SocialAccount, revive bool, snapshotAt *time.Time) (*models.SocialAccount, error) {
+type SocialSnapshot struct {
+	Account *models.SocialAccount
+	At      *time.Time
+}
+
+// A page and its source check commit under the same lock as link and unlink.
+func (r *socialRepository) UpsertSocialAccounts(ctx context.Context, orgID uuid.UUID, source SocialSource, snapshots []SocialSnapshot, revive bool) ([]*models.SocialAccount, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockSocialSource(ctx, tx, orgID, source); err != nil {
+		return nil, err
+	}
+	out := make([]*models.SocialAccount, 0, len(snapshots))
+	for _, snap := range snapshots {
+		if snap.Account.OrganizationID != orgID || source.ConnectionID != uuid.Nil && snap.Account.BillingMode != models.SocialBillingLinked {
+			return nil, ErrGraphKitWorkspaceConflict
+		}
+		got, err := upsertSocialAccount(ctx, tx, snap.Account, revive, snap.At)
+		if err != nil {
+			return nil, err
+		}
+		if got != nil {
+			out = append(out, got)
+		}
+	}
+	return out, tx.Commit(ctx)
+}
+
+func upsertSocialAccount(ctx context.Context, tx pgx.Tx, a *models.SocialAccount, revive bool, snapshotAt *time.Time) (*models.SocialAccount, error) {
 	if a.ID == uuid.Nil {
 		a.ID = uuid.New()
 	}
@@ -287,7 +335,7 @@ func (r *socialRepository) UpsertAccount(ctx context.Context, a *models.SocialAc
 	// Billing columns are the add-on's own and only set on insert or revive; the conflict target never crosses
 	// workspaces. A removed account comes back only through a connect (revive), or a linked one through its link,
 	// and a snapshot older than the one stored changes nothing.
-	got, err := scanSocialAccount(r.db.QueryRow(ctx, `INSERT INTO social_accounts (id, organization_id, user_id, graphkit_id, status,
+	got, err := scanSocialAccount(tx.QueryRow(ctx, `INSERT INTO social_accounts (id, organization_id, user_id, graphkit_id, status,
 			status_reason, display_name, headline, avatar_url, profile_url, public_id, licences, snapshot, billing_mode,
 			monthly_retail_micros, connected_at, removed_at, channel)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $20)
@@ -318,7 +366,7 @@ func (r *socialRepository) UpsertAccount(ctx context.Context, a *models.SocialAc
 		return got, err
 	}
 	// A stale snapshot or another workspace's id wrote nothing; the stored row, if it is this workspace's, stands.
-	return r.GetAccountByGraphKitID(ctx, a.OrganizationID, a.GraphKitID)
+	return scanSocialAccount(tx.QueryRow(ctx, `SELECT `+socialAccountColumns+` FROM social_accounts WHERE organization_id=$1 AND graphkit_id=$2`, a.OrganizationID, a.GraphKitID))
 }
 
 // revived is true for the connect that brings an account back, or for a linked account whose link reports it again.
@@ -356,9 +404,10 @@ func (r *socialRepository) MarkRemoved(ctx context.Context, orgID, id uuid.UUID,
 		updated_at = now() WHERE organization_id = $1 AND id = $2`, orgID, id, at)
 }
 
-func (r *socialRepository) ForgetLinkedAccounts(ctx context.Context, orgID uuid.UUID, at time.Time) (int64, error) {
-	return r.affected(ctx, `UPDATE social_accounts SET status = 'removed', removed_at = COALESCE(removed_at, $2), updated_at = now()
-		WHERE organization_id = $1 AND billing_mode = 'linked' AND removed_at IS NULL`, orgID, at)
+func retireLinkedAccounts(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE social_accounts SET status='removed', removed_at=now(), updated_at=now()
+		WHERE organization_id=$1 AND billing_mode='linked' AND removed_at IS NULL`, orgID)
+	return err
 }
 
 func (r *socialRepository) SetSeatBilling(ctx context.Context, orgID, id uuid.UUID, mode string, monthly models.Micro, paidThrough *time.Time, paidKey *string, paidMicros models.Micro) error {

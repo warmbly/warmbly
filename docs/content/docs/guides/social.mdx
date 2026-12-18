@@ -91,7 +91,7 @@ Good to know:
 
 - A workspace with Warmbly-billed accounts has to remove them before it can link one.
 - Connecting another account may need a seat on your GraphKit plan. Warmbly shows what GraphKit will charge before you accept, and sends you to GraphKit's billing page when the plan has no room.
-- **Unlink social accounts** removes the accounts from Warmbly and leaves them running in GraphKit. Your mailboxes and personal tools keep working. You can also end a social link from GraphKit's connected apps.
+- **Unlink social accounts** removes the accounts from Warmbly and leaves them running in GraphKit. Your mailboxes and personal tools keep working. You can also end a social link from GraphKit's connected apps. GraphKit cancels queued steps for that link. A step already running can finish. If Warmbly loses access before it receives a final result, check GraphKit before repeating the step.
 
 ## Account settings
 
@@ -152,7 +152,7 @@ Lead search runs on LinkedIn only. In the [lead finder](./lead-finder.mdx), choo
 
 Select results and add them to segments, categories and campaigns. A person already in your contacts, matched by their LinkedIn handle, is updated with what LinkedIn shows (or kept as it is with **Skip people who are already contacts**) and joins the segments, categories and campaigns you chose.
 
-A contact needs an email address, and LinkedIn search gives none, so a person who is not yet a contact is counted as skipped. Turn on **Find work emails** to look one up for each of them through the [lead finder](./lead-finder.mdx#find-people-and-emails), at the lead finder's person email price. Only an address that verifies is charged and used; a lookup that finds none, or a contact that cannot be written, is refunded. The import then runs in the background and its progress updates live; people still without an address are counted under no email. Without it, add their address in your contacts, or import them from a list that has it, and the next search matches them.
+A contact needs an email address, and LinkedIn search gives none, so a person who is not yet a contact is counted as skipped. Turn on **Find work emails** to look one up for each of them through the [lead finder](./lead-finder.mdx#find-people-and-emails), at the lead finder's person email price. Only an address that verifies is charged and used; a lookup that finds none, or a contact that cannot be written, is refunded. The import runs in the background and resumes after temporary loss of workspace access. Progress updates live; people still without an address are counted under no email. Without it, add their address in your contacts, or import them from a list that has it, and the next search matches them.
 
 Results already reached from LinkedIn show it: an invitation pending, connected, messaged or replied.
 

@@ -29,6 +29,10 @@ func cleanImportedVendor(env *ruleEnv, row map[string]json.RawMessage) {
 	if jsonString(row["vendor"]) != "graphkit" {
 		return
 	}
+	// Import the effective preference before applying this destination's exclusions.
+	if saved := row["graphkit_auto_add"]; string(saved) == "true" || string(saved) == "false" {
+		row["auto_add"], row["graphkit_auto_add"] = saved, json.RawMessage("null")
+	}
 	if env.graphKitLink != "" && env.graphKitLink == jsonString(row["id"]) {
 		setJSON(row, "status", "active")
 		setJSON(row, "last_error", "")

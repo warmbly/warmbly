@@ -51,8 +51,8 @@ Anything without a typed command is reachable through the raw passthrough:
 
 ```bash
 warmblyctl api get "/campaigns?limit=10"
-warmblyctl api post /contacts --data '{"email":"jane@example.com"}'
-warmblyctl api patch "/campaigns/<id>" --data @changes.json
+warmblyctl api post --data '{"email":"jane@example.com"}' /contacts
+warmblyctl api patch --data @changes.json "/campaigns/<id>"
 ```
 
 Paths are relative to `/v1`. Write bodies are JSON: a literal, `-` for stdin,
@@ -87,12 +87,14 @@ For social accounts alone, including private installations, give them
 `social_settings_url`. Keep passwords, session codes and keys out of chat.
 
 ```bash
-warmblyctl api post /ai/tools/find_graphkit_tools/call --data '{"query":"workspace_context"}'
-warmblyctl api post /ai/tools/call_graphkit_tool/call --data '{"name":"workspace_context","arguments":{}}'
+warmblyctl api post --data '{"query":"workspace_context"}' /ai/tools/find_graphkit_tools/call
+warmblyctl api post --data '{"name":"workspace_context","arguments":{}}' /ai/tools/call_graphkit_tool/call
 ```
 
-Check the workspace, search by task, follow `next_offset` as `offset` and
-pass the exact tool name and `arguments` from its schema. With MCP, use
+Read `data.result` from each tool response. Check `workspace.id` and
+`readOnly` in the context before changing anything. Search by task, pass
+`next_offset` as `offset` and use the exact tool name and `arguments`
+from its schema. With MCP, use
 `find_graphkit_tools` and `call_graphkit_tool`. Starting in GraphKit, use
 `list_email_connections`, then `find_warmbly_tools` and `call_warmbly_tool`
 with the two-way connection's `connectionId`. For linked social accounts
@@ -111,14 +113,15 @@ and a GraphKit agent with integration and infrastructure write access.
 
 1. Check `warmblyctl api get /emails/vendors`. For a missing or inactive link,
    take `workspace.id` from GraphKit `workspace_context`. Run
-   `warmblyctl api post /emails/vendors/graphkit/link/prepare --data '{"workspace_id":"WORKSPACE_ID"}'`.
+   `warmblyctl api post --data '{"workspace_id":"WORKSPACE_ID"}' /emails/vendors/graphkit/link/prepare`.
 2. Call GraphKit `link_warmbly_mailboxes` with `session_id` as `sessionId` and
    `organization_id` as `warmblyOrganizationId`. For a self-host include its
    existing `connectionId`. On `awaiting_completion` run
-   `warmblyctl api post /emails/vendors/graphkit/link/complete --data '{"session_id":"SESSION_ID"}'`.
-3. Read `GET /emails/vendors/{id}/mailboxes`. Import active unconnected IDs
-   with `POST /emails/vendors/{id}/import` and
-   `{"mailbox_ids":["SOURCE_ID"],"options":{"on_existing":"skip","settings":{"warmup":false}}}`.
+   `warmblyctl api post --data '{"session_id":"SESSION_ID"}' /emails/vendors/graphkit/link/complete`.
+3. Read `GET /emails/vendors/{id}/mailboxes?status=active&limit=50`.
+   Follow `next_offset` as `offset` when present. Select up to 500 active,
+   unconnected IDs per batch without `import_id`. Use `POST /emails/vendors/{id}/import` and
+   `{"mailbox_ids":["SOURCE_ID"],"new_only":true,"options":{"on_existing":"skip","settings":{"warmup":false}}}`.
    Omit admins unless requested. Follow the job with `GET /emails/imports/{id}`
    and verify connected addresses. If a mailbox already has `import_id`,
    follow that job. In the REST result, subtract `authorizing` by provider

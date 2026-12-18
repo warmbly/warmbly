@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 const backfillBatch = 500
@@ -19,7 +20,8 @@ const backfillBatch = 500
 // ApplySocialEvent implements store.Social: GraphKit's social.* webhooks, and their replay from its event log. An
 // event for a workspace this instance does not have, or one that can never apply, is skipped so the feed moves on.
 func (s *Service) ApplySocialEvent(ctx context.Context, orgID uuid.UUID, ev graphkit.Event) error {
-	if ok, err := s.Workspace.AcceptEvent(ctx, orgID, ev, true); err != nil || !ok {
+	source, ok, err := s.Workspace.AcceptEvent(ctx, orgID, ev, repository.GraphKitSocial)
+	if err != nil || !ok {
 		return err
 	}
 	exists, err := s.Repo.OrganizationExists(ctx, orgID)
@@ -30,7 +32,7 @@ func (s *Service) ApplySocialEvent(ctx context.Context, orgID uuid.UUID, ev grap
 		log.Debug().Str("event_id", ev.ID).Str("type", ev.Type).Msg("social: skipping an event for a workspace this instance does not have")
 		return nil
 	}
-	err = s.applySocialEvent(ctx, orgID, ev)
+	err = s.applySocialEvent(ctx, orgID, source, ev)
 	if err != nil && inapplicable(err) {
 		log.Warn().Err(err).Str("event_id", ev.ID).Str("type", ev.Type).Str("org_id", orgID.String()).
 			Msg("social: skipping an event that cannot be applied")
@@ -54,14 +56,14 @@ func inapplicable(err error) bool {
 	return false
 }
 
-func (s *Service) applySocialEvent(ctx context.Context, orgID uuid.UUID, ev graphkit.Event) error {
+func (s *Service) applySocialEvent(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, ev graphkit.Event) error {
 	switch ev.Type {
 	case graphkit.EventSocialUpdated:
 		var ws graphkit.SocialWorkspace
 		if err := json.Unmarshal(ev.Data, &ws); err != nil {
 			return err
 		}
-		s.applyWorkspace(ctx, orgID, &ws)
+		return s.applyWorkspace(ctx, orgID, source, &ws)
 	case graphkit.EventSocialConnectionUpdated:
 		var gs graphkit.ConnectSession
 		if err := json.Unmarshal(ev.Data, &gs); err != nil {
@@ -71,14 +73,14 @@ func (s *Service) applySocialEvent(ctx context.Context, orgID uuid.UUID, ev grap
 		if err != nil || row == nil {
 			return err
 		}
-		_, err = s.observe(ctx, row, &gs)
+		_, err = s.observe(ctx, row, source, &gs)
 		return err
 	case graphkit.EventSocialAccountUpdated:
 		var sa graphkit.SocialAccount
 		if err := json.Unmarshal(ev.Data, &sa); err != nil {
 			return err
 		}
-		_, err := s.record(ctx, orgID, &sa, nil)
+		_, err := s.record(ctx, orgID, source, &sa, nil, false)
 		return err
 	case graphkit.EventSocialMessageReceived, graphkit.EventSocialMessageSent:
 		var me graphkit.MessageEvent
@@ -91,7 +93,7 @@ func (s *Service) applySocialEvent(ctx context.Context, orgID uuid.UUID, ev grap
 		if err := json.Unmarshal(ev.Data, &a); err != nil {
 			return err
 		}
-		return s.applyAction(ctx, orgID, &a)
+		return s.applyAction(ctx, orgID, source.ConnectionID, &a)
 	case graphkit.EventSocialInvitationAccepted:
 		var ia graphkit.InvitationAccepted
 		if err := json.Unmarshal(ev.Data, &ia); err != nil {
@@ -121,7 +123,8 @@ func (s *Service) reconcileSessions(ctx context.Context) error {
 	}
 	for i := range rows {
 		row := &rows[i]
-		gs, err := s.api(ctx, row.OrganizationID).GetConnection(ctx, ext(row.OrganizationID), row.ID)
+		api := s.api(ctx, row.OrganizationID)
+		gs, err := api.GetConnection(ctx, ext(row.OrganizationID), row.ID)
 		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
 			gs, err = &graphkit.ConnectSession{ID: row.ID, Kind: row.Kind, Status: graphkit.ConnectExpired}, nil
 		}
@@ -132,7 +135,7 @@ func (s *Service) reconcileSessions(ctx context.Context) error {
 		if row.Status == gs.Status && !gs.Ended() {
 			continue
 		}
-		if _, err := s.observe(ctx, row, gs); err != nil {
+		if _, err := s.observe(ctx, row, api.source, gs); err != nil {
 			log.Warn().Err(err).Str("session_id", row.ID).Msg("social: settling a connect session failed")
 		}
 	}

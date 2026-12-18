@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -119,6 +120,7 @@ var errorReasons = map[string]string{
 	graphkit.CodeConsentRequired:       "the contact has no consent basis on that channel",
 	"empty":                            "it was empty after personalization",
 	"unavailable":                      "GraphKit could not take it after several tries",
+	"link_ended":                       "the GraphKit link ended before the outcome could be confirmed",
 }
 
 func plainReason(skip, code *string) string {
@@ -181,6 +183,8 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 		now := s.now()
 		row.Status, row.CompletedAt = models.SocialActionSkipped, &now
 	}
+	api := s.api(ctx, req.OrganizationID)
+	row.GraphKitConnectionID = api.source.ConnectionID
 	held, err := s.Repo.ReserveAction(ctx, row)
 	if err != nil || held == nil {
 		log.Warn().Err(err).Str("campaign_id", req.CampaignID.String()).Msg("social: reserving a campaign step failed")
@@ -188,6 +192,9 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	}
 	if held.Status != models.SocialActionPending || held.GraphKitID != nil {
 		return settledOutcome(held, &step)
+	}
+	if held.GraphKitConnectionID != api.source.ConnectionID {
+		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the original GraphKit connection is unavailable", RetryAfter: noAccountRetry}
 	}
 	accounts, err := s.channelAccounts(ctx, req.OrganizationID, req.CampaignID, step.Channel)
 	if err != nil {
@@ -219,15 +226,15 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	var act *graphkit.Action
 	if held.Attempts > 0 || s.now().Sub(held.CreatedAt) > time.Minute {
 		// GraphKit forgets an Idempotency-Key after a day, so a step tried before is looked up first.
-		if act, err = s.actionByReference(ctx, req.OrganizationID, ref); err != nil {
+		if act, err = actionByReference(ctx, api, req.OrganizationID, ref); err != nil {
 			return s.attemptFailed(ctx, held, &step, err)
 		}
 	}
 	if act == nil {
 		key := "wb:so:" + strings.TrimPrefix(ref, "wb:")
-		act, err = s.api(ctx, req.OrganizationID).CreateAction(ctx, ext(req.OrganizationID), in, key)
+		act, err = api.CreateAction(ctx, ext(req.OrganizationID), in, key)
 		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeIdempotencyConflict {
-			if act, err = s.actionByReference(ctx, req.OrganizationID, ref); err == nil && act == nil {
+			if act, err = actionByReference(ctx, api, req.OrganizationID, ref); err == nil && act == nil {
 				// The key is held by a request GraphKit has not finished; the step is read back next time.
 				return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "GraphKit is still taking the step", RetryAfter: socialBackoff(held.Attempts)}
 			}
@@ -244,7 +251,7 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not record the queued step"}
 	}
 	if act.Status != graphkit.ActionQueued && act.Status != graphkit.ActionRunning {
-		if err := s.applyAction(ctx, req.OrganizationID, act); err != nil {
+		if err := s.applyAction(ctx, req.OrganizationID, held.GraphKitConnectionID, act); err != nil {
 			log.Warn().Err(err).Str("action_id", act.ID).Msg("social: applying a finished action failed")
 		}
 	}
@@ -418,8 +425,8 @@ func socialBackoff(n int) time.Duration {
 }
 
 // actionByReference is the action GraphKit holds for the step, nil when it holds none.
-func (s *Service) actionByReference(ctx context.Context, orgID uuid.UUID, ref string) (*graphkit.Action, error) {
-	page, err := s.api(ctx, orgID).ListActions(ctx, ext(orgID), graphkit.ActionFilter{Reference: ref, Limit: 1})
+func actionByReference(ctx context.Context, api graphkit.API, orgID uuid.UUID, ref string) (*graphkit.Action, error) {
+	page, err := api.ListActions(ctx, ext(orgID), graphkit.ActionFilter{Reference: ref, Limit: 1})
 	if err != nil || len(page.Data) == 0 {
 		return nil, err
 	}
@@ -518,11 +525,11 @@ func (s *Service) publishAction(ctx context.Context, orgID uuid.UUID, row *model
 }
 
 // applyAction records social.action.updated for an action a campaign step queued.
-func (s *Service) applyAction(ctx context.Context, orgID uuid.UUID, a *graphkit.Action) error {
+func (s *Service) applyAction(ctx context.Context, orgID, connectionID uuid.UUID, a *graphkit.Action) error {
 	if a == nil || a.ID == "" {
 		return nil
 	}
-	u := repository.SocialActionUpdate{GraphKitID: a.ID, Status: actionStatus(a.Status), SkipReason: a.SkipReason, CompletedAt: a.CompletedAt}
+	u := repository.SocialActionUpdate{ConnectionID: connectionID, GraphKitID: a.ID, Status: actionStatus(a.Status), SkipReason: a.SkipReason, CompletedAt: a.CompletedAt}
 	if a.Reference != nil {
 		u.Reference = *a.Reference
 	}
@@ -585,27 +592,36 @@ func (s *Service) stopActions(ctx context.Context, contactID *uuid.UUID) error {
 	if !s.available() && s.Workspace == nil {
 		return nil
 	}
-	rows, err := s.Repo.ActionsToStop(ctx, contactID, stopBatch)
+	var after models.StorePage
+	if contactID == nil {
+		s.mu.Lock()
+		after = s.stopAfter
+		s.mu.Unlock()
+	}
+	rows, err := s.Repo.ActionsToStop(ctx, contactID, after, stopBatch)
 	if err != nil {
 		return err
 	}
+	if contactID == nil {
+		s.mu.Lock()
+		s.stopAfter = models.StorePage{}
+		if len(rows) == stopBatch {
+			last := rows[len(rows)-1]
+			s.stopAfter = models.StorePage{CreatedAt: last.CreatedAt, ID: last.ID}
+		}
+		s.mu.Unlock()
+	}
 	for i := range rows {
 		r := &rows[i]
-		_, err := s.api(ctx, r.OrganizationID).CancelAction(ctx, ext(r.OrganizationID), r.GraphKitID, "social:cancel:"+r.ID.String())
-		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeStateConflict {
-			// It ran or is running: record what GraphKit says rather than ask again every pass.
-			if act, gerr := s.api(ctx, r.OrganizationID).GetAction(ctx, ext(r.OrganizationID), r.GraphKitID); gerr == nil {
-				if aerr := s.applyAction(ctx, r.OrganizationID, act); aerr != nil {
-					log.Warn().Err(aerr).Str("action_id", r.GraphKitID).Msg("social: applying an action that could not be cancelled failed")
-				}
-			}
+		act, err := s.cancelStep(ctx, r)
+		if err != nil || act == nil || act.ID != r.GraphKitID {
+			log.Warn().Err(err).Str("action_id", r.GraphKitID).Msg("social: cancelling a queued step failed; retried on the next pass")
 			continue
 		}
-		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
-			err = nil
-		}
-		if err != nil {
-			log.Warn().Err(err).Str("action_id", r.GraphKitID).Msg("social: cancelling a queued step failed; retried on the next pass")
+		if act.Status != graphkit.ActionCancelled {
+			if err := s.applyAction(ctx, r.OrganizationID, r.ConnectionID, act); err != nil {
+				log.Warn().Err(err).Str("action_id", r.GraphKitID).Msg("social: recording an action that already ran failed")
+			}
 			continue
 		}
 		if err := s.Repo.FinishAction(ctx, r.OrganizationID, r.ID, models.SocialActionCancelled, strp(r.Reason), nil); err != nil {
@@ -617,6 +633,22 @@ func (s *Service) stopActions(ctx context.Context, contactID *uuid.UUID) error {
 		s.publishAction(ctx, r.OrganizationID, row)
 	}
 	return nil
+}
+
+func (s *Service) cancelStep(ctx context.Context, r *repository.SocialActionStop) (*graphkit.Action, error) {
+	key := "social:cancel:" + r.ID.String()
+	if r.ConnectionID != uuid.Nil {
+		return s.Workspace.CancelSocialStep(ctx, r.OrganizationID, r.ConnectionID, r.GraphKitID, key)
+	}
+	if !s.available() {
+		return nil, errUnavailable
+	}
+	api := s.Store.API()
+	act, err := api.CancelAction(ctx, ext(r.OrganizationID), r.GraphKitID, key)
+	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeStateConflict {
+		return api.GetAction(ctx, ext(r.OrganizationID), r.GraphKitID)
+	}
+	return act, err
 }
 
 func (s *Service) logStep(ctx context.Context, row *models.SocialActionRow, name string) {
@@ -764,12 +796,25 @@ const openProfileBatch = 25
 // checkOpenProfiles reads the Open Profile flag for campaign contacts a branch waits on, from one of the campaign's
 // LinkedIn accounts. A contact who cannot be read is recorded as not open, so the branch never waits forever.
 func (s *Service) checkOpenProfiles(ctx context.Context) error {
-	checks, err := s.Repo.OpenProfileChecks(ctx, openProfileBatch)
+	s.mu.Lock()
+	after := s.profileAfter
+	s.mu.Unlock()
+	checks, err := s.Repo.OpenProfileChecks(ctx, after, openProfileBatch)
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	s.profileAfter = repository.OpenProfileCheck{}
+	if len(checks) == openProfileBatch {
+		last := checks[len(checks)-1]
+		s.profileAfter = repository.OpenProfileCheck{CampaignID: last.CampaignID, ContactID: last.ContactID}
+	}
+	s.mu.Unlock()
 	woken := map[uuid.UUID][]string{}
 	for _, c := range checks {
+		if !s.availableFor(ctx, c.OrganizationID) {
+			continue
+		}
 		open := false
 		if c.Recipient != "" {
 			accounts, err := s.channelAccounts(ctx, c.OrganizationID, c.CampaignID, models.SocialLinkedIn)
@@ -789,7 +834,7 @@ func (s *Service) checkOpenProfiles(ctx context.Context) error {
 			}
 			if acct != nil {
 				p, err := s.api(ctx, c.OrganizationID).GetProfile(ctx, ext(c.OrganizationID), models.SocialRecipient(models.SocialLinkedIn, c.Recipient), acct.GraphKitID)
-				if ge, ok := graphkit.AsError(err); err != nil && (!ok || ge.Retryable() || ge.Status >= 500) {
+				if ge, ok := graphkit.AsError(err); err != nil && (!ok || ge.Retryable() || ge.Status >= 500 || ge.Status == http.StatusUnauthorized || ge.Status == http.StatusForbidden || ge.Code == graphkit.CodeAccountUnavailable || ge.Code == graphkit.CodeSocialUnavailable) {
 					log.Debug().Err(err).Str("campaign_id", c.CampaignID.String()).Msg("social: reading an Open Profile failed; tried again later")
 					continue
 				}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -162,76 +163,36 @@ func graphKitLinkStep(step string) Handler {
 }
 
 type graphKitSources struct {
-	Linked            bool                   `json:"linked"`
-	ID                uuid.UUID              `json:"vendor_id,omitzero"`
-	Label             string                 `json:"label,omitempty"`
-	AutoAdd           bool                   `json:"auto_add"`
-	AvailableNonAdmin int                    `json:"available_non_admin"`
-	AvailableAdmin    int                    `json:"available_admin"`
-	Data              []models.VendorMailbox `json:"data"`
-	NextOffset        int                    `json:"next_offset,omitempty"`
-}
-
-// Decode before trimming the page for the model. The import selection spans the whole list.
-func graphKitList[T any](ctx context.Context, inv Invocation, suffix string) ([]T, error) {
-	status, resp, err := inv.API.Do(ctx, http.MethodGet, "/emails/vendors"+suffix, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	if status >= 400 {
-		var failure struct {
-			Code string `json:"code"`
-		}
-		if status == http.StatusBadRequest && json.Unmarshal(resp, &failure) == nil && failure.Code == mailboximport.ErrIDVendorUnauthorized {
-			return nil, errGraphKitLinkRequired
-		}
-		_, err = apiResult(status, resp)
-		return nil, err
-	}
-	var list struct {
-		Data []T `json:"data"`
-	}
-	if err = json.Unmarshal(resp, &list); err != nil {
-		return nil, err
-	}
-	return list.Data, nil
+	models.VendorMailboxPage
+	Linked  bool      `json:"linked"`
+	ID      uuid.UUID `json:"vendor_id,omitzero"`
+	Label   string    `json:"label,omitempty"`
+	AutoAdd bool      `json:"auto_add"`
 }
 
 var errGraphKitLinkRequired = errors.New("link the GraphKit workspace first with prepare_graphkit_mailbox_link")
 
-func graphKitMailboxes(ctx context.Context, inv Invocation) (graphKitSources, error) {
-	out := graphKitSources{Data: []models.VendorMailbox{}}
-	vendors, err := graphKitList[models.VendorConnection](ctx, inv, "")
+func graphKitVendor(ctx context.Context, inv Invocation) (graphKitSources, error) {
+	out := graphKitSources{VendorMailboxPage: models.VendorMailboxPage{Data: []models.VendorMailbox{}}}
+	status, resp, err := inv.API.Do(ctx, http.MethodGet, "/emails/vendors", nil, nil)
 	if err != nil {
 		return out, err
 	}
-	for _, vendor := range vendors {
-		if vendor.Vendor != mailvendor.VendorGraphKit || vendor.Status != "active" {
-			continue
+	if status >= 400 {
+		_, err = apiResult(status, resp)
+		return out, err
+	}
+	var vendors struct {
+		Data []models.VendorConnection `json:"data"`
+	}
+	if err = json.Unmarshal(resp, &vendors); err != nil {
+		return out, err
+	}
+	for _, v := range vendors.Data {
+		if v.Vendor == mailvendor.VendorGraphKit && v.Status == "active" {
+			out.ID, out.Linked, out.Label, out.AutoAdd = v.ID, true, v.Label, v.AutoAdd
+			break
 		}
-		boxes, err := graphKitList[models.VendorMailbox](ctx, inv, "/"+vendor.ID.String()+"/mailboxes")
-		if errors.Is(err, errGraphKitLinkRequired) {
-			return out, nil
-		}
-		if err != nil {
-			return out, err
-		}
-		out.ID, out.Linked, out.Label, out.AutoAdd = vendor.ID, true, vendor.Label, vendor.AutoAdd
-		for _, box := range boxes {
-			if box.Status != "active" {
-				continue
-			}
-			out.Data = append(out.Data, box)
-			if box.Connected || box.ImportID != nil {
-				continue
-			}
-			if box.Admin {
-				out.AvailableAdmin++
-			} else {
-				out.AvailableNonAdmin++
-			}
-		}
-		break
 	}
 	return out, nil
 }
@@ -247,16 +208,30 @@ func listGraphKitMailboxes(ctx context.Context, inv Invocation, args json.RawMes
 	if in.Limit == 0 {
 		in.Limit = 50
 	}
-	out, err := graphKitMailboxes(ctx, inv)
+	out, err := graphKitVendor(ctx, inv)
 	if err != nil {
 		return "", err
 	}
-	start := min(in.Offset, len(out.Data))
-	end := min(start+in.Limit, len(out.Data))
-	if end < len(out.Data) {
-		out.NextOffset = end
+	if !out.Linked {
+		return jsonResult(out)
 	}
-	out.Data = out.Data[start:end]
+	query := url.Values{"offset": {strconv.Itoa(in.Offset)}, "limit": {strconv.Itoa(in.Limit)}, "status": {"active"}}
+	status, resp, err := inv.API.Do(ctx, http.MethodGet, "/emails/vendors/"+out.ID.String()+"/mailboxes", query, nil)
+	if err != nil {
+		return "", err
+	}
+	if status >= 400 {
+		var failure struct {
+			Code string `json:"code"`
+		}
+		if status == http.StatusBadRequest && json.Unmarshal(resp, &failure) == nil && failure.Code == mailboximport.ErrIDVendorUnauthorized {
+			return jsonResult(graphKitSources{VendorMailboxPage: models.VendorMailboxPage{Data: []models.VendorMailbox{}}})
+		}
+		return apiResult(status, resp)
+	}
+	if err = json.Unmarshal(resp, &out.VendorMailboxPage); err != nil {
+		return "", err
+	}
 	return jsonResult(out)
 }
 
@@ -268,36 +243,14 @@ func importGraphKitMailboxes(ctx context.Context, inv Invocation, args json.RawM
 	if err != nil || in.All == (len(in.IDs) > 0) || len(in.IDs) > 500 {
 		return "", errors.New("choose all_non_admin=true or 1 to 500 mailbox_ids")
 	}
-	sources, err := graphKitMailboxes(ctx, inv)
+	sources, err := graphKitVendor(ctx, inv)
 	if err != nil {
 		return "", err
 	}
 	if !sources.Linked {
 		return "", errGraphKitLinkRequired
 	}
-	allowed := make(map[string]bool)
-	for _, box := range sources.Data {
-		if box.Connected || box.ImportID != nil {
-			continue
-		}
-		allowed[box.ID] = true
-		if in.All && !box.Admin {
-			in.IDs = append(in.IDs, box.ID)
-		}
-	}
-	if len(in.IDs) == 0 {
-		return "", errors.New("no new active non-admin mailboxes to import. Check import_id in list_graphkit_mailboxes for existing jobs")
-	}
-	if len(in.IDs) > 500 {
-		return "", errors.New("more than 500 mailboxes are available. Choose batches of up to 500 mailbox_ids from list_graphkit_mailboxes")
-	}
-	for _, id := range in.IDs {
-		if !allowed[id] {
-			return "", errors.New("choose each active, unconnected GraphKit mailbox once. Track any existing import_id with get_graphkit_import")
-		}
-		delete(allowed, id)
-	}
-	body, err := json.Marshal(map[string]any{"mailbox_ids": in.IDs, "options": map[string]any{
+	body, err := json.Marshal(map[string]any{"mailbox_ids": in.IDs, "new_only": true, "all_non_admin": in.All, "options": map[string]any{
 		"on_existing": "skip", "settings": map[string]bool{"warmup": false},
 	}})
 	if err != nil {

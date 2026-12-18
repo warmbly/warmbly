@@ -105,6 +105,12 @@ func (s *Service) runImport(ctx context.Context, id *uuid.UUID) {
 	}
 	defer importsRunning.Delete(im.ID)
 	if err := s.processImport(ctx, im); err != nil {
+		if errors.Is(err, errUnavailable) {
+			// A paused source goes to the back of the recovery queue without losing its progress.
+			im.Status = models.LinkedInImportQueued
+			s.saveImport(ctx, im)
+			return
+		}
 		msg := "The import stopped before it finished."
 		var xe *errx.Error
 		if errors.As(err, &xe) && xe.Public {
@@ -117,6 +123,9 @@ func (s *Service) runImport(ctx context.Context, id *uuid.UUID) {
 }
 
 func (s *Service) processImport(ctx context.Context, im *models.LinkedInImport) error {
+	if !s.availableFor(ctx, im.OrganizationID) {
+		return errUnavailable
+	}
 	var in ImportRequest
 	if err := json.Unmarshal(im.Request, &in); err != nil {
 		return err

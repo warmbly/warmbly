@@ -17,7 +17,7 @@ import (
 )
 
 type SocialAccounts interface {
-	RecordLinkedAccount(context.Context, uuid.UUID, *graphkit.SocialAccount) error
+	RecordLinkedAccounts(context.Context, uuid.UUID, repository.SocialSource, []graphkit.SocialAccount) error
 	ApplySocialEvent(context.Context, uuid.UUID, graphkit.Event) error
 	ReconcileLinked(context.Context) error
 }
@@ -27,22 +27,18 @@ type MailboxEvents interface {
 }
 
 // AcceptEvent separates the operator's webhook from the workspace's private event stream.
-func (s *Service) AcceptEvent(ctx context.Context, orgID uuid.UUID, ev graphkit.Event, social bool) (bool, error) {
+func (s *Service) AcceptEvent(ctx context.Context, orgID uuid.UUID, ev graphkit.Event, area repository.GraphKitAccess) (repository.SocialSource, bool, error) {
 	if s == nil {
-		return true, nil
-	}
-	area := repository.GraphKitMailboxes
-	if social {
-		area = repository.GraphKitSocial
+		return repository.SocialSource{}, true, nil
 	}
 	c, err := s.connection(ctx, orgID, area)
 	if err != nil {
-		return false, err
+		return repository.SocialSource{}, false, err
 	}
 	if c == nil {
-		return ev.AccountExternalID != nil && *ev.AccountExternalID == orgID.String(), nil
+		return repository.SocialSource{}, ev.AccountExternalID != nil && *ev.AccountExternalID == orgID.String(), nil
 	}
-	return c.Active && ev.Livemode && ev.AccountExternalID != nil && *ev.AccountExternalID == c.ConnectionID.String(), nil
+	return c.SocialSource(), c.Active && ev.Livemode && ev.AccountExternalID != nil && *ev.AccountExternalID == c.ConnectionID.String(), nil
 }
 
 // Existing social accounts need no new sign-in and may predate the first event.
@@ -61,14 +57,8 @@ func (s *Service) SyncAccounts(ctx context.Context, orgID uuid.UUID, social Soci
 		if err != nil {
 			return err
 		}
-		current, err := s.Repo.Social(ctx, orgID)
-		if err != nil || current == nil || !current.Active || current.ConnectionID != c.ConnectionID || current.GrantID != c.GrantID {
+		if err := social.RecordLinkedAccounts(ctx, orgID, c.SocialSource(), page.Data); err != nil {
 			return err
-		}
-		for i := range page.Data {
-			if err := social.RecordLinkedAccount(ctx, orgID, &page.Data[i]); err != nil {
-				return err
-			}
 		}
 		if !page.Pagination.HasMore {
 			return s.Repo.MarkSynced(ctx, c)
@@ -163,7 +153,7 @@ func (s *Service) syncConnection(ctx context.Context, c *repository.GraphKitWork
 		if !c.SocialOnly && time.Since(c.UpdatedAt) < time.Minute {
 			return nil
 		}
-		return s.Repo.Release(ctx, c, repository.GraphKitAll)
+		return s.release(ctx, c, repository.GraphKitAll, &c.UpdatedAt)
 	}
 	return err
 }
@@ -196,7 +186,7 @@ func (s *Service) disconnect(ctx context.Context, c *repository.GraphKitWorkspac
 			return err
 		}
 	}
-	return s.Repo.Release(ctx, c, repository.GraphKitAll)
+	return s.release(ctx, c, repository.GraphKitAll, nil)
 }
 
 func (s *Service) syncEvents(ctx context.Context, c *repository.GraphKitWorkspace, client *graphkit.Client, social SocialAccounts, mailboxes MailboxEvents) error {
@@ -220,7 +210,7 @@ func (s *Service) syncEvents(ctx context.Context, c *repository.GraphKitWorkspac
 					return readErr
 				}
 				if current.Mode != graphkit.SocialModeLinked {
-					err = s.Repo.Release(ctx, c, repository.GraphKitSocial)
+					err = s.release(ctx, c, repository.GraphKitSocial, &c.UpdatedAt)
 					c.Social = false
 				}
 			case c.Mailboxes && ev.Type == graphkit.EventMailboxLinkUpdated:
@@ -229,7 +219,7 @@ func (s *Service) syncEvents(ctx context.Context, c *repository.GraphKitWorkspac
 					return readErr
 				}
 				if current.Status != graphkit.MailboxLinkLinked {
-					err = s.Repo.Release(ctx, c, repository.GraphKitMailboxes)
+					err = s.release(ctx, c, repository.GraphKitMailboxes, &c.UpdatedAt)
 					c.Mailboxes = false
 				}
 			case c.Social && strings.HasPrefix(ev.Type, "social."):

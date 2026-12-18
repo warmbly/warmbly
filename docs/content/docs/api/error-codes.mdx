@@ -951,7 +951,7 @@ The [social accounts](../guides/social.mdx) routes (`/social/*`, see [social](./
 | `code` | Status | Meaning |
 |--------|--------|---------|
 | `bad_request` | 400 | A [GraphKit social link](../guides/social.mdx#use-your-own-graphkit-workspace) expired or the return did not match the member, dashboard or workspace. Start a new link from the same workspace |
-| `conflict` | 409 | Another GraphKit workspace or social account connection is already in place. Check `GET /graphkit/connection` before retrying |
+| `conflict` | 409 | The GraphKit link changed or another workspace or social connection is in place. Check `GET /graphkit/connection` and refresh any mailbox selection before retrying |
 | `social_invalid_request` | 400 | A value is malformed or out of range: a `query` that is not a JSON object, a time zone that is not one, an empty sign-in, or a limit above its ceiling (`details.fields` names those). The `message` says which |
 | `social_acknowledgement_required` | 400 | `POST /social/connections` without `acknowledged: true` |
 | `invalid_account_id`, `invalid_contact_id` | 400 | An `account_id` or `contact_id` query parameter on a social route is not a UUID |

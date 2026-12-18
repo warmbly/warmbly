@@ -13,14 +13,20 @@ import (
 
 	"github.com/warmbly/warmbly/internal/app/cipher"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
+	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
+type Publisher interface {
+	PublishSocialEvent(context.Context, uuid.UUID, pubsub.SocialEvent)
+}
+
 type Service struct {
-	Repo   repository.GraphKitWorkspaces
-	Cipher cipher.CipherService
-	Cache  *cache.Cache
+	Publisher Publisher
+	Repo      repository.GraphKitWorkspaces
+	Cipher    cipher.CipherService
+	Cache     *cache.Cache
 }
 
 var ErrInactive = errors.New("connect both workspaces under Settings → Social accounts as the member who will use GraphKit tools")
@@ -56,7 +62,11 @@ func (s *Service) Bind(ctx context.Context, orgID, userID, grantID uuid.UUID, in
 	if err != nil {
 		return err
 	}
-	return s.Repo.Save(ctx, row)
+	if err := s.Repo.Save(ctx, row); err != nil {
+		return err
+	}
+	s.linkChanged(ctx, orgID)
+	return nil
 }
 
 func tokenScope(c *repository.GraphKitWorkspace, purpose string) []byte {
@@ -124,7 +134,26 @@ func (s *Service) api(ctx context.Context, orgID uuid.UUID, area repository.Grap
 }
 
 func (s *Service) Social(ctx context.Context, orgID uuid.UUID) (graphkit.API, error) {
-	return s.api(ctx, orgID, repository.GraphKitSocial)
+	api, _, err := s.SocialClient(ctx, orgID)
+	return api, err
+}
+
+func (s *Service) SocialClient(ctx context.Context, orgID uuid.UUID) (graphkit.API, repository.SocialSource, error) {
+	if s == nil {
+		return nil, repository.SocialSource{}, nil
+	}
+	c, err := s.Repo.Social(ctx, orgID)
+	if err != nil || c == nil {
+		return nil, repository.SocialSource{}, err
+	}
+	if !c.Active {
+		return nil, c.SocialSource(), ErrInactive
+	}
+	client, err := s.client(ctx, c)
+	if err != nil {
+		return nil, c.SocialSource(), err
+	}
+	return client, c.SocialSource(), nil
 }
 
 func (s *Service) Mailboxes(ctx context.Context, orgID uuid.UUID) (graphkit.API, error) {
@@ -151,6 +180,29 @@ func (s *Service) MailboxLink(ctx context.Context, orgID uuid.UUID) (graphkit.AP
 	}
 	api, err := s.client(ctx, c)
 	return api, c, err
+}
+
+// A paused grant may still stop its own queued work. This path cannot create actions or read the account.
+func (s *Service) CancelSocialStep(ctx context.Context, orgID, connectionID uuid.UUID, actionID, key string) (*graphkit.Action, error) {
+	if s == nil || connectionID == uuid.Nil {
+		return nil, ErrInactive
+	}
+	c, err := s.Repo.Social(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil || c.ConnectionID != connectionID {
+		return nil, ErrInactive
+	}
+	client, err := s.client(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	action, err := client.CancelAction(ctx, orgID.String(), actionID, key)
+	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeStateConflict && c.Active {
+		return client.GetAction(ctx, orgID.String(), actionID)
+	}
+	return action, err
 }
 
 // Unlink ends one service without revoking campaign sync or the member's tools.
@@ -186,5 +238,21 @@ func (s *Service) Unlink(ctx context.Context, orgID uuid.UUID, area repository.G
 	default:
 		return true, ErrBinding
 	}
-	return true, s.Repo.Release(ctx, c, area)
+	return true, s.release(ctx, c, area, nil)
+}
+
+func (s *Service) release(ctx context.Context, c *repository.GraphKitWorkspace, area repository.GraphKitAccess, observedAt *time.Time) error {
+	if err := s.Repo.Release(ctx, c, area, observedAt); err != nil {
+		return err
+	}
+	s.linkChanged(ctx, c.OrgID)
+	return nil
+}
+
+func (s *Service) linkChanged(ctx context.Context, orgID uuid.UUID) {
+	if s.Publisher != nil {
+		s.Publisher.PublishSocialEvent(context.WithoutCancel(ctx), orgID, pubsub.SocialEvent{
+			BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventSocialLinkUpdated},
+		})
+	}
 }

@@ -97,6 +97,7 @@ import { apiKeyAnalyticsQuery } from "./lib/api/hooks/app/api-keys/useAPIKeyAnal
 import { automationsQuery } from "./lib/api/hooks/app/automations/useAutomations";
 import { automationQuery } from "./lib/api/hooks/app/automations/useAutomation";
 import { integrationConnectionsQuery } from "./lib/api/hooks/app/integrations/useIntegrationConnections";
+import { graphKitConnectionQuery } from "./lib/api/hooks/app/social/useGraphKitConnection";
 import { integrationCatalogQuery } from "./lib/api/hooks/app/integrations/useIntegrationCatalog";
 import { auditLogsQuery } from "./lib/api/hooks/app/audit/useAuditLogs";
 import { uniboxOverviewQuery } from "./lib/api/hooks/app/unibox/useUniboxOverview";
@@ -362,6 +363,16 @@ export const apiKeysLoader = pageLoader((qc) =>
           ]
         : [],
 );
+
+export const integrationsLoader = pageLoader((qc) => {
+    const orgId = useAppStore.getState().currentOrganization?.id;
+    if (!orgId || !can("USE_INTEGRATIONS")) return [];
+    return [
+        qc.prefetchQuery(integrationCatalogQuery),
+        qc.prefetchQuery(integrationConnectionsQuery),
+        qc.prefetchQuery(graphKitConnectionQuery(orgId)),
+    ];
+});
 
 export const automationsLoader = pageLoader((qc) => [
     qc.prefetchQuery(automationsQuery),

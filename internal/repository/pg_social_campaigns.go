@@ -25,16 +25,19 @@ type SocialStateChange struct {
 
 // SocialActionUpdate is GraphKit's latest word on an action.
 type SocialActionUpdate struct {
-	GraphKitID  string
-	Reference   string
-	Status      string
-	SkipReason  *string
-	ErrorCode   *string
-	CompletedAt *time.Time
+	ConnectionID uuid.UUID
+	GraphKitID   string
+	Reference    string
+	Status       string
+	SkipReason   *string
+	ErrorCode    *string
+	CompletedAt  *time.Time
 }
 
 // SocialActionStop is a queued campaign action whose contact should no longer get it, and why.
 type SocialActionStop struct {
+	ConnectionID   uuid.UUID
+	CreatedAt      time.Time
 	ID             uuid.UUID
 	OrganizationID uuid.UUID
 	GraphKitID     string
@@ -172,12 +175,12 @@ func (r *socialRepository) CampaignWakeAccount(ctx context.Context, campaignID u
 // ---- actions --------------------------------------------------------------
 
 const socialActionColumns = `a.id, a.organization_id, a.graphkit_id, a.social_account_id, a.campaign_id, COALESCE(ca.name, ''), a.contact_id,
-	a.sequence_id, a.channel, a.type, a.status, a.skip_reason, a.error_code, a.reference, a.attempts, a.queued_at, a.completed_at, a.created_at, a.updated_at`
+	a.sequence_id, a.channel, a.type, a.status, a.skip_reason, a.error_code, a.reference, a.attempts, a.queued_at, a.completed_at, a.created_at, a.updated_at, COALESCE(a.graphkit_connection_id,'00000000-0000-0000-0000-000000000000')`
 
 func scanSocialAction(row pgx.Row) (*models.SocialActionRow, error) {
 	var a models.SocialActionRow
 	err := row.Scan(&a.ID, &a.OrganizationID, &a.GraphKitID, &a.AccountID, &a.CampaignID, &a.CampaignName, &a.ContactID, &a.SequenceID,
-		&a.Channel, &a.Type, &a.Status, &a.SkipReason, &a.ErrorCode, &a.Reference, &a.Attempts, &a.QueuedAt, &a.CompletedAt, &a.CreatedAt, &a.UpdatedAt)
+		&a.Channel, &a.Type, &a.Status, &a.SkipReason, &a.ErrorCode, &a.Reference, &a.Attempts, &a.QueuedAt, &a.CompletedAt, &a.CreatedAt, &a.UpdatedAt, &a.GraphKitConnectionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -197,11 +200,11 @@ func (r *socialRepository) ReserveAction(ctx context.Context, a *models.SocialAc
 		a.ID = uuid.New()
 	}
 	if err := r.exec(ctx, `INSERT INTO social_actions (id, organization_id, social_account_id, campaign_id, contact_id, sequence_id,
-			type, status, skip_reason, error_code, reference, completed_at, channel)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			type, status, skip_reason, error_code, reference, completed_at, channel, graphkit_connection_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14::uuid,'00000000-0000-0000-0000-000000000000'))
 		ON CONFLICT (campaign_id, contact_id, sequence_id) WHERE campaign_id IS NOT NULL AND sequence_id IS NOT NULL DO NOTHING`,
 		a.ID, a.OrganizationID, a.AccountID, a.CampaignID, a.ContactID, a.SequenceID, a.Type, a.Status, a.SkipReason, a.ErrorCode,
-		a.Reference, a.CompletedAt, a.Channel); err != nil {
+		a.Reference, a.CompletedAt, a.Channel, a.GraphKitConnectionID); err != nil {
 		return nil, err
 	}
 	return r.actionWhere(ctx, `a.organization_id = $1 AND a.campaign_id = $2 AND a.contact_id = $3 AND a.sequence_id = $4`,
@@ -230,8 +233,9 @@ func (r *socialRepository) ApplyActionUpdate(ctx context.Context, orgID uuid.UUI
 	var id uuid.UUID
 	var prev string
 	err := r.db.QueryRow(ctx, `SELECT id, status FROM social_actions
-		WHERE organization_id = $1 AND (graphkit_id = $2 OR (graphkit_id IS NULL AND $3 <> '' AND reference = $3))
-		ORDER BY (graphkit_id = $2) DESC NULLS LAST LIMIT 1`, orgID, u.GraphKitID, u.Reference).Scan(&id, &prev)
+		WHERE organization_id = $1 AND graphkit_connection_id IS NOT DISTINCT FROM NULLIF($4::uuid,'00000000-0000-0000-0000-000000000000')
+		AND (graphkit_id = $2 OR (graphkit_id IS NULL AND $3 <> '' AND reference = $3))
+		ORDER BY (graphkit_id = $2) DESC NULLS LAST LIMIT 1`, orgID, u.GraphKitID, u.Reference, u.ConnectionID).Scan(&id, &prev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -255,8 +259,8 @@ func (r *socialRepository) ApplyActionUpdate(ctx context.Context, orgID uuid.UUI
 	return row, row.Status != prev, nil
 }
 
-func (r *socialRepository) ActionsToStop(ctx context.Context, contactID *uuid.UUID, limit int) ([]SocialActionStop, error) {
-	query := `SELECT a.id, a.organization_id, a.graphkit_id, a.contact_id, a.campaign_id, a.channel, a.type, x.reason
+func (r *socialRepository) ActionsToStop(ctx context.Context, contactID *uuid.UUID, after models.StorePage, limit int) ([]SocialActionStop, error) {
+	query := `SELECT a.id, a.organization_id, a.graphkit_id, a.contact_id, a.campaign_id, a.channel, a.type, x.reason, a.created_at, COALESCE(a.graphkit_connection_id,'00000000-0000-0000-0000-000000000000')
 		FROM social_actions a
 		JOIN contacts c ON c.id = a.contact_id
 		LEFT JOIN campaigns ca ON ca.id = a.campaign_id AND ca.organization_id = a.organization_id
@@ -276,8 +280,9 @@ func (r *socialRepository) ActionsToStop(ctx context.Context, contactID *uuid.UU
 			END AS reason) x
 		WHERE a.status = 'queued' AND a.graphkit_id IS NOT NULL AND a.reference LIKE 'wb:%' AND x.reason IS NOT NULL
 		  AND ($1::uuid IS NULL OR a.contact_id = $1)
-		ORDER BY a.created_at LIMIT $2`
-	rows, err := r.db.Query(ctx, query, contactID, limit)
+		  AND (a.created_at,a.id) > ($3,$4)
+		ORDER BY a.created_at,a.id LIMIT $2`
+	rows, err := r.db.Query(ctx, query, contactID, limit, after.CreatedAt, after.ID)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
 		return nil, err
@@ -286,7 +291,7 @@ func (r *socialRepository) ActionsToStop(ctx context.Context, contactID *uuid.UU
 	var out []SocialActionStop
 	for rows.Next() {
 		var s SocialActionStop
-		if err := rows.Scan(&s.ID, &s.OrganizationID, &s.GraphKitID, &s.ContactID, &s.CampaignID, &s.Channel, &s.Type, &s.Reason); err != nil {
+		if err := rows.Scan(&s.ID, &s.OrganizationID, &s.GraphKitID, &s.ContactID, &s.CampaignID, &s.Channel, &s.Type, &s.Reason, &s.CreatedAt, &s.ConnectionID); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -479,7 +484,7 @@ func (r *socialRepository) SetOpenProfile(ctx context.Context, orgID, campaignID
 		WHERE social_contact_state.organization_id = EXCLUDED.organization_id`, orgID, campaignID, contactID, open)
 }
 
-func (r *socialRepository) OpenProfileChecks(ctx context.Context, limit int) ([]OpenProfileCheck, error) {
+func (r *socialRepository) OpenProfileChecks(ctx context.Context, after OpenProfileCheck, limit int) ([]OpenProfileCheck, error) {
 	// Leads of active campaigns that branch on Open Profile, once a step reached them and before it is read.
 	query := `SELECT ca.organization_id, cl.campaign_id, cl.contact_id, COALESCE(si.normalized, '')
 		FROM campaign_leads cl
@@ -491,8 +496,9 @@ func (r *socialRepository) OpenProfileChecks(ctx context.Context, limit int) ([]
 			AND p.sent_at IS NOT NULL)
 		  AND NOT EXISTS (SELECT 1 FROM social_contact_state s WHERE s.campaign_id = ca.id AND s.contact_id = cl.contact_id
 			AND s.channel = 'linkedin' AND s.open_profile_checked_at IS NOT NULL)
-		LIMIT $1`
-	rows, err := r.db.Query(ctx, query, limit)
+		  AND (cl.campaign_id,cl.contact_id) > ($2,$3)
+		ORDER BY cl.campaign_id,cl.contact_id LIMIT $1`
+	rows, err := r.db.Query(ctx, query, limit, after.CampaignID, after.ContactID)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
 		return nil, err
@@ -659,7 +665,7 @@ func (r *socialRepository) ClaimImport(ctx context.Context, id *uuid.UUID, stale
 		WHERE id = (SELECT id FROM linkedin_imports
 			WHERE ($1::uuid IS NULL OR id = $1)
 			  AND (status = 'queued' OR (status = 'running' AND updated_at < $2))
-			ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+			ORDER BY updated_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+linkedInImportColumns, id, staleBefore))
 }
 

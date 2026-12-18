@@ -746,7 +746,17 @@ warmblyctl api patch "/campaigns/<id>" --data @changes.json
 warmblyctl api delete "/webhooks/<id>"
 ```
 
-Paths are relative to `/v1`. `--data` takes a JSON literal, `-` for stdin, or `@file`.
+Paths are relative to `/v1`. `--data` takes a JSON literal, `-` for stdin, or `@file`. Put the path before or after the flags. For compatibility with older installations, put all flags before the path.
+
+To check the [GraphKit connection](../guides/integrations.mdx#connect-warmbly-to-graphkit) and discover the connected member's tools, use a workspace key with `GRAPHKIT` and `AI_AGENT`.
+
+```bash
+warmblyctl api get /graphkit/connection
+warmblyctl api post --data '{"query":"workspace_context"}' /ai/tools/find_graphkit_tools/call
+warmblyctl api post --data '{"name":"workspace_context","arguments":{}}' /ai/tools/call_graphkit_tool/call
+```
+
+Each tool response puts the result in `data.result`. Check `workspace.id` and `readOnly` in the returned context before requesting a change.
 
 ### Conventions
 

@@ -195,7 +195,6 @@ test("copy the Warmbly server URL and review GraphKit access", async ({ page, pr
   await expect(mailboxAccess.getByText("write_emails", { exact: true })).toBeVisible();
   await mailboxAccess.getByRole("button", { name: "Close" }).click();
 
-  await proof.chapter("Connect both workspaces", "Keep sending optional while connecting agents, social accounts and mailboxes");
   params.set("client_id", "wmcid_graphkit_workspace");
   params.set("scope", "read_emails write_emails read_campaigns write_campaigns read_contacts write_contacts read_unibox write_unibox read_analytics bulk_contacts bulk_campaigns webhooks send_campaigns read_templates write_templates read_crm write_crm read_audit_logs integrations warmup_routing ai_agent ai_research manage_reports import_tools read_store manage_store read_social manage_social read_team");
   await page.goto(`/oauth/authorize?${params}`);
@@ -204,6 +203,7 @@ test("copy the Warmbly server URL and review GraphKit access", async ({ page, pr
   await expect(page.getByText("Social accounts and conversations", { exact: true })).toBeVisible();
   const sending = page.getByRole("checkbox", { name: /Send email and launch campaigns/ });
   await expect(sending).toBeChecked();
+  await proof.chapter("Connect both workspaces", "Keep sending optional while connecting agents, social accounts and mailboxes");
   await proof.shot("graphkit-workspace", { caption: "Review agent access, costs and the connected workspace" });
   await page.setViewportSize({ width: 390, height: 844 });
   await sending.uncheck();

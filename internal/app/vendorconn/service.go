@@ -26,6 +26,7 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/errs"
 	"github.com/warmbly/warmbly/internal/pkg/encrypt"
+	"github.com/warmbly/warmbly/internal/pkg/graphkit"
 	"github.com/warmbly/warmbly/internal/pkg/mailvendor"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -373,7 +374,7 @@ func (s *Service) keyOf(ctx context.Context, c *models.VendorConnection) (string
 	}
 	// An archive imported without credentials brings the connection but not its key.
 	if c.Credentials == "" {
-		_ = s.repo.SetStatus(ctx, c.ID, "invalid", models.VendorConnectionNoKey)
+		_, _ = s.repo.SetStatus(ctx, c, "invalid", models.VendorConnectionNoKey)
 		return "", nil, errx.NewWithIdentifier(errx.BadRequest, mailboximport.ErrIDVendorUnauthorized,
 			"This "+labelOf(c.Vendor)+" connection has no API key on this instance. Update the key to use it.")
 	}
@@ -389,6 +390,9 @@ func (s *Service) keyOf(ctx context.Context, c *models.VendorConnection) (string
 // client is the connection's vendor client, reused for a while so one list serves many rows.
 func (s *Service) client(ctx context.Context, c *models.VendorConnection) (mailvendor.Client, *errx.Error) {
 	if c.Vendor == mailvendor.VendorGraphKit {
+		if c.Status != "active" {
+			return nil, vendorError(graphKitLabel, mailvendor.ErrUnauthorized)
+		}
 		api, err := s.linkedAPI(ctx, c.OrganizationID)
 		if err != nil || api == nil {
 			return nil, errGraphKitUnavailable
@@ -442,7 +446,7 @@ func (s *Service) forget(id uuid.UUID) {
 func (s *Service) failed(ctx context.Context, c *models.VendorConnection, err error) *errx.Error {
 	xerr := vendorError(labelOf(c.Vendor), err)
 	if errors.Is(err, mailvendor.ErrUnauthorized) {
-		_ = s.repo.SetStatus(ctx, c.ID, "invalid", xerr.Message)
+		_, _ = s.repo.SetStatus(ctx, c, "invalid", xerr.Message)
 		s.forget(c.ID)
 	}
 	return xerr
@@ -450,6 +454,31 @@ func (s *Service) failed(ctx context.Context, c *models.VendorConnection, err er
 
 // Mailboxes lists the vendor account's mailboxes, marking the ones already in the workspace.
 func (s *Service) Mailboxes(ctx context.Context, orgID, id uuid.UUID) ([]models.VendorMailbox, *errx.Error) {
+	return s.readMailboxes(ctx, orgID, id, false, false)
+}
+
+func (s *Service) mailboxPageList(ctx context.Context, c *models.VendorConnection, client linkedClient, subsequent bool) ([]mailvendor.Mailbox, error) {
+	link, err := client.api.GetMailboxLink(ctx, client.ext)
+	if err != nil {
+		return nil, graphKitErr(err)
+	}
+	if link.Status != graphkit.MailboxLinkLinked {
+		return nil, mailvendor.ErrUnauthorized
+	}
+	if v, ok := s.lists.Load(c.ID); subsequent && ok && link.LinkedAt != nil {
+		l := v.(cachedList)
+		if l.current(c) && l.linkedAt.Equal(*link.LinkedAt) {
+			return l.boxes, nil
+		}
+	}
+	boxes, err := client.List(ctx)
+	if err == nil && link.LinkedAt != nil {
+		s.lists.Store(c.ID, cachedList{boxes: boxes, at: time.Now(), updatedAt: c.UpdatedAt, linkedAt: *link.LinkedAt})
+	}
+	return boxes, err
+}
+
+func (s *Service) readMailboxes(ctx context.Context, orgID, id uuid.UUID, paged, subsequent bool) ([]models.VendorMailbox, *errx.Error) {
 	c, xerr := s.get(ctx, orgID, id)
 	if xerr != nil {
 		return nil, xerr
@@ -458,11 +487,24 @@ func (s *Service) Mailboxes(ctx context.Context, orgID, id uuid.UUID) ([]models.
 	if xerr != nil {
 		return nil, xerr
 	}
-	list, err := client.List(ctx)
+	var list []mailvendor.Mailbox
+	var err error
+	if linked, ok := client.(linkedClient); paged && ok {
+		list, err = s.mailboxPageList(ctx, c, linked, subsequent)
+	} else {
+		list, err = client.List(ctx)
+	}
 	if err != nil {
 		return nil, s.failed(ctx, c, err)
 	}
-	_ = s.repo.SetStatus(ctx, c.ID, "active", "")
+	if ok, err := s.repo.SetStatus(ctx, c, "active", ""); c.Vendor == mailvendor.VendorGraphKit {
+		if err != nil {
+			return nil, errx.InternalError()
+		}
+		if !ok {
+			return nil, errx.New(errx.Conflict, "The GraphKit connection changed. Refresh the mailbox list and try again.")
+		}
+	}
 	out := make([]models.VendorMailbox, 0, len(list))
 	emails := make([]string, 0, len(list))
 	for _, m := range list {
@@ -499,6 +541,36 @@ func (s *Service) Mailboxes(ctx context.Context, orgID, id uuid.UUID) ([]models.
 	return out, nil
 }
 
+// MailboxPage applies the filter and counts before limiting the response sent to an agent.
+func (s *Service) MailboxPage(ctx context.Context, orgID, id uuid.UUID, offset, limit int, activeOnly bool) (models.VendorMailboxPage, *errx.Error) {
+	out := models.VendorMailboxPage{Data: []models.VendorMailbox{}}
+	boxes, xerr := s.readMailboxes(ctx, orgID, id, true, offset > 0)
+	if xerr != nil {
+		return out, xerr
+	}
+	matched := 0
+	for _, box := range boxes {
+		if activeOnly && box.Status != "active" {
+			continue
+		}
+		if box.Status == "active" && !box.Connected && box.ImportID == nil {
+			if box.Admin {
+				out.AvailableAdmin++
+			} else {
+				out.AvailableNonAdmin++
+			}
+		}
+		if matched >= offset && len(out.Data) < limit {
+			out.Data = append(out.Data, box)
+		}
+		matched++
+	}
+	if matched > offset+len(out.Data) {
+		out.NextOffset = offset + len(out.Data)
+	}
+	return out, nil
+}
+
 // Pictures lists the profile photo URLs the vendor account publishes, keyed by vendor mailbox id.
 func (s *Service) Pictures(ctx context.Context, orgID, id uuid.UUID) (map[string]string, error) {
 	c, xerr := s.get(ctx, orgID, id)
@@ -524,9 +596,11 @@ func (s *Service) Pictures(ctx context.Context, orgID, id uuid.UUID) (map[string
 
 // ImportInput picks mailboxes from a vendor account.
 type ImportInput struct {
-	MailboxIDs []string                    `json:"mailbox_ids"`
-	All        bool                        `json:"all"`
-	Options    models.MailboxImportOptions `json:"options"`
+	NewOnly     bool                        `json:"new_only"`
+	AllNonAdmin bool                        `json:"all_non_admin"`
+	MailboxIDs  []string                    `json:"mailbox_ids"`
+	All         bool                        `json:"all"`
+	Options     models.MailboxImportOptions `json:"options"`
 	// SkipConnected leaves out a mailbox already in the workspace even when it is named; set by a caller
 	// acting for someone who is not a member, never from a request body.
 	SkipConnected bool `json:"-"`
@@ -551,6 +625,33 @@ func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID,
 	boxes, xerr := s.Mailboxes(ctx, orgID, id)
 	if xerr != nil {
 		return nil, nil, xerr
+	}
+	if in.NewOnly || in.AllNonAdmin {
+		if c.Vendor != mailvendor.VendorGraphKit || c.Status != "active" || in.All || in.AllNonAdmin == (len(in.MailboxIDs) > 0) || len(in.MailboxIDs) > 500 {
+			return nil, nil, errx.New(errx.BadRequest, "Choose all_non_admin or 1 to 500 mailbox_ids on an active GraphKit link.")
+		}
+		allowed := make(map[string]bool)
+		for _, box := range boxes {
+			if box.Status != "active" || box.Connected || box.ImportID != nil {
+				continue
+			}
+			allowed[box.ID] = true
+			if in.AllNonAdmin && !box.Admin {
+				in.MailboxIDs = append(in.MailboxIDs, box.ID)
+			}
+		}
+		if len(in.MailboxIDs) == 0 {
+			return nil, nil, errx.New(errx.BadRequest, "No new active non-admin mailboxes are available. Follow existing import_id values first.")
+		}
+		if len(in.MailboxIDs) > 500 {
+			return nil, nil, errx.New(errx.BadRequest, "More than 500 mailboxes are available. Choose batches of up to 500 mailbox_ids.")
+		}
+		for _, id := range in.MailboxIDs {
+			if !allowed[id] {
+				return nil, nil, errx.New(errx.BadRequest, "Choose each active, unconnected GraphKit mailbox once. Follow any existing import_id first.")
+			}
+			delete(allowed, id)
+		}
 	}
 	max := 0
 	if len(limit) > 0 {

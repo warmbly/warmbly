@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/warmbly/warmbly/internal/config"
-	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -64,23 +63,20 @@ func (s *Service) Unlink(ctx context.Context, orgID uuid.UUID) error {
 		if err != nil {
 			return s.upstream(ctx, "social.unlink", err)
 		}
-		s.publish(ctx, orgID, pubsub.SocialEvent{BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventSocialLinkUpdated}, Status: models.SocialModeNone})
 		return nil
 	}
 	if err := s.ready(ctx, orgID); err != nil {
 		return err
 	}
-	if err := s.api(ctx, orgID).Unlink(ctx, ext(orgID), opKey("unlink")); err != nil {
+	if !s.available() {
+		return errUnavailable
+	}
+	if err := s.Store.API().Unlink(ctx, ext(orgID), opKey("unlink")); err != nil {
 		if ge, ok := graphkit.AsError(err); !ok || ge.Code != graphkit.CodeNotFound {
 			return s.upstream(ctx, "social.unlink", err)
 		}
 	}
-	s.applyWorkspace(ctx, orgID, &graphkit.SocialWorkspace{Mode: models.SocialModeNone})
-	if _, err := s.Repo.ForgetLinkedAccounts(ctx, orgID, s.now()); err != nil {
-		return err
-	}
-	s.publish(ctx, orgID, pubsub.SocialEvent{BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventSocialLinkUpdated}, Status: models.SocialModeNone})
-	return nil
+	return s.applyWorkspace(ctx, orgID, repository.SocialSource{}, &graphkit.SocialWorkspace{Mode: models.SocialModeNone})
 }
 
 // Sandbox is the simulated GraphKit on a development instance, whose link page the backend stands in for; nil otherwise.

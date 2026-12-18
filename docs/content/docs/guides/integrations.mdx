@@ -56,7 +56,7 @@ A two-way connection already includes mailbox management. With a campaigns-only 
 
 GraphKit members and connected AI tools with the appropriate GraphKit permissions can list the workspace's mailboxes, change sending limits and schedules, control warmup and disconnect mailboxes from Warmbly. Starting or resuming [warmup](./warmup.mdx) sends real email. Both **Pause** and **Stop** keep the ramp history. **Stop** also turns off diagnostic participation and lifts the cold sending ceiling. Disconnecting a mailbox removes it from Warmbly and leaves its provider subscription in place.
 
-For existing mailboxes, choose **Import from GraphKit** in GraphKit and link the workspace there, or [link from Warmbly](./mailbox-import.mdx#link-a-graphkit-workspace). Pick the addresses to bring over. The import skips connected addresses and starts with warmup off.
+For existing mailboxes, choose **Import from GraphKit** in GraphKit and link the workspace there, or [link from Warmbly](./mailbox-import.mdx#link-a-graphkit-workspace). GraphKit and the agent import tools bring over new addresses with warmup off. In Warmbly’s import wizard, check the saved warmup setting before you start. Select **Warmup Off** if you want to review the mailboxes first.
 
 An [agent with access to both services](../api/mcp.mdx#graphkit-mailboxes) can link the workspaces and import addresses directly. An agent already authorized on your plan can also edit settings, change warmup and disconnect addresses without another dashboard approval. Ask it to check the results for each mailbox, especially after a large change.
 

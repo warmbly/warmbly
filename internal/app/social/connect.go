@@ -14,6 +14,7 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // ConnectQuote is GET /v1/social/connect-quote: what connecting an account takes now.
@@ -163,7 +164,8 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 	if reconnect != nil {
 		input.AccountID = &reconnect.GraphKitID
 	}
-	gs, err := s.api(ctx, orgID).CreateConnection(ctx, ext(orgID), input, opKey("connect"))
+	api := s.api(ctx, orgID)
+	gs, err := api.CreateConnection(ctx, ext(orgID), input, opKey("connect"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect", err)
 	}
@@ -195,7 +197,7 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 			return nil, paymentError(err)
 		}
 	}
-	out, err := s.observe(ctx, row, gs)
+	out, err := s.observe(ctx, row, api.source, gs)
 	if err != nil {
 		return nil, err
 	}
@@ -233,11 +235,12 @@ func (s *Service) GetConnection(ctx context.Context, orgID uuid.UUID, id string)
 	if err != nil {
 		return nil, err
 	}
-	gs, err := s.api(ctx, orgID).GetConnection(ctx, ext(orgID), id)
+	api := s.api(ctx, orgID)
+	gs, err := api.GetConnection(ctx, ext(orgID), id)
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.get", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // SignInRequest is POST /v1/social/connections/:id/sign-in. The secrets in it are passed to GraphKit once and never kept.
@@ -315,11 +318,12 @@ func (s *Service) SignIn(ctx context.Context, orgID uuid.UUID, id string, who Re
 	}
 	m := in.Method
 	row.Method = &m
-	gs, err := s.api(ctx, orgID).SignIn(ctx, ext(orgID), id, input, opKey("connect.sign_in"))
+	api := s.api(ctx, orgID)
+	gs, err := api.SignIn(ctx, ext(orgID), id, input, opKey("connect.sign_in"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.sign_in", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // signInCookies checks a cookie sign-in carries the channel's required cookies and no others.
@@ -360,11 +364,12 @@ func (s *Service) Answer(ctx context.Context, orgID uuid.UUID, id string, in gra
 	if in.Secret != "" && in.Choice == "" {
 		return nil, invalid("secret goes with a choice, such as PIN or RECOVERY_CODE.")
 	}
-	gs, err := s.api(ctx, orgID).AnswerCheckpoint(ctx, ext(orgID), id, in, opKey("connect.answer"))
+	api := s.api(ctx, orgID)
+	gs, err := api.AnswerCheckpoint(ctx, ext(orgID), id, in, opKey("connect.answer"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.answer", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // ChooseMethod picks how a checkpoint's code is delivered.
@@ -379,11 +384,12 @@ func (s *Service) ChooseMethod(ctx context.Context, orgID uuid.UUID, id, challen
 	if challenge = strings.TrimSpace(challenge); challenge == "" || len(challenge) > 64 {
 		return nil, invalid("challenge names how the code is sent.")
 	}
-	gs, err := s.api(ctx, orgID).ChooseMethod(ctx, ext(orgID), id, challenge, opKey("connect.method"))
+	api := s.api(ctx, orgID)
+	gs, err := api.ChooseMethod(ctx, ext(orgID), id, challenge, opKey("connect.method"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.method", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // Resend sends a checkpoint's code again.
@@ -395,11 +401,12 @@ func (s *Service) Resend(ctx context.Context, orgID uuid.UUID, id string) (*Conn
 	if err != nil {
 		return nil, err
 	}
-	gs, err := s.api(ctx, orgID).ResendCheckpoint(ctx, ext(orgID), id, opKey("connect.resend"))
+	api := s.api(ctx, orgID)
+	gs, err := api.ResendCheckpoint(ctx, ext(orgID), id, opKey("connect.resend"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.resend", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // CancelConnection cancels a connect; a first month it charged is given back.
@@ -411,30 +418,28 @@ func (s *Service) CancelConnection(ctx context.Context, orgID uuid.UUID, id stri
 	if err != nil {
 		return err
 	}
-	gs, err := s.api(ctx, orgID).CancelConnection(ctx, ext(orgID), id, opKey("connect.cancel"))
+	api := s.api(ctx, orgID)
+	gs, err := api.CancelConnection(ctx, ext(orgID), id, opKey("connect.cancel"))
 	if err != nil {
 		if ge, ok := graphkit.AsError(err); ok && (ge.Code == graphkit.CodeSessionExpired || ge.Code == graphkit.CodeStateConflict) {
-			gs, err = s.api(ctx, orgID).GetConnection(ctx, ext(orgID), id)
+			gs, err = api.GetConnection(ctx, ext(orgID), id)
 		}
 		if err != nil {
 			return s.upstream(ctx, "social.connect.cancel", err)
 		}
 	}
-	_, err = s.observe(ctx, row, gs)
+	_, err = s.observe(ctx, row, api.source, gs)
 	return err
 }
 
 // observe records what GraphKit says of a session: the account it connected, the seat it starts, a refund it owes.
-func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession, gs *graphkit.ConnectSession) (*ConnectSession, error) {
+func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession, source repository.SocialSource, gs *graphkit.ConnectSession) (*ConnectSession, error) {
 	orgID := row.OrganizationID
 	var acct *models.SocialAccount
 	if gs.Account != nil {
 		// Only the connect itself revives a removed account, never a later read of a session already settled.
-		record := s.record
-		if gs.Status == graphkit.ConnectSucceeded && row.AccountID == nil {
-			record = s.recordConnected
-		}
-		a, err := record(ctx, orgID, gs.Account, row.UserID)
+		revive := gs.Status == graphkit.ConnectSucceeded && row.AccountID == nil
+		a, err := s.record(ctx, orgID, source, gs.Account, row.UserID, revive)
 		if err != nil {
 			return nil, err
 		}

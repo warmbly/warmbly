@@ -32,7 +32,7 @@ export default function GraphKitWorkspaceCard({ className, children, onMailboxLi
             <DashboardImage src="/logos/vendors/graphkit.svg" alt="" className="size-8 shrink-0" />
             <div className="min-w-0 flex-1 basis-52 text-[12px] leading-relaxed text-slate-600 [overflow-wrap:anywhere]" aria-live="polite">
                 <h3 className="text-[13px] font-semibold text-slate-900">
-                    {row?.connected ? <>Connected to <bdi>{row.workspace_name}</bdi></> : "Connect your GraphKit workspace"}
+                    {!row || connection.isError ? "GraphKit" : row.connected ? <>Connected to <bdi>{row.workspace_name}</bdi></> : "Connect your GraphKit workspace"}
                 </h3>
                 {connection.isError ? <p role="alert">Couldn’t check your GraphKit connection.</p>
                     : pending ? <p>Finish connecting in the GraphKit tab. This page will refresh automatically.</p>

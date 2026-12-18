@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePermission } from "@/hooks/usePermission";
 import Request from "@/lib/api/client/Request";
 import { VENDORS_KEY } from "@/lib/api/hooks/app/emails/useMailboxVendors";
@@ -24,33 +24,38 @@ interface GraphKitConnection {
     social: boolean;
 }
 
+export const graphKitConnectionQuery = (orgId: string | undefined) => queryOptions({
+    queryKey: ["graphkit-connection", orgId],
+    queryFn: ({ signal }) => Request<GraphKitConnection>({ method: "GET", url: "/graphkit/connection", authorization: true, signal }),
+    retry: 1,
+    refetchOnWindowFocus: "always",
+});
+
 export function useGraphKitConnection(onMailboxLink?: () => void) {
     const orgId = useAppStore((s) => s.currentOrganization?.id);
     const integrations = usePermission("USE_INTEGRATIONS");
     const mailboxes = usePermission("MANAGE_EMAILS");
     const qc = useQueryClient();
-    const [attempt, setAttempt] = useState<{ org: string; previous?: string }>();
+    const [attempt, setAttempt] = useState<{ org: string; previous?: string; mailboxes: boolean; social: boolean; expires: number }>();
     const waiting = !!orgId && orgId === attempt?.org;
     const query = useQuery({
-        queryKey: ["graphkit-connection", orgId],
-        queryFn: ({ signal }) => Request<GraphKitConnection>({ method: "GET", url: "/graphkit/connection", authorization: true, signal }),
+        ...graphKitConnectionQuery(orgId),
         enabled: !!orgId && (integrations || mailboxes),
-        retry: 1,
-        refetchOnWindowFocus: "always",
         refetchInterval: waiting ? 3000 : false,
     });
     const data = query.data;
     const last = useRef(data);
     useEffect(() => {
         if (!attempt) return;
-        if (!waiting || (data?.connected && data.connected_at !== attempt.previous)) {
+        const restored = (data?.mailboxes && !attempt.mailboxes) || (data?.social && !attempt.social);
+        if (!waiting || (data?.connected && (data.connected_at !== attempt.previous || restored))) {
             setAttempt(undefined);
             if (waiting && data?.mailboxes) onMailboxLink?.();
             return;
         }
-        const timer = window.setTimeout(() => setAttempt(undefined), 10 * 60_000);
+        const timer = window.setTimeout(() => setAttempt(undefined), Math.max(0, attempt.expires - Date.now()));
         return () => window.clearTimeout(timer);
-    }, [waiting, attempt, data?.connected, data?.connected_at, data?.mailboxes, onMailboxLink]);
+    }, [waiting, attempt, data?.connected, data?.connected_at, data?.mailboxes, data?.social, onMailboxLink]);
     useEffect(() => {
         const previous = last.current;
         last.current = data;
@@ -59,7 +64,10 @@ export function useGraphKitConnection(onMailboxLink?: () => void) {
         for (const queryKey of [SOCIAL_KEY, VENDORS_KEY, ["oauth-authorized-apps"]]) void qc.invalidateQueries({ queryKey }, { cancelRefetch: false });
     }, [data, qc]);
     const start = () => {
-        if (orgId) setAttempt({ org: orgId, previous: data?.connected_at });
+        if (orgId) setAttempt({
+            org: orgId, previous: data?.connected_at, mailboxes: !!data?.mailboxes, social: !!data?.social,
+            expires: Date.now() + 10 * 60_000,
+        });
     };
     return { ...query, waiting, start, stop: () => setAttempt(undefined) };
 }

@@ -21,7 +21,7 @@ import {
 } from "@/lib/api/models/app/integrations/Integration";
 
 export type StoreItem =
-    | { kind: "graphkit"; key: "graphkit"; name: "GraphKit"; tagline: string; category: "ai"; connected: boolean }
+    | { kind: "graphkit"; key: "graphkit"; name: "GraphKit"; tagline: string; category: "ai"; connected: boolean | undefined }
     | { kind: "builtin"; key: string; name: string; tagline: string; category: string; entry: IntegrationCatalogEntry }
     | { kind: "community"; key: string; name: string; tagline: string; category: string; app: CommunityApp };
 
@@ -254,6 +254,7 @@ export function applyFilters(items: StoreItem[], f: StoreFilters, isConnected: (
         if (f.categories.length && !f.categories.includes(it.category)) return false;
         if (f.type === "official" && it.kind === "community") return false;
         if (f.type === "community" && it.kind !== "community") return false;
+        if (it.kind === "graphkit" && it.connected === undefined && f.status !== "all") return false;
         if (f.status === "connected" && !isConnected(it)) return false;
         if (f.status === "available" && isConnected(it)) return false;
         if (f.methods.length && !f.methods.includes(itemMethod(it))) return false;

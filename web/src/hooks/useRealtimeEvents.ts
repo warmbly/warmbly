@@ -154,7 +154,7 @@ export function useRealtimeEvents() {
           return
         }
         if (event === 'SOCIAL_LINK_UPDATED') {
-          invalidate([['social']])
+          invalidate([['social'], ['graphkit-connection'], ['mailbox-vendors']])
           return
         }
         if (event === 'SOCIAL_MESSAGE') {

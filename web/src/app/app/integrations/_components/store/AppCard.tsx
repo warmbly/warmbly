@@ -75,7 +75,7 @@ export function ActionButton({
     let label: React.ReactNode;
     let disabled = false;
     if (item.kind === "graphkit") {
-        label = item.connected ? "Manage" : "Connect";
+        label = item.connected === undefined ? "View" : item.connected ? "Manage" : "Connect";
     } else if (item.kind === "builtin") {
         if (connection) {
             label = (

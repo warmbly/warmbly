@@ -117,8 +117,10 @@ warmbly api /ai/tools/find_graphkit_tools/call -X POST -f query=workspace_contex
 warmbly api /ai/tools/call_graphkit_tool/call -X POST -f name=workspace_context
 ```
 
-Check the workspace, search by task, follow `next_offset` as `offset` and
-pass the exact tool name and `arguments` from its schema. With MCP, use
+Read `data.result` from each tool response. Check `workspace.id` and
+`readOnly` in the context before changing anything. Search by task, pass
+`next_offset` as `offset` and use the exact tool name and `arguments`
+from its schema. With MCP, use
 `find_graphkit_tools` and `call_graphkit_tool`. Starting in GraphKit, use
 `list_email_connections`, then `find_warmbly_tools` and `call_warmbly_tool`
 with the two-way connection's `connectionId`. For linked social accounts
@@ -141,10 +143,11 @@ GraphKit when available. With independent access to both workspaces:
    `sessionId` and `organization_id` as `warmblyOrganizationId`. On a self-host
    include its existing `connectionId`. When it returns `awaiting_completion`,
    run `warmbly api /emails/vendors/graphkit/link/complete -X POST -f session_id=SESSION_ID`.
-3. List `warmbly api /emails/vendors/VENDOR_ID/mailboxes`. Select requested
-   active, unconnected IDs, excluding admins unless explicitly requested.
+3. List `warmbly api '/emails/vendors/VENDOR_ID/mailboxes?status=active&limit=50'`.
+   Follow `next_offset` as `offset` when present. Select up to 500 active,
+   unconnected IDs per batch without `import_id`. Include admins only on request.
    Use `warmbly api /emails/vendors/VENDOR_ID/import -X POST --input -` with
-   `{"mailbox_ids":["SOURCE_ID"],"options":{"on_existing":"skip","settings":{"warmup":false}}}`.
+   `{"mailbox_ids":["SOURCE_ID"],"new_only":true,"options":{"on_existing":"skip","settings":{"warmup":false}}}`.
    Track `warmbly api /emails/imports/IMPORT_ID` and verify the resulting
    addresses. Follow any existing `import_id` instead of importing again.
    In REST results, subtract the sum of `authorizing` by provider from

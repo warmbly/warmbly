@@ -26626,6 +26626,16 @@
               }
             }
           },
+          "409": {
+            "description": "Choose the GraphKit workspace paired with this Warmbly workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited.",
             "content": {
@@ -26724,6 +26734,16 @@
           },
           "404": {
             "description": "Connection or session not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The link changed or another GraphKit workspace is active. Check the current connection before retrying.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27128,7 +27148,7 @@
       "get": {
         "operationId": "mailbox_vendors_mailboxes",
         "summary": "List a vendor account's mailboxes",
-        "description": "Connected addresses carry connected. Check admin, authorizing and import_id before selecting GraphKit mailboxes. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
+        "description": "Connected addresses carry connected. Check admin, authorizing and import_id before selecting GraphKit mailboxes. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access. Supply a paging parameter to return one page and availability counts across all pages. Omit all three to return the full list.",
         "tags": [
           "mailboxes"
         ],
@@ -27147,6 +27167,37 @@
               "format": "uuid"
             },
             "description": "Connection id."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "Use next_offset from the previous page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "description": "Page size. Defaults to 50 for paged requests."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active"
+              ]
+            },
+            "description": "Limit the selection to active mailboxes."
           }
         ],
         "responses": {
@@ -27165,6 +27216,21 @@
                       "items": {
                         "$ref": "#/components/schemas/VendorMailbox"
                       }
+                    },
+                    "next_offset": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Offset of the next page, omitted on the last page."
+                    },
+                    "available_non_admin": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Active non-admin mailboxes with no connection or pending import."
+                    },
+                    "available_admin": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Active admin mailboxes with no connection or pending import."
                     }
                   }
                 }
@@ -27211,6 +27277,16 @@
               }
             }
           },
+          "409": {
+            "description": "The GraphKit connection changed while the list was loading. Refresh it before choosing mailboxes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited.",
             "content": {
@@ -27228,7 +27304,7 @@
       "post": {
         "operationId": "mailbox_vendors_import",
         "summary": "Import a vendor account's mailboxes",
-        "description": "Choose mailbox_ids or all, plus import options. The same Idempotency-Key returns the original job for 24 hours. An explicit selection with on_existing set to skip returns 409 mailbox_import_in_progress if a GraphKit address has an active import. Follow its import_id. The all option excludes connected addresses and pending GraphKit imports. Use explicit mailbox_ids to omit admin addresses. Scope WRITE_EMAILS and organization permission manage_emails. Any credential, including options.shared_password, also requires CONNECT_EMAILS.",
+        "description": "Choose mailbox_ids or all, plus import options. The same Idempotency-Key returns the original job for 24 hours. An explicit selection with on_existing set to skip returns 409 mailbox_import_in_progress if a GraphKit address has an active import. Follow its import_id. The all option excludes connected addresses and pending GraphKit imports. For GraphKit, all_non_admin selects up to 500 new active non-admin addresses. Use new_only with explicit IDs for strict selection. Scope WRITE_EMAILS and organization permission manage_emails. Any credential, including options.shared_password, also requires CONNECT_EMAILS.",
         "tags": [
           "mailboxes"
         ],
@@ -27314,7 +27390,7 @@
             }
           },
           "409": {
-            "description": "mailbox_import_in_progress for a selected GraphKit mailbox already being imported, or an Idempotency-Key conflict.",
+            "description": "The GraphKit connection changed, a selected GraphKit mailbox is already being imported (mailbox_import_in_progress), or the Idempotency-Key conflicts with another request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -79995,6 +80071,14 @@
           },
           "options": {
             "$ref": "#/components/schemas/MailboxImportOptions"
+          },
+          "new_only": {
+            "type": "boolean",
+            "description": "GraphKit only. All 1 to 500 explicit mailbox_ids must be unique, active, unconnected and without pending imports."
+          },
+          "all_non_admin": {
+            "type": "boolean",
+            "description": "GraphKit only. Import up to 500 eligible non-admin addresses. Omit all and mailbox_ids."
           }
         }
       },
