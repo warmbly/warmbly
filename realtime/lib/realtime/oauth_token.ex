@@ -68,7 +68,7 @@ defmodule Realtime.OAuthToken do
                 WHERE m.organization_id = g.organization_id AND m.user_id = g.user_id)
     AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = g.user_id AND (u.ban_scope & 1) <> 0)
     AND EXISTS (SELECT 1 FROM oauth_applications a
-                WHERE a.id = g.application_id AND a.status = 'active' AND a.suspended_at IS NULL)
+                WHERE a.id = g.application_id AND a.status IN ('active', 'issuer_bound') AND a.suspended_at IS NULL)
   """
 
   defp lookup_token(token) do

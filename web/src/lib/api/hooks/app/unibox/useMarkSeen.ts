@@ -100,6 +100,9 @@ export default function useMarkSeen() {
                     predicate: (query) => query.queryKey[1] !== "email",
                 });
             } else {
+                // Refresh Read now, but keep the open Unread list still until the next visit.
+                queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: false }] });
+                queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: true }], refetchType: "none" });
                 queryClient.invalidateQueries({ queryKey: ["unibox", "overview"] });
                 queryClient.invalidateQueries({ queryKey: ["unibox", "unseen-count"] });
             }

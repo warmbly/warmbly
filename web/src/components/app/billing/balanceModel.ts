@@ -10,6 +10,9 @@ export function balanceAlert(b: Balance | null | undefined): BalanceAlert | null
     if (!b || b.unlimited) return null;
     // An agency client spends the agency's balance once its own runs out.
     if (b.balance_usd + (b.agency_usd ?? 0) < OUT_OF_BALANCE_BELOW) return "out";
+    if (b.auto_reload?.enabled && b.auto_reload.store_managed) {
+        return b.purchased_usd < b.auto_reload.threshold_usd ? "low" : null;
+    }
     if (b.agency_usd) return null;
     const lowAt = b.auto_reload?.enabled ? b.auto_reload.threshold_usd : (b.low_balance_usd ?? 0);
     return b.balance_usd < lowAt ? "low" : null;
@@ -19,7 +22,7 @@ export function balanceAlert(b: Balance | null | undefined): BalanceAlert | null
 export function reloadCovers(b: Balance | null | undefined): boolean {
     const ar = b?.auto_reload;
     if (!ar?.enabled || !b?.payment_method) return false;
-    return roundCents(ar.monthly_limit_usd - ar.reloaded_this_month_usd) >= MIN_TOP_UP_USD;
+    return roundCents(ar.monthly_limit_usd - ar.reloaded_this_month_usd) >= (ar.minimum_usd ?? MIN_TOP_UP_USD);
 }
 
 /** The app-wide banner: out or low, and automatic reload will not refill it. */

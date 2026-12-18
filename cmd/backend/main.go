@@ -444,6 +444,7 @@ func main() {
 	var companyEnrichServiceForHandler *companyenrich.Service
 	var socialServiceForHandler *social.Service
 	var clayServiceForHandler *clay.Service
+	var postHogProxyEnabled bool
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1209,9 +1210,13 @@ func main() {
 		// operator set POSTHOG_KEY, which no self-host does: the events are
 		// only useful to whoever runs the hosted service. The client is
 		// cookieless and never sends a user id, an org id or an email.
-		productAnalytics := productanalytics.New(cfg.LoadPostHogKey(ctx), config.PostHogHost())
+		postHogKey := cfg.LoadPostHogKey(ctx)
+		productAnalytics := productanalytics.New(postHogKey, config.PostHogHost())
 		authService.WireAnalytics(productAnalytics, analyticsHostFrom(os.Getenv("APP_URL")))
 		stripeService.WireAnalytics(productAnalytics)
+		// The /ingest reverse proxy follows the same switch, so an instance
+		// that never configured PostHog does not relay to it either.
+		postHogProxyEnabled = handler.PostHogProxyConfigured(postHogKey)
 
 		// Generic OIDC. Discovery runs at boot: an unreachable issuer is a
 		// configuration error worth surfacing now rather than as a login button
@@ -3010,6 +3015,8 @@ func main() {
 		MailTransportRef: mailTransport,
 		BootstrapService: bootstrapService,
 		PasskeysUsable:   passkeysUsable,
+
+		PostHogProxyEnabled: postHogProxyEnabled,
 
 		InstanceRuntime:  instanceRuntime,
 		InstanceChecks:   instanceChecks,

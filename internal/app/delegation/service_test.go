@@ -108,9 +108,9 @@ type fakeMailboxes struct {
 	reactivated []uuid.UUID
 }
 
-func (f *fakeMailboxes) ConnectDelegated(_ context.Context, _ string, _ *uuid.UUID, d models.NewDelegatedAccount) (*models.Email, *errx.Error) {
+func (f *fakeMailboxes) ConnectDelegated(_ context.Context, _ string, _ *uuid.UUID, d models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
 	f.connected = append(f.connected, d)
-	return &models.Email{ID: uuid.New(), Email: d.Email, Provider: string(d.Provider)}, nil
+	return &models.Email{ID: uuid.New(), Email: d.Email, Provider: string(d.Provider)}, false, nil
 }
 func (f *fakeMailboxes) ReactivateDelegated(_ context.Context, id uuid.UUID) (*models.Email, *errx.Error) {
 	f.reactivated = append(f.reactivated, id)
@@ -547,17 +547,17 @@ func TestGoogleConnectStoresADelegatedMailbox(t *testing.T) {
 	s, p, _, mb, _ := newTestService(t)
 	org := uuid.New()
 	g := googleGrant(t, s, p, org, uuid.New())
-	if _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "alex@acme.io", ""); xerr != nil {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "alex@acme.io", "", false); xerr != nil {
 		t.Fatal(xerr)
 	}
 	d := mb.connected[0]
 	if d.Provider != models.InboxProviderGoogle || d.Subject != "alex@acme.io" || d.GrantID != g.ID || d.MailHost != "google_workspace" {
 		t.Fatalf("connected = %+v", d)
 	}
-	if _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "x@elsewhere.io", ""); xerr == nil || xerr.Identifier != ErrIDNotCovered {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "x@elsewhere.io", "", false); xerr == nil || xerr.Identifier != ErrIDNotCovered {
 		t.Fatalf("an uncovered domain = %v", xerr)
 	}
-	if _, xerr := s.Connect(context.Background(), uuid.New(), uuid.NewString(), g.ID, "alex@acme.io", ""); xerr == nil {
+	if _, _, xerr := s.Connect(context.Background(), uuid.New(), uuid.NewString(), g.ID, "alex@acme.io", "", false); xerr == nil {
 		t.Fatal("another workspace used the grant")
 	}
 }
@@ -607,10 +607,10 @@ func TestMicrosoftConnectResolvesTheGraphUser(t *testing.T) {
 	s, p, _, mb, _ := newTestService(t)
 	org := uuid.New()
 	g := microsoftGrant(t, s, p, org)
-	if _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "sam@contoso.com", ""); xerr != nil {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "sam@contoso.com", "", false); xerr != nil {
 		t.Fatal(xerr)
 	}
-	if _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "sales@contoso.com", ""); xerr != nil {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "sales@contoso.com", "", false); xerr != nil {
 		t.Fatal(xerr)
 	}
 	if mb.connected[0].Subject != "u-1" || mb.connected[1].Subject != "u-2" || mb.connected[0].Name != "Sam" {

@@ -48,6 +48,7 @@ Answer Warmbly's test request with any `2xx` to verify the endpoint, and real ev
 - Check the `X-Warmbly-Signature` header on every delivery against the raw request body.
 - A failed delivery is retried for up to 8 attempts, then marked abandoned.
 - Every attempt is logged on the endpoint's **Deliveries** tab, where a failed one can be redelivered.
+- [GraphKit connections](./integrations.mdx#connect-warmbly-to-graphkit) manage their own webhook and signing secret. You can check delivery status and history here.
 
 <Fold>
 
@@ -82,7 +83,7 @@ After creation the endpoint is **unverified** and will receive only a challenge 
 
 ## Verifying your endpoint
 
-Warmbly sends a `POST` to your URL with `X-Warmbly-Event: webhook.test` immediately after creation (and whenever you click **Send test** in the dashboard or call `POST /webhooks/{id}/verify`). The body is:
+Warmbly sends a `POST` to your URL with `X-Warmbly-Event: webhook.test` when you create a webhook in the dashboard, click **Send test** or call `POST /webhooks/{id}/verify`. GraphKit requests verification after saving its signing secret. The body looks like this:
 
 ```json
 {
@@ -140,7 +141,9 @@ If an event was throttled rather than delivered, it appears in `GET /webhooks/th
 
 ## Redelivering a failed event
 
-In the dashboard, open any failed delivery and click **Redeliver**. Programmatically, call `POST /webhooks/deliveries/{deliveryId}/redeliver`. Redelivery re-enqueues the event with its original payload, and the same `X-Warmbly-Event-Id` value, so your idempotency logic will dedupe it correctly if the original delivery eventually arrived.
+In the dashboard, open the failed delivery and click **Redeliver**. Programmatically, call `POST /webhooks/deliveries/{deliveryId}/redeliver`. Redelivery re-enqueues the event with its original payload and the same `X-Warmbly-Event-Id` value, so your idempotency logic can deduplicate it if the original delivery arrived.
+
+For a GraphKit verification event (`webhook.test`), choose **Verify webhook** on the connection's **Webhook** tab in GraphKit to request a fresh challenge. **Redeliver** remains available for campaign events.
 
 </Fold>
 
@@ -183,7 +186,11 @@ If your endpoint returns a non-`2xx` response (or times out), Warmbly retries wi
 
 Redirects are never followed. `3xx` responses are treated as failures.
 
-If an endpoint fails continuously over a sustained window, Warmbly auto-disables it to protect both your downstream systems and any third-party receiving infrastructure. Re-enable it in Settings once the receiver is healthy, then use the delivery log to redeliver any abandoned events you need to recover.
+If an endpoint fails continuously, Warmbly automatically disables it. Once your receiver is healthy, open the endpoint in **Settings → Webhooks**. On the **Settings** tab, turn on **Enabled** and choose **Save changes**. Sending a test alone leaves it disabled. Use the delivery log to redeliver any abandoned events you need to recover.
+
+For an auto-disabled webhook marked **Managed by GraphKit**, open the connection under **Integrations → Email** in GraphKit. On the **Webhook** tab, choose **Verify webhook**. A successful response resumes pending deliveries on the original endpoint. Warmbly does not queue new events while the endpoint is disabled.
+
+If the member who connected GraphKit temporarily loses the [required permissions](./integrations.mdx#connect-warmbly-to-graphkit) or an operator blocks their sign-in, queued deliveries wait without using up retries. Restoring access resumes delivery on an enabled webhook while the connection is still valid. To remove a managed webhook, disconnect it in GraphKit or revoke the app's access in Warmbly. Either action removes the webhook and its queue.
 
 </Fold>
 

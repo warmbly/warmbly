@@ -15,6 +15,12 @@ import (
 
 // AuthorizeRequest holds the (un-trusted) /authorize parameters.
 type AuthorizeRequest struct {
+	// Issuer comes from the authorization server, never from a browser parameter.
+	Issuer string
+	// The dashboard returns the workspace and exact permissions shown during review.
+	ReviewedOrganizationID *uuid.UUID
+	// Only the signed-in consent preview may fetch a public client's metadata.
+	ClientIP            string
 	ResponseType        string
 	ClientID            string
 	RedirectURI         string
@@ -54,13 +60,16 @@ type ConsentInfo struct {
 	// Scopes is what approving grants: the request narrowed to the approving member's role.
 	Scopes []string `json:"scopes"`
 	// WithheldScopes were requested but fall outside the member's role, so they are not granted.
-	WithheldScopes []string `json:"withheld_scopes"`
-	State          string   `json:"state"`
-	// OrganizationName is the workspace that receives the grant.
-	OrganizationName string `json:"organization_name"`
-	// Verified is a registered app the instance's operators feature in the directory.
+	WithheldScopes   []string  `json:"withheld_scopes"`
+	State            string    `json:"state"`
+	Issuer           string    `json:"issuer"`
+	OrganizationID   uuid.UUID `json:"organization_id"`
+	OrganizationName string    `json:"organization_name"`
+	// Verified identifies an instance-owned integration or a featured directory app.
 	Verified bool `json:"verified"`
-	// SelfRegistered is a client that registered itself (RFC 7591), so nobody vouches for its name.
+	// RequiresAllScopes is set when the integration cannot use a partial grant.
+	RequiresAllScopes bool `json:"requires_all_scopes,omitempty"`
+	// SelfRegistered clients choose their own names, including clients identified by URL.
 	SelfRegistered bool `json:"self_registered"`
 	// LaunchCampaigns is the launch option and its default; nil when this client cannot be offered it.
 	LaunchCampaigns *LaunchOption `json:"launch_campaigns,omitempty"`
@@ -128,22 +137,25 @@ func (s *Service) AuthorizeDetails(ctx context.Context, roleCap uint64, req Auth
 		// Rows stored before these rules are held to them on the way out too.
 		name = dcrClientName(app.Name)
 		website = ""
+	} else if app.BuiltInGraphKit() {
+		verified = true
 	} else if featured, ferr := s.repo.IsFeatured(ctx, app.ID); ferr == nil {
 		verified = featured
 	}
 	return &ConsentInfo{
-		ClientID:        app.ClientID,
-		Name:            name,
-		Description:     app.Description,
-		LogoURL:         app.LogoURL,
-		WebsiteURL:      website,
-		RedirectURI:     req.RedirectURI,
-		Scopes:          ScopeList(granted),
-		WithheldScopes:  ScopeList(withheld),
-		State:           req.State,
-		Verified:        verified,
-		SelfRegistered:  app.DynamicallyRegistered,
-		LaunchCampaigns: launch,
+		ClientID:          app.ClientID,
+		Name:              name,
+		Description:       app.Description,
+		LogoURL:           app.LogoURL,
+		WebsiteURL:        website,
+		RedirectURI:       req.RedirectURI,
+		Scopes:            ScopeList(granted),
+		WithheldScopes:    ScopeList(withheld),
+		State:             req.State,
+		Verified:          verified,
+		RequiresAllScopes: app.BuiltInGraphKit(),
+		SelfRegistered:    app.DynamicallyRegistered,
+		LaunchCampaigns:   launch,
 	}, nil
 }
 
@@ -151,15 +163,27 @@ func (s *Service) AuthorizeDetails(ctx context.Context, roleCap uint64, req Auth
 // the request, mints a single-use PKCE-bound code for this user+org carrying only
 // the scopes roleCap covers, and returns the redirect URL for the browser to follow.
 func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid.UUID, roleCap uint64, req AuthorizeRequest) (string, error) {
+	if req.ReviewedOrganizationID != nil && *req.ReviewedOrganizationID != orgID {
+		return "", errInvalidRequest("Your workspace changed. Review the request again.")
+	}
 	app, requested, err := s.validateAuthorize(ctx, req)
 	if err != nil {
 		return "", err
+	}
+	if req.ReviewedOrganizationID == nil && (app.BuiltInGraphKit() || strings.HasPrefix(app.ClientID, "https://")) {
+		return "", errInvalidRequest("Reload the dashboard to review this connection and its workspace.")
 	}
 	launch := launchDefault(app, requested)
 	if req.LaunchCampaigns != nil {
 		launch = *req.LaunchCampaigns
 	}
-	scopes, _ := grantableScopes(app, requested, roleCap, launch)
+	scopes, withheld := grantableScopes(app, requested, roleCap, launch)
+	if app.BuiltInGraphKit() && withheld != 0 {
+		if app.ID == models.GraphKitMailboxApplicationID {
+			return "", errAccessDenied("GraphKit needs permission to view and manage mailboxes. Ask a workspace admin to approve mailbox access.")
+		}
+		return "", errAccessDenied("GraphKit needs access to campaigns, contacts and webhooks. Choose another workspace or ask a workspace admin to connect it.")
+	}
 	if scopes == 0 {
 		return "", errNothingGrantable()
 	}
@@ -185,7 +209,7 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	if err := s.repo.CreateAuthorizationCode(ctx, ac); err != nil {
 		return "", errServer("could not store code")
 	}
-	return buildRedirect(req.RedirectURI, code, req.State), nil
+	return buildRedirect(req.RedirectURI, code, req.State, req.Issuer), nil
 }
 
 // validateAuthorize enforces response_type=code, a known active client, an exact
@@ -194,9 +218,16 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	if req.ResponseType != "code" {
 		return nil, 0, errInvalidRequest("response_type must be 'code'")
 	}
-	app, err := s.repo.GetApplicationByClientID(ctx, strings.TrimSpace(req.ClientID))
+	clientID := strings.TrimSpace(req.ClientID)
+	app, err := s.repo.GetApplicationByClientID(ctx, clientID)
 	if err != nil {
 		return nil, 0, errServer("client lookup failed")
+	}
+	if strings.HasPrefix(clientID, "https://") {
+		app, err = s.metadataClient(ctx, clientID, req, app)
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	if app == nil || !app.Usable() {
 		return nil, 0, errUnauthorizedClient("unknown, disabled or suspended client")
@@ -216,11 +247,19 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	if len(unknown) > 0 {
 		return nil, 0, errInvalidScope("unknown scope: " + strings.Join(unknown, " "))
 	}
-	if mask == 0 {
-		mask = app.Scopes // default to the app's full registered scope set
+	// Only previews and legacy dashboards take defaults.
+	if mask == 0 && req.ReviewedOrganizationID == nil {
+		mask = app.Scopes
+	}
+	// A self-registered client's launch-only approval names the opt-in, not a registered base scope.
+	if app.DynamicallyRegistered && mask == LaunchScope && req.LaunchCampaigns != nil && *req.LaunchCampaigns {
+		mask = 0
 	}
 	if mask&^app.Scopes != 0 {
 		return nil, 0, errInvalidScope("requested scope exceeds what this app may request")
+	}
+	if app.BuiltInGraphKit() && mask != models.GraphKitRequiredScopes(app.ID) {
+		return nil, 0, errInvalidScope("GraphKit requires its full set of permissions")
 	}
 	return app, mask, nil
 }
@@ -241,6 +280,9 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 	}
 	if ac.ApplicationID != app.ID {
 		return nil, errInvalidGrant("authorization code was issued to a different client")
+	}
+	if app.BuiltInGraphKit() && (ac.Scopes != models.GraphKitRequiredScopes(app.ID) || ac.Scopes != app.Scopes) {
+		return nil, errInvalidGrant("GraphKit requires its full set of permissions")
 	}
 	if ac.RedirectURI != redirectURI {
 		return nil, errInvalidGrant("redirect_uri does not match the authorization request")
@@ -274,6 +316,18 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 	return resp, nil
 }
 
+// GraphKit needs the complete grant on both rotation and a retry within the reuse grace.
+func refreshScopes(g *models.OAuthAccessGrant) (uint64, error) {
+	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
+	if required := models.GraphKitRequiredScopes(g.ApplicationID); required != 0 && (g.Holder.IsRestricted() || g.Scopes != required || scopes != g.Scopes) {
+		return 0, errInvalidGrant("GraphKit requires workspace-wide access and its full set of permissions")
+	}
+	if scopes == 0 {
+		return 0, errInvalidGrant("the member who authorized this app no longer holds any of its permissions")
+	}
+	return scopes, nil
+}
+
 // RefreshToken handles grant_type=refresh_token with rotation: the presented
 // refresh token is consumed and a fresh access+refresh pair issued. Within
 // OAuthRefreshReuseGrace the replaced token answers with that same pair.
@@ -287,15 +341,7 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 		return nil, errServer("token lookup failed")
 	}
 	if g == nil {
-		if resp, rerr := s.replayRotation(ctx, app.ID, refreshToken); resp != nil || rerr != nil {
-			return resp, rerr
-		}
-		// A refresh token the grant rotated away from was replayed after the grace: end the grant (RFC 9700 4.14.2).
-		if revoked, rerr := s.repo.RevokeGrantByPreviousRefresh(ctx, app.ID, hashToken(refreshToken)); rerr == nil && len(revoked) > 0 {
-			s.auditRevoked(ctx, revoked, models.OAuthRevokedRefreshReuse)
-			s.ReconcileAppEndpoints(ctx, app.ID)
-		}
-		return nil, errInvalidGrant("invalid refresh token")
+		return s.replayRotation(ctx, app.ID, refreshToken)
 	}
 	if g.RevokedAt != nil || g.ApplicationID != app.ID {
 		return nil, errInvalidGrant("invalid refresh token")
@@ -303,9 +349,9 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 	if g.RefreshExpiresAt != nil && g.RefreshExpiresAt.Before(time.Now().UTC()) {
 		return nil, errInvalidGrant("refresh token expired")
 	}
-	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
-	if scopes == 0 {
-		return nil, errInvalidGrant("the member who authorized this app no longer holds any of its permissions")
+	scopes, err := refreshScopes(g)
+	if err != nil {
+		return nil, err
 	}
 	access, err := randomToken(models.OAuthAccessTokenPrefix)
 	if err != nil {
@@ -326,16 +372,7 @@ func (s *Service) RefreshToken(ctx context.Context, clientID, clientSecret, refr
 		return nil, errServer("could not rotate token")
 	}
 	if !rotated {
-		// A concurrent refresh of the same token won the swap: answer with the pair it issued.
-		if resp, rerr := s.replayRotation(ctx, app.ID, refreshToken); resp != nil || rerr != nil {
-			return resp, rerr
-		}
-		// A refresh token presented twice outside the grace ends the grant (RFC 9700 4.14.2).
-		if revoked, rerr := s.repo.RevokeGrant(ctx, g.ID, models.OAuthRevokedRefreshReuse); rerr == nil && revoked != nil {
-			s.auditRevoked(ctx, []models.OAuthRevokedGrant{*revoked}, models.OAuthRevokedRefreshReuse)
-			s.ReconcileAppEndpoints(ctx, g.ApplicationID)
-		}
-		return nil, errInvalidGrant("invalid refresh token")
+		return s.replayRotation(ctx, app.ID, refreshToken)
 	}
 	return &TokenResponse{
 		AccessToken:  access,
@@ -459,14 +496,17 @@ func redirectAllowed(app *models.OAuthApplication, uri string) bool {
 	return false
 }
 
-// buildRedirect appends ?code=&state= to the (already-validated) redirect URI.
-func buildRedirect(redirectURI, code, state string) string {
+// RFC 9207 lets a client serving several instances bind the code to its issuer.
+func buildRedirect(redirectURI, code, state, issuer string) string {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		return redirectURI
 	}
 	q := u.Query()
 	q.Set("code", code)
+	if issuer != "" {
+		q.Set("iss", issuer)
+	}
 	if state != "" {
 		q.Set("state", state)
 	}

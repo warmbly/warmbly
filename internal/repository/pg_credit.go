@@ -102,10 +102,10 @@ func NewCreditRepository(database *db.DB) CreditRepository {
 	return &creditRepository{DB: database}
 }
 
-const creditLedgerCols = `org_id, balance_micro, purchased_micro, month_reset_at, total_purchased_micro, created_at, updated_at`
+const creditLedgerCols = `org_id, balance_micro, purchased_micro, month_reset_at, total_purchased_micro, created_at, updated_at, mailbox_renewal_debited_at`
 
 func scanLedger(row pgx.Row, l *models.CreditLedger) error {
-	return row.Scan(&l.OrgID, &l.Monthly, &l.Purchased, &l.MonthResetAt, &l.TotalPurchased, &l.CreatedAt, &l.UpdatedAt)
+	return row.Scan(&l.OrgID, &l.Monthly, &l.Purchased, &l.MonthResetAt, &l.TotalPurchased, &l.CreatedAt, &l.UpdatedAt, &l.MailboxRenewalDebitedAt)
 }
 
 // Rows written before the dollar columns existed carry credits only.
@@ -344,8 +344,10 @@ func (r *creditRepository) Debit(ctx context.Context, orgID uuid.UUID, d models.
 
 	if fromOwn > 0 {
 		if _, err := tx.Exec(ctx, `
-			UPDATE credit_ledger SET balance_micro = $2, purchased_micro = $3, updated_at = now() WHERE org_id = $1
-		`, orgID, monthly, purchased); err != nil {
+			UPDATE credit_ledger SET balance_micro = $2, purchased_micro = $3,
+				mailbox_renewal_debited_at = CASE WHEN purchased_micro = $3 THEN mailbox_renewal_debited_at WHEN $4 THEN now() END,
+				updated_at = now() WHERE org_id = $1
+		`, orgID, monthly, purchased, d.PurchasedOnly && strings.HasPrefix(d.IdempotencyKey, models.MailboxRenewalKeyPrefix)); err != nil {
 			return 0, nil, false, err
 		}
 	}

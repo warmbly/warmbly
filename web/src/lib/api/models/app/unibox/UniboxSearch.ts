@@ -41,7 +41,7 @@ export interface UniboxSearchParams {
    * mailboxes carrying it, intersected with `accountIds` when both are set.
    */
   tagId?: string;
-  unseen?: boolean; // Only unread
+  unseen?: boolean; // true = unread, false = read, omitted = both
   /**
    * Snoozed scope. true = only snoozed threads; undefined = exclude
    * snoozed (default inbox view); "any" = no snooze filter at all

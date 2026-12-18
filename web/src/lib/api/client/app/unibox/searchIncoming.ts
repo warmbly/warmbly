@@ -1,8 +1,4 @@
-// Inbox list + search client. Calls GET /unibox with the filter params
-// the backend supports today: from, subject, unseen, since, until,
-// cursor, limit. Empty fields are dropped so the URL stays readable
-// in the network tab.
-
+import { addDays, startOfDay } from "date-fns";
 import Request from "../../Request";
 import type { UniboxSearchParams } from "@/lib/api/models/app/unibox/UniboxSearch";
 
@@ -32,13 +28,6 @@ interface UniboxListResponse {
   };
 }
 
-function isoDay(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 export default async function searchIncoming(
   p: UniboxSearchParams = {},
   signal?: AbortSignal,
@@ -60,7 +49,9 @@ export default async function searchIncoming(
   if (p.tagId) usp.set("tag_ids", p.tagId);
   if (p.folder) usp.set("folder", p.folder);
   if (p.includeArchived) usp.set("include_archived", "true");
-  if (p.unseen) usp.set("unseen", "true");
+  if (p.unseen === true) usp.set("unseen", "true");
+  if (p.unseen === false) usp.set("read_state", "read");
+  if (p.sortBy === "oldest") usp.set("sort", "oldest");
   if (p.snoozed === true) usp.set("snoozed", "true");
   else if (p.snoozed === "any") usp.set("snoozed", "any");
   if (p.awaitingReply) usp.set("awaiting_reply", "true");
@@ -69,8 +60,9 @@ export default async function searchIncoming(
     usp.set("category_ids", p.categoryIds.join(","));
   }
   if (p.automated !== undefined) usp.set("automated", String(p.automated));
-  if (p.since) usp.set("since", isoDay(p.since));
-  if (p.until) usp.set("until", isoDay(p.until));
+  // Timestamps keep the calendar's local day boundaries, including on DST changes.
+  if (p.since) usp.set("since", startOfDay(p.since).toISOString());
+  if (p.until) usp.set("until", addDays(startOfDay(p.until), 1).toISOString());
   if (p.cursor) usp.set("cursor", p.cursor);
   if (p.limit) usp.set("limit", String(p.limit));
 

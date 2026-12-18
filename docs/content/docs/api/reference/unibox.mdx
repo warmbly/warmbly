@@ -26,7 +26,9 @@ Returns the inbox list, collapsed to one row per thread (the newest message), wi
 | `contact_id` | query | string | Contact UUID. Returns the conversations tied to a campaign send to this contact, plus any mail from or to the contact's email address. Combined with `campaign_id`, only that campaign's conversations with the contact are returned, without the address match. A malformed id returns `400`; a contact outside your workspace returns `404`. |
 | `folder` | query | string | One of `inbox`, `sent`, `drafts`, `archive`, `spam`, `trash`. Omit for every folder except `spam` and `trash` (junk never bleeds into the combined view). An unknown value returns `400`. |
 | `subject` | query | string | Filter by subject (substring). |
-| `unseen` | query | boolean | `true` returns only threads with unread messages. |
+| `sort` | query | string | `newest` (default) or `oldest`, ordered by each conversation's latest matching message. Keep the same order and filters on subsequent pages. |
+| `read_state` | query | string | `unread` includes threads with at least one unread matching message. `read` includes threads where all matching messages are read. Omit for both. |
+| `unseen` | query | boolean | Legacy filter. `true` selects unread threads and `false` leaves the list unfiltered. An explicit `read_state` takes precedence. |
 | `awaiting_reply` | query | boolean | `true` returns only threads where the latest message was sent by you (recipient has not replied). |
 | `snoozed` | query | string | `true` returns only snoozed threads. Omit to exclude snoozed threads (default). |
 | `since` | query | string | Earliest message date, inclusive. A date (`YYYY-MM-DD`) starts at 00:00 UTC that day; an RFC 3339 timestamp (`2026-06-11T09:00:00+02:00`) is used exactly. |
@@ -40,7 +42,7 @@ Returns the inbox list, collapsed to one row per thread (the newest message), wi
 
 The response is a `data` plus `pagination` envelope. Each row summarises the whole thread behind it (`message_count`, `has_unread`) plus the conversation's labels. When one of the thread's messages is a campaign send or names one, the row carries that campaign's `campaign_id` (the latest such message wins; with a `campaign_id` filter, that campaign). Rows with no campaign send omit the field.
 
-`since` and `until` take a `YYYY-MM-DD` date or an RFC 3339 timestamp, and dates are read in UTC. Any other value returns `400` with code `invalid_filter`, as does a `campaign_id` or `contact_id` that is not a UUID. A window that ends before it starts matches nothing.
+`since` and `until` take a `YYYY-MM-DD` date or an RFC 3339 timestamp, and dates are read in UTC. A window that ends before it starts matches nothing. Invalid dates, unsupported `sort` or `read_state` values and malformed `campaign_id` or `contact_id` UUIDs return `400` with code `invalid_filter`.
 
 A conversation counts toward `campaign_id` and `contact_id` through the campaign sends recorded for them. A send whose contact has since been deleted is no longer linked to any campaign conversation.
 

@@ -9,13 +9,14 @@ import { FieldError, TextInput } from "@/components/ui/field";
 import RollingNumber from "@/components/ui/RollingNumber";
 import type { QuoteLine, StoreStatus } from "@/lib/api/models/app/store/Store";
 import { domainMailboxes, effectiveProvider, mailboxCount, type Cart, type PriceBook } from "@/lib/buy/cart";
-import { autoReloadLine, monthlyLine, shortfallLine, type PayStep } from "@/lib/buy/checkout";
+import { autoReloadLine, shortfallLine, type PayStep } from "@/lib/buy/checkout";
 import { fmtMicros, fmtMonthly, fmtYearly } from "@/lib/buy/money";
 import { fmtUsd, fmtUsdTrim, topUpCharge } from "@/lib/money";
 import { EASE, PRESS_SPRING } from "@/lib/buy/motion";
 import { checkPhone, PHONE_EXAMPLE, REGISTRANT_LABELS, registrantProblems, type RegistrantField } from "@/lib/buy/registrant";
 import { cn } from "@/lib/utils";
 import CountryPicker from "./CountryPicker";
+import { MailboxRenewals } from "./MailboxRenewals";
 import PlanUpsell from "./PlanUpsell";
 import type { Busy, CheckoutState } from "./useCheckout";
 
@@ -85,6 +86,7 @@ export function SummarySheet(props: Props) {
         }
     }, [checkout.nudge]);
     const boxes = mailboxCount(props.cart);
+    const increase = checkout.quote?.after_first_year_increase_micros ?? props.status.after_first_year_increase_micros;
     return (
         <>
             <AnimatePresence>
@@ -139,6 +141,9 @@ export function SummarySheet(props: Props) {
                         </button>
                         {!checkout.planNeeded && <PayButton checkout={checkout} compact />}
                     </div>
+                    {!open && checkout.metered && boxes > 0 && !!increase && (
+                        <p className="mt-1.5 text-[11.5px] text-slate-600 leading-snug">+{fmtMonthly(increase)} per mailbox after the first year.</p>
+                    )}
                     {!open && checkout.blocker && (
                         <p className="mt-1.5 text-[11px] text-slate-500 leading-snug">{checkout.checklist.find((c) => !c.done)?.label ?? checkout.blocker}</p>
                     )}
@@ -150,7 +155,7 @@ export function SummarySheet(props: Props) {
 
 function SummaryBody({ cart, status, prices, checkout }: Props) {
     const reduced = useReducedMotion();
-    const monthly = monthlyLine(checkout.monthly, checkout.metered);
+    const increase = checkout.quote?.after_first_year_increase_micros ?? status.after_first_year_increase_micros;
     return (
         <div>
             <AnimatePresence initial={false}>
@@ -211,7 +216,7 @@ function SummaryBody({ cart, status, prices, checkout }: Props) {
                     <div className="mt-2 space-y-1">
                         {checkout.metered ? (
                             <>
-                                {monthly && <p className="text-[12px] text-slate-700 leading-snug">{monthly}</p>}
+                                <MailboxRenewals monthly={checkout.monthly} count={mailboxCount(cart)} increase={increase} />
                                 {checkout.due !== null && <BalanceRow balance={checkout.balance} due={checkout.due} />}
                                 {checkout.short && checkout.canPay && (
                                     <p className="rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-2 text-[11.5px] text-amber-900 leading-relaxed">

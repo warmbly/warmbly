@@ -12,6 +12,7 @@ import { fmtMicros } from "@/lib/buy/money";
 import { activityLine, deriveTrack, stepCount, stepsDone, type StepCount, type Track, type TrackRow } from "@/lib/buy/track";
 import { cn } from "@/lib/utils";
 import { DoneIllustration } from "./Illustrations";
+import { OrderRenewals } from "./MailboxRenewals";
 import MicrosoftApproval from "./MicrosoftApproval";
 import DomainInUse from "./DomainInUse";
 import { waitingForApproval } from "@/lib/buy/approval";
@@ -70,6 +71,7 @@ export default function SetupTrack({ order, loading, onBuyMore }: { order: Order
                             )}
                         </AnimatePresence>
                         {(track.phase === "partial" || track.phase === "failed") && order && <FailureNote order={order} />}
+                        {order && <OrderRenewals order={order} />}
                         <Rail track={track} order={order} />
                     </motion.div>
                 )}
@@ -358,6 +360,7 @@ function DoneMoment({ order, onBuyMore }: { order: Order; onBuyMore?: () => void
                         : "Connecting the mailboxes to Warmbly now. Warmup starts on each one as soon as it connects."}
             </motion.p>
 
+            <OrderRenewals order={order} />
             {count > 0 && (
                 <motion.ul
                     initial="hidden"

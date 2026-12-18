@@ -11,12 +11,12 @@ import BuyHeroScene from '../components/scenes/mailboxes/BuyHeroScene.astro';
 import SetupTrackScene from '../components/scenes/mailboxes/SetupTrackScene.astro';
 import OwnDomainScene from '../components/scenes/mailboxes/OwnDomainScene.astro';
 import PurchasedScene from '../components/scenes/mailboxes/PurchasedScene.astro';
-import { DOMAIN_EXTENSIONS, MAILBOXES_PER_DOMAIN, mailboxPrice, mailboxPriceRange, mailboxesFaq, money, ownDomainMethods, setupSteps } from '../lib/addons';
+import { DOMAIN_EXTENSIONS, MAILBOXES_PER_DOMAIN, MAILBOX_INCREASE, mailboxPriceLadder, mailboxPriceRange, mailboxesFaq, money, ownDomainMethods, setupSteps } from '../lib/addons';
 
 // Behaviour and prices from docs/content/docs/guides/buy-mailboxes.mdx, through lib/addons.ts.
 
 const heroStats = [
-  { v: mailboxPriceRange, k: 'per mailbox a month, by plan' },
+  { v: mailboxPriceRange, k: 'per mailbox a month in year one' },
   { v: 'At cost', k: 'for every domain' },
   { v: '0', k: 'DNS records to copy' },
 ];
@@ -28,7 +28,7 @@ const senders: { t: string; d: string }[] = [
 ];
 
 const billing: [string, string][] = [
-  ['Mailboxes', `${money(mailboxPrice.standard)} each a month, ${money(mailboxPrice.agency)} on Agency and ${money(mailboxPrice.agencyPro)} on Agency Pro. When the plan changes, mailboxes you already have move to its price from their next month. The first month is paid with the order, then every purchased mailbox is billed together once a month, on one billing day.`],
+  ['Mailboxes', `Each mailbox costs ${mailboxPriceLadder}. When the plan changes, mailboxes you already have move to its price from their next month. The first month is paid with the order, then every purchased mailbox is billed together once a month, on one billing day.`],
   ['Domains', 'At cost. A domain renews yearly, charged 30 days before it expires, after a notice 37 days ahead with the renewal price. Auto-renew can be turned off per domain.'],
   ['Paying', 'From the workspace balance. When it falls short, your saved card covers the rest in the same step, with nobody needing to be there.'],
   ['If part of an order fails', 'That part is refunded to the balance and the rest continues. An order refused before anything is set up is refunded in full.'],
@@ -44,7 +44,7 @@ const link = 'group mt-5 inline-flex items-center gap-2 text-[17px] md:text-[18p
 ---
 <Layout
   title="Buy Cold Email Mailboxes and Domains | Warmbly"
-  description="Buy sending domains and Google Workspace or Microsoft 365 mailboxes inside Warmbly: from $2.50 to $3 a mailbox a month by plan, domains at cost, set up and connected with warmup on."
+  description={`Buy domains at cost and Google Workspace or Microsoft 365 mailboxes at ${mailboxPriceRange}/month in year one, then +${money(MAILBOX_INCREASE)}/month each.`}
   markdown="/mailboxes.md"
   breadcrumbs={[{ name: 'Mailboxes and domains', href: '/mailboxes/' }]}
 >
@@ -55,7 +55,7 @@ const link = 'group mt-5 inline-flex items-center gap-2 text-[17px] md:text-[18p
       New mailboxes, bought and set up in one screen.
     </h1>
     <p class="mt-6 max-w-2xl text-[17px] md:text-[20px] leading-[1.5] text-slate-500">
-      Search for a domain, name the people it sends as, and pay. Warmbly registers the domain, publishes its mail records, creates Google Workspace or Microsoft 365 mailboxes and connects them with warmup on. Mailboxes are {mailboxPriceRange} each a month, depending on your plan.
+      Search for a domain, name the people it sends as, and pay. Warmbly registers the domain, publishes its mail records, creates Google Workspace or Microsoft 365 mailboxes and connects them with warmup on. Each mailbox costs {mailboxPriceRange}/month in year one, depending on your plan. After that, it costs {money(MAILBOX_INCREASE)} more per month.
     </p>
     <div class="mt-9 flex flex-wrap items-center gap-3">
       <a href="https://app.warmbly.com/auth/register" class="inline-flex h-11 items-center gap-2 rounded-full bg-slate-900 px-5 text-[15px] font-medium text-white transition-colors hover:bg-slate-800">

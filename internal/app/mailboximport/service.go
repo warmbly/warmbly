@@ -76,7 +76,7 @@ type Auditor interface {
 // Delegator connects mailboxes through an administrator's grant over their domain.
 type Delegator interface {
 	GrantFor(ctx context.Context, orgID uuid.UUID, provider, domain string) (*models.DomainGrant, error)
-	Connect(ctx context.Context, orgID uuid.UUID, userID string, grantID uuid.UUID, email, name string) (*models.Email, *errx.Error)
+	Connect(ctx context.Context, orgID uuid.UUID, userID string, grantID uuid.UUID, email, name string, skipExisting bool) (*models.Email, bool, *errx.Error)
 }
 
 // VendorSource reads a vendor mailbox's credentials when its row is worked, and

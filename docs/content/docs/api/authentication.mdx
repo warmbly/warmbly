@@ -1,9 +1,9 @@
 ---
 title: Authentication
-description: Learn how to authenticate with the Warmbly API using API keys.
+description: Authenticate with an OAuth access token or a scoped API key.
 ---
 
-The Warmbly API uses API keys for authentication. Each API key has specific permissions that control what operations it can perform.
+Use [OAuth](./oauth.mdx) to let a member authorize an app, or a scoped API key for your own scripts. [GraphKit](../guides/integrations.mdx#connect-warmbly-to-graphkit) and [compatible MCP clients](./mcp.mdx#connect-from-the-dashboard) can open the Warmbly approval page without asking you to register an app or supply a key.
 
 API responses use `Cache-Control: no-store` by default to instruct browsers and intermediaries not to retain private data. Public uploaded assets keep their explicit caching policy.
 
@@ -96,7 +96,9 @@ For a restricted session, `/auth/me` returns only conversation categories applie
 
 ## OAuth access tokens
 
-API keys authenticate your own scripts. If you are building an app that other people connect their Warmbly workspace to, use OAuth instead: the user grants your app scoped access and you receive a bearer **access token** (prefix `wmat_`). It goes in the same `Authorization: Bearer` header and is checked against the same permissions, so every endpoint below behaves identically whether you present an API key or an OAuth token, with two differences: an OAuth token also acts within the approving member's current role, and it can never manage API keys or OAuth apps. See [OAuth](./oauth.mdx) for the full flow.
+After a member approves your app, use its **access token** (prefix `wmat_`) in the `Authorization: Bearer` header. Access depends on the granted scopes and the approving member's current role. OAuth tokens cannot manage API keys or OAuth apps. See [OAuth](./oauth.mdx) for the full flow.
+
+The built-in GraphKit client needs workspace-wide access and all six permissions to refresh its tokens. It can only register, verify and remove [webhooks for its own connection](./reference/webhooks.mdx#graphkit-connection-webhooks). Verifying or removing a managed webhook requires that connection's OAuth access token. A workspace API key cannot perform those actions.
 
 ## Agency API keys
 

@@ -12,15 +12,15 @@ import AddonsShowcase from '../components/AddonsShowcase.astro';
 import ProviderMarks from '../components/ProviderMarks.astro';
 import SocialMarks from '../components/SocialMarks.astro';
 import ChannelMark from '../components/scenes/social/Mark.astro';
-import { mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialLine, socialPrice, socialPriceRange } from '../lib/addons';
+import { mailboxPrice, mailboxPriceRange, mailboxRate, sellsMailboxes, sellsSocial, socialLine, socialPrice, socialPriceRange } from '../lib/addons';
 import AutomationsShowcase from '../components/AutomationsShowcase.astro';
 import LeadFinderShowcase from '../components/LeadFinderShowcase.astro';
 
 
 // Agency plans, as on /pricing/#agencies.
 const agencyPlans = [
-  { name: 'Agency', price: '$249', annual: '$199', pool: '150,000', features: ['Unlimited clients, no per-client fee', 'Your logo, colour and portal domain', '$10 of shared AI each month', `Mailboxes at ${money(mailboxPrice.agency)} each a month`, socialLine(socialPrice.agency)] },
-  { name: 'Agency Pro', price: '$599', annual: '$479', pool: '500,000', features: ['Everything in Agency', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers', '1,000 Premium pool slots, shared across clients', `Mailboxes at ${money(mailboxPrice.agencyPro)} each a month`, socialLine(socialPrice.agencyPro)] },
+  { name: 'Agency', price: '$249', annual: '$199', pool: '150,000', features: ['Unlimited clients, no per-client fee', 'Your logo, colour and portal domain', '$10 of shared AI each month', `Mailboxes at ${mailboxRate(mailboxPrice.agency)}`, socialLine(socialPrice.agency)] },
+  { name: 'Agency Pro', price: '$599', annual: '$479', pool: '500,000', features: ['Everything in Agency', 'No “Powered by Warmbly” on client pages', 'Sending kept apart from other customers', '1,000 Premium pool slots, shared across clients', `Mailboxes at ${mailboxRate(mailboxPrice.agencyPro)}`, socialLine(socialPrice.agencyPro)] },
 ];
 
 // Mirrors web/src/lib/plans.ts — single source of truth.
@@ -44,7 +44,7 @@ const plans = [
     features: [
       'Unlimited warmup',
       'Unlimited mailboxes',
-      `Buy mailboxes in the app, ${money(mailboxPrice.standard)} each a month`,
+      `Buy mailboxes in the app, ${mailboxRate(mailboxPrice.standard)}`,
       socialLine(socialPrice.standard),
       'Unified inbox with reply detection',
       'Sequences that stop on reply',
@@ -163,7 +163,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
           Star on GitHub
         </a>
       </div>
-      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month</a> · <SocialMarks size={12} class="mr-1" /><a href="/social/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Social from {socialPriceRange} an account a month</a></p>
+      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month in year one</a> · <SocialMarks size={12} class="mr-1" /><a href="/social/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Social from {socialPriceRange} an account a month</a></p>
     </div>
 
     <div class="container-page mt-14 md:mt-20">
