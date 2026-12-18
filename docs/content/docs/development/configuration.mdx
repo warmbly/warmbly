@@ -283,6 +283,8 @@ Content blockers drop requests to `posthog.com`, so analytics and error reportin
 
 Nothing else changes: the key stays the same, and the proxy forwards the payload untouched. It is on the backend rather than in each frontend because there are three of them, and a proxy copied three times drifts three ways.
 
+A self-hosted backend serves `/ingest` only when PostHog is on: when it has `POSTHOG_KEY` or `WARMBLY_POSTHOG_KEY`, or when `POSTHOG_PROXY_INGEST` or `POSTHOG_PROXY_ASSETS` is set. Otherwise the route does not exist and answers 404, so an instance that never turned PostHog on does not relay anything to it. The checkout's Compose file passes all four to the backend. If you run the backend some other way and set only the browser key on the web and admin containers, give the backend `WARMBLY_POSTHOG_KEY` or `POSTHOG_PROXY_INGEST` too.
+
 The proxy forwards only what PostHog needs to read the request. Cookies and `Authorization` stay on this side, so a session for your instance is never handed to a third party, and the caller's address goes in `X-Forwarded-For` so visitors are geolocated rather than your server.
 
 ## Captcha
@@ -1120,7 +1122,7 @@ Set both and every error goes to both. Each variable is read by one process, so 
 |---|---|---|---|
 | `POSTHOG_KEY` | backend, consumer, worker | Server-side error tracking, and the server-side product events below | unset |
 | `WARMBLY_POSTHOG_UI_HOST` / `PUBLIC_POSTHOG_UI_HOST` | Where PostHog's own app is, used for toolbar and session-replay links. Only differs from the host above when you proxy, and it must when you do | `https://us.posthog.com` | yes (build or container start) |
-| `POSTHOG_PROXY_INGEST` | Upstream the `/ingest` reverse proxy forwards capture traffic to. The frontends are pointed at `https://<api host>/ingest` so content blockers, which drop requests to posthog.com, do not silently remove your analytics and error reporting | `https://us.i.posthog.com` | yes |
+| `POSTHOG_PROXY_INGEST` | Upstream the `/ingest` reverse proxy forwards capture traffic to. The frontends are pointed at `https://<api host>/ingest` so content blockers, which drop requests to posthog.com, do not silently remove your analytics and error reporting. On a self-host, setting it also turns the proxy on when the backend has no PostHog key; with no key and no upstream, `/ingest` is not served | `https://us.i.posthog.com` | yes |
 | `POSTHOG_PROXY_ASSETS` | Upstream for `/ingest/static/*`. PostHog serves its browser bundle from a different host than it ingests on, and sending one to the other 404s | `https://us-assets.i.posthog.com` | yes |
 | `POSTHOG_KEY` | forms service | The forms service's own errors. It reads its own environment, like tracking | unset |
 | `POSTHOG_KEY` | tracking service | Rust errors and panics, posted to the capture endpoint directly | unset |
