@@ -44,6 +44,8 @@ In GraphKit you need a verified email and permission to manage integrations and 
 
 If social access pauses, open **Integrations → Connected → GraphKit → Social accounts**. Once the person who linked the apps has access again, choose **Check access again**. You can also [unlink a separate social connection](./social.mdx#use-your-own-graphkit-workspace) while it’s paused.
 
+To restore a service you unlinked from a two-way connection, open **Integrations → GraphKit → Reconnect GraphKit** as the person who connected the apps. Check the workspace names and which services will reconnect. Separate providers stay in place.
+
 If setup is interrupted or Warmbly disables the webhook after repeated failures, open the connection's **Webhook** tab in GraphKit and choose **Verify webhook**. Check **Settings → Webhooks** in Warmbly for the result. A successful check resumes queued deliveries on the same webhook. If the webhook was removed, GraphKit registers a new one.
 
 For **Campaigns only**, you need a Warmbly role that can read and manage campaigns and contacts and manage workspace settings. GraphKit can update campaigns and work with contacts in bulk, including removing them. This option excludes launching campaigns and sending mail. Neither option needs you to register an app or create a key.

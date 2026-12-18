@@ -72,6 +72,7 @@ func (r GraphKitWorkspaces) Save(ctx context.Context, c GraphKitWorkspace) error
 	if !plan.Available || plan.WorkspaceID != uuid.Nil && plan.WorkspaceID != c.WorkspaceID || plan.Social != c.Social || plan.Mailboxes != c.Mailboxes {
 		return ErrGraphKitWorkspaceConflict
 	}
+	// A setup retry keeps the original grant's services. Reconnecting issues a fresh grant.
 	tag, err := tx.Exec(ctx, `INSERT INTO graphkit_workspace_connections AS c
 		(organization_id,grant_id,workspace_id,connection_id,workspace_name,account_token_encrypted,agent_token_encrypted,social_enabled,mailboxes_enabled)
 		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 FROM oauth_access_grants g
@@ -80,6 +81,7 @@ func (r GraphKitWorkspaces) Save(ctx context.Context, c GraphKitWorkspace) error
 		account_token_encrypted=excluded.account_token_encrypted, agent_token_encrypted=excluded.agent_token_encrypted,
 		social_enabled=excluded.social_enabled,mailboxes_enabled=excluded.mailboxes_enabled,accounts_synced_at=NULL,updated_at=now()
 		WHERE c.workspace_id=excluded.workspace_id AND c.connection_id=excluded.connection_id
+		AND (c.grant_id<>excluded.grant_id OR (c.social_enabled,c.mailboxes_enabled)=(excluded.social_enabled,excluded.mailboxes_enabled))
 		AND EXISTS (SELECT 1 FROM oauth_access_grants old WHERE old.id=c.grant_id AND old.organization_id=c.organization_id AND old.user_id=$10)`,
 		c.OrgID, c.GrantID, c.WorkspaceID, c.ConnectionID, c.Name, c.AccountToken, c.AgentToken, c.Social, c.Mailboxes, c.UserID, models.GraphKitWorkspaceApplicationID)
 	if err != nil {

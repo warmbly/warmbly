@@ -59781,7 +59781,7 @@
       "put": {
         "operationId": "graphkit_bind_workspace",
         "summary": "Connect the selected GraphKit workspace",
-        "description": "Server exchange for the GraphKit Workspace OAuth client only. Keep both credentials on the servers.",
+        "description": "Server exchange for the GraphKit Workspace OAuth client only. Keep both credentials on the servers. A retry with the same grant must match the connected services. If the selection changed, the server returns 409. Reconnect for a fresh grant.",
         "tags": [
           "integrations"
         ],
