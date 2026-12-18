@@ -403,6 +403,12 @@ type MailboxSigninSwitch struct {
 	At        time.Time `json:"at"`
 }
 
+// GraphKitImportSource pins an automatic import to the connection revision that selected it.
+type GraphKitImportSource struct {
+	ConnectionID    uuid.UUID
+	AutoAddRevision *time.Time
+}
+
 // VendorConnection is an inbox vendor account the workspace imports from. Its credentials never leave the server.
 type VendorConnection struct {
 	ID             uuid.UUID  `json:"id"`

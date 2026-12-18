@@ -77,7 +77,7 @@ type Auditor interface {
 // Delegator connects mailboxes through an administrator's grant over their domain.
 type Delegator interface {
 	GrantFor(ctx context.Context, orgID uuid.UUID, provider, domain string) (*models.DomainGrant, error)
-	Connect(ctx context.Context, orgID uuid.UUID, userID string, grantID uuid.UUID, email, name string, skipExisting bool) (*models.Email, bool, *errx.Error)
+	Connect(ctx context.Context, orgID uuid.UUID, userID string, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error)
 }
 
 // VendorSource reads a vendor mailbox's credentials when its row is worked, and
@@ -520,7 +520,7 @@ func (s *Service) Create(ctx context.Context, c CreateInput) (*models.MailboxImp
 		ID: uuid.New(), OrganizationID: c.OrgID, CreatedBy: &creator, Status: models.ImportRunning,
 		Source: source, Filename: trimFilename(c.Input.Filename), Vendor: vendorID, OnExisting: onExisting, Total: len(inserts),
 	}
-	if err := s.repo.Create(ctx, imp, settings, columns, inserts); err != nil {
+	if err := s.repo.Create(ctx, imp, settings, columns, inserts, nil); err != nil {
 		return nil, errx.InternalError()
 	}
 
@@ -1078,13 +1078,14 @@ type ListRow struct {
 
 // ListInput is an import of picked mailboxes rather than a file.
 type ListInput struct {
-	OrgID   uuid.UUID
-	UserID  uuid.UUID
-	Source  string // "vendor" or "workspace"
-	Vendor  string // vendor id, or "google"/"microsoft"
-	Label   string
-	Rows    []ListRow
-	Options models.MailboxImportOptions
+	OrgID           uuid.UUID
+	UserID          uuid.UUID
+	Source          string // "vendor" or "workspace"
+	Vendor          string // vendor id, or "google"/"microsoft"
+	Label           string
+	Rows            []ListRow
+	Options         models.MailboxImportOptions
+	AutoAddRevision *time.Time
 }
 
 // CreateFromList stores an import of picked mailboxes and wakes the runner.
@@ -1108,6 +1109,16 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 	if len(in.Rows) > config.MailboxImportMaxRows {
 		return nil, errx.NewWithIdentifier(errx.BadRequest, "mailbox_import_too_large", "One import takes up to 5,000 mailboxes.")
 	}
+	var source *models.GraphKitImportSource
+	if in.Source == "vendor" && in.Vendor == "graphkit" {
+		if in.Rows[0].VendorConnectionID == nil {
+			return nil, errx.InternalError()
+		}
+		source = &models.GraphKitImportSource{ConnectionID: *in.Rows[0].VendorConnectionID, AutoAddRevision: in.AutoAddRevision}
+	}
+	if in.AutoAddRevision != nil && (source == nil || onExisting != "skip") {
+		return nil, errx.InternalError()
+	}
 	ciph, err := s.cipher.Cipher(ctx, in.OrgID)
 	if err != nil {
 		errs.CaptureException(err)
@@ -1116,10 +1127,14 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 	seen := map[string]bool{}
 	inserts := make([]repository.MailboxImportRowInsert, 0, len(in.Rows))
 	for i, r := range in.Rows {
+		if source != nil && (!r.VendorBrokered || r.VendorConnectionID == nil || *r.VendorConnectionID != source.ConnectionID || r.VendorMailboxID == "") {
+			return nil, errx.InternalError()
+		}
 		email := strings.TrimSpace(r.Email)
 		ins := repository.MailboxImportRowInsert{
 			Line: i + 1, Email: email, Domain: domainOf(email), Status: models.ImportRowQueued,
-			Fields: map[string]string{"email": email, "name": r.Name},
+			VendorMailboxID: r.VendorMailboxID,
+			Fields:          map[string]string{"email": email, "name": r.Name},
 		}
 		key := strings.ToLower(email)
 		switch {
@@ -1133,7 +1148,7 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 			p := payload{
 				Name: strings.TrimSpace(r.Name), NameGiven: strings.TrimSpace(r.Name) != "",
 				GrantID: r.GrantID, VendorConnectionID: r.VendorConnectionID, VendorMailboxID: r.VendorMailboxID, VendorProvider: r.VendorProvider,
-				VendorBrokered: r.VendorBrokered,
+				VendorBrokered: r.VendorBrokered, AutoAddRevision: in.AutoAddRevision,
 			}
 			if p.Name == "" {
 				p.Name = nameFromEmail(email)
@@ -1167,7 +1182,10 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 		ID: uuid.New(), OrganizationID: in.OrgID, CreatedBy: &creator, Status: models.ImportRunning,
 		Source: in.Source, Filename: trimFilename(in.Label), Vendor: in.Vendor, OnExisting: onExisting, Total: len(inserts),
 	}
-	if err := s.repo.Create(ctx, imp, settings, columns, inserts); err != nil {
+	if err := s.repo.Create(ctx, imp, settings, columns, inserts, source); err != nil {
+		if errors.Is(err, repository.ErrGraphKitWorkspaceConflict) {
+			return nil, errx.New(errx.Conflict, "The GraphKit connection changed. Refresh the mailbox list and try again.")
+		}
 		if errors.Is(err, repository.ErrGraphKitImportInProgress) {
 			return nil, errx.NewWithIdentifier(errx.Conflict, "mailbox_import_in_progress",
 				"A selected GraphKit mailbox is already being imported. Refresh the list and follow its import_id.")

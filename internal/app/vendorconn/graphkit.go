@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/oauth2"
 
@@ -525,23 +526,24 @@ func (s *Service) autoAdd(ctx context.Context, id, orgID uuid.UUID) {
 		return
 	}
 	c, xerr := s.get(ctx, orgID, id)
-	if xerr != nil || !c.AutoAdd || c.Status != "active" || c.CreatedBy == nil {
+	if xerr != nil || c.Vendor != mailvendor.VendorGraphKit || !c.AutoAdd || c.Status != "active" || c.CreatedBy == nil {
 		return
 	}
 	api, err := s.linkedAPI(ctx, orgID)
 	if err != nil || api == nil {
 		return
 	}
-	link, err := api.GetMailboxLink(ctx, graphKitExt(orgID))
-	if err != nil || link == nil || link.Status != graphkit.MailboxLinkLinked {
+	client := linkedClient{api: api, ext: graphKitExt(orgID)}
+	link, err := api.GetMailboxLink(ctx, client.ext)
+	if err != nil || link == nil || link.Status != graphkit.MailboxLinkLinked || link.LinkedAt == nil {
 		return
 	}
 	// A restored vendor row can predate the current authorization.
 	since := c.CreatedAt
-	if link.LinkedAt != nil && link.LinkedAt.After(since) {
+	if link.LinkedAt.After(since) {
 		since = *link.LinkedAt
 	}
-	boxes, xerr := s.Mailboxes(ctx, orgID, id)
+	boxes, xerr := s.listMailboxes(ctx, c, client, false, false)
 	if xerr != nil {
 		return
 	}
@@ -550,27 +552,61 @@ func (s *Service) autoAdd(ctx context.Context, id, orgID uuid.UUID) {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("vendor connection: reading GraphKit auto-add exclusions failed")
 		return
 	}
-	var pick []string
+	var candidates []mailboximport.ListRow
 	for _, m := range boxes {
-		if !m.Created.After(since) || excluded[m.ID] || m.Connected || m.ImportID != nil || m.Admin || (m.Status != graphkit.MailboxActive && m.Status != graphkit.MailboxProvisioning) {
+		if m.ID == "" || !m.Created.After(since) || excluded[m.ID] || m.Connected || m.ImportID != nil || m.Admin || (m.Status != graphkit.MailboxActive && m.Status != graphkit.MailboxProvisioning) {
 			continue
 		}
-		ok, err := s.cache.SetNX(ctx, "graphkit_auto_add:"+orgID.String()+":"+m.ID, "1", autoAddWindow).Result()
-		if err != nil || !ok {
-			continue
-		}
-		pick = append(pick, m.ID)
+		candidates = append(candidates, vendorImportRow(c, m))
 	}
-	if len(pick) == 0 {
+	if len(candidates) == 0 {
 		return
 	}
-	imp, _, xerr := s.ImportPicked(ctx, orgID, *c.CreatedBy, id, ImportInput{MailboxIDs: pick, SkipConnected: true,
-		Options: models.MailboxImportOptions{OnExisting: "skip"}})
+	// GraphKit may have replaced the upstream link while we were paging through its inventory.
+	current, err := api.GetMailboxLink(ctx, client.ext)
+	if err != nil || current == nil || current.Status != graphkit.MailboxLinkLinked || current.LinkedAt == nil || !current.LinkedAt.Equal(*link.LinkedAt) {
+		return
+	}
+	rows, keys := s.claimAutoAdd(ctx, c, candidates)
+	if len(rows) == 0 {
+		return
+	}
+	imp, xerr := s.importer.CreateFromList(ctx, mailboximport.ListInput{
+		OrgID: orgID, UserID: *c.CreatedBy, Source: "vendor", Vendor: c.Vendor, Label: c.Label,
+		Rows: rows, AutoAddRevision: &c.UpdatedAt, Options: models.MailboxImportOptions{OnExisting: "skip"},
+	})
 	if xerr != nil {
+		_ = s.cache.Del(ctx, keys...)
 		log.Warn().Str("org_id", orgID.String()).Str("code", xerr.ResponseCode()).Msg("vendor connection: importing new GraphKit mailboxes failed")
 		return
 	}
-	log.Info().Str("org_id", orgID.String()).Str("import_id", imp.ID.String()).Int("mailboxes", len(pick)).Msg("vendor connection: importing new GraphKit mailboxes")
+	log.Info().Str("org_id", orgID.String()).Str("import_id", imp.ID.String()).Int("mailboxes", len(rows)).Msg("vendor connection: importing new GraphKit mailboxes")
+}
+
+func (s *Service) claimAutoAdd(ctx context.Context, c *models.VendorConnection, candidates []mailboximport.ListRow) ([]mailboximport.ListRow, []string) {
+	prefix := "graphkit_auto_add:" + c.ID.String() + ":" + c.UpdatedAt.UTC().Format(time.RFC3339Nano) + ":"
+	var rows []mailboximport.ListRow
+	var keys []string
+	for len(candidates) > 0 && len(rows) < config.MailboxImportMaxRows {
+		n := min(len(candidates), config.MailboxImportMaxRows-len(rows))
+		pipe := s.cache.Pipeline()
+		claims := make([]*redis.BoolCmd, n)
+		for i, row := range candidates[:n] {
+			claims[i] = pipe.SetNX(ctx, prefix+row.VendorMailboxID, "1", autoAddWindow)
+		}
+		_, err := pipe.Exec(ctx)
+		for i, claim := range claims {
+			if claim.Err() == nil && claim.Val() {
+				rows = append(rows, candidates[i])
+				keys = append(keys, prefix+candidates[i].VendorMailboxID)
+			}
+		}
+		if err != nil {
+			break
+		}
+		candidates = candidates[n:]
+	}
+	return rows, keys
 }
 
 // Sandbox is the simulated GraphKit on a development instance, whose link page the backend stands in for; nil otherwise.

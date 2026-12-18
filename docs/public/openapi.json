@@ -27304,7 +27304,7 @@
       "post": {
         "operationId": "mailbox_vendors_import",
         "summary": "Import a vendor account's mailboxes",
-        "description": "Choose mailbox_ids or all, plus import options. The same Idempotency-Key returns the original job for 24 hours. An explicit selection with on_existing set to skip returns 409 mailbox_import_in_progress if a GraphKit address has an active import. Follow its import_id. The all option excludes connected addresses and pending GraphKit imports. For GraphKit, all_non_admin selects up to 500 new active non-admin addresses. Use new_only with explicit IDs for strict selection. Scope WRITE_EMAILS and organization permission manage_emails. Any credential, including options.shared_password, also requires CONNECT_EMAILS.",
+        "description": "Choose mailbox_ids or all, plus import options. The same Idempotency-Key returns the original job for 24 hours. An explicit selection with on_existing set to skip returns 409 mailbox_import_in_progress if a GraphKit address has an active import. Follow its import_id. The all option excludes connected addresses and pending GraphKit imports. For GraphKit, all_non_admin requires 1 to 500 eligible non-admin mailboxes. If more are available, the request returns 400 without starting an import. Use explicit mailbox_ids in batches of up to 500. Use new_only with explicit IDs for strict selection. Scope WRITE_EMAILS and organization permission manage_emails. Any credential, including options.shared_password, also requires CONNECT_EMAILS.",
         "tags": [
           "mailboxes"
         ],
@@ -59611,9 +59611,13 @@
                     "can_link_social_only": {
                       "type": "boolean"
                     },
+                    "social_paused": {
+                      "type": "boolean",
+                      "description": "True when Warmbly has paused social access on a stored two-way or separate link."
+                    },
                     "social_only": {
                       "type": "boolean",
-                      "description": "Warmbly currently permits access through a separate social connection. Check GET /social/status for upstream availability."
+                      "description": "Warmbly currently permits access through a separate social connection. Check GET /social/status for availability and whether the result is stale."
                     },
                     "connected_at": {
                       "type": "string",
@@ -60099,7 +60103,7 @@
       "get": {
         "operationId": "social_get_status",
         "summary": "Get the social add-on status",
-        "description": "Whether social accounts are available, the workspace's mode (managed seats or a linked GraphKit workspace), whether it can buy, the price and the connected account count. Answers available false when neither the workspace nor the instance has a GraphKit connection. Scope READ_SOCIAL, org permission manage_emails.",
+        "description": "Whether social accounts are available, the workspace's mode (managed seats or a linked GraphKit workspace), whether it can buy, the price and the connected account count. Answers available false when neither the workspace nor the instance has a GraphKit connection. A failed refresh sets stale to true and returns saved information. Scope READ_SOCIAL, org permission manage_emails.",
         "tags": [
           "social"
         ],
@@ -80080,7 +80084,7 @@
           },
           "all_non_admin": {
             "type": "boolean",
-            "description": "GraphKit only. Import up to 500 eligible non-admin addresses. Omit all and mailbox_ids."
+            "description": "GraphKit only. Requires 1 to 500 eligible non-admin addresses. Omit all and mailbox_ids. Larger selections return 400 without starting an import. Use separate batches of up to 500 explicit mailbox_ids instead."
           }
         }
       },
@@ -89794,7 +89798,11 @@
         "properties": {
           "available": {
             "type": "boolean",
-            "description": "False when the instance has no GraphKit connection."
+            "description": "False when social access is unavailable through the workspace and instance."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True when GraphKit could not be refreshed and the response reflects saved information."
           },
           "mode": {
             "type": "string",

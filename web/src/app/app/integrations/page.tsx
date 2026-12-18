@@ -154,13 +154,13 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
     const builtins = React.useMemo(() => catalog.map(builtinItem), [catalog]);
     const communityItems = React.useMemo(() => community.map(communityItem), [community]);
     const graphKit = useGraphKitConnection();
-    const graphKitConnected = graphKit.data && (!!graphKit.data.workspace_id || !!graphKit.data.social_workspace_name);
-    const socialPaused = !!graphKit.data?.social_workspace_name && !graphKit.data.social_only;
+    const graphKitConnected = graphKit.isEnabled ? graphKit.data && (!!graphKit.data.workspace_id || !!graphKit.data.social_workspace_name) : false;
+    const socialPaused = graphKit.isEnabled && (graphKit.data?.social_paused || (!!graphKit.data?.social_workspace_name && !graphKit.data.social_only));
     const graphKitUnknown = graphKit.isEnabled && graphKitConnected === undefined;
     const graphKitItem = React.useMemo<StoreItem>(() => ({
         kind: "graphkit", key: "graphkit", name: "GraphKit", category: "ai",
         tagline: socialPaused
-            ? "Social access is paused. Check access or unlink in Social accounts."
+            ? "Social access is paused. Check access in Social accounts."
             : "Use social accounts, mailboxes and campaigns in both apps. Give your agents access to both workspaces.",
         connected: graphKitConnected,
     }), [graphKitConnected, socialPaused]);
@@ -253,7 +253,7 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
                     <ArrowLeftIcon aria-hidden className="size-3.5" />
                     Integrations
                 </Link>
-                <ViewHeader title="GraphKit" description={graphKit.data?.social_workspace_name
+                <ViewHeader title="GraphKit" description={graphKit.isEnabled && graphKit.data?.social_workspace_name
                     ? "Manage your separate social connection in Social accounts. You can change it without affecting campaigns or mailboxes."
                     : "Connect once to work across both apps. You can disconnect in Settings → Security → Authorized apps."} />
                 <GraphKitWorkspaceCard />

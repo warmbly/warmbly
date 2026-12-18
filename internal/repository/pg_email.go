@@ -397,6 +397,8 @@ func withNewMailboxBehavior(query string, enabled bool) string {
 	 INSERT INTO email_account_behavior(email_account_id,enabled) SELECT id,` + strconv.FormatBool(enabled) + ` FROM mailbox`
 }
 
+var ErrGraphKitImportChanged = errx.New(errx.Conflict, "The GraphKit connection or its import settings changed. Select the mailbox again to import it.")
+
 func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string, data models.NewDelegatedAccount) (*models.Email, *errx.Error) {
 	if data.Provider != models.InboxProviderGoogle && data.Provider != models.InboxProviderOutlook {
 		errs.CaptureException(errors.New("delegated account: unsupported provider"))
@@ -414,15 +416,29 @@ func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string
 	if xerr := ensureMailboxAbsentTx(ctx, tx, data.OrganizationID, data.Email); xerr != nil {
 		return nil, xerr
 	}
+	var vendorID *uuid.UUID
+	if data.GraphKit != nil {
+		if data.OrganizationID == nil || data.VendorMailboxID == "" {
+			return nil, errx.InternalError()
+		}
+		if err := checkGraphKitImport(ctx, tx, *data.OrganizationID, data.GraphKit, []string{data.VendorMailboxID}); err != nil {
+			if errors.Is(err, ErrGraphKitWorkspaceConflict) {
+				return nil, ErrGraphKitImportChanged
+			}
+			return nil, errx.InternalError()
+		}
+		vendorID = &data.GraphKit.ConnectionID
+	}
 	id := uuid.New()
 	t := time.Now()
 	query := withNewMailboxBehavior(`
 		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html,
-		  tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, domain_grant_id, delegated_subject)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $9, $9, '', $10, $11, $12, $13)`, true)
+		  tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, domain_grant_id, delegated_subject,
+		  vendor_connection_id, vendor_mailbox_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $9, $9, '', $10, $11, $12, $13, $14, $15)`, true)
 	if _, err := tx.Exec(ctx, query, id, userID, data.OrganizationID, data.Email, data.Name, data.Provider,
 		utils.GetSignaturePlain(data.Name), utils.GetSignatureHTML(data.Name), t,
-		data.MailHost, models.MailAuthDelegated, data.GrantID, data.Subject); err != nil {
+		data.MailHost, models.MailAuthDelegated, data.GrantID, data.Subject, vendorID, data.VendorMailboxID); err != nil {
 		db.CaptureError(err, query, nil, "exec")
 		return nil, errx.InternalError()
 	}
@@ -755,7 +771,8 @@ func (r *emailRepository) SetDomainTracking(ctx context.Context, orgID uuid.UUID
 }
 
 func (r *emailRepository) SetVendorLink(ctx context.Context, accountID, connectionID uuid.UUID, vendorMailboxID string) *errx.Error {
-	query := `UPDATE email_accounts SET vendor_connection_id = $2, vendor_mailbox_id = $3 WHERE id = $1`
+	query := `UPDATE email_accounts ea SET vendor_connection_id = $2, vendor_mailbox_id = $3
+		FROM mailbox_vendor_connections c WHERE ea.id=$1 AND c.id=$2 AND ea.organization_id=c.organization_id`
 	if _, err := r.DB.Exec(ctx, query, accountID, connectionID, vendorMailboxID); err != nil {
 		db.CaptureError(err, query, nil, "exec")
 		return errx.InternalError()
@@ -2316,6 +2333,7 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 		const exclude = `INSERT INTO graphkit_auto_add_exclusions (connection_id, vendor_mailbox_id)
 			SELECT id, $3 FROM mailbox_vendor_connections
 			WHERE organization_id = $1 AND id = $2 AND vendor = 'graphkit'
+			FOR NO KEY UPDATE
 			ON CONFLICT DO NOTHING`
 		if _, err := tx.Exec(ctx, exclude, orgID, *vendorID, sourceID); err != nil {
 			if isDeadlock(err) {

@@ -93,7 +93,7 @@ func (s *Service) applySocialEvent(ctx context.Context, orgID uuid.UUID, source 
 		if err := json.Unmarshal(ev.Data, &a); err != nil {
 			return err
 		}
-		return s.applyAction(ctx, orgID, source.ConnectionID, &a)
+		return s.RecordActionReceipt(ctx, orgID, source.ConnectionID, &a)
 	case graphkit.EventSocialInvitationAccepted:
 		var ia graphkit.InvitationAccepted
 		if err := json.Unmarshal(ev.Data, &ia); err != nil {
@@ -117,13 +117,35 @@ func (s *Service) ReconcileSocial(ctx context.Context) error {
 
 // reconcileSessions reads back sessions still in flight, or whose first month is unsettled, a minute after their last change.
 func (s *Service) reconcileSessions(ctx context.Context) error {
-	rows, err := s.Repo.OpenSessions(ctx, s.now().Add(-time.Minute), 100)
+	const batch = 100
+	s.mu.Lock()
+	before, after := s.sessionBefore, s.sessionAfter
+	s.mu.Unlock()
+	if before.IsZero() {
+		before = s.now().Add(-time.Minute)
+	}
+	rows, err := s.Repo.OpenSessions(ctx, before, after, batch)
 	if err != nil {
 		return err
 	}
+	// Finish this sweep before revisiting unavailable providers and newer sessions.
+	s.mu.Lock()
+	s.sessionBefore, s.sessionAfter = time.Time{}, repository.SocialSessionCursor{}
+	if len(rows) == batch {
+		last := rows[len(rows)-1]
+		s.sessionBefore = before
+		s.sessionAfter = repository.SocialSessionCursor{UpdatedAt: last.UpdatedAt, ID: last.ID}
+	}
+	s.mu.Unlock()
 	for i := range rows {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		row := &rows[i]
-		api := s.api(ctx, row.OrganizationID)
+		api, err := s.resolveAPI(ctx, row.OrganizationID)
+		if err != nil {
+			continue
+		}
 		gs, err := api.GetConnection(ctx, ext(row.OrganizationID), row.ID)
 		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
 			gs, err = &graphkit.ConnectSession{ID: row.ID, Kind: row.Kind, Status: graphkit.ConnectExpired}, nil

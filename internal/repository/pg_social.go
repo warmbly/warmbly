@@ -17,6 +17,12 @@ import (
 // SocialContactBackfillKey is the admin_settings row holding the contact identity backfill's place.
 const SocialContactBackfillKey = "social.contact_backfill"
 
+// SocialSessionCursor orders retryable sessions with the same update time.
+type SocialSessionCursor struct {
+	UpdatedAt time.Time
+	ID        string
+}
+
 // SocialRepository holds the social add-on. Every read and write a workspace
 // drives is scoped by organization_id; only the billing and reconcile sweeps
 // read across workspaces, and each row they return carries its own.
@@ -71,7 +77,7 @@ type SocialRepository interface {
 	// MarkSessionRefunded records the refund once; false when it already was.
 	MarkSessionRefunded(ctx context.Context, orgID uuid.UUID, id string) (bool, error)
 	// OpenSessions are sessions still in flight or whose charge is unsettled, untouched since before, across workspaces.
-	OpenSessions(ctx context.Context, before time.Time, limit int) ([]models.SocialConnectSession, error)
+	OpenSessions(ctx context.Context, before time.Time, after SocialSessionCursor, limit int) ([]models.SocialConnectSession, error)
 
 	UpsertConversation(ctx context.Context, c *models.SocialConversation) (*models.SocialConversation, error)
 	GetConversation(ctx context.Context, orgID, id uuid.UUID) (*models.SocialConversation, error)
@@ -112,13 +118,14 @@ type SocialRepository interface {
 	// CampaignWakeAccount is a mailbox of the campaign's workspace to park its wake-ups on, when it has social accounts.
 	CampaignWakeAccount(ctx context.Context, campaignID uuid.UUID) (uuid.UUID, bool, error)
 
+	CampaignAction(ctx context.Context, step *models.SocialActionRow) (*models.SocialActionRow, error)
 	// ReserveAction writes the step's action row once and returns the row the step holds.
-	ReserveAction(ctx context.Context, a *models.SocialActionRow) (*models.SocialActionRow, error)
+	ReserveAction(ctx context.Context, source SocialSource, a *models.SocialActionRow) (*models.SocialActionRow, error)
 	SetActionQueued(ctx context.Context, orgID, id, accountID uuid.UUID, graphkitID, status string) error
 	CountActionAttempt(ctx context.Context, orgID, id uuid.UUID) (int, error)
 	FinishAction(ctx context.Context, orgID, id uuid.UUID, status string, skipReason, errorCode *string) error
-	// ApplyActionUpdate records GraphKit's status for an action; changed is false when it already had it.
-	ApplyActionUpdate(ctx context.Context, orgID uuid.UUID, u SocialActionUpdate) (row *models.SocialActionRow, changed bool, err error)
+	// ApplyActionUpdate returns only changed rows. A historical receipt cannot rebind the contact.
+	ApplyActionUpdate(ctx context.Context, orgID uuid.UUID, u SocialActionUpdate) (row *models.SocialActionRow, historical bool, err error)
 	// ActionsToStop are queued campaign actions, across workspaces, whose contact replied, opted out, was suppressed or left
 	// the campaign, or whose campaign was paused or deleted; contactID narrows it to one contact.
 	ActionsToStop(ctx context.Context, contactID *uuid.UUID, after models.StorePage, limit int) ([]SocialActionStop, error)
@@ -235,10 +242,12 @@ func (r *socialRepository) SetWorkspace(ctx context.Context, orgID uuid.UUID, so
 		return false, err
 	}
 	changed := tag.RowsAffected() > 0
-	if changed && mode != models.SocialModeLinked {
-		if err := retireLinkedAccounts(ctx, tx, orgID); err != nil {
+	if mode != models.SocialModeLinked {
+		retired, err := retireLinkedAccounts(ctx, tx, orgID)
+		if err != nil {
 			return false, err
 		}
+		changed = changed || retired
 	}
 	return changed, tx.Commit(ctx)
 }
@@ -404,10 +413,10 @@ func (r *socialRepository) MarkRemoved(ctx context.Context, orgID, id uuid.UUID,
 		updated_at = now() WHERE organization_id = $1 AND id = $2`, orgID, id, at)
 }
 
-func retireLinkedAccounts(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
-	_, err := tx.Exec(ctx, `UPDATE social_accounts SET status='removed', removed_at=now(), updated_at=now()
+func retireLinkedAccounts(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE social_accounts SET status='removed', removed_at=now(), updated_at=now()
 		WHERE organization_id=$1 AND billing_mode='linked' AND removed_at IS NULL`, orgID)
-	return err
+	return tag.RowsAffected() > 0, err
 }
 
 func (r *socialRepository) SetSeatBilling(ctx context.Context, orgID, id uuid.UUID, mode string, monthly models.Micro, paidThrough *time.Time, paidKey *string, paidMicros models.Micro) error {
@@ -585,11 +594,11 @@ func (r *socialRepository) MarkSessionRefunded(ctx context.Context, orgID uuid.U
 	return n > 0, err
 }
 
-func (r *socialRepository) OpenSessions(ctx context.Context, before time.Time, limit int) ([]models.SocialConnectSession, error) {
+func (r *socialRepository) OpenSessions(ctx context.Context, before time.Time, after SocialSessionCursor, limit int) ([]models.SocialConnectSession, error) {
 	query := `SELECT ` + socialSessionColumns + ` FROM social_connect_sessions
 		WHERE (status IN ('sign_in', 'checkpoint') OR (charged_micros > 0 AND refunded_at IS NULL AND account_id IS NULL))
-		AND updated_at < $1 ORDER BY updated_at LIMIT $2`
-	rows, err := r.db.Query(ctx, query, before, limit)
+		AND updated_at < $1 AND (updated_at, id) > ($2, $3) ORDER BY updated_at, id LIMIT $4`
+	rows, err := r.db.Query(ctx, query, before, after.UpdatedAt, after.ID, limit)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
 		return nil, err

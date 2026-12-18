@@ -19,6 +19,13 @@ const action = "inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5
 export default function GraphKitWorkspaceCard({ className, children, onMailboxLink }: { className?: string; children?: ReactNode; onMailboxLink?: () => void }) {
     const connection = useGraphKitConnection(onMailboxLink);
     const { writable } = useWorkspaceWritable();
+    if (!connection.isEnabled) {
+        return (
+            <section aria-label="GraphKit connection" className={cn("rounded-lg border border-slate-200 bg-white px-4 py-3.5 text-left text-[12px] text-slate-600", className)}>
+                You need Use integrations or Manage mailboxes to view this workspace’s GraphKit connection.
+            </section>
+        );
+    }
     const row = connection.data;
     const privateSocial = !!children && row?.social_workspace_name && !row.connected && row.reason === "public_https_required";
     const restoreSocial = row?.can_link_social && !row.social;
@@ -33,7 +40,7 @@ export default function GraphKitWorkspaceCard({ className, children, onMailboxLi
             <DashboardImage src="/logos/vendors/graphkit.svg" alt="" className="size-8 shrink-0" />
             <div className="min-w-0 flex-1 basis-52 text-[12px] leading-relaxed text-slate-600 [overflow-wrap:anywhere]" aria-live="polite">
                 <h3 className="text-[13px] font-semibold text-slate-900">
-                    {!row || connection.isError ? "GraphKit" : row.connected ? <>Connected to <bdi>{row.workspace_name}</bdi></> : privateSocial ? "GraphKit social accounts" : "Connect your GraphKit workspace"}
+                    {!row || connection.isError ? "GraphKit" : row.connected ? <>Connected to <bdi>{row.workspace_name}</bdi></> : row.workspace_id ? <>Access to <bdi>{row.workspace_name}</bdi> is paused</> : privateSocial ? "GraphKit social accounts" : "Connect your GraphKit workspace"}
                 </h3>
                 {connection.isError ? <p role="alert">Couldn’t check your GraphKit connection.</p>
                     : pending ? <p>Finish connecting in the GraphKit tab. This page will refresh automatically.</p>

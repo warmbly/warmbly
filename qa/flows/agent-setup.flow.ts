@@ -233,14 +233,22 @@ test("copy the Warmbly server URL and review GraphKit access", async ({ page, pr
 
   // Simulate a private social link whose connecting member lost access.
   let restored = false;
+  let paired = false;
+  let checkFailed = false;
   await page.route("**/v1/graphkit/connection", async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: {
-      ...await response.json(), social: false, social_only: restored, social_workspace_name: "Example Social",
-      can_link_social: false, can_link_social_only: false,
+      ...await response.json(), social: false, social_only: restored && !paired, social_paused: !restored,
+      can_link_social: paired, can_link_social_only: false,
+      ...(paired ? { workspace_id: "00000000-0000-0000-0000-000000000002", workspace_name: "Example Partner", reason: "other_member" }
+        : { social_workspace_name: "Example Social" }),
     } });
   });
   await page.route("**/v1/social/status", async (route) => {
+    if (checkFailed) {
+      await route.fulfill({ status: 503, json: { code: "service_unavailable", message: "Try again." } });
+      return;
+    }
     const response = await route.fetch();
     await route.fulfill({ response, json: {
       ...await response.json(), available: restored, mode: restored ? "linked" : "none",
@@ -276,9 +284,24 @@ test("copy the Warmbly server URL and review GraphKit access", async ({ page, pr
   await confirmUnlink.getByRole("button", { name: "Cancel" }).click();
   await expect(confirmUnlink).toBeHidden();
   await expect(unlink).toBeEnabled();
+  checkFailed = true;
+  await retry.click();
+  await expect(page.getByText("Couldn’t check access. Try again.", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(retry).toBeEnabled();
+  await proof.shot("graphkit-social-retry", { caption: "A failed refresh leaves the saved connection and retry available (simulated outage)" });
+  checkFailed = false;
   restored = true;
   await retry.click();
   await expect(retry).toBeHidden();
   await expect(page.getByText("Linked to Example Social", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Unlink social accounts" })).toBeEnabled();
+  paired = true;
+  restored = false;
+  await page.reload();
+  await expect(card).toContainText("Access to Example Partner is paused");
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(page.getByText("Social accounts are still unavailable", { exact: true })).toBeVisible();
+  await expect(unlink).toHaveCount(0);
+  await proof.shot("graphkit-paired-recovery", { caption: "Check a saved two-way connection after the connecting member loses access (simulated role change)" });
 });

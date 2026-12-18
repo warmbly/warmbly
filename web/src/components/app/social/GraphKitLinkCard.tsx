@@ -44,6 +44,10 @@ export default function GraphKitLinkCard({ status, completing, className }: { st
             { title: "Unlink social accounts", confirmLabel: "Unlink", tone: "danger" },
         );
 
+    if (workspace.data?.social_paused && !workspace.data.social_workspace_name) {
+        return <GraphKitWorkspaceCard className={className} />;
+    }
+
     if ((workspace.data?.social && linked) || (!status.available && workspace.socialWorkspaceName)) {
         return (
             <GraphKitWorkspaceCard className={className}>

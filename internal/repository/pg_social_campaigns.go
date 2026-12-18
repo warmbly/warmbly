@@ -195,26 +195,42 @@ func (r *socialRepository) actionWhere(ctx context.Context, where string, args .
 		LEFT JOIN campaigns ca ON ca.id = a.campaign_id WHERE `+where, args...))
 }
 
-func (r *socialRepository) ReserveAction(ctx context.Context, a *models.SocialActionRow) (*models.SocialActionRow, error) {
+func (r *socialRepository) CampaignAction(ctx context.Context, step *models.SocialActionRow) (*models.SocialActionRow, error) {
+	return r.actionWhere(ctx, `a.organization_id = $1 AND a.campaign_id = $2 AND a.contact_id = $3 AND a.sequence_id = $4`,
+		step.OrganizationID, step.CampaignID, step.ContactID, step.SequenceID)
+}
+
+func (r *socialRepository) ReserveAction(ctx context.Context, source SocialSource, a *models.SocialActionRow) (*models.SocialActionRow, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockSocialSource(ctx, tx, a.OrganizationID, source); err != nil {
+		return nil, err
+	}
 	if a.ID == uuid.Nil {
 		a.ID = uuid.New()
 	}
-	if err := r.exec(ctx, `INSERT INTO social_actions (id, organization_id, social_account_id, campaign_id, contact_id, sequence_id,
+	if _, err := tx.Exec(ctx, `INSERT INTO social_actions (id, organization_id, social_account_id, campaign_id, contact_id, sequence_id,
 			type, status, skip_reason, error_code, reference, completed_at, channel, graphkit_connection_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14::uuid,'00000000-0000-0000-0000-000000000000'))
 		ON CONFLICT (campaign_id, contact_id, sequence_id) WHERE campaign_id IS NOT NULL AND sequence_id IS NOT NULL DO NOTHING`,
 		a.ID, a.OrganizationID, a.AccountID, a.CampaignID, a.ContactID, a.SequenceID, a.Type, a.Status, a.SkipReason, a.ErrorCode,
-		a.Reference, a.CompletedAt, a.Channel, a.GraphKitConnectionID); err != nil {
+		a.Reference, a.CompletedAt, a.Channel, source.ConnectionID); err != nil {
 		return nil, err
 	}
-	return r.actionWhere(ctx, `a.organization_id = $1 AND a.campaign_id = $2 AND a.contact_id = $3 AND a.sequence_id = $4`,
-		a.OrganizationID, a.CampaignID, a.ContactID, a.SequenceID)
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return r.CampaignAction(ctx, a)
 }
 
 func (r *socialRepository) SetActionQueued(ctx context.Context, orgID, id, accountID uuid.UUID, graphkitID, status string) error {
 	return r.exec(ctx, `UPDATE social_actions SET graphkit_id = $3, social_account_id = $4,
+			graphkit_receipt_after = CASE WHEN status='failed' AND error_code='link_ended' THEN now() ELSE graphkit_receipt_after END,
 			status = CASE WHEN status = 'pending' THEN $5 ELSE status END, queued_at = COALESCE(queued_at, now()), updated_at = now()
-		WHERE organization_id = $1 AND id = $2`, orgID, id, graphkitID, accountID, status)
+		WHERE organization_id = $1 AND id = $2 AND (graphkit_id IS NULL OR graphkit_id=$3)`, orgID, id, graphkitID, accountID, status)
 }
 
 func (r *socialRepository) CountActionAttempt(ctx context.Context, orgID, id uuid.UUID) (int, error) {
@@ -225,38 +241,37 @@ func (r *socialRepository) CountActionAttempt(ctx context.Context, orgID, id uui
 }
 
 func (r *socialRepository) FinishAction(ctx context.Context, orgID, id uuid.UUID, status string, skipReason, errorCode *string) error {
-	return r.exec(ctx, `UPDATE social_actions SET status = $3, skip_reason = $4, error_code = $5, completed_at = now(), updated_at = now()
-		WHERE organization_id = $1 AND id = $2`, orgID, id, status, skipReason, errorCode)
+	return r.exec(ctx, `UPDATE social_actions SET status = $3, skip_reason = $4, error_code = $5, completed_at = now(), updated_at = now(), graphkit_receipt_after=NULL
+		WHERE organization_id = $1 AND id = $2 AND (status IN ('pending','queued','running')
+			OR ($3='cancelled' AND status='failed' AND error_code='link_ended'))`, orgID, id, status, skipReason, errorCode)
 }
 
 func (r *socialRepository) ApplyActionUpdate(ctx context.Context, orgID uuid.UUID, u SocialActionUpdate) (*models.SocialActionRow, bool, error) {
+	// Only a terminal receipt from the original connection can replace an unconfirmed outcome.
+	const query = `WITH previous AS (
+		SELECT id, status, error_code FROM social_actions
+		WHERE organization_id=$1 AND graphkit_connection_id IS NOT DISTINCT FROM NULLIF($8::uuid,'00000000-0000-0000-0000-000000000000')
+		AND (graphkit_id=$2 OR (graphkit_id IS NULL AND $3<>'' AND reference=$3))
+		ORDER BY (graphkit_id=$2) DESC NULLS LAST LIMIT 1 FOR UPDATE
+	) UPDATE social_actions a SET graphkit_id=COALESCE(a.graphkit_id,$2), status=$4, skip_reason=$5, error_code=$6,
+		queued_at=COALESCE(a.queued_at,now()), graphkit_receipt_after=NULL, updated_at=now(),
+		completed_at=CASE WHEN $4 IN ('succeeded','skipped','failed','cancelled','expired') THEN COALESCE($7,now()) ELSE a.completed_at END
+		FROM previous p WHERE a.organization_id=$1 AND a.id=p.id
+		AND (p.status IN ('pending','queued','running') OR p.status=$4 OR
+			(p.status='failed' AND p.error_code='link_ended' AND $4 IN ('succeeded','skipped','cancelled','expired')))
+		RETURNING a.id,p.status<>$4 OR p.error_code IS DISTINCT FROM $6,
+			p.status='failed' AND p.error_code IS NOT DISTINCT FROM 'link_ended'`
 	var id uuid.UUID
-	var prev string
-	err := r.db.QueryRow(ctx, `SELECT id, status FROM social_actions
-		WHERE organization_id = $1 AND graphkit_connection_id IS NOT DISTINCT FROM NULLIF($4::uuid,'00000000-0000-0000-0000-000000000000')
-		AND (graphkit_id = $2 OR (graphkit_id IS NULL AND $3 <> '' AND reference = $3))
-		ORDER BY (graphkit_id = $2) DESC NULLS LAST LIMIT 1`, orgID, u.GraphKitID, u.Reference, u.ConnectionID).Scan(&id, &prev)
-	if errors.Is(err, pgx.ErrNoRows) {
+	var changed, historical bool
+	err := r.db.QueryRow(ctx, query, orgID, u.GraphKitID, u.Reference, u.Status, u.SkipReason, u.ErrorCode, u.CompletedAt, u.ConnectionID).Scan(&id, &changed, &historical)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !changed {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
 	}
-	// A finished action never moves back to a live status on a late event.
-	if err := r.exec(ctx, `UPDATE social_actions SET graphkit_id = COALESCE(graphkit_id, $3), status = $4, skip_reason = $5, error_code = $6,
-			queued_at = COALESCE(queued_at, now()),
-			completed_at = CASE WHEN $4 IN ('succeeded', 'skipped', 'failed', 'cancelled', 'expired') THEN COALESCE($7, now()) ELSE completed_at END,
-			updated_at = now()
-		WHERE organization_id = $1 AND id = $2
-		  AND (status IN ('pending', 'queued', 'running') OR status = $4)`,
-		orgID, id, u.GraphKitID, u.Status, u.SkipReason, u.ErrorCode, u.CompletedAt); err != nil {
-		return nil, false, err
-	}
-	row, err := r.actionWhere(ctx, `a.organization_id = $1 AND a.id = $2`, orgID, id)
-	if err != nil || row == nil {
-		return row, false, err
-	}
-	return row, row.Status != prev, nil
+	row, err := r.actionWhere(ctx, `a.organization_id=$1 AND a.id=$2`, orgID, id)
+	return row, historical, err
 }
 
 func (r *socialRepository) ActionsToStop(ctx context.Context, contactID *uuid.UUID, after models.StorePage, limit int) ([]SocialActionStop, error) {

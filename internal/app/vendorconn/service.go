@@ -487,6 +487,11 @@ func (s *Service) readMailboxes(ctx context.Context, orgID, id uuid.UUID, paged,
 	if xerr != nil {
 		return nil, xerr
 	}
+	return s.listMailboxes(ctx, c, client, paged, subsequent)
+}
+
+func (s *Service) listMailboxes(ctx context.Context, c *models.VendorConnection, client mailvendor.Client, paged, subsequent bool) ([]models.VendorMailbox, *errx.Error) {
+	orgID := c.OrganizationID
 	var list []mailvendor.Mailbox
 	var err error
 	if linked, ok := client.(linkedClient); paged && ok {
@@ -622,7 +627,11 @@ func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID,
 	if xerr != nil {
 		return nil, nil, xerr
 	}
-	boxes, xerr := s.Mailboxes(ctx, orgID, id)
+	client, xerr := s.client(ctx, c)
+	if xerr != nil {
+		return nil, nil, xerr
+	}
+	boxes, xerr := s.listMailboxes(ctx, c, client, false, false)
 	if xerr != nil {
 		return nil, nil, xerr
 	}
@@ -674,16 +683,19 @@ func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID,
 			break
 		}
 		emails = append(emails, m.Email)
-		cid := c.ID
-		rows = append(rows, mailboximport.ListRow{
-			Email: m.Email, Name: m.Name, VendorConnectionID: &cid, VendorMailboxID: m.ID, VendorProvider: m.Provider,
-			VendorBrokered: c.Vendor == mailvendor.VendorGraphKit,
-		})
+		rows = append(rows, vendorImportRow(c, m))
 	}
 	imp, xerr := s.importer.CreateFromList(ctx, mailboximport.ListInput{
 		OrgID: orgID, UserID: userID, Source: "vendor", Vendor: c.Vendor, Label: c.Label, Rows: rows, Options: in.Options,
 	})
 	return imp, emails, xerr
+}
+
+func vendorImportRow(c *models.VendorConnection, m models.VendorMailbox) mailboximport.ListRow {
+	return mailboximport.ListRow{
+		Email: m.Email, Name: m.Name, VendorConnectionID: &c.ID, VendorMailboxID: m.ID, VendorProvider: m.Provider,
+		VendorBrokered: c.Vendor == mailvendor.VendorGraphKit,
+	}
 }
 
 // credentials reads one vendor mailbox's credentials.

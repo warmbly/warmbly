@@ -728,14 +728,16 @@ func FullMailAccess(scopes []string) *bool {
 // NewDelegatedAccount is a Gmail or Outlook mailbox reached through an
 // administrator's grant: no credential is stored, tokens are minted per use.
 type NewDelegatedAccount struct {
-	OrganizationID *uuid.UUID
-	Allowance      *MailboxAllowance
-	Provider       InboxProvider
-	Name           string
-	Email          string
-	MailHost       string
-	GrantID        uuid.UUID
-	SkipExisting   bool
+	OrganizationID  *uuid.UUID
+	Allowance       *MailboxAllowance
+	Provider        InboxProvider
+	Name            string
+	Email           string
+	MailHost        string
+	GrantID         uuid.UUID
+	SkipExisting    bool
+	GraphKit        *GraphKitImportSource
+	VendorMailboxID string
 	// Subject is who tokens are minted for: the address (Google) or the Graph user id (Microsoft).
 	Subject string
 	// Purchased: see NewSMTPIMAPAccount.

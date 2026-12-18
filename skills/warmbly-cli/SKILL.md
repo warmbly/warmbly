@@ -112,9 +112,11 @@ when possible. If pairing is needed, offer the member `connect_url` once.
 For social accounts alone, including private installations, give them
 `social_settings_url`. Keep passwords, session codes and keys out of chat.
 If `social_workspace_name` is present, a separate link already exists.
-Check `/social/status` before using it. If access is paused, help the
-member restore permissions and choose **Check access again** in Social
-accounts. Only unlink when they ask.
+Check `/social/status` with READ_SOCIAL and the member's Manage mailboxes
+permission. If `stale` is true, retry before relying on the saved result.
+Without those permissions, direct the member to Settings → Social accounts.
+For `social_paused` on either link, help the member restore permissions and
+choose **Check access again** there. Only unlink when they ask.
 
 ```bash
 warmbly api /ai/tools/find_graphkit_tools/call -X POST -f query=workspace_context

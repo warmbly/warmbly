@@ -2,6 +2,7 @@ package graphkitworkspace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 type SocialAccounts interface {
 	RecordLinkedAccounts(context.Context, uuid.UUID, repository.SocialSource, []graphkit.SocialAccount) error
+	RecordActionReceipt(context.Context, uuid.UUID, uuid.UUID, *graphkit.Action) error
 	ApplySocialEvent(context.Context, uuid.UUID, graphkit.Event) error
 	ReconcileLinked(context.Context) error
 }
@@ -148,6 +150,9 @@ func (s *Service) syncConnection(ctx context.Context, c *repository.GraphKitWork
 	if err == nil {
 		err = s.syncEvents(ctx, c, client, social, mailboxes)
 	}
+	if err == nil && !c.SocialOnly && c.Active {
+		err = s.syncReceipts(ctx, c, client, social)
+	}
 	if ge, ok := graphkit.AsError(err); ok && ge.Status == http.StatusUnauthorized && ge.Code == "warmbly_disconnected" {
 		// GraphKit commits its 12-second binding transaction after our response. Retry a fresh link next tick.
 		if !c.SocialOnly && time.Since(c.UpdatedAt) < time.Minute {
@@ -156,6 +161,59 @@ func (s *Service) syncConnection(ctx context.Context, c *repository.GraphKitWork
 		return s.release(ctx, c, repository.GraphKitAll, &c.UpdatedAt)
 	}
 	return err
+}
+
+// A still-authorized pair can look up the outcome of its own past steps without restarting social access.
+func (s *Service) syncReceipts(ctx context.Context, c *repository.GraphKitWorkspace, client *graphkit.Client, social SocialAccounts) error {
+	rows, err := s.Repo.ClaimReceipts(ctx, c, 25)
+	if err != nil {
+		return err
+	}
+	var result error
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		a, err := readReceipt(ctx, client, c.OrgID, row)
+		if err != nil {
+			if ge, ok := graphkit.AsError(err); ok && (ge.Status == http.StatusUnauthorized || ge.Status == http.StatusTooManyRequests) {
+				return err
+			}
+		} else if a == nil {
+			err = s.Repo.ReceiptAbsent(ctx, c, row)
+		} else {
+			err = social.RecordActionReceipt(ctx, c.OrgID, c.ConnectionID, a)
+		}
+		if err != nil {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+func readReceipt(ctx context.Context, client *graphkit.Client, orgID uuid.UUID, row repository.GraphKitReceipt) (*graphkit.Action, error) {
+	if row.ActionID != nil {
+		a, err := client.GetAction(ctx, orgID.String(), *row.ActionID)
+		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
+			return nil, nil
+		}
+		if err == nil && (a == nil || a.ID != *row.ActionID) {
+			return nil, ErrBinding
+		}
+		return a, err
+	}
+	if row.Reference == "" {
+		return nil, ErrBinding
+	}
+	page, err := client.ListActions(ctx, orgID.String(), graphkit.ActionFilter{Reference: row.Reference, Limit: 1})
+	if err != nil || len(page.Data) == 0 {
+		return nil, err
+	}
+	a := &page.Data[0]
+	if a.ID == "" || a.Reference == nil || *a.Reference != row.Reference {
+		return nil, ErrBinding
+	}
+	return a, nil
 }
 
 // Revocation is effective locally before the network call. The regular sync retries delivery.
@@ -211,7 +269,6 @@ func (s *Service) syncEvents(ctx context.Context, c *repository.GraphKitWorkspac
 				}
 				if current.Mode != graphkit.SocialModeLinked {
 					err = s.release(ctx, c, repository.GraphKitSocial, &c.UpdatedAt)
-					c.Social = false
 				}
 			case c.Mailboxes && ev.Type == graphkit.EventMailboxLinkUpdated:
 				current, readErr := client.GetMailboxLink(ctx, c.OrgID.String())
@@ -220,7 +277,12 @@ func (s *Service) syncEvents(ctx context.Context, c *repository.GraphKitWorkspac
 				}
 				if current.Status != graphkit.MailboxLinkLinked {
 					err = s.release(ctx, c, repository.GraphKitMailboxes, &c.UpdatedAt)
-					c.Mailboxes = false
+				}
+			case !c.Social && ev.Type == graphkit.EventSocialActionUpdated:
+				// A receipt on this authenticated page can follow the link-ended event.
+				var action graphkit.Action
+				if json.Unmarshal(ev.Data, &action) == nil {
+					err = social.RecordActionReceipt(ctx, c.OrgID, c.ConnectionID, &action)
 				}
 			case c.Social && strings.HasPrefix(ev.Type, "social."):
 				err = social.ApplySocialEvent(ctx, c.OrgID, ev)

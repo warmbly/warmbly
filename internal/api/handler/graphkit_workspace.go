@@ -65,6 +65,7 @@ type graphKitConnection struct {
 	WorkspaceName       string     `json:"workspace_name,omitempty"`
 	Tools               bool       `json:"tools"`
 	Social              bool       `json:"social"`
+	SocialPaused        bool       `json:"social_paused,omitempty"`
 	Mailboxes           bool       `json:"mailboxes"`
 	CanLinkSocial       bool       `json:"can_link_social"`
 	CanLinkMailboxes    bool       `json:"can_link_mailboxes"`
@@ -122,6 +123,7 @@ func (h *Handler) GraphKitConnection(c *gin.Context) {
 		out.WorkspaceName, out.WorkspaceID, out.ConnectedAt = row.Name, row.WorkspaceID, row.ConnectedAt
 		out.Connected, out.Tools = row.Active, row.Active && row.UserID == userID
 		out.Social, out.Mailboxes = row.Active && row.Social, row.Active && row.Mailboxes
+		out.SocialPaused = row.Social && !row.Active
 	}
 	if !plan.Social {
 		social, readErr := h.GraphKitWorkspaceService.Repo.Social(ctx, *orgID)
@@ -131,6 +133,7 @@ func (h *Handler) GraphKitConnection(c *gin.Context) {
 		}
 		if social != nil && social.SocialOnly {
 			out.SocialOnly, out.SocialWorkspaceName = social.Active, social.Name
+			out.SocialPaused = !social.Active
 		}
 	}
 	switch {

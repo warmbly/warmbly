@@ -14,6 +14,7 @@ interface GraphKitConnection {
     can_link_social: boolean;
     can_link_social_only: boolean;
     social_only: boolean;
+    social_paused?: boolean;
     social_workspace_name?: string;
     workspace_name?: string;
     workspace_id?: string;
@@ -41,7 +42,7 @@ export function useGraphKitConnectionStatus(poll = false) {
         refetchInterval: poll ? 3000 : false,
     });
     const data = query.data;
-    const socialWorkspaceName = data?.social_workspace_name ?? (data?.social ? data.workspace_name : undefined);
+    const socialWorkspaceName = data?.social_workspace_name ?? (data?.social || data?.social_paused ? data.workspace_name : undefined);
     return { ...query, socialWorkspaceName };
 }
 
@@ -68,7 +69,7 @@ export function useGraphKitConnection(onMailboxLink?: () => void) {
         const previous = last.current;
         last.current = data;
         if (!previous || !data || (previous.connected_at === data.connected_at && previous.connected === data.connected &&
-            previous.social === data.social && previous.social_only === data.social_only && previous.social_workspace_name === data.social_workspace_name &&
+            previous.social === data.social && previous.social_only === data.social_only && previous.social_paused === data.social_paused && previous.social_workspace_name === data.social_workspace_name &&
             previous.mailboxes === data.mailboxes)) return;
         for (const queryKey of [SOCIAL_KEY, VENDORS_KEY, ["oauth-authorized-apps"]]) void qc.invalidateQueries({ queryKey }, { cancelRefetch: false });
     }, [data, qc]);

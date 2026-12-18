@@ -41,7 +41,7 @@ func (d Deps) registerGraphKitTools(r *Registry) {
 	register("import_graphkit_mailboxes",
 		"Import active, unconnected GraphKit mailboxes with warmup off. Choose all_non_admin or up to 500 mailbox_ids. Include admins only on request. Ask in chat if the requested count would require admins. Follow the returned id with get_graphkit_import.",
 		objectSchema(map[string]any{
-			"all_non_admin": boolProp("Include every eligible non-admin mailbox, up to 500."),
+			"all_non_admin": boolProp("Include every eligible non-admin mailbox. If more than 500 qualify, use batches of up to 500 mailbox_ids instead."),
 			"mailbox_ids":   arrProp("Specific IDs from list_graphkit_mailboxes.", strProp("A GraphKit mailbox ID.")),
 		}), generation.RiskWrite, importGraphKitMailboxes)
 	register("set_graphkit_auto_add",

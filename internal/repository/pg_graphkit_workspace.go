@@ -97,6 +97,11 @@ func (r GraphKitWorkspaces) Save(ctx context.Context, c GraphKitWorkspace) error
 		if err = saveLinkedSocial(ctx, tx, c); err != nil {
 			return err
 		}
+		if _, err = tx.Exec(ctx, `UPDATE social_actions SET graphkit_receipt_after=now()
+			WHERE organization_id=$1 AND graphkit_connection_id=$2 AND status='failed' AND error_code='link_ended'
+			AND graphkit_receipt_after IS NULL`, c.OrgID, c.ConnectionID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -228,6 +233,39 @@ func (r GraphKitWorkspaces) SetCursor(ctx context.Context, c *GraphKitWorkspace,
 	return err
 }
 
+type GraphKitReceipt struct {
+	ID        uuid.UUID
+	ActionID  *string
+	Reference string
+}
+
+// Lease only receipts from this pair. An interrupted read becomes eligible again on a later pass.
+func (r GraphKitWorkspaces) ClaimReceipts(ctx context.Context, c *GraphKitWorkspace, limit int) ([]GraphKitReceipt, error) {
+	rows, err := r.Pool.Query(ctx, `WITH due AS (
+		SELECT a.id FROM social_actions a
+		JOIN graphkit_workspace_connections c ON c.organization_id=a.organization_id AND c.connection_id=a.graphkit_connection_id
+		WHERE a.organization_id=$1 AND a.graphkit_connection_id=$2 AND c.grant_id=$3 AND c.kind='workspace'
+		AND a.status='failed' AND a.error_code='link_ended' AND a.graphkit_receipt_after<=now()
+		ORDER BY a.graphkit_receipt_after,a.id LIMIT $4 FOR UPDATE OF a SKIP LOCKED
+	) UPDATE social_actions a SET graphkit_receipt_after=now()+interval '5 minutes'
+		FROM due WHERE a.organization_id=$1 AND a.id=due.id
+		RETURNING a.id,a.graphkit_id,a.reference`, c.OrgID, c.ConnectionID, c.GrantID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[GraphKitReceipt])
+}
+
+// A reservation that never reached GraphKit has no receipt. Reconnecting the original pair checks it again.
+func (r GraphKitWorkspaces) ReceiptAbsent(ctx context.Context, c *GraphKitWorkspace, row GraphKitReceipt) error {
+	_, err := r.Pool.Exec(ctx, `UPDATE social_actions a SET graphkit_receipt_after=NULL
+		WHERE a.organization_id=$1 AND a.graphkit_connection_id=$2 AND a.id=$3 AND a.graphkit_id IS NOT DISTINCT FROM $4
+		AND a.status='failed' AND a.error_code='link_ended'
+		AND EXISTS (SELECT 1 FROM graphkit_workspace_connections c WHERE c.organization_id=$1 AND c.connection_id=$2 AND c.grant_id=$5)`,
+		c.OrgID, c.ConnectionID, row.ID, row.ActionID, c.GrantID)
+	return err
+}
+
 func (c *GraphKitWorkspace) grant() *uuid.UUID {
 	if c.GrantID == uuid.Nil {
 		return nil
@@ -280,8 +318,9 @@ func (r GraphKitWorkspaces) Release(ctx context.Context, c *GraphKitWorkspace, a
 	if retire {
 		_, err = tx.Exec(ctx, `DELETE FROM graphkit_workspace_connections WHERE organization_id=$1 AND connection_id=$2`, c.OrgID, c.ConnectionID)
 	} else {
-		_, err = tx.Exec(ctx, `UPDATE graphkit_workspace_connections SET social_enabled=social_enabled AND NOT $3,
-			mailboxes_enabled=mailboxes_enabled AND NOT $4,updated_at=now() WHERE organization_id=$1 AND connection_id=$2`, c.OrgID, c.ConnectionID, social, mailboxes)
+		err = tx.QueryRow(ctx, `UPDATE graphkit_workspace_connections SET social_enabled=social_enabled AND NOT $3,
+			mailboxes_enabled=mailboxes_enabled AND NOT $4,updated_at=now() WHERE organization_id=$1 AND connection_id=$2
+			RETURNING updated_at`, c.OrgID, c.ConnectionID, social, mailboxes).Scan(&updatedAt)
 	}
 	if err != nil {
 		return err
@@ -291,11 +330,12 @@ func (r GraphKitWorkspaces) Release(ctx context.Context, c *GraphKitWorkspace, a
 			return err
 		}
 		// The link ended without a final per-action receipt. Never claim these steps were delivered or cancelled.
-		if _, err = tx.Exec(ctx, `UPDATE social_actions SET status='failed', error_code='link_ended', completed_at=now(), updated_at=now()
-			WHERE organization_id=$1 AND graphkit_connection_id=$2 AND status IN ('pending','queued','running')`, c.OrgID, c.ConnectionID); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE social_actions SET status='failed', error_code='link_ended', completed_at=now(), updated_at=now(),
+			graphkit_receipt_after=CASE WHEN NOT $3 THEN now()+interval '1 minute' END
+			WHERE organization_id=$1 AND graphkit_connection_id=$2 AND status IN ('pending','queued','running')`, c.OrgID, c.ConnectionID, c.SocialOnly); err != nil {
 			return err
 		}
-		if err = retireLinkedAccounts(ctx, tx, c.OrgID); err != nil {
+		if _, err = retireLinkedAccounts(ctx, tx, c.OrgID); err != nil {
 			return err
 		}
 	}
@@ -305,5 +345,11 @@ func (r GraphKitWorkspaces) Release(ctx context.Context, c *GraphKitWorkspace, a
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	// The next event on this page must see this commit, never a later rebind.
+	c.UpdatedAt = updatedAt
+	c.Social, c.Mailboxes = hasSocial && !social, hasMailboxes && !mailboxes
+	return nil
 }

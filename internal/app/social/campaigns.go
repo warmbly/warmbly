@@ -183,9 +183,15 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 		now := s.now()
 		row.Status, row.CompletedAt = models.SocialActionSkipped, &now
 	}
-	api := s.api(ctx, req.OrganizationID)
-	row.GraphKitConnectionID = api.source.ConnectionID
-	held, err := s.Repo.ReserveAction(ctx, row)
+	api, err := s.resolveAPI(ctx, req.OrganizationID)
+	if err != nil {
+		// A completed step can still advance after its connection ends.
+		if held, readErr := s.Repo.CampaignAction(ctx, row); readErr == nil && held != nil && (held.Status != models.SocialActionPending || held.GraphKitID != nil) {
+			return settledOutcome(held, &step)
+		}
+		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the social connection is unavailable", RetryAfter: noAccountRetry}
+	}
+	held, err := s.Repo.ReserveAction(ctx, api.source, row)
 	if err != nil || held == nil {
 		log.Warn().Err(err).Str("campaign_id", req.CampaignID.String()).Msg("social: reserving a campaign step failed")
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not record the step"}
@@ -251,7 +257,7 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not record the queued step"}
 	}
 	if act.Status != graphkit.ActionQueued && act.Status != graphkit.ActionRunning {
-		if err := s.applyAction(ctx, req.OrganizationID, held.GraphKitConnectionID, act); err != nil {
+		if err := s.RecordActionReceipt(ctx, req.OrganizationID, held.GraphKitConnectionID, act); err != nil {
 			log.Warn().Err(err).Str("action_id", act.ID).Msg("social: applying a finished action failed")
 		}
 	}
@@ -524,8 +530,8 @@ func (s *Service) publishAction(ctx context.Context, orgID uuid.UUID, row *model
 	s.publish(ctx, orgID, ev)
 }
 
-// applyAction records social.action.updated for an action a campaign step queued.
-func (s *Service) applyAction(ctx context.Context, orgID, connectionID uuid.UUID, a *graphkit.Action) error {
+// RecordActionReceipt applies GraphKit's result to the original campaign action.
+func (s *Service) RecordActionReceipt(ctx context.Context, orgID, connectionID uuid.UUID, a *graphkit.Action) error {
 	if a == nil || a.ID == "" {
 		return nil
 	}
@@ -536,9 +542,13 @@ func (s *Service) applyAction(ctx context.Context, orgID, connectionID uuid.UUID
 	if a.Error != nil && a.Error.Code != "" {
 		u.ErrorCode = &a.Error.Code
 	}
-	row, changed, err := s.Repo.ApplyActionUpdate(ctx, orgID, u)
-	if err != nil || row == nil || !changed {
+	row, historical, err := s.Repo.ApplyActionUpdate(ctx, orgID, u)
+	if err != nil || row == nil {
 		return err
+	}
+	if historical {
+		s.publishAction(ctx, orgID, row)
+		return nil
 	}
 	at := s.now()
 	if a.CompletedAt != nil {
@@ -619,7 +629,7 @@ func (s *Service) stopActions(ctx context.Context, contactID *uuid.UUID) error {
 			continue
 		}
 		if act.Status != graphkit.ActionCancelled {
-			if err := s.applyAction(ctx, r.OrganizationID, r.ConnectionID, act); err != nil {
+			if err := s.RecordActionReceipt(ctx, r.OrganizationID, r.ConnectionID, act); err != nil {
 				log.Warn().Err(err).Str("action_id", r.GraphKitID).Msg("social: recording an action that already ran failed")
 			}
 			continue

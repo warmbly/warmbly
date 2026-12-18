@@ -23,6 +23,8 @@ type MailboxImportRowInsert struct {
 	Domain   string
 	MailHost string
 	Status   string
+	// Used only to check exclusions before queueing. The stored ID stays in the sealed payload.
+	VendorMailboxID string
 	// Payload is already sealed with the organization's DEK.
 	Payload string
 	Fields  map[string]string
@@ -72,7 +74,8 @@ type PendingSignin struct {
 // MailboxImportRepository stores mailbox imports and hands their rows out to
 // the runner. Every read a caller can reach is scoped by organization.
 type MailboxImportRepository interface {
-	Create(ctx context.Context, imp *models.MailboxImport, settings, columns []byte, rows []MailboxImportRowInsert) error
+	Create(ctx context.Context, imp *models.MailboxImport, settings, columns []byte, rows []MailboxImportRowInsert, source *models.GraphKitImportSource) error
+	GraphKitAutoAddAllowed(ctx context.Context, orgID, connectionID uuid.UUID, revision time.Time, mailboxID string) (bool, error)
 	Get(ctx context.Context, orgID, id uuid.UUID) (*models.MailboxImport, error)
 	List(ctx context.Context, orgID uuid.UUID, before *time.Time, beforeID *uuid.UUID, limit int) ([]models.MailboxImport, error)
 	ListRows(ctx context.Context, orgID, id uuid.UUID, statuses []string, cause string, afterLine, limit int) ([]models.MailboxImportRow, error)
@@ -160,7 +163,42 @@ func pendingGraphKitImports(ctx context.Context, q importQuerier, orgID uuid.UUI
 	return pending, rows.Err()
 }
 
-func (r *mailboxImportRepository) Create(ctx context.Context, imp *models.MailboxImport, settings, columns []byte, rows []MailboxImportRowInsert) error {
+const graphKitImportConnection = `SELECT 1 FROM mailbox_vendor_connections
+	WHERE organization_id=$1 AND id=$2 AND vendor='graphkit' AND status='active'
+	AND ($3::timestamptz IS NULL OR (updated_at=$3 AND COALESCE(graphkit_auto_add,auto_add)))`
+
+func (r *mailboxImportRepository) GraphKitAutoAddAllowed(ctx context.Context, orgID, connectionID uuid.UUID, revision time.Time, mailboxID string) (bool, error) {
+	var allowed bool
+	err := r.DB.QueryRow(ctx, `SELECT EXISTS (`+graphKitImportConnection+`
+		AND NOT EXISTS (SELECT 1 FROM graphkit_auto_add_exclusions WHERE connection_id=$2 AND vendor_mailbox_id=$4))`,
+		orgID, connectionID, revision, mailboxID).Scan(&allowed)
+	return allowed, err
+}
+
+func checkGraphKitImport(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, source *models.GraphKitImportSource, mailboxIDs []string) error {
+	tag, err := tx.Exec(ctx, graphKitImportConnection+` FOR SHARE`, orgID, source.ConnectionID, source.AutoAddRevision)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrGraphKitWorkspaceConflict
+	}
+	if source.AutoAddRevision == nil {
+		return nil
+	}
+	// Take a fresh snapshot after any disconnect holding the vendor lock has committed.
+	var excluded bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM graphkit_auto_add_exclusions
+		WHERE connection_id=$1 AND vendor_mailbox_id=ANY($2))`, source.ConnectionID, mailboxIDs).Scan(&excluded); err != nil {
+		return err
+	}
+	if excluded {
+		return ErrGraphKitWorkspaceConflict
+	}
+	return nil
+}
+
+func (r *mailboxImportRepository) Create(ctx context.Context, imp *models.MailboxImport, settings, columns []byte, rows []MailboxImportRowInsert, source *models.GraphKitImportSource) error {
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
 		db.CaptureError(err, "", nil, "begin")
@@ -169,10 +207,22 @@ func (r *mailboxImportRepository) Create(ctx context.Context, imp *models.Mailbo
 	defer tx.Rollback(ctx)
 
 	// Serialize GraphKit selections so an agent and auto-add cannot queue the same address twice.
-	if imp.Source == "vendor" && imp.Vendor == "graphkit" && imp.OnExisting == "skip" {
+	if source != nil {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, imp.OrganizationID); err != nil {
 			return err
 		}
+		var ids []string
+		if source.AutoAddRevision != nil {
+			ids = make([]string, len(rows))
+			for i, row := range rows {
+				ids[i] = row.VendorMailboxID
+			}
+		}
+		if err := checkGraphKitImport(ctx, tx, imp.OrganizationID, source, ids); err != nil {
+			return err
+		}
+	}
+	if source != nil && imp.OnExisting == "skip" {
 		pending, err := pendingGraphKitImports(ctx, tx, imp.OrganizationID)
 		if err != nil {
 			return err
@@ -720,7 +770,7 @@ func (r *mailboxImportRepository) PendingSignins(ctx context.Context, limit int)
 
 func (r *mailboxImportRepository) ParkedRows(ctx context.Context, cause string, limit int) ([]ImportWorkRow, error) {
 	query := `
-		SELECT r.import_id, i.organization_id, i.created_by, r.line, r.email, r.code, r.payload
+		SELECT r.import_id, i.organization_id, i.created_by, r.line, r.email, r.code, r.payload, i.on_existing
 		FROM mailbox_import_rows r
 		JOIN mailbox_imports i ON i.id = r.import_id
 		WHERE r.status = 'needs_signin' AND r.cause = $1 AND r.payload <> '' AND i.status = 'running'
@@ -735,7 +785,7 @@ func (r *mailboxImportRepository) ParkedRows(ctx context.Context, cause string, 
 	var out []ImportWorkRow
 	for rows.Next() {
 		var w ImportWorkRow
-		if err := rows.Scan(&w.ImportID, &w.OrgID, &w.CreatedBy, &w.Line, &w.Email, &w.Code, &w.Payload); err != nil {
+		if err := rows.Scan(&w.ImportID, &w.OrgID, &w.CreatedBy, &w.Line, &w.Email, &w.Code, &w.Payload, &w.OnExisting); err != nil {
 			db.CaptureError(err, query, nil, "scan")
 			return nil, err
 		}

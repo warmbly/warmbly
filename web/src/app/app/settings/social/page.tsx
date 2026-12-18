@@ -20,7 +20,7 @@ import { usePermission } from "@/hooks/usePermission";
 import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import { useGraphKitConnectionStatus } from "@/lib/api/hooks/app/social/useGraphKitConnection";
-import { SOCIAL_KEY, useCompleteSocialLink, useSocialAccountAction, useSocialAccounts, useSocialChannels, useSocialStatus } from "@/lib/api/hooks/app/social/useSocial";
+import { SOCIAL_KEY, socialStatusQuery, useCompleteSocialLink, useSocialAccountAction, useSocialAccounts, useSocialChannels, useSocialStatus } from "@/lib/api/hooks/app/social/useSocial";
 import type { ChannelSpec, SocialAccount, SocialChannel, SocialStatus } from "@/lib/api/models/app/social/Social";
 import { fmtMonthly } from "@/lib/buy/money";
 import { CHANNELS, channelLabel, channelList, isChannel, orderedCatalog, rowActions } from "@/lib/social/channels";
@@ -185,8 +185,18 @@ function SocialAccounts() {
 
     return (
         <SectionShell title="Social accounts" description={priceLine(s?.available ? s : undefined)} actions={s?.available ? headerActions : undefined}>
+            {s?.available && (s.stale || status.isError) && (
+                <p role="status" className="mx-4 mt-4 rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-900 md:mx-8">
+                    Couldn’t check access to GraphKit. Showing saved information. Use Refresh to try again.
+                </p>
+            )}
             {status.isError && !s ? (
-                <div className="px-4 md:px-8 py-16 text-center text-[12.5px] text-slate-500">Social accounts could not be loaded. Refresh to try again.</div>
+                <div className="px-4 md:px-8 py-16 text-center text-[12.5px] text-slate-500">
+                    <p role="alert">Couldn’t load social accounts.</p>
+                    <button type="button" className="mt-2 min-h-8 font-medium text-sky-700 hover:underline" disabled={status.isFetching} onClick={() => void status.refetch()}>
+                        {status.isFetching ? "Checking…" : "Try again"}
+                    </button>
+                </div>
             ) : s && !s.available ? (
                 <Unavailable status={s} completing={complete.isPending} />
             ) : accounts.isPending || !s ? (
@@ -548,14 +558,17 @@ function FinderCard({ hasLinkedIn }: { hasLinkedIn: boolean }) {
 function Unavailable({ status, completing }: { status: SocialStatus; completing: boolean }) {
     const workspace = useGraphKitConnectionStatus();
     const qc = useQueryClient();
-    const [check, setCheck] = useState<"idle" | "checking" | "checked">("idle");
+    const [check, setCheck] = useState<"idle" | "checking" | "checked" | "failed">("idle");
     const retry = async () => {
         setCheck("checking");
-        try {
-            await Promise.all([workspace.refetch(), qc.invalidateQueries({ queryKey: SOCIAL_KEY })]);
-        } finally {
-            setCheck("checked");
+        const [connection, social] = await Promise.allSettled([
+            workspace.refetch({ throwOnError: true }),
+            qc.fetchQuery({ ...socialStatusQuery, staleTime: 0, retry: 1 }),
+        ]);
+        if (social.status === "fulfilled" && social.value.available) {
+            void qc.invalidateQueries({ queryKey: SOCIAL_KEY, predicate: (q) => q.queryKey[1] !== "status" });
         }
+        setCheck(connection.status === "rejected" || social.status === "rejected" || social.value.stale ? "failed" : "checked");
     };
     return (
         <div className="px-4 md:px-8 py-16 flex flex-col items-center text-center">
@@ -566,7 +579,9 @@ function Unavailable({ status, completing }: { status: SocialStatus; completing:
             </div>
             {workspace.socialWorkspaceName ? (
                 <>
-                    <p role="status" className="mt-3 text-[14px] font-medium text-slate-800">{check === "checked" ? "Social accounts are still unavailable" : "Social accounts are unavailable"}</p>
+                    <p role="status" className="mt-3 text-[14px] font-medium text-slate-800">
+                        {check === "failed" ? "Couldn’t check access. Try again." : check === "checked" ? "Social accounts are still unavailable" : "Social accounts are unavailable"}
+                    </p>
                     <p className="mt-1 max-w-[46ch] text-[12px] leading-relaxed text-slate-500 [overflow-wrap:anywhere]">
                         Check that the person who linked <bdi>{workspace.socialWorkspaceName}</bdi> still has access in both apps. You can try again without unlinking.
                     </p>

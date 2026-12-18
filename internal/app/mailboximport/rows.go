@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -29,9 +30,10 @@ type payload struct {
 	VendorMailboxID    string     `json:"vendor_mailbox_id,omitempty"`
 	VendorProvider     string     `json:"vendor_provider,omitempty"`
 	// VendorBrokered rows connect through tokens the vendor mints; a release without it reads them as credential rows.
-	VendorBrokered bool                         `json:"vendor_brokered,omitempty"`
-	Settings       models.MailboxImportSettings `json:"settings"`
-	TagNames       []string                     `json:"tag_names,omitempty"`
+	VendorBrokered  bool                         `json:"vendor_brokered,omitempty"`
+	AutoAddRevision *time.Time                   `json:"graphkit_auto_add_revision,omitempty"`
+	Settings        models.MailboxImportSettings `json:"settings"`
+	TagNames        []string                     `json:"tag_names,omitempty"`
 	// TrackingDomain and RedirectURL are the domain-level choices made in the review step.
 	TrackingDomain string `json:"tracking_domain,omitempty"`
 	RedirectURL    string `json:"redirect_url,omitempty"`

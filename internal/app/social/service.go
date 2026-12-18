@@ -88,9 +88,11 @@ type Deps struct {
 type Service struct {
 	Deps
 
-	mu           sync.Mutex
-	stopAfter    models.StorePage
-	profileAfter repository.OpenProfileCheck
+	mu            sync.Mutex
+	stopAfter     models.StorePage
+	profileAfter  repository.OpenProfileCheck
+	sessionAfter  repository.SocialSessionCursor
+	sessionBefore time.Time
 	// ackVersion is GraphKit's acknowledgement version as last read.
 	ackVersion string
 	// hits keeps recent search hits per workspace, so an import needs no second search.
@@ -135,15 +137,26 @@ type socialAPI struct {
 	source repository.SocialSource
 }
 
-func (s *Service) api(ctx context.Context, orgID uuid.UUID) socialAPI {
+func (s *Service) resolveAPI(ctx context.Context, orgID uuid.UUID) (socialAPI, error) {
 	api, source, err := s.Workspace.SocialClient(ctx, orgID)
-	if err == nil && api == nil && s.available() {
+	if err != nil {
+		return socialAPI{source: source}, err
+	}
+	if api == nil {
+		if !s.available() {
+			return socialAPI{}, errUnavailable
+		}
 		api = s.Store.API()
 	}
-	if err != nil || api == nil {
-		api = graphkit.BlockedClient()
+	return socialAPI{API: api, source: source}, nil
+}
+
+func (s *Service) api(ctx context.Context, orgID uuid.UUID) socialAPI {
+	api, err := s.resolveAPI(ctx, orgID)
+	if err != nil {
+		api.API = graphkit.BlockedClient()
 	}
-	return socialAPI{API: api, source: source}
+	return api
 }
 
 func (s *Service) ready(ctx context.Context, orgID uuid.UUID) error {
@@ -246,6 +259,7 @@ func (s *Service) requireBuyer(ctx context.Context, orgID uuid.UUID) error {
 // Status is GET /v1/social/status.
 type Status struct {
 	Available              bool                    `json:"available"`
+	Stale                  bool                    `json:"stale,omitempty"`
 	Mode                   string                  `json:"mode"`
 	LinkedWorkspace        *graphkit.WorkspaceName `json:"linked_workspace"`
 	LinkedAt               *time.Time              `json:"linked_at"`
@@ -261,7 +275,10 @@ type Status struct {
 // Status is the workspace's social state, refreshed from GraphKit when it answers in time.
 func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) {
 	st := &Status{Mode: models.SocialModeNone, Price: Price{Tier: TierStandard}}
-	if !s.availableFor(ctx, orgID) {
+	if _, err := s.resolveAPI(ctx, orgID); err != nil {
+		if !errors.Is(err, errUnavailable) && !errors.Is(err, graphkitworkspace.ErrInactive) {
+			return nil, err
+		}
 		return st, nil
 	}
 	st.Available = true
@@ -275,6 +292,7 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 			st.Available = false
 			return st, nil
 		}
+		st.Stale = true
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("social: status refresh failed; answering from the last copy")
 	} else if ws != nil {
 		st.AcknowledgementVersion = ws.AcknowledgementVersion
@@ -323,8 +341,11 @@ func (s *Service) refreshWorkspace(ctx context.Context, orgID uuid.UUID, timeout
 		defer cancel()
 	}
 	api, source, err := s.Workspace.SocialClient(ctx, orgID)
-	if err != nil {
+	if errors.Is(err, graphkitworkspace.ErrInactive) {
 		return nil, errUnavailable
+	}
+	if err != nil {
+		return nil, err
 	}
 	bound := api != nil
 	if !bound {
