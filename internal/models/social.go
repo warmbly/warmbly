@@ -419,6 +419,7 @@ const (
 // SocialActionRow is one social step queued at GraphKit for one contact.
 type SocialActionRow struct {
 	GraphKitConnectionID uuid.UUID  `json:"-"`
+	SenderAttachedAt     *time.Time `json:"-"`
 	ID                   uuid.UUID  `json:"id"`
 	OrganizationID       uuid.UUID  `json:"-"`
 	GraphKitID           *string    `json:"-"`

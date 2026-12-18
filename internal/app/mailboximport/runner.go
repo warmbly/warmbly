@@ -25,7 +25,7 @@ import (
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
-// maxAttempts is how many times a row is claimed before a crash loop is called a failure.
+// A committed mailbox gets another retry budget for finishing its settings.
 const maxAttempts = 3
 
 // Kick wakes the runner now instead of at its next tick.
@@ -156,10 +156,6 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 	rowCtx, cancel := context.WithTimeout(ctx, time.Duration(config.MailboxImportLeaseSeconds-10)*time.Second)
 	defer cancel()
 
-	if w.Attempts > maxAttempts {
-		s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, "This row stopped the import worker more than once.", nil, true)
-		return
-	}
 	if w.CreatedBy == nil {
 		s.finish(ctx, w, models.ImportRowFailed, causeCreatorRemoved, causeCreatorRemoved, causeInfo(causeCreatorRemoved).Title, nil, true)
 		return
@@ -181,7 +177,7 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 	orgID := w.OrgID
 
 	// A grant can resolve an alias to a different address. Resume the exact mailbox we saved.
-	if w.AccountID != nil && (w.Attempts > 1 || w.AccountUpdated != nil) {
+	if w.AccountID != nil && (w.Attempts > 1 || w.AccountUpdated != nil) && w.Attempts <= 2*maxAttempts {
 		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), w.AccountID.String())
 		if xerr != nil && !errors.Is(xerr, errx.ErrNotFound) {
 			// Leave the checkpoint intact for the next claim.
@@ -198,6 +194,10 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			s.recordConnection(ctx, w, p, acc, settings, updated)
 			return
 		}
+	}
+	if w.Attempts > maxAttempts {
+		s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, "This row stopped the import worker more than once.", nil, true)
+		return
 	}
 
 	existing, xerr := s.mailboxes.FindInOrganization(rowCtx, orgID, w.Email)
@@ -951,8 +951,7 @@ func joinNote(a, b string) string {
 	return a + " " + b
 }
 
-// ResolveSignin closes the rows waiting on a sign-in as this address and
-// applies their settings to the mailbox that sign-in connected.
+// ResolveSignin receives settings only for rows that accept this sign-in.
 func (s *Service) ResolveSignin(ctx context.Context, orgID uuid.UUID, email string, accountID uuid.UUID) error {
 	rows, err := s.repo.ResolveSignin(ctx, orgID, email, accountID)
 	if err != nil {

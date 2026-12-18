@@ -178,6 +178,16 @@ func (s *Service) syncReceipts(ctx context.Context, c *repository.GraphKitWorksp
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if row.ConnectionID != c.ConnectionID {
+			// Historical reads require the same live social grant throughout the batch.
+			current, err := s.Repo.Social(ctx, c.OrgID)
+			if err != nil {
+				return err
+			}
+			if current == nil || !current.Active || current.SocialSource() != c.SocialSource() || !current.UpdatedAt.Equal(c.UpdatedAt) {
+				return ErrInactive
+			}
+		}
 		a, err := readReceipt(ctx, client, c, row)
 		if err != nil {
 			if ge, ok := graphkit.AsError(err); ok && (ge.Status == http.StatusUnauthorized || ge.Status == http.StatusTooManyRequests) {
@@ -222,15 +232,7 @@ func readReceipt(ctx context.Context, client *graphkit.Client, c *repository.Gra
 	if row.Reference == "" {
 		return nil, ErrBinding
 	}
-	page, err := client.ListActions(ctx, c.OrgID.String(), graphkit.ActionFilter{Reference: row.Reference, Limit: 1})
-	if err != nil || len(page.Data) == 0 {
-		return nil, err
-	}
-	a := &page.Data[0]
-	if a.ID == "" || a.Reference == nil || *a.Reference != row.Reference {
-		return nil, ErrBinding
-	}
-	return a, nil
+	return graphkit.ActionByReference(ctx, client, c.OrgID.String(), row.Reference)
 }
 
 // Revocation is effective locally before the network call. The regular sync retries delivery.

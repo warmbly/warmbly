@@ -43,7 +43,7 @@ export function useGraphKitConnectionStatus(poll = false) {
     });
     const data = query.data;
     const socialWorkspaceName = data?.social_workspace_name ?? (data?.social || data?.social_paused ? data.workspace_name : undefined);
-    return { ...query, socialWorkspaceName };
+    return { ...query, socialWorkspaceName, canManageMailboxes: mailboxes };
 }
 
 export function useGraphKitConnection(onMailboxLink?: () => void) {

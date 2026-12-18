@@ -731,19 +731,26 @@ func (r *mailboxImportRepository) PurgeExpired(ctx context.Context, retentionDay
 }
 
 func (r *mailboxImportRepository) ResolveSignin(ctx context.Context, orgID uuid.UUID, email string, accountID uuid.UUID) ([]ImportWorkRow, error) {
+	// GraphKit creates its own mailboxes through a grant. A separate sign-in counts as an existing mailbox.
 	query := `
 		WITH hit AS (
-			SELECT r.import_id, r.line, r.payload
+			SELECT r.import_id, r.line, r.payload,
+			       i.source='vendor' AND i.vendor='graphkit' AND i.on_existing='skip' AS skip_existing
 			FROM mailbox_import_rows r
 			JOIN mailbox_imports i ON i.id = r.import_id
-			WHERE i.organization_id = $1 AND r.status = 'needs_signin' AND lower(r.email) = lower($2)
-			FOR UPDATE OF r
+			JOIN email_accounts ea ON ea.organization_id = i.organization_id AND ea.id = $3 AND lower(ea.email) = lower(r.email)
+			WHERE i.organization_id = $1 AND i.status <> 'cancelled' AND r.status = 'needs_signin' AND lower(r.email) = lower($2)
+			FOR SHARE OF i FOR UPDATE OF r
 		)
 		UPDATE mailbox_import_rows r
-		SET status = 'connected', email_account_id = $3, payload = '', code = '', cause = '', message = '', updated_at = now()
+		SET status = CASE WHEN hit.skip_existing THEN 'skipped' ELSE 'connected' END,
+		    email_account_id = $3, payload = '', cause = '', updated_at = now(),
+		    code = CASE WHEN hit.skip_existing THEN 'already_connected' ELSE '' END,
+		    message = CASE WHEN hit.skip_existing THEN 'Already in this workspace.' ELSE '' END
 		FROM hit, mailbox_imports i
 		WHERE r.import_id = hit.import_id AND r.line = hit.line AND i.id = r.import_id
-		RETURNING r.import_id, i.organization_id, i.created_by, i.on_existing, i.settings, r.line, r.email, r.mail_host, hit.payload`
+		RETURNING r.import_id, i.organization_id, i.created_by, i.on_existing, i.settings, r.line, r.email, r.mail_host,
+		          CASE WHEN hit.skip_existing THEN '' ELSE hit.payload END`
 	rows, err := r.DB.Query(ctx, query, orgID, email, accountID)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
@@ -768,7 +775,7 @@ func (r *mailboxImportRepository) PendingSignins(ctx context.Context, limit int)
 		FROM mailbox_import_rows r
 		JOIN mailbox_imports i ON i.id = r.import_id
 		JOIN email_accounts ea ON ea.organization_id = i.organization_id AND lower(ea.email) = lower(r.email)
-		WHERE r.status = 'needs_signin'
+		WHERE r.status = 'needs_signin' AND i.status <> 'cancelled'
 		LIMIT $1`
 	rows, err := r.DB.Query(ctx, query, limit)
 	if err != nil {

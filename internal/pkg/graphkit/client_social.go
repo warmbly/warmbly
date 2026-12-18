@@ -257,12 +257,17 @@ func (c *Client) WarmblyReceipt(ctx context.Context, externalID, connectionID, r
 		q.Set("action_id", *actionID)
 	}
 	var out struct {
-		Receipt *Action `json:"receipt"`
+		Receipt json.RawMessage `json:"receipt"`
 	}
 	if err := c.get(ctx, socialPath(externalID, "receipts", connectionID), q, &out); err != nil {
 		return nil, err
 	}
-	return out.Receipt, nil
+	// Only an explicit null confirms there is no unique match.
+	var receipt *Action
+	if err := json.Unmarshal(out.Receipt, &receipt); err != nil {
+		return nil, fmt.Errorf("graphkit: invalid action receipt: %w", err)
+	}
+	return receipt, nil
 }
 
 func (c *Client) ListActions(ctx context.Context, externalID string, f ActionFilter) (*Page[Action], error) {
@@ -274,6 +279,25 @@ func (c *Client) ListActions(ctx context.Context, externalID string, f ActionFil
 	}
 	var out Page[Action]
 	return ret(&out, c.get(ctx, socialPath(externalID, "actions"), q, &out))
+}
+
+// ActionByReference distinguishes a confirmed empty list from an ambiguous or incomplete response.
+func ActionByReference(ctx context.Context, api SocialAPI, externalID, ref string) (*Action, error) {
+	page, err := api.ListActions(ctx, externalID, ActionFilter{Reference: ref, Limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	if page == nil || page.Data == nil || page.Pagination.HasMore || len(page.Data) > 1 {
+		return nil, fmt.Errorf("graphkit: expected a unique action reference")
+	}
+	if len(page.Data) == 0 {
+		return nil, nil
+	}
+	a := &page.Data[0]
+	if a.ID == "" || a.AccountID == "" || a.Reference == nil || *a.Reference != ref {
+		return nil, fmt.Errorf("graphkit: invalid action for reference")
+	}
+	return a, nil
 }
 
 func (c *Client) CancelAction(ctx context.Context, externalID, id, key string) (*Action, error) {

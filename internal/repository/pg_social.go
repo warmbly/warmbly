@@ -121,8 +121,9 @@ type SocialRepository interface {
 	CampaignAction(ctx context.Context, step *models.SocialActionRow) (*models.SocialActionRow, error)
 	// ReserveAction writes the step's action row once and returns the row the step holds.
 	ReserveAction(ctx context.Context, source SocialSource, a *models.SocialActionRow) (*models.SocialActionRow, error)
-	CountActionAttempt(ctx context.Context, orgID, id uuid.UUID) (int, error)
-	FinishAction(ctx context.Context, orgID, id uuid.UUID, status string, skipReason, errorCode *string) (SocialActionResult, error)
+	BeginActionDispatch(ctx context.Context, source SocialSource, a *models.SocialActionRow, sender *models.SocialAccount) error
+	CountActionAttempt(ctx context.Context, a *models.SocialActionRow) (int, error)
+	FinishAction(ctx context.Context, orgID, id uuid.UUID, status string, skipReason, errorCode *string, observedAt *time.Time) (SocialActionResult, error)
 	ApplyActionUpdate(ctx context.Context, orgID uuid.UUID, u SocialActionUpdate) (SocialActionResult, error)
 	RepairActionContacts(ctx context.Context, orgID uuid.UUID, source SocialSource, limit int) ([]string, error)
 	// ActionsToStop are queued campaign actions, across workspaces, whose contact replied, opted out, was suppressed or left

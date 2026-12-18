@@ -51,6 +51,9 @@ const unknownStepRetry = time.Hour
 // actionTTL is how long a queued step may wait at GraphKit before it expires unsent.
 const actionTTL = 72 * time.Hour
 
+// Allow GraphKit's request and retries to finish before treating an empty lookup as final.
+const dispatchWindow = 3 * time.Minute
+
 // Skip reasons Warmbly records itself, before GraphKit is asked.
 const (
 	skipNoHandle       = "no_handle"
@@ -162,7 +165,7 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "this release cannot run the step yet", RetryAfter: unknownStepRetry}
 	}
 	ref := stepReference(req.CampaignID, req.ContactID, req.SequenceID)
-	row := &models.SocialActionRow{OrganizationID: req.OrganizationID, CampaignID: &req.CampaignID, ContactID: req.ContactID,
+	row := &models.SocialActionRow{ID: uuid.New(), OrganizationID: req.OrganizationID, CampaignID: &req.CampaignID, ContactID: req.ContactID,
 		SequenceID: &req.SequenceID, Channel: step.Channel, Type: step.Action, Status: models.SocialActionPending, Reference: ref}
 	ident, err := s.Repo.ContactIdentity(ctx, req.OrganizationID, req.ContactID, step.Channel)
 	if err != nil {
@@ -201,10 +204,30 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 		return settledOutcome(held, &step)
 	}
 	if row.SkipReason != nil {
-		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "waiting for the original social step", RetryAfter: noAccountRetry}
+		api, err = s.resolveAPI(ctx, req.OrganizationID)
 	}
-	if held.GraphKitConnectionID != api.source.ConnectionID {
+	if err != nil || held.GraphKitConnectionID != api.source.ConnectionID {
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the original GraphKit connection is unavailable", RetryAfter: noAccountRetry}
+	}
+	recovering := held.ID != row.ID || held.SenderAttachedAt != nil
+	if recovering {
+		if err := s.ready(ctx, req.OrganizationID); err != nil {
+			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the original GraphKit connection is unavailable", RetryAfter: noAccountRetry}
+		}
+		// A lost response can leave the original reservation pending even when GraphKit ran it.
+		act, err := graphkit.ActionByReference(ctx, api, ext(req.OrganizationID), ref)
+		if err != nil {
+			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not check the original social step", RetryAfter: socialBackoff(held.Attempts)}
+		}
+		if act != nil {
+			return s.confirmStep(ctx, held, &step, act, nil)
+		}
+		if held.SenderAttachedAt != nil && s.now().Before(held.UpdatedAt.Add(dispatchWindow)) {
+			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "GraphKit is still taking the step", RetryAfter: dispatchWindow}
+		}
+	}
+	if row.SkipReason != nil {
+		return s.finish(ctx, held, &step, models.SocialActionSkipped, row.SkipReason, nil)
 	}
 	accounts, err := s.channelAccounts(ctx, req.OrganizationID, req.CampaignID, step.Channel)
 	if err != nil {
@@ -227,45 +250,47 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	if spec.ConsentRequired {
 		in.Consent = &graphkit.ConsentInput{Basis: basis}
 	}
-	if err := s.ready(ctx, req.OrganizationID); err != nil {
-		return s.attemptFailed(ctx, held, &step, err)
+	if !recovering {
+		if err := s.ready(ctx, req.OrganizationID); err != nil {
+			return s.attemptFailed(ctx, held, &step, err)
+		}
 	}
 	// Nothing stale goes out: GraphKit drops the action if it has not run in actionTTL.
 	expires := s.now().Add(actionTTL)
 	in.ExpiresAt = &expires
-	var act *graphkit.Action
-	if held.Attempts > 0 || s.now().Sub(held.CreatedAt) > time.Minute {
-		// GraphKit forgets an Idempotency-Key after a day, so a step tried before is looked up first.
-		if act, err = actionByReference(ctx, api, req.OrganizationID, ref); err != nil {
-			return s.attemptFailed(ctx, held, &step, err)
-		}
+	if err := s.Repo.BeginActionDispatch(ctx, api.source, held, acct); err != nil {
+		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the social step or sender could not be confirmed", RetryAfter: socialBackoff(held.Attempts)}
 	}
-	if act == nil {
-		key := "wb:so:" + strings.TrimPrefix(ref, "wb:")
-		act, err = api.CreateAction(ctx, ext(req.OrganizationID), in, key)
-		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeIdempotencyConflict {
-			if act, err = actionByReference(ctx, api, req.OrganizationID, ref); err == nil && act == nil {
-				// The key is held by a request GraphKit has not finished; the step is read back next time.
-				return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "GraphKit is still taking the step", RetryAfter: socialBackoff(held.Attempts)}
-			}
+	key := "wb:so:" + strings.TrimPrefix(ref, "wb:")
+	act, err := api.CreateAction(ctx, ext(req.OrganizationID), in, key)
+	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeIdempotencyConflict {
+		if act, err = graphkit.ActionByReference(ctx, api, ext(req.OrganizationID), ref); err == nil && act == nil {
+			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "GraphKit is still taking the step", RetryAfter: socialBackoff(held.Attempts)}
 		}
 		if err != nil {
-			if ge, ok := graphkit.AsError(err); ok && !ge.Retryable() && ge.Status >= 400 && ge.Status < 500 {
-				return s.finish(ctx, held, &step, models.SocialActionFailed, nil, strp(ge.Code))
-			}
-			return s.attemptFailed(ctx, held, &step, err)
+			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not check the original social step", RetryAfter: socialBackoff(held.Attempts)}
 		}
 	}
-	if act == nil || act.Reference == nil || *act.Reference != ref || act.AccountID == "" {
+	if err != nil {
+		if ge, ok := graphkit.AsError(err); ok && !ge.Retryable() && ge.Status >= 400 && ge.Status < 500 {
+			return s.finish(ctx, held, &step, models.SocialActionFailed, nil, strp(ge.Code))
+		}
+		return s.attemptFailed(ctx, held, &step, err)
+	}
+	return s.confirmStep(ctx, held, &step, act, acct)
+}
+
+func (s *Service) confirmStep(ctx context.Context, held *models.SocialActionRow, step *models.SocialStep, act *graphkit.Action, acct *models.SocialAccount) models.SocialStepOutcome {
+	if act == nil || act.Reference == nil || *act.Reference != held.Reference || act.AccountID == "" {
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not confirm the queued step"}
 	}
-	stored, err := s.applyActionReceipt(ctx, req.OrganizationID, held.GraphKitConnectionID, act, false)
+	stored, err := s.applyActionReceipt(ctx, held.OrganizationID, held.GraphKitConnectionID, act, false)
 	if err != nil || stored == nil || stored.ID != held.ID {
 		// GraphKit holds the action under the step's key; the next pass reads it back.
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not record the queued step"}
 	}
-	if stored.Status != models.SocialActionQueued && stored.Status != models.SocialActionRunning || act.AccountID != acct.GraphKitID {
-		return settledOutcome(stored, &step)
+	if acct == nil || stored.Status != models.SocialActionQueued && stored.Status != models.SocialActionRunning || act.AccountID != acct.GraphKitID {
+		return settledOutcome(stored, step)
 	}
 	return models.SocialStepOutcome{State: models.SocialStepQueued, Reason: actionNoun(step.Channel, step.Action) + " queued from " + acct.DisplayName}
 }
@@ -399,8 +424,8 @@ func settledOutcome(a *models.SocialActionRow, step *models.SocialStep) models.S
 }
 
 func (s *Service) finish(ctx context.Context, a *models.SocialActionRow, step *models.SocialStep, status string, skip, code *string) models.SocialStepOutcome {
-	result, err := s.Repo.FinishAction(ctx, a.OrganizationID, a.ID, status, skip, code)
-	if err != nil || result.Action == nil {
+	result, err := s.Repo.FinishAction(ctx, a.OrganizationID, a.ID, status, skip, code, &a.UpdatedAt)
+	if err != nil || result.Action == nil || result.Action.Status == models.SocialActionPending {
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not record the step"}
 	}
 	return settledOutcome(result.Action, step)
@@ -409,7 +434,7 @@ func (s *Service) finish(ctx context.Context, a *models.SocialActionRow, step *m
 // attemptFailed counts a try GraphKit may take later and backs off. A refusal fails the step at the attempt cap;
 // an outage or a network failure only once the step is older than an action may live, so it never burns the cap.
 func (s *Service) attemptFailed(ctx context.Context, a *models.SocialActionRow, step *models.SocialStep, cause error) models.SocialStepOutcome {
-	n, err := s.Repo.CountActionAttempt(ctx, a.OrganizationID, a.ID)
+	n, err := s.Repo.CountActionAttempt(ctx, a)
 	if err != nil {
 		n = a.Attempts + 1
 	}
@@ -434,15 +459,6 @@ func socialBackoff(n int) time.Duration {
 		return time.Hour
 	}
 	return min(2*time.Minute<<n, time.Hour)
-}
-
-// actionByReference is the action GraphKit holds for the step, nil when it holds none.
-func actionByReference(ctx context.Context, api graphkit.API, orgID uuid.UUID, ref string) (*graphkit.Action, error) {
-	page, err := api.ListActions(ctx, ext(orgID), graphkit.ActionFilter{Reference: ref, Limit: 1})
-	if err != nil || len(page.Data) == 0 {
-		return nil, err
-	}
-	return &page.Data[0], nil
 }
 
 // pickAccount keeps a contact on the account bound to them, or one connected to them; new contacts go to the account
@@ -621,7 +637,7 @@ func (s *Service) stopActions(ctx context.Context, contactID *uuid.UUID) error {
 			}
 			continue
 		}
-		result, err := s.Repo.FinishAction(ctx, r.OrganizationID, r.ID, models.SocialActionCancelled, strp(r.Reason), nil)
+		result, err := s.Repo.FinishAction(ctx, r.OrganizationID, r.ID, models.SocialActionCancelled, strp(r.Reason), nil, nil)
 		if err != nil {
 			return err
 		}

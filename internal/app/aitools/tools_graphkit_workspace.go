@@ -16,6 +16,7 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/pkg/mcp"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 const graphKitEndpoint = "https://api.graphkit.com/mcp"
@@ -26,7 +27,7 @@ func RegisterGraphKitWorkspaceTools(r *Registry, svc *graphkitworkspace.Service)
 	}
 	client := mcp.NewSessionlessClient(90 * time.Second)
 	r.Register(Tool{
-		Name: "get_graphkit_connection", Description: "Check the two-way connection, any separate social link and your personal tools. Give the member connect_url to sign in once. For social accounts alone or a private server, use social_settings_url. If social_paused, check reason. For unavailable, ask the instance administrator to check GraphKit Workspace. Otherwise have the member check access in both apps. Use Check access again in Social accounts. A separate social link can also be unlinked there on request. Never ask for a password or key.",
+		Name: "get_graphkit_connection", Description: "Check the two-way connection, any separate social link and your personal tools. Offer connect_url to sign in once. For social accounts alone or a private server, use social_settings_url. If social_paused, check reason. For unavailable, ask the instance administrator to check GraphKit Workspace. Otherwise have the connecting member check access in both apps. If social_settings_url is present, offer Check access again in Social accounts or unlink a separate social link there on request. If absent, ask a member with Manage mailboxes and Manage billing to handle social setup or recovery. Never ask for a password or key.",
 		Risk: generation.RiskRead, RequiredAPIPerm: models.APIPermGraphKit, RequiredOrgPerm: models.PermUseIntegrations, Personal: true,
 		NeedsAPI: true, InputSchema: objectSchema(map[string]any{}),
 		Handler: func(ctx context.Context, inv Invocation, _ json.RawMessage) (string, error) {
@@ -85,23 +86,58 @@ func RegisterGraphKitWorkspaceTools(r *Registry, svc *graphkitworkspace.Service)
 	// Direct social API writes use the same member and upstream as their workspace connection.
 	if t, ok := r.Get("api_write"); ok {
 		t.DirectWrite = func(ctx context.Context, inv Invocation, args json.RawMessage) bool {
-			in, err := decodeArgs[struct{ Method, Path string }](args)
-			if err != nil || !strings.HasPrefix(in.Path, "/social/") {
+			in, err := decodeArgs[apiCall](args)
+			path := strings.TrimPrefix(strings.TrimSpace(in.Path), "/v1")
+			if err != nil || !inv.personal() || !strings.HasPrefix(path, "/social/") {
 				return false
 			}
 			cat, err := apicatalog.Default()
 			if err != nil {
 				return false
 			}
-			op, err := cat.Match(strings.ToUpper(in.Method), in.Path)
-			if err != nil || op.Kind != apicatalog.KindWrite || op.Blocked != "" || !strings.HasPrefix(op.Path, "/social/") {
+			op, err := cat.Match(in.Method, path)
+			if err != nil || op.Kind != apicatalog.KindWrite || op.Blocked != "" {
 				return false
 			}
-			row, err := svc.Repo.Get(ctx, inv.OrgID)
-			return err == nil && row != nil && row.Active && row.Social && row.UserID == inv.UserID
+			target, ok := socialWriteTarget(op, path, in.Body)
+			if !ok {
+				return false
+			}
+			paired, err := svc.Repo.PairedSocialTarget(ctx, inv.OrgID, inv.UserID, target)
+			return err == nil && paired
 		}
 		r.Register(t)
 	}
+}
+
+// Only account operations and their conversations or reconnect sessions inherit the paired grant.
+func socialWriteTarget(op *apicatalog.Operation, path string, body json.RawMessage) (repository.GraphKitSocialTarget, bool) {
+	var target repository.GraphKitSocialTarget
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	var err error
+	switch op.Key() {
+	case "PATCH /social/accounts/{id}", "DELETE /social/accounts/{id}", "POST /social/accounts/{id}/pause",
+		"POST /social/accounts/{id}/resume", "POST /social/accounts/{id}/resync":
+		target.AccountID, err = uuid.Parse(parts[2])
+	case "POST /social/conversations/{id}/messages", "POST /social/conversations/{id}/read":
+		target.ConversationID, err = uuid.Parse(parts[2])
+	case "DELETE /social/connections/{session}", "POST /social/connections/{session}/method", "POST /social/connections/{session}/resend":
+		target.SessionID = parts[2]
+	case "POST /social/connections", "POST /social/search":
+		in, decodeErr := decodeArgs[struct {
+			AccountID *uuid.UUID `json:"account_id"`
+		}](body)
+		if decodeErr != nil || in.AccountID == nil {
+			return target, false
+		}
+		target.AccountID = *in.AccountID
+		if op.Path == "/social/search" {
+			target.Channel = models.SocialLinkedIn
+		}
+	default:
+		return target, false
+	}
+	return target, err == nil
 }
 
 func graphKitToolAllowed(name string) bool {

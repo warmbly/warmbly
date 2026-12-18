@@ -109,17 +109,18 @@ Check `warmbly api /graphkit/connection` first. For the connecting
 member, `tools: true` means you can use GraphKit directly. A workspace-wide
 member credential needs GRAPHKIT and AI_AGENT. Use the existing connection
 when possible. If pairing is needed, offer the member `connect_url` once.
-For social accounts alone, including private installations, give them
-`social_settings_url`. Keep passwords, session codes and keys out of chat.
+For social accounts alone, including private installations, offer
+`social_settings_url` if present. If absent, ask a member with Manage
+mailboxes and Manage billing to handle setup or recovery.
+Keep passwords, session codes and keys out of chat.
 If `social_workspace_name` is present, a separate link already exists.
 Check `/social/status` with READ_SOCIAL and the member's Manage mailboxes
 permission. If `stale` is true, retry before relying on the saved result.
-Without those permissions, direct the member to Settings → Social accounts.
 For `social_paused`, check `reason`. If it is `unavailable`, ask the instance
 administrator to check whether GraphKit Workspace is enabled. Otherwise
-ask the connecting member to check access in both apps. Choose **Check
-access again** in Social accounts. If the member asks to unlink while
-access is paused, that option is available for a separate social link.
+ask the connecting member to check access in both apps. If the result
+includes `social_settings_url`, offer **Check access again** in Social
+accounts. A separate social link can also be unlinked there on request.
 
 ```bash
 warmbly api /ai/tools/find_graphkit_tools/call -X POST -f query=workspace_context

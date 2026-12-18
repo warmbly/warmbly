@@ -163,6 +163,31 @@ func (r GraphKitWorkspaces) Social(ctx context.Context, orgID uuid.UUID) (*Graph
 	return getGraphKitWorkspace(ctx, r.Pool, orgID, true)
 }
 
+type GraphKitSocialTarget struct {
+	AccountID, ConversationID uuid.UUID
+	SessionID, Channel        string
+}
+
+func (r GraphKitWorkspaces) PairedSocialTarget(ctx context.Context, orgID, userID uuid.UUID, target GraphKitSocialTarget) (bool, error) {
+	c, err := r.Get(ctx, orgID)
+	if err != nil || c == nil || !c.Active || !c.Social || c.UserID != userID {
+		return false, err
+	}
+	var paired bool
+	err = r.Pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM graphkit_workspace_connections c
+		JOIN social_accounts a ON a.organization_id=c.organization_id AND a.billing_mode='linked' AND a.removed_at IS NULL
+		WHERE c.organization_id=$1 AND c.kind='workspace' AND c.social_enabled AND c.connection_id=$2 AND c.grant_id=$3
+		  AND ($4='' OR a.channel=$4) AND (
+			a.id=NULLIF($5::uuid,'00000000-0000-0000-0000-000000000000') OR
+			EXISTS (SELECT 1 FROM social_conversations v WHERE v.organization_id=$1 AND v.id=NULLIF($6::uuid,'00000000-0000-0000-0000-000000000000')
+				AND v.social_account_id=a.id AND v.channel=a.channel) OR
+			EXISTS (SELECT 1 FROM social_connect_sessions s WHERE s.organization_id=$1 AND s.id=NULLIF($7,'')
+				AND s.kind='reconnect' AND s.account_id=a.id AND s.channel=a.channel)
+		  ))`, orgID, c.ConnectionID, c.GrantID, target.Channel, target.AccountID, target.ConversationID, target.SessionID).Scan(&paired)
+	return paired, err
+}
+
 func getGraphKitWorkspace(ctx context.Context, q graphKitReader, orgID uuid.UUID, social bool) (*GraphKitWorkspace, error) {
 	c := GraphKitWorkspace{GraphKitPlan: GraphKitPlan{OrgID: orgID}}
 	var member models.OrganizationMember

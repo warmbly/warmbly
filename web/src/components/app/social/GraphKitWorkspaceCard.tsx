@@ -49,7 +49,7 @@ export default function GraphKitWorkspaceCard({ className, children, onMailboxLi
                         <>
                             <p>{row.tools ? "Your agents can work in both apps without further approvals." : "Personal agent tools are available to the teammate who connected GraphKit."}</p>
                             {row.social && <p>Social accounts use your GraphKit plan.</p>}
-                            {row.mailboxes && <p>Choose GraphKit in Add mailboxes to import more.</p>}
+                            {row.mailboxes && connection.canManageMailboxes && <p>Choose GraphKit in Add mailboxes to import more.</p>}
                             {restore && <p>{canStart ? "Reconnect" : "Ask the connecting member to reconnect"} to restore {restoreSocial && restoreMailboxes ? "social accounts and mailboxes" : restoreSocial ? "social accounts" : "mailboxes"}.</p>}
                         </>
                     ) : !writable ? <p>This workspace is read-only.</p>

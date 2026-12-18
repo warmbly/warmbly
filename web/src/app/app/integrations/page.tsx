@@ -160,10 +160,12 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
     const graphKitItem = React.useMemo<StoreItem>(() => ({
         kind: "graphkit", key: "graphkit", name: "GraphKit", category: "ai",
         tagline: socialPaused
-            ? "Social access is paused. Check access in Social accounts."
+            ? graphKit.canManageMailboxes
+                ? "Social access is paused. Check access in Social accounts."
+                : "Social access is paused. Ask a member with Manage mailboxes to check access."
             : "Use social accounts, mailboxes and campaigns in both apps. Give your agents access to both workspaces.",
         connected: graphKitConnected,
-    }), [graphKitConnected, socialPaused]);
+    }), [graphKitConnected, socialPaused, graphKit.canManageMailboxes]);
     const allItems = React.useMemo(() => [graphKitItem, ...builtins, ...communityItems], [graphKitItem, builtins, communityItems]);
 
     const counts = React.useMemo(() => {
@@ -253,14 +255,18 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
                     <ArrowLeftIcon aria-hidden className="size-3.5" />
                     Integrations
                 </Link>
-                <ViewHeader title="GraphKit" description={graphKit.isEnabled && graphKit.data?.social_workspace_name
-                    ? "Manage your separate social connection in Social accounts. You can change it without affecting campaigns or mailboxes."
-                    : "Connect once to work across both apps. You can disconnect in Settings → Security → Authorized apps."} />
+                <ViewHeader title="GraphKit" description={!graphKit.canManageMailboxes
+                    ? "Ask a member with Manage mailboxes and Manage billing to set up or restore social accounts and mailboxes."
+                    : graphKit.isEnabled && graphKit.data?.social_workspace_name
+                        ? "Manage your separate social connection in Social accounts. You can change it without affecting campaigns or mailboxes."
+                        : "Connect once to work across both apps. You can disconnect in Settings → Security → Authorized apps."} />
                 <GraphKitWorkspaceCard />
-                <div className="flex flex-wrap gap-4 text-[13px] font-medium text-sky-700">
-                    <Link to="/app/settings/social" className="hover:underline">Social accounts</Link>
-                    <Link to="/app/emails" className="hover:underline">Mailboxes</Link>
-                </div>
+                {graphKit.canManageMailboxes && (
+                    <div className="flex flex-wrap gap-4 text-[13px] font-medium text-sky-700">
+                        <Link to="/app/settings/social" className="hover:underline">Social accounts</Link>
+                        <Link to="/app/emails" className="hover:underline">Mailboxes</Link>
+                    </div>
+                )}
             </div>
         );
     } else if (route.kind === "builtin") {
