@@ -2687,11 +2687,11 @@ An empty URL ("") turns forwarding off.`,
 						Long: `Connect a domain the workspace already owns at another registrar, so
 mailboxes can be bought on it. --method cloudflare has Warmbly write the
 records in a connected Cloudflare account (--cloudflare-account-id);
---method nameservers moves its DNS here; --method manual lists records to
-add at its current DNS provider.`,
+--method nameservers moves its DNS here. Adding records by hand at another
+DNS provider is no longer offered.`,
 						Method: http.MethodPost, Path: "/store/domains/connect", Idempotent: true,
 						Args:    []argSpec{{Name: "domain", Help: "The domain name, such as acme.com", Field: "domain"}},
-						Flag:    []flagSpec{{Name: "method", Help: "cloudflare, nameservers or manual"}, {Name: "cloudflare-account-id", Help: "For cloudflare: the Cloudflare account to use"}},
+						Flag:    []flagSpec{{Name: "method", Help: "cloudflare or nameservers"}, {Name: "cloudflare-account-id", Help: "For cloudflare: the Cloudflare account to use"}},
 						Example: "  $ warmbly store domains connect acme.com --method nameservers",
 						Table:   output.Table{Columns: domainColumns},
 					},

@@ -194,6 +194,15 @@ Sign out the session, change your password, and make sure 2FA is on. Signing out
 
 <Fold>
 
+## Authorized apps
+
+**Settings → Security → Authorized apps** lists the apps and agents you connected to the current workspace. Select an agent in the header to jump here. **Copy URL** gives you the address to paste into [GraphKit](./integrations.mdx#connect-warmbly-to-graphkit) or an [MCP client](../api/mcp.mdx#connect-from-the-dashboard). You still review and approve each connection.
+
+- **Stop launching** removes permission to launch and pause campaigns, if granted. The app keeps its other permissions.
+- **Revoke** ends all your connections to that app in this workspace. Other members and other workspaces keep their own access.
+
+Members who manage settings or API keys can review authorizations for the whole workspace under **Settings → OAuth apps → Authorized apps**.
+
 ## Deleting your account
 
 Delete your account from **Settings > Danger zone** in the dashboard, or from **Profile > Delete account** in the iOS app. Type your email address to confirm, then confirm it is you (see [Confirming sensitive changes](#confirming-sensitive-changes)).

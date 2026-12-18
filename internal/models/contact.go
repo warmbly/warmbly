@@ -533,6 +533,14 @@ type ContactSentEmailsResult struct {
 	Pagination Pagination         `json:"pagination"`
 }
 
+// ContactEmailLookup identifies one send. A nil allowlist permits all, an empty one permits none.
+type ContactEmailLookup struct {
+	ContactID        uuid.UUID
+	TaskID           uuid.UUID
+	AllowedAccounts  []uuid.UUID
+	AllowedCampaigns []uuid.UUID
+}
+
 // ContactTimelineEventType is a closed enum so the frontend can pick
 // the right icon / colour without parsing free text.
 type ContactTimelineEventType string

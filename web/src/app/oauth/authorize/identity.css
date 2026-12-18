@@ -1,0 +1,33 @@
+.oauth-identity {
+    position: relative;
+    isolation: isolate;
+    background-color: #e9f4f1;
+    color: #102e36;
+}
+
+.oauth-identity::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: url("/backdrops/lake-mist.webp") center 47% / cover no-repeat;
+    mask-image: linear-gradient(100deg, transparent 25%, #0009 85%, #000c);
+}
+
+.dark .oauth-identity {
+    background-color: #162d33;
+    color: #f3f9f8;
+}
+
+.dark .oauth-identity::before {
+    opacity: 0.4;
+}
+
+@media (min-width: 42rem) {
+    .oauth-identity::before {
+        top: auto;
+        height: min(65%, 350px);
+        background-position: 40% bottom;
+        mask-image: linear-gradient(transparent 12%, #0004 34%, black 57%);
+    }
+}

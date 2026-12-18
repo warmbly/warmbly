@@ -298,6 +298,12 @@ x-selfhost-env: &selfhost-env
   POSTHOG_KEY: ${POSTHOG_KEY:-}
   POSTHOG_HOST: ${POSTHOG_HOST:-}
   POSTHOG_ERROR_TRACKING: ${POSTHOG_ERROR_TRACKING:-}
+  # The backend's /ingest reverse proxy exists only when PostHog is on in one
+  # of these ways. The browser key is passed so a dashboard pointed at /ingest
+  # keeps working; the backend itself sends nothing with it.
+  WARMBLY_POSTHOG_KEY: ${WARMBLY_POSTHOG_KEY:-}
+  POSTHOG_PROXY_INGEST: ${POSTHOG_PROXY_INGEST:-}
+  POSTHOG_PROXY_ASSETS: ${POSTHOG_PROXY_ASSETS:-}
 
   # The other error-tracking backend. Either, both or neither.
   SENTRY_DSN: ${SENTRY_DSN:-}

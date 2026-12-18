@@ -13,6 +13,7 @@ const blogDates = new Map(
     .filter((file) => /\.mdx?$/.test(file))
     .flatMap((file) => {
       const frontmatter = readFileSync(new URL(file, blogDir), 'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? '';
+      /** @param {string} name */
       const field = (name) => frontmatter.match(new RegExp(`^${name}:\\s*['"]?(.+?)['"]?\\s*$`, 'm'))?.[1];
       const date = new Date(field('updatedDate') ?? field('pubDate') ?? NaN);
       return Number.isNaN(date.getTime()) ? [] : [[file.replace(/\.mdx?$/, ''), date.toISOString()]];

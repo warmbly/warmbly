@@ -3,18 +3,20 @@
 // pricing page and the agent-facing text files cannot disagree. Every line
 // follows docs/content/docs/guides/buy-mailboxes.mdx and social.mdx.
 
-/** USD per purchased mailbox per month by plan, Google or Microsoft alike (internal/app/instancesettings/store_retail.go). */
+/** First-year USD per purchased mailbox per month by plan, Google or Microsoft alike (internal/app/instancesettings/store_retail.go). */
 export const mailboxPrice = { standard: 3, agency: 2.8, agencyPro: 2.5 };
 /** The price on every plan but the agency ones; the illustrations use it. */
 export const MAILBOX_PRICE = mailboxPrice.standard;
+export const MAILBOX_INCREASE = 2;
 /** "$3" for whole dollars, "$2.50" otherwise. */
 export const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 /** "$2.50 to $3". */
 export const mailboxPriceRange = `${money(mailboxPrice.agencyPro)} to ${money(mailboxPrice.standard)}`;
 /** The three prices in one clause. */
-export const mailboxPriceLadder = `${money(mailboxPrice.standard)} a mailbox a month, ${money(mailboxPrice.agency)} on Agency and ${money(mailboxPrice.agencyPro)} on Agency Pro`;
+export const mailboxPriceLadder = `${money(mailboxPrice.standard)}/month each in year one (${money(mailboxPrice.agency)} on Agency and ${money(mailboxPrice.agencyPro)} on Agency Pro), then +${money(MAILBOX_INCREASE)}/month per mailbox`;
+export const mailboxRate = (base: number) => `${money(base)}/month each in year one, then ${money(base + MAILBOX_INCREASE)}/month`;
 /** A plan-card or comparison line about mailboxes sold in the app, which carries the two provider logos. */
-export const sellsMailboxes = (line: string) => /bought in the app|each a month/.test(line);
+export const sellsMailboxes = (line: string) => /bought in the app|month each in year one/.test(line);
 /** The most mailboxes one purchased domain holds. */
 export const MAILBOXES_PER_DOMAIN = 5;
 /** Extensions the domain search offers. */
@@ -47,10 +49,10 @@ export const channelList = `${channelNames.slice(0, -1).join(', ')} and ${channe
 // ---------------------------------------------------------------------------
 
 export const mailboxesSummary =
-  `Buy new sending domains and Google Workspace or Microsoft 365 mailboxes inside Warmbly, or put new mailboxes on a domain you already own. Warmbly registers the domain, publishes its mail records, creates the mailboxes and connects them to your workspace with warmup on. Mailboxes are ${mailboxPriceLadder}, and domains are sold at cost.`;
+  `Buy new sending domains and Google Workspace or Microsoft 365 mailboxes inside Warmbly, or put new mailboxes on a domain you already own. Warmbly registers the domain, publishes its mail records, creates the mailboxes and connects them to your workspace with warmup on. Mailboxes are ${mailboxPriceLadder}. Domains are sold at cost.`;
 
 export const mailboxFacts: [string, string][] = [
-  ['Mailbox price', `${mailboxPriceLadder}, Google Workspace or Microsoft 365 alike. A client workspace of an agency pays its agency's rate. The first month is paid with the order, then monthly.`],
+  ['Mailbox price', `${mailboxPriceLadder}. Google Workspace and Microsoft 365 cost the same. A client workspace of an agency pays its agency's rate. The first month is paid with the order, then monthly.`],
   ['Domain price', 'At cost: the registry price shown in search, with what it renews at shown before you pay. Premium names are not offered.'],
   ['Extensions', `${DOMAIN_EXTENSIONS.join(', ')}. Search is limited to extensions with a good reputation for mail.`],
   ['Per domain', `Up to ${MAILBOXES_PER_DOMAIN} mailboxes, on one provider. To have both Google and Microsoft mailboxes, buy them on separate domains.`],
@@ -89,13 +91,13 @@ export const ownDomainMethods: { title: string; you: string; warmbly: string }[]
 ];
 
 export const mailboxesFaq: [string, string][] = [
-  ['Can I buy cold email mailboxes and domains inside Warmbly?', `Yes. On Mailboxes, open Add and choose Buy new mailboxes. Search for a domain, set the people the mailboxes send as, and pay. Warmbly registers the domain, publishes its MX, SPF, DKIM and DMARC records, creates Google Workspace or Microsoft 365 mailboxes and connects them to your workspace with warmup on. Mailboxes are ${mailboxPriceLadder}, and domains are sold at cost.`],
+  ['Can I buy cold email mailboxes and domains inside Warmbly?', `Yes. On Mailboxes, open Add and choose Buy new mailboxes. Search for a domain, set the people the mailboxes send as, and pay. Warmbly registers the domain, publishes its MX, SPF, DKIM and DMARC records, creates Google Workspace or Microsoft 365 mailboxes and connects them to your workspace with warmup on. Mailboxes are ${mailboxPriceLadder}. Domains are sold at cost.`],
   ['How long until the new mailboxes are ready?', 'Registering the domain and publishing its records usually takes a few minutes. Creating the mailboxes at Google or Microsoft can take from a few hours to a couple of days. The order page shows each step live, nothing is needed from you meanwhile, and you get a notification when the order is ready.'],
   ['Can I send cold email from a new mailbox straight away?', 'It should warm first. Warmup is turned on for each new mailbox, and a new mailbox should warm for a few weeks before it carries cold campaigns. With the default ramp-up it then starts cold sending at five a day and earns more as real recipients reply, up to the mailbox’s daily cap of 50. No starting volume guarantees inbox placement.'],
   ['How many domains and mailboxes should I buy?', 'Two or three domains per brand rather than one, with about three mailboxes on each. Cold outreach is safer spread across many mailboxes sending a modest amount each, and separate domains mean a problem with one does not stop the others. Keep your main company domain out of cold outreach. Neither the number of domains nor how they are named guarantees inbox placement.'],
   ['Can I use a domain I already own?', 'Yes. The domain stays registered where it is and nothing is charged for it. Connect it by letting Warmbly add the records in your Cloudflare zone, by changing its nameservers, or by adding the DNS records yourself, then buy mailboxes on it as you would on a new domain.'],
   ['Am I locked in to Warmbly for the domain?', 'No. Choose Transfer out on the domain to unlock it and get its transfer authorization code, then start the transfer at the registrar you are moving to. Moving the registration does not move the mailboxes, so copy the mail records first or cancel the mailboxes before you move it.'],
-  ['How are purchased mailboxes billed?', `The first month is paid when you buy. After that every purchased mailbox in the workspace is billed together once a month, on one billing day, at the price on your plan (${mailboxPriceLadder}), from the workspace balance, with your saved card covering any shortfall. Domains renew yearly, charged 30 days before they expire after a notice 37 days ahead, and auto-renew can be turned off per domain.`],
+  ['How are purchased mailboxes billed?', `You pay for the first month at checkout. Mailboxes cost ${mailboxPriceLadder}. The increase applies once, at the first renewal on or after each mailbox’s first anniversary. Warmbly bills them together monthly from your workspace balance. Your saved card covers any shortfall. Domains renew yearly, charged 30 days before they expire after a notice 37 days ahead, and auto-renew can be turned off per domain.`],
   ['What happens to purchased mailboxes if my plan ends?', 'They stay yours and keep billing. Reading and replying keep working for the whole workspace, and campaign sending and warmup on them pause until a plan is active again.'],
   ['Can I buy mailboxes through the API or the CLI?', 'Yes. Search, quotes, orders, domains, DNS records and mailboxes are all in the API behind the READ_STORE and MANAGE_STORE permissions, and the warmbly CLI has the same store under warmbly store. Buying by API spends the workspace balance like buying in the dashboard.'],
   ['Does this work on a self-hosted instance?', 'Yes, once the operator adds a GraphKit API key in the admin panel or the environment. The operator sets the mailbox price and any markup on domains, and decides whether workspaces pay.'],

@@ -29,8 +29,9 @@ const MinBalance models.Micro = 10_000
 
 // Top-up and automatic reload bounds, in micro-dollars.
 const (
-	TopUpMin models.Micro = 5 * models.MicroPerUSD
-	TopUpMax models.Micro = 5_000 * models.MicroPerUSD
+	TopUpMin      models.Micro = 5 * models.MicroPerUSD
+	TopUpMax      models.Micro = 5_000 * models.MicroPerUSD
+	AutoReloadMin models.Micro = 10 * models.MicroPerUSD
 
 	ReloadThresholdMin    models.Micro = 10_000
 	ReloadThresholdMax    models.Micro = 1_000 * models.MicroPerUSD

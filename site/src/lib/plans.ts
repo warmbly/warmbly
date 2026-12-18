@@ -2,10 +2,10 @@
 // its structured data and the markdown copies for agents cannot disagree.
 // Prices and volumes mirror web/src/lib/plans.ts.
 
-import { mailboxPrice, money, socialLine, socialPrice } from './addons';
+import { mailboxPrice, mailboxPriceLadder, mailboxRate, money, socialLine, socialPrice } from './addons';
 
 // What a mailbox bought in the app costs a month on each plan tier.
-const boxes = (n: number) => `Mailboxes bought in the app at ${money(n)} each a month`;
+const boxes = (n: number) => `Mailboxes bought in the app at ${mailboxRate(n)}`;
 
 export interface Plan {
   name: string;
@@ -45,7 +45,7 @@ export const matrix: { group: string; rows: string[][] }[] = [
       ['Cold emails a day', '150', '3,000', '15,000', '15,000+'],
       ['Mailboxes', 'Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'],
       ['Contacts', 'Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'],
-      ['Mailboxes bought in the app', ...Array(4).fill(`${money(mailboxPrice.standard)} each a month`)],
+      ['Mailboxes bought in the app', ...Array(4).fill(mailboxRate(mailboxPrice.standard))],
       ['Limit per mailbox', '50 a day, adjustable', '50 a day, adjustable', '50 a day, adjustable', '50 a day, adjustable'],
       ['A sign-in address no other customer uses', N, N, Y, Y],
     ],
@@ -120,7 +120,7 @@ export const pricingFaq: [string, string][] = [
   ['Is warmup charged separately?', 'No. Warmup is unlimited on every paid plan and runs in the Regular pool. The Premium pool is an optional add-on, priced by how many of your mailboxes may hold a slot.'],
   ['What is the Premium pool?', 'A separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar. You choose a number of slots, from 250 for $149 a month, and Warmbly fills them with your mailboxes that qualify, while the rest keep warming in the Regular pool. Business includes 250 slots and Agency Pro 1,000. Like any warmup, it does not guarantee where your mail lands.'],
   ['Is LinkedIn and social outreach included?', 'It’s an add-on. Each connected LinkedIn, Instagram, WhatsApp, Telegram or Facebook account is $49 a month, $32 on Agency and $19 on Agency Pro, and its steps run in the same campaigns as your email. LinkedIn lead search is included with every LinkedIn account.'],
-  ['Can I buy mailboxes and domains from Warmbly?', 'Yes, on any paid plan. Google Workspace or Microsoft 365 mailboxes are $3 each a month, $2.80 on Agency and $2.50 on Agency Pro, and domains are sold at cost. Warmbly registers the domain, publishes its mail records, creates the mailboxes and connects them with warmup on. They are billed monthly from your workspace balance, apart from your plan.'],
+  ['Can I buy mailboxes and domains from Warmbly?', `Yes, on any paid plan. Google Workspace or Microsoft 365 mailboxes are ${mailboxPriceLadder}. Domains are sold at cost. Warmbly registers the domain, publishes its mail records, creates the mailboxes and connects them with warmup on. They are billed monthly from your workspace balance, apart from your plan.`],
   ['Is there really no mailbox limit?', 'Mailboxes are unlimited on every paid plan under fair use: one mailbox for every email a day your plan includes, so Grow holds 3,000 and Business 15,000. If you need more, ask from the connect dialog and we usually answer within a business day. Contacts are unlimited too, under fair use of up to 1,000,000 per workspace.'],
   ['Is there a free trial?', 'Yes. A new workspace gets 14 days free with no card: two mailboxes warming in the free pool, 20 cold emails a day, the unified inbox and campaigns. Each owner gets one trial, on their first workspace. After it, connecting and warming mailboxes needs a paid plan, from $29 a month, and nothing you set up is deleted. Workspaces that already had the free plan keep it.'],
   ['Can I pay for warmup only?', 'Not any more. The Warmup plan is no longer sold, and workspaces already on it keep it while they stay subscribed. Every paid plan includes unlimited warmup in the Regular pool.'],

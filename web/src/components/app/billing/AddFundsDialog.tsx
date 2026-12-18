@@ -23,7 +23,7 @@ import { EASE, PRESS_SPRING } from "@/lib/buy/motion";
 import { MAX_TOP_UP_USD, TOP_UP_FEE_LABEL, fmtUsd, fmtUsdTrim, roundCents, topUpCharge } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { RELOAD_FAILURE_COPY, expiresSoon, fmtClock, fmtDay, paymentMethodExpiry, paymentMethodLabel } from "./balanceModel";
-import { DEFAULT_FUND_USD, FUND_STEP_USD, RELOAD_THRESHOLD_MIN_USD, clampFund, lastsDays, lastsLabel, type FundsPolicy } from "./funds";
+import { AUTO_TOP_UP_MIN_USD, DEFAULT_FUND_USD, FUND_STEP_USD, RELOAD_THRESHOLD_MIN_USD, clampFund, lastsDays, lastsLabel, type FundsPolicy } from "./funds";
 
 export type FundsTab = "once" | "auto";
 export type FundsMode = "funds" | "card";
@@ -417,13 +417,13 @@ function AutoTopUp({
     const addCard = useAddPaymentMethod();
     const card = useCard(b);
     const ar = b.auto_reload;
-    const minUsd = policy.minUsd;
-    const bundle = Math.ceil(b.burn?.mailboxes_monthly_usd ?? 0);
+    const minUsd = Math.max(policy.minUsd, AUTO_TOP_UP_MIN_USD);
+    const bundle = b.burn?.mailboxes_monthly_usd ?? 0;
     // Turned on for the first time: the server's saved defaults, or the store's larger amounts where it is on.
-    const fresh = !ar?.enabled && policy.store;
+    const fresh = !ar?.enabled && !ar?.failure_code && policy.store;
     const [enabled, setEnabled] = React.useState(ar?.enabled ?? true);
-    const [threshold, setThreshold] = React.useState(() => (fresh ? Math.max(minUsd, bundle) : (ar?.threshold_usd ?? 5)));
-    const [amount, setAmount] = React.useState(() => (fresh ? DEFAULT_FUND_USD : (ar?.amount_usd ?? policy.defaultUsd)));
+    const [threshold, setThreshold] = React.useState(() => (fresh ? Math.min(THRESHOLD_MAX, bundle || minUsd) : (ar?.threshold_usd ?? 5)));
+    const [amount, setAmount] = React.useState(() => (fresh ? (bundle > 0 ? minUsd : DEFAULT_FUND_USD) : (ar?.amount_usd ?? policy.defaultUsd)));
     const [limit, setLimit] = React.useState(() => (fresh ? Math.max(ar?.monthly_limit_usd ?? 0, DEFAULT_FUND_USD * 5) : (ar?.monthly_limit_usd ?? 250)));
     const [error, setError] = React.useState<string | null>(null);
     const [saving, setSaving] = React.useState(false);
@@ -439,8 +439,6 @@ function AutoTopUp({
           ? `Use at least ${fmtUsd(RELOAD_THRESHOLD_MIN_USD)} for the balance it tops up at.`
           : enabled && amount < minUsd
           ? `Add at least ${fmtUsdTrim(minUsd)} each time.`
-          : enabled && amount <= threshold
-          ? "Add more than the balance it tops up at."
           : enabled && limit < amount
             ? "The monthly limit has to cover at least one top-up."
             : needsCard && card.entering && !card.state.complete
@@ -450,7 +448,9 @@ function AutoTopUp({
     const submit = async () => {
         if (busy || reason) return;
         setError(null);
-        const patch = { enabled, threshold_usd: threshold, amount_usd: amount, monthly_limit_usd: limit };
+        const patch = enabled || !ar
+            ? { enabled, threshold_usd: threshold, amount_usd: amount, monthly_limit_usd: limit }
+            : { enabled, threshold_usd: ar.threshold_usd, amount_usd: ar.amount_usd, monthly_limit_usd: ar.monthly_limit_usd };
         if (needsCard && !card.inline) {
             try {
                 sessionStorage.setItem(RESUME_AUTO_RELOAD_KEY, JSON.stringify(patch));
@@ -492,24 +492,28 @@ function AutoTopUp({
             <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
                     <p className="text-[12.5px] font-medium text-slate-900">Keep the balance topped up</p>
-                    <p className="mt-0.5 text-[11.5px] text-slate-500 leading-relaxed">Adds money on its own when the balance runs low, so mailboxes and AI never pause.</p>
+                    <p className="mt-0.5 text-[11.5px] text-slate-500 leading-relaxed">
+                        {ar?.store_managed
+                            ? "The trigger follows your mailbox bill and uses only money you added. Saving your own settings stops automatic adjustments."
+                            : "When your balance falls below the trigger, we add the larger of the minimum and the shortfall, within your monthly limit."}
+                    </p>
                 </div>
                 <Toggle value={enabled} onChange={setEnabled} ariaLabel="Auto top-up" />
             </div>
             <div className={cn("mt-4 grid grid-cols-2 gap-x-3 gap-y-3 transition-opacity", !enabled && "opacity-50")}>
                 <AmountField id="auto-threshold" label="When balance drops below" value={threshold} onChange={setThreshold} min={RELOAD_THRESHOLD_MIN_USD} max={THRESHOLD_MAX} cents disabled={!enabled} />
-                <AmountField id="auto-amount" label="Add" value={amount} onChange={setAmount} min={minUsd} max={MAX_TOP_UP_USD} disabled={!enabled} />
+                <AmountField id="auto-amount" label="Minimum to add" value={amount} onChange={setAmount} min={minUsd} max={MAX_TOP_UP_USD} disabled={!enabled} />
                 <div className="col-span-2">
                     <AmountField id="auto-limit" label="At most a month" value={limit} onChange={setLimit} min={Math.max(minUsd, amount)} max={LIMIT_MAX} disabled={!enabled} />
                 </div>
             </div>
             {enabled && amount > 0 && (
                 <p className="mt-2 text-[11px] text-slate-400 tabular-nums">
-                    {TOP_UP_FEE_LABEL} {fmtUsd(charge.feeUsd)} · Charged {fmtUsd(charge.totalUsd)} each top-up
+                    Adding {fmtUsdTrim(amount)} costs {fmtUsd(charge.totalUsd)} with the 3% processing fee.
                 </p>
             )}
             {bundle > 0 && enabled && (
-                <p className="mt-2 text-[11px] text-slate-400">Next month&apos;s mailboxes come to {fmtUsdTrim(bundle)}, so a threshold at or above it keeps them paid from the balance.</p>
+                <p className="mt-2 text-[11px] text-slate-500">Next month&apos;s mailboxes cost {fmtUsdTrim(bundle)}. You have {fmtUsd(b.purchased_usd)} in added funds.</p>
             )}
             {needsCard && (
                 <div className="mt-4">

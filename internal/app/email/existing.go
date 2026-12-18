@@ -64,36 +64,38 @@ func oauthMailHost(provider models.InboxProvider, email string) string {
 	return ""
 }
 
-// ConnectDelegated stores a mailbox reached through an administrator's grant
-// and puts it to work like any other connect. The caller has already proved a
-// token can be minted for it.
-func (s *emailService) ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, *errx.Error) {
+// ConnectDelegated reports whether the proven grant was applied to an existing mailbox.
+func (s *emailService) ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
 	ctx, cancel := detach(ctx, connectBudget)
 	defer cancel()
 	if orgID == nil {
-		return nil, errx.ErrNoOrganization
+		return nil, false, errx.ErrNoOrganization
 	}
 	if strings.TrimSpace(data.Name) == "" {
 		data.Name = deriveNameFromEmail(data.Email)
 	}
 	ref, xerr := s.emailRepository.FindInOrganization(ctx, *orgID, data.Email)
 	if xerr != nil {
-		return nil, xerr
+		return nil, false, xerr
 	}
 	if ref != nil {
-		return s.adoptDelegated(ctx, *orgID, ref, data)
+		if data.SkipExisting {
+			return nil, false, errx.ErrEmailOnboardAlreadyExists
+		}
+		acc, xerr := s.adoptDelegated(ctx, *orgID, ref, data)
+		return acc, true, xerr
 	}
 	var allowance *models.MailboxAllowance
 	if !data.Purchased {
 		allowance, xerr = s.guardInboxLimit(ctx, orgID)
 		if xerr != nil {
-			return nil, xerr
+			return nil, false, xerr
 		}
 	}
 	data.OrganizationID, data.Allowance = orgID, allowance
 	acc, xerr := s.emailRepository.NewDelegatedAccount(ctx, userID, data)
 	if xerr != nil {
-		return nil, xerr
+		return nil, false, xerr
 	}
 	ctx, cancelAfter := afterSave(ctx)
 	defer cancelAfter()
@@ -107,7 +109,7 @@ func (s *emailService) ConnectDelegated(ctx context.Context, userID string, orgI
 	s.dispatchAccountConnected(ctx, orgID, acc)
 	s.resolveImportSignin(ctx, *orgID, acc)
 	s.loadAccountBestEffort(ctx, acc.ID)
-	return acc, nil
+	return acc, false, nil
 }
 
 // ReactivateDelegated puts a delegated mailbox back to work once its grant mints tokens again.

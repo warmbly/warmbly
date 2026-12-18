@@ -199,7 +199,7 @@ func adminDomainView(d *models.StoreDomain, names map[uuid.UUID]string) AdminDom
 
 func adminMailboxView(m *models.StoreMailbox, names map[uuid.UUID]string) AdminMailbox {
 	return AdminMailbox{ID: m.ID, OrganizationID: m.OrganizationID, OrganizationName: names[m.OrganizationID], DomainID: m.DomainID,
-		Email: m.Email, Provider: m.Provider, Status: m.Status, IsAdmin: m.IsAdmin, MonthlyMicros: int64(m.MonthlyRetailMicros),
+		Email: m.Email, Provider: m.Provider, Status: m.Status, IsAdmin: m.IsAdmin, MonthlyMicros: int64(m.RenewalMicros()),
 		PaidThrough: m.PaidThrough, CancelsAt: m.CancelsAt, EmailAccountID: m.EmailAccountID, ConnectMethod: m.ConnectMethod,
 		ConnectState: m.ConnectState, ConnectError: m.ConnectError, ConnectAttempts: m.ConnectAttempts,
 		BillingFailures: m.BillingFailures, PendingCharge: m.PendingChargeKey != nil, UpstreamID: m.GraphKitMailboxID,
@@ -961,7 +961,7 @@ func (s *Service) AdminEconomics(ctx context.Context) (*Economics, error) {
 	}
 	r := s.retail(ctx)
 	out := &Economics{Currency: p.Currency, UpdatedAt: p.UpdatedAt, Mailboxes: []MailboxEconomics{}, Domains: []DomainEconomics{}}
-	wholesale := map[string]int64{}
+	wholesale := map[string]graphkit.MailboxPrice{}
 	for _, m := range p.Mailboxes {
 		e := MailboxEconomics{Provider: m.Provider, WholesaleMonthlyMicros: m.MonthlyMicros, RetailMonthlyMicros: r.MailboxMonthly()}
 		e.MarginMicros = e.RetailMonthlyMicros - e.WholesaleMonthlyMicros
@@ -974,13 +974,14 @@ func (s *Service) AdminEconomics(ctx context.Context) (*Economics, error) {
 				e.LiveCount = l.Count
 			}
 		}
-		wholesale[m.Provider] = m.MonthlyMicros
+		wholesale[m.Provider] = m
 		out.Mailboxes = append(out.Mailboxes, e)
 	}
 	for _, l := range live {
 		out.Totals.LiveMailboxes += l.Count
 		out.Totals.MonthlyRetailMicros += int64(l.MonthlyMicros)
-		out.Totals.MonthlyWholesaleMicros += int64(l.Count) * wholesale[l.Provider]
+		price := wholesale[l.Provider]
+		out.Totals.MonthlyWholesaleMicros += int64(l.Count)*price.MonthlyMicros + int64(l.AfterFirstYear)*price.AfterFirstYearIncreaseMicros
 	}
 	out.Totals.MonthlyMarginMicros = out.Totals.MonthlyRetailMicros - out.Totals.MonthlyWholesaleMicros
 	for _, d := range p.Domains {

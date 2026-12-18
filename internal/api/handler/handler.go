@@ -143,7 +143,10 @@ type Handler struct {
 	// actually holds the configured flows.
 	MailDelivers   bool
 	PasskeysUsable bool
-	MailTransport  string
+	// PostHogProxyEnabled registers the /ingest reverse proxy. Off unless
+	// PostHogProxyConfigured says this instance uses PostHog.
+	PostHogProxyEnabled bool
+	MailTransport       string
 	// MailTransportRef backs the admin mail diagnostics, which need Preflight
 	// and so cannot go through the EmailNotificationService interface.
 	MailTransportRef *notify.Transport
