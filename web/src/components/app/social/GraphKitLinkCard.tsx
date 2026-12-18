@@ -9,11 +9,11 @@ import { socialErrorMessage } from "@/lib/social/errors";
 import { cn } from "@/lib/utils";
 import { fmtDay } from "./parts";
 import GraphKitWorkspaceCard from "./GraphKitWorkspaceCard";
-import { useGraphKitConnection } from "@/lib/api/hooks/app/social/useGraphKitConnection";
+import { useGraphKitConnectionStatus } from "@/lib/api/hooks/app/social/useGraphKitConnection";
 
 export default function GraphKitLinkCard({ status, completing, className }: { status: SocialStatus; completing: boolean; className?: string }) {
     const confirm = useConfirm();
-    const workspace = useGraphKitConnection();
+    const workspace = useGraphKitConnectionStatus();
     const canBill = usePermission("MANAGE_BILLING");
     const { writable } = useWorkspaceWritable();
     const start = useStartSocialLink();
@@ -30,28 +30,31 @@ export default function GraphKitLinkCard({ status, completing, className }: { st
 
     const doUnlink = () =>
         confirm.show(
-            `Unlink ${status.linked_workspace?.name ?? "your GraphKit workspace"}? Its social accounts leave this workspace and stop running here. They stay in GraphKit.`,
+            `Unlink ${status.linked_workspace?.name ?? workspace.socialWorkspaceName ?? "your GraphKit workspace"}? Its social accounts leave this workspace and stop running here. They stay in GraphKit.`,
             async () => {
                 try {
                     await unlink.mutateAsync();
-                    toast.success("GraphKit workspace unlinked.");
+                    toast.success("Social accounts unlinked. They’re still available in GraphKit.");
                 } catch (e) {
                     toast.error(socialErrorMessage(e));
+                    throw e;
                 }
             },
             undefined,
-            { title: "Unlink GraphKit", confirmLabel: "Unlink", tone: "danger" },
+            { title: "Unlink social accounts", confirmLabel: "Unlink", tone: "danger" },
         );
 
-    if (workspace.data?.social && linked) {
+    if ((workspace.data?.social && linked) || (!status.available && workspace.socialWorkspaceName)) {
         return (
             <GraphKitWorkspaceCard className={className}>
-                {canBill && writable && (
-                    <button type="button" onClick={doUnlink} disabled={unlink.isPending}
+                {canBill && writable ? (
+                    <button type="button" onClick={doUnlink} disabled={unlink.isPending || completing}
                         className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-slate-200 px-3 text-[12px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60">
                         {unlink.isPending ? <Loader2Icon className="size-3 motion-safe:animate-spin" /> : <UnlinkIcon className="size-3" />}
                         Unlink social accounts
                     </button>
+                ) : (
+                    <p className="text-[12px] text-slate-500">{writable ? "Unlinking requires Manage billing." : "This workspace is read-only."}</p>
                 )}
             </GraphKitWorkspaceCard>
         );
@@ -94,12 +97,12 @@ export default function GraphKitLinkCard({ status, completing, className }: { st
                         <button
                             type="button"
                             onClick={doUnlink}
-                            disabled={!writable || !canBill || unlink.isPending}
+                            disabled={!writable || !canBill || unlink.isPending || completing}
                             title={canBill ? undefined : "Unlinking needs the Manage billing permission."}
                             className="h-7 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0"
                         >
                             {unlink.isPending ? <Loader2Icon className="w-3 h-3 animate-spin" /> : <UnlinkIcon className="w-3 h-3" />}
-                            Unlink
+                            Unlink social accounts
                         </button>
                     ) : (
                         <button

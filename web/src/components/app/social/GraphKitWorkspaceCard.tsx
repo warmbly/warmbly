@@ -20,6 +20,7 @@ export default function GraphKitWorkspaceCard({ className, children, onMailboxLi
     const connection = useGraphKitConnection(onMailboxLink);
     const { writable } = useWorkspaceWritable();
     const row = connection.data;
+    const privateSocial = !!children && row?.social_workspace_name && !row.connected && row.reason === "public_https_required";
     const restoreSocial = row?.can_link_social && !row.social;
     const restoreMailboxes = row?.can_link_mailboxes && !row.mailboxes;
     const restore = row?.connected && (restoreSocial || restoreMailboxes);
@@ -32,7 +33,7 @@ export default function GraphKitWorkspaceCard({ className, children, onMailboxLi
             <DashboardImage src="/logos/vendors/graphkit.svg" alt="" className="size-8 shrink-0" />
             <div className="min-w-0 flex-1 basis-52 text-[12px] leading-relaxed text-slate-600 [overflow-wrap:anywhere]" aria-live="polite">
                 <h3 className="text-[13px] font-semibold text-slate-900">
-                    {!row || connection.isError ? "GraphKit" : row.connected ? <>Connected to <bdi>{row.workspace_name}</bdi></> : "Connect your GraphKit workspace"}
+                    {!row || connection.isError ? "GraphKit" : row.connected ? <>Connected to <bdi>{row.workspace_name}</bdi></> : privateSocial ? "GraphKit social accounts" : "Connect your GraphKit workspace"}
                 </h3>
                 {connection.isError ? <p role="alert">Couldn’t check your GraphKit connection.</p>
                     : pending ? <p>Finish connecting in the GraphKit tab. This page will refresh automatically.</p>
@@ -45,10 +46,13 @@ export default function GraphKitWorkspaceCard({ className, children, onMailboxLi
                             {restore && <p>{canStart ? "Reconnect" : "Ask the connecting member to reconnect"} to restore {restoreSocial && restoreMailboxes ? "social accounts and mailboxes" : restoreSocial ? "social accounts" : "mailboxes"}.</p>}
                         </>
                     ) : !writable ? <p>This workspace is read-only.</p>
+                    : privateSocial ? null
                     : row.reason ? <p>{reasons[row.reason]}</p>
                     : <p>Connect once for campaigns{row.can_link_social && ", social accounts"}{row.can_link_mailboxes && " and mailboxes"}. Agents can make changes directly. No instance API key needed.</p>}
                 {row && !connection.isError && !pending && !row.can_link_social && (
-                    row.social_only ? <p>Social accounts are linked separately to <bdi>{row.social_workspace_name}</bdi>.</p> : <p>Your existing social setup stays in place.</p>
+                    row.social_only ? <p>Social accounts are linked separately to <bdi>{row.social_workspace_name}</bdi>.</p>
+                        : row.social_workspace_name ? <p>Social access to <bdi>{row.social_workspace_name}</bdi> is paused.</p>
+                        : <p>Your existing social setup stays in place.</p>
                 )}
                 {row && !connection.isError && !pending && !row.can_link_mailboxes && <p>Your separate GraphKit mailbox link stays in place.</p>}
             </div>

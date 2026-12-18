@@ -85,6 +85,10 @@ member credential needs GRAPHKIT and AI_AGENT. Use the existing connection
 when possible. If pairing is needed, offer the member `connect_url` once.
 For social accounts alone, including private installations, give them
 `social_settings_url`. Keep passwords, session codes and keys out of chat.
+If `social_workspace_name` is present, a separate link already exists.
+Check `/social/status` before using it. If access is paused, help the
+member restore permissions and choose **Check access again** in Social
+accounts. Only unlink when they ask.
 
 ```bash
 warmblyctl api post --data '{"query":"workspace_context"}' /ai/tools/find_graphkit_tools/call

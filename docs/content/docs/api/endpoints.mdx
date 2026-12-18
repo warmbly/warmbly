@@ -137,7 +137,9 @@ Use [Connect GraphKit](../guides/integrations.mdx#connect-warmbly-to-graphkit) t
 | POST | `/graphkit/social-link/complete` | Same dashboard member and workspace |
 | GET, PUT | `/graphkit/workspace` | Server exchange for the built-in GraphKit Workspace OAuth client only |
 
-`GET /graphkit/connection` returns `connected`, the workspace name and ID when paired, and `tools`, `social` and `mailboxes` for that connection. A separate social-only grant has `social_only` and `social_workspace_name`. If `can_connect` is true, open `connect_url` in a browser. Otherwise check `reason` and, for social accounts, `can_link_social_only` and `social_settings_url`. These calls require workspace-wide access.
+`GET /graphkit/connection` returns `connected`, the workspace name and ID when paired, and `tools`, `social` and `mailboxes` for that connection. For a separate social connection, `social_only` reports whether Warmbly currently allows access. `social_workspace_name` identifies that connection even when access is paused. Check `GET /social/status` for current availability in GraphKit.
+
+If `can_connect` is true, open `connect_url` in a browser. Otherwise check `reason` and, for social accounts, `can_link_social_only` and `social_settings_url`. These calls require workspace-wide access.
 
 The social-only start returns `url` and `expires_at`. GraphKit returns the member to **Settings → Social accounts** with a short-lived code in the URL fragment. The dashboard submits `code` and `challenge` to the completion route and receives the social status. The server verifies the origin and uses its saved PKCE verifier. Use `DELETE /social/link` to unlink.
 

@@ -31,18 +31,26 @@ export const graphKitConnectionQuery = (orgId: string | undefined) => queryOptio
     refetchOnWindowFocus: "always",
 });
 
-export function useGraphKitConnection(onMailboxLink?: () => void) {
+export function useGraphKitConnectionStatus(poll = false) {
     const orgId = useAppStore((s) => s.currentOrganization?.id);
     const integrations = usePermission("USE_INTEGRATIONS");
     const mailboxes = usePermission("MANAGE_EMAILS");
-    const qc = useQueryClient();
-    const [attempt, setAttempt] = useState<{ org: string; previous?: string; mailboxes: boolean; social: boolean; expires: number }>();
-    const waiting = !!orgId && orgId === attempt?.org;
     const query = useQuery({
         ...graphKitConnectionQuery(orgId),
         enabled: !!orgId && (integrations || mailboxes),
-        refetchInterval: waiting ? 3000 : false,
+        refetchInterval: poll ? 3000 : false,
     });
+    const data = query.data;
+    const socialWorkspaceName = data?.social_workspace_name ?? (data?.social ? data.workspace_name : undefined);
+    return { ...query, socialWorkspaceName };
+}
+
+export function useGraphKitConnection(onMailboxLink?: () => void) {
+    const orgId = useAppStore((s) => s.currentOrganization?.id);
+    const qc = useQueryClient();
+    const [attempt, setAttempt] = useState<{ org: string; previous?: string; mailboxes: boolean; social: boolean; expires: number }>();
+    const waiting = !!orgId && orgId === attempt?.org;
+    const query = useGraphKitConnectionStatus(waiting);
     const data = query.data;
     const last = useRef(data);
     useEffect(() => {
@@ -60,7 +68,8 @@ export function useGraphKitConnection(onMailboxLink?: () => void) {
         const previous = last.current;
         last.current = data;
         if (!previous || !data || (previous.connected_at === data.connected_at && previous.connected === data.connected &&
-            previous.social === data.social && previous.social_only === data.social_only && previous.mailboxes === data.mailboxes)) return;
+            previous.social === data.social && previous.social_only === data.social_only && previous.social_workspace_name === data.social_workspace_name &&
+            previous.mailboxes === data.mailboxes)) return;
         for (const queryKey of [SOCIAL_KEY, VENDORS_KEY, ["oauth-authorized-apps"]]) void qc.invalidateQueries({ queryKey }, { cancelRefetch: false });
     }, [data, qc]);
     const start = () => {

@@ -154,13 +154,16 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
     const builtins = React.useMemo(() => catalog.map(builtinItem), [catalog]);
     const communityItems = React.useMemo(() => community.map(communityItem), [community]);
     const graphKit = useGraphKitConnection();
-    const graphKitConnected = graphKit.data && (graphKit.data.connected || graphKit.data.social_only);
+    const graphKitConnected = graphKit.data && (!!graphKit.data.workspace_id || !!graphKit.data.social_workspace_name);
+    const socialPaused = !!graphKit.data?.social_workspace_name && !graphKit.data.social_only;
     const graphKitUnknown = graphKit.isEnabled && graphKitConnected === undefined;
     const graphKitItem = React.useMemo<StoreItem>(() => ({
         kind: "graphkit", key: "graphkit", name: "GraphKit", category: "ai",
-        tagline: "Use social accounts, mailboxes and campaigns in both apps. Give your agents access to both workspaces.",
+        tagline: socialPaused
+            ? "Social access is paused. Check access or unlink in Social accounts."
+            : "Use social accounts, mailboxes and campaigns in both apps. Give your agents access to both workspaces.",
         connected: graphKitConnected,
-    }), [graphKitConnected]);
+    }), [graphKitConnected, socialPaused]);
     const allItems = React.useMemo(() => [graphKitItem, ...builtins, ...communityItems], [graphKitItem, builtins, communityItems]);
 
     const counts = React.useMemo(() => {
@@ -250,7 +253,9 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
                     <ArrowLeftIcon aria-hidden className="size-3.5" />
                     Integrations
                 </Link>
-                <ViewHeader title="GraphKit" description="Connect once to work across both apps. You can disconnect in Settings → Security → Authorized apps." />
+                <ViewHeader title="GraphKit" description={graphKit.data?.social_workspace_name
+                    ? "Manage your separate social connection in Social accounts. You can change it without affecting campaigns or mailboxes."
+                    : "Connect once to work across both apps. You can disconnect in Settings → Security → Authorized apps."} />
                 <GraphKitWorkspaceCard />
                 <div className="flex flex-wrap gap-4 text-[13px] font-medium text-sky-700">
                     <Link to="/app/settings/social" className="hover:underline">Social accounts</Link>

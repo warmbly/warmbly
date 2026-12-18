@@ -1,6 +1,7 @@
 // Settings > Social accounts: the workspace's LinkedIn, Instagram, WhatsApp, Telegram and Facebook accounts, their usage
 // today and billing, connecting one (?connect=<channel> opens the dialog), and the GraphKit link.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import { Link } from "@tanstack/react-router";
 import { CheckIcon, MoreHorizontalIcon, PauseIcon, PlayIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon, SearchIcon, SettingsIcon, Trash2Icon, XIcon } from "lucide-react";
@@ -18,7 +19,8 @@ import useAccountActions, { canPause, canResume, needsReconnect } from "@/compon
 import { usePermission } from "@/hooks/usePermission";
 import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
 import { useSearchParams } from "@/hooks/useSearchParams";
-import { useCompleteSocialLink, useSocialAccountAction, useSocialAccounts, useSocialChannels, useSocialStatus } from "@/lib/api/hooks/app/social/useSocial";
+import { useGraphKitConnectionStatus } from "@/lib/api/hooks/app/social/useGraphKitConnection";
+import { SOCIAL_KEY, useCompleteSocialLink, useSocialAccountAction, useSocialAccounts, useSocialChannels, useSocialStatus } from "@/lib/api/hooks/app/social/useSocial";
 import type { ChannelSpec, SocialAccount, SocialChannel, SocialStatus } from "@/lib/api/models/app/social/Social";
 import { fmtMonthly } from "@/lib/buy/money";
 import { CHANNELS, channelLabel, channelList, isChannel, orderedCatalog, rowActions } from "@/lib/social/channels";
@@ -544,6 +546,17 @@ function FinderCard({ hasLinkedIn }: { hasLinkedIn: boolean }) {
 }
 
 function Unavailable({ status, completing }: { status: SocialStatus; completing: boolean }) {
+    const workspace = useGraphKitConnectionStatus();
+    const qc = useQueryClient();
+    const [check, setCheck] = useState<"idle" | "checking" | "checked">("idle");
+    const retry = async () => {
+        setCheck("checking");
+        try {
+            await Promise.all([workspace.refetch(), qc.invalidateQueries({ queryKey: SOCIAL_KEY })]);
+        } finally {
+            setCheck("checked");
+        }
+    };
     return (
         <div className="px-4 md:px-8 py-16 flex flex-col items-center text-center">
             <div className="flex items-center gap-1.5 opacity-60">
@@ -551,10 +564,24 @@ function Unavailable({ status, completing }: { status: SocialStatus; completing:
                     <ChannelMark key={c} channel={c} className="size-6" />
                 ))}
             </div>
-            <p className="mt-3 text-[14px] font-medium text-slate-800">Bring your social accounts into Warmbly</p>
-            <p className="mt-1 text-[12px] text-slate-500 max-w-[46ch] leading-relaxed">
-                Use accounts from your own GraphKit plan or add new ones after connecting. This works on a self-hosted instance, too.
-            </p>
+            {workspace.socialWorkspaceName ? (
+                <>
+                    <p role="status" className="mt-3 text-[14px] font-medium text-slate-800">{check === "checked" ? "Social accounts are still unavailable" : "Social accounts are unavailable"}</p>
+                    <p className="mt-1 max-w-[46ch] text-[12px] leading-relaxed text-slate-500 [overflow-wrap:anywhere]">
+                        Check that the person who linked <bdi>{workspace.socialWorkspaceName}</bdi> still has access in both apps. You can try again without unlinking.
+                    </p>
+                    <button type="button" className="mt-2 min-h-8 text-[12px] font-medium text-sky-700 hover:underline disabled:opacity-60" disabled={check === "checking" || completing} onClick={retry}>
+                        {check === "checking" ? "Checking…" : "Check access again"}
+                    </button>
+                </>
+            ) : !workspace.isPending && !workspace.isError && (
+                <>
+                    <p className="mt-3 text-[14px] font-medium text-slate-800">Bring your social accounts into Warmbly</p>
+                    <p className="mt-1 text-[12px] text-slate-500 max-w-[46ch] leading-relaxed">
+                        Use accounts from your own GraphKit plan or add new ones after connecting. This works on a self-hosted instance, too.
+                    </p>
+                </>
+            )}
             <GraphKitLinkCard status={status} completing={completing} className="mt-5 w-full max-w-xl" />
         </div>
     );

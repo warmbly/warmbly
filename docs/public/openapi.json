@@ -59612,7 +59612,8 @@
                       "type": "boolean"
                     },
                     "social_only": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "Warmbly currently permits access through a separate social connection. Check GET /social/status for upstream availability."
                     },
                     "connected_at": {
                       "type": "string",
@@ -59626,7 +59627,8 @@
                       "type": "string"
                     },
                     "social_workspace_name": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "Name of the separately linked GraphKit workspace, including when its social access is paused."
                     },
                     "social_settings_url": {
                       "type": "string",
