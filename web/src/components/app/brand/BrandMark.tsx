@@ -3,6 +3,7 @@
 
 import { Logo } from "@/components/svg";
 import { DashboardImage } from "@/components/ui/dashboard-image";
+import useBrand from "@/hooks/useBrand";
 import { useClientBrand } from "@/hooks/useClientBrand";
 import { isHexColour } from "@/lib/accentScale";
 import { cn } from "@/lib/utils";
@@ -15,13 +16,14 @@ export default function BrandMark({
     /** Classes for the name beside the mark; it decides when the name shows. */
     wordmarkClassName: string;
 }) {
+    const deploymentBrand = useBrand();
     const brand = useClientBrand();
     if (!brand) {
         return (
             <>
                 <Logo className={logoClassName} />
                 <span style={{ fontFamily: "var(--font-display)" }} className={cn("font-extrabold tracking-tight text-slate-900", wordmarkClassName)}>
-                    Warmbly
+                    {deploymentBrand.name}
                 </span>
             </>
         );

@@ -32,7 +32,7 @@ export default function useBrand(): DeploymentBrand & { apiURL: string; support_
         };
     }
     return {
-        name: config.brand?.name || "Warmbly",
+        name: config.brand?.name || "Cloudsnow",
         website_url: config.brand?.website_url,
         website_label: config.brand?.website_label,
         terms_url: config.brand?.terms_url,

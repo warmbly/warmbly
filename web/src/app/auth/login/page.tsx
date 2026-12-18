@@ -184,6 +184,7 @@ export default function LoginPage() {
     // CAPTCHA_PROVIDER, so login silently required reaching
     // challenges.cloudflare.com even on an air-gapped install.
     const { config: authConfig, ready: authConfigReady, unreachable: authConfigUnreachable } = useAuthConfig();
+    const brand = useBrand();
 
     // A brand new instance has no account to sign in as. Send them to the
     // claim link rather than showing a form that cannot succeed.
@@ -261,7 +262,7 @@ export default function LoginPage() {
         [onPortal, location.searchStr],
     );
     const handoffPortal = usePortalForSignIn(handoffHost).data ?? null;
-    const providers = authConfig.providers;
+    const providers = authConfig.providers ?? [];
 
     /* Mode change — update URL without remounting */
     const invitationConsumed = useRef(false);
@@ -652,7 +653,7 @@ export default function LoginPage() {
                 if (!res.code_required) {
                     invitationConsumed.current = !!inviteToken;
                     if (res.token) {
-                        toast.success(`Welcome to ${portalBrandName(currentPortal(), "Warmbly")}!`);
+                        toast.success(`Welcome to ${portalBrandName(currentPortal(), brand.name)}!`);
                         await completeSession(res.token);
                         return;
                     }
@@ -716,7 +717,7 @@ export default function LoginPage() {
                     const created = await registerConfirmMutation.mutateAsync({ session, code });
                     invitationConsumed.current = !!inviteToken;
                     if (created?.token) {
-                        toast.success(`Welcome to ${portalBrandName(currentPortal(), "Warmbly")}!`);
+                        toast.success(`Welcome to ${portalBrandName(currentPortal(), brand.name)}!`);
                         await completeSession(created.token);
                         return;
                     }
@@ -1153,7 +1154,8 @@ function EmailStep({
     const passkeyLocked = passkeyPending || passkeyStatus === "waiting";
     const passkeyLabel = passkeyStatus === "preparing" ? "Preparing" : passkeyStatus === "waiting" ? "Waiting" : "Passkey";
     const passkeyCell = mode === "signin" && passkeysEnabled && passkeySupported();
-    const socialCell = providers.includes("google") || providers.includes("apple");
+    const providersList = Array.isArray(providers) ? providers : [];
+    const socialCell = providersList.includes("google") || providersList.includes("apple");
 
     return (
         <div className="space-y-6">
@@ -1471,6 +1473,7 @@ function LinkStep({
     onBack: () => void;
     onSubmit: (password: string) => void;
 }) {
+    const brand = useBrand();
     const { register, handleSubmit, formState: { errors } } = useForm<z.infer<typeof signInSchema>>({
         resolver: zodResolver(signInSchema),
     });
@@ -1481,7 +1484,7 @@ function LinkStep({
                 <EmailPill email={email} onEdit={onBack} />
                 <h1 className="text-[28px] font-bold text-slate-900 tracking-tight leading-tight">Confirm it's you</h1>
                 <p className="text-sm text-slate-400 mt-1.5">
-                    This address already has an account. Enter its password to add {providerLabel} sign-in to it.
+                    This address already has a {brand.name} account. Enter its password to add {providerLabel} sign-in to it.
                 </p>
             </div>
 

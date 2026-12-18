@@ -30,10 +30,10 @@ export function UpdatePill() {
     // outcome once, then refresh everything so no page shows stale data.
     useEffect(() => {
         if (!started || !state || updating) return;
-        const last = state.updater.last_job;
+        const last = state?.updater?.last_job;
         const moved =
-            (state.running.commit && state.running.commit !== started.fromCommit) ||
-            (state.running.version && state.running.version !== started.fromVersion);
+            (state.running?.commit && state.running.commit !== started.fromCommit) ||
+            (state.running?.version && state.running.version !== started.fromVersion);
         if (last?.status === "failed") {
             clearUpdateStarted();
             toast.error(`The update failed: ${last.error ?? "see the update dialog"}`);
@@ -62,7 +62,7 @@ export function UpdatePill() {
         tone = "bg-sky-500/10 text-sky-700 dark:text-sky-400";
         label = "Updating";
         icon = <Loader2 className="size-3 animate-spin" />;
-        title = `Update in progress: ${state?.updater.job?.step ?? ""}`;
+        title = `Update in progress: ${state?.updater?.job?.step ?? ""}`;
     } else if (state?.update_available) {
         tone = "bg-[var(--admin-accent-soft)] text-[var(--admin-accent-strong)] hover:bg-[color-mix(in_oklab,var(--admin-accent)_22%,transparent)]";
         label = state.latest?.tag && state.reason === "release" ? `Update to ${state.latest.tag}` : "Update available";

@@ -1,16 +1,18 @@
 import { Logo } from "@/components/svg";
+import useBrand from "@/hooks/useBrand";
 import { currentPortal, safeAccent } from "@/lib/portal";
 import { DashboardImage } from "@/components/ui/dashboard-image";
 import { cn } from "@/lib/utils";
 
-/** The product's mark and name in standalone chrome: Warmbly's, or the agency's on its portal domain. */
+/** The product's mark and name in standalone chrome: the deployment brand, or the agency's on its portal domain. */
 export default function ProductMark({ logoClassName, nameClassName }: { logoClassName: string; nameClassName: string }) {
+    const brand = useBrand();
     const portal = currentPortal();
     if (!portal.portal) {
         return (
             <>
                 <Logo className={logoClassName} />
-                <span style={{ fontFamily: "var(--font-display)" }} className={nameClassName}>Warmbly</span>
+                <span style={{ fontFamily: "var(--font-display)" }} className={nameClassName}>{brand.name}</span>
             </>
         );
     }
