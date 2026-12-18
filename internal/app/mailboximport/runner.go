@@ -181,7 +181,7 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 	orgID := w.OrgID
 
 	// A grant can resolve an alias to a different address. Resume the exact mailbox we saved.
-	if w.Attempts > 1 && w.AccountID != nil {
+	if w.AccountID != nil && (w.Attempts > 1 || w.AccountUpdated != nil) {
 		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), w.AccountID.String())
 		if xerr != nil && !errors.Is(xerr, errx.ErrNotFound) {
 			// Leave the checkpoint intact for the next claim.
@@ -206,8 +206,8 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		return
 	}
 
-	// A worker may have created the mailbox and stopped before saving its ID.
-	if existing != nil && w.Attempts > 1 && w.AccountID == nil && w.AccountUpdated == nil && !(p.VendorBrokered && w.OnExisting == "skip") {
+	// Only older, non-brokered imports need to infer ownership from the creation time.
+	if !p.VendorBrokered && existing != nil && w.Attempts > 1 && w.AccountID == nil && w.AccountUpdated == nil {
 		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), existing.ID.String())
 		if xerr == nil && acc != nil && acc.CreatedAt.After(w.ImportCreatedAt) {
 			s.recordConnection(ctx, w, p, acc, settings, false)
@@ -311,11 +311,20 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		}
 		data := models.NewDelegatedAccount{GrantID: *p.GrantID, Email: w.Email, Name: p.Name, SkipExisting: w.OnExisting == "skip"}
 		if p.VendorBrokered && p.VendorConnectionID != nil {
-			data.GraphKit = &models.GraphKitImportSource{ConnectionID: *p.VendorConnectionID, AutoAddRevision: p.AutoAddRevision}
-			data.VendorMailboxID = p.VendorMailboxID
+			data.GraphKit = &models.GraphKitImportRow{
+				GraphKitImportSource: models.GraphKitImportSource{ConnectionID: *p.VendorConnectionID, AutoAddRevision: p.AutoAddRevision},
+				MailboxID:            p.VendorMailboxID, ImportID: w.ImportID, Line: w.Line, Attempt: w.Attempts,
+			}
 		}
 		acc, updated, xerr := s.delegator.Connect(rowCtx, orgID, userID, data)
 		if xerr != nil {
+			// A lost commit response or follow-up read can leave a complete checkpoint.
+			if data.GraphKit != nil && xerr.Code == errx.Internal {
+				row, _, err := s.repo.GetRow(ctx, orgID, w.ImportID, w.Line)
+				if err != nil || row != nil && row.EmailAccountID != nil {
+					return
+				}
+			}
 			if p.AutoAddRevision != nil && errors.Is(xerr, repository.ErrGraphKitImportChanged) {
 				s.finish(ctx, w, models.ImportRowSkipped, "", "", xerr.Message, nil, false)
 				return
@@ -423,7 +432,9 @@ func (s *Service) recordConnection(ctx context.Context, w repository.ImportWorkR
 		saved, err := s.repo.SetRowAccount(ctx, w.ImportID, w.Line, w.Attempts, acc.ID, updated)
 		if err != nil {
 			log.Error().Err(err).Str("import_id", w.ImportID.String()).Int("line", w.Line).Msg("mailbox import: saving the row's mailbox failed")
-		} else if !saved {
+			return
+		}
+		if !saved {
 			return
 		}
 	}

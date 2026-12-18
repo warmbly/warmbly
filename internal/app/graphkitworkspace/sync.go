@@ -20,6 +20,7 @@ import (
 type SocialAccounts interface {
 	RecordLinkedAccounts(context.Context, uuid.UUID, repository.SocialSource, []graphkit.SocialAccount) error
 	RecordActionReceipt(context.Context, uuid.UUID, uuid.UUID, *graphkit.Action) error
+	RepairActionContacts(context.Context, uuid.UUID, repository.SocialSource) error
 	ApplySocialEvent(context.Context, uuid.UUID, graphkit.Event) error
 	ReconcileLinked(context.Context) error
 }
@@ -150,7 +151,10 @@ func (s *Service) syncConnection(ctx context.Context, c *repository.GraphKitWork
 	if err == nil {
 		err = s.syncEvents(ctx, c, client, social, mailboxes)
 	}
-	if err == nil && !c.SocialOnly && c.Active {
+	if err == nil && c.Social {
+		err = social.RepairActionContacts(ctx, c.OrgID, c.SocialSource())
+	}
+	if err == nil && (c.Social || !c.SocialOnly) {
 		err = s.syncReceipts(ctx, c, client, social)
 	}
 	if ge, ok := graphkit.AsError(err); ok && ge.Status == http.StatusUnauthorized && ge.Code == "warmbly_disconnected" {
@@ -163,7 +167,7 @@ func (s *Service) syncConnection(ctx context.Context, c *repository.GraphKitWork
 	return err
 }
 
-// A still-authorized pair can look up the outcome of its own past steps without restarting social access.
+// The receipt always belongs to the original action, even after fresh authorization.
 func (s *Service) syncReceipts(ctx context.Context, c *repository.GraphKitWorkspace, client *graphkit.Client, social SocialAccounts) error {
 	rows, err := s.Repo.ClaimReceipts(ctx, c, 25)
 	if err != nil {
@@ -174,7 +178,7 @@ func (s *Service) syncReceipts(ctx context.Context, c *repository.GraphKitWorksp
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		a, err := readReceipt(ctx, client, c.OrgID, row)
+		a, err := readReceipt(ctx, client, c, row)
 		if err != nil {
 			if ge, ok := graphkit.AsError(err); ok && (ge.Status == http.StatusUnauthorized || ge.Status == http.StatusTooManyRequests) {
 				return err
@@ -182,7 +186,7 @@ func (s *Service) syncReceipts(ctx context.Context, c *repository.GraphKitWorksp
 		} else if a == nil {
 			err = s.Repo.ReceiptAbsent(ctx, c, row)
 		} else {
-			err = social.RecordActionReceipt(ctx, c.OrgID, c.ConnectionID, a)
+			err = social.RecordActionReceipt(ctx, c.OrgID, row.ConnectionID, a)
 		}
 		if err != nil {
 			result = errors.Join(result, err)
@@ -191,9 +195,22 @@ func (s *Service) syncReceipts(ctx context.Context, c *repository.GraphKitWorksp
 	return result
 }
 
-func readReceipt(ctx context.Context, client *graphkit.Client, orgID uuid.UUID, row repository.GraphKitReceipt) (*graphkit.Action, error) {
+func readReceipt(ctx context.Context, client *graphkit.Client, c *repository.GraphKitWorkspace, row repository.GraphKitReceipt) (*graphkit.Action, error) {
+	if row.ConnectionID != c.ConnectionID {
+		if !c.Social || row.ConnectionID == uuid.Nil || row.Reference == "" {
+			return nil, ErrBinding
+		}
+		a, err := client.WarmblyReceipt(ctx, c.OrgID.String(), row.ConnectionID.String(), row.Reference, row.ActionID)
+		if err != nil || a == nil {
+			return nil, err
+		}
+		if a.ID == "" || a.AccountID == "" || a.Reference == nil || *a.Reference != row.Reference || row.ActionID != nil && *row.ActionID != a.ID {
+			return nil, ErrBinding
+		}
+		return a, nil
+	}
 	if row.ActionID != nil {
-		a, err := client.GetAction(ctx, orgID.String(), *row.ActionID)
+		a, err := client.GetAction(ctx, c.OrgID.String(), *row.ActionID)
 		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
 			return nil, nil
 		}
@@ -205,7 +222,7 @@ func readReceipt(ctx context.Context, client *graphkit.Client, orgID uuid.UUID, 
 	if row.Reference == "" {
 		return nil, ErrBinding
 	}
-	page, err := client.ListActions(ctx, orgID.String(), graphkit.ActionFilter{Reference: row.Reference, Limit: 1})
+	page, err := client.ListActions(ctx, c.OrgID.String(), graphkit.ActionFilter{Reference: row.Reference, Limit: 1})
 	if err != nil || len(page.Data) == 0 {
 		return nil, err
 	}

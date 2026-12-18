@@ -121,11 +121,10 @@ type SocialRepository interface {
 	CampaignAction(ctx context.Context, step *models.SocialActionRow) (*models.SocialActionRow, error)
 	// ReserveAction writes the step's action row once and returns the row the step holds.
 	ReserveAction(ctx context.Context, source SocialSource, a *models.SocialActionRow) (*models.SocialActionRow, error)
-	SetActionQueued(ctx context.Context, orgID, id, accountID uuid.UUID, graphkitID, status string) error
 	CountActionAttempt(ctx context.Context, orgID, id uuid.UUID) (int, error)
-	FinishAction(ctx context.Context, orgID, id uuid.UUID, status string, skipReason, errorCode *string) error
-	// ApplyActionUpdate returns only changed rows. A historical receipt cannot rebind the contact.
-	ApplyActionUpdate(ctx context.Context, orgID uuid.UUID, u SocialActionUpdate) (row *models.SocialActionRow, historical bool, err error)
+	FinishAction(ctx context.Context, orgID, id uuid.UUID, status string, skipReason, errorCode *string) (SocialActionResult, error)
+	ApplyActionUpdate(ctx context.Context, orgID uuid.UUID, u SocialActionUpdate) (SocialActionResult, error)
+	RepairActionContacts(ctx context.Context, orgID uuid.UUID, source SocialSource, limit int) ([]string, error)
 	// ActionsToStop are queued campaign actions, across workspaces, whose contact replied, opted out, was suppressed or left
 	// the campaign, or whose campaign was paused or deleted; contactID narrows it to one contact.
 	ActionsToStop(ctx context.Context, contactID *uuid.UUID, after models.StorePage, limit int) ([]SocialActionStop, error)

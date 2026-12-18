@@ -32,7 +32,7 @@ func (h *Handler) GraphKitWorkspace(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	ctx := c.Request.Context()
 	if c.Request.Method == http.MethodGet {
-		plan, err := h.GraphKitWorkspaceService.Repo.Plan(ctx, *orgID)
+		plan, err := h.GraphKitWorkspaceService.Repo.PlanForGrant(ctx, *orgID, *grantID)
 		if err != nil {
 			errx.Handle(c, errx.InternalError())
 			return

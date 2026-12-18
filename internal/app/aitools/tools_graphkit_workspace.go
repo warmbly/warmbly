@@ -26,7 +26,7 @@ func RegisterGraphKitWorkspaceTools(r *Registry, svc *graphkitworkspace.Service)
 	}
 	client := mcp.NewSessionlessClient(90 * time.Second)
 	r.Register(Tool{
-		Name: "get_graphkit_connection", Description: "Check the two-way connection, any separate social link and your personal tools. Give the member connect_url to sign in once. For social accounts alone or a private server, use social_settings_url. If social_paused, restore the connecting member's access and check again in Social accounts. If unavailable, explain reason. Never ask for a password or key.",
+		Name: "get_graphkit_connection", Description: "Check the two-way connection, any separate social link and your personal tools. Give the member connect_url to sign in once. For social accounts alone or a private server, use social_settings_url. If social_paused, check reason. For unavailable, ask the instance administrator to check GraphKit Workspace. Otherwise have the member check access in both apps. Use Check access again in Social accounts. A separate social link can also be unlinked there on request. Never ask for a password or key.",
 		Risk: generation.RiskRead, RequiredAPIPerm: models.APIPermGraphKit, RequiredOrgPerm: models.PermUseIntegrations, Personal: true,
 		NeedsAPI: true, InputSchema: objectSchema(map[string]any{}),
 		Handler: func(ctx context.Context, inv Invocation, _ json.RawMessage) (string, error) {

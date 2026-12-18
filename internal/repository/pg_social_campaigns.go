@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/warmbly/warmbly/internal/infrastructure/db"
 	"github.com/warmbly/warmbly/internal/models"
@@ -14,11 +15,13 @@ import (
 
 // SocialStateChange is what one GraphKit signal says about an account and a contact; nil fields are left as they are.
 type SocialStateChange struct {
-	InviteSentAt  *time.Time
-	InvitePending *bool
-	ConnectedAt   *time.Time
-	MessageAt     *time.Time
-	RepliedAt     *time.Time
+	ActionCreatedAt *time.Time
+	InviteSentAt    *time.Time
+	InvitePending   *bool
+	InviteUpdatedAt *time.Time
+	ConnectedAt     *time.Time
+	MessageAt       *time.Time
+	RepliedAt       *time.Time
 	// Bind keeps the contact with the account for the rest of the campaign.
 	Bind bool
 }
@@ -27,11 +30,20 @@ type SocialStateChange struct {
 type SocialActionUpdate struct {
 	ConnectionID uuid.UUID
 	GraphKitID   string
+	AccountID    string
+	Channel      string
+	Type         string
 	Reference    string
 	Status       string
 	SkipReason   *string
 	ErrorCode    *string
 	CompletedAt  *time.Time
+}
+
+// SocialActionResult reports the committed outcome, including a concurrent finish or unlink.
+type SocialActionResult struct {
+	Action                              *models.SocialActionRow
+	Changed, Historical, ContactChanged bool
 }
 
 // SocialActionStop is a queued campaign action whose contact should no longer get it, and why.
@@ -206,31 +218,27 @@ func (r *socialRepository) ReserveAction(ctx context.Context, source SocialSourc
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err := lockSocialSource(ctx, tx, a.OrganizationID, source); err != nil {
-		return nil, err
+	if a.Status != models.SocialActionSkipped {
+		if err := lockSocialSource(ctx, tx, a.OrganizationID, source); err != nil {
+			return nil, err
+		}
 	}
 	if a.ID == uuid.Nil {
 		a.ID = uuid.New()
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO social_actions (id, organization_id, social_account_id, campaign_id, contact_id, sequence_id,
-			type, status, skip_reason, error_code, reference, completed_at, channel, graphkit_connection_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14::uuid,'00000000-0000-0000-0000-000000000000'))
+			type, status, skip_reason, error_code, reference, completed_at, channel, graphkit_connection_id, graphkit_workspace_id, graphkit_social_only)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14::uuid,'00000000-0000-0000-0000-000000000000'),
+			NULLIF($15::uuid,'00000000-0000-0000-0000-000000000000'), $16)
 		ON CONFLICT (campaign_id, contact_id, sequence_id) WHERE campaign_id IS NOT NULL AND sequence_id IS NOT NULL DO NOTHING`,
 		a.ID, a.OrganizationID, a.AccountID, a.CampaignID, a.ContactID, a.SequenceID, a.Type, a.Status, a.SkipReason, a.ErrorCode,
-		a.Reference, a.CompletedAt, a.Channel, source.ConnectionID); err != nil {
+		a.Reference, a.CompletedAt, a.Channel, source.ConnectionID, source.WorkspaceID, source.SocialOnly); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return r.CampaignAction(ctx, a)
-}
-
-func (r *socialRepository) SetActionQueued(ctx context.Context, orgID, id, accountID uuid.UUID, graphkitID, status string) error {
-	return r.exec(ctx, `UPDATE social_actions SET graphkit_id = $3, social_account_id = $4,
-			graphkit_receipt_after = CASE WHEN status='failed' AND error_code='link_ended' THEN now() ELSE graphkit_receipt_after END,
-			status = CASE WHEN status = 'pending' THEN $5 ELSE status END, queued_at = COALESCE(queued_at, now()), updated_at = now()
-		WHERE organization_id = $1 AND id = $2 AND (graphkit_id IS NULL OR graphkit_id=$3)`, orgID, id, graphkitID, accountID, status)
 }
 
 func (r *socialRepository) CountActionAttempt(ctx context.Context, orgID, id uuid.UUID) (int, error) {
@@ -240,38 +248,111 @@ func (r *socialRepository) CountActionAttempt(ctx context.Context, orgID, id uui
 	return n, err
 }
 
-func (r *socialRepository) FinishAction(ctx context.Context, orgID, id uuid.UUID, status string, skipReason, errorCode *string) error {
-	return r.exec(ctx, `UPDATE social_actions SET status = $3, skip_reason = $4, error_code = $5, completed_at = now(), updated_at = now(), graphkit_receipt_after=NULL
-		WHERE organization_id = $1 AND id = $2 AND (status IN ('pending','queued','running')
-			OR ($3='cancelled' AND status='failed' AND error_code='link_ended'))`, orgID, id, status, skipReason, errorCode)
+func unconfirmedAction(a *models.SocialActionRow) bool {
+	return a.Status == models.SocialActionFailed && a.ErrorCode != nil && *a.ErrorCode == "link_ended"
 }
 
-func (r *socialRepository) ApplyActionUpdate(ctx context.Context, orgID uuid.UUID, u SocialActionUpdate) (*models.SocialActionRow, bool, error) {
-	// Only a terminal receipt from the original connection can replace an unconfirmed outcome.
-	const query = `WITH previous AS (
-		SELECT id, status, error_code FROM social_actions
-		WHERE organization_id=$1 AND graphkit_connection_id IS NOT DISTINCT FROM NULLIF($8::uuid,'00000000-0000-0000-0000-000000000000')
-		AND (graphkit_id=$2 OR (graphkit_id IS NULL AND $3<>'' AND reference=$3))
-		ORDER BY (graphkit_id=$2) DESC NULLS LAST LIMIT 1 FOR UPDATE
-	) UPDATE social_actions a SET graphkit_id=COALESCE(a.graphkit_id,$2), status=$4, skip_reason=$5, error_code=$6,
-		queued_at=COALESCE(a.queued_at,now()), graphkit_receipt_after=NULL, updated_at=now(),
-		completed_at=CASE WHEN $4 IN ('succeeded','skipped','failed','cancelled','expired') THEN COALESCE($7,now()) ELSE a.completed_at END
-		FROM previous p WHERE a.organization_id=$1 AND a.id=p.id
-		AND (p.status IN ('pending','queued','running') OR p.status=$4 OR
-			(p.status='failed' AND p.error_code='link_ended' AND $4 IN ('succeeded','skipped','cancelled','expired')))
-		RETURNING a.id,p.status<>$4 OR p.error_code IS DISTINCT FROM $6,
-			p.status='failed' AND p.error_code IS NOT DISTINCT FROM 'link_ended'`
-	var id uuid.UUID
-	var changed, historical bool
-	err := r.db.QueryRow(ctx, query, orgID, u.GraphKitID, u.Reference, u.Status, u.SkipReason, u.ErrorCode, u.CompletedAt, u.ConnectionID).Scan(&id, &changed, &historical)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !changed {
-		return nil, false, nil
-	}
+func (r *socialRepository) FinishAction(ctx context.Context, orgID, id uuid.UUID, status string, skipReason, errorCode *string) (SocialActionResult, error) {
+	var result SocialActionResult
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return nil, false, err
+		return result, err
 	}
-	row, err := r.actionWhere(ctx, `a.organization_id=$1 AND a.id=$2`, orgID, id)
-	return row, historical, err
+	defer tx.Rollback(ctx)
+	a, err := scanSocialAction(tx.QueryRow(ctx, `SELECT `+socialActionColumns+` FROM social_actions a
+		LEFT JOIN campaigns ca ON ca.id=a.campaign_id AND ca.organization_id=a.organization_id
+		WHERE a.organization_id=$1 AND a.id=$2 FOR UPDATE OF a`, orgID, id))
+	if err != nil || a == nil {
+		return result, err
+	}
+	result.Action, result.Historical = a, unconfirmedAction(a)
+	// Local decisions only finish reservations. A confirmed cancellation can settle a queued or unconfirmed step.
+	if a.Status != models.SocialActionPending && !(status == models.SocialActionCancelled &&
+		(a.Status == models.SocialActionQueued || a.Status == models.SocialActionRunning || result.Historical)) {
+		return result, nil
+	}
+	err = tx.QueryRow(ctx, `UPDATE social_actions SET status=$3,skip_reason=$4,error_code=$5,completed_at=now(),
+		updated_at=now(),graphkit_receipt_after=NULL WHERE organization_id=$1 AND id=$2 RETURNING completed_at,updated_at`,
+		orgID, id, status, skipReason, errorCode).Scan(&a.CompletedAt, &a.UpdatedAt)
+	if err != nil {
+		return result, err
+	}
+	a.Status, a.SkipReason, a.ErrorCode = status, skipReason, errorCode
+	result.Changed = true
+	return result, tx.Commit(ctx)
+}
+
+func (r *socialRepository) ApplyActionUpdate(ctx context.Context, orgID uuid.UUID, u SocialActionUpdate) (SocialActionResult, error) {
+	var result SocialActionResult
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback(ctx)
+	a, err := scanSocialAction(tx.QueryRow(ctx, `SELECT `+socialActionColumns+` FROM social_actions a
+		LEFT JOIN campaigns ca ON ca.id=a.campaign_id AND ca.organization_id=a.organization_id
+		WHERE a.organization_id=$1 AND a.graphkit_connection_id IS NOT DISTINCT FROM NULLIF($4::uuid,'00000000-0000-0000-0000-000000000000')
+		AND (a.graphkit_id=$2 OR (a.graphkit_id IS NULL AND $3<>'' AND a.reference=$3))
+		ORDER BY (a.graphkit_id=$2) DESC NULLS LAST LIMIT 1 FOR UPDATE OF a`, orgID, u.GraphKitID, u.Reference, u.ConnectionID))
+	if err != nil || a == nil {
+		return result, err
+	}
+	if u.Reference != "" && a.Reference != u.Reference || u.Channel != "" && a.Channel != u.Channel || u.Type != "" && a.Type != u.Type {
+		return result, ErrGraphKitWorkspaceConflict
+	}
+	result.Action, result.Historical = a, unconfirmedAction(a)
+	switch a.Status {
+	case models.SocialActionPending, models.SocialActionQueued, models.SocialActionRunning:
+		if a.Status == u.Status && a.AccountID != nil && a.GraphKitID != nil {
+			return result, nil
+		}
+	default:
+		if !result.Historical {
+			return result, nil
+		}
+	}
+	// A receipt may arrive before the dispatch response. Use GraphKit's actual sender in either order.
+	if u.AccountID != "" {
+		var sender uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT id FROM social_accounts WHERE organization_id=$1 AND graphkit_id=$2 AND channel=$3 FOR SHARE`,
+			orgID, u.AccountID, a.Channel).Scan(&sender)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return result, err
+		}
+		if a.AccountID != nil && sender != *a.AccountID {
+			return result, ErrGraphKitWorkspaceConflict
+		}
+		if sender != uuid.Nil {
+			a.AccountID = &sender
+		}
+	}
+	terminal := u.Status != models.SocialActionQueued && u.Status != models.SocialActionRunning
+	if result.Historical && !terminal {
+		_, err = tx.Exec(ctx, `UPDATE social_actions SET graphkit_id=$3,social_account_id=$4,queued_at=COALESCE(queued_at,now()),
+			graphkit_receipt_after=COALESCE(graphkit_receipt_after,now()) WHERE organization_id=$1 AND id=$2`,
+			orgID, a.ID, u.GraphKitID, a.AccountID)
+		if err != nil {
+			return result, err
+		}
+		return result, tx.Commit(ctx)
+	}
+	err = tx.QueryRow(ctx, `UPDATE social_actions SET graphkit_id=$3,social_account_id=$4,status=$5,skip_reason=$6,error_code=$7,
+		queued_at=COALESCE(queued_at,now()),graphkit_receipt_after=NULL,updated_at=now(),
+		completed_at=CASE WHEN $8 THEN COALESCE($9,now()) END WHERE organization_id=$1 AND id=$2
+		RETURNING queued_at,completed_at,updated_at`, orgID, a.ID, u.GraphKitID, a.AccountID, u.Status, u.SkipReason,
+		u.ErrorCode, terminal, u.CompletedAt).Scan(&a.QueuedAt, &a.CompletedAt, &a.UpdatedAt)
+	if err != nil {
+		return result, err
+	}
+	a.Status, a.SkipReason, a.ErrorCode, a.GraphKitID = u.Status, u.SkipReason, u.ErrorCode, &u.GraphKitID
+	result.Changed = true
+	if terminal {
+		result.ContactChanged, err = applyActionContact(ctx, tx, a)
+		if err != nil {
+			return result, err
+		}
+	}
+	return result, tx.Commit(ctx)
 }
 
 func (r *socialRepository) ActionsToStop(ctx context.Context, contactID *uuid.UUID, after models.StorePage, limit int) ([]SocialActionStop, error) {
@@ -440,35 +521,127 @@ func (r *socialRepository) CampaignStats(ctx context.Context, orgID uuid.UUID, c
 
 // ---- contact state --------------------------------------------------------
 
+func actionContactChange(a *models.SocialActionRow) (SocialStateChange, bool) {
+	c := SocialStateChange{ActionCreatedAt: &a.CreatedAt, Bind: models.SocialBindingAction(a.Type)}
+	pending := true
+	switch {
+	case a.Status == models.SocialActionSucceeded:
+		switch a.Type {
+		case models.SocialActionInvite:
+			c.InviteSentAt, c.InvitePending, c.InviteUpdatedAt = a.CompletedAt, &pending, a.CompletedAt
+		case models.SocialActionMessage, models.SocialActionInmail, models.SocialActionVoiceNote:
+			c.MessageAt = a.CompletedAt
+		case models.SocialActionWithdrawInvite:
+			pending = false
+			c.InvitePending, c.InviteUpdatedAt = &pending, a.CompletedAt
+		default:
+			return c, false
+		}
+	case a.Status == models.SocialActionSkipped && a.SkipReason != nil && *a.SkipReason == "already_connected":
+		c.ConnectedAt, c.Bind = a.CompletedAt, true
+	case a.Status == models.SocialActionSkipped && a.SkipReason != nil && *a.SkipReason == "invite_pending":
+		c.InvitePending, c.InviteUpdatedAt, c.Bind = &pending, a.CompletedAt, true
+	default:
+		return c, false
+	}
+	return c, true
+}
+
+// Keep the receipt and its effect together. A retired sender waits for its own account to return.
+func applyActionContact(ctx context.Context, tx pgx.Tx, a *models.SocialActionRow) (bool, error) {
+	change, ok := actionContactChange(a)
+	if !ok || a.AccountID == nil || a.CampaignID == nil {
+		return false, nil
+	}
+	applied, err := noteContactState(ctx, tx, a.OrganizationID, a.CampaignID, []uuid.UUID{a.ContactID}, a.Channel, *a.AccountID, change)
+	if err != nil || applied || a.GraphKitConnectionID == uuid.Nil {
+		return applied, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE social_actions a SET contact_state_pending=true WHERE a.organization_id=$1 AND a.id=$2
+		AND EXISTS (SELECT 1 FROM social_accounts s WHERE s.organization_id=$1 AND s.id=a.social_account_id AND s.removed_at IS NOT NULL)`,
+		a.OrganizationID, a.ID)
+	return false, err
+}
+
+func (r *socialRepository) RepairActionContacts(ctx context.Context, orgID uuid.UUID, source SocialSource, limit int) ([]string, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockSocialSource(ctx, tx, orgID, source); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT `+socialActionColumns+` FROM social_actions a
+		JOIN social_accounts s ON s.id=a.social_account_id AND s.organization_id=a.organization_id AND s.removed_at IS NULL
+		JOIN campaigns ca ON ca.id=a.campaign_id AND ca.organization_id=a.organization_id
+		WHERE a.organization_id=$1 AND a.graphkit_workspace_id=$2 AND a.contact_state_pending
+		ORDER BY a.completed_at,a.id LIMIT $3 FOR UPDATE OF a SKIP LOCKED`, orgID, source.WorkspaceID, limit)
+	if err != nil {
+		return nil, err
+	}
+	actions, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*models.SocialActionRow, error) { return scanSocialAction(row) })
+	if err != nil || len(actions) == 0 {
+		return nil, err
+	}
+	var wake []string
+	for _, a := range actions {
+		if _, err := tx.Exec(ctx, `UPDATE social_actions SET contact_state_pending=false WHERE organization_id=$1 AND id=$2`, orgID, a.ID); err != nil {
+			return nil, err
+		}
+		applied, err := applyActionContact(ctx, tx, a)
+		if err != nil {
+			return nil, err
+		}
+		if applied {
+			wake = append(wake, a.CampaignID.String())
+		}
+	}
+	return wake, tx.Commit(ctx)
+}
+
 // sameAccount is a state row the signal's account may speak for: unbound, or bound to that account.
 const sameAccount = `(EXCLUDED.social_account_id IS NOT NULL
 	AND COALESCE(social_contact_state.social_account_id, EXCLUDED.social_account_id) = EXCLUDED.social_account_id)`
 
+type socialExecutor interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
 func (r *socialRepository) NoteContactState(ctx context.Context, orgID uuid.UUID, campaignID *uuid.UUID, contactIDs []uuid.UUID, channel string, accountID uuid.UUID, c SocialStateChange) error {
+	_, err := noteContactState(ctx, r.db, orgID, campaignID, contactIDs, channel, accountID, c)
+	return err
+}
+
+func noteContactState(ctx context.Context, q socialExecutor, orgID uuid.UUID, campaignID *uuid.UUID, contactIDs []uuid.UUID, channel string, accountID uuid.UUID, c SocialStateChange) (bool, error) {
 	if len(contactIDs) == 0 {
-		return nil
+		return false, nil
 	}
 	// Each campaign the contact is a lead of takes the signal. What the account did reaches only the campaigns that
 	// send from it (or the one named); a reply reaches every one, since a reply on any channel stops the contact.
-	return r.exec(ctx, `WITH t AS (
+	tag, err := q.Exec(ctx, `WITH t AS (
 			SELECT cl.campaign_id, cl.contact_id,
-				CASE WHEN $5::uuid IS NOT NULL OR EXISTS (SELECT 1 FROM campaign_social_accounts csa
-					WHERE csa.campaign_id = cl.campaign_id AND csa.social_account_id = $4) THEN $4::uuid END AS acct
+				CASE WHEN EXISTS (SELECT 1 FROM campaign_social_accounts csa
+					WHERE csa.campaign_id = cl.campaign_id AND csa.social_account_id = $4
+					AND ($13::timestamptz IS NULL OR csa.created_at <= $13) FOR SHARE) THEN $4::uuid END AS acct
 			FROM campaign_leads cl
 			JOIN campaigns ca ON ca.id = cl.campaign_id AND ca.organization_id = $1
 			JOIN contacts c ON c.id = cl.contact_id AND c.organization_id = $1
 			WHERE cl.contact_id = ANY($2) AND ($5::uuid IS NULL OR cl.campaign_id = $5)
-			  AND EXISTS (SELECT 1 FROM social_accounts a WHERE a.id = $4 AND a.organization_id = $1)
+			  AND ($13::timestamptz IS NULL OR cl.added_at IS NULL OR cl.added_at <= $13)
+			  AND EXISTS (SELECT 1 FROM social_accounts a WHERE a.id=$4 AND a.organization_id=$1 AND a.channel=$3
+			    AND a.removed_at IS NULL FOR SHARE)
+			FOR SHARE OF cl
 		)
 		INSERT INTO social_contact_state (campaign_id, contact_id, channel, organization_id, social_account_id, bound_at,
-			invite_sent_at, invite_pending, connected_at, last_message_at, replied_at)
+			invite_sent_at, invite_pending, connected_at, last_message_at, replied_at, invite_updated_at)
 		SELECT t.campaign_id, t.contact_id, $3, $1, t.acct,
-			CASE WHEN t.acct IS NOT NULL AND $11 THEN now() END,
+			CASE WHEN t.acct IS NOT NULL AND $11 THEN COALESCE($6,$8,$9,$12,now()) END,
 			CASE WHEN t.acct IS NOT NULL THEN $6::timestamptz END,
 			t.acct IS NOT NULL AND COALESCE($7::bool, false) AND $8::timestamptz IS NULL,
 			CASE WHEN t.acct IS NOT NULL THEN $8::timestamptz END,
 			CASE WHEN t.acct IS NOT NULL THEN $9::timestamptz END,
-			$10::timestamptz
+			$10::timestamptz, $12::timestamptz
 		FROM t WHERE t.acct IS NOT NULL OR $10::timestamptz IS NOT NULL
 		ON CONFLICT (campaign_id, contact_id, channel) DO UPDATE SET
 			social_account_id = COALESCE(social_contact_state.social_account_id, EXCLUDED.social_account_id),
@@ -480,13 +653,17 @@ func (r *socialRepository) NoteContactState(ctx context.Context, orgID uuid.UUID
 				ELSE social_contact_state.connected_at END,
 			invite_pending = CASE WHEN NOT `+sameAccount+` THEN social_contact_state.invite_pending
 				WHEN COALESCE(social_contact_state.connected_at, EXCLUDED.connected_at) IS NOT NULL THEN false
+				WHEN EXCLUDED.invite_updated_at < COALESCE(social_contact_state.invite_updated_at,social_contact_state.invite_sent_at) THEN social_contact_state.invite_pending
 				ELSE COALESCE($7::bool, social_contact_state.invite_pending) END,
+			invite_updated_at = CASE WHEN `+sameAccount+` THEN GREATEST(social_contact_state.invite_updated_at, EXCLUDED.invite_updated_at)
+				ELSE social_contact_state.invite_updated_at END,
 			last_message_at = CASE WHEN `+sameAccount+` THEN GREATEST(social_contact_state.last_message_at, EXCLUDED.last_message_at)
 				ELSE social_contact_state.last_message_at END,
 			replied_at = GREATEST(social_contact_state.replied_at, EXCLUDED.replied_at),
 			updated_at = now()
-		WHERE social_contact_state.organization_id = EXCLUDED.organization_id`,
-		orgID, contactIDs, channel, accountID, campaignID, c.InviteSentAt, c.InvitePending, c.ConnectedAt, c.MessageAt, c.RepliedAt, c.Bind)
+		WHERE social_contact_state.organization_id = EXCLUDED.organization_id AND ($5::uuid IS NULL OR `+sameAccount+`)`,
+		orgID, contactIDs, channel, accountID, campaignID, c.InviteSentAt, c.InvitePending, c.ConnectedAt, c.MessageAt, c.RepliedAt, c.Bind, c.InviteUpdatedAt, c.ActionCreatedAt)
+	return tag.RowsAffected() > 0, err
 }
 
 func (r *socialRepository) SetOpenProfile(ctx context.Context, orgID, campaignID, contactID uuid.UUID, open bool) error {

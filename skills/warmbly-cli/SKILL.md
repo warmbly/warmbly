@@ -115,8 +115,10 @@ If `social_workspace_name` is present, a separate link already exists.
 Check `/social/status` with READ_SOCIAL and the member's Manage mailboxes
 permission. If `stale` is true, retry before relying on the saved result.
 Without those permissions, direct the member to Settings → Social accounts.
-For `social_paused` on either link, help the member restore permissions and
-choose **Check access again** there. If the member asks to unlink while
+For `social_paused`, check `reason`. If it is `unavailable`, ask the instance
+administrator to check whether GraphKit Workspace is enabled. Otherwise
+ask the connecting member to check access in both apps. Choose **Check
+access again** in Social accounts. If the member asks to unlink while
 access is paused, that option is available for a separate social link.
 
 ```bash

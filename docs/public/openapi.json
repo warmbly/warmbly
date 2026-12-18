@@ -27304,7 +27304,7 @@
       "post": {
         "operationId": "mailbox_vendors_import",
         "summary": "Import a vendor account's mailboxes",
-        "description": "Choose mailbox_ids or all, plus import options. The same Idempotency-Key returns the original job for 24 hours. An explicit selection with on_existing set to skip returns 409 mailbox_import_in_progress if a GraphKit address has an active import. Follow its import_id. The all option excludes connected addresses and pending GraphKit imports. For GraphKit, all_non_admin requires 1 to 500 eligible non-admin mailboxes. If more are available, the request returns 400 without starting an import. Use explicit mailbox_ids in batches of up to 500. Use new_only with explicit IDs for strict selection. Scope WRITE_EMAILS and organization permission manage_emails. Any credential, including options.shared_password, also requires CONNECT_EMAILS.",
+        "description": "Choose mailbox_ids or all, plus import options. The same Idempotency-Key returns the original job for 24 hours. An explicit selection with on_existing set to skip returns 409 mailbox_import_in_progress if a GraphKit address has an active import. Follow its import_id. The all option excludes connected addresses and pending GraphKit imports. For GraphKit, all_non_admin requires 1 to 500 eligible non-admin mailboxes. If more are available, the request returns 400 without starting an import. Use explicit mailbox_ids in batches of up to 500. Use new_only with explicit IDs for strict selection. Both strict modes set on_existing to skip. If another import claims an address or it connects before the job starts, refresh the list after the 409 response. Scope WRITE_EMAILS and organization permission manage_emails. Any credential, including options.shared_password, also requires CONNECT_EMAILS.",
         "tags": [
           "mailboxes"
         ],
@@ -59705,7 +59705,7 @@
       "get": {
         "operationId": "graphkit_get_workspace",
         "summary": "Check which services can be linked",
-        "description": "GraphKit Workspace OAuth client only. Returns this organization, its current GraphKit workspace when paired and the available services.",
+        "description": "GraphKit Workspace OAuth client only. Returns the organization and current GraphKit workspace when paired. The current grant sees the services still connected. A fresh grant sees the services available to connect.",
         "tags": [
           "integrations"
         ],
@@ -60103,7 +60103,7 @@
       "get": {
         "operationId": "social_get_status",
         "summary": "Get the social add-on status",
-        "description": "Whether social accounts are available, the workspace's mode (managed seats or a linked GraphKit workspace), whether it can buy, the price and the connected account count. Answers available false when neither the workspace nor the instance has a GraphKit connection. A failed refresh sets stale to true and returns saved information. Scope READ_SOCIAL, org permission manage_emails.",
+        "description": "Whether social accounts are available, the workspace's mode (managed seats or a linked GraphKit workspace), whether it can buy, the price and the connected account count. Answers available false when neither the workspace nor the instance has a GraphKit connection. A temporary refresh failure sets stale to true and returns saved information. If GraphKit returns 401, 403 or social_unavailable, Warmbly returns available false without the saved workspace or a stale flag. Scope READ_SOCIAL, org permission manage_emails.",
         "tags": [
           "social"
         ],
@@ -80080,11 +80080,11 @@
           },
           "new_only": {
             "type": "boolean",
-            "description": "GraphKit only. All 1 to 500 explicit mailbox_ids must be unique, active, unconnected and without pending imports."
+            "description": "GraphKit only. All 1 to 500 explicit mailbox_ids must be unique, active, unconnected and without pending imports. Always uses on_existing skip."
           },
           "all_non_admin": {
             "type": "boolean",
-            "description": "GraphKit only. Requires 1 to 500 eligible non-admin addresses. Omit all and mailbox_ids. Larger selections return 400 without starting an import. Use separate batches of up to 500 explicit mailbox_ids instead."
+            "description": "GraphKit only. Requires 1 to 500 eligible non-admin addresses. Always uses on_existing skip. Omit all and mailbox_ids. Larger selections return 400 without starting an import. Use separate batches of up to 500 explicit mailbox_ids instead."
           }
         }
       },
@@ -89802,7 +89802,7 @@
           },
           "stale": {
             "type": "boolean",
-            "description": "True when GraphKit could not be refreshed and the response reflects saved information."
+            "description": "True only when a temporary refresh failure leaves Warmbly using saved information. Omitted on a 401, 403 or social_unavailable response from GraphKit."
           },
           "mode": {
             "type": "string",

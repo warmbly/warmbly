@@ -250,6 +250,21 @@ func (c *Client) GetAction(ctx context.Context, externalID, id string) (*Action,
 	return ret(&out, c.get(ctx, socialPath(externalID, "actions", id), nil, &out))
 }
 
+// WarmblyReceipt reads one outcome from an earlier authorization of the same workspace.
+func (c *Client) WarmblyReceipt(ctx context.Context, externalID, connectionID, reference string, actionID *string) (*Action, error) {
+	q := url.Values{"reference": {reference}}
+	if actionID != nil {
+		q.Set("action_id", *actionID)
+	}
+	var out struct {
+		Receipt *Action `json:"receipt"`
+	}
+	if err := c.get(ctx, socialPath(externalID, "receipts", connectionID), q, &out); err != nil {
+		return nil, err
+	}
+	return out.Receipt, nil
+}
+
 func (c *Client) ListActions(ctx context.Context, externalID string, f ActionFilter) (*Page[Action], error) {
 	q := pageQuery(f.Cursor, f.Limit)
 	for k, v := range map[string]string{"account_id": f.AccountID, "status": f.Status, "reference": f.Reference} {

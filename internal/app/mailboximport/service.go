@@ -1085,6 +1085,7 @@ type ListInput struct {
 	Label           string
 	Rows            []ListRow
 	Options         models.MailboxImportOptions
+	NewOnly         bool
 	AutoAddRevision *time.Time
 }
 
@@ -1114,9 +1115,9 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 		if in.Rows[0].VendorConnectionID == nil {
 			return nil, errx.InternalError()
 		}
-		source = &models.GraphKitImportSource{ConnectionID: *in.Rows[0].VendorConnectionID, AutoAddRevision: in.AutoAddRevision}
+		source = &models.GraphKitImportSource{ConnectionID: *in.Rows[0].VendorConnectionID, AutoAddRevision: in.AutoAddRevision, NewOnly: in.NewOnly}
 	}
-	if in.AutoAddRevision != nil && (source == nil || onExisting != "skip") {
+	if (in.NewOnly || in.AutoAddRevision != nil) && (source == nil || onExisting != "skip") {
 		return nil, errx.InternalError()
 	}
 	ciph, err := s.cipher.Cipher(ctx, in.OrgID)
@@ -1183,6 +1184,9 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 		Source: in.Source, Filename: trimFilename(in.Label), Vendor: in.Vendor, OnExisting: onExisting, Total: len(inserts),
 	}
 	if err := s.repo.Create(ctx, imp, settings, columns, inserts, source); err != nil {
+		if errors.Is(err, repository.ErrGraphKitMailboxConnected) {
+			return nil, errx.New(errx.Conflict, "A selected GraphKit mailbox is already connected. Refresh the mailbox list and select the remaining addresses.")
+		}
 		if errors.Is(err, repository.ErrGraphKitWorkspaceConflict) {
 			return nil, errx.New(errx.Conflict, "The GraphKit connection changed. Refresh the mailbox list and try again.")
 		}

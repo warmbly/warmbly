@@ -136,6 +136,7 @@ func NewMailboxImportRepository(database *db.DB) MailboxImportRepository {
 }
 
 var ErrGraphKitImportInProgress = errors.New("GraphKit mailbox import in progress")
+var ErrGraphKitMailboxConnected = errors.New("GraphKit mailbox already connected")
 
 type importQuerier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -211,11 +212,26 @@ func (r *mailboxImportRepository) Create(ctx context.Context, imp *models.Mailbo
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, imp.OrganizationID); err != nil {
 			return err
 		}
-		var ids []string
-		if source.AutoAddRevision != nil {
-			ids = make([]string, len(rows))
+		ids := make([]string, len(rows))
+		for i, row := range rows {
+			ids[i] = row.VendorMailboxID
+		}
+		if source.NewOnly {
+			if err := lockMailboxAddresses(ctx, tx, imp.OrganizationID); err != nil {
+				return err
+			}
+			addresses := make([]string, len(rows))
 			for i, row := range rows {
-				ids[i] = row.VendorMailboxID
+				addresses[i] = strings.ToLower(row.Email)
+			}
+			var connected bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_accounts WHERE organization_id=$1
+				AND (lower(email)=ANY($2) OR (vendor_connection_id=$3 AND vendor_mailbox_id=ANY($4))))`,
+				imp.OrganizationID, addresses, source.ConnectionID, ids).Scan(&connected); err != nil {
+				return err
+			}
+			if connected {
+				return ErrGraphKitMailboxConnected
 			}
 		}
 		if err := checkGraphKitImport(ctx, tx, imp.OrganizationID, source, ids); err != nil {
@@ -497,7 +513,8 @@ func (r *mailboxImportRepository) Requeue(ctx context.Context, id uuid.UUID, lin
 	query := `
 		UPDATE mailbox_import_rows
 		SET status = 'queued', lease_until = NULL, attempts = 0, code = '', cause = '', message = '',
-		    email_account_id = NULL, account_updated = NULL,
+		    email_account_id = CASE WHEN $3 = '' AND account_updated IS NOT NULL THEN email_account_id END,
+		    account_updated = CASE WHEN $3 = '' THEN account_updated END,
 		    payload = CASE WHEN $3 = '' THEN payload ELSE $3 END, updated_at = now()
 		WHERE import_id = $1 AND line = $2
 		  AND (status = 'failed' OR (status = 'needs_signin' AND cause <> '` + ParkedVendorCause + `'))`
@@ -599,7 +616,10 @@ func (r *mailboxImportRepository) FinishRow(ctx context.Context, id uuid.UUID, l
 	query := `
 		UPDATE mailbox_import_rows
 		SET status = $3, code = $4, cause = $5, message = $6,
-		    email_account_id = COALESCE($7, email_account_id), account_updated = NULL,
+		    email_account_id = COALESCE($7, email_account_id),
+		    account_updated = CASE WHEN $3 = 'failed' AND $8 AND account_updated IS NOT NULL AND EXISTS (
+			    SELECT 1 FROM mailbox_imports i WHERE i.id=$1 AND i.source='vendor' AND i.vendor='graphkit'
+		    ) THEN account_updated END,
 		    payload = CASE WHEN $8 THEN payload ELSE '' END,
 		    lease_until = NULL, updated_at = now()
 		WHERE import_id = $1 AND line = $2

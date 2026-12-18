@@ -407,6 +407,16 @@ type MailboxSigninSwitch struct {
 type GraphKitImportSource struct {
 	ConnectionID    uuid.UUID
 	AutoAddRevision *time.Time
+	NewOnly         bool
+}
+
+// GraphKitImportRow identifies the lease that may create this mailbox.
+type GraphKitImportRow struct {
+	GraphKitImportSource
+	MailboxID string
+	ImportID  uuid.UUID
+	Line      int
+	Attempt   int
 }
 
 // VendorConnection is an inbox vendor account the workspace imports from. Its credentials never leave the server.

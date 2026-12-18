@@ -661,6 +661,7 @@ func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID,
 			}
 			delete(allowed, id)
 		}
+		in.Options.OnExisting = "skip"
 	}
 	max := 0
 	if len(limit) > 0 {
@@ -687,6 +688,7 @@ func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID,
 	}
 	imp, xerr := s.importer.CreateFromList(ctx, mailboximport.ListInput{
 		OrgID: orgID, UserID: userID, Source: "vendor", Vendor: c.Vendor, Label: c.Label, Rows: rows, Options: in.Options,
+		NewOnly: in.NewOnly || in.AllNonAdmin,
 	})
 	return imp, emails, xerr
 }

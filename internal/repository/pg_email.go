@@ -417,17 +417,18 @@ func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string
 		return nil, xerr
 	}
 	var vendorID *uuid.UUID
-	if data.GraphKit != nil {
-		if data.OrganizationID == nil || data.VendorMailboxID == "" {
+	var mailboxID string
+	if row := data.GraphKit; row != nil {
+		if data.OrganizationID == nil || row.MailboxID == "" {
 			return nil, errx.InternalError()
 		}
-		if err := checkGraphKitImport(ctx, tx, *data.OrganizationID, data.GraphKit, []string{data.VendorMailboxID}); err != nil {
+		if err := checkGraphKitImport(ctx, tx, *data.OrganizationID, &row.GraphKitImportSource, []string{row.MailboxID}); err != nil {
 			if errors.Is(err, ErrGraphKitWorkspaceConflict) {
 				return nil, ErrGraphKitImportChanged
 			}
 			return nil, errx.InternalError()
 		}
-		vendorID = &data.GraphKit.ConnectionID
+		vendorID, mailboxID = &row.ConnectionID, row.MailboxID
 	}
 	id := uuid.New()
 	t := time.Now()
@@ -438,9 +439,24 @@ func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $9, $9, '', $10, $11, $12, $13, $14, $15)`, true)
 	if _, err := tx.Exec(ctx, query, id, userID, data.OrganizationID, data.Email, data.Name, data.Provider,
 		utils.GetSignaturePlain(data.Name), utils.GetSignatureHTML(data.Name), t,
-		data.MailHost, models.MailAuthDelegated, data.GrantID, data.Subject, vendorID, data.VendorMailboxID); err != nil {
+		data.MailHost, models.MailAuthDelegated, data.GrantID, data.Subject, vendorID, mailboxID); err != nil {
 		db.CaptureError(err, query, nil, "exec")
 		return nil, errx.InternalError()
+	}
+	if row := data.GraphKit; row != nil {
+		// Commit the exact mailbox and its recovery checkpoint together, including for aliases.
+		tag, err := tx.Exec(ctx, `UPDATE mailbox_import_rows r SET email_account_id=$5,account_updated=false
+			FROM mailbox_imports i WHERE i.organization_id=$1 AND i.id=$2 AND i.source='vendor' AND i.vendor='graphkit'
+			AND i.status='running' AND r.import_id=i.id AND r.line=$3 AND r.attempts=$4
+			AND r.status='running' AND r.email_account_id IS NULL AND r.lease_until>clock_timestamp()`,
+			data.OrganizationID, row.ImportID, row.Line, row.Attempt, id)
+		if err != nil {
+			db.CaptureError(err, "", nil, "exec")
+			return nil, errx.InternalError()
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, ErrGraphKitImportChanged
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
@@ -937,6 +953,11 @@ func (r *emailRepository) CountForOrganization(ctx context.Context, orgID uuid.U
 	return count, nil
 }
 
+func lockMailboxAddresses(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('email_accounts'), hashtext($1::text))`, orgID.String())
+	return err
+}
+
 // reserveMailboxSlotTx is the final allowance check, run inside the insert
 // transaction under a per-organization lock so two connects that both saw one
 // slot free cannot both take it. The service's earlier read is for feedback;
@@ -945,7 +966,7 @@ func reserveMailboxSlotTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, a *m
 	if a == nil || a.Allowance == nil || orgID == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('email_accounts'), hashtext($1::text))`, orgID.String()); err != nil {
+	if err := lockMailboxAddresses(ctx, tx, *orgID); err != nil {
 		db.CaptureError(err, "", nil, "exec")
 		return errx.InternalError()
 	}
@@ -967,7 +988,7 @@ func ensureMailboxAbsentTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, ema
 	if orgID == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('email_accounts'), hashtext($1::text))`, orgID.String()); err != nil {
+	if err := lockMailboxAddresses(ctx, tx, *orgID); err != nil {
 		db.CaptureError(err, "", nil, "exec")
 		return errx.InternalError()
 	}

@@ -39,21 +39,26 @@ type graphKitReader interface {
 }
 
 // Existing managed accounts and separate links keep their original upstream.
-func graphKitPlan(ctx context.Context, q graphKitReader, orgID uuid.UUID) (GraphKitPlan, error) {
+func graphKitPlan(ctx context.Context, q graphKitReader, orgID, grantID uuid.UUID) (GraphKitPlan, error) {
 	out := GraphKitPlan{OrgID: orgID}
 	err := q.QueryRow(ctx, `SELECT COALESCE(c.workspace_id,$2::uuid),
-		COALESCE(c.social_enabled,false) OR (
+		CASE WHEN c.grant_id=$4 THEN c.social_enabled ELSE COALESCE(c.social_enabled,false) OR (
 		  NOT EXISTS (SELECT 1 FROM social_workspaces WHERE organization_id=$1 AND mode<>'none')
-		  AND NOT EXISTS (SELECT 1 FROM graphkit_workspace_connections WHERE organization_id=$1 AND kind='social')),
-		COALESCE(c.mailboxes_enabled,false) OR NOT EXISTS (SELECT 1 FROM mailbox_vendor_connections WHERE organization_id=$1 AND vendor='graphkit' AND status='active'),
+		  AND NOT EXISTS (SELECT 1 FROM graphkit_workspace_connections WHERE organization_id=$1 AND kind='social')) END,
+		CASE WHEN c.grant_id=$4 THEN c.mailboxes_enabled ELSE COALESCE(c.mailboxes_enabled,false) OR
+		  NOT EXISTS (SELECT 1 FROM mailbox_vendor_connections WHERE organization_id=$1 AND vendor='graphkit' AND status='active') END,
 		EXISTS (SELECT 1 FROM oauth_applications WHERE id=$3 AND status='workspace_bound' AND suspended_at IS NULL)
 		FROM organizations o LEFT JOIN graphkit_workspace_connections c ON c.organization_id=o.id AND c.kind='workspace'
-		WHERE o.id=$1`, orgID, uuid.Nil, models.GraphKitWorkspaceApplicationID).Scan(&out.WorkspaceID, &out.Social, &out.Mailboxes, &out.Available)
+		WHERE o.id=$1`, orgID, uuid.Nil, models.GraphKitWorkspaceApplicationID, grantID).Scan(&out.WorkspaceID, &out.Social, &out.Mailboxes, &out.Available)
 	return out, err
 }
 
 func (r GraphKitWorkspaces) Plan(ctx context.Context, orgID uuid.UUID) (GraphKitPlan, error) {
-	return graphKitPlan(ctx, r.Pool, orgID)
+	return graphKitPlan(ctx, r.Pool, orgID, uuid.Nil)
+}
+
+func (r GraphKitWorkspaces) PlanForGrant(ctx context.Context, orgID, grantID uuid.UUID) (GraphKitPlan, error) {
+	return graphKitPlan(ctx, r.Pool, orgID, grantID)
 }
 
 func (r GraphKitWorkspaces) Save(ctx context.Context, c GraphKitWorkspace) error {
@@ -65,7 +70,7 @@ func (r GraphKitWorkspaces) Save(ctx context.Context, c GraphKitWorkspace) error
 	if _, err = tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id=$1 FOR NO KEY UPDATE`, c.OrgID); err != nil {
 		return err
 	}
-	plan, err := graphKitPlan(ctx, tx, c.OrgID)
+	plan, err := graphKitPlan(ctx, tx, c.OrgID, c.GrantID)
 	if err != nil {
 		return err
 	}
@@ -99,11 +104,6 @@ func (r GraphKitWorkspaces) Save(ctx context.Context, c GraphKitWorkspace) error
 		if err = saveLinkedSocial(ctx, tx, c); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE social_actions SET graphkit_receipt_after=now()
-			WHERE organization_id=$1 AND graphkit_connection_id=$2 AND status='failed' AND error_code='link_ended'
-			AND graphkit_receipt_after IS NULL`, c.OrgID, c.ConnectionID); err != nil {
-			return err
-		}
 	}
 	return tx.Commit(ctx)
 }
@@ -112,6 +112,13 @@ func saveLinkedSocial(ctx context.Context, tx pgx.Tx, c GraphKitWorkspace) error
 	_, err := tx.Exec(ctx, `INSERT INTO social_workspaces (organization_id,mode,workspace_name,linked_at,updated_at)
 		VALUES ($1,'linked',$2,now(),now()) ON CONFLICT (organization_id) DO UPDATE SET mode='linked',workspace_name=excluded.workspace_name,
 		linked_at=COALESCE(social_workspaces.linked_at,now()),link_session_id=NULL,updated_at=now()`, c.OrgID, c.Name)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE social_actions SET graphkit_receipt_after=now()
+		WHERE organization_id=$1 AND status='failed' AND error_code='link_ended'
+		AND (graphkit_connection_id=$2 OR (graphkit_workspace_id=$3 AND graphkit_social_only=$4))`,
+		c.OrgID, c.ConnectionID, c.WorkspaceID, c.SocialOnly)
 	return err
 }
 
@@ -124,7 +131,7 @@ func (r GraphKitWorkspaces) SaveSocial(ctx context.Context, c GraphKitWorkspace)
 	if _, err = tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id=$1 FOR NO KEY UPDATE`, c.OrgID); err != nil {
 		return err
 	}
-	plan, err := graphKitPlan(ctx, tx, c.OrgID)
+	plan, err := graphKitPlan(ctx, tx, c.OrgID, uuid.Nil)
 	if err != nil {
 		return err
 	}
@@ -190,14 +197,15 @@ func getGraphKitWorkspace(ctx context.Context, q graphKitReader, orgID uuid.UUID
 
 // A zero source names the instance's partner.
 type SocialSource struct {
-	ConnectionID, GrantID uuid.UUID
+	ConnectionID, GrantID, WorkspaceID uuid.UUID
+	SocialOnly                         bool
 }
 
 func (c *GraphKitWorkspace) SocialSource() SocialSource {
 	if c == nil {
 		return SocialSource{}
 	}
-	return SocialSource{ConnectionID: c.ConnectionID, GrantID: c.GrantID}
+	return SocialSource{ConnectionID: c.ConnectionID, GrantID: c.GrantID, WorkspaceID: c.WorkspaceID, SocialOnly: c.SocialOnly}
 }
 
 func lockSocialSource(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, expected SocialSource) error {
@@ -236,22 +244,25 @@ func (r GraphKitWorkspaces) SetCursor(ctx context.Context, c *GraphKitWorkspace,
 }
 
 type GraphKitReceipt struct {
-	ID        uuid.UUID
-	ActionID  *string
-	Reference string
+	ID           uuid.UUID
+	ConnectionID uuid.UUID
+	ActionID     *string
+	Reference    string
 }
 
-// Lease only receipts from this pair. An interrupted read becomes eligible again on a later pass.
+// A new link may read only historical receipts for the same workspace and link type.
 func (r GraphKitWorkspaces) ClaimReceipts(ctx context.Context, c *GraphKitWorkspace, limit int) ([]GraphKitReceipt, error) {
 	rows, err := r.Pool.Query(ctx, `WITH due AS (
 		SELECT a.id FROM social_actions a
-		JOIN graphkit_workspace_connections c ON c.organization_id=a.organization_id AND c.connection_id=a.graphkit_connection_id
-		WHERE a.organization_id=$1 AND a.graphkit_connection_id=$2 AND c.grant_id=$3 AND c.kind='workspace'
+		JOIN graphkit_workspace_connections c ON c.organization_id=a.organization_id AND c.connection_id=$2
+		WHERE a.organization_id=$1 AND c.grant_id IS NOT DISTINCT FROM $3 AND a.graphkit_connection_id IS NOT NULL
+		AND (a.graphkit_connection_id=c.connection_id OR
+			(c.social_enabled AND a.graphkit_workspace_id=c.workspace_id AND a.graphkit_social_only=(c.kind='social')))
 		AND a.status='failed' AND a.error_code='link_ended' AND a.graphkit_receipt_after<=now()
 		ORDER BY a.graphkit_receipt_after,a.id LIMIT $4 FOR UPDATE OF a SKIP LOCKED
 	) UPDATE social_actions a SET graphkit_receipt_after=now()+interval '5 minutes'
 		FROM due WHERE a.organization_id=$1 AND a.id=due.id
-		RETURNING a.id,a.graphkit_id,a.reference`, c.OrgID, c.ConnectionID, c.GrantID, limit)
+		RETURNING a.id,a.graphkit_connection_id,a.graphkit_id,a.reference`, c.OrgID, c.ConnectionID, c.grant(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -263,8 +274,9 @@ func (r GraphKitWorkspaces) ReceiptAbsent(ctx context.Context, c *GraphKitWorksp
 	_, err := r.Pool.Exec(ctx, `UPDATE social_actions a SET graphkit_receipt_after=NULL
 		WHERE a.organization_id=$1 AND a.graphkit_connection_id=$2 AND a.id=$3 AND a.graphkit_id IS NOT DISTINCT FROM $4
 		AND a.status='failed' AND a.error_code='link_ended'
-		AND EXISTS (SELECT 1 FROM graphkit_workspace_connections c WHERE c.organization_id=$1 AND c.connection_id=$2 AND c.grant_id=$5)`,
-		c.OrgID, c.ConnectionID, row.ID, row.ActionID, c.GrantID)
+		AND EXISTS (SELECT 1 FROM graphkit_workspace_connections c WHERE c.organization_id=$1 AND c.connection_id=$5
+			AND c.grant_id IS NOT DISTINCT FROM $6 AND c.updated_at=$7)`,
+		c.OrgID, row.ConnectionID, row.ID, row.ActionID, c.ConnectionID, c.grant(), c.UpdatedAt)
 	return err
 }
 
@@ -333,8 +345,8 @@ func (r GraphKitWorkspaces) Release(ctx context.Context, c *GraphKitWorkspace, a
 		}
 		// The link ended without a final per-action receipt. Never claim these steps were delivered or cancelled.
 		if _, err = tx.Exec(ctx, `UPDATE social_actions SET status='failed', error_code='link_ended', completed_at=now(), updated_at=now(),
-			graphkit_receipt_after=CASE WHEN NOT $3 THEN now()+interval '1 minute' END
-			WHERE organization_id=$1 AND graphkit_connection_id=$2 AND status IN ('pending','queued','running')`, c.OrgID, c.ConnectionID, c.SocialOnly); err != nil {
+			graphkit_receipt_after=now()+interval '1 minute',graphkit_workspace_id=$3,graphkit_social_only=$4
+			WHERE organization_id=$1 AND graphkit_connection_id=$2 AND status IN ('pending','queued','running')`, c.OrgID, c.ConnectionID, c.WorkspaceID, c.SocialOnly); err != nil {
 			return err
 		}
 		if _, err = retireLinkedAccounts(ctx, tx, c.OrgID); err != nil {

@@ -583,7 +583,9 @@ function Unavailable({ status, completing }: { status: SocialStatus; completing:
                         {check === "failed" ? "Couldn’t check access. Try again." : check === "checked" ? "Social accounts are still unavailable" : "Social accounts are unavailable"}
                     </p>
                     <p className="mt-1 max-w-[46ch] text-[12px] leading-relaxed text-slate-500 [overflow-wrap:anywhere]">
-                        Check that the person who linked <bdi>{workspace.socialWorkspaceName}</bdi> still has access in both apps. You can try again without unlinking.
+                        {workspace.data?.reason === "unavailable"
+                            ? <>Ask your instance administrator to enable GraphKit Workspace for <bdi>{workspace.socialWorkspaceName}</bdi>.</>
+                            : <>Check that the person who linked <bdi>{workspace.socialWorkspaceName}</bdi> still has access in both apps. You can try again without unlinking.</>}
                     </p>
                     <button type="button" className="mt-2 min-h-8 text-[12px] font-medium text-sky-700 hover:underline disabled:opacity-60" disabled={check === "checking" || completing} onClick={retry}>
                         {check === "checking" ? "Checking…" : "Check access again"}
