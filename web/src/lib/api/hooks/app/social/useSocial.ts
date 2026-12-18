@@ -338,7 +338,7 @@ export function useRemoveSocialAccount() {
 
 export function useStartSocialLink() {
     return useMutation({
-        mutationFn: () => startSocialLink(),
+        mutationFn: startSocialLink,
         onError: (e: AppError) => toast.error(socialErrorMessage(e)),
     });
 }
@@ -346,10 +346,11 @@ export function useStartSocialLink() {
 export function useCompleteSocialLink() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: (session: string) => completeSocialLink(session),
+        mutationFn: completeSocialLink,
         onSuccess: (s: SocialStatus) => {
             qc.setQueryData(socialStatusQuery.queryKey, s);
             void qc.invalidateQueries({ queryKey: SOCIAL_KEY });
+            void qc.invalidateQueries({ queryKey: ["graphkit-connection"] });
         },
     });
 }
@@ -358,7 +359,10 @@ export function useUnlinkSocial() {
     const qc = useQueryClient();
     return useMutation({
         mutationFn: () => unlinkSocial(),
-        onSettled: () => void qc.invalidateQueries({ queryKey: SOCIAL_KEY }),
+        onSettled: () => {
+            void qc.invalidateQueries({ queryKey: SOCIAL_KEY });
+            void qc.invalidateQueries({ queryKey: ["graphkit-connection"] });
+        },
     });
 }
 

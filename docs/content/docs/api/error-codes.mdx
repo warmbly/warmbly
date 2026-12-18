@@ -441,6 +441,7 @@ The [mailbox import](../guides/mailbox-import.mdx) routes (`/emails/imports`) an
 | `code` | Status | Meaning |
 |--------|--------|---------|
 | `mailbox_import_empty` | 400 | No file and no pasted text, or an input with no rows, or a header row and nothing under it |
+| `mailbox_import_in_progress` | 409 | A selected GraphKit mailbox already has an active import. Refresh the vendor mailbox list and follow its `import_id` |
 | `mailbox_import_too_large` | 400 | More than 5,000 mailboxes, a file over 10 MB, a pasted list over 2 MB, or a body that is not multipart form data. Split the file and import the rest separately |
 | `mailbox_import_no_email_column` | 400 | `POST /emails/imports` with a mapping in which no column is `email` |
 | `mailbox_import_row_incomplete` | 400 | `PATCH /emails/imports/:id/rows/:line` left the row without an SMTP and IMAP server or without a password. The `message` says which |
@@ -465,7 +466,7 @@ The [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) rou
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `mailbox_vendor_unauthorized` | 400 | The vendor did not accept the API key. A saved connection is marked invalid until the key is updated |
+| `mailbox_vendor_unauthorized` | 400 | The vendor refused access. For GraphKit, link the intended workspace again. For a key-based vendor, update its saved key |
 | `mailbox_vendor_no_workspace` | 400 | The key is accepted but the vendor lists no workspace or organization for it, so there is nothing to read. Create one at the vendor, then connect again |
 | `mailbox_vendor_invalid_fields` | 400 | A field the vendor requires is empty, or a field holds control characters. `GET /emails/vendors/catalog` lists each vendor's fields |
 | `mailbox_vendor_unknown` | 400 | `vendor` is not one of the supported vendors |
@@ -474,8 +475,8 @@ The [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) rou
 | `mailbox_vendor_reconnect_unavailable` | 400 | `POST /emails/vendors/:id/reconnect` on an instance without Google sign-in for new mailboxes (`gmail_oauth_connect`), so no vendor can sign in for Warmbly |
 | `mailbox_vendor_reconnect_unsupported` | 400 | `POST /emails/vendors/:id/reconnect` for a vendor that cannot sign in to mailboxes through its API. InboxKit and Zapmail can |
 | `mailbox_vendor_import_credential_requires_session` | 403 | An API key or OAuth token without `CONNECT_EMAILS` sent `options.shared_password`, or any other password, key or token field, to `POST /emails/vendors/:id/import`. Each mailbox's password is read from the vendor, so leave it out, or use a key that holds `CONNECT_EMAILS`. Nothing is imported |
-| `mailbox_vendor_graphkit_unavailable` | 503 | `POST /emails/vendors/graphkit/link` on an instance that is not connected to GraphKit, so there is no workspace to link |
-| `mailbox_vendor_graphkit_not_linked` | 400 | `POST /emails/vendors/graphkit/link/complete` with a session GraphKit did not finish linking (cancelled, expired or unknown). Start the link again |
+| `mailbox_vendor_graphkit_unavailable` | 503 | The instance cannot open or verify a GraphKit mailbox link. Check its [GraphKit connection](../development/configuration.mdx#connecting-graphkit) and retry |
+| `mailbox_vendor_graphkit_not_linked` | 400 | The session has no current GraphKit link. Finish the GraphKit step in the intended workspace, or prepare a new session if it expired or the link ended |
 | `mailbox_vendor_reconnect_none` | 404 | `POST /emails/vendors/:id/reconnect` found no Google mailbox imported from this vendor account, or `email_account_id` names a mailbox that is not one. Also answers `400` when one request names more than 1,000 mailboxes |
 | `mailbox_grant_not_configured` | 400 | This instance has no Google service account or no Microsoft app for admin grants. An operator sets them up; see [configuration](../development/configuration.mdx#whole-domain-connects). `GET /emails/grants/config` names the settings still unset in `google_missing` and `microsoft_missing` |
 | `google_delegation_unauthorized` | 400 | Google refused the domain-wide delegation, or accepted it and refused the call: the client ID or a scope is missing from the Admin console entry, an OAuth client ID was entered instead of the service account's numeric one, or the admin address is not a super administrator. Admin console changes can take a few minutes to apply. See [when Google refuses](../development/whole-domain-connect.mdx#when-google-refuses) |
@@ -949,6 +950,8 @@ The [social accounts](../guides/social.mdx) routes (`/social/*`, see [social](./
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
+| `bad_request` | 400 | A [GraphKit social link](../guides/social.mdx#use-your-own-graphkit-workspace) expired or the return did not match the member, dashboard or workspace. Start a new link from the same workspace |
+| `conflict` | 409 | Another GraphKit workspace or social account connection is already in place. Check `GET /graphkit/connection` before retrying |
 | `social_invalid_request` | 400 | A value is malformed or out of range: a `query` that is not a JSON object, a time zone that is not one, an empty sign-in, or a limit above its ceiling (`details.fields` names those). The `message` says which |
 | `social_acknowledgement_required` | 400 | `POST /social/connections` without `acknowledged: true` |
 | `invalid_account_id`, `invalid_contact_id` | 400 | An `account_id` or `contact_id` query parameter on a social route is not a UUID |
@@ -973,7 +976,7 @@ The [social accounts](../guides/social.mdx) routes (`/social/*`, see [social](./
 | `consent_required` | 422 | A WhatsApp, Telegram or Facebook message without a consent basis for the contact on that channel. Record one on the contact first |
 | `social_too_many_sign_ins` | 429 | Too many refused sign-ins for the account today. Wait for `Retry-After` |
 | `linkedin_email_finder_unavailable` | 503 | `POST /social/search/import` with `find_emails: true` on an instance without the lead finder. Import without it |
-| `social_unavailable` | 503 | The instance has no GraphKit connection, or social accounts are unavailable right now. Retry after `Retry-After` when it is sent |
+| `social_unavailable` | 503 | No workspace or instance GraphKit connection is available, or social accounts are temporarily unavailable. Retry after `Retry-After` when it is sent |
 | `search_busy` | 503 | LinkedIn search is busy. Wait for `Retry-After` and try again |
 | `ai_unavailable` | 503 | The AI search builder is unavailable. Nothing was charged |
 
@@ -1362,6 +1365,7 @@ A few conflicts carry their own `code`. The mailbox import's are under [mailbox 
 | `approval_not_pending` | 409 | `POST /ai/sessions/:id/approve` named a tool call the conversation is not waiting on: it was already decided, in another tab or in Slack, or a newer message replaced it |
 | `payment_method_required` | 409 | `POST /subscription/balance/top-up`, or turning on automatic reload with `PATCH /subscription/balance/auto-reload`, with no saved card. Save one with `POST /subscription/balance/payment-method`, or pay through `POST /subscription/balance/checkout` |
 | `charge_in_progress` | 409 | `POST /subscription/balance/top-up` while another payment for the workspace is still going through. Try again in a minute |
+| `conflict` with `reason` of `idempotency_in_progress` | 409 | The same request is running. Honor `Retry-After` and repeat it with the original key, credential and body |
 | `idempotency_outcome_unknown` | 409 | The request that first used this `Idempotency-Key` ended in a server error, was abandoned by its caller (`499`) or never finished, so whether it took effect is unknown and it is not run again while the key is kept (24 hours). Retry with a new key only once you have established that the change did not happen. See [retry safety](./endpoints.mdx#retry-safety) |
 | `mailbox_cloud_unenroll_failed` | 409 | The mailbox is linked to [Warmbly Cloud](../guides/warmbly-cloud.mdx) and its link could not be released, so `DELETE /emails/{id}` would leave Warmbly Cloud holding its credential or its claim on it. The mailbox record remains, and restoration onto its worker is attempted |
 | `fleet_max_ceiling_missing` | 409 | `PATCH /admin/fleet/scale` on a worker Auto Scaling Group without a `warmbly:max-ceiling` tag. Apply the workers Terraform root, which sets it |

@@ -31,34 +31,40 @@ Sign in to the provider for a one-click connection, or paste an API key or webho
 
 ## Connect Warmbly to GraphKit
 
-Start in **Integrations → Email platforms** in GraphKit. You can also start from **Integrations → Sending**. You need permission to manage integrations in GraphKit.
+Connect once to work from either app. You can use GraphKit social accounts and mailboxes in Warmbly, run Warmbly campaigns from GraphKit, and [ask an agent in either app](../api/mcp.mdx#work-across-both-apps) to do the work. For example, “Find the people who replied in Warmbly and add them to my GraphKit list called Follow up.”
 
-1. For Warmbly Cloud, choose **Connect** beside Warmbly. For a self-hosted instance, open Warmbly's agent menu in the header and choose **Copy URL**. In GraphKit, choose **Self-hosted**, paste the URL and select **Continue to Warmbly**.
-2. Sign in to Warmbly if needed. Check the workspace and the return address (`api.graphkit.com`). If you belong to several workspaces, choose the one you want to connect.
-3. Review **Contacts**, **Campaigns** and **Campaign events** under **Requested access**. Select **6 permissions** to see the individual permissions. GraphKit needs all six, so if your role is missing one, choose another workspace or ask a workspace admin to connect it.
+1. In Warmbly, open **Integrations → GraphKit → Connect GraphKit** and choose your GraphKit workspace. You can also start in GraphKit under **Integrations → Email platforms → Warmbly**. Choose **Both workspaces** for a new connection or **Connect both workspaces** on an existing campaign connection.
+2. Check both workspaces and the server address. If you start in GraphKit and run your own Warmbly instance, choose **Self-hosted** and paste the URL from **Copy URL** in Warmbly's agent menu. Only connect to a server whose operator you trust. It receives access to your GraphKit workspace.
+3. Choose **Continue to Warmbly**. Sign in if needed and review **GraphKit Workspace** and its requested access. To enable replies, new emails, placement tests and campaign launches, select **Send email and launch campaigns**. Warmup can send email and social accounts can send messages independently of this option.
 4. Choose **Authorize**. Warmbly may ask you to confirm your identity. GraphKit saves the connection and registers a signed webhook for replies, bounces and unsubscribes.
+
+Your agents can now act directly as you, including changing data, making purchases and deleting records. If the destination, price or scope is unclear, the agent should ask you in chat. Your personal agent access stays with the member who connected the apps. Your teammates can use shared accounts and campaigns according to their roles. Connecting does not replace existing social accounts or a separate mailbox link.
+
+In GraphKit you need a verified email and permission to manage integrations and infrastructure and connect accounts. In Warmbly you need workspace-wide access, including billing and the permissions listed on the consent screen. You can keep a narrower connection by choosing **Campaigns only**. Existing connections keep their permissions until you explicitly upgrade them. If you only need [social accounts](./social.mdx#use-your-own-graphkit-workspace), you can link just those even on a private server.
 
 If setup is interrupted or Warmbly disables the webhook after repeated failures, open the connection's **Webhook** tab in GraphKit and choose **Verify webhook**. Check **Settings → Webhooks** in Warmbly for the result. A successful check resumes queued deliveries on the same webhook. If the webhook was removed, GraphKit registers a new one.
 
-You need workspace-wide access in Warmbly and a role that can read and manage campaigns and contacts and manage workspace settings. GraphKit can update campaigns and work with contacts in bulk, including removing them. This connection cannot launch campaigns, send mail or manage API keys. You do not need to register an app or create a key.
+For **Campaigns only**, you need a Warmbly role that can read and manage campaigns and contacts and manage workspace settings. GraphKit can update campaigns and work with contacts in bulk, including removing them. This option excludes launching campaigns and sending mail. Neither option needs you to register an app or create a key.
 
 If the member who authorized GraphKit temporarily loses these permissions or an operator blocks their sign-in, pending deliveries wait. They resume automatically when the member regains access, provided the webhook is enabled and the connection is still valid. If GraphKit shows a connection error, choose **Check** beside the connection after restoring access.
 
-To disconnect one connection, open **Integrations → Email platforms** in GraphKit and choose **Disconnect** from the connection's actions menu. To end your authorizations in this workspace, open **Settings → Security → Authorized apps** in Warmbly and choose **Revoke** beside **GraphKit** and, if listed, **GraphKit Mailboxes**. Credential managers can revoke access for a specific member under **Settings → OAuth apps → Authorized apps**.
+To disconnect both workspaces, choose **Disconnect** in **Integrations → Email platforms** in GraphKit or **Revoke** beside **GraphKit Workspace** in Warmbly under **Settings → Security → Authorized apps**. You can also withdraw sending separately there. Disconnecting ends the agent access and links granted by this connection. Social accounts stay in GraphKit. Imported mailboxes keep their history but need their link to connect. Separate **GraphKit** and **GraphKit Mailboxes** grants have their own **Revoke** actions. Credential managers can revoke access for a specific member under **Settings → OAuth apps → Authorized apps**.
 
 ### Manage mailboxes in GraphKit
 
-In GraphKit, open **Integrations → Sending** and choose **Allow mailbox access** beside your connected Warmbly plan. In Warmbly, select the same workspace, review **Mailboxes** and choose **Authorize**. You need workspace-wide access and permission to view campaigns and manage mailboxes. This separate approval leaves the signed webhook in place. You can use your existing Warmbly plan without buying GraphKit's Email add-on.
+A two-way connection already includes mailbox management. With a campaigns-only connection, open **Integrations → Sending** and choose **Allow mailbox access** once. In Warmbly, select the same workspace and authorize **GraphKit Mailboxes**. You need workspace-wide access and permission to view campaigns and manage mailboxes. The campaign webhook stays in place. There is no need to buy GraphKit's Email add-on.
 
 GraphKit members and connected AI tools with the appropriate GraphKit permissions can list the workspace's mailboxes, change sending limits and schedules, control warmup and disconnect mailboxes from Warmbly. Starting or resuming [warmup](./warmup.mdx) sends real email. Both **Pause** and **Stop** keep the ramp history. **Stop** also turns off diagnostic participation and lifts the cold sending ceiling. Disconnecting a mailbox removes it from Warmbly and leaves its provider subscription in place.
 
-To import existing GraphKit mailboxes, first [link the GraphKit workspace](./mailbox-import.mdx#link-a-graphkit-workspace) in Warmbly. Select the addresses in GraphKit and start warmup once they appear in Warmbly. Already connected mailboxes need no import.
+For existing mailboxes, choose **Import from GraphKit** in GraphKit and link the workspace there, or [link from Warmbly](./mailbox-import.mdx#link-a-graphkit-workspace). Pick the addresses to bring over. The import skips connected addresses and starts with warmup off.
 
-To withdraw only mailbox access, revoke **GraphKit Mailboxes** under **Settings → Security → Authorized apps**. Your campaign connection and webhook keep working. Warmup already running continues until you pause or stop it.
+An [agent with access to both services](../api/mcp.mdx#graphkit-mailboxes) can link the workspaces and import addresses directly. An agent already authorized on your plan can also edit settings, change warmup and disconnect addresses without another dashboard approval. Ask it to check the results for each mailbox, especially after a large change.
+
+For a separate mailbox grant, revoke **GraphKit Mailboxes** under **Settings → Security → Authorized apps**. Your campaign connection and webhook keep working. Warmup already running continues until you pause or stop it.
 
 ### Connect another client
 
-On a phone, choose **Copy URL** under **Settings → Security → Authorized apps**. Credential managers can also copy the URL from **Settings → OAuth apps**. It contains no credentials. Paste it into a [compatible MCP client](../api/mcp.mdx#connect-from-the-dashboard) to connect other tools. For GraphKit, [self-hosted instances](../development/configuration.mdx#allow-graphkit-to-connect-to-warmbly) need a public HTTPS address.
+On a phone, choose **Copy URL** under **Settings → Security → Authorized apps**. Credential managers can also copy the URL from **Settings → OAuth apps**. It contains no credentials. Paste it into a [compatible MCP client](../api/mcp.mdx#connect-from-the-dashboard) to connect other tools. For two-way access, [self-hosted instances](../development/configuration.mdx#allow-graphkit-to-connect-to-warmbly) need a public HTTPS address.
 
 ## Good to know
 

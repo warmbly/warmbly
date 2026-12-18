@@ -21,6 +21,9 @@ export function useAuthorizedApps({ poll = false }: { poll?: boolean } = {}) {
 function refreshAfterRevocation(qc: QueryClient) {
     void qc.invalidateQueries({ queryKey: ["oauth-authorized-apps"] });
     void qc.invalidateQueries({ queryKey: ["webhooks"] });
+    void qc.invalidateQueries({ queryKey: ["graphkit-connection"] });
+    void qc.invalidateQueries({ queryKey: ["social"] });
+    void qc.invalidateQueries({ queryKey: ["mailbox-vendors"] });
 }
 
 export function useRevokeAuthorizedApp() {

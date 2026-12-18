@@ -19,6 +19,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/app/cipher"
 	"github.com/warmbly/warmbly/internal/app/contact"
+	"github.com/warmbly/warmbly/internal/app/graphkitworkspace"
 	"github.com/warmbly/warmbly/internal/app/instancesettings"
 	"github.com/warmbly/warmbly/internal/app/store"
 	"github.com/warmbly/warmbly/internal/errx"
@@ -64,6 +65,7 @@ type Publisher interface {
 
 // Deps is what the service is built from.
 type Deps struct {
+	Workspace     *graphkitworkspace.Service
 	Store         Store
 	Repo          repository.SocialRepository
 	Credits       Credits
@@ -119,10 +121,32 @@ func (s *Service) available() bool {
 	return s != nil && s.Store != nil && s.Store.Enabled() && s.Store.API() != nil
 }
 
-func (s *Service) api() graphkit.API { return s.Store.API() }
+func (s *Service) availableFor(ctx context.Context, orgID uuid.UUID) bool {
+	api, err := s.Workspace.Social(ctx, orgID)
+	return err == nil && (api != nil || s.available())
+}
 
-// ready refuses when the instance has no GraphKit connection and makes sure the workspace has a GraphKit account.
+func (s *Service) api(ctx context.Context, orgID uuid.UUID) graphkit.API {
+	api, err := s.Workspace.Social(ctx, orgID)
+	if err == nil {
+		if api != nil {
+			return api
+		}
+		if s.available() {
+			return s.Store.API()
+		}
+	}
+	return graphkit.BlockedClient()
+}
+
 func (s *Service) ready(ctx context.Context, orgID uuid.UUID) error {
+	api, err := s.Workspace.Social(ctx, orgID)
+	if err != nil {
+		return errUnavailable
+	}
+	if api != nil {
+		return nil
+	}
 	if !s.available() {
 		return errUnavailable
 	}
@@ -230,7 +254,7 @@ type Status struct {
 // Status is the workspace's social state, refreshed from GraphKit when it answers in time.
 func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) {
 	st := &Status{Mode: models.SocialModeNone, Price: Price{Tier: TierStandard}}
-	if !s.available() {
+	if !s.availableFor(ctx, orgID) {
 		return st, nil
 	}
 	st.Available = true
@@ -291,15 +315,29 @@ func (s *Service) refreshWorkspace(ctx context.Context, orgID uuid.UUID, timeout
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	ws, err := s.api().SocialWorkspace(ctx, ext(orgID))
-	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeAccountNotFound {
+	api, err := s.Workspace.Social(ctx, orgID)
+	if err != nil {
+		return nil, errUnavailable
+	}
+	bound := api != nil
+	if !bound {
+		if !s.available() {
+			return nil, errUnavailable
+		}
+		api = s.Store.API()
+	}
+	ws, err := api.SocialWorkspace(ctx, ext(orgID))
+	if ge, ok := graphkit.AsError(err); !bound && ok && ge.Code == graphkit.CodeAccountNotFound {
 		if err := s.Store.EnsureAccount(ctx, orgID); err != nil {
 			return nil, err
 		}
-		ws, err = s.api().SocialWorkspace(ctx, ext(orgID))
+		ws, err = api.SocialWorkspace(ctx, ext(orgID))
 	}
 	if err != nil {
 		return nil, err
+	}
+	if bound && ws.Mode != graphkit.SocialModeLinked {
+		return nil, errUnavailable
 	}
 	s.applyWorkspace(ctx, orgID, ws)
 	return ws, nil

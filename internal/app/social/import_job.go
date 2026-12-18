@@ -89,7 +89,7 @@ func (s *Service) resumeImports(ctx context.Context) error {
 }
 
 func (s *Service) runImport(ctx context.Context, id *uuid.UUID) {
-	if !s.available() {
+	if !s.available() && s.Workspace == nil {
 		return
 	}
 	im, err := s.Repo.ClaimImport(ctx, id, s.now().Add(-importStale))

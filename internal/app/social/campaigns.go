@@ -225,7 +225,7 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	}
 	if act == nil {
 		key := "wb:so:" + strings.TrimPrefix(ref, "wb:")
-		act, err = s.api().CreateAction(ctx, ext(req.OrganizationID), in, key)
+		act, err = s.api(ctx, req.OrganizationID).CreateAction(ctx, ext(req.OrganizationID), in, key)
 		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeIdempotencyConflict {
 			if act, err = s.actionByReference(ctx, req.OrganizationID, ref); err == nil && act == nil {
 				// The key is held by a request GraphKit has not finished; the step is read back next time.
@@ -419,7 +419,7 @@ func socialBackoff(n int) time.Duration {
 
 // actionByReference is the action GraphKit holds for the step, nil when it holds none.
 func (s *Service) actionByReference(ctx context.Context, orgID uuid.UUID, ref string) (*graphkit.Action, error) {
-	page, err := s.api().ListActions(ctx, ext(orgID), graphkit.ActionFilter{Reference: ref, Limit: 1})
+	page, err := s.api(ctx, orgID).ListActions(ctx, ext(orgID), graphkit.ActionFilter{Reference: ref, Limit: 1})
 	if err != nil || len(page.Data) == 0 {
 		return nil, err
 	}
@@ -582,7 +582,7 @@ const stopBatch = 100
 // stopActions cancels at GraphKit the queued campaign steps whose contact should no longer get them;
 // contactID narrows the pass to one contact.
 func (s *Service) stopActions(ctx context.Context, contactID *uuid.UUID) error {
-	if !s.available() {
+	if !s.available() && s.Workspace == nil {
 		return nil
 	}
 	rows, err := s.Repo.ActionsToStop(ctx, contactID, stopBatch)
@@ -591,10 +591,10 @@ func (s *Service) stopActions(ctx context.Context, contactID *uuid.UUID) error {
 	}
 	for i := range rows {
 		r := &rows[i]
-		_, err := s.api().CancelAction(ctx, ext(r.OrganizationID), r.GraphKitID, "social:cancel:"+r.ID.String())
+		_, err := s.api(ctx, r.OrganizationID).CancelAction(ctx, ext(r.OrganizationID), r.GraphKitID, "social:cancel:"+r.ID.String())
 		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeStateConflict {
 			// It ran or is running: record what GraphKit says rather than ask again every pass.
-			if act, gerr := s.api().GetAction(ctx, ext(r.OrganizationID), r.GraphKitID); gerr == nil {
+			if act, gerr := s.api(ctx, r.OrganizationID).GetAction(ctx, ext(r.OrganizationID), r.GraphKitID); gerr == nil {
 				if aerr := s.applyAction(ctx, r.OrganizationID, act); aerr != nil {
 					log.Warn().Err(aerr).Str("action_id", r.GraphKitID).Msg("social: applying an action that could not be cancelled failed")
 				}
@@ -788,7 +788,7 @@ func (s *Service) checkOpenProfiles(ctx context.Context) error {
 				continue
 			}
 			if acct != nil {
-				p, err := s.api().GetProfile(ctx, ext(c.OrganizationID), models.SocialRecipient(models.SocialLinkedIn, c.Recipient), acct.GraphKitID)
+				p, err := s.api(ctx, c.OrganizationID).GetProfile(ctx, ext(c.OrganizationID), models.SocialRecipient(models.SocialLinkedIn, c.Recipient), acct.GraphKitID)
 				if ge, ok := graphkit.AsError(err); err != nil && (!ok || ge.Retryable() || ge.Status >= 500) {
 					log.Debug().Err(err).Str("campaign_id", c.CampaignID.String()).Msg("social: reading an Open Profile failed; tried again later")
 					continue

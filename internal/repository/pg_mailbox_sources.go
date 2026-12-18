@@ -203,6 +203,9 @@ type VendorReconnect struct {
 // caller can reach is scoped by organization.
 type VendorConnectionRepository interface {
 	Create(ctx context.Context, c *models.VendorConnection, createdBy uuid.UUID) error
+	SaveGraphKitLink(ctx context.Context, orgID, userID, workspaceGrant uuid.UUID, label string) (uuid.UUID, error)
+	PendingGraphKitImports(ctx context.Context, orgID uuid.UUID) (map[string]uuid.UUID, error)
+	GraphKitAutoAddExclusions(ctx context.Context, orgID, connectionID uuid.UUID) (map[string]bool, error)
 	List(ctx context.Context, orgID uuid.UUID) ([]models.VendorConnection, error)
 	// Get returns the connection with its sealed credentials.
 	Get(ctx context.Context, orgID, id uuid.UUID) (*models.VendorConnection, error)
@@ -249,6 +252,90 @@ func (r *vendorConnectionRepository) Create(ctx context.Context, c *models.Vendo
 	}
 	c.Status = "active"
 	return nil
+}
+
+// SaveGraphKitLink serializes first links and preserves the workspace's auto-add choice on retries.
+func (r *vendorConnectionRepository) SaveGraphKitLink(ctx context.Context, orgID, userID, workspaceGrant uuid.UUID, label string) (uuid.UUID, error) {
+	tx, err := r.DB.Begin(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, orgID); err != nil {
+		return uuid.Nil, err
+	}
+	if workspaceGrant != uuid.Nil {
+		// A paired retry can restore its own vendor, never replace a separate active link.
+		tag, err := tx.Exec(ctx, `UPDATE graphkit_workspace_connections c SET mailboxes_enabled=true,updated_at=now()
+			FROM oauth_access_grants g WHERE c.organization_id=$1 AND c.grant_id=$2 AND c.kind='workspace'
+			AND g.id=c.grant_id AND g.organization_id=c.organization_id AND g.application_id=$3 AND `+grantIsLiveAs+`
+			AND (c.mailboxes_enabled OR NOT EXISTS (SELECT 1 FROM mailbox_vendor_connections
+				WHERE organization_id=$1 AND vendor='graphkit' AND status='active'))`, orgID, workspaceGrant, models.GraphKitWorkspaceApplicationID)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if tag.RowsAffected() == 0 {
+			return uuid.Nil, ErrGraphKitWorkspaceConflict
+		}
+	} else {
+		var bound bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM graphkit_workspace_connections
+			WHERE organization_id=$1 AND mailboxes_enabled)`, orgID).Scan(&bound); err != nil {
+			return uuid.Nil, err
+		}
+		if bound {
+			return uuid.Nil, ErrGraphKitWorkspaceConflict
+		}
+	}
+	id, err := saveGraphKitLink(ctx, tx, orgID, userID, label)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return id, tx.Commit(ctx)
+}
+
+func saveGraphKitLink(ctx context.Context, tx pgx.Tx, orgID, userID uuid.UUID, label string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := tx.QueryRow(ctx, `UPDATE mailbox_vendor_connections
+		SET label = $2, status = 'active', last_error = '', last_used_at = now(), updated_at = now(),
+		    created_by = CASE WHEN status='invalid' OR created_by IS NULL THEN $3 ELSE created_by END
+		WHERE organization_id = $1 AND vendor = 'graphkit' AND id = (
+			SELECT id FROM mailbox_vendor_connections WHERE organization_id = $1 AND vendor = 'graphkit'
+			ORDER BY (status='active') DESC, created_at, id LIMIT 1)
+		RETURNING id`, orgID, label, userID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		id = uuid.New()
+		_, err = tx.Exec(ctx, `INSERT INTO mailbox_vendor_connections
+			(id, organization_id, vendor, label, credentials, status, created_by, last_used_at, auto_add)
+			VALUES ($1, $2, 'graphkit', $3, '', 'active', $4, now(), true)`, id, orgID, label, userID)
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return id, nil
+}
+
+func (r *vendorConnectionRepository) PendingGraphKitImports(ctx context.Context, orgID uuid.UUID) (map[string]uuid.UUID, error) {
+	return pendingGraphKitImports(ctx, r.DB, orgID)
+}
+
+func (r *vendorConnectionRepository) GraphKitAutoAddExclusions(ctx context.Context, orgID, connectionID uuid.UUID) (map[string]bool, error) {
+	rows, err := r.DB.Query(ctx, `SELECT x.vendor_mailbox_id FROM graphkit_auto_add_exclusions x
+		JOIN mailbox_vendor_connections c ON c.id = x.connection_id
+		WHERE c.organization_id = $1 AND c.id = $2 AND c.vendor = 'graphkit'`, orgID, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	skip := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		skip[id] = true
+	}
+	return skip, rows.Err()
 }
 
 func (r *vendorConnectionRepository) List(ctx context.Context, orgID uuid.UUID) ([]models.VendorConnection, error) {

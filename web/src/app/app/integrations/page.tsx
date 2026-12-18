@@ -26,6 +26,8 @@ import {
     WrenchIcon,
 } from "lucide-react";
 
+import GraphKitWorkspaceCard from "@/components/app/social/GraphKitWorkspaceCard";
+import { useGraphKitConnection } from "@/lib/api/hooks/app/social/useGraphKitConnection";
 import { Page, PageTopbar, TopbarAction } from "@/components/layout/Page";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import ScrollStrip from "@/components/ui/scroll-strip";
@@ -150,7 +152,13 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
 
     const builtins = React.useMemo(() => catalog.map(builtinItem), [catalog]);
     const communityItems = React.useMemo(() => community.map(communityItem), [community]);
-    const allItems = React.useMemo(() => [...builtins, ...communityItems], [builtins, communityItems]);
+    const graphKit = useGraphKitConnection();
+    const graphKitItem = React.useMemo<StoreItem>(() => ({
+        kind: "graphkit", key: "graphkit", name: "GraphKit", category: "ai",
+        tagline: "Use social accounts, mailboxes and campaigns in both apps. Give your agents access to both workspaces.",
+        connected: !!graphKit.data?.connected,
+    }), [graphKit.data?.connected]);
+    const allItems = React.useMemo(() => [graphKitItem, ...builtins, ...communityItems], [graphKitItem, builtins, communityItems]);
 
     const counts = React.useMemo(() => {
         const m: Partial<Record<string, number>> = {};
@@ -183,7 +191,7 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
     }, [wantsConnect, route, catalogQuery.isPending, connectionsQuery.isPending, entryByProvider, connByProvider, searchParams, setSearchParams]);
 
     const isConnected = React.useCallback(
-        (item: StoreItem) => (item.kind === "builtin" ? !!connByProvider[item.entry.provider] : item.app.installed),
+        (item: StoreItem) => item.kind === "graphkit" ? item.connected : item.kind === "builtin" ? !!connByProvider[item.entry.provider] : item.app.installed,
         [connByProvider],
     );
     const connectedCount = React.useMemo(() => allItems.filter(isConnected).length, [allItems, isConnected]);
@@ -205,7 +213,7 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
 
     // The card's own button: connect or manage a built-in in place, open a community app's page.
     function actOnItem(item: StoreItem) {
-        if (item.kind === "community") {
+        if (item.kind !== "builtin") {
             openItem(item);
             return;
         }
@@ -232,6 +240,17 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
     let content: React.ReactNode;
     if (catalogQuery.isPending) {
         content = <GridSkeleton />;
+    } else if (route.kind === "builtin" && route.provider === "graphkit") {
+        content = (
+            <div className="grid max-w-2xl gap-5">
+                <ViewHeader title="GraphKit" description="Connect once to work across both apps. You can disconnect in Settings → Security → Authorized apps." />
+                <GraphKitWorkspaceCard />
+                <div className="flex flex-wrap gap-4 text-[13px] font-medium text-sky-700">
+                    <Link to="/app/settings/social" className="hover:underline">Social accounts</Link>
+                    <Link to="/app/emails" className="hover:underline">Mailboxes</Link>
+                </div>
+            </div>
+        );
     } else if (route.kind === "builtin") {
         const entry = entryByProvider[route.provider];
         content = !entry ? (
@@ -337,9 +356,10 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
                     </div>
                 )}
 
-                {recommendations.length > 0 && (
+                {(!graphKit.data?.connected || recommendations.length > 0) && (
                     <Section title="Recommended for you" description="For the gaps in what this workspace has connected.">
                         <CardGrid>
+                            {!graphKit.data?.connected && <AppCard {...cardProps(graphKitItem)} />}
                             {recommendations.map((it) => (
                                 <AppCard key={it.key} {...cardProps(it)} />
                             ))}

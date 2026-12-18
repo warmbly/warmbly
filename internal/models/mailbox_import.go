@@ -458,19 +458,22 @@ type AgencyVendorAccountClient struct {
 
 // VendorMailbox is one mailbox in a vendor account, as the picker shows it.
 type VendorMailbox struct {
-	ID        string `json:"id"`
-	Email     string `json:"email"`
-	Name      string `json:"name"`
-	Domain    string `json:"domain"`
-	Provider  string `json:"provider"`
-	Status    string `json:"status"`
-	Workspace string `json:"workspace,omitempty"`
+	Created   time.Time `json:"-"`
+	ID        string    `json:"id"`
+	Email     string    `json:"email"`
+	Name      string    `json:"name"`
+	Domain    string    `json:"domain"`
+	Provider  string    `json:"provider"`
+	Status    string    `json:"status"`
+	Workspace string    `json:"workspace,omitempty"`
 	// Admin is the domain's administrator mailbox, where the vendor says.
 	Admin bool `json:"admin,omitempty"`
 	// Authorizing is a mailbox the vendor is still authorizing Warmbly on; it connects once that is done.
-	Authorizing bool       `json:"authorizing,omitempty"`
-	Connected   bool       `json:"connected"`
-	AccountID   *uuid.UUID `json:"email_account_id,omitempty"`
+	Authorizing   bool       `json:"authorizing,omitempty"`
+	Connected     bool       `json:"connected"`
+	ViaConnection bool       `json:"via_connection,omitempty"`
+	AccountID     *uuid.UUID `json:"email_account_id,omitempty"`
+	ImportID      *uuid.UUID `json:"import_id,omitempty"`
 }
 
 // SendingDomain is one domain the workspace sends from, with what makes it look like a real business.

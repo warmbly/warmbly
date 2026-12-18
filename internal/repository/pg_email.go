@@ -343,9 +343,9 @@ func (r *emailRepository) openCredentials(ctx context.Context, orgID *uuid.UUID,
 }
 
 func (r *emailRepository) FindInOrganization(ctx context.Context, orgID uuid.UUID, email string) (*models.EmailRef, *errx.Error) {
-	query := `SELECT id, provider, status, auth_method, ` + managedExpr + ` FROM email_accounts ea WHERE organization_id = $1 AND lower(email) = lower($2) ORDER BY created_at LIMIT 1`
+	query := `SELECT id, vendor_connection_id, provider, status, auth_method, ` + managedExpr + ` FROM email_accounts ea WHERE organization_id = $1 AND lower(email) = lower($2) ORDER BY created_at LIMIT 1`
 	var ref models.EmailRef
-	err := r.DB.QueryRow(ctx, query, orgID, strings.TrimSpace(email)).Scan(&ref.ID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed)
+	err := r.DB.QueryRow(ctx, query, orgID, strings.TrimSpace(email)).Scan(&ref.ID, &ref.VendorConnectionID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -366,7 +366,7 @@ func (r *emailRepository) FindManyInOrganization(ctx context.Context, orgID uuid
 		lowered = append(lowered, strings.ToLower(strings.TrimSpace(e)))
 	}
 	query := `
-		SELECT DISTINCT ON (lower(email)) lower(email), id, provider, status, auth_method, ` + managedExpr + `
+		SELECT DISTINCT ON (lower(email)) lower(email), id, vendor_connection_id, provider, status, auth_method, ` + managedExpr + `
 		FROM email_accounts ea
 		WHERE organization_id = $1 AND lower(email) = ANY($2)
 		ORDER BY lower(email), created_at`
@@ -379,7 +379,7 @@ func (r *emailRepository) FindManyInOrganization(ctx context.Context, orgID uuid
 	for rows.Next() {
 		var key string
 		var ref models.EmailRef
-		if err := rows.Scan(&key, &ref.ID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed); err != nil {
+		if err := rows.Scan(&key, &ref.ID, &ref.VendorConnectionID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed); err != nil {
 			db.CaptureError(err, query, nil, "scan")
 			return nil, errx.InternalError()
 		}
@@ -2292,12 +2292,13 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 	query := `
 		DELETE FROM email_accounts
 		WHERE organization_id = $1 AND id = $2
-		RETURNING worker_id
+		RETURNING worker_id, vendor_connection_id, vendor_mailbox_id
 	`
 	params := []any{orgID, emailAccountID}
 
-	var workerID *uuid.UUID
-	if err := tx.QueryRow(ctx, query, params...).Scan(&workerID); err != nil {
+	var workerID, vendorID *uuid.UUID
+	var sourceID string
+	if err := tx.QueryRow(ctx, query, params...).Scan(&workerID, &vendorID, &sourceID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errx.ErrNotFound, false
 		}
@@ -2308,6 +2309,21 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 		}
 		db.CaptureError(err, query, params, "queryrow")
 		return errx.InternalError(), false
+	}
+
+	// A user's disconnect wins over automatic imports, even after auto-add is turned back on.
+	if vendorID != nil && sourceID != "" {
+		const exclude = `INSERT INTO graphkit_auto_add_exclusions (connection_id, vendor_mailbox_id)
+			SELECT id, $3 FROM mailbox_vendor_connections
+			WHERE organization_id = $1 AND id = $2 AND vendor = 'graphkit'
+			ON CONFLICT DO NOTHING`
+		if _, err := tx.Exec(ctx, exclude, orgID, *vendorID, sourceID); err != nil {
+			if isDeadlock(err) {
+				return errx.InternalError(), true
+			}
+			db.CaptureError(err, exclude, nil, "exec")
+			return errx.InternalError(), false
+		}
 	}
 
 	// After the row goes: the labels and snoozes whose threads the cascade just

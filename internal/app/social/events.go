@@ -19,6 +19,9 @@ const backfillBatch = 500
 // ApplySocialEvent implements store.Social: GraphKit's social.* webhooks, and their replay from its event log. An
 // event for a workspace this instance does not have, or one that can never apply, is skipped so the feed moves on.
 func (s *Service) ApplySocialEvent(ctx context.Context, orgID uuid.UUID, ev graphkit.Event) error {
+	if ok, err := s.Workspace.AcceptEvent(ctx, orgID, ev, true); err != nil || !ok {
+		return err
+	}
 	exists, err := s.Repo.OrganizationExists(ctx, orgID)
 	if err != nil {
 		return err
@@ -103,7 +106,7 @@ func (s *Service) applySocialEvent(ctx context.Context, orgID uuid.UUID, ev grap
 // and the contact identity backfill.
 func (s *Service) ReconcileSocial(ctx context.Context) error {
 	var errs []error
-	if s.available() {
+	if s.available() || s.Workspace != nil {
 		errs = append(errs, s.reconcileSessions(ctx), s.stopActions(ctx, nil), s.refundRemovedSeats(ctx), s.checkOpenProfiles(ctx))
 	}
 	errs = append(errs, s.backfillContacts(ctx), s.resumeImports(ctx))
@@ -118,7 +121,7 @@ func (s *Service) reconcileSessions(ctx context.Context) error {
 	}
 	for i := range rows {
 		row := &rows[i]
-		gs, err := s.api().GetConnection(ctx, ext(row.OrganizationID), row.ID)
+		gs, err := s.api(ctx, row.OrganizationID).GetConnection(ctx, ext(row.OrganizationID), row.ID)
 		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
 			gs, err = &graphkit.ConnectSession{ID: row.ID, Kind: row.Kind, Status: graphkit.ConnectExpired}, nil
 		}

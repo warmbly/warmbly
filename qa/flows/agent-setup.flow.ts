@@ -126,6 +126,7 @@ test("the menu shows the agent once it signs in", async ({ page, context, proof 
 });
 
 test("copy the Warmbly server URL and review GraphKit access", async ({ page, proof }) => {
+  test.setTimeout(120_000);
   await page.goto("/app/settings/oauth-apps");
   await expect(page.getByRole("button", { name: "Copy URL" })).toBeVisible();
   await proof.chapter("Connect GraphKit", "Copy your server URL and choose what GraphKit can access");
@@ -192,4 +193,41 @@ test("copy the Warmbly server URL and review GraphKit access", async ({ page, pr
   const mailboxAccess = page.getByRole("dialog", { name: "All 2 permissions" });
   await expect(mailboxAccess.getByText("read_emails", { exact: true })).toBeVisible();
   await expect(mailboxAccess.getByText("write_emails", { exact: true })).toBeVisible();
+  await mailboxAccess.getByRole("button", { name: "Close" }).click();
+
+  await proof.chapter("Connect both workspaces", "Keep sending optional while connecting agents, social accounts and mailboxes");
+  params.set("client_id", "wmcid_graphkit_workspace");
+  params.set("scope", "read_emails write_emails read_campaigns write_campaigns read_contacts write_contacts read_unibox write_unibox read_analytics bulk_contacts bulk_campaigns webhooks send_campaigns read_templates write_templates read_crm write_crm read_audit_logs integrations warmup_routing ai_agent ai_research manage_reports import_tools read_store manage_store read_social manage_social read_team");
+  await page.goto(`/oauth/authorize?${params}`);
+  await expect(page.getByRole("heading", { name: "GraphKit Workspace" })).toBeVisible();
+  await expect(page.getByText("Connect both workspaces", { exact: true })).toBeVisible();
+  await expect(page.getByText("Social accounts and conversations", { exact: true })).toBeVisible();
+  const sending = page.getByRole("checkbox", { name: /Send email and launch campaigns/ });
+  await expect(sending).toBeChecked();
+  await proof.shot("graphkit-workspace", { caption: "Review agent access, costs and the connected workspace" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sending.uncheck();
+  await expect(approve).toBeEnabled();
+  await approve.scrollIntoViewIfNeeded();
+  await expect(approve).toBeInViewport();
+  expect(await page.locator("body").evaluate((body) => body.scrollWidth <= body.clientWidth)).toBe(true);
+  await proof.shot("graphkit-workspace-send-off", { caption: "Connect with email sending and campaign launch switched off" });
+  params.set("warmbly_organization_id", "00000000-0000-0000-0000-000000000001");
+  await page.goto(`/oauth/authorize?${params}`);
+  await expect(page.getByRole("alert").filter({ hasText: /workspace where you started/ })).toBeVisible();
+  await expect(approve).toBeDisabled();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/integrations/all");
+  await page.getByText("GraphKit", { exact: true }).first().click();
+  await expect(page).toHaveURL(/\/app\/integrations\/graphkit$/);
+  const card = page.getByRole("region", { name: "GraphKit connection" });
+  await expect(card).toBeVisible();
+  await expect(card.getByText(/Two-way access needs public HTTPS/)).toBeVisible();
+  await proof.shot("graphkit-self-host", { caption: "A private installation explains how to enable two-way access" });
+  await page.getByRole("link", { name: "Social accounts", exact: true }).last().click();
+  await expect(page).toHaveURL(/\/app\/settings\/social$/);
+  await expect(page.getByRole("button", { name: "Link social accounts", exact: true })).toBeEnabled();
+  await card.scrollIntoViewIfNeeded();
+  await proof.shot("graphkit-social-only", { caption: "Connect social accounts separately from agent and mailbox access" });
 });

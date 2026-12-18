@@ -168,11 +168,31 @@ func (s *Service) live(ctx context.Context, orgID, id uuid.UUID) (*models.Social
 	return a, nil
 }
 
+func (s *Service) RecordLinkedAccount(ctx context.Context, orgID uuid.UUID, account *graphkit.SocialAccount) error {
+	if account.Billing.Mode != graphkit.SocialModeLinked {
+		return errUnavailable
+	}
+	_, err := s.recordConnected(ctx, orgID, account, nil)
+	return err
+}
+
+func (s *Service) ReconcileLinked(ctx context.Context) error {
+	if s.available() {
+		return nil
+	}
+	return s.ReconcileSocial(ctx)
+}
+
 // ListAccounts is the workspace's accounts, newest first.
 func (s *Service) ListAccounts(ctx context.Context, orgID uuid.UUID, cursor string, limit int) (*List[*Account], error) {
 	after, limit, err := pageArgs(cursor, limit)
 	if err != nil {
 		return nil, err
+	}
+	if after == nil && s.Workspace != nil {
+		if err := s.Workspace.SyncAccounts(ctx, orgID, s); err != nil {
+			log.Warn().Err(err).Str("org_id", orgID.String()).Msg("social: initial account refresh will retry")
+		}
 	}
 	rows, err := s.Repo.ListAccounts(ctx, orgID, after, limit+1, false)
 	if err != nil {
@@ -199,9 +219,9 @@ func (s *Service) GetAccount(ctx context.Context, orgID, id uuid.UUID) (*Account
 	if err != nil {
 		return nil, err
 	}
-	if a.RemovedAt == nil && s.available() {
+	if a.RemovedAt == nil && s.availableFor(ctx, orgID) {
 		rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		sa, gerr := s.api().GetSocialAccount(rctx, ext(orgID), a.GraphKitID)
+		sa, gerr := s.api(rctx, orgID).GetSocialAccount(rctx, ext(orgID), a.GraphKitID)
 		cancel()
 		if gerr == nil {
 			if got, err := s.record(ctx, orgID, sa, nil); err == nil && got != nil {
@@ -231,7 +251,7 @@ func (s *Service) UpdateAccount(ctx context.Context, orgID, id uuid.UUID, patch 
 			return nil, invalid("timezone must be an IANA time zone such as Europe/London.")
 		}
 	}
-	sa, err := s.api().UpdateSocialAccount(ctx, ext(orgID), a.GraphKitID, patch, opKey("account.update"))
+	sa, err := s.api(ctx, orgID).UpdateSocialAccount(ctx, ext(orgID), a.GraphKitID, patch, opKey("account.update"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.account.update", err)
 	}
@@ -261,14 +281,14 @@ func (s *Service) AccountAction(ctx context.Context, orgID, id uuid.UUID, action
 	var sa *graphkit.SocialAccount
 	switch action {
 	case ActionPause:
-		sa, err = s.api().PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.pause"))
+		sa, err = s.api(ctx, orgID).PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.pause"))
 	case ActionResume:
 		if a.UnpaidPaused {
 			return nil, errUnpaid
 		}
-		sa, err = s.api().ResumeSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resume"))
+		sa, err = s.api(ctx, orgID).ResumeSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resume"))
 	case ActionResync:
-		sa, err = s.api().ResyncSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resync"))
+		sa, err = s.api(ctx, orgID).ResyncSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resync"))
 	default:
 		return nil, errNotFound
 	}
@@ -295,7 +315,7 @@ func (s *Service) RemoveAccount(ctx context.Context, orgID, id uuid.UUID) (*mode
 	if a.RemovedAt != nil {
 		return a, nil
 	}
-	sa, err := s.api().RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.remove"))
+	sa, err := s.api(ctx, orgID).RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.remove"))
 	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
 		err = nil
 		sa = nil

@@ -296,7 +296,7 @@ func (s *service) Dispatch(ctx context.Context, orgID uuid.UUID, eventType model
 var graphKitCallback = regexp.MustCompile(`^https://api\.graphkit\.com/webhooks/email/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\?token=[A-Za-z0-9_-]+$`)
 
 func validateConnectionCallback(app, grant *uuid.UUID, rawURL string, events []string) error {
-	if app == nil || *app != models.GraphKitOAuthApplicationID {
+	if app == nil || !models.GraphKitCallbackApp(*app) {
 		return nil
 	}
 	if grant == nil {

@@ -225,7 +225,7 @@ func (s *Service) collect(ctx context.Context, orgID uuid.UUID, in ImportRequest
 	}
 	var cursor *string
 	for page := 0; page < importPages; page++ {
-		got, err := s.api().SearchPeople(ctx, ext(orgID), graphkit.SearchInput{AccountID: gk, Query: in.Query, Cursor: cursor, Limit: maxLimit}, opKey("search.import"))
+		got, err := s.api(ctx, orgID).SearchPeople(ctx, ext(orgID), graphkit.SearchInput{AccountID: gk, Query: in.Query, Cursor: cursor, Limit: maxLimit}, opKey("search.import"))
 		if err != nil {
 			return nil, s.upstream(ctx, "social.search.import", err)
 		}

@@ -46,7 +46,7 @@ func (s *Service) UploadAudio(ctx context.Context, orgID uuid.UUID, in AudioUplo
 	if name == "" || len(name) > 200 {
 		name = "voice-note"
 	}
-	a, err := s.api().UploadAudio(ctx, ext(orgID), graphkit.AudioInput{Filename: name, ContentType: strings.ToLower(ct), Data: in.Data,
+	a, err := s.api(ctx, orgID).UploadAudio(ctx, ext(orgID), graphkit.AudioInput{Filename: name, ContentType: strings.ToLower(ct), Data: in.Data,
 		DurationSeconds: in.DurationSeconds}, opKey("audio.upload"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.audio.upload", err)
@@ -62,7 +62,7 @@ func (s *Service) DeleteAudio(ctx context.Context, orgID uuid.UUID, id string) e
 	if !strings.HasPrefix(id, "aud_") || len(id) > 100 {
 		return errNotFound
 	}
-	if err := s.api().DeleteAudio(ctx, ext(orgID), id, opKey("audio.delete")); err != nil {
+	if err := s.api(ctx, orgID).DeleteAudio(ctx, ext(orgID), id, opKey("audio.delete")); err != nil {
 		return s.upstream(ctx, "social.audio.delete", err)
 	}
 	return nil

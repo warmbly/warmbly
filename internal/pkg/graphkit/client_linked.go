@@ -10,6 +10,7 @@ import (
 // own GraphKit workspace, and its mailboxes connect with tokens GraphKit mints under the partner's mail account.
 type MailboxLinkAPI interface {
 	CreateMailboxLinkSession(ctx context.Context, externalID, returnURL, key string) (*LinkSession, error)
+	PrepareMailboxLinkSession(ctx context.Context, externalID, workspaceID, key string) (*LinkSession, error)
 	GetMailboxLinkSession(ctx context.Context, externalID, id string) (*LinkSession, error)
 	GetMailboxLink(ctx context.Context, externalID string) (*MailboxLink, error)
 	// DeleteMailboxLink ends the link; the mailboxes stay in the customer's GraphKit workspace.
@@ -59,9 +60,19 @@ func linkedPath(externalID string, parts ...string) string {
 	return p
 }
 
+func (c *Client) DisconnectWorkspace(ctx context.Context, externalID, key string) error {
+	return c.send(ctx, http.MethodDelete, linkedPath(externalID, "warmbly"), nil, key, nil)
+}
+
 func (c *Client) CreateMailboxLinkSession(ctx context.Context, externalID, returnURL, key string) (*LinkSession, error) {
 	var out LinkSession
 	in := map[string]string{"return_url": returnURL}
+	return ret(&out, c.send(ctx, http.MethodPost, linkedPath(externalID, "mailbox-link-sessions"), in, key, &out))
+}
+
+func (c *Client) PrepareMailboxLinkSession(ctx context.Context, externalID, workspaceID, key string) (*LinkSession, error) {
+	var out LinkSession
+	in := map[string]string{"workspace_id": workspaceID}
 	return ret(&out, c.send(ctx, http.MethodPost, linkedPath(externalID, "mailbox-link-sessions"), in, key, &out))
 }
 

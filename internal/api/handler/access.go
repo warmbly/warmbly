@@ -55,7 +55,7 @@ func bindOAuthMember(c *gin.Context, inv *aitools.Invocation) {
 	inv.ViaOAuth = middleware.GetAuthType(c) == middleware.AuthTypeOAuth
 	inv.OrgPerms, _ = middleware.GetMemberPermissions(c)
 	// GraphKit manages its own callback through the grant-scoped REST routes.
-	if app := middleware.GetOAuthApplicationID(c); app != nil && *app == models.GraphKitOAuthApplicationID {
+	if app := middleware.GetOAuthApplicationID(c); app != nil && models.GraphKitCallbackApp(*app) {
 		inv.APIPerms &^= models.APIPermWebhooks
 	}
 }

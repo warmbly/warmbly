@@ -28,7 +28,7 @@ type ConnectQuote struct {
 
 // Quote prices a connect: a new managed seat pays its first month now, a reconnect or a linked workspace nothing.
 func (s *Service) Quote(ctx context.Context, orgID uuid.UUID, accountID *uuid.UUID) (*ConnectQuote, error) {
-	if !s.available() {
+	if !s.availableFor(ctx, orgID) {
 		return nil, errUnavailable
 	}
 	price, err := s.seatPrice(ctx, orgID)
@@ -163,7 +163,7 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 	if reconnect != nil {
 		input.AccountID = &reconnect.GraphKitID
 	}
-	gs, err := s.api().CreateConnection(ctx, ext(orgID), input, opKey("connect"))
+	gs, err := s.api(ctx, orgID).CreateConnection(ctx, ext(orgID), input, opKey("connect"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect", err)
 	}
@@ -204,7 +204,7 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 
 // abandon cancels a GraphKit session nothing will use.
 func (s *Service) abandon(ctx context.Context, orgID uuid.UUID, id string) {
-	if _, err := s.api().CancelConnection(context.WithoutCancel(ctx), ext(orgID), id, opKey("connect.cancel")); err != nil {
+	if _, err := s.api(context.WithoutCancel(ctx), orgID).CancelConnection(context.WithoutCancel(ctx), ext(orgID), id, opKey("connect.cancel")); err != nil {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Str("session_id", id).Msg("social: cancelling an unused connect session failed; it expires on its own")
 	}
 }
@@ -233,7 +233,7 @@ func (s *Service) GetConnection(ctx context.Context, orgID uuid.UUID, id string)
 	if err != nil {
 		return nil, err
 	}
-	gs, err := s.api().GetConnection(ctx, ext(orgID), id)
+	gs, err := s.api(ctx, orgID).GetConnection(ctx, ext(orgID), id)
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.get", err)
 	}
@@ -315,7 +315,7 @@ func (s *Service) SignIn(ctx context.Context, orgID uuid.UUID, id string, who Re
 	}
 	m := in.Method
 	row.Method = &m
-	gs, err := s.api().SignIn(ctx, ext(orgID), id, input, opKey("connect.sign_in"))
+	gs, err := s.api(ctx, orgID).SignIn(ctx, ext(orgID), id, input, opKey("connect.sign_in"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.sign_in", err)
 	}
@@ -360,7 +360,7 @@ func (s *Service) Answer(ctx context.Context, orgID uuid.UUID, id string, in gra
 	if in.Secret != "" && in.Choice == "" {
 		return nil, invalid("secret goes with a choice, such as PIN or RECOVERY_CODE.")
 	}
-	gs, err := s.api().AnswerCheckpoint(ctx, ext(orgID), id, in, opKey("connect.answer"))
+	gs, err := s.api(ctx, orgID).AnswerCheckpoint(ctx, ext(orgID), id, in, opKey("connect.answer"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.answer", err)
 	}
@@ -379,7 +379,7 @@ func (s *Service) ChooseMethod(ctx context.Context, orgID uuid.UUID, id, challen
 	if challenge = strings.TrimSpace(challenge); challenge == "" || len(challenge) > 64 {
 		return nil, invalid("challenge names how the code is sent.")
 	}
-	gs, err := s.api().ChooseMethod(ctx, ext(orgID), id, challenge, opKey("connect.method"))
+	gs, err := s.api(ctx, orgID).ChooseMethod(ctx, ext(orgID), id, challenge, opKey("connect.method"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.method", err)
 	}
@@ -395,7 +395,7 @@ func (s *Service) Resend(ctx context.Context, orgID uuid.UUID, id string) (*Conn
 	if err != nil {
 		return nil, err
 	}
-	gs, err := s.api().ResendCheckpoint(ctx, ext(orgID), id, opKey("connect.resend"))
+	gs, err := s.api(ctx, orgID).ResendCheckpoint(ctx, ext(orgID), id, opKey("connect.resend"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.resend", err)
 	}
@@ -411,10 +411,10 @@ func (s *Service) CancelConnection(ctx context.Context, orgID uuid.UUID, id stri
 	if err != nil {
 		return err
 	}
-	gs, err := s.api().CancelConnection(ctx, ext(orgID), id, opKey("connect.cancel"))
+	gs, err := s.api(ctx, orgID).CancelConnection(ctx, ext(orgID), id, opKey("connect.cancel"))
 	if err != nil {
 		if ge, ok := graphkit.AsError(err); ok && (ge.Code == graphkit.CodeSessionExpired || ge.Code == graphkit.CodeStateConflict) {
-			gs, err = s.api().GetConnection(ctx, ext(orgID), id)
+			gs, err = s.api(ctx, orgID).GetConnection(ctx, ext(orgID), id)
 		}
 		if err != nil {
 			return s.upstream(ctx, "social.connect.cancel", err)

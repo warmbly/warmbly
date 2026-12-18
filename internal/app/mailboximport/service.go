@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -1167,6 +1168,10 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 		Source: in.Source, Filename: trimFilename(in.Label), Vendor: in.Vendor, OnExisting: onExisting, Total: len(inserts),
 	}
 	if err := s.repo.Create(ctx, imp, settings, columns, inserts); err != nil {
+		if errors.Is(err, repository.ErrGraphKitImportInProgress) {
+			return nil, errx.NewWithIdentifier(errx.Conflict, "mailbox_import_in_progress",
+				"A selected GraphKit mailbox is already being imported. Refresh the list and follow its import_id.")
+		}
 		return nil, errx.InternalError()
 	}
 	s.audit(ctx, in.OrgID, in.UserID, models.AuditActionCreate, imp.ID, map[string]string{

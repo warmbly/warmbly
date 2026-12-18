@@ -64,16 +64,21 @@ function SocialAccounts() {
             { replace: true },
         );
 
-    // GraphKit's consent page returns here with ?link_session=…; complete it once, then drop the parameter.
+    // The social-only code travels in the fragment so it stays out of access logs.
     const linkSession = params.get("link_session");
     const handledLink = useRef<string | null>(null);
     useEffect(() => {
-        if (!linkSession || handledLink.current === linkSession) return;
-        handledLink.current = linkSession;
-        complete.mutate(linkSession, {
+        const fragment = new URLSearchParams(window.location.hash.slice(1));
+        const code = fragment.get("graphkit_code");
+        const challenge = fragment.get("challenge");
+        const token = code && challenge ? challenge : linkSession;
+        if (!token || handledLink.current === token) return;
+        handledLink.current = token;
+        if (code) setParams((prev) => prev, { replace: true });
+        complete.mutate(code && challenge ? { code, challenge } : token, {
             onSuccess: (s) => toast.success(s.mode === "linked" ? `Linked to ${s.linked_workspace?.name ?? "your GraphKit workspace"}.` : "GraphKit did not finish linking."),
             onError: (e) => toast.error(socialErrorMessage(e)),
-            onSettled: () => dropParam("link_session"),
+            onSettled: () => { if (linkSession) dropParam("link_session"); },
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [linkSession, complete]);
@@ -83,7 +88,7 @@ function SocialAccounts() {
     const addBlocked = !s
         ? undefined
         : !s.available
-          ? "Social accounts are not available on this instance."
+          ? "Connect GraphKit to add a social account."
           : !writable
             ? "This workspace is read-only right now."
             : canAdd
@@ -98,7 +103,7 @@ function SocialAccounts() {
     const connectParam = params.get("connect");
     const handledConnect = useRef<string | null>(null);
     useEffect(() => {
-        if (!connectParam || !s || handledConnect.current === connectParam) return;
+        if (!connectParam || !s?.available || handledConnect.current === connectParam) return;
         handledConnect.current = connectParam;
         if (addBlocked) toast(addBlocked);
         else openConnect(null, isChannel(connectParam) ? connectParam : null);
@@ -177,11 +182,11 @@ function SocialAccounts() {
     );
 
     return (
-        <SectionShell title="Social accounts" description={priceLine(s)} actions={headerActions}>
+        <SectionShell title="Social accounts" description={priceLine(s?.available ? s : undefined)} actions={s?.available ? headerActions : undefined}>
             {status.isError && !s ? (
                 <div className="px-4 md:px-8 py-16 text-center text-[12.5px] text-slate-500">Social accounts could not be loaded. Refresh to try again.</div>
             ) : s && !s.available ? (
-                <Unavailable />
+                <Unavailable status={s} completing={complete.isPending} />
             ) : accounts.isPending || !s ? (
                 <div className="px-4 md:px-8 py-5 space-y-2">
                     {[0, 1, 2].map((i) => (
@@ -538,7 +543,7 @@ function FinderCard({ hasLinkedIn }: { hasLinkedIn: boolean }) {
     );
 }
 
-function Unavailable() {
+function Unavailable({ status, completing }: { status: SocialStatus; completing: boolean }) {
     return (
         <div className="px-4 md:px-8 py-16 flex flex-col items-center text-center">
             <div className="flex items-center gap-1.5 opacity-60">
@@ -546,10 +551,11 @@ function Unavailable() {
                     <ChannelMark key={c} channel={c} className="size-6" />
                 ))}
             </div>
-            <p className="mt-3 text-[13px] font-medium text-slate-800">Social accounts are not set up on this instance</p>
+            <p className="mt-3 text-[14px] font-medium text-slate-800">Bring your social accounts into Warmbly</p>
             <p className="mt-1 text-[12px] text-slate-500 max-w-[46ch] leading-relaxed">
-                Social accounts run through GraphKit. Once this instance&apos;s operator connects it, accounts can be added here.
+                Use accounts from your own GraphKit plan or add new ones after connecting. This works on a self-hosted instance, too.
             </p>
+            <GraphKitLinkCard status={status} completing={completing} className="mt-5 w-full max-w-xl" />
         </div>
     );
 }

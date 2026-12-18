@@ -129,7 +129,7 @@ func (s *Service) SettleSeats(ctx context.Context, orgID uuid.UUID, key string) 
 
 // resumeUnpaid resumes at GraphKit a seat unpaid had paused, now that it is paid.
 func (s *Service) resumeUnpaid(ctx context.Context, a *models.SocialAccount) {
-	sa, err := s.api().ResumeSocialAccount(ctx, ext(a.OrganizationID), a.GraphKitID,
+	sa, err := s.api(ctx, a.OrganizationID).ResumeSocialAccount(ctx, ext(a.OrganizationID), a.GraphKitID,
 		"social:unpaid-resume:"+a.ID.String()+":"+strconv.FormatInt(a.PaidThrough.Unix(), 10))
 	if err != nil {
 		log.Warn().Err(err).Str("account_id", a.ID.String()).Msg("social: resuming a paid seat failed; retried on the next pass")
@@ -196,7 +196,7 @@ func (s *Service) EnforceUnpaidSeats(ctx context.Context, orgID uuid.UUID) error
 		}
 		stamp := strconv.FormatInt(a.PaidThrough.Unix(), 10)
 		if !now.Before(a.PaidThrough.Add(unpaidRemoveAfter)) {
-			sa, err := s.api().RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-remove:"+a.ID.String()+":"+stamp)
+			sa, err := s.api(ctx, orgID).RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-remove:"+a.ID.String()+":"+stamp)
 			if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
 				err = nil
 			}
@@ -221,7 +221,7 @@ func (s *Service) EnforceUnpaidSeats(ctx context.Context, orgID uuid.UUID) error
 		if a.UnpaidPaused {
 			continue
 		}
-		sa, err := s.api().PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-pause:"+a.ID.String()+":"+stamp)
+		sa, err := s.api(ctx, orgID).PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-pause:"+a.ID.String()+":"+stamp)
 		if err != nil {
 			log.Warn().Err(err).Str("account_id", a.ID.String()).Msg("social: pausing an unpaid seat failed; retried on the next pass")
 			continue

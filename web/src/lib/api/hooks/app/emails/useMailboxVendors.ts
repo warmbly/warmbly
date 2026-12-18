@@ -109,6 +109,7 @@ export function useDeleteVendorConnection() {
         mutationFn: (id: string) => deleteVendorConnection(id),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: [...VENDORS_KEY, "list"] });
+            qc.invalidateQueries({ queryKey: ["graphkit-connection"] });
             qc.invalidateQueries({ queryKey: SENDING_DOMAINS_KEY });
         },
     });
@@ -169,10 +170,14 @@ export function useStartGraphKitLink() {
 
 export function useCompleteGraphKitLink() {
     const store = useStoreConnection();
+    const qc = useQueryClient();
     return useMutation({
         mutationKey: sourceMutationKey("vendor-graphkit-complete"),
         mutationFn: (sessionId: string) => completeGraphKitLink(sessionId),
-        onSuccess: (conn) => store(conn),
+        onSuccess: (conn) => {
+            store(conn);
+            void qc.invalidateQueries({ queryKey: ["graphkit-connection"] });
+        },
     });
 }
 

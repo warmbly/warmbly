@@ -84,6 +84,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/fleet"
 	"github.com/warmbly/warmbly/internal/app/fleetnode"
 	"github.com/warmbly/warmbly/internal/app/form"
+	"github.com/warmbly/warmbly/internal/app/graphkitworkspace"
 	"github.com/warmbly/warmbly/internal/app/group"
 	"github.com/warmbly/warmbly/internal/app/guardrail"
 	"github.com/warmbly/warmbly/internal/app/hubspot"
@@ -443,6 +444,7 @@ func main() {
 	var leadFinderServiceForHandler *leadfinder.Service
 	var companyEnrichServiceForHandler *companyenrich.Service
 	var socialServiceForHandler *social.Service
+	var graphKitWorkspaceService *graphkitworkspace.Service
 	var clayServiceForHandler *clay.Service
 	var postHogProxyEnabled bool
 
@@ -2273,13 +2275,18 @@ func main() {
 			storeService.WireSignIns(connectLinkService, repository.NewStoreSignInLinkRepository(primaryDB.Pool))
 			connectLinkService.WirePartnerLinks(storeService.SignInLinks())
 		}
-		// Social accounts ride the store's GraphKit connection; its seats are billed in the store's run.
+		graphKitWorkspaceService = &graphkitworkspace.Service{Repo: repository.GraphKitWorkspaces{Pool: primaryDB.Pool}, Cipher: cipherService, Cache: cache}
+		if oauthService != nil {
+			oauthService.WireGraphKitRevocation(graphKitWorkspaceService.Revoke)
+		}
 		socialServiceForHandler = social.New(social.Deps{
-			Store: storeService, Repo: repository.NewSocialRepository(primaryDB), Credits: creditService,
+			Workspace: graphKitWorkspaceService,
+			Store:     storeService, Repo: repository.NewSocialRepository(primaryDB), Credits: creditService,
 			Subscriptions: subscriptionRepository, Publisher: streamingPublisher, Contacts: contactService, Cipher: cipherService,
 			Replies: advancedService, Campaigns: campaignService, CampaignLogs: campaignLogRepository,
 		})
 		storeService.WireSocial(socialServiceForHandler)
+		aitools.RegisterGraphKitWorkspaceTools(aiToolRegistry, graphKitWorkspaceService)
 		// Social steps in campaigns: queued by the task handler, scheduled without a mailbox when a campaign has none.
 		if aware, ok := tasksService.(tasks.SocialAware); ok {
 			aware.WireSocial(socialServiceForHandler)
@@ -2339,8 +2346,8 @@ func main() {
 			Cache:     cache,
 			NewClient: sandboxVendors,
 		})
-		// A linked GraphKit workspace is a vendor that runs on the store's GraphKit connection.
 		vendorConnService.WireGraphKit(storeService)
+		vendorConnService.Workspace = graphKitWorkspaceService
 		storeService.WireLinkedMailboxes(vendorConnService)
 		delegationService.WirePurchasedTokens(partner.TokenRouter{Linked: vendorConnService, Fallback: storeService})
 		// A client names its own vendor account on a connect link.
@@ -2419,6 +2426,7 @@ func main() {
 		}
 		go vendorConnService.StartReconnect(ctx)
 		go vendorConnService.StartGraphKitAutoAdd(ctx)
+		go graphKitWorkspaceService.Start(ctx, socialServiceForHandler, vendorConnService)
 		go mailboxImportService.Start(ctx)
 		tasksService.SetAISearch(aiSearch)
 		// Research-mode AI variables run a bounded web-research agent over the
@@ -3130,24 +3138,25 @@ func main() {
 		WarmupContentService: warmupContentService,
 
 		// AI writing assistant + credit ledger
-		CreditService:    creditService,
-		BalanceService:   balanceService,
-		StoreService:     storeService,
-		SocialService:    socialServiceForHandler,
-		WritingGenerator: writingGenerator,
-		AIProvider:       aiProvider,
-		TypeSafe:         typeSafeAsker(typeSafeClient),
-		AISearch:         aiSearch,
-		AITools:          aiToolRegistry,
-		AIAgentService:   aiAgentService,
-		SlackService:     slackService,
-		MailPush:         mailPushSettings,
-		MailPushWaker:    mailPushWaker,
-		GmailPush:        mailpush.NewGmailPush(),
-		ResearchService:  researchService,
-		SkillsService:    skillsService,
-		MCPService:       mcpService,
-		AIDraftRepo:      aiDraftRepo,
+		CreditService:            creditService,
+		BalanceService:           balanceService,
+		StoreService:             storeService,
+		SocialService:            socialServiceForHandler,
+		GraphKitWorkspaceService: graphKitWorkspaceService,
+		WritingGenerator:         writingGenerator,
+		AIProvider:               aiProvider,
+		TypeSafe:                 typeSafeAsker(typeSafeClient),
+		AISearch:                 aiSearch,
+		AITools:                  aiToolRegistry,
+		AIAgentService:           aiAgentService,
+		SlackService:             slackService,
+		MailPush:                 mailPushSettings,
+		MailPushWaker:            mailPushWaker,
+		GmailPush:                mailpush.NewGmailPush(),
+		ResearchService:          researchService,
+		SkillsService:            skillsService,
+		MCPService:               mcpService,
+		AIDraftRepo:              aiDraftRepo,
 
 		// Pre-send email verification
 		EmailVerifyService: emailVerifyService,

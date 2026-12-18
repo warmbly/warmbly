@@ -755,10 +755,11 @@ type DelegatedMailbox struct {
 
 // EmailRef is the little of a mailbox a duplicate check needs.
 type EmailRef struct {
-	ID         uuid.UUID `json:"id"`
-	Provider   string    `json:"provider"`
-	Status     string    `json:"status"`
-	AuthMethod string    `json:"auth_method"`
+	ID                 uuid.UUID  `json:"id"`
+	VendorConnectionID *uuid.UUID `json:"-"`
+	Provider           string     `json:"provider"`
+	Status             string     `json:"status"`
+	AuthMethod         string     `json:"auth_method"`
 	// Managed is a mailbox whose tokens Warmbly Cloud holds.
 	Managed bool `json:"managed"`
 }

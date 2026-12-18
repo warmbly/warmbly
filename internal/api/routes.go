@@ -384,6 +384,7 @@ func Run(
 	// GraphKit's store webhook: no session; every delivery is verified against
 	// the configured webhook secret (or the previous one) before it is read.
 	v1.POST("/webhooks/graphkit", h.GraphKitWebhook)
+	v1.GET("/emails/vendors/graphkit/link/proof/:digest", m.PublicIPRateLimitMiddleware(), h.GraphKitVendorLinkProof)
 	// The development simulator's stand-in for GraphKit's link page; not found anywhere else.
 	v1.GET("/social/sandbox/link/:session", m.PublicIPRateLimitMiddleware(), h.SocialSandboxLink)
 	v1.POST("/social/sandbox/link/:session", m.PublicIPRateLimitMiddleware(), h.SocialSandboxLink)
@@ -840,7 +841,21 @@ func Run(
 				storeSecrets.POST("/mailboxes/:id/sign-in", manage, middleware.RequireFreshAuth(), h.StoreMailboxSignIn)
 			}
 
-			// Social accounts on the store's GraphKit connection, LinkedIn lead search and conversations. Reads take
+			protected.GET("/graphkit/connection", m.RequireOrganization(), h.RefuseMailboxLimitedKey(), m.RateLimitMiddleware(models.RateLimitRead),
+				m.RequireAnyAccess(models.APIPermGraphKit, models.PermUseIntegrations, models.PermManageEmails), h.GraphKitConnection)
+			// Keep the reciprocal credentials out of the replay cache.
+			graphKitGrant := base.Group("/graphkit", m.CombinedAuthMiddleware(), m.ResourceScopeGate(), h.PartnerReadOnlyGate(), m.APIKeyUsageMiddleware(),
+				m.RequireOrganization(), h.RefuseMailboxLimitedKey(), m.RateLimitMiddleware(models.RateLimitWrite),
+				m.RequireAccess(models.PermManageBilling, models.APIPermManageSocial), m.RequireAccess(models.PermManageEmails, models.APIPermWriteEmails),
+				m.RequireAccess(models.PermUseIntegrations, models.APIPermIntegrations))
+			graphKitGrant.GET("/workspace", h.GraphKitWorkspace)
+			graphKitGrant.PUT("/workspace", h.GraphKitWorkspace)
+			graphKitSocial := jwtOnly.Group("/graphkit/social-link", m.RequireOrganization(), m.RequirePermission(models.PermManageEmails),
+				m.RequirePermission(models.PermManageBilling), m.RateLimitMiddleware(models.RateLimitWrite))
+			graphKitSocial.POST("", h.GraphKitSocialLink)
+			graphKitSocial.POST("/complete", h.CompleteGraphKitSocialLink)
+
+			// Social accounts, LinkedIn lead search and conversations. Reads take
 			// READ_SOCIAL and writes MANAGE_SOCIAL; anything that charges or removes a seat also holds the
 			// member to manage_billing, and a session to a fresh sign-in.
 			socialRoutes := protected.Group("/social")
@@ -930,19 +945,16 @@ func Run(
 			{
 				mailboxVendors.GET("/catalog", sourceRead, h.ListMailboxVendorCatalog)
 				mailboxVendors.POST("", sourceConnect, h.CreateMailboxVendor)
+				mailboxVendors.POST("/graphkit/link/prepare", sourceWrite, h.PrepareGraphKitVendorLink)
+				mailboxVendors.POST("/graphkit/link/complete", sourceWrite, h.CompleteGraphKitVendorLink)
 				mailboxVendors.PUT("/:id/auto-add", sourceWrite, h.SetMailboxVendorAutoAdd)
 				mailboxVendors.PATCH("/:id", sourceConnect, h.UpdateMailboxVendor)
 				mailboxVendors.DELETE("/:id", sourceWrite, h.DeleteMailboxVendor)
 				mailboxVendors.POST("/:id/reconnect", sourceWrite, h.ReconnectMailboxVendorMailboxes)
 				mailboxVendors.GET("/:id/reconnect", sourceWrite, h.MailboxVendorReconnectStatus)
 			}
-			// GraphKit's link page returns to the dashboard, which completes it.
-			graphKitLink := jwtOnly.Group("/emails/vendors/graphkit/link")
-			graphKitLink.Use(m.RequireOrganization(), m.RequirePermission(models.PermManageEmails), m.RateLimitMiddleware(models.RateLimitWrite))
-			{
-				graphKitLink.POST("", h.StartGraphKitVendorLink)
-				graphKitLink.POST("/complete", h.CompleteGraphKitVendorLink)
-			}
+			// Only the interactive flow returns a browser link.
+			jwtOnly.POST("/emails/vendors/graphkit/link", m.RequireOrganization(), m.RequirePermission(models.PermManageEmails), m.RateLimitMiddleware(models.RateLimitWrite), h.StartGraphKitVendorLink)
 
 			// Integration OAuth handshake is JWT-only — it writes user-encrypted
 			// provider tokens via the SPA popup flow, same as mailbox onboarding.

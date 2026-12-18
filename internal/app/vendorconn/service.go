@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/app/cipher"
+	"github.com/warmbly/warmbly/internal/app/graphkitworkspace"
 	"github.com/warmbly/warmbly/internal/app/mailboximport"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
@@ -96,7 +97,8 @@ type Service struct {
 	instance      *encrypt.Encrypter
 
 	// gk is the store's GraphKit connection a linked GraphKit workspace runs on; nil leaves it off.
-	gk GraphKit
+	gk        GraphKit
+	Workspace *graphkitworkspace.Service
 }
 
 type cachedClient struct {
@@ -177,7 +179,7 @@ func (s *Service) Catalog() []Vendor {
 func vendorError(label string, err error) *errx.Error {
 	if label == graphKitLabel && errors.Is(err, mailvendor.ErrUnauthorized) {
 		return errx.NewWithIdentifier(errx.BadRequest, mailboximport.ErrIDVendorUnauthorized,
-			"This GraphKit workspace is no longer linked to Warmbly. Link it again from Add mailboxes > From a vendor.")
+			"Link this GraphKit workspace again from your connected Warmbly plan or Mailboxes > Add mailboxes > From a vendor.")
 	}
 	switch {
 	case errors.Is(err, mailvendor.ErrUnauthorized):
@@ -219,7 +221,7 @@ type CreateInput struct {
 // Create verifies the key against the vendor, then stores it sealed with the workspace's key.
 func (s *Service) Create(ctx context.Context, orgID, userID uuid.UUID, in CreateInput) (*models.VendorConnection, *errx.Error) {
 	if in.Vendor == mailvendor.VendorGraphKit {
-		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDUnknownVendor, "Link a GraphKit workspace from Add mailboxes > From a vendor; it takes no API key.")
+		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDUnknownVendor, "Link the workspace with the GraphKit mailbox link flow. No vendor key is needed.")
 	}
 	fields := trimFields(in.Fields)
 	client, err := s.newClient(in.Vendor, fields)
@@ -387,10 +389,11 @@ func (s *Service) keyOf(ctx context.Context, c *models.VendorConnection) (string
 // client is the connection's vendor client, reused for a while so one list serves many rows.
 func (s *Service) client(ctx context.Context, c *models.VendorConnection) (mailvendor.Client, *errx.Error) {
 	if c.Vendor == mailvendor.VendorGraphKit {
-		if !s.graphKitAvailable() {
+		api, err := s.linkedAPI(ctx, c.OrganizationID)
+		if err != nil || api == nil {
 			return nil, errGraphKitUnavailable
 		}
-		return linkedClient{api: s.gk.API(), ext: graphKitExt(c.OrganizationID)}, nil
+		return linkedClient{api: api, ext: graphKitExt(c.OrganizationID)}, nil
 	}
 	sealed, open, xerr := s.keyOf(ctx, c)
 	if xerr != nil {
@@ -467,7 +470,7 @@ func (s *Service) Mailboxes(ctx context.Context, orgID, id uuid.UUID) ([]models.
 			continue
 		}
 		out = append(out, models.VendorMailbox{
-			ID: m.ID, Email: m.Email, Name: strings.TrimSpace(m.FirstName + " " + m.LastName),
+			ID: m.ID, Email: m.Email, Name: strings.TrimSpace(m.FirstName + " " + m.LastName), Created: m.Created,
 			Domain: m.Domain, Provider: m.Provider, Status: m.Status, Workspace: m.Workspace, Admin: m.Admin, Authorizing: m.Authorizing,
 		})
 		emails = append(emails, m.Email)
@@ -476,10 +479,21 @@ func (s *Service) Mailboxes(ctx context.Context, orgID, id uuid.UUID) ([]models.
 	if xerr != nil {
 		return nil, xerr
 	}
+	var pending map[string]uuid.UUID
+	if c.Vendor == mailvendor.VendorGraphKit {
+		pending, err = s.repo.PendingGraphKitImports(ctx, orgID)
+		if err != nil {
+			return nil, errx.InternalError()
+		}
+	}
 	for i := range out {
-		if ref, ok := existing[strings.ToLower(out[i].Email)]; ok {
+		email := strings.ToLower(out[i].Email)
+		if ref, ok := existing[email]; ok {
 			id := ref.ID
 			out[i].Connected, out[i].AccountID = true, &id
+			out[i].ViaConnection = ref.VendorConnectionID != nil && *ref.VendorConnectionID == c.ID
+		} else if id, ok := pending[email]; ok {
+			out[i].ImportID = &id
 		}
 	}
 	return out, nil
@@ -549,7 +563,7 @@ func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID,
 	rows := make([]mailboximport.ListRow, 0)
 	emails := make([]string, 0)
 	for _, m := range boxes {
-		if !want[m.ID] && !(in.All && !m.Connected) {
+		if !want[m.ID] && !(in.All && !m.Connected && m.ImportID == nil) {
 			continue
 		}
 		if in.SkipConnected && m.Connected {

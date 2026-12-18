@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -131,6 +132,34 @@ func NewMailboxImportRepository(database *db.DB) MailboxImportRepository {
 	return &mailboxImportRepository{DB: database}
 }
 
+var ErrGraphKitImportInProgress = errors.New("GraphKit mailbox import in progress")
+
+type importQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func pendingGraphKitImports(ctx context.Context, q importQuerier, orgID uuid.UUID) (map[string]uuid.UUID, error) {
+	rows, err := q.Query(ctx, `SELECT lower(r.email), i.id FROM mailbox_imports i
+		JOIN mailbox_import_rows r ON r.import_id = i.id
+		WHERE i.organization_id = $1 AND i.source = 'vendor' AND i.vendor = 'graphkit' AND i.status = 'running'
+		  AND (r.status IN ('queued', 'running') OR (r.status = 'needs_signin' AND r.cause = $2))
+		ORDER BY i.created_at`, orgID, ParkedVendorCause)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	pending := map[string]uuid.UUID{}
+	for rows.Next() {
+		var email string
+		var id uuid.UUID
+		if err := rows.Scan(&email, &id); err != nil {
+			return nil, err
+		}
+		pending[email] = id
+	}
+	return pending, rows.Err()
+}
+
 func (r *mailboxImportRepository) Create(ctx context.Context, imp *models.MailboxImport, settings, columns []byte, rows []MailboxImportRowInsert) error {
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
@@ -138,6 +167,22 @@ func (r *mailboxImportRepository) Create(ctx context.Context, imp *models.Mailbo
 		return err
 	}
 	defer tx.Rollback(ctx)
+
+	// Serialize GraphKit selections so an agent and auto-add cannot queue the same address twice.
+	if imp.Source == "vendor" && imp.Vendor == "graphkit" && imp.OnExisting == "skip" {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, imp.OrganizationID); err != nil {
+			return err
+		}
+		pending, err := pendingGraphKitImports(ctx, tx, imp.OrganizationID)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if _, found := pending[strings.ToLower(row.Email)]; found {
+				return ErrGraphKitImportInProgress
+			}
+		}
+	}
 
 	query := `
 		INSERT INTO mailbox_imports (id, organization_id, created_by, source, filename, vendor, status, on_existing, settings, columns, total, created_at, updated_at)
@@ -197,16 +242,21 @@ func (r *mailboxImportRepository) Get(ctx context.Context, orgID, id uuid.UUID) 
 
 // fillCounts adds the per-status counts and the causes of the rows that did not connect.
 func (r *mailboxImportRepository) fillCounts(ctx context.Context, imp *models.MailboxImport) error {
-	query := `SELECT status, count(*) FROM mailbox_import_rows WHERE import_id = $1 GROUP BY status`
-	rows, err := r.DB.Query(ctx, query, imp.ID)
+	query := `SELECT status, count(*),
+		CASE WHEN status = 'needs_signin' AND cause = $2 THEN
+			CASE code WHEN 'google_signin' THEN 'google' ELSE 'microsoft' END
+		ELSE '' END AS authorizing
+		FROM mailbox_import_rows WHERE import_id = $1 GROUP BY status, authorizing`
+	rows, err := r.DB.Query(ctx, query, imp.ID, ParkedVendorCause)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
 		return err
 	}
+	imp.Authorizing = map[string]int{}
 	for rows.Next() {
-		var status string
+		var status, provider string
 		var n int
-		if err := rows.Scan(&status, &n); err != nil {
+		if err := rows.Scan(&status, &n, &provider); err != nil {
 			rows.Close()
 			db.CaptureError(err, query, nil, "scan")
 			return err
@@ -225,39 +275,16 @@ func (r *mailboxImportRepository) fillCounts(ctx context.Context, imp *models.Ma
 		case models.ImportRowFailed:
 			imp.Counts.Failed = n
 		case models.ImportRowNeedsSignin:
-			imp.Counts.NeedsSignin = n
+			imp.Counts.NeedsSignin += n
+			if provider != "" {
+				imp.Authorizing[provider] = n
+			}
 		case models.ImportRowCancelled:
 			imp.Counts.Cancelled = n
 		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	query = `
-		SELECT CASE code WHEN 'google_signin' THEN 'google' ELSE 'microsoft' END, count(*)
-		FROM mailbox_import_rows
-		WHERE import_id = $1 AND status = 'needs_signin' AND cause = '` + ParkedVendorCause + `'
-		GROUP BY 1`
-	arows, err := r.DB.Query(ctx, query, imp.ID)
-	if err != nil {
-		db.CaptureError(err, query, nil, "query")
-		return err
-	}
-	imp.Authorizing = map[string]int{}
-	for arows.Next() {
-		var provider string
-		var n int
-		if err := arows.Scan(&provider, &n); err != nil {
-			arows.Close()
-			db.CaptureError(err, query, nil, "scan")
-			return err
-		}
-		imp.Authorizing[provider] = n
-	}
-	arows.Close()
-	if err := arows.Err(); err != nil {
 		return err
 	}
 

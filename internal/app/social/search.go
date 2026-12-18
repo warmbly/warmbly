@@ -116,7 +116,7 @@ func (s *Service) Catalog(ctx context.Context, orgID uuid.UUID) (json.RawMessage
 	if err := s.ready(ctx, orgID); err != nil {
 		return nil, err
 	}
-	raw, err := s.api().SearchCatalog(ctx, ext(orgID))
+	raw, err := s.api(ctx, orgID).SearchCatalog(ctx, ext(orgID))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.search.catalog", err)
 	}
@@ -144,7 +144,7 @@ func (s *Service) Search(ctx context.Context, orgID uuid.UUID, in SearchRequest)
 	if err != nil {
 		return nil, err
 	}
-	page, err := s.api().SearchPeople(ctx, ext(orgID), graphkit.SearchInput{AccountID: gk, Query: in.Query, Cursor: in.Cursor, Limit: in.Limit}, opKey("search"))
+	page, err := s.api(ctx, orgID).SearchPeople(ctx, ext(orgID), graphkit.SearchInput{AccountID: gk, Query: in.Query, Cursor: in.Cursor, Limit: in.Limit}, opKey("search"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.search", err)
 	}
@@ -310,7 +310,7 @@ func (s *Service) Typeahead(ctx context.Context, orgID uuid.UUID, source, filter
 	if gk != nil {
 		acct = *gk
 	}
-	items, err := s.api().Typeahead(ctx, ext(orgID), source, filter, q, acct)
+	items, err := s.api(ctx, orgID).Typeahead(ctx, ext(orgID), source, filter, q, acct)
 	if err != nil {
 		return nil, s.upstream(ctx, "social.search.typeahead", err)
 	}
@@ -330,7 +330,7 @@ func (s *Service) ParseURL(ctx context.Context, orgID uuid.UUID, rawURL string) 
 	if err := s.ready(ctx, orgID); err != nil {
 		return nil, err
 	}
-	raw, err := s.api().ParseSearchURL(ctx, ext(orgID), rawURL, opKey("search.parse"))
+	raw, err := s.api(ctx, orgID).ParseSearchURL(ctx, ext(orgID), rawURL, opKey("search.parse"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.search.parse_url", err)
 	}
@@ -363,7 +363,7 @@ func (s *Service) BuildQuery(ctx context.Context, orgID uuid.UUID, in AIRequest,
 		key = uuid.NewString()
 	}
 	chargeKey := "social:ai:" + orgID.String() + ":" + key
-	res, err := s.api().BuildQuery(ctx, ext(orgID), graphkit.AIInput{Prompt: in.Prompt, Source: in.Source, CurrentQuery: in.CurrentQuery}, chargeKey)
+	res, err := s.api(ctx, orgID).BuildQuery(ctx, ext(orgID), graphkit.AIInput{Prompt: in.Prompt, Source: in.Source, CurrentQuery: in.CurrentQuery}, chargeKey)
 	if err != nil {
 		return nil, s.upstream(ctx, "social.search.ai", err)
 	}
@@ -393,7 +393,7 @@ func (s *Service) Profile(ctx context.Context, orgID uuid.UUID, identifier strin
 	if gk != nil {
 		acct = *gk
 	}
-	p, err := s.api().GetProfile(ctx, ext(orgID), identifier, acct)
+	p, err := s.api(ctx, orgID).GetProfile(ctx, ext(orgID), identifier, acct)
 	if err != nil {
 		return nil, s.upstream(ctx, "social.profile", err)
 	}
