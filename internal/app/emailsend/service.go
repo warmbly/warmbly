@@ -48,9 +48,6 @@ type SendEmailRequest struct {
 	Forward *models.ForwardedMessage `json:"-"`
 	// AttachmentIDs are the organization's unibox attachments the send carries.
 	AttachmentIDs []uuid.UUID `json:"-"`
-	// AIDraftID is the agent draft this send approves, kept on the task so a
-	// send refused because a file is gone can return the draft to review.
-	AIDraftID *uuid.UUID `json:"-"`
 }
 
 type SendEmailResponse struct {
@@ -422,7 +419,6 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 		ForwardedPlain:  forwardedPlain,
 		ForwardThreadID: forwardThreadID,
 		AttachmentIDs:   attachmentIDs,
-		AIDraftID:       req.AIDraftID,
 	}
 
 	if err := s.taskRepo.CreateEmailTaskFull(ctx, task, emailTask); err != nil {

@@ -284,7 +284,7 @@ func TestApproveAgentDraftSendsTheClaimedSnapshot(t *testing.T) {
 	if rec := approveDraft(t, repo, sender, nil, `{}`); rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	want := &emailsend.SendEmailRequest{To: []string{"new@lead.test"}, Subject: "Re: new", BodyPlain: "new", ThreadID: "t", SendMode: "instant", InReplyTo: []string{"<new@lead.test>"}, AIDraftID: &claimed.ID}
+	want := &emailsend.SendEmailRequest{To: []string{"new@lead.test"}, Subject: "Re: new", BodyPlain: "new", ThreadID: "t", SendMode: "instant", InReplyTo: []string{"<new@lead.test>"}}
 	if sender.account != claimed.EmailAccountID || !reflect.DeepEqual(sender.req, want) {
 		t.Fatalf("sent %+v from %s, want the claimed snapshot %+v from %s", sender.req, sender.account, want, claimed.EmailAccountID)
 	}

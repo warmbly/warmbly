@@ -107,15 +107,6 @@ type TasksService interface {
 	// SetUniboxAttachments wires the store a unibox send resolves its files
 	// from. Without it a send that names files is refused, not sent bare.
 	SetUniboxAttachments(repo repository.UniboxAttachmentRepository)
-	// SetAgentDrafts wires the draft store a unibox send refused for a missing
-	// file uses to return the approved draft to review. Without it the draft
-	// stays approved, as before.
-	SetAgentDrafts(drafts ApprovedDraftReopener)
-}
-
-// ApprovedDraftReopener returns an approved agent draft to pending review.
-type ApprovedDraftReopener interface {
-	RevertApprovedToPending(ctx context.Context, orgID, id uuid.UUID) (bool, error)
 }
 
 // CloudLinkReader reports whether Warmbly Cloud warms a mailbox.
@@ -171,8 +162,6 @@ type tasksService struct {
 	attachmentRepo repository.AttachmentRepository
 	// uniboxAttachments resolves the files a unibox send names (SetUniboxAttachments).
 	uniboxAttachments repository.UniboxAttachmentRepository
-	// agentDrafts reopens an approved draft whose send lost a file (SetAgentDrafts).
-	agentDrafts ApprovedDraftReopener
 	// leadReview reads a lead's own copy of a step; nil sends every lead the step's copy.
 	leadReview      repository.CampaignReviewRepository
 	trackedLinkRepo repository.TrackedLinkRepository
@@ -313,11 +302,6 @@ func (s *tasksService) SetAITools(src AIToolSource) {
 // SetUniboxAttachments wires the unibox attachment store.
 func (s *tasksService) SetUniboxAttachments(repo repository.UniboxAttachmentRepository) {
 	s.uniboxAttachments = repo
-}
-
-// SetAgentDrafts wires the store that reopens a draft whose send was refused.
-func (s *tasksService) SetAgentDrafts(drafts ApprovedDraftReopener) {
-	s.agentDrafts = drafts
 }
 
 // SetDomainAuthPolicy wires the sending-domain authentication gate.

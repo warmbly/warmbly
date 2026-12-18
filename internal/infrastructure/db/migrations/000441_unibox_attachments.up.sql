@@ -23,11 +23,5 @@ CREATE INDEX IF NOT EXISTS idx_unibox_attachments_org
 ALTER TABLE email_tasks
     ADD COLUMN IF NOT EXISTS attachment_ids uuid[] NOT NULL DEFAULT '{}';
 
--- The agent draft whose approval queued this send, so a send refused because
--- one of its files is gone puts the draft back up for review. No foreign key:
--- a draft deleted or left out of an import just leaves nothing to reopen.
-ALTER TABLE email_tasks
-    ADD COLUMN IF NOT EXISTS ai_draft_id uuid;
-
 ALTER TABLE ai_thread_drafts
     ADD COLUMN IF NOT EXISTS attachment_ids uuid[] NOT NULL DEFAULT '{}';

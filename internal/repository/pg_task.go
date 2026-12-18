@@ -86,8 +86,6 @@ type EmailTask struct {
 	ForwardThreadID *string
 	// AttachmentIDs are the organization's unibox_attachments this send carries.
 	AttachmentIDs []uuid.UUID
-	// AIDraftID is the agent draft whose approval queued this send, if any.
-	AIDraftID *uuid.UUID
 }
 
 // TaskFailure represents a task failure record
@@ -312,8 +310,8 @@ func (r *taskRepository) CreateWarmupTask(ctx context.Context, warmupTask *Warmu
 // CreateEmailTask creates email-specific task data
 func (r *taskRepository) CreateEmailTask(ctx context.Context, emailTask *EmailTask) error {
 	query := `
-		INSERT INTO email_tasks (task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted, tracked, forwarded_html, forwarded_plain, forward_thread_id, attachment_ids, ai_draft_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE($17::uuid[], '{}'), $18)
+		INSERT INTO email_tasks (task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted, tracked, forwarded_html, forwarded_plain, forward_thread_id, attachment_ids)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE($17::uuid[], '{}'))
 	`
 
 	sendMode := emailTask.SendMode
@@ -339,7 +337,6 @@ func (r *taskRepository) CreateEmailTask(ctx context.Context, emailTask *EmailTa
 		emailTask.ForwardedPlain,
 		emailTask.ForwardThreadID,
 		emailTask.AttachmentIDs,
-		emailTask.AIDraftID,
 	)
 
 	return err
@@ -461,7 +458,7 @@ func (r *taskRepository) GetWarmupTask(ctx context.Context, taskID uuid.UUID) (*
 func (r *taskRepository) GetEmailTask(ctx context.Context, taskID uuid.UUID) (*EmailTask, error) {
 	query := `
 		SELECT task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted,
-		       tracked, forwarded_html, forwarded_plain, attachment_ids, ai_draft_id
+		       tracked, forwarded_html, forwarded_plain, attachment_ids
 		FROM email_tasks
 		WHERE task_id = $1
 	`
@@ -484,7 +481,6 @@ func (r *taskRepository) GetEmailTask(ctx context.Context, taskID uuid.UUID) (*E
 		&emailTask.ForwardedHTML,
 		&emailTask.ForwardedPlain,
 		&emailTask.AttachmentIDs,
-		&emailTask.AIDraftID,
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -703,8 +699,8 @@ func (r *taskRepository) CreateEmailTaskFull(ctx context.Context, task *Task, em
 	}
 
 	etQuery := `
-		INSERT INTO email_tasks (task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted, tracked, forwarded_html, forwarded_plain, forward_thread_id, attachment_ids, ai_draft_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE($17::uuid[], '{}'), $18)
+		INSERT INTO email_tasks (task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted, tracked, forwarded_html, forwarded_plain, forward_thread_id, attachment_ids)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, COALESCE($17::uuid[], '{}'))
 	`
 	_, err = tx.Exec(ctx, etQuery,
 		emailTask.TaskID,
@@ -724,7 +720,6 @@ func (r *taskRepository) CreateEmailTaskFull(ctx context.Context, task *Task, em
 		emailTask.ForwardedPlain,
 		emailTask.ForwardThreadID,
 		emailTask.AttachmentIDs,
-		emailTask.AIDraftID,
 	)
 	if err != nil {
 		return err
