@@ -147,6 +147,8 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 		SendMode:  "instant",
 		// The files of the draft as claimed, which is what the reviewer saw.
 		AttachmentIDs: draft.AttachmentIDs,
+		// Lets the worker reopen the draft if a file is gone when it sends.
+		AIDraftID: &draft.ID,
 	}
 	if mailhdr.ValidMessageID(draft.InReplyTo) {
 		sendReq.InReplyTo = []string{draft.InReplyTo}

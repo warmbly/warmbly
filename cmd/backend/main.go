@@ -2140,6 +2140,9 @@ func main() {
 		// ones only with UNIBOX_ATTACHMENTS=true, set once no previous-release
 		// backend remains, because that release would send them without the files.
 		tasksService.SetUniboxAttachments(uniboxAttachmentRepoForHandler)
+		if aiDraftRepo != nil {
+			tasksService.SetAgentDrafts(aiDraftRepo)
+		}
 		if aware, ok := emailSendService.(emailsend.AttachmentsAware); ok {
 			aware.WireAttachments(uniboxAttachmentRepoForHandler)
 		}

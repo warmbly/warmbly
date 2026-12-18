@@ -407,7 +407,7 @@ Stores one file for the workspace, to send with a reply (`attachment_ids` on [`P
 
 The file must be one of the [campaign attachment formats](../../guides/campaigns.mdx#campaign-attachments), with content that matches its name: PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP or ZIP, up to 15 MB. An empty file, or one over 15 MB, answers `400` `bad_request`; any other unsupported file answers `400` `invalid_attachment`. Nothing is stored in either case. The file counts toward the workspace's storage quota, like campaign attachments and email images; a file that would pass the quota answers `400` `storage_limit_reached`.
 
-A self-hosted server accepts files only once its operator sets [`UNIBOX_ATTACHMENTS`](../../development/configuration.mdx#storage). Until then this endpoint, and `attachment_ids` anywhere, answer `503` `attachments_unavailable` and nothing is stored or queued.
+A self-hosted server accepts files only once its operator sets [`UNIBOX_ATTACHMENTS`](../../development/configuration.mdx#storage). Until then this endpoint answers `503` `attachments_unavailable` and nothing is stored or queued. So does a reply that names at least one id in `attachment_ids`, and a draft update that includes `attachment_ids` at all, even `[]`. A reply with `"attachment_ids": []` sends as a text-only reply.
 
 The file belongs to the workspace, not to a conversation, and nothing is sent until a reply or an approved draft names its `id`. The same file can go with more than one reply. Uploading does not attach it to anything, and a file no reply uses keeps counting toward the quota.
 

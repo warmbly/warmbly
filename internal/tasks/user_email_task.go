@@ -178,7 +178,15 @@ func (s *tasksService) HandleUserEmailTask(task *proto.ProcessTask) *errx.Error 
 		return nil
 	}
 	if admissionErr != nil {
-		return s.refuseUserEmail(ctx, taskID, account, admissionErr)
+		if xerr := s.refuseUserEmail(ctx, taskID, account, admissionErr); xerr != nil {
+			return xerr
+		}
+		// Only once the refusal is recorded, so a retried task never runs
+		// alongside a reopened draft that could be approved a second time.
+		if errors.Is(aerr, ErrUniboxAttachmentsMissing) {
+			s.reopenApprovedDraft(ctx, *account.OrganizationID, emailTask.AIDraftID, taskID)
+		}
+		return nil
 	}
 
 	// STEP 6: Add signature if SignatureSync, then any forwarded message under it
@@ -379,6 +387,24 @@ func (s *tasksService) manualPlanAllowance(ctx context.Context, org uuid.UUID) (
 		return 0, xerr
 	}
 	return models.ManualSendWorkspaceAllowance(daily), nil
+}
+
+// reopenApprovedDraft returns the agent draft an approval queued this send from
+// to pending review, so its files can be replaced or the draft discarded. It is
+// best effort: a draft already resolved another way, or a newer pending draft on
+// the thread (one pending draft per thread), leaves it approved, as before.
+func (s *tasksService) reopenApprovedDraft(ctx context.Context, orgID uuid.UUID, draftID *uuid.UUID, taskID uuid.UUID) {
+	if s.agentDrafts == nil || draftID == nil {
+		return
+	}
+	reopened, err := s.agentDrafts.RevertApprovedToPending(ctx, orgID, *draftID)
+	if err != nil {
+		log.Warn().Err(err).Str("task_id", taskID.String()).Str("draft_id", draftID.String()).
+			Msg("user_email: could not return the approved draft to review after a missing file")
+		return
+	}
+	log.Info().Str("task_id", taskID.String()).Str("draft_id", draftID.String()).Bool("reopened", reopened).
+		Msg("user_email: send refused for a missing file; returning the approved draft to review")
 }
 
 // ErrUniboxAttachmentsMissing refuses a unibox send whose named files are gone

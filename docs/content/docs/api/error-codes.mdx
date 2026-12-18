@@ -1449,7 +1449,7 @@ Every endpoint that checks a password, an emailed or two-factor code, or a sign-
 }
 ```
 
-`attachments_unavailable` comes from `POST /unibox/attachments`, and from `POST /unibox/reply` or `PUT /unibox/ai-drafts/by-thread` with `attachment_ids`, when the server does not accept new files on unibox replies (its operator has not set [`UNIBOX_ATTACHMENTS`](../development/configuration.mdx#storage)). Nothing was stored or queued. Send the reply without `attachment_ids`, which still works, or ask the operator to enable it. Approving an agent draft that already lists files is not refused: the approval sends them.
+`attachments_unavailable` comes from `POST /unibox/attachments`, from `POST /unibox/reply` with at least one id in `attachment_ids`, and from `PUT /unibox/ai-drafts/by-thread` with `attachment_ids` present (even `[]`), when the server does not accept new files on unibox replies (its operator has not set [`UNIBOX_ATTACHMENTS`](../development/configuration.mdx#storage)). Nothing was stored or queued. Send the reply without `attachment_ids`, which still works, or ask the operator to enable it. Approving an agent draft that already lists files is not refused: the approval sends them.
 
 Writing one lead's AI copy ahead ([write one lead's AI copy now](./reference/campaigns.mdx#write-one-leads-ai-copy-now)) answers `ai_unavailable` on an instance with no AI provider, which charges nothing, and `ai_generation_failed` when the provider did not answer. A step's blocks are written one at a time, so after `ai_generation_failed` the blocks written before the failure stay written and charged, as can a web lookup the failed block already made. A retry writes only the blocks still missing.
 
