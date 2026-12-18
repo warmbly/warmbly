@@ -516,3 +516,11 @@ The branding tour saves a look on the seeded agency, so the client view flow rec
 rich-seed database before each recording. It moves one seeded campaign into the dev workspace as a draft with
 synthetic leads (two without a first name), an AI block and one personalized email, and resets review mode to
 off so the flow can turn it on. Run `QA_CAMPAIGN_REVIEW_FIXTURES=1 pnpm proof campaign-review`.
+
+## Recipient review queue proof fixture
+
+`flows/review-queue.flow.ts` shows a recipient-level draft in **Email > Review**.
+Apply `fixtures/campaign-review.sql` first to create the synthetic campaign and
+`.test` contacts, then apply `fixtures/controlplane-review.sql`. The second
+fixture adds one unapproved, quality-passed draft for `jonas@acme-robotics.test`;
+it never sends mail. Run `QA_CONTROLPLANE_FIXTURES=1 pnpm proof review-queue`.

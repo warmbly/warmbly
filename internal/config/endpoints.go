@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // AppBaseURL is the dashboard origin every emailed link is built from.
@@ -217,4 +219,65 @@ func GetFormURL(publicID string) string {
 		return ""
 	}
 	return base + "/f/" + url.PathEscape(publicID)
+}
+
+// ArtifactBaseURL is the isolated origin for hosted review artifacts. An unset
+// or unsafe value disables publishing so user-provided HTML never shares the
+// dashboard's cookie domain.
+func ArtifactBaseURL() string {
+	raw := strings.TrimSpace(os.Getenv("CONTROLPLANE_ARTIFACT_BASE_URL"))
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return ""
+	}
+
+	artifactHost := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if artifactHost == "" {
+		return ""
+	}
+	artifactDomain, err := publicsuffix.EffectiveTLDPlusOne(artifactHost)
+	if err != nil {
+		artifactDomain = artifactHost
+	}
+
+	for _, candidate := range []string{
+		AppBaseURL(),
+		os.Getenv("APP_ORIGIN"),
+		os.Getenv("FRONTEND_BASE_URL"),
+	} {
+		c, parseErr := url.Parse(strings.TrimSpace(candidate))
+		if parseErr != nil || c.Hostname() == "" {
+			continue
+		}
+		dashboardHost := strings.TrimSuffix(strings.ToLower(c.Hostname()), ".")
+		dashboardDomain, domainErr := publicsuffix.EffectiveTLDPlusOne(dashboardHost)
+		if domainErr != nil {
+			dashboardDomain = dashboardHost
+		}
+		if dashboardDomain == artifactDomain {
+			return ""
+		}
+	}
+	for _, candidate := range splitCSV(os.Getenv("CORS_ALLOW_ORIGINS")) {
+		c, parseErr := url.Parse(candidate)
+		if parseErr != nil || c.Hostname() == "" {
+			continue
+		}
+		dashboardHost := strings.TrimSuffix(strings.ToLower(c.Hostname()), ".")
+		dashboardDomain, domainErr := publicsuffix.EffectiveTLDPlusOne(dashboardHost)
+		if domainErr != nil {
+			dashboardDomain = dashboardHost
+		}
+		if dashboardDomain == artifactDomain {
+			return ""
+		}
+	}
+	return "https://" + u.Host
+}
+
+// ControlPlaneEnabled is the instance-wide kill switch for recipient review.
+// Per-campaign settings still decide which campaigns use it.
+func ControlPlaneEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("CONTROL_PLANE_ENABLED")))
+	return v != "false" && v != "0" && v != "off"
 }

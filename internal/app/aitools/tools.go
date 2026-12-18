@@ -175,6 +175,7 @@ func BuildRegistry(d Deps) *Registry {
 	d.registerIntegrationTools(r)
 	d.registerKnowledgeTools(r)
 	d.registerInstanceTools(r)
+	d.registerControlPlaneTools(r)
 	// Advisor tools are registered separately, after the advisor service is
 	// constructed against this registry (see aitools.RegisterAdvisorTools).
 	return r

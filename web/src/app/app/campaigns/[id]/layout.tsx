@@ -39,6 +39,7 @@ const TABS = [
     { label: "Overview", to: "/app/campaigns/$id", Icon: BarChart3Icon, scoped: true },
     { label: "Leads", to: "/app/campaigns/$id/leads", Icon: UsersIcon, scoped: false },
     { label: "Steps", to: "/app/campaigns/$id/steps", Icon: ListChecksIcon, scoped: true },
+    { label: "Review", to: "/app/campaigns/$id/review", Icon: ListChecksIcon, scoped: true },
     { label: "Schedule", to: "/app/campaigns/$id/schedule", Icon: CalendarIcon, scoped: true },
     { label: "Settings", to: "/app/campaigns/$id/preferences", Icon: Settings2Icon, scoped: false },
 ] as const;

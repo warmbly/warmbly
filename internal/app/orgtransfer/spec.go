@@ -635,6 +635,57 @@ var Tables = []Table{
 		Scope: `campaign_id IN ` + orgCampaigns,
 	},
 	{
+		Name: "controlplane_policies", Group: models.OrgDataGroupCampaigns,
+		Scope:         scopeOrg,
+		ResetOnImport: []string{"created_by"},
+		Note:          "Versioned quality and risk policies. Campaign settings pin the version that approved a send.",
+	},
+	{
+		Name: "controlplane_campaign_settings", Group: models.OrgDataGroupCampaigns,
+		Scope: scopeOrg,
+		Note:  "Review mode and its scope. Travels with the campaign so the destination keeps the same release gate.",
+	},
+	{
+		Name: "controlplane_drafts", Group: models.OrgDataGroupCampaigns,
+		Scope: scopeOrg,
+		Note:  "Per-recipient review drafts. current_revision_id is filled by the revisions that import below.",
+	},
+	{
+		Name: "controlplane_draft_revisions", Group: models.OrgDataGroupCampaigns,
+		Scope:         `draft_id IN (SELECT id FROM controlplane_drafts WHERE organization_id = $1)`,
+		ResetOnImport: []string{"created_by"},
+		Note:          "Immutable content revisions. Approvals are bound to these ids and fingerprints, so they travel verbatim.",
+	},
+	{
+		Name: "controlplane_approvals", Group: models.OrgDataGroupCampaigns,
+		Scope:         `draft_id IN (SELECT id FROM controlplane_drafts WHERE organization_id = $1)`,
+		ResetOnImport: []string{"approved_by", "revoked_by"},
+		Note:          "Human approvals. The fingerprint covers the revision, so it stays valid only with the same content.",
+	},
+	{
+		Name: "controlplane_risk_overrides", Group: models.OrgDataGroupCampaigns,
+		Scope:         `draft_id IN (SELECT id FROM controlplane_drafts WHERE organization_id = $1)`,
+		ResetOnImport: []string{"created_by"},
+		Note:          "Scoped, expiring risk exceptions. They travel with their draft so the destination can explain a released hold.",
+	},
+	{
+		Name: "controlplane_artifacts", Group: models.OrgDataGroupCampaigns,
+		Scope:         scopeOrg,
+		ResetOnImport: []string{"created_by"},
+		Note:          "Hosted review artifacts. Token hashes travel; the capability tokens themselves remain with the source links.",
+	},
+	{
+		Name: "controlplane_quality_runs", Group: models.OrgDataGroupCampaigns,
+		Scope: `draft_id IN (SELECT id FROM controlplane_drafts WHERE organization_id = $1)`,
+		Note:  "Deterministic and judge results for each revision, so the destination can explain a hold without re-running it.",
+	},
+	{
+		Name: "controlplane_review_events", Group: models.OrgDataGroupCampaigns,
+		Scope:         scopeOrg,
+		ResetOnImport: []string{"actor_id"},
+		Note:          "The review audit trail. Actor ids are source members and are cleared when the destination cannot match them.",
+	},
+	{
 		// A campaign's scheduled placement test. Its run history names this
 		// instance's tests, which import later in the list.
 		Name: "placement_monitors", Group: models.OrgDataGroupCampaigns,

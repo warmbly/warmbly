@@ -13,6 +13,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/handler/grouph"
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/config"
+	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 )
 
@@ -158,6 +159,7 @@ func Run(
 	// Public invitation preview for the /invite landing page. Unauthenticated:
 	// the secret token in the query is the capability.
 	r.GET("/invitations/lookup", middleware.QueryValidation(), m.PublicIPRateLimitMiddleware(), h.PreviewInvitation)
+	r.GET("/a/:token", h.PublicControlPlaneArtifact)
 
 	// On-demand TLS gate for the reverse proxy in front of this instance
 	// (Caddy's `ask`). Unauthenticated because the proxy has no credential to
@@ -1186,6 +1188,47 @@ func Run(
 				leads.PATCH("/:id/people/:personId", writeLeads, h.UpdateLeadPerson)
 				leads.DELETE("/:id/people/:personId", writeLeads, h.DeleteLeadPerson)
 				leads.POST("/:id/people/:personId/find-email", writeLeads, h.FindLeadPersonEmail)
+			}
+
+			controlPlane := protected.Group("/controlplane")
+			controlPlane.Use(m.RequireOrganization(), middleware.UUIDParams("id"), func(c *gin.Context) {
+				if h.ControlPlaneService == nil {
+					errx.JSON(c, errx.New(errx.ServiceUnavailable, "control plane is not available"))
+					c.Abort()
+					return
+				}
+				c.Next()
+			})
+			{
+				read := m.RequireAccess(models.PermViewCampaigns, models.APIPermReadControlPlaneDrafts)
+				settings := m.RequireAccess(models.PermManageCampaigns, models.APIPermManageControlPlanePolicies)
+				review := m.RequireAccess(models.PermReviewCampaigns, models.APIPermWriteControlPlaneDrafts)
+				ingest := m.RequireAccess(models.PermReviewCampaigns, models.APIPermIngestControlPlaneDrafts)
+				artifacts := m.RequireAccess(models.PermReviewCampaigns, models.APIPermManageArtifacts)
+				approve := m.RequireAccess(models.PermApproveCampaigns, models.APIPermApproveControlPlaneDrafts)
+				readLimit := m.RateLimitMiddleware(models.RateLimitRead)
+				writeLimit := m.RateLimitMiddleware(models.RateLimitWrite)
+				controlPlane.GET("/policies", readLimit, read, h.ListControlPlanePolicies)
+				controlPlane.POST("/policies", writeLimit, settings, h.CreateControlPlanePolicy)
+				controlPlane.GET("/campaigns/:id/settings", readLimit, read, h.GetControlPlaneSettings)
+				controlPlane.PUT("/campaigns/:id/settings", writeLimit, settings, h.UpdateControlPlaneSettings)
+				controlPlane.GET("/campaigns/:id/coverage", readLimit, read, h.GetControlPlaneCoverage)
+				controlPlane.GET("/campaigns/:id/metrics", readLimit, read, h.GetControlPlaneMetrics)
+				controlPlane.GET("/drafts", readLimit, read, h.ListControlPlaneDrafts)
+				controlPlane.POST("/drafts", writeLimit, review, h.CreateControlPlaneDraft)
+				controlPlane.POST("/ingest/drafts", writeLimit, ingest, h.IngestControlPlaneDraft)
+				controlPlane.POST("/artifacts", writeLimit, artifacts, h.PublishControlPlaneArtifact)
+				controlPlane.DELETE("/artifacts/:artifactId", writeLimit, artifacts, h.RevokeControlPlaneArtifact)
+				controlPlane.GET("/drafts/:id", readLimit, read, h.GetControlPlaneDraft)
+				controlPlane.PATCH("/drafts/:id", writeLimit, review, h.UpdateControlPlaneDraft)
+				controlPlane.POST("/drafts/bulk-approve", writeLimit, approve, h.BulkApproveControlPlaneDrafts)
+				controlPlane.POST("/drafts/:id/approve", writeLimit, approve, h.ApproveControlPlaneDraft)
+				controlPlane.POST("/drafts/:id/reject", writeLimit, review, h.RejectControlPlaneDraft)
+				controlPlane.POST("/drafts/:id/request-revision", writeLimit, review, h.RequestControlPlaneRevision)
+				controlPlane.POST("/drafts/:id/evaluate", writeLimit, review, h.EvaluateControlPlaneDraft)
+				controlPlane.POST("/drafts/:id/risk-override", writeLimit, settings, h.OverrideControlPlaneRisk)
+				controlPlane.DELETE("/drafts/:id/risk-override", writeLimit, settings, h.RevokeControlPlaneRisk)
+				controlPlane.GET("/drafts/:id/eligibility", readLimit, read, h.GetControlPlaneEligibility)
 			}
 
 			contacts := protected.Group("/contacts")

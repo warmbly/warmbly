@@ -409,9 +409,29 @@ func (h *Handler) StartCampaign(c *gin.Context) {
 		_ = c.ShouldBindJSON(&opts)
 	}
 
+	if campaign, xerr := h.CampaignService.Get(c.Request.Context(), orgID.String(), id); xerr == nil && campaign != nil {
+		if campaign.Status == "paused_guardrail" && !opts.AcknowledgeGuardrail && !opts.Automatic {
+			errx.JSON(c, errx.NewWithIdentifier(errx.Conflict, "guardrail_acknowledgement_required",
+				"This campaign was paused by a guardrail. Acknowledge the alert before resuming."))
+			return
+		}
+	}
 	if xerr := h.campaignPoolAllowed(c, *orgID, id); xerr != nil {
 		errx.JSON(c, xerr)
 		return
+	}
+	if campaignID, err := uuid.Parse(id); err == nil && h.ControlPlaneService != nil {
+		settings, xerr := h.ControlPlaneService.Settings(c.Request.Context(), *orgID, campaignID)
+		if xerr != nil {
+			errx.JSON(c, xerr)
+			return
+		}
+		if settings.Enabled {
+			if xerr := h.ControlPlaneService.PrepareCampaign(c.Request.Context(), *orgID, campaignID); xerr != nil {
+				errx.JSON(c, xerr)
+				return
+			}
+		}
 	}
 	if xerr := h.CampaignService.StartCampaign(c.Request.Context(), *orgID, id, opts); xerr != nil {
 		errx.JSON(c, xerr)

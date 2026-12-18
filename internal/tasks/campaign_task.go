@@ -686,12 +686,49 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	}
 	extra := templateContext(account, unsubscribeURL)
 
+	stepIndex := sequence.Position
+	if stepIndex < 1 {
+		stepIndex = 1
+	}
+	// Review mode must not draw a live A/B arm for copy the reviewer will
+	// replace, so resolve it before the picker below.
+	reviewActive := false
+	if s.controlPlane != nil {
+		active, xerr := s.controlPlane.ReviewActive(ctx, orgID, campaign.ID, stepIndex)
+		if xerr != nil {
+			s.retryCampaignTickLater(ctx, taskRecord)
+			return xerr
+		}
+		reviewActive = active
+	}
+	park := func(reason string) *errx.Error {
+		if s.campaignLogRepo != nil {
+			_, _ = s.campaignLogRepo.CreateLogOnce(ctx, &repository.CampaignLogEntry{
+				CampaignID: campaign.ID,
+				EventType:  "send_blocked_review",
+				Message:    fmt.Sprintf("Held %s: awaiting review approval for step %d", contact.Email, stepIndex),
+				Metadata: map[string]interface{}{
+					"contact_id": contact.ID.String(), "sequence_id": sequence.ID.String(), "reason": reason,
+				},
+			}, "contact_id", contact.ID.String(), time.Now().Add(-time.Hour))
+		}
+		_ = s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "skipped_unapproved")
+		delay := 15 * time.Minute
+		if reason == "materialized" {
+			// The lead is now held, so the next tick reviews the next lead
+			// instead of re-picking this one.
+			delay = 30 * time.Second
+		}
+		_ = s.createCampaignTask(ctx, campaign.ID, accountID, time.Now().Add(delay))
+		return nil
+	}
+
 	// STEP 10: Pick the copy, then render it with contact variables exactly
 	// once and expand any {a|b|c} spintax per-recipient. Rendering happens after
 	// the variant pick so a contact value is never parsed as template text.
 	resolveLinks := func(parts ...*string) { s.resolveFormLinks(ctx, orgID, campaign, contact, parts...) }
 	var picker variantSelector
-	if s.advanced != nil && override == nil {
+	if s.advanced != nil && override == nil && !reviewActive {
 		picker = s.advanced
 	}
 	rendered, sxerr := selectAndRender(ctx, picker, orgID, campaign.ID, sequence.ID, *contact, extra, threadSubject, rawSubject, rawBodyHTML, rawBodyPlain, resolveLinks)
@@ -704,6 +741,60 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		subject = threadSubject
 	}
 
+	// STEP 10.4: The control-plane release gate. Review mode sends the approved
+	// revision's content; a pair without one is parked rather than rendered
+	// from the sequence.
+	reviewed := false
+	materialize := false
+	shadowMode := false
+	var releaseDecision *models.ControlPlaneReleaseDecision
+	if s.controlPlane != nil {
+		decision, cerr := s.controlPlane.ReleaseDecision(ctx, orgID, campaign.ID, contact.ID, sequence.ID, stepIndex)
+		if cerr != nil {
+			s.retryCampaignTickLater(ctx, taskRecord)
+			return cerr
+		}
+		if !decision.Approved {
+			if (decision.Reason == "no_review_draft" || decision.Reason == "delivery_binding_required") && (reviewActive || decision.Shadow) {
+				// This is the first due tick for the pair: let the copy resolve
+				// below, bind the live delivery settings, then hold it for review.
+				materialize = true
+				shadowMode = decision.Shadow
+			} else {
+				return park(decision.Reason)
+			}
+		}
+		if decision.Revision != nil {
+			if decision.Revision.SenderAccountID != nil && *decision.Revision.SenderAccountID != account.ID {
+				materialize = true
+			}
+			if decision.Revision.RecipientEmail != contact.Email {
+				materialize = true
+			}
+			if frozen, _ := decision.Revision.RenderContext["delivery_hash"].(string); frozen != "" {
+				parentID := ""
+				if threadParent != nil {
+					parentID = threadParent.MessageID
+				}
+				live := deliveryHash(deliveryConfig(account, campaign, optOut, attachmentRefs, copyCC, copyBCC, sequence, parentID, optOut.Mode != models.UnsubscribeModeOff))
+				if frozen != live {
+					materialize = true
+				}
+			}
+			subject = decision.Revision.Subject
+			bodyPlain = decision.Revision.BodyText
+			bodyHTML = ""
+			if decision.Revision.BodyHTML != nil {
+				bodyHTML = *decision.Revision.BodyHTML
+			}
+			reviewed = !materialize
+			if reviewed {
+				decisionCopy := *decision
+				releaseDecision = &decisionCopy
+			}
+		}
+	}
+
 	// STEP 10.5: Resolve per-recipient AI variables (AI blocks in the body that
 	// generate unique copy for THIS contact). Runs before tracking/signature so
 	// the generated copy gets open/click tracking like any other body text. A
@@ -711,7 +802,7 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// the send (recorded like other send failures) so the task retries with the
 	// same cached output.
 	var usedAI map[string]string
-	if s.aiProvider != nil && s.aiCredits != nil {
+	if !reviewed && s.aiProvider != nil && s.aiCredits != nil {
 		var aerr error
 		subject, bodyHTML, bodyPlain, usedAI, aerr = s.resolveAIVariablesWith(ctx, campaign, contact, sequence.ID, subject, bodyHTML, bodyPlain, aiVarWrite{})
 		if aerr != nil {
@@ -759,6 +850,40 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// API address (issue #341). After the plain part was derived, so plain text
 	// keeps the URL it needs, and before tracking, which leaves it alone.
 	bodyHTML = linkifyUnsubscribeURL(bodyHTML, unsubscribeURL, optOut.LinkText)
+
+	if materialize {
+		if bodyPlain == "" && bodyHTML != "" {
+			bodyPlain = ExtractPlainTextFromHTML(bodyHTML)
+		}
+		contactID := contact.ID
+		sequenceID := sequence.ID
+		footerProvided := optOut.Mode != models.UnsubscribeModeOff
+		parentID := ""
+		if threadParent != nil {
+			parentID = threadParent.MessageID
+		}
+		delivery := deliveryConfig(account, campaign, optOut, attachmentRefs, copyCC, copyBCC, sequence, parentID, footerProvided)
+		if _, xerr := s.controlPlane.Materialize(ctx, orgID, nil, &models.ControlPlaneDraftInput{
+			CampaignID: campaign.ID, ContactID: &contactID, SequenceID: &sequenceID,
+			StepIndex: stepIndex, SenderAccountID: &account.ID,
+			FromName: account.Name, ReplyTo: account.ReplyToHeader(),
+			Subject: subject, BodyText: bodyPlain, BodyHTML: bodyHTML,
+			RenderContext: map[string]any{
+				"materialized": "send_path", "sequence_id": sequence.ID.String(),
+				"text_only": campaign.TextOnly, "sender_email": account.Email,
+				"delivery": delivery, "delivery_hash": deliveryHash(delivery),
+			},
+		}, footerProvided); xerr != nil {
+			s.taskRepo.RecordTaskFailure(ctx, taskID, "Could not freeze the reviewed copy", xerr.Error())
+			s.retryCampaignTickLater(ctx, taskRecord)
+			return xerr
+		}
+		if shadowMode {
+			// Shadow mode keeps the evaluated draft and sends the normal copy.
+		} else {
+			return park("materialized")
+		}
+	}
 
 	// STEP 10.75: Score the copy the recipient will actually receive, after
 	// merge fields, spintax, A/B and AI blocks have resolved. Advisory: it
@@ -885,7 +1010,13 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		s.retryCampaignTickLater(ctx, taskRecord)
 		return errx.InternalError()
 	}
-	reserved, rerr := s.campaignProgressRepo.ReserveSend(ctx, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, nextPair.IsNewLead, rendered.Arm, sendTracking)
+	var reserved bool
+	var rerr error
+	if releaseDecision != nil {
+		reserved, rerr = s.campaignProgressRepo.ReserveReviewedSend(ctx, orgID, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, stepIndex, nextPair.IsNewLead, rendered.Arm, sendTracking, releaseDecision)
+	} else {
+		reserved, rerr = s.campaignProgressRepo.ReserveSend(ctx, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, nextPair.IsNewLead, rendered.Arm, sendTracking)
+	}
 	if rerr != nil {
 		// The attempt could not be made durable, so it must not be made at all.
 		// Retry the whole task rather than sending something nothing remembers.

@@ -1,6 +1,6 @@
 // Mirror of internal/models/organization_permission.go.
 //
-// Permission bits are a uint16 — keep this file in lock-step with the
+// Permission bits are a uint32. Keep this file in lock-step with the
 // backend constants. Changing a value here without changing it there
 // silently corrupts the role matrix.
 //
@@ -24,9 +24,11 @@ export const PERMISSION_BITS = {
     MANAGE_API_KEYS:    1 << 13,
     USE_INTEGRATIONS:   1 << 14,
     USE_AI:             1 << 15,
+    REVIEW_CAMPAIGNS:   1 << 16,
+    APPROVE_CAMPAIGNS:  1 << 17,
 } as const;
 
-export const ALL_PERMISSIONS = 0xffff;
+export const ALL_PERMISSIONS = 0x3ffff;
 
 export type PermissionKey = keyof typeof PERMISSION_BITS;
 
@@ -48,6 +50,9 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
     { key: "VIEW_ANALYTICS",     bit: PERMISSION_BITS.VIEW_ANALYTICS,     label: "View analytics",    description: "See deliverability + engagement reports.",                category: "data" },
     { key: "USE_INTEGRATIONS",   bit: PERMISSION_BITS.USE_INTEGRATIONS,   label: "Use integrations",  description: "Push contacts and deals to connected CRMs and tools.",    category: "data" },
     { key: "USE_AI",             bit: PERMISSION_BITS.USE_AI,             label: "Use AI",            description: "Use Remie, the AI assistant, and AI drafting (charged to the workspace balance).", category: "data" },
+    // Review and approve are split so a workspace can require a second person.
+    { key: "REVIEW_CAMPAIGNS",   bit: PERMISSION_BITS.REVIEW_CAMPAIGNS,   label: "Review campaign copy", description: "Edit, reject and request revisions on recipient drafts before they send.", category: "send" },
+    { key: "APPROVE_CAMPAIGNS",  bit: PERMISSION_BITS.APPROVE_CAMPAIGNS,  label: "Approve campaign copy", description: "Approve a recipient draft so it can leave the review queue.", category: "send" },
     // People
     { key: "MANAGE_TEAM",        bit: PERMISSION_BITS.MANAGE_TEAM,        label: "Manage team",       description: "Invite, remove and re-role members.",                     category: "people" },
     { key: "TRANSFER_OWNERSHIP", bit: PERMISSION_BITS.TRANSFER_OWNERSHIP, label: "Transfer ownership", description: "Hand workspace ownership to another member.",            category: "people" },
@@ -91,6 +96,14 @@ export const ROLE_TEMPLATES = [
             PERMISSION_BITS.SEND_CAMPAIGNS | PERMISSION_BITS.MANAGE_SEQUENCES | PERMISSION_BITS.VIEW_ANALYTICS |
             PERMISSION_BITS.VIEW_CAMPAIGNS | PERMISSION_BITS.VIEW_CONTACTS | PERMISSION_BITS.ACCESS_UNIBOX |
             PERMISSION_BITS.USE_INTEGRATIONS,
+    },
+    {
+        id: "reviewer",
+        label: "Reviewer",
+        color: "#0ea5e9",
+        permissions:
+            PERMISSION_BITS.VIEW_CAMPAIGNS | PERMISSION_BITS.VIEW_CONTACTS | PERMISSION_BITS.VIEW_ANALYTICS |
+            PERMISSION_BITS.REVIEW_CAMPAIGNS | PERMISSION_BITS.APPROVE_CAMPAIGNS,
     },
     {
         id: "viewer",

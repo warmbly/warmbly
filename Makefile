@@ -30,7 +30,7 @@ ifeq ($(UPDATER),true)
 UP_PROFILES := --profile updater
 endif
 
-GOLANGCI_LINT_VERSION ?= v1.64.8
+GOLANGCI_LINT_VERSION ?= v2.16.0
 PROTOC_GEN_GO_VERSION ?= v1.36.11
 PROTOC_GEN_GO_GRPC_VERSION ?= v1.6.1
 
@@ -46,7 +46,7 @@ PROTO_GEN_FILES := $(PROTO_DIR)/tasks.pb.go
 
 setup-tools:
 	@echo "Installing required Go tools into $(GO_BIN)"
-	GOBIN=$(GO_BIN) go install github.com/golangci/golangci-lint/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	GOBIN=$(GO_BIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	GOBIN=$(GO_BIN) go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
 	GOBIN=$(GO_BIN) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
 
@@ -89,6 +89,7 @@ schemas:
 
 lint: check-migrations join-check pages-check check-dockerfiles
 	./scripts/check-forms-mirror.sh
+	$(GO_BIN)/golangci-lint fmt --diff
 	$(GO_BIN)/golangci-lint run --timeout=5m
 
 # Duplicate migration versions only collide once two PRs are both on main, and

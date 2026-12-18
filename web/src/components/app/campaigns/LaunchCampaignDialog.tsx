@@ -99,7 +99,7 @@ export default function LaunchCampaignDialog({
 }: {
     campaign: Campaign | null;
     onClose: () => void;
-    onConfirm: (id: string, options?: { acknowledge_list_risk?: boolean }) => Promise<unknown>;
+    onConfirm: (id: string, options?: { acknowledge_list_risk?: boolean; acknowledge_guardrail?: boolean }) => Promise<unknown>;
 }) {
     const [phase, setPhase] = React.useState<Phase>("idle");
     const [error, setError] = React.useState<string | null>(null);
@@ -179,7 +179,11 @@ export default function LaunchCampaignDialog({
         setError(null);
         setPhase("launching");
         try {
-            const res = (await onConfirm(campaign.id, acknowledge ? { acknowledge_list_risk: true } : undefined)) as
+            const guardrail = campaign.status === "paused_guardrail";
+            const res = (await onConfirm(campaign.id, acknowledge || guardrail ? {
+                ...(acknowledge ? { acknowledge_list_risk: true } : {}),
+                ...(guardrail ? { acknowledge_guardrail: true } : {}),
+            } : undefined)) as
                 | StartCampaignResult
                 | undefined;
             setWaiting(!!res?.waiting_for_leads);
@@ -405,6 +409,18 @@ export default function LaunchCampaignDialog({
                                             Pre-send checks passed.
                                         </div>
                                     ) : null}
+
+                                    {c.status === "paused_guardrail" && (
+                                        <div className="mx-5 mt-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
+                                            <AlertTriangleIcon className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                            <div className="min-w-0">
+                                                <p className="text-[12px] font-medium text-amber-900">A guardrail paused this campaign.</p>
+                                                <p className="text-[11.5px] text-amber-800/90 mt-0.5">
+                                                    {c.guardrail_reason || "Its bounce, complaint or reply rate crossed the campaign's thresholds."} Starting now acknowledges the alert.
+                                                </p>
+                                            </div>
+                                        </div>
+                                    )}
 
                                     <p className="px-5 pt-3 text-[11.5px] text-slate-500 leading-relaxed">
                                         {c.entry_delay_minutes > 0

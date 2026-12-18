@@ -92,6 +92,7 @@ const (
 	ProviderMillionVerifier = "millionverifier"
 	ProviderCleanMyList     = "cleanmylist"
 	ProviderMailVeri        = "mailveri"
+	ProviderBouncer         = "bouncer"
 )
 
 // Result is the outcome of verifying one address. It round-trips into the

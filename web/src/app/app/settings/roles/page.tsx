@@ -45,7 +45,7 @@ export default function RolesSettingsPage() {
         >
             <Section
                 eyebrow="Workspace roles"
-                description="Every workspace starts with Admin, Manager, and Viewer. Rename, recolor, reshape, or delete them — and add your own. Editing a role updates everyone assigned to it."
+                description="Every workspace starts with Admin, Manager, Reviewer, and Viewer. Rename, recolor, reshape, or delete them — and add your own. Editing a role updates everyone assigned to it."
             >
                 <RolesSection canManage={access.canManage} />
                 <p className="text-[11.5px] text-slate-500 leading-relaxed">

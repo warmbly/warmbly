@@ -269,7 +269,7 @@ export default function CampaignsPage() {
                     error: (e: AppError) => buildError(e),
                 });
             } else {
-                await toast.promise(startCampaign.mutateAsync(id), {
+                await toast.promise(startCampaign.mutateAsync({ id, options: currentStatus === "paused_guardrail" ? { acknowledge_guardrail: true } : undefined }), {
                     loading: "Starting campaign…",
                     success: "Campaign started",
                     error: (e: AppError) => buildError(e),

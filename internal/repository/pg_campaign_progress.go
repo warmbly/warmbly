@@ -167,6 +167,10 @@ type CampaignProgressRepository interface {
 	// arm is the step A/B arm this send carries, nil when no split ran; it is
 	// rewritten on every claim so it always names the copy actually sent.
 	ReserveSend(ctx context.Context, campaignID, contactID, sequenceID, taskID, senderID uuid.UUID, newLead bool, arm *models.StepABArm, tracking models.SendTracking) (bool, error)
+	// ReserveReviewedSend atomically rechecks and locks the exact approved
+	// revision while reserving its send, so a concurrent revoke or edit wins
+	// before the reservation or observes that the send was already committed.
+	ReserveReviewedSend(ctx context.Context, orgID, campaignID, contactID, sequenceID, taskID, senderID uuid.UUID, stepIndex int, newLead bool, arm *models.StepABArm, tracking models.SendTracking, decision *models.ControlPlaneReleaseDecision) (bool, error)
 	// ReleaseSend gives a reservation back when the send provably never reached
 	// the bus (no worker assigned, worker offline), so the step is retried on the
 	// next tick without spending an attempt. Only an unstamped reservation is
@@ -431,6 +435,17 @@ func NewCampaignProgressRepository(db *pgxpool.Pool) CampaignProgressRepository 
 // row, so two ticks that picked the same pair cannot both dispatch. A step
 // walked back after a worker failure has both cleared and is claimable again.
 func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID, contactID, sequenceID, taskID, senderID uuid.UUID, newLead bool, arm *models.StepABArm, tracking models.SendTracking) (bool, error) {
+	return r.reserveSend(ctx, uuid.Nil, campaignID, contactID, sequenceID, taskID, senderID, 0, newLead, arm, tracking, nil)
+}
+
+func (r *campaignProgressRepository) ReserveReviewedSend(ctx context.Context, orgID, campaignID, contactID, sequenceID, taskID, senderID uuid.UUID, stepIndex int, newLead bool, arm *models.StepABArm, tracking models.SendTracking, decision *models.ControlPlaneReleaseDecision) (bool, error) {
+	if decision == nil || decision.DraftID == uuid.Nil || decision.ApprovalID == uuid.Nil || decision.Revision == nil || decision.SettingsVersion < 1 {
+		return false, errors.New("reviewed send reservation requires a complete approval decision")
+	}
+	return r.reserveSend(ctx, orgID, campaignID, contactID, sequenceID, taskID, senderID, stepIndex, newLead, arm, tracking, decision)
+}
+
+func (r *campaignProgressRepository) reserveSend(ctx context.Context, orgID, campaignID, contactID, sequenceID, taskID, senderID uuid.UUID, stepIndex int, newLead bool, arm *models.StepABArm, tracking models.SendTracking, decision *models.ControlPlaneReleaseDecision) (bool, error) {
 	tx, err := beginResultTx(ctx, r.db)
 	if err != nil {
 		return false, err
@@ -499,6 +514,56 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 		return false, err
 	case !active:
 		return false, nil
+	}
+
+	if decision != nil {
+		// Lock settings first, then the draft and approval, matching the send
+		// reservation's commit point against concurrent settings changes,
+		// revisions, rejection, and approval revocation.
+		var enabled bool
+		var scope string
+		var version int
+		err = tx.QueryRow(ctx, `
+			SELECT enabled, review_scope, settings_version
+			FROM controlplane_campaign_settings
+			WHERE organization_id = $1 AND campaign_id = $2
+			FOR UPDATE
+		`, orgID, campaignID).Scan(&enabled, &scope, &version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !enabled || version != decision.SettingsVersion ||
+			(scope != models.ControlPlaneScopeAllSteps && !(scope == models.ControlPlaneScopeFirstStep && stepIndex <= 1)) {
+			return false, nil
+		}
+
+		var approved bool
+		err = tx.QueryRow(ctx, `
+			SELECT true
+			FROM controlplane_drafts d
+			JOIN controlplane_approvals a
+			  ON a.draft_id = d.id AND a.id = $2 AND a.revoked_at IS NULL
+			WHERE d.id = $1
+			  AND d.organization_id = $3
+			  AND d.campaign_id = $4
+			  AND d.contact_id = $5
+			  AND d.sequence_id = $6
+			  AND d.step_index = $7
+			  AND d.review_state = 'approved'
+			  AND d.current_revision_id = $8
+			  AND a.revision_id = $8
+			  AND a.approval_fingerprint = $9
+			FOR UPDATE OF d, a
+		`, decision.DraftID, decision.ApprovalID, orgID, campaignID, contactID, sequenceID, stepIndex, decision.Revision.ID, decision.Fingerprint).Scan(&approved)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
 	}
 
 	// Bind the lead to the mailbox this send leaves from. Written with the

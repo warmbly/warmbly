@@ -60,6 +60,8 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
     MANAGE_API_KEYS: "Manage API keys",
     USE_INTEGRATIONS: "Use integrations",
     USE_AI: "Use AI",
+    REVIEW_CAMPAIGNS: "Review campaign copy",
+    APPROVE_CAMPAIGNS: "Approve campaign copy",
 };
 
 // Fire the global permission-denied popup (the same one the API client raises

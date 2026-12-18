@@ -292,7 +292,7 @@ type CreateOrganizationRoleRequest struct {
 	Name        string `json:"name" binding:"required"`
 	Description string `json:"description,omitempty"`
 	Color       string `json:"color,omitempty"`
-	Permissions uint16 `json:"permissions"`
+	Permissions uint32 `json:"permissions"`
 	ActsInScope bool   `json:"acts_in_scope,omitempty"`
 }
 
@@ -302,7 +302,7 @@ type UpdateOrganizationRoleRequest struct {
 	Name        *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Color       *string `json:"color,omitempty"`
-	Permissions *uint16 `json:"permissions,omitempty"`
+	Permissions *uint32 `json:"permissions,omitempty"`
 	ActsInScope *bool   `json:"acts_in_scope,omitempty"`
 }
 

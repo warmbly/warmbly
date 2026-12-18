@@ -32,6 +32,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/connectlink"
 	"github.com/warmbly/warmbly/internal/app/contact"
 	"github.com/warmbly/warmbly/internal/app/contactimport"
+	"github.com/warmbly/warmbly/internal/app/controlplane"
 	"github.com/warmbly/warmbly/internal/app/credits"
 	"github.com/warmbly/warmbly/internal/app/crm"
 	"github.com/warmbly/warmbly/internal/app/crmmode"
@@ -167,6 +168,7 @@ type Handler struct {
 	CampaignService      campaign.CampaignService
 	ContactService       contact.ContactService
 	SegmentService       segment.Service
+	ControlPlaneService  controlplane.Service
 	FormService          form.Service
 	// ClientReportService keeps shared client reports and their schedules. Nil-safe.
 	ClientReportService clientreport.Service

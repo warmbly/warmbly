@@ -1,0 +1,102 @@
+---
+title: "Control plane"
+description: "How recipient-level review, approvals, policies and artifacts work inside Warmbly."
+---
+
+The control plane is Warmbly's recipient-level review layer. It does not send
+mail and it does not replace the scheduler. Every draft, revision and approval
+is enforced inside Warmbly's existing campaign send task, and the send path
+remains the only sender.
+
+## What is covered
+
+| Capability | Warmbly owner |
+| --- | --- |
+| Campaign review mode and scope | `controlplane_campaign_settings` |
+| Recipient drafts, immutable revisions and compare-and-swap edits | `controlplane_drafts`, `controlplane_draft_revisions` |
+| Content-bound approvals, author self-approval refusal and warning acknowledgement | `controlplane_approvals` |
+| Deterministic quality rules and campaign quality policies | `controlplane_quality_runs`, `controlplane_policies` |
+| Recipient verification and scoped, expiring risk overrides | contact verification, `controlplane_risk_overrides` |
+| Versioned risk policies | `controlplane_policies` |
+| Hosted, sanitized artifacts with capability links | `controlplane_artifacts` |
+| Idempotent upstream ingest and server-side bulk approval | `POST /controlplane/ingest/drafts`, `POST /controlplane/drafts/bulk-approve` |
+| Campaign delivery metrics | `GET /controlplane/campaigns/:id/metrics` |
+| Audit and review history | `controlplane_review_events` and the workspace audit log |
+
+## How a send is released
+
+1. When a reviewed campaign starts, every unstarted lead is held for review.
+2. When a step becomes due, the send task renders the recipient's copy with the
+   same renderer it will use to send, including merge fields, spintax, AI
+   variables and the plain-text rule.
+3. The rendered copy and delivery configuration are frozen as a draft for that
+   lead and step. The lead stays held.
+4. A member with **Review campaign copy** edits, rejects or requests a revision.
+   A member with **Approve campaign copy** releases the draft. The author
+   cannot approve their own draft.
+5. On the next task tick, the approved revision is what the send path uses. The
+   gate rechecks the recipient, sender and a delivery hash covering signature,
+   unsubscribe copy and mode, tracking settings, text-only, CC/BCC, threading
+   and attachments. If any of them changed after approval, the send is parked
+   and the reason is logged.
+6. Turning review off releases the leads it held. Approval releases only that
+   lead.
+
+Sending, scheduling, mailbox rotation, warmup, caps and guardrails still belong
+to the normal Warmbly campaign path.
+
+### Upstream research drafts
+
+`POST /controlplane/ingest/drafts` accepts copy from an upstream research
+system. The recipient must already be enrolled in the named campaign, and
+`sequence_id` plus `step_index` must identify one of that campaign's email
+steps. Warmbly checks this before creating a draft and holds the lead for
+review. On the campaign's next send tick, Warmbly binds the actual mailbox and
+delivery settings into a new revision; the reviewer approves that bound
+revision. A missing delivery binding cannot be approved or released.
+
+Ingestion does not create contacts, add campaign leads, start a campaign, or
+send email. The upstream system should use a narrowly scoped workspace API key
+with the ingestion permission. Retries with the same source key and same copy
+return the existing draft; changed copy under that source key is rejected for
+manual revision in the review UI.
+
+## Configuration
+
+- `CONTROLPLANE_ARTIFACT_BASE_URL` sets an HTTPS artifact origin on a different registrable domain from the dashboard and configured browser origins. Invalid or same-domain values disable artifact publishing.
+  When it is empty, artifact publishing returns `503` until a safe origin is
+  configured.
+- Review mode, scope, verification and quality requirements live per campaign
+  under **Review settings** in the review queue.
+- Quality and risk policies are immutable versions. Changing which version a
+  campaign pins is a settings write and invalidates approvals made under the
+  previous version.
+
+## Parity matrix
+
+| Email Engine capability | Warmbly implementation | State |
+| --- | --- | --- |
+| Reviewer workspace and campaign switcher | Warmbly dashboard and `/app/review` | Covered |
+| Per-recipient drafts and immutable revisions | `controlplane_drafts`, `controlplane_draft_revisions` | Covered |
+| Content-bound approvals and self-approval refusal | `controlplane_approvals`, review permissions | Covered |
+| Review settings versioning and approval invalidation | `settings_version` in the approval fingerprint | Covered |
+| Deterministic quality rules | `controlplane_quality_runs`, quality policies | Covered |
+| Copy judge | Warmbly `copyjudge` on approval and `/drafts/:id/evaluate` | Covered |
+| Recipient verification and scoped risk overrides | Warmbly verifier, `controlplane_risk_overrides` | Covered |
+| Versioned risk policies | `controlplane_policies` | Covered |
+| Ingest with idempotency | `POST /controlplane/ingest/drafts` | Covered |
+| Bulk approval | `POST /controlplane/drafts/bulk-approve` | Covered |
+| Hosted artifacts and revocable capability links | `controlplane_artifacts`, `/a/:token` | Covered |
+| Campaign-step attachments bound to the approval | delivery hash over the step's attachments | Covered |
+| Delivery metrics | `GET /controlplane/campaigns/:id/metrics` | Covered |
+| Audit trail | `controlplane_review_events` and workspace audit | Covered |
+| MCP tools | `list_control_plane_drafts`, `get_control_plane_draft`, `approve_control_plane_draft`, `request_control_plane_revision`, `set_control_plane_risk_override`, `get_control_plane_metrics` | Covered |
+| Independent dispatch/outbox/auth/UI | Not ported by design: Warmbly owns sending, auth, queues and UI | Not applicable |
+
+## Rollout and rollback
+
+- The instance kill switch is `CONTROL_PLANE_ENABLED`; it turns review off without deleting drafts or settings.
+- Enable one internal campaign first, then one customer campaign, then widen. The gate holds uncovered leads; it never sends unreviewed copy.
+- Existing campaigns need no data backfill. Turning review on holds unstarted leads; turning it off releases the holds it created when Warmbly lead review is off.
+- Migrations are additive. A previous release ignores the new tables and columns, and a rollback does not need a down migration in production.
+- Monitor held-send rate, quality block rate, judge availability, draft queue depth and approval latency during rollout.

@@ -18,6 +18,8 @@
     "warmblyctl",
     "partners",
     "data-control",
+    "control-plane",
+    "control-plane-verification",
     "configuration",
     "warmup-generation",
     "send-safety",
