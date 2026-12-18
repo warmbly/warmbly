@@ -90,7 +90,8 @@ Check `/social/status` with READ_SOCIAL and the member's Manage mailboxes
 permission. If `stale` is true, retry before relying on the saved result.
 Without those permissions, direct the member to Settings → Social accounts.
 For `social_paused` on either link, help the member restore permissions and
-choose **Check access again** there. Only unlink when they ask.
+choose **Check access again** there. If the member asks to unlink while
+access is paused, that option is available for a separate social link.
 
 ```bash
 warmblyctl api post --data '{"query":"workspace_context"}' /ai/tools/find_graphkit_tools/call
@@ -141,6 +142,15 @@ follow the existing job. With MCP, `manage_graphkit_mailboxes` changes up
 to 100 imported mailboxes using `email_account_ids`. Check each result.
 Change future imports only on request with `set_graphkit_auto_add` in
 Warmbly or `autoAdd` alongside `connectionId` in GraphKit.
+
+When GraphKit's `disconnect_warmbly_mailboxes`, `update_warmbly_mailboxes`
+or `set_warmbly_mailbox_warmup` returns `status: pending`, wait three
+seconds. Repeat that tool with the returned `requestId`, the same
+`connectionId`, mailbox IDs in the original order and the same action
+and settings.
+Keep the same ID while pending. Stop retrying on an unknown outcome or
+after 24 hours. Check each result and read back `list_warmbly_mailboxes`
+before reporting what changed.
 
 Ask in chat only when the intended pair, addresses or action are unclear.
 Only disconnect or start warmup when requested. A missing match is never

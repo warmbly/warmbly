@@ -156,6 +156,8 @@ With a Warmbly plan that already [allows mailbox access](../guides/integrations.
 7. For a batch, give `manage_graphkit_mailboxes` 1 to 100 Warmbly `email_account_ids` and one `action`. Use `update` with `settings` from `update_mailbox`, or choose `start_warmup`, `pause_warmup`, `resume_warmup`, `stop_warmup` or `disconnect` without settings. Use IDs marked `via_connection: true`. An address match alone can also mean the mailbox was connected another way. Start warmup only when requested. It sends real mail. Check each result before reporting success.
 8. To change future imports, pass the `vendor_id` and `enabled` to `set_graphkit_auto_add`. From GraphKit use `autoAdd` alongside the connected plan's `connectionId` in `link_warmbly_mailboxes`. Omit it to preserve the setting.
 
+When running `set_warmbly_mailbox_warmup`, `update_warmbly_mailboxes` or `disconnect_warmbly_mailboxes` in GraphKit, `status: pending` means the result is still outstanding. Wait three seconds and repeat the same tool with the returned `requestId`. Preserve the connection, mailbox order, action and settings. Keep using that ID while pending. Stop retrying if the outcome is unknown or 24 hours have elapsed. Check each result and read back `list_warmbly_mailboxes` before reporting success.
+
 The Warmbly link and import tools need workspace-wide `WRITE_EMAILS`. Use `READ_EMAILS` for `get_graphkit_import` and to check mailbox settings. On GraphKit the link requires permission to manage integrations and infrastructure and connect senders, with MCP write access to **Integrations** and **Domains and mailboxes**. The [workspace link](../guides/mailbox-import.mdx#link-a-graphkit-workspace) adds new non-admin mailboxes automatically by default.
 
 ### Tool discovery

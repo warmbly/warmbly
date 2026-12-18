@@ -42,7 +42,7 @@ Your agents can now act directly as you, including changing data, making purchas
 
 In GraphKit you need a verified email and permission to manage integrations and infrastructure and connect accounts. In Warmbly you need workspace-wide access, including billing and the permissions listed on the consent screen. You can keep a narrower connection by choosing **Campaigns only**. Existing connections keep their permissions until you explicitly upgrade them. If you only need [social accounts](./social.mdx#use-your-own-graphkit-workspace), you can link just those even on a private server.
 
-A paused social connection stays under **Integrations → Connected → GraphKit**. Choose **Social accounts** to check access again or unlink that connection.
+If social access pauses, open **Integrations → Connected → GraphKit → Social accounts**. Once the person who linked the apps has access again, choose **Check access again**. You can also [unlink a separate social connection](./social.mdx#use-your-own-graphkit-workspace) while it’s paused.
 
 If setup is interrupted or Warmbly disables the webhook after repeated failures, open the connection's **Webhook** tab in GraphKit and choose **Verify webhook**. Check **Settings → Webhooks** in Warmbly for the result. A successful check resumes queued deliveries on the same webhook. If the webhook was removed, GraphKit registers a new one.
 
@@ -60,7 +60,7 @@ GraphKit members and connected AI tools with the appropriate GraphKit permission
 
 For existing mailboxes, choose **Import from GraphKit** in GraphKit and link the workspace there, or [link from Warmbly](./mailbox-import.mdx#link-a-graphkit-workspace). GraphKit and the agent import tools bring over new addresses with warmup off. In Warmbly’s import wizard, check the saved warmup setting before you start. Select **Warmup Off** if you want to review the mailboxes first.
 
-An [agent with access to both services](../api/mcp.mdx#graphkit-mailboxes) can link the workspaces and import addresses directly. An agent already authorized on your plan can also edit settings, change warmup and disconnect addresses without another dashboard approval. Ask it to check the results for each mailbox, especially after a large change.
+An [agent with access to both services](../api/mcp.mdx#graphkit-mailboxes) can link the workspaces and import addresses directly. An agent already authorized on your plan can also edit settings, change warmup and disconnect addresses without another dashboard approval. For a large change, the agent can follow a pending request to completion with the same request ID. It should report which addresses changed and which ones still need attention.
 
 For a separate mailbox grant, revoke **GraphKit Mailboxes** under **Settings → Security → Authorized apps**. Your campaign connection and webhook keep working. Warmup already running continues until you pause or stop it.
 
