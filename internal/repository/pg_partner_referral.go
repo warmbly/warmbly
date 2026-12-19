@@ -11,40 +11,24 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
-// PartnerReferralRepository stores the partner-program click a workspace signed up through.
-type PartnerReferralRepository interface {
-	// RecordPartnerReferral keeps the first click; a workspace has one origin.
-	RecordPartnerReferral(ctx context.Context, orgID uuid.UUID, dubClickID string) error
-	// GetPartnerReferral returns nil when the workspace did not come from a partner.
-	GetPartnerReferral(ctx context.Context, orgID uuid.UUID) (*models.PartnerReferral, error)
-	MarkPartnerLeadReported(ctx context.Context, orgID uuid.UUID) error
-	MarkPartnerLeadAttempted(ctx context.Context, orgID uuid.UUID) error
-	// ListUnreportedPartnerReferrals returns referrals created in [createdAfter, createdBefore) Dub has not accepted, least recently tried first.
-	ListUnreportedPartnerReferrals(ctx context.Context, createdAfter, createdBefore time.Time, limit int) ([]models.PartnerReferral, error)
+type PartnerReferralRepository struct{ db *pgxpool.Pool }
+
+func NewPartnerReferralRepository(db *pgxpool.Pool) *PartnerReferralRepository {
+	return &PartnerReferralRepository{db: db}
 }
 
-type partnerReferralRepository struct {
-	db *pgxpool.Pool
-}
-
-func NewPartnerReferralRepository(db *pgxpool.Pool) PartnerReferralRepository {
-	return &partnerReferralRepository{db: db}
-}
-
-func (r *partnerReferralRepository) RecordPartnerReferral(ctx context.Context, orgID uuid.UUID, dubClickID string) error {
+func (r *PartnerReferralRepository) RecordPartnerReferral(ctx context.Context, orgID uuid.UUID, clickID string) error {
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO organization_partner_referrals (organization_id, dub_click_id)
-		VALUES ($1, $2)
-		ON CONFLICT (organization_id) DO NOTHING`, orgID, dubClickID)
+		INSERT INTO organization_tolt_referrals (organization_id, click_id, signup_user_id)
+		SELECT id, $2, owner_user_id FROM organizations WHERE id = $1 ON CONFLICT DO NOTHING`, orgID, clickID)
 	return err
 }
 
-func (r *partnerReferralRepository) GetPartnerReferral(ctx context.Context, orgID uuid.UUID) (*models.PartnerReferral, error) {
+func (r *PartnerReferralRepository) GetPartnerReferral(ctx context.Context, orgID uuid.UUID) (*models.PartnerReferral, error) {
 	ref := &models.PartnerReferral{OrganizationID: orgID}
 	err := r.db.QueryRow(ctx, `
-		SELECT dub_click_id, lead_reported_at, created_at
-		FROM organization_partner_referrals WHERE organization_id = $1`, orgID).
-		Scan(&ref.DubClickID, &ref.LeadReportedAt, &ref.CreatedAt)
+		SELECT click_id, COALESCE(customer_id,''), created_at
+		FROM organization_tolt_referrals WHERE organization_id = $1`, orgID).Scan(&ref.ClickID, &ref.CustomerID, &ref.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -54,38 +38,81 @@ func (r *partnerReferralRepository) GetPartnerReferral(ctx context.Context, orgI
 	return ref, nil
 }
 
-func (r *partnerReferralRepository) MarkPartnerLeadReported(ctx context.Context, orgID uuid.UUID) error {
+func (r *PartnerReferralRepository) MarkPartnerLeadReported(ctx context.Context, orgID uuid.UUID, customerID string) error {
 	_, err := r.db.Exec(ctx, `
-		UPDATE organization_partner_referrals SET lead_reported_at = now()
-		WHERE organization_id = $1 AND lead_reported_at IS NULL`, orgID)
+		UPDATE organization_tolt_referrals SET customer_id = $2
+		WHERE organization_id = $1 AND customer_id IS NULL`, orgID, customerID)
 	return err
 }
 
-func (r *partnerReferralRepository) ListUnreportedPartnerReferrals(ctx context.Context, createdAfter, createdBefore time.Time, limit int) ([]models.PartnerReferral, error) {
+func (r *PartnerReferralRepository) ClaimPartnerLead(ctx context.Context, orgID uuid.UUID, clickID string) (bool, error) {
+	result, err := r.db.Exec(ctx, `
+		UPDATE organization_tolt_referrals SET lead_attempted_at = now()
+		WHERE organization_id = $1 AND click_id = $2 AND customer_id IS NULL
+		  AND (lead_attempted_at IS NULL OR lead_attempted_at < now() - interval '5 minutes')`, orgID, clickID)
+	return result.RowsAffected() == 1, err
+}
+
+func (r *PartnerReferralRepository) ListUnreportedPartnerReferrals(ctx context.Context, after, before time.Time, limit int) ([]models.PartnerReferral, error) {
 	rows, err := r.db.Query(ctx, `
-		SELECT organization_id, dub_click_id, created_at
-		FROM organization_partner_referrals
-		WHERE lead_reported_at IS NULL AND created_at >= $1 AND created_at < $2
-		ORDER BY lead_attempted_at NULLS FIRST, created_at
-		LIMIT $3`, createdAfter, createdBefore, limit)
+		SELECT r.organization_id, r.click_id, r.created_at, u.email, trim(concat_ws(' ', u.first_name, u.last_name))
+		FROM organization_tolt_referrals r JOIN users u ON u.id = r.signup_user_id
+		WHERE r.customer_id IS NULL AND r.created_at >= $1 AND r.created_at < $2
+		  AND (lead_attempted_at IS NULL OR lead_attempted_at < $2)
+		ORDER BY lead_attempted_at NULLS FIRST, r.created_at LIMIT $3`, after, before, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []models.PartnerReferral
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (models.PartnerReferral, error) {
 		var ref models.PartnerReferral
-		if err := rows.Scan(&ref.OrganizationID, &ref.DubClickID, &ref.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, ref)
-	}
-	return out, rows.Err()
+		err := row.Scan(&ref.OrganizationID, &ref.ClickID, &ref.CreatedAt, &ref.OwnerEmail, &ref.OwnerName)
+		return ref, err
+	})
 }
 
-func (r *partnerReferralRepository) MarkPartnerLeadAttempted(ctx context.Context, orgID uuid.UUID) error {
+func (r *PartnerReferralRepository) RecordPartnerPayment(ctx context.Context, p models.PartnerPayment) error {
 	_, err := r.db.Exec(ctx, `
-		UPDATE organization_partner_referrals SET lead_attempted_at = now()
-		WHERE organization_id = $1`, orgID)
+		INSERT INTO organization_tolt_payments
+		(organization_id, invoice_id, amount_cents, billing_interval, paid_at)
+		VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, p.OrganizationID, p.InvoiceID, p.AmountCents, p.Interval, p.PaidAt)
+	return err
+}
+
+func (r *PartnerReferralRepository) RefundPartnerPayment(ctx context.Context, orgID uuid.UUID, invoiceID string) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO organization_tolt_payments
+		(organization_id, invoice_id, amount_cents, refunded) VALUES ($1, $2, 0, true)
+		ON CONFLICT (organization_id, invoice_id) DO UPDATE SET refunded = true,
+		    amount_cents = CASE WHEN organization_tolt_payments.attempted_at IS NULL
+		        AND organization_tolt_payments.transaction_id IS NULL THEN 0
+		        ELSE organization_tolt_payments.amount_cents END`, orgID, invoiceID)
+	return err
+}
+
+// Claim a short lease so replicas can drain the queue without holding locks during HTTP calls.
+func (r *PartnerReferralRepository) ClaimPartnerPayments(ctx context.Context, limit int) ([]models.PartnerPayment, error) {
+	rows, err := r.db.Query(ctx, `
+		WITH pending AS (
+			SELECT p.organization_id, p.invoice_id, r.customer_id FROM organization_tolt_payments p
+			JOIN organization_tolt_referrals r USING (organization_id)
+			WHERE r.customer_id IS NOT NULL AND p.amount_cents > 0
+			  AND (p.transaction_id IS NULL OR (p.refunded AND NOT p.refund_reported))
+			  AND (p.attempted_at IS NULL OR p.attempted_at < now() - interval '5 minutes')
+			ORDER BY p.attempted_at NULLS FIRST, p.paid_at LIMIT $1 FOR UPDATE OF p SKIP LOCKED
+		)
+		UPDATE organization_tolt_payments p SET attempted_at = now() FROM pending q
+		WHERE p.organization_id = q.organization_id AND p.invoice_id = q.invoice_id
+		RETURNING p.organization_id, p.invoice_id, p.amount_cents, p.billing_interval, p.paid_at,
+		q.customer_id, COALESCE(p.transaction_id,''), p.refunded`, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[models.PartnerPayment])
+}
+
+func (r *PartnerReferralRepository) MarkPartnerPaymentReported(ctx context.Context, p models.PartnerPayment) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE organization_tolt_payments SET transaction_id = $3, refund_reported = $4, attempted_at = NULL
+		WHERE organization_id = $1 AND invoice_id = $2`, p.OrganizationID, p.InvoiceID, p.TransactionID, p.Refunded)
 	return err
 }

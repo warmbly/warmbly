@@ -71,7 +71,7 @@ The marketing site stays cookieless, with no persistent PostHog identity. Attrib
 
 Signups through Google, Apple or single sign-on record acquisition the same way as an email signup, when the sign-in creates a new workspace.
 
-A partner referral on Warmbly Cloud (a `?via=` link) travels the same way, as `wb_click` in the links, with no cookie. A signup on a later visit that did not come through the partner's link is not credited to the partner, unless that visit opens an address that still carries `wb_click`, such as a bookmark. See [partner program](../development/configuration.mdx#partner-program).
+A Warmbly Cloud partner link uses `?ref=`. The `?via=` alias also works for matching Tolt keys. Warmbly records the click with Tolt and carries the resulting ID in `wb_click` through signup without setting a cookie. A later visit needs a partner link or an address that still contains the click ID. Partner commissions cover the base workspace subscription only. Mailboxes, domains, credits and add-ons are excluded. See the [partner program](../development/configuration.mdx#partner-program).
 
 </Fold>
 
