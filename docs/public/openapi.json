@@ -66783,7 +66783,7 @@
           "reported_at": {
             "type": "string",
             "format": "date-time",
-            "description": "When the worker made the stored report. Omitted until an updated worker has reported."
+            "description": "When the worker made the last report that carried this stamp. A report from a worker without the field replaces the state and leaves the stamp as it was, so during an upgrade it can be older than the state beside it. Omitted until an updated worker has reported."
           }
         },
         "required": [
