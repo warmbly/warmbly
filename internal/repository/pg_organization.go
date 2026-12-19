@@ -21,6 +21,7 @@ type OrganizationRepository interface {
 	SeedTesterWorkspace(ctx context.Context, orgID, adminID uuid.UUID, ip, userAgent string) (*models.TesterSampleData, error)
 	// Organization CRUD
 	Create(ctx context.Context, org *models.Organization) error
+	CreateReferred(ctx context.Context, org *models.Organization, clickID string) error
 	GetByID(ctx context.Context, id uuid.UUID) (*models.Organization, error)
 	GetBySlug(ctx context.Context, slug string) (*models.Organization, error)
 	Update(ctx context.Context, orgID uuid.UUID, patch *models.UpdateOrganizationRequest) (*models.Organization, error)
@@ -151,14 +152,29 @@ func NewOrganizationRepository(db *pgxpool.Pool) OrganizationRepository {
 
 // Create creates a new organization
 func (r *organizationRepository) Create(ctx context.Context, org *models.Organization) error {
+	return r.CreateReferred(ctx, org, "")
+}
+
+func (r *organizationRepository) CreateReferred(ctx context.Context, org *models.Organization, clickID string) error {
 	query := `
 		INSERT INTO organizations (id, name, slug, owner_user_id, created_at, updated_at, timezone)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
 	now := time.Now()
-	if _, err := r.db.Exec(ctx, query,
-		org.ID, org.Name, org.Slug, org.OwnerUserID, now, now, org.Timezone,
-	); err != nil {
+	args := []any{org.ID, org.Name, org.Slug, org.OwnerUserID, now, now, org.Timezone}
+	// Commit the referral with the workspace so a disconnected signup still leaves a retryable lead.
+	if clickID != "" {
+		query = "WITH created AS (" + query + " RETURNING id, owner_user_id) "
+		if strings.HasPrefix(clickID, "clk_") {
+			query += `INSERT INTO organization_tolt_referrals (organization_id, signup_user_id, click_id)
+				SELECT id, owner_user_id, $8 FROM created`
+		} else {
+			query += `INSERT INTO organization_dub_clicks (organization_id, dub_click_id)
+				SELECT id, $8 FROM created`
+		}
+		args = append(args, clickID)
+	}
+	if _, err := r.db.Exec(ctx, query, args...); err != nil {
 		return err
 	}
 

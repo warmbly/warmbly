@@ -28,7 +28,6 @@ const (
 )
 
 type Store interface {
-	RecordPartnerReferral(ctx context.Context, orgID uuid.UUID, clickID string) error
 	GetPartnerReferral(ctx context.Context, orgID uuid.UUID) (*models.PartnerReferral, error)
 	MarkPartnerLeadReported(ctx context.Context, orgID uuid.UUID, customerID string) error
 	ClaimPartnerLead(ctx context.Context, orgID uuid.UUID, clickID string) (bool, error)
@@ -37,6 +36,8 @@ type Store interface {
 	RefundPartnerPayment(context.Context, uuid.UUID, string) error
 	ClaimPartnerPayments(context.Context, int) ([]models.PartnerPayment, error)
 	MarkPartnerPaymentReported(context.Context, models.PartnerPayment) error
+	ClaimPartnerErasures(context.Context, int) ([]models.PartnerErasure, error)
+	FinishPartnerErasure(context.Context, uuid.UUID, string) error
 }
 
 type Customer struct {
@@ -75,16 +76,15 @@ func (s *Service) RecordClick(ctx context.Context, key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !strings.HasPrefix(result.ID, "clk_") {
+		return "", errors.New("tolt: invalid click id")
+	}
 	return models.NormalizePartnerClickID(result.ID), nil
 }
 
 func (s *Service) RecordSignup(ctx context.Context, orgID uuid.UUID, clickID string, customer Customer) {
 	clickID = models.NormalizePartnerClickID(clickID)
-	if clickID == "" {
-		return
-	}
-	if err := s.store.RecordPartnerReferral(ctx, orgID, clickID); err != nil {
-		errs.CaptureException(fmt.Errorf("record partner referral: %w", err))
+	if !strings.HasPrefix(clickID, "clk_") {
 		return
 	}
 	bg := context.WithoutCancel(ctx)
@@ -96,6 +96,8 @@ func (s *Service) RecordSignup(ctx context.Context, orgID uuid.UUID, clickID str
 }
 
 type lead struct {
+	Email      string `json:"email"`
+	Name       string `json:"name"`
 	ID         string `json:"id"`
 	CustomerID string `json:"customer_id"`
 	ClickID    string `json:"click_id"`
@@ -103,10 +105,16 @@ type lead struct {
 }
 
 func (s *Service) reportLead(ctx context.Context, orgID uuid.UUID, clickID string, customer Customer) error {
+	ctx, cancel := context.WithTimeout(ctx, 4*requestTimeout)
+	defer cancel()
 	claimed, err := s.store.ClaimPartnerLead(ctx, orgID, clickID)
 	if err != nil || !claimed {
 		return err
 	}
+	return s.createLead(ctx, orgID, clickID, customer)
+}
+
+func (s *Service) createLead(ctx context.Context, orgID uuid.UUID, clickID string, customer Customer) error {
 	var c click
 	// Resolve the partner from the click in our own account, never from a browser-supplied partner id.
 	if err := s.request(ctx, "/clicks/"+url.PathEscape(clickID), nil, &c); err != nil {
@@ -128,7 +136,7 @@ func (s *Service) reportLead(ctx context.Context, orgID uuid.UUID, clickID strin
 		PartnerID  string `json:"partner_id"`
 	}{customer, orgID.String(), clickID, c.PartnerID}
 	var result lead
-	err = s.request(ctx, "/customers", body, &result)
+	err := s.request(ctx, "/customers", body, &result)
 	if errors.Is(err, errExists) {
 		var matches []lead
 		if err = s.request(ctx, "/customers?customer_id="+orgID.String(), nil, &matches); err != nil {
@@ -155,6 +163,7 @@ func (s *Service) Start(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.eraseCustomers(ctx)
 			s.sendPayments(ctx)
 			s.retryUnreported(ctx, time.Now())
 		}
@@ -180,9 +189,15 @@ var errExists = errors.New("tolt: already exists")
 // Tolt responses can echo personal data. Only expose the status and error code.
 func (s *Service) request(ctx context.Context, path string, body, out any) error {
 	method := http.MethodGet
-	var reader io.Reader
 	if body != nil {
 		method = http.MethodPost
+	}
+	return s.do(ctx, method, path, body, out)
+}
+
+func (s *Service) do(ctx context.Context, method, path string, body, out any) error {
+	var reader io.Reader
+	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
