@@ -7995,7 +7995,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Page size (numeric string). Default 50, max 100.",
+            "description": "Page size (numeric string), at least 1. Default 50, max 100.",
             "schema": {
               "type": "string"
             }
@@ -25502,6 +25502,7 @@
             "in": "query",
             "schema": {
               "type": "integer",
+              "minimum": 1,
               "maximum": 100
             }
           },
@@ -25801,6 +25802,7 @@
             "in": "query",
             "schema": {
               "type": "integer",
+              "minimum": 1,
               "maximum": 200
             }
           },

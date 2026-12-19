@@ -20,7 +20,8 @@ func Limit(limit string) (int32, *errx.Error) {
 		return LimitDefault, nil
 	}
 	i, err := strconv.ParseInt(limit, 10, 32)
-	if err != nil || i > config.LimitMax || i < config.LimitMin {
+	// A page holds at least one row: the lists read the last row of a full page as the next cursor.
+	if err != nil || i > config.LimitMax || i < 1 {
 		return 0, errx.ErrLimit
 	}
 
