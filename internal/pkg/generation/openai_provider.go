@@ -87,7 +87,7 @@ func newOpenAIProvider(cfg ProviderConfig) *openAIProvider {
 		modelPaid:  paid,
 		search:     cfg.Search,
 		local:      cfg.Local,
-		http:       &http.Client{Timeout: 90 * time.Second},
+		http:       &http.Client{Timeout: 90 * time.Second, Transport: providerTransport},
 	}
 }
 

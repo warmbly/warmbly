@@ -29,7 +29,7 @@ func newAnthropicProvider(cfg ProviderConfig) *anthropicProvider {
 		apiKey:     cfg.AnthropicAPIKey,
 		modelTrial: firstNonEmpty(cfg.AnthropicModelTrial, ModelAgentFreeAnthropic),
 		modelPaid:  firstNonEmpty(cfg.AnthropicModelPaid, ModelAgentPaidAnthropic),
-		http:       &http.Client{Timeout: 90 * time.Second},
+		http:       &http.Client{Timeout: 90 * time.Second, Transport: providerTransport},
 	}
 }
 
