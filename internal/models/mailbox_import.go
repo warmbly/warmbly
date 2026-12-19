@@ -403,10 +403,27 @@ type MailboxSigninSwitch struct {
 	At        time.Time `json:"at"`
 }
 
+// GraphKitImportSource pins an automatic import to the connection revision that selected it.
+type GraphKitImportSource struct {
+	ConnectionID    uuid.UUID
+	AutoAddRevision *time.Time
+	NewOnly         bool
+}
+
+// GraphKitImportRow identifies the lease that may create this mailbox.
+type GraphKitImportRow struct {
+	GraphKitImportSource
+	MailboxID string
+	ImportID  uuid.UUID
+	Line      int
+	Attempt   int
+}
+
 // VendorConnection is an inbox vendor account the workspace imports from. Its credentials never leave the server.
 type VendorConnection struct {
 	ID             uuid.UUID  `json:"id"`
 	OrganizationID uuid.UUID  `json:"-"`
+	UpdatedAt      time.Time  `json:"-"`
 	Vendor         string     `json:"vendor"`
 	Label          string     `json:"label"`
 	Status         string     `json:"status"`
@@ -458,19 +475,22 @@ type AgencyVendorAccountClient struct {
 
 // VendorMailbox is one mailbox in a vendor account, as the picker shows it.
 type VendorMailbox struct {
-	ID        string `json:"id"`
-	Email     string `json:"email"`
-	Name      string `json:"name"`
-	Domain    string `json:"domain"`
-	Provider  string `json:"provider"`
-	Status    string `json:"status"`
-	Workspace string `json:"workspace,omitempty"`
+	Created   time.Time `json:"-"`
+	ID        string    `json:"id"`
+	Email     string    `json:"email"`
+	Name      string    `json:"name"`
+	Domain    string    `json:"domain"`
+	Provider  string    `json:"provider"`
+	Status    string    `json:"status"`
+	Workspace string    `json:"workspace,omitempty"`
 	// Admin is the domain's administrator mailbox, where the vendor says.
 	Admin bool `json:"admin,omitempty"`
 	// Authorizing is a mailbox the vendor is still authorizing Warmbly on; it connects once that is done.
-	Authorizing bool       `json:"authorizing,omitempty"`
-	Connected   bool       `json:"connected"`
-	AccountID   *uuid.UUID `json:"email_account_id,omitempty"`
+	Authorizing   bool       `json:"authorizing,omitempty"`
+	Connected     bool       `json:"connected"`
+	ViaConnection bool       `json:"via_connection,omitempty"`
+	AccountID     *uuid.UUID `json:"email_account_id,omitempty"`
+	ImportID      *uuid.UUID `json:"import_id,omitempty"`
 }
 
 // SendingDomain is one domain the workspace sends from, with what makes it look like a real business.
@@ -650,4 +670,12 @@ type VendorDomainLink struct {
 	ForwardingReviewed bool     `json:"forwarding_reviewed"`
 	CanDNS             bool     `json:"can_dns"`
 	DNSTypes           []string `json:"dns_types"`
+}
+
+// VendorMailboxPage counts eligible active mailboxes across the whole selection.
+type VendorMailboxPage struct {
+	Data              []VendorMailbox `json:"data"`
+	AvailableNonAdmin int             `json:"available_non_admin"`
+	AvailableAdmin    int             `json:"available_admin"`
+	NextOffset        int             `json:"next_offset,omitempty"`
 }

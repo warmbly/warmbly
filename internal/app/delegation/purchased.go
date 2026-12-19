@@ -188,7 +188,7 @@ func (s *Service) ConnectPurchased(ctx context.Context, orgID, userID uuid.UUID,
 }
 
 func (s *Service) connectPurchased(ctx context.Context, orgID, userID, grantID uuid.UUID, address, name string) (*models.Email, *errx.Error) {
-	acc, _, xerr := s.connect(ctx, orgID, userID.String(), models.NewDelegatedAccount{
+	acc, _, xerr := s.Connect(ctx, orgID, userID.String(), models.NewDelegatedAccount{
 		GrantID: grantID, Email: strings.ToLower(strings.TrimSpace(address)), Name: name, Purchased: true,
 	})
 	return acc, xerr

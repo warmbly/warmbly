@@ -18,7 +18,7 @@ const OPTIONS: { value: PremiumPoolPreference; label: string }[] = [
 
 const HINTS: Record<PremiumPoolPreference, string> = {
     auto: "Takes a free slot once it qualifies.",
-    prefer: "Gets a slot ahead of other qualifying mailboxes.",
+    prefer: "Gets priority when slots are limited.",
     never: "Stays in the Regular pool.",
 };
 

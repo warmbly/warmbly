@@ -57,6 +57,7 @@ type SendEmailResponse struct {
 }
 
 type EmailSendService interface {
+	// A scheduling error after persistence returns the saved task ID so a caller can cancel it before retrying.
 	SendEmail(ctx context.Context, userID, orgID, accountID uuid.UUID, req *SendEmailRequest) (*SendEmailResponse, *errx.Error)
 }
 
@@ -424,6 +425,7 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 	if err := s.taskRepo.CreateEmailTaskFull(ctx, task, emailTask); err != nil {
 		return nil, errx.InternalError()
 	}
+	saved := &SendEmailResponse{TaskID: taskID, ScheduledAt: scheduledAt, SendMode: sendMode}
 
 	// Create GCP Cloud Task (if client available)
 	if s.tasksClient != nil {
@@ -433,7 +435,7 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 
 		cloudTaskName, err := s.tasksClient.CreateTask(ctx, processTask, scheduledAt)
 		if err != nil {
-			return nil, errx.InternalError()
+			return saved, errx.InternalError()
 		}
 
 		// Update task with cloud task name
@@ -449,11 +451,7 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 		s.replyObserver.ReplyQueued(ctx, orgID, userID, req.ThreadID, bodyPlain, scheduledAt)
 	}
 
-	return &SendEmailResponse{
-		TaskID:      taskID,
-		ScheduledAt: scheduledAt,
-		SendMode:    sendMode,
-	}, nil
+	return saved, nil
 }
 
 // applyDirectTracking adds the open pixel and click tickets to a hand-written

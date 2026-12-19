@@ -57,6 +57,8 @@ type InboxAgentReply struct {
 	EmailAccountID uuid.UUID
 	// OwnerUserID is the mailbox owner; the approved send goes out as them.
 	OwnerUserID uuid.UUID
+	// A shared reply inbox may differ from the account that will send the draft.
+	SourceMailboxID uuid.UUID
 	// SourceMessageID is the stored inbound message (dedupe + threading).
 	SourceMessageID uuid.UUID
 	ThreadID        string

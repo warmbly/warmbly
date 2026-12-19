@@ -21,14 +21,16 @@ import (
 )
 
 const (
-	protocolVersion = "2025-03-26"
-	sessionHeader   = "Mcp-Session-Id"
-	maxResponse     = 4 << 20
+	protocolVersion    = "2025-03-26"
+	sessionlessVersion = "2026-07-28"
+	sessionHeader      = "Mcp-Session-Id"
+	maxResponse        = 4 << 20
 )
 
 // Client speaks MCP streamable-HTTP.
 type Client struct {
-	http *http.Client
+	http        *http.Client
+	sessionless bool
 }
 
 // NewClient returns a client with an SSRF-safe dialer and the given timeout.
@@ -39,6 +41,14 @@ func NewClient(timeout time.Duration) *Client {
 	return &Client{http: safehttp.Client(timeout)}
 }
 
+// NewSessionlessClient pins the bearer to a server supporting one request per call.
+func NewSessionlessClient(timeout time.Duration) *Client {
+	c := NewClient(timeout)
+	c.sessionless = true
+	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}
+
 // Tool is a tool discovered from a server.
 type Tool struct {
 	Name        string          `json:"name"`
@@ -47,10 +57,10 @@ type Tool struct {
 }
 
 type rpcRequest struct {
-	JSONRPC string `json:"jsonrpc"`
-	ID      *int   `json:"id,omitempty"`
-	Method  string `json:"method"`
-	Params  any    `json:"params,omitempty"`
+	JSONRPC string         `json:"jsonrpc"`
+	ID      *int           `json:"id,omitempty"`
+	Method  string         `json:"method"`
+	Params  map[string]any `json:"params,omitempty"`
 }
 
 type rpcResponse struct {
@@ -69,17 +79,37 @@ func (c *Client) ListTools(ctx context.Context, url, bearer string) ([]Tool, err
 	if err != nil {
 		return nil, err
 	}
-	raw, err := c.call(ctx, url, bearer, sess, "tools/list", map[string]any{})
-	if err != nil {
-		return nil, err
+	params := map[string]any{}
+	var tools []Tool
+	remaining := maxResponse
+	seen := map[string]bool{}
+	for range 100 {
+		raw, err := c.call(ctx, url, bearer, sess, "tools/list", params)
+		if err != nil {
+			return nil, err
+		}
+		remaining -= len(raw)
+		if remaining < 0 {
+			return nil, errors.New("mcp: tool catalog is too large")
+		}
+		var out struct {
+			Tools []Tool `json:"tools"`
+			Next  string `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, fmt.Errorf("mcp: decode tools/list: %w", err)
+		}
+		tools = append(tools, out.Tools...)
+		if out.Next == "" {
+			return tools, nil
+		}
+		if seen[out.Next] {
+			break
+		}
+		seen[out.Next] = true
+		params["cursor"] = out.Next
 	}
-	var out struct {
-		Tools []Tool `json:"tools"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("mcp: decode tools/list: %w", err)
-	}
-	return out.Tools, nil
+	return nil, errors.New("mcp: tool catalog pagination did not finish")
 }
 
 // CallTool initializes a session and invokes a tool, returning its text content.
@@ -147,6 +177,9 @@ func (c *Client) CallToolResult(ctx context.Context, url, bearer, name string, a
 
 // initialize performs the MCP handshake and returns the session id (may be "").
 func (c *Client) initialize(ctx context.Context, url, bearer string) (string, error) {
+	if c.sessionless {
+		return "", nil
+	}
 	id := 1
 	req := rpcRequest{
 		JSONRPC: "2.0", ID: &id, Method: "initialize",
@@ -166,7 +199,7 @@ func (c *Client) initialize(ctx context.Context, url, bearer string) (string, er
 }
 
 // call sends a JSON-RPC request expecting a result.
-func (c *Client) call(ctx context.Context, url, bearer, sess, method string, params any) (json.RawMessage, error) {
+func (c *Client) call(ctx context.Context, url, bearer, sess, method string, params map[string]any) (json.RawMessage, error) {
 	id := 2
 	resp, _, err := c.post(ctx, url, bearer, sess, rpcRequest{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
 	if err != nil {
@@ -184,6 +217,13 @@ func (c *Client) call(ctx context.Context, url, bearer, sess, method string, par
 // post performs one HTTP POST of a JSON-RPC message and returns the parsed
 // response (nil for notifications) plus any session id from the header.
 func (c *Client) post(ctx context.Context, url, bearer, sess string, msg rpcRequest) (*rpcResponse, string, error) {
+	if c.sessionless {
+		msg.Params["_meta"] = map[string]any{
+			"io.modelcontextprotocol/protocolVersion":    sessionlessVersion,
+			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": "warmbly", "version": "1.0"},
+			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+		}
+	}
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return nil, "", err
@@ -196,6 +236,13 @@ func (c *Client) post(ctx context.Context, url, bearer, sess string, msg rpcRequ
 	httpReq.Header.Set("Accept", "application/json, text/event-stream")
 	if bearer != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if c.sessionless {
+		httpReq.Header.Set("Mcp-Protocol-Version", sessionlessVersion)
+		httpReq.Header.Set("Mcp-Method", msg.Method)
+		if name, ok := msg.Params["name"].(string); ok {
+			httpReq.Header.Set("Mcp-Name", name)
+		}
 	}
 	if sess != "" {
 		httpReq.Header.Set(sessionHeader, sess)

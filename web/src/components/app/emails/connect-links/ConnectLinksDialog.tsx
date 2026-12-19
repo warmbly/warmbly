@@ -3,6 +3,7 @@
 // to copy, and manages the links already sent (status, mailboxes connected,
 // revoke). Lives on the mailboxes page.
 import React from "react";
+import { MANAGED_RECEIVING_NOTICE } from "@/lib/diagnosticParticipation";
 import { createPortal } from "react-dom";
 import toast from "react-hot-toast/headless";
 import { AnimatePresence, motion } from "framer-motion";
@@ -282,7 +283,7 @@ function NewLinkForm({ draft, setDraft }: { draft: Draft; setDraft: React.Dispat
             <div className="flex items-center justify-between gap-4 rounded-md border border-slate-200 px-3 py-2.5">
                 <div className="min-w-0">
                     <div className="text-[12.5px] text-slate-800">Start warmup</div>
-                    <div className="text-[11.5px] text-slate-500">Each mailbox starts warming up as soon as it connects.</div>
+                    <div className="text-[11.5px] text-slate-500">Each mailbox starts warming up as soon as it connects. {draft.warmup && MANAGED_RECEIVING_NOTICE}</div>
                 </div>
                 <Toggle value={draft.warmup} onChange={(v) => set("warmup", v)} ariaLabel="Start warmup on connected mailboxes" />
             </div>

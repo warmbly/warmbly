@@ -35,11 +35,11 @@ export interface AgentDraftAttachment {
     mime_type: string
 }
 
-// listAgentDrafts returns the org's pending inbox-agent drafts, newest first.
-export async function listAgentDrafts(signal?: AbortSignal): Promise<{ data: AIThreadDraft[] }> {
+// Fetch the open thread directly, even when the workspace has more than 100 pending drafts.
+export async function listAgentDrafts(threadId: string, signal?: AbortSignal): Promise<{ data: AIThreadDraft[] }> {
     return await Request<{ data: AIThreadDraft[] }>({
         method: "GET",
-        url: "/unibox/agent-drafts",
+        url: `/unibox/agent-drafts?thread_id=${encodeURIComponent(threadId)}`,
         authorization: true,
         signal,
     })

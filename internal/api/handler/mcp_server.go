@@ -2,7 +2,7 @@
 // the MCP streamable-HTTP transport at POST /api/v1/mcp, authenticated by an API
 // key, an agency API key or an OAuth token. Each tool is gated by its
 // RequiredAPIPerm bits, tools/list reflects only what the key's permission mask
-// allows, and send-class tools are never exposed. tools/list carries the core tools plus
+// allows. Only a paired GraphKit grant can opt into send tools. tools/list carries the core tools plus
 // find_tools and call_tool, which reach the rest; ?tools=all lists everything.
 package handler
 
@@ -19,6 +19,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/aitools"
 	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 )
 
@@ -92,6 +93,19 @@ func (h *Handler) MCPEndpoint(c *gin.Context) {
 	if uid, err := middleware.GetUserUUID(c); err == nil {
 		inv.UserID = uid
 	}
+	if app := middleware.GetOAuthApplicationID(c); app != nil && *app == models.GraphKitWorkspaceApplicationID {
+		grant := middleware.GetOAuthGrantID(c)
+		if h.GraphKitWorkspaceService == nil || grant == nil {
+			c.JSON(http.StatusOK, rpcError(req.ID, -32000, "Connect both workspaces first."))
+			return
+		}
+		row, err := h.GraphKitWorkspaceService.Repo.Get(c.Request.Context(), inv.OrgID)
+		if err != nil || row == nil || !row.Active || row.GrantID != *grant || row.UserID != inv.UserID {
+			c.JSON(http.StatusOK, rpcError(req.ID, -32000, "Reconnect both workspaces as the member who will use the tools."))
+			return
+		}
+		inv.GraphKitWorkspace = true
+	}
 	bindOAuthMember(c, &inv)
 	bindCallerKey(c, &inv)
 	bindAgencyKey(c, &inv)
@@ -146,18 +160,25 @@ func mcpCallParams(c *gin.Context, req jsonRPCRequest) (mcpCallRequest, bool) {
 
 const mcpInstructions = `
 
-Using this server: tools/list shows the core tools. find_tools searches every other Warmbly tool you may use and returns its input schema; run one with call_tool. search_docs and read_doc answer how a feature works. find_api, describe_api, api_read and api_write reach every documented API endpoint your credential allows. Nothing here sends mail: draft_reply saves a reply draft that a person approves and sends from the Unibox. load_skill with no name lists the workspace's playbooks. get_instance_info says whether this is a self-hosted server and which version it runs.`
+Using this server: tools/list shows the core tools. find_tools searches every other Warmbly tool you may use and returns its input schema; run one with call_tool. search_docs and read_doc answer how a feature works. find_api, describe_api, api_read and api_write reach every documented API endpoint your credential allows. Use draft_reply to save a draft. Only an authorized two-way GraphKit connection with sending enabled has compose_email and send_reply. Only send on explicit request. load_skill with no name lists the workspace's playbooks. get_instance_info says whether this is a self-hosted server and which version it runs.`
 
 // mcpListAll reports whether the client asked for every tool rather than the core set.
 func mcpListAll(c *gin.Context) bool {
 	return c.Query("tools") == "all" || c.GetHeader("X-Warmbly-Tools") == "all"
 }
 
-// mcpTools is every static tool the credential may use over MCP: send-class tools never are.
+func mcpToolAllowed(inv aitools.Invocation, t aitools.Tool) bool {
+	if inv.GraphKitWorkspace && (t.KeyOnly || len(t.SecretFields) > 0) {
+		return false
+	}
+	return t.Risk != generation.RiskSend || inv.GraphKitWorkspace && models.HasAPIPermission(inv.APIPerms, models.APIPermSendCampaigns)
+}
+
+// Discovery and direct invocation enforce the same grant.
 func (h *Handler) mcpTools(inv aitools.Invocation) []aitools.Tool {
 	var out []aitools.Tool
 	for _, t := range h.AITools.PermittedTools(inv) {
-		if t.Risk != generation.RiskSend {
+		if mcpToolAllowed(inv, t) {
 			out = append(out, t)
 		}
 	}
@@ -223,7 +244,7 @@ func (h *Handler) mcpFindToolsResult(inv aitools.Invocation, args json.RawMessag
 		score       int
 	}
 	terms := strings.Fields(strings.ToLower(in.Query))
-	var matches []match
+	matches := make([]match, 0)
 	for _, t := range h.mcpTools(inv) {
 		name := strings.ToLower(t.Name)
 		text := name + " " + strings.ToLower(t.Description)
@@ -279,9 +300,8 @@ func (h *Handler) mcpRunTool(c *gin.Context, inv aitools.Invocation, req jsonRPC
 		params.Name, params.Arguments = inner.Name, inner.Arguments
 		fallthrough
 	default:
-		// Send-class tools are never exposed or callable over MCP.
 		t, ok := h.AITools.Get(params.Name)
-		if ok && t.Risk == generation.RiskSend {
+		if ok && !mcpToolAllowed(inv, t) {
 			c.JSON(http.StatusOK, rpcError(req.ID, -32601, "tool not available"))
 			return
 		}
@@ -291,6 +311,18 @@ func (h *Handler) mcpRunTool(c *gin.Context, inv aitools.Invocation, req jsonRPC
 				c.JSON(http.StatusOK, rpcError(req.ID, -32000, xerr.Message))
 				return
 			}
+		}
+		if ok && t.Risk == generation.RiskSend && t.Preview != nil {
+			_, pinned, perr := h.AITools.PreviewSend(c.Request.Context(), inv, params.Name, params.Arguments)
+			if perr != nil {
+				mcpToolResult(c, req, params.Name, "", perr)
+				return
+			}
+			if pinned == nil {
+				c.JSON(http.StatusOK, rpcError(req.ID, -32000, "Cannot verify this send."))
+				return
+			}
+			params.Arguments = pinned
 		}
 		out, err = h.AITools.Call(c.Request.Context(), inv, params.Name, params.Arguments)
 	}

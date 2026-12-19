@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/models"
 )
 
 // Stable UUIDs for every seeded entity. Using fixed IDs makes the seed truly
@@ -20,7 +21,7 @@ var (
 	PlanStarterID    = uuid.MustParse("00000000-0000-0000-0000-000000000110")
 	PlanProMonthlyID = uuid.MustParse("00000000-0000-0000-0000-000000000120")
 	PlanProYearlyID  = uuid.MustParse("00000000-0000-0000-0000-000000000121")
-	PlanEnterpriseID = uuid.MustParse("00000000-0000-0000-0000-000000000130")
+	PlanEnterpriseID = models.BusinessPlanID
 
 	// Workers (00000000-0000-0000-0000-0000000002xx).
 	WorkerFreeID      = uuid.MustParse("00000000-0000-0000-0000-000000000201")

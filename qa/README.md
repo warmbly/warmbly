@@ -171,6 +171,7 @@ Apply `fixtures/unibox-drafts.sql` to this worktree's isolated rich-seed databas
 then run `QA_UNIBOX_DRAFTS_FIXTURES=1 pnpm proof unibox-drafts`. The fixture adds
 one inert pending agent reply and places one synthetic mailbox message in Drafts.
 The walkthrough opens the agent reply for review without sending it.
+Run `QA_UNIBOX_DRAFTS_FIXTURES=1 pnpm proof unibox-replies` with the same fixture for workspace preferences, the unanswered filter and Ctrl+J. This walkthrough saves preferences in the local seed and simulates the model response.
 
 ## Fleet admin proof fixtures
 
@@ -201,6 +202,12 @@ the flow looks for reads "Set up an agency" only then. Run `QA_BILLING=1 pnpm pr
 
 `flows/plans-popup.flow.ts` records the plan chooser popup, opened from **Settings > Billing**, and the Plans
 tab's cards, on the same stack: `QA_BILLING=1 pnpm proof plans-popup`.
+
+For `QA_PREMIUM_POOL=1 pnpm proof premium-pool`, use the Stripe-enabled lite stack above. Leave the seeded
+Grow owner on Grow and set the dev workspace to monthly Business in this stack's isolated database.
+Use the `enterprise` option from the root Makefile's `seed-plan` recipe with the database from
+`.artifacts/stack/env.json`. Both offers come from the local API. The flow supplies a sample Stripe
+proration and dismisses the confirmation without submitting a purchase.
 
 ## Admin agency proof fixtures
 

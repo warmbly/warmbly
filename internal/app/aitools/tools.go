@@ -164,6 +164,7 @@ func BuildRegistry(d Deps) *Registry {
 	d.registerInboxActionTools(r)
 	d.registerInboxSendTools(r)
 	d.registerMailboxTools(r)
+	d.registerGraphKitTools(r)
 	d.registerAutomationTools(r)
 	d.registerTeamTools(r)
 	d.registerSettingsTools(r)

@@ -244,6 +244,11 @@ var Tables = []Table{
 		Note:                    "Inbox vendor accounts (InboxKit, Zapmail, ...) the workspace imports from. Above email_accounts, whose vendor_connection_id names them. A connection made from an agency's account holds no key, so it travels without one.",
 	},
 	{
+		Name: "graphkit_auto_add_exclusions", Group: models.OrgDataGroupCore,
+		Scope: `connection_id IN (SELECT id FROM mailbox_vendor_connections WHERE organization_id = $1)`,
+		Note:  "GraphKit mailboxes explicitly disconnected from this workspace stay out of automatic imports.",
+	},
+	{
 		Name: "mailbox_domain_grants", Group: models.OrgDataGroupCore,
 		Scope: scopeOrg,
 		// A grant is recorded only after the workspace proves the domain or
@@ -399,7 +404,7 @@ var Tables = []Table{
 	{
 		Name: "oauth_access_grants", Group: models.OrgDataGroupCore,
 		PartnerRefs:   []string{"application_id"},
-		Scope:         scopeOrg + " AND application_id NOT IN ('" + models.GraphKitOAuthApplicationID.String() + "', '" + models.GraphKitMailboxApplicationID.String() + "')",
+		Scope:         scopeOrg + " AND application_id NOT IN ('" + models.GraphKitOAuthApplicationID.String() + "', '" + models.GraphKitMailboxApplicationID.String() + "', '" + models.GraphKitWorkspaceApplicationID.String() + "')",
 		Owner:         scopeOrg,
 		Note:          "GraphKit pins authorization to the issuing instance. Reconnect it on the destination.",
 		ResetOnImport: []string{"last_used_at", "refresh_rotated_at", "refresh_replay_sealed"},
@@ -1102,8 +1107,11 @@ var Tables = []Table{
 	},
 	{
 		Name: "placement_results", Group: models.OrgDataGroupEvents,
-		PartnerRefs:   []string{"seed_account_id"},
-		Scope:         `test_id IN ` + orgPlacements,
+		PartnerRefs: []string{"seed_account_id"},
+		Scope: `test_id IN (SELECT pt.id FROM placement_tests pt WHERE pt.organization_id=$1 AND
+			(pt.panel<>'managed' OR (pt.status='completed' AND NOT EXISTS (
+				SELECT 1 FROM placement_results pr WHERE pr.test_id=pt.id AND pr.folder IN ('pending','cancelled','failed')))))`,
+		Owner:         `test_id IN ` + orgPlacements,
 		ResetOnImport: []string{"seed_account_id", "remote_seed_id", "task_id", "remote_synced_at"},
 	},
 	{
@@ -1208,6 +1216,9 @@ var Tables = []Table{
 // with the reason. Kept as data so the docs page and the coverage test both
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
+	"unibox_archive_queue":             "Pending archive events and actions drain on the source instance. Workspace imports must never replay them.",
+	"unibox_thread_updates":            "Pending reply label cleanup and draft refreshes run on the source instance before export.",
+	"graphkit_workspace_connections":   "Workspace access and synchronization belong to this issuer. Reconnect GraphKit on the destination.",
 	"outbound_message_bodies":          "Encrypted executor payloads belong to a live reservation on the source worker. Only full-instance backups retain them.",
 	"store_accounts":                   "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_quotes":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
@@ -1244,6 +1255,7 @@ var ExcludedTables = map[string]string{
 	"mailbox_body_backfill":            "Pending copies from this instance's blob provider. The destination discovers its own local originals.",
 	"sync_arrival_outbox":              "Encrypted, org-key-owned arrival delivery queue bound to this instance's provider handles and body storage. Pending maps are excluded too so destination sync retries them; no queue secrets or blob references travel. Full instance backups retain queue, org keys and bodies together.",
 	"send_result_effects":              "Source-instance reconciliation delivery queue. Pending webhook and notification effects must drain on the source; imports must not replay customer notifications. Full instance backups retain the durable outbox.",
+	"managed_placement_assignments":    "Private network routing and receiving limits belong to this instance. A placement history grants no permission to contact another workspace.",
 	"warmup_received":                  "Raw receiving-mailbox observations and provider thread handles are source-instance evidence, not portable send authority. Aggregated warmup placement history travels; imported threads cannot continue without new verified observations.",
 	"diagnostic_auth_verifications":    "Bounded DKIM observations and grants bind source-instance workers, provider messages and cross-workspace diagnostic parents. They cannot authorize imported mail; destination verification starts unknown. Full instance database backups retain them.",
 	"warmup_pending_filings":           "Provider filing awaiting acknowledgement on this instance. The destination resyncs mailbox messages.",

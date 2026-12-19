@@ -841,13 +841,7 @@ func (s *Service) GrantFor(ctx context.Context, orgID uuid.UUID, provider, domai
 }
 
 // Connect proves the grant and returns the mailbox and whether it was updated in place.
-func (s *Service) Connect(ctx context.Context, orgID uuid.UUID, userID string, grantID uuid.UUID, email, name string, skipExisting bool) (*models.Email, bool, *errx.Error) {
-	return s.connect(ctx, orgID, userID, models.NewDelegatedAccount{
-		GrantID: grantID, Email: email, Name: name, SkipExisting: skipExisting,
-	})
-}
-
-func (s *Service) connect(ctx context.Context, orgID uuid.UUID, userID string, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
+func (s *Service) Connect(ctx context.Context, orgID uuid.UUID, userID string, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
 	g, xerr := s.get(ctx, orgID, data.GrantID)
 	if xerr != nil {
 		return nil, false, xerr

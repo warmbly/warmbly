@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { SparklesIcon, SendIcon, Trash2Icon, Loader2Icon, PaperclipIcon } from "lucide-react";
 import toast from "react-hot-toast/headless";
 
+import { useFitTextarea } from "@/hooks/useFitTextarea";
 import useAgentDrafts from "@/lib/api/hooks/app/unibox/useAgentDrafts";
 import { approveAgentDraft, discardAgentDraft } from "@/lib/api/client/app/unibox/agentDrafts";
+import type { AppError } from "@/lib/api/client/normalizeError";
 import { useConfirm } from "@/hooks/context/confirm";
 import { formatBytes } from "@/app/app/settings/data/format";
 
@@ -12,14 +14,20 @@ import { formatBytes } from "@/app/app/settings/data/format";
 // awaiting a human decision. The body is editable inline: "Approve & send" sends
 // the (possibly edited) text through the normal reply path; "Discard" dismisses
 // it. Nothing is ever sent without one of these explicit actions.
-export default function AgentDraftCard({ threadId }: { threadId: string }) {
-    const drafts = useAgentDrafts();
+export default function AgentDraftCard({ threadId, replying, skipReason }: {
+    threadId: string;
+    replying?: boolean;
+    skipReason?: string;
+}) {
+    const drafts = useAgentDrafts(threadId);
     const draft = useMemo(
         () => (drafts.data?.data ?? []).find((d) => d.thread_id === threadId && d.status === "pending"),
         [drafts.data, threadId],
     );
 
     const [body, setBody] = useState("");
+    const bodyRef = useRef<HTMLTextAreaElement>(null);
+    useFitTextarea(bodyRef, draft ? body : undefined);
     const [edited, setEdited] = useState(false);
     useEffect(() => {
         // Seed the editor when a different draft arrives.
@@ -47,9 +55,9 @@ export default function AgentDraftCard({ threadId }: { threadId: string }) {
             toast.success("Reply sent");
             refresh();
         },
-        onError: () => {
+        onError: (error: AppError) => {
             // A draft retargeted at a newer message has a new id: reload to show it.
-            toast.error("Could not send the reply");
+            toast.error(error.code === "draft_send_uncertain" ? error.message : "Could not send the reply");
             refresh();
         },
     });
@@ -63,7 +71,15 @@ export default function AgentDraftCard({ threadId }: { threadId: string }) {
         onError: () => toast.error("Could not discard the draft"),
     });
 
-    if (!draft) return null;
+    if (!draft) {
+        if (!skipReason || replying || !drafts.isSuccess) return null;
+        return (
+            <p className="shrink-0 flex items-center gap-1.5 border-t border-slate-100 px-4 py-2 text-[11.5px] text-slate-500">
+                <SparklesIcon className="size-3.5 shrink-0 text-violet-500" aria-hidden />
+                No AI draft. {skipReason}
+            </p>
+        );
+    }
 
     const busy = approve.isPending || discard.isPending;
     // Files an approval sends with the reply. An id the list cannot describe is
@@ -72,8 +88,8 @@ export default function AgentDraftCard({ threadId }: { threadId: string }) {
     const missingFiles = (draft.attachment_ids?.length ?? 0) - attachments.length;
 
     return (
-        <div className="shrink-0 border-t border-slate-200 bg-gradient-to-b from-violet-50/70 to-white px-3 py-2.5">
-            <div className="flex items-center gap-1.5">
+        <div className={`flex flex-col overflow-y-auto border-t border-slate-200 bg-gradient-to-b from-violet-50/70 to-white px-3 py-2.5 ${replying ? "min-h-12 shrink-[8]" : "min-h-0"}`}>
+            <div className="flex shrink-0 items-center gap-1.5">
                 <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-violet-100 text-violet-600 ring-1 ring-violet-200/70">
                     <SparklesIcon className="w-3 h-3" />
                 </span>
@@ -86,23 +102,24 @@ export default function AgentDraftCard({ threadId }: { threadId: string }) {
                 <span className="ml-auto text-[10.5px] text-slate-400">Review before sending</span>
             </div>
 
-            <p className="mt-1 truncate text-[11px] text-slate-500">
+            <p className="mt-1 shrink-0 truncate text-[11px] text-slate-500">
                 Reply to <span className="font-medium text-slate-700">{draft.to_addr}</span>
             </p>
 
             <textarea
+                ref={bodyRef}
+                aria-label="AI reply draft"
                 value={body}
                 onChange={(e) => {
                     setBody(e.target.value);
                     setEdited(true);
                 }}
-                rows={5}
                 disabled={busy}
-                className="mt-2 w-full resize-y rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[12.5px] leading-relaxed text-slate-900 outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100 disabled:opacity-60"
+                className={`mt-2 min-h-16 w-full field-sizing-content resize-none ${replying ? "max-h-40" : ""} rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[12.5px] leading-relaxed text-slate-900 outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100 disabled:opacity-60`}
             />
 
             {attachments.length > 0 || missingFiles > 0 ? (
-                <div className="mt-1.5">
+                <div className="mt-1.5 shrink-0">
                     <p className="text-[10.5px] font-medium text-slate-500">Sent with this reply</p>
                     <ul className="mt-1 flex flex-wrap gap-1.5">
                         {attachments.map((a) => (
@@ -125,7 +142,7 @@ export default function AgentDraftCard({ threadId }: { threadId: string }) {
                 </div>
             ) : null}
 
-            <div className="mt-2 flex items-center gap-1.5">
+            <div className="mt-2 flex shrink-0 items-center gap-1.5">
                 <button
                     type="button"
                     onClick={() => approve.mutate()}

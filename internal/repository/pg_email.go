@@ -343,9 +343,9 @@ func (r *emailRepository) openCredentials(ctx context.Context, orgID *uuid.UUID,
 }
 
 func (r *emailRepository) FindInOrganization(ctx context.Context, orgID uuid.UUID, email string) (*models.EmailRef, *errx.Error) {
-	query := `SELECT id, provider, status, auth_method, ` + managedExpr + ` FROM email_accounts ea WHERE organization_id = $1 AND lower(email) = lower($2) ORDER BY created_at LIMIT 1`
+	query := `SELECT id, vendor_connection_id, provider, status, auth_method, ` + managedExpr + ` FROM email_accounts ea WHERE organization_id = $1 AND lower(email) = lower($2) ORDER BY created_at LIMIT 1`
 	var ref models.EmailRef
-	err := r.DB.QueryRow(ctx, query, orgID, strings.TrimSpace(email)).Scan(&ref.ID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed)
+	err := r.DB.QueryRow(ctx, query, orgID, strings.TrimSpace(email)).Scan(&ref.ID, &ref.VendorConnectionID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -366,7 +366,7 @@ func (r *emailRepository) FindManyInOrganization(ctx context.Context, orgID uuid
 		lowered = append(lowered, strings.ToLower(strings.TrimSpace(e)))
 	}
 	query := `
-		SELECT DISTINCT ON (lower(email)) lower(email), id, provider, status, auth_method, ` + managedExpr + `
+		SELECT DISTINCT ON (lower(email)) lower(email), id, vendor_connection_id, provider, status, auth_method, ` + managedExpr + `
 		FROM email_accounts ea
 		WHERE organization_id = $1 AND lower(email) = ANY($2)
 		ORDER BY lower(email), created_at`
@@ -379,7 +379,7 @@ func (r *emailRepository) FindManyInOrganization(ctx context.Context, orgID uuid
 	for rows.Next() {
 		var key string
 		var ref models.EmailRef
-		if err := rows.Scan(&key, &ref.ID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed); err != nil {
+		if err := rows.Scan(&key, &ref.ID, &ref.VendorConnectionID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed); err != nil {
 			db.CaptureError(err, query, nil, "scan")
 			return nil, errx.InternalError()
 		}
@@ -396,6 +396,8 @@ func withNewMailboxBehavior(query string, enabled bool) string {
 	return `WITH mailbox AS (` + query + ` RETURNING id)
 	 INSERT INTO email_account_behavior(email_account_id,enabled) SELECT id,` + strconv.FormatBool(enabled) + ` FROM mailbox`
 }
+
+var ErrGraphKitImportChanged = errx.New(errx.Conflict, "The GraphKit connection or its import settings changed. Select the mailbox again to import it.")
 
 func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string, data models.NewDelegatedAccount) (*models.Email, *errx.Error) {
 	if data.Provider != models.InboxProviderGoogle && data.Provider != models.InboxProviderOutlook {
@@ -414,17 +416,47 @@ func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string
 	if xerr := ensureMailboxAbsentTx(ctx, tx, data.OrganizationID, data.Email); xerr != nil {
 		return nil, xerr
 	}
+	var vendorID *uuid.UUID
+	var mailboxID string
+	if row := data.GraphKit; row != nil {
+		if data.OrganizationID == nil || row.MailboxID == "" {
+			return nil, errx.InternalError()
+		}
+		if err := checkGraphKitImport(ctx, tx, *data.OrganizationID, &row.GraphKitImportSource, []string{row.MailboxID}); err != nil {
+			if errors.Is(err, ErrGraphKitWorkspaceConflict) {
+				return nil, ErrGraphKitImportChanged
+			}
+			return nil, errx.InternalError()
+		}
+		vendorID, mailboxID = &row.ConnectionID, row.MailboxID
+	}
 	id := uuid.New()
 	t := time.Now()
 	query := withNewMailboxBehavior(`
 		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html,
-		  tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, domain_grant_id, delegated_subject)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $9, $9, '', $10, $11, $12, $13)`, true)
+		  tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, domain_grant_id, delegated_subject,
+		  vendor_connection_id, vendor_mailbox_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $9, $9, '', $10, $11, $12, $13, $14, $15)`, true)
 	if _, err := tx.Exec(ctx, query, id, userID, data.OrganizationID, data.Email, data.Name, data.Provider,
 		utils.GetSignaturePlain(data.Name), utils.GetSignatureHTML(data.Name), t,
-		data.MailHost, models.MailAuthDelegated, data.GrantID, data.Subject); err != nil {
+		data.MailHost, models.MailAuthDelegated, data.GrantID, data.Subject, vendorID, mailboxID); err != nil {
 		db.CaptureError(err, query, nil, "exec")
 		return nil, errx.InternalError()
+	}
+	if row := data.GraphKit; row != nil {
+		// Commit the exact mailbox and its recovery checkpoint together, including for aliases.
+		tag, err := tx.Exec(ctx, `UPDATE mailbox_import_rows r SET email_account_id=$5,account_updated=false
+			FROM mailbox_imports i WHERE i.organization_id=$1 AND i.id=$2 AND i.source='vendor' AND i.vendor='graphkit'
+			AND i.status='running' AND r.import_id=i.id AND r.line=$3 AND r.attempts=$4
+			AND r.status='running' AND r.email_account_id IS NULL AND r.lease_until>clock_timestamp()`,
+			data.OrganizationID, row.ImportID, row.Line, row.Attempt, id)
+		if err != nil {
+			db.CaptureError(err, "", nil, "exec")
+			return nil, errx.InternalError()
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, ErrGraphKitImportChanged
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
@@ -755,7 +787,8 @@ func (r *emailRepository) SetDomainTracking(ctx context.Context, orgID uuid.UUID
 }
 
 func (r *emailRepository) SetVendorLink(ctx context.Context, accountID, connectionID uuid.UUID, vendorMailboxID string) *errx.Error {
-	query := `UPDATE email_accounts SET vendor_connection_id = $2, vendor_mailbox_id = $3 WHERE id = $1`
+	query := `UPDATE email_accounts ea SET vendor_connection_id = $2, vendor_mailbox_id = $3
+		FROM mailbox_vendor_connections c WHERE ea.id=$1 AND c.id=$2 AND ea.organization_id=c.organization_id`
 	if _, err := r.DB.Exec(ctx, query, accountID, connectionID, vendorMailboxID); err != nil {
 		db.CaptureError(err, query, nil, "exec")
 		return errx.InternalError()
@@ -920,6 +953,11 @@ func (r *emailRepository) CountForOrganization(ctx context.Context, orgID uuid.U
 	return count, nil
 }
 
+func lockMailboxAddresses(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('email_accounts'), hashtext($1::text))`, orgID.String())
+	return err
+}
+
 // reserveMailboxSlotTx is the final allowance check, run inside the insert
 // transaction under a per-organization lock so two connects that both saw one
 // slot free cannot both take it. The service's earlier read is for feedback;
@@ -928,7 +966,7 @@ func reserveMailboxSlotTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, a *m
 	if a == nil || a.Allowance == nil || orgID == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('email_accounts'), hashtext($1::text))`, orgID.String()); err != nil {
+	if err := lockMailboxAddresses(ctx, tx, *orgID); err != nil {
 		db.CaptureError(err, "", nil, "exec")
 		return errx.InternalError()
 	}
@@ -950,7 +988,7 @@ func ensureMailboxAbsentTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, ema
 	if orgID == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('email_accounts'), hashtext($1::text))`, orgID.String()); err != nil {
+	if err := lockMailboxAddresses(ctx, tx, *orgID); err != nil {
 		db.CaptureError(err, "", nil, "exec")
 		return errx.InternalError()
 	}
@@ -2292,12 +2330,13 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 	query := `
 		DELETE FROM email_accounts
 		WHERE organization_id = $1 AND id = $2
-		RETURNING worker_id
+		RETURNING worker_id, vendor_connection_id, vendor_mailbox_id
 	`
 	params := []any{orgID, emailAccountID}
 
-	var workerID *uuid.UUID
-	if err := tx.QueryRow(ctx, query, params...).Scan(&workerID); err != nil {
+	var workerID, vendorID *uuid.UUID
+	var sourceID string
+	if err := tx.QueryRow(ctx, query, params...).Scan(&workerID, &vendorID, &sourceID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errx.ErrNotFound, false
 		}
@@ -2308,6 +2347,22 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 		}
 		db.CaptureError(err, query, params, "queryrow")
 		return errx.InternalError(), false
+	}
+
+	// A user's disconnect wins over automatic imports, even after auto-add is turned back on.
+	if vendorID != nil && sourceID != "" {
+		const exclude = `INSERT INTO graphkit_auto_add_exclusions (connection_id, vendor_mailbox_id)
+			SELECT id, $3 FROM mailbox_vendor_connections
+			WHERE organization_id = $1 AND id = $2 AND vendor = 'graphkit'
+			FOR NO KEY UPDATE
+			ON CONFLICT DO NOTHING`
+		if _, err := tx.Exec(ctx, exclude, orgID, *vendorID, sourceID); err != nil {
+			if isDeadlock(err) {
+				return errx.InternalError(), true
+			}
+			db.CaptureError(err, exclude, nil, "exec")
+			return errx.InternalError(), false
+		}
 	}
 
 	// After the row goes: the labels and snoozes whose threads the cascade just

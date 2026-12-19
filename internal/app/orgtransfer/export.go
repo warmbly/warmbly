@@ -125,7 +125,7 @@ func (s *service) ExportTo(
 		// Rows only need decoding when something on them has to change. Most
 		// tables have neither secrets nor blobs, so they stream through
 		// untouched, which is what makes a million-row inbox export cheap.
-		passthrough := len(t.Secrets) == 0 && len(t.Blobs) == 0 && len(t.ExcludeOnExport) == 0 && len(t.ExcludeJSONOnExport) == 0
+		passthrough := t.Name != "placement_results" && len(t.Secrets) == 0 && len(t.Blobs) == 0 && len(t.ExcludeOnExport) == 0 && len(t.ExcludeJSONOnExport) == 0
 		bytea := byteaColumns(cols)
 
 		var buf *bufio.Writer
@@ -245,6 +245,15 @@ func (s *service) exportRow(
 		return nil, fmt.Errorf("decode %s row: %w", t.Name, err)
 	}
 
+	// Preserve only anonymous provider outcomes for the managed panel.
+	if t.Name == "placement_results" && strings.HasPrefix(string(obj["seed_address"]), `"managed:`) {
+		for _, field := range []string{"scheduled_at", "sent_at", "detected_at", "observed_at", "task_id", "first_folder", "first_flags", "evidence"} {
+			obj[field] = json.RawMessage("null")
+		}
+		for _, field := range []string{"message_id", "raw_flags", "error"} {
+			obj[field] = json.RawMessage(`""`)
+		}
+	}
 	for _, column := range t.ExcludeOnExport {
 		delete(obj, column)
 	}

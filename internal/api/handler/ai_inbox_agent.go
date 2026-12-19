@@ -6,12 +6,14 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +23,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/emailsend"
 	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -41,7 +44,13 @@ func (h *Handler) ListAgentDrafts(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"data": []models.AIThreadDraft{}})
 		return
 	}
-	drafts, err := h.AIDraftRepo.ListPendingDrafts(c.Request.Context(), *orgID, 100)
+	var drafts []models.AIThreadDraft
+	var err error
+	if threadID := c.Query("thread_id"); threadID != "" {
+		drafts, err = h.AIDraftRepo.ListPendingDraftsForThread(c.Request.Context(), *orgID, threadID)
+	} else {
+		drafts, err = h.AIDraftRepo.ListPendingDrafts(c.Request.Context(), *orgID, 100)
+	}
 	if err != nil {
 		errx.Handle(c, errx.InternalError())
 		return
@@ -154,10 +163,29 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 
 	resp, xerr := h.EmailSendService.SendEmail(c.Request.Context(), userID, *orgID, draft.EmailAccountID, sendReq)
 	if xerr != nil {
-		// The send failed after the claim: return the draft to pending so the human
-		// can retry. A failed revert leaves it approved and unsent, so log it.
-		if reverted, rerr := h.AIDraftRepo.RevertApprovedToPending(c.Request.Context(), *orgID, draftID); rerr != nil || !reverted {
-			log.Error().Err(rerr).Str("draft_id", draftID.String()).Bool("reverted", reverted).Msg("inbox agent: failed to revert draft to pending after send failure")
+		// Finish the claim even if the request was cancelled during the send.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
+		defer cancel()
+		if resp != nil && resp.TaskID != uuid.Nil {
+			// A scheduler can accept the task before the caller loses its response.
+			if h.UniboxService == nil || h.UniboxService.CancelScheduled(ctx, *orgID, resp.TaskID, []uuid.UUID{draft.EmailAccountID}) != nil {
+				log.Warn().Str("draft_id", draftID.String()).Str("task_id", resp.TaskID.String()).Msg("inbox agent: send may have started, keeping approval claimed")
+				errx.Handle(c, errx.NewWithIdentifier(errx.Conflict, "draft_send_uncertain",
+					"This reply may already be sending. Check Scheduled and Sent before sending another reply."))
+				return
+			}
+		}
+		thread, rerr := h.AIDraftRepo.RecoverFailedApproval(ctx, *orgID, draftID)
+		if rerr != nil || thread == nil {
+			log.Error().Err(rerr).Str("draft_id", draftID.String()).Msg("inbox agent: failed to recover draft after send failure")
+		} else if h.StreamingPublisher != nil {
+			event := &pubsub.EmailInboxEvent{
+				OrgID: orgID.String(), EmailAccountID: thread.EmailAccountID.String(), ThreadID: thread.ThreadID,
+			}
+			if draft.SourceMessageID != nil {
+				event.MessageID = draft.SourceMessageID.String()
+			}
+			h.StreamingPublisher.PublishEmailUpdated(ctx, event)
 		}
 		errx.Handle(c, xerr)
 		return
@@ -183,6 +211,9 @@ func (h *Handler) unclaimedDraftError(c *gin.Context, orgID, draftID uuid.UUID) 
 	}
 	if xerr := mailboxAllowed(c, draft.EmailAccountID); xerr != nil {
 		return xerr
+	}
+	if draft.Status == models.AIDraftPending && restrictedMailboxes(c) != nil {
+		return errx.New(errx.Forbidden, "Approving a draft requires access to every mailbox in the conversation.")
 	}
 	return errx.New(errx.Conflict, "this draft was already handled")
 }

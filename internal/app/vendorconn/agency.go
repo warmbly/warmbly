@@ -204,7 +204,8 @@ func (s *Service) UpdateAgencyAccount(ctx context.Context, agencyID, userID, id 
 			failed = true
 		}
 		if sealed != "" {
-			if err := s.repo.SetStatus(ctx, l.ConnectionID, "active", ""); err != nil {
+			link := &models.VendorConnection{ID: l.ConnectionID, OrganizationID: l.OrganizationID}
+			if _, err := s.repo.SetStatus(ctx, link, "active", ""); err != nil {
 				failed = true
 			}
 		}

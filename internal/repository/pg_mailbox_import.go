@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +23,8 @@ type MailboxImportRowInsert struct {
 	Domain   string
 	MailHost string
 	Status   string
+	// Used only to check exclusions before queueing. The stored ID stays in the sealed payload.
+	VendorMailboxID string
 	// Payload is already sealed with the organization's DEK.
 	Payload string
 	Fields  map[string]string
@@ -71,7 +74,8 @@ type PendingSignin struct {
 // MailboxImportRepository stores mailbox imports and hands their rows out to
 // the runner. Every read a caller can reach is scoped by organization.
 type MailboxImportRepository interface {
-	Create(ctx context.Context, imp *models.MailboxImport, settings, columns []byte, rows []MailboxImportRowInsert) error
+	Create(ctx context.Context, imp *models.MailboxImport, settings, columns []byte, rows []MailboxImportRowInsert, source *models.GraphKitImportSource) error
+	GraphKitAutoAddAllowed(ctx context.Context, orgID, connectionID uuid.UUID, revision time.Time, mailboxID string) (bool, error)
 	Get(ctx context.Context, orgID, id uuid.UUID) (*models.MailboxImport, error)
 	List(ctx context.Context, orgID uuid.UUID, before *time.Time, beforeID *uuid.UUID, limit int) ([]models.MailboxImport, error)
 	ListRows(ctx context.Context, orgID, id uuid.UUID, statuses []string, cause string, afterLine, limit int) ([]models.MailboxImportRow, error)
@@ -131,13 +135,120 @@ func NewMailboxImportRepository(database *db.DB) MailboxImportRepository {
 	return &mailboxImportRepository{DB: database}
 }
 
-func (r *mailboxImportRepository) Create(ctx context.Context, imp *models.MailboxImport, settings, columns []byte, rows []MailboxImportRowInsert) error {
+var ErrGraphKitImportInProgress = errors.New("GraphKit mailbox import in progress")
+var ErrGraphKitMailboxConnected = errors.New("GraphKit mailbox already connected")
+
+type importQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func pendingGraphKitImports(ctx context.Context, q importQuerier, orgID uuid.UUID) (map[string]uuid.UUID, error) {
+	rows, err := q.Query(ctx, `SELECT lower(r.email), i.id FROM mailbox_imports i
+		JOIN mailbox_import_rows r ON r.import_id = i.id
+		WHERE i.organization_id = $1 AND i.source = 'vendor' AND i.vendor = 'graphkit' AND i.status = 'running'
+		  AND (r.status IN ('queued', 'running') OR (r.status = 'needs_signin' AND r.cause = $2))
+		ORDER BY i.created_at`, orgID, ParkedVendorCause)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	pending := map[string]uuid.UUID{}
+	for rows.Next() {
+		var email string
+		var id uuid.UUID
+		if err := rows.Scan(&email, &id); err != nil {
+			return nil, err
+		}
+		pending[email] = id
+	}
+	return pending, rows.Err()
+}
+
+const graphKitImportConnection = `SELECT 1 FROM mailbox_vendor_connections
+	WHERE organization_id=$1 AND id=$2 AND vendor='graphkit' AND status='active'
+	AND ($3::timestamptz IS NULL OR (updated_at=$3 AND COALESCE(graphkit_auto_add,auto_add)))`
+
+func (r *mailboxImportRepository) GraphKitAutoAddAllowed(ctx context.Context, orgID, connectionID uuid.UUID, revision time.Time, mailboxID string) (bool, error) {
+	var allowed bool
+	err := r.DB.QueryRow(ctx, `SELECT EXISTS (`+graphKitImportConnection+`
+		AND NOT EXISTS (SELECT 1 FROM graphkit_auto_add_exclusions WHERE connection_id=$2 AND vendor_mailbox_id=$4))`,
+		orgID, connectionID, revision, mailboxID).Scan(&allowed)
+	return allowed, err
+}
+
+func checkGraphKitImport(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, source *models.GraphKitImportSource, mailboxIDs []string) error {
+	tag, err := tx.Exec(ctx, graphKitImportConnection+` FOR SHARE`, orgID, source.ConnectionID, source.AutoAddRevision)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrGraphKitWorkspaceConflict
+	}
+	if source.AutoAddRevision == nil {
+		return nil
+	}
+	// Take a fresh snapshot after any disconnect holding the vendor lock has committed.
+	var excluded bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM graphkit_auto_add_exclusions
+		WHERE connection_id=$1 AND vendor_mailbox_id=ANY($2))`, source.ConnectionID, mailboxIDs).Scan(&excluded); err != nil {
+		return err
+	}
+	if excluded {
+		return ErrGraphKitWorkspaceConflict
+	}
+	return nil
+}
+
+func (r *mailboxImportRepository) Create(ctx context.Context, imp *models.MailboxImport, settings, columns []byte, rows []MailboxImportRowInsert, source *models.GraphKitImportSource) error {
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
 		db.CaptureError(err, "", nil, "begin")
 		return err
 	}
 	defer tx.Rollback(ctx)
+
+	// Serialize GraphKit selections so an agent and auto-add cannot queue the same address twice.
+	if source != nil {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, imp.OrganizationID); err != nil {
+			return err
+		}
+		ids := make([]string, len(rows))
+		for i, row := range rows {
+			ids[i] = row.VendorMailboxID
+		}
+		if source.NewOnly {
+			if err := lockMailboxAddresses(ctx, tx, imp.OrganizationID); err != nil {
+				return err
+			}
+			addresses := make([]string, len(rows))
+			for i, row := range rows {
+				addresses[i] = strings.ToLower(row.Email)
+			}
+			var connected bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_accounts WHERE organization_id=$1
+				AND (lower(email)=ANY($2) OR (vendor_connection_id=$3 AND vendor_mailbox_id=ANY($4))))`,
+				imp.OrganizationID, addresses, source.ConnectionID, ids).Scan(&connected); err != nil {
+				return err
+			}
+			if connected {
+				return ErrGraphKitMailboxConnected
+			}
+		}
+		if err := checkGraphKitImport(ctx, tx, imp.OrganizationID, source, ids); err != nil {
+			return err
+		}
+	}
+	if source != nil && imp.OnExisting == "skip" {
+		pending, err := pendingGraphKitImports(ctx, tx, imp.OrganizationID)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if _, found := pending[strings.ToLower(row.Email)]; found {
+				return ErrGraphKitImportInProgress
+			}
+		}
+	}
 
 	query := `
 		INSERT INTO mailbox_imports (id, organization_id, created_by, source, filename, vendor, status, on_existing, settings, columns, total, created_at, updated_at)
@@ -197,16 +308,21 @@ func (r *mailboxImportRepository) Get(ctx context.Context, orgID, id uuid.UUID) 
 
 // fillCounts adds the per-status counts and the causes of the rows that did not connect.
 func (r *mailboxImportRepository) fillCounts(ctx context.Context, imp *models.MailboxImport) error {
-	query := `SELECT status, count(*) FROM mailbox_import_rows WHERE import_id = $1 GROUP BY status`
-	rows, err := r.DB.Query(ctx, query, imp.ID)
+	query := `SELECT status, count(*),
+		CASE WHEN status = 'needs_signin' AND cause = $2 THEN
+			CASE code WHEN 'google_signin' THEN 'google' ELSE 'microsoft' END
+		ELSE '' END AS authorizing
+		FROM mailbox_import_rows WHERE import_id = $1 GROUP BY status, authorizing`
+	rows, err := r.DB.Query(ctx, query, imp.ID, ParkedVendorCause)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
 		return err
 	}
+	imp.Authorizing = map[string]int{}
 	for rows.Next() {
-		var status string
+		var status, provider string
 		var n int
-		if err := rows.Scan(&status, &n); err != nil {
+		if err := rows.Scan(&status, &n, &provider); err != nil {
 			rows.Close()
 			db.CaptureError(err, query, nil, "scan")
 			return err
@@ -225,39 +341,16 @@ func (r *mailboxImportRepository) fillCounts(ctx context.Context, imp *models.Ma
 		case models.ImportRowFailed:
 			imp.Counts.Failed = n
 		case models.ImportRowNeedsSignin:
-			imp.Counts.NeedsSignin = n
+			imp.Counts.NeedsSignin += n
+			if provider != "" {
+				imp.Authorizing[provider] = n
+			}
 		case models.ImportRowCancelled:
 			imp.Counts.Cancelled = n
 		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	query = `
-		SELECT CASE code WHEN 'google_signin' THEN 'google' ELSE 'microsoft' END, count(*)
-		FROM mailbox_import_rows
-		WHERE import_id = $1 AND status = 'needs_signin' AND cause = '` + ParkedVendorCause + `'
-		GROUP BY 1`
-	arows, err := r.DB.Query(ctx, query, imp.ID)
-	if err != nil {
-		db.CaptureError(err, query, nil, "query")
-		return err
-	}
-	imp.Authorizing = map[string]int{}
-	for arows.Next() {
-		var provider string
-		var n int
-		if err := arows.Scan(&provider, &n); err != nil {
-			arows.Close()
-			db.CaptureError(err, query, nil, "scan")
-			return err
-		}
-		imp.Authorizing[provider] = n
-	}
-	arows.Close()
-	if err := arows.Err(); err != nil {
 		return err
 	}
 
@@ -420,7 +513,8 @@ func (r *mailboxImportRepository) Requeue(ctx context.Context, id uuid.UUID, lin
 	query := `
 		UPDATE mailbox_import_rows
 		SET status = 'queued', lease_until = NULL, attempts = 0, code = '', cause = '', message = '',
-		    email_account_id = NULL, account_updated = NULL,
+		    email_account_id = CASE WHEN $3 = '' AND account_updated IS NOT NULL THEN email_account_id END,
+		    account_updated = CASE WHEN $3 = '' THEN account_updated END,
 		    payload = CASE WHEN $3 = '' THEN payload ELSE $3 END, updated_at = now()
 		WHERE import_id = $1 AND line = $2
 		  AND (status = 'failed' OR (status = 'needs_signin' AND cause <> '` + ParkedVendorCause + `'))`
@@ -522,7 +616,10 @@ func (r *mailboxImportRepository) FinishRow(ctx context.Context, id uuid.UUID, l
 	query := `
 		UPDATE mailbox_import_rows
 		SET status = $3, code = $4, cause = $5, message = $6,
-		    email_account_id = COALESCE($7, email_account_id), account_updated = NULL,
+		    email_account_id = COALESCE($7, email_account_id),
+		    account_updated = CASE WHEN $3 = 'failed' AND $8 AND account_updated IS NOT NULL AND EXISTS (
+			    SELECT 1 FROM mailbox_imports i WHERE i.id=$1 AND i.source='vendor' AND i.vendor='graphkit'
+		    ) THEN account_updated END,
 		    payload = CASE WHEN $8 THEN payload ELSE '' END,
 		    lease_until = NULL, updated_at = now()
 		WHERE import_id = $1 AND line = $2
@@ -634,19 +731,26 @@ func (r *mailboxImportRepository) PurgeExpired(ctx context.Context, retentionDay
 }
 
 func (r *mailboxImportRepository) ResolveSignin(ctx context.Context, orgID uuid.UUID, email string, accountID uuid.UUID) ([]ImportWorkRow, error) {
+	// GraphKit creates its own mailboxes through a grant. A separate sign-in counts as an existing mailbox.
 	query := `
 		WITH hit AS (
-			SELECT r.import_id, r.line, r.payload
+			SELECT r.import_id, r.line, r.payload,
+			       i.source='vendor' AND i.vendor='graphkit' AND i.on_existing='skip' AS skip_existing
 			FROM mailbox_import_rows r
 			JOIN mailbox_imports i ON i.id = r.import_id
-			WHERE i.organization_id = $1 AND r.status = 'needs_signin' AND lower(r.email) = lower($2)
-			FOR UPDATE OF r
+			JOIN email_accounts ea ON ea.organization_id = i.organization_id AND ea.id = $3 AND lower(ea.email) = lower(r.email)
+			WHERE i.organization_id = $1 AND i.status <> 'cancelled' AND r.status = 'needs_signin' AND lower(r.email) = lower($2)
+			FOR SHARE OF i FOR UPDATE OF r
 		)
 		UPDATE mailbox_import_rows r
-		SET status = 'connected', email_account_id = $3, payload = '', code = '', cause = '', message = '', updated_at = now()
+		SET status = CASE WHEN hit.skip_existing THEN 'skipped' ELSE 'connected' END,
+		    email_account_id = $3, payload = '', cause = '', updated_at = now(),
+		    code = CASE WHEN hit.skip_existing THEN 'already_connected' ELSE '' END,
+		    message = CASE WHEN hit.skip_existing THEN 'Already in this workspace.' ELSE '' END
 		FROM hit, mailbox_imports i
 		WHERE r.import_id = hit.import_id AND r.line = hit.line AND i.id = r.import_id
-		RETURNING r.import_id, i.organization_id, i.created_by, i.on_existing, i.settings, r.line, r.email, r.mail_host, hit.payload`
+		RETURNING r.import_id, i.organization_id, i.created_by, i.on_existing, i.settings, r.line, r.email, r.mail_host,
+		          CASE WHEN hit.skip_existing THEN '' ELSE hit.payload END`
 	rows, err := r.DB.Query(ctx, query, orgID, email, accountID)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
@@ -671,7 +775,7 @@ func (r *mailboxImportRepository) PendingSignins(ctx context.Context, limit int)
 		FROM mailbox_import_rows r
 		JOIN mailbox_imports i ON i.id = r.import_id
 		JOIN email_accounts ea ON ea.organization_id = i.organization_id AND lower(ea.email) = lower(r.email)
-		WHERE r.status = 'needs_signin'
+		WHERE r.status = 'needs_signin' AND i.status <> 'cancelled'
 		LIMIT $1`
 	rows, err := r.DB.Query(ctx, query, limit)
 	if err != nil {
@@ -693,7 +797,7 @@ func (r *mailboxImportRepository) PendingSignins(ctx context.Context, limit int)
 
 func (r *mailboxImportRepository) ParkedRows(ctx context.Context, cause string, limit int) ([]ImportWorkRow, error) {
 	query := `
-		SELECT r.import_id, i.organization_id, i.created_by, r.line, r.email, r.code, r.payload
+		SELECT r.import_id, i.organization_id, i.created_by, r.line, r.email, r.code, r.payload, i.on_existing
 		FROM mailbox_import_rows r
 		JOIN mailbox_imports i ON i.id = r.import_id
 		WHERE r.status = 'needs_signin' AND r.cause = $1 AND r.payload <> '' AND i.status = 'running'
@@ -708,7 +812,7 @@ func (r *mailboxImportRepository) ParkedRows(ctx context.Context, cause string, 
 	var out []ImportWorkRow
 	for rows.Next() {
 		var w ImportWorkRow
-		if err := rows.Scan(&w.ImportID, &w.OrgID, &w.CreatedBy, &w.Line, &w.Email, &w.Code, &w.Payload); err != nil {
+		if err := rows.Scan(&w.ImportID, &w.OrgID, &w.CreatedBy, &w.Line, &w.Email, &w.Code, &w.Payload, &w.OnExisting); err != nil {
 			db.CaptureError(err, query, nil, "scan")
 			return nil, err
 		}

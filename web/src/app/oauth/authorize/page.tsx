@@ -135,9 +135,11 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
     const grantLaunch = !!info?.launch_campaigns?.allowed && launch;
     const nothingToGrant = !grantLaunch && !info?.scopes.length;
     const missingPermissions = info?.requires_all_scopes && info.withheld_scopes.length > 0;
+    const expected = info?.verified && info.client_id === "wmcid_graphkit_workspace" ? params.warmbly_organization_id : undefined;
+    const wrongWorkspace = !!expected && info?.organization_id !== expected;
 
     const approve = async () => {
-        if (!info || submitting || nothingToGrant || missingPermissions) return;
+        if (!info || submitting || nothingToGrant || missingPermissions || wrongWorkspace) return;
         setSubmitting(true);
         try {
             // Name a launch-only approval explicitly.
@@ -243,7 +245,7 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
         );
     }
 
-    const graphKit = info.verified && !info.self_registered && (info.client_id === "wmcid_graphkit" || info.client_id === "wmcid_graphkit_mailboxes");
+    const graphKit = info.verified && !info.self_registered && (info.client_id === "wmcid_graphkit" || info.client_id === "wmcid_graphkit_mailboxes" || info.client_id === "wmcid_graphkit_workspace");
 
     return (
         <article className="grid w-full min-w-0 max-w-[464px] overflow-clip rounded-[18px] border border-slate-900/10 bg-white shadow-[0_12px_32px_-10px_rgba(32,55,72,0.14),0_2px_6px_-2px_rgba(32,55,72,0.06)] [overflow-wrap:anywhere] min-[42rem]:max-w-[858px] min-[42rem]:grid-cols-[39%_minmax(0,1fr)] dark:border-slate-300 dark:bg-[#1a1e25]">
@@ -264,13 +266,27 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
                     </div>
                 )}
 
+                {wrongWorkspace && (
+                    <div className="mb-4 grid gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900" role="alert">
+                        {workspaces.some((org) => org.id === expected) ? (
+                            <>
+                                <p>This link is for another Warmbly workspace.</p>
+                                <button type="button" className="min-h-9 rounded-md border border-amber-300 px-3 text-left font-semibold hover:bg-amber-100" onClick={() => void selectWorkspace(expected)} disabled={submitting}>
+                                    Switch to {workspaces.find((org) => org.id === expected)?.name}
+                                </button>
+                            </>
+                        ) : "Sign in with access to the Warmbly workspace where you started this connection."}
+                    </div>
+                )}
                 <RequestedAccess info={info} graphKit={graphKit} launch={grantLaunch} onLaunchChange={setLaunch} submitting={submitting} />
 
                 {nothingToGrant && !missingPermissions && (
                     <p role="status" className="mt-4 text-[13px] text-slate-600">There are no permissions to authorize without launch access.</p>
                 )}
                 {missingPermissions && (
-                    <p role="alert" className="mt-4 text-[13px] text-amber-800"><bdi>{info.name}</bdi> needs all the listed permissions. Choose another workspace or ask a workspace admin to connect it.</p>
+                    <p role="alert" className="mt-4 text-[13px] text-amber-800">{info.client_id === "wmcid_graphkit_workspace"
+                        ? "Choose an unrestricted workspace administrator who can manage billing and the listed services, or connect campaigns only in GraphKit."
+                        : <><bdi>{info.name}</bdi> needs all the listed permissions. Choose another workspace or ask a workspace admin to connect it.</>}</p>
                 )}
                 <footer className="mt-auto pt-6">
                     <div className="flex gap-2.5 text-sm font-semibold">
@@ -285,7 +301,7 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
                         <button
                             type="button"
                             onClick={approve}
-                            disabled={submitting || nothingToGrant || missingPermissions}
+                            disabled={submitting || nothingToGrant || missingPermissions || wrongWorkspace}
                             className="min-h-11 flex-[1.3] rounded-[9px] bg-[#123d47] px-3 py-2 text-white shadow-xs enabled:hover:bg-[#0b3038] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#afdad5] dark:text-[#10363a] dark:enabled:hover:bg-[#c7e9e5]"
                         >
                             {submitting ? "Authorizing…" : "Authorize"}

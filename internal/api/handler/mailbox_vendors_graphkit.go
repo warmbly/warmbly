@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
@@ -26,7 +27,37 @@ func (h *Handler) StartGraphKitVendorLink(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
-// CompleteGraphKitVendorLink is POST /emails/vendors/graphkit/link/complete: records the linked workspace as a vendor account.
+// PrepareGraphKitVendorLink opens a session for one GraphKit workspace without returning a browser token.
+func (h *Handler) PrepareGraphKitVendorLink(c *gin.Context) {
+	orgID, _, ok := h.vendorsReady(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.WorkspaceID == uuid.Nil {
+		errx.Handle(c, errx.ErrInvalid)
+		return
+	}
+	out, xerr := h.VendorConnService.PrepareGraphKitLink(c.Request.Context(), orgID, req.WorkspaceID)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *Handler) GraphKitVendorLinkProof(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if !h.VendorConnService.GraphKitLinkPrepared(c.Request.Context(), c.Param("digest")) {
+		errx.Handle(c, errx.ErrNotFound)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"prepared": true})
+}
+
+// CompleteGraphKitVendorLink records the linked workspace as a vendor account.
 func (h *Handler) CompleteGraphKitVendorLink(c *gin.Context) {
 	orgID, userID, ok := h.vendorsReady(c)
 	if !ok {

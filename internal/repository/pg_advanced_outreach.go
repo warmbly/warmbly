@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,7 +19,7 @@ import (
 
 type AdvancedOutreachRepository interface {
 	GetOutreachSettings(ctx context.Context, organizationID uuid.UUID) (*models.AdvancedOutreachSettings, error)
-	UpsertOutreachSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, settings *models.AdvancedOutreachSettings) error
+	EditOutreachSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, edit func(*models.AdvancedOutreachSettings) error) error
 
 	GetCampaignAdvancedSettings(ctx context.Context, campaignID uuid.UUID) (*models.CampaignAdvancedSettings, error)
 	UpsertCampaignAdvancedSettings(ctx context.Context, campaignID uuid.UUID, settings *models.AdvancedOutreachSettings) error
@@ -104,7 +105,9 @@ func unmarshalJSON[T any](b []byte, out *T) error {
 	if len(b) == 0 {
 		return nil
 	}
-	return json.Unmarshal(b, out)
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+	return decoder.Decode(out)
 }
 
 func (r *advancedOutreachRepository) GetOutreachSettings(ctx context.Context, organizationID uuid.UUID) (*models.AdvancedOutreachSettings, error) {
@@ -125,19 +128,28 @@ func (r *advancedOutreachRepository) GetOutreachSettings(ctx context.Context, or
 	return &settings, nil
 }
 
-func (r *advancedOutreachRepository) UpsertOutreachSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, settings *models.AdvancedOutreachSettings) error {
-	raw, err := marshalJSON(settings)
-	if err != nil {
+func (r *advancedOutreachRepository) EditOutreachSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, edit func(*models.AdvancedOutreachSettings) error) error {
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		// Serialize even the first two patches to a workspace.
+		if _, err := tx.Exec(ctx, `INSERT INTO outreach_settings (organization_id, settings, updated_by, updated_at)
+			VALUES ($1, '{}', $2, NOW()) ON CONFLICT (organization_id) DO NOTHING`, organizationID, updatedBy); err != nil {
+			return err
+		}
+		var raw []byte
+		if err := tx.QueryRow(ctx, `SELECT settings FROM outreach_settings WHERE organization_id = $1 FOR UPDATE`, organizationID).Scan(&raw); err != nil {
+			return err
+		}
+		current := models.DefaultAdvancedOutreachSettings()
+		if err := unmarshalJSON(raw, &current); err != nil {
+			return err
+		}
+		if err := edit(&current); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE outreach_settings SET settings = $2, updated_by = $3, updated_at = NOW()
+			WHERE organization_id = $1`, organizationID, current, updatedBy)
 		return err
-	}
-	query := `
-		INSERT INTO outreach_settings (organization_id, settings, updated_by, updated_at)
-		VALUES ($1, $2, $3, NOW())
-		ON CONFLICT (organization_id)
-		DO UPDATE SET settings = EXCLUDED.settings, updated_by = EXCLUDED.updated_by, updated_at = NOW()
-	`
-	_, err = resultDB(ctx, r.db).Exec(ctx, query, organizationID, raw, updatedBy)
-	return err
+	})
 }
 
 func (r *advancedOutreachRepository) GetCampaignAdvancedSettings(ctx context.Context, campaignID uuid.UUID) (*models.CampaignAdvancedSettings, error) {
@@ -773,7 +785,7 @@ func (r *advancedOutreachRepository) GetDeliverabilityDashboard(ctx context.Cont
 		FROM placement_results pr JOIN placement_tests pt ON pt.id = pr.test_id
 		WHERE pt.organization_id = $1 AND pr.detected_at >= $2 AND pr.detected_at <= $3
 		  AND pr.folder IN ('inbox', 'promotions', 'other', 'spam', 'missing')
-		  AND pt.origin <> 'remote'
+		  AND pt.origin <> 'remote' AND pt.panel <> 'managed'
 		GROUP BY pr.provider, pr.folder`
 	if rows, perr := resultDB(ctx, r.db).Query(ctx, placementQuery, organizationID, from, to); perr == nil {
 		for rows.Next() {

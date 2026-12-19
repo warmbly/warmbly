@@ -1,11 +1,14 @@
 // The Premium pool: the paid warmup tier above the Regular pool every paid plan includes.
 
 export interface PremiumPoolSizeOffer {
+    /** Send this value back as size, including for Unlimited. */
     mailboxes: number;
+    unlimited: boolean;
     monthly_cents: number;
     yearly_cents: number;
-    /** What this workspace pays per its interval after its plan's included size; 0 for included sizes. */
+    /** What this workspace pays per interval after any plan discount. */
     charge_cents: number;
+    business_discount: boolean;
     included: boolean;
 }
 
@@ -17,17 +20,17 @@ export default interface PremiumPoolStatus {
     reason?: string;
     size: number;
     included: number;
-    /** Slots the workspace holds: the larger of size and included. */
+    /** Use unlimited to decide whether to display a count. */
     effective: number;
+    unlimited: boolean;
+    /** Recurring add-on price for this plan, even for a retired size. */
+    current_charge_cents: number;
     admitted: number;
     qualifying: number;
     yearly: boolean;
-    /** The most slots one workspace may hold at the tier's current size. */
+    /** Zero for Unlimited. */
     share_cap: number;
     sizes: PremiumPoolSizeOffer[];
-    /** Size step above the last listed size. */
-    block: number;
-    block_cents: number;
     swept_at?: string;
 }
 

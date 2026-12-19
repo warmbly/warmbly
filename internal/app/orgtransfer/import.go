@@ -269,6 +269,14 @@ func (s *service) importTable(
 		return 0, []string{fmt.Sprintf(
 			"This instance has no %s table, so those %d rows were skipped.", t.Name, mt.Rows)}, nil
 	}
+	if t.Name == "mailbox_vendor_connections" && ic.rules != nil {
+		err = tx.QueryRow(ctx, `SELECT id::text FROM mailbox_vendor_connections
+			WHERE organization_id=$1 AND vendor='graphkit' AND status='active'
+			ORDER BY created_at,id LIMIT 1`, orgID).Scan(&ic.rules.graphKitLink)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, fmt.Errorf("check destination GraphKit link: %w", err)
+		}
+	}
 
 	// Only columns that exist on both sides and can actually be written. This
 	// is what lets an archive from a different release still apply, and it is

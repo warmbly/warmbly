@@ -73,7 +73,7 @@ type TasksService interface {
 	// SetAI wires the LLM provider + credit ledger the campaign "switch" sequence
 	// steps run over (mirrors integration.Service.SetAI). Nil provider leaves
 	// AI steps returning a clean "not available".
-	SetAI(p generation.Provider, c credits.CreditService)
+	SetAI(p generation.Provider, c credits.CreditService, orgs generation.WorkspaceReader)
 
 	// SetAISearch wires the optional web-search backend the switch step's
 	// web-search capability uses (nil = capability silently unavailable).
@@ -177,6 +177,7 @@ type tasksService struct {
 
 	// aiProvider + aiCredits back the campaign "switch" sequence step (SetAI).
 	aiProvider generation.Provider
+	aiOrgs     generation.WorkspaceReader
 	aiCredits  credits.CreditService
 	aiSearch   generation.SearchClient
 	// aiTools sources the web tools research-mode AI variables run a bounded
@@ -286,7 +287,8 @@ func NewService(
 }
 
 // SetAI wires the LLM provider + credit ledger for campaign "switch" steps.
-func (s *tasksService) SetAI(p generation.Provider, c credits.CreditService) {
+func (s *tasksService) SetAI(p generation.Provider, c credits.CreditService, orgs generation.WorkspaceReader) {
+	s.aiOrgs = orgs
 	s.aiProvider = p
 	s.aiCredits = c
 }

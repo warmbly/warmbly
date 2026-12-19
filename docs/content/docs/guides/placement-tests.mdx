@@ -1,9 +1,44 @@
 ---
 title: "Inbox placement tests"
-description: "Send a campaign step or a template from one of your mailboxes, or from a whole fleet at once, to seed inboxes at the major providers, and see where each copy landed."
+description: "Check first conversations from warmup automatically, or send a reviewed email to a managed network or dedicated seed panel."
 ---
 
-A placement test sends a copy of your email from one of your real mailboxes to seed inboxes at different providers. It then shows where each copy landed: the primary inbox, a Gmail tab, spam, or nowhere at all.
+Warmbly shows where your first warmup messages landed and lets you test specific copy on demand. **Placement tests → Automatic insights** uses mail already sent. **New test** sends real email.
+
+## Automatic insights
+
+Choose a period to see the first folder recorded for new warmup conversations, grouped by the receiving provider. You can also see this breakdown on **Deliverability** and in a mailbox’s **Placement** tab. Days are UTC.
+
+The check is specific to the two connected mailboxes, in both directions. If Mia already warms up with Jo, she can still be a first recipient for Sam. Once either Sam or Mia has sent to the other through warmup or the managed network, another opener between those two does not qualify. Replies never qualify. Another mailbox in the same business has its own history.
+
+Warmbly uses retained warmup and managed test records, including exchanges before the selected period. It does not search personal correspondence or campaign histories. Records that have expired, a disconnected account and mail sent outside these features can leave gaps. Linked Cloud summaries cannot establish a local mailbox pair.
+
+Each qualifying submission counts once. **Inbox**, **Tabs** and **Spam** use the original observation, before any warmup action. **Other** includes archived messages, custom folders and unknown classifications. **Unobserved** means Warmbly has no matching receipt. A later receipt can update this breakdown. These observations add no sends or charges.
+
+## Managed network
+
+On the hosted service, **New test** checks the selected sender and suggests **Managed network** when available. One test sends a separate plain-text email to four recipients at each provider you choose. Each recipient is a first conversation for this sender under the rule above. All recipients are active customer mailboxes in different workspaces and on different domains.
+
+| Receiving providers | Emails from one sender | Time to send at the default pace |
+|---------------------|------------------------|-----------------------------------|
+| Google Workspace | 4 | About 32 minutes |
+| Microsoft 365 | 4 | About 32 minutes |
+| Both | 8, four per provider | About 75 minutes |
+
+1. Choose a connected Google or Microsoft sender with passing domain authentication, active warmup and diagnostic sending enabled in the paid Regular pool. The workspace needs a plan that allows placement sending.
+2. Under **Send to**, choose Google Workspace, Microsoft 365 or both. If the sender can only reach one provider at a time, choose one of the available options.
+3. Write a message or start with a plain-text copy of a saved campaign step. Edit the exact subject and body. Editing here leaves the saved step unchanged. Use up to 120 characters for the subject and 1,500 for the body.
+4. Remove links, placeholders, private details and contact information. Other customers can read this email and see your sending identity. Warmbly adds no tracking, contact personalization, attachments, signature or campaign footer. Use a new subject in normal case. The copy check also flags reply or forward prefixes, repeated punctuation, long numbers and combinations of promotional terms.
+5. Choose the pace. **One by one** starts with a 10-minute gap. You can set it to any whole number from 5 to 60 minutes. Warmbly adds 20 to 60 seconds between sends on top of that gap. **Quick** schedules separate sends a few seconds apart. Mailbox limits and worker availability can delay either pace.
+6. Review the sender, message and estimate, then choose **Send 4 emails** or **Send 8 emails**. Every copy counts toward mailbox sending limits. Either choice uses one included managed test per sending workspace every seven days. Stopping a test before any copy starts releases its allowance.
+
+Warmbly checks availability again before sending. While a copy is pending, warmup skips that pair of mailboxes in both directions. Each mailbox can still warm up with other partners. If there are too few eligible recipients or too little capacity, choose a different sender, wait or pick another panel. Warmbly never fills a shortfall with repeat recipients or changes the audience on your behalf. Managed tests run individually. Batches, monitors and tracking comparisons use dedicated panels.
+
+Results appear together as soon as all observations arrive or the collection window closes, up to 30 minutes after the last send. Each selected provider needs four confirmed submissions. If a copy fails or is cancelled, Warmbly stops the remaining queued sends and withholds the provider breakdown. Cancelling the test also withholds the report. **Unobserved** means a confirmed copy had no matching receipt by the deadline. The report shows provider totals only. Your own provider may still show the recipient addresses in Sent or delivery notices.
+
+### Receiving a managed test
+
+Eligible Regular pool mailboxes participate automatically through the existing **Allow receiving tests and automated mailbox actions** setting. Each receiving mailbox can take one managed copy every seven days. The message stays where the provider put it. Warmbly requests no reads, replies, stars or spam rescue for managed tests. To stop receiving them, turn off diagnostic receiving and save, pause warmup or stop participation. A message already handed to the provider cannot be recalled.
 
 ## Run a placement test
 
@@ -29,13 +64,13 @@ Pick a campaign step to test, or write a subject and body for an ad-hoc template
 
 <Step>
 
-Choose a pace: **Spaced** (the default, around 20 minutes for 20 seeds) or **Quick** (under 3 minutes).
+Review the plain text, providers and pace for a managed test. On a dedicated panel, choose tracking and either **Spaced** or **Quick** sending.
 
 </Step>
 
 <Step>
 
-Watch the results appear on the test as each seed syncs its copy.
+Start the test. Managed tests show the provider report when complete. Dedicated panels show each copy as it is classified.
 
 </Step>
 
@@ -44,7 +79,7 @@ Watch the results appear on the test as each seed syncs its copy.
 ## Good to know
 
 - Every copy is a real send, charged to the sending mailbox's daily campaign limit.
-- A copy not seen within 120 minutes of being sent is marked never arrived.
+- Managed tests collect results for up to 30 minutes after the last send. Dedicated panels allow 120 minutes per copy, plus another 30 minutes for sync on the linked Cloud panel.
 - On the hosted product, a paid plan gets `40` free tests a month on the shared panel by default, then `$0.50` per test from the workspace balance at the default prices. A trial gets `3`.
 - The [Partnership plan](./partnership.mdx) can run tests too, with the same free tests as a paid plan. It has no balance to pay for more, so past them a test waits for the next month.
 - Tests on your own seed inboxes are never counted and never cost anything.
@@ -56,7 +91,7 @@ Watch the results appear on the test as each seed syncs its copy.
 
 Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
-A placement test answers one question before your prospects do: when this mailbox sends this email, where does it land? Warmbly sends a copy from a real mailbox of yours to a panel of seed inboxes spread across providers, then reads each seed's mail to see whether the copy reached the primary inbox, a Gmail tab, spam, or nowhere at all.
+A placement test measures the selected sender and message at a particular group of receiving mailboxes. Filters and past correspondence can differ for actual recipients.
 
 Tests live under **Placement tests** in the dashboard. Reading results needs the **View analytics** permission, and starting or cancelling a test needs **Send campaigns**, because a test sends real mail from a real mailbox.
 
@@ -66,19 +101,20 @@ Tests live under **Placement tests** in the dashboard. Reading results needs the
 
 ## What a test measures
 
-Every copy gets one of these verdicts:
+Dedicated panels show each copy separately. The managed network groups these observations by provider.
 
 | Verdict | Meaning |
 |---------|---------|
 | Inbox | The primary inbox |
-| Promotions | Gmail's Promotions tab, which is where cold mail goes to be ignored |
+| Promotions | Gmail’s Promotions tab |
 | Other tab | Another Gmail tab: Updates, Social or Forums |
 | Spam | The spam or junk folder |
-| Never arrived | The copy left your mailbox but was not seen in the seed within 120 minutes of being sent |
+| Other or unknown folder | A copy observed in an archive, custom folder or folder Warmbly could not classify |
+| Unobserved | Warmbly had no matching receipt when the observation window closed |
 | Failed | The copy never left your mailbox, for example because its worker was offline |
 | Cancelled | The test was cancelled before this copy was sent |
 
-The rates are shares of the copies that were **delivered**, meaning every copy that left the sender and got a verdict: inbox, both kinds of tab, spam and never arrived. Failed and cancelled copies are not in the denominator, because they say nothing about the receiving side. The inbox rate counts the primary inbox only, so a copy in Promotions counts against it.
+The historical rates use the sum of inbox, tabs, spam and unobserved copies. The primary inbox rate counts only inbox copies in its numerator. The managed report shows the number of copies in each category, with both kinds of tab grouped together.
 
 Results are broken down by provider family: Gmail, Google Workspace, Outlook.com, Microsoft 365, Yahoo Mail, iCloud, Zoho and the rest. Gmail and Google Workspace are kept apart, as are Outlook.com and Microsoft 365, because the consumer and business services filter differently and an email can do well at one and badly at the other.
 
@@ -88,7 +124,9 @@ Results are broken down by provider family: Gmail, Google Workspace, Outlook.com
 
 ## How a test runs
 
-### The copy is the one your campaign sends
+### Campaign rendering on dedicated panels
+
+The details below describe the shared, workspace and linked Cloud panels. The [managed network](#managed-network) sends only the reviewed plain text.
 
 Each copy is rendered the way a campaign send is, in the same order: merge fields and spintax for a sample lead, AI blocks for that lead, form links, the mailbox's signature, UTM tags, the open pixel and wrapped links when tracking is on (signature links included), then the opt-out line, the `List-Unsubscribe` header and attachments. What a test leaves out is what only a real conversation has: threading into an earlier message, the A/B variant choice, and the campaign's CC and BCC.
 
@@ -100,22 +138,22 @@ The test also runs the same [content check](./campaigns.mdx#content-checks) the 
 
 ### Sent one at a time from the real mailbox
 
-Copies go out one by one, each as its own send from the mailbox you chose, through the worker that mailbox normally sends from, and alternate between providers so no single provider sees a burst. How far apart they go is the test's pace:
+Copies go out one by one, each as its own send from the mailbox you chose, through the worker that mailbox normally sends from, and alternate between providers so no single provider sees a burst. On dedicated panels, the pace determines the gap.
 
 | Pace | Gap between copies | A 20-seed test sends in |
 |------|--------------------|-------------------------|
 | **Spaced** (default) | About 60 seconds, the way a campaign sends | Around 20 minutes |
 | **Quick** | About 8 seconds | Under 3 minutes |
 
-Both vary each gap by up to a third either way, and the operator can change the spaced gap; a quick test uses the smaller of the two. Quick is for when you want an answer now, for example after fixing a DNS record. Results appear as each seed syncs the copy, usually within minutes of it being sent. Scheduled tests from a [monitor](#campaign-placement-monitors) always run spaced.
+The actual gap on a dedicated panel can vary by up to a third. The operator can change the spaced gap. Scheduled tests from a [monitor](#campaign-placement-monitors) always run spaced. [Managed tests](#managed-network) have their own adjustable gap.
 
-The sending mailbox's own copy of each probe is kept out of your unibox.
+Warmbly keeps recognized sent copies and delivery reports about managed tests out of your Unibox. Your mail provider may still show them.
 
 ### Found in the seed's mail
 
-Seed inboxes are ordinary connected mailboxes that Warmbly syncs. As a seed's mail comes in, each copy is matched by its Message-ID and the folder and Gmail labels it arrived with become its verdict. Results appear on the test live, one copy at a time, for everyone looking at it.
+Warmbly matches an arriving copy by its Message-ID and records the first folder and category it observes. Dedicated panels show individual results as each mailbox syncs. A managed test releases only the full provider breakdown once the test finishes.
 
-A copy not seen within 120 minutes of being sent is marked **never arrived**. Copies on Warmbly Cloud's panel get half an hour more, because their verdict travels back from the cloud. A test finishes when every copy has a verdict. A test in which no copy was delivered at all ends as **failed**, with the reason.
+On dedicated panels, a copy without a matching observation within 120 minutes of sending is **unobserved**. Warmbly Cloud’s linked panel allows another 30 minutes for sync. A dedicated test fails if no copy was submitted. A managed report requires all four or eight submissions and allows up to 30 minutes for observations after the last send.
 
 </Fold>
 
@@ -127,15 +165,16 @@ A test runs against one panel of seed inboxes:
 
 | Panel | Whose seeds | Available |
 |-------|-------------|-----------|
+| **Managed network** | Eligible paid Regular pool participants (`managed` in the API) | Individual hosted tests when the selected sender has a full set of first conversations available |
 | **Shared panel** | The panel the instance operator runs for every workspace (`instance` in the API). On the hosted product this is Warmbly's own | Whenever the operator has put seed inboxes on it. On a self-hosted instance, an administrator adds them from the admin panel |
 | **Your seed inboxes** | Mailboxes of your own workspace that you marked as seeds (`workspace` in the API) | Once you mark at least one |
 | **Warmbly Cloud panel** | Warmbly Cloud's panel (`cloud` in the API) | Only on a self-hosted instance [linked to Warmbly Cloud](./warmbly-cloud.mdx#placement-tests-on-warmbly-clouds-seed-panel) |
 
-The page shows each panel's seed count and its mix of providers, and says why a panel is unavailable when it is.
+The page shows the number of seeds and the provider mix on each dedicated panel. The managed network shows whether the selected sender can run a full test. It keeps the pool size and mailbox identities private.
 
 Addresses on the instance and Warmbly Cloud panels are shown masked (`a***@gmail.com`), so a shared panel cannot be listed and added to a sender's allowlist. Your own seed inboxes are shown in full.
 
-Each test uses up to 20 seeds by default (the operator can change this). They are picked round-robin across provider families, so even a small test covers every provider the panel has. Two kinds of seed are always skipped:
+Dedicated panels select up to 20 seeds by default. The operator can change this limit. Warmbly rotates through provider families and skips two kinds of seed.
 
 - **Seeds on the sender's own domain.** Mail between two mailboxes in the same tenant skips most of the filtering a test is there to observe, so a seed at `acme.com` never receives a test sent from `sales@acme.com`.
 - **The sending mailbox itself.**
@@ -180,6 +219,8 @@ A mailbox on the instance panel cannot also be one of your seeds, and a mailbox 
 
 ## Starting a test
 
+For [managed tests](#managed-network), review the plain text directly. The following options apply to dedicated panels.
+
 A test needs a sending mailbox, a panel, and a copy to send. The sending mailbox has to be connected and active, and cannot itself be a seed inbox.
 
 - **Test a campaign step** by choosing the campaign and the step. The step's subject and body are filled in, and the campaign's opt-out line, tracking and attachments apply. Pick a contact if you want the merge fields and AI blocks rendered for someone other than the campaign's first lead.
@@ -203,6 +244,8 @@ A comparison sends each seed both versions back to back, in a random order per s
 <Fold>
 
 ## What a test costs
+
+The hosted managed test has its own weekly allowance. It does not spend the monthly shared panel allowance or workspace balance.
 
 **Every copy is a send from the sending mailbox.** It is charged to the mailbox's daily campaign limit, and the mailbox's campaigns see those sends in their daily budget and in their minimum gap between sends. A test to 20 seeds uses 20 sends of that day; a comparison uses 40. Copies still waiting to go out already hold their place in the day, so a campaign cannot spend them while the test sends. When the mailbox has less left than a full test needs, the test goes to fewer seeds instead; below five seeds per test it is refused with `placement_daily_budget`, because a smaller test is noise. Test from a mailbox with headroom, or before its campaigns run for the day.
 
@@ -333,13 +376,13 @@ The placement tests page shows how much of your connected fleet finished a place
 
 A placement test is a signal, not a verdict. Read it with its limits in mind:
 
-- **Seeds are not your prospects.** A seed inbox has never heard from you, which is what makes it useful, but it also has none of the history a real recipient's mailbox builds up, and providers weigh each recipient's own behaviour heavily.
+- **Filters differ.** A seed inbox can have a different history and different rules from a prospect. Managed tests screen for prior Warmbly exchanges between the two mailboxes. Dedicated seeds can be reused.
 - **Corporate gateways are not covered.** Many business recipients sit behind a security gateway such as Mimecast, Proofpoint or Cisco before their Microsoft 365 or Google Workspace mailbox. A seed shows the provider's own filter, not what a gateway in front of it would do.
 - **One test is noise.** A panel holds a handful of seeds per provider, and filters do not treat every copy of the same email alike. One copy in spam is not a problem; the same provider junking most copies across several tests is.
 - **Compare over several tests and providers.** Test more than one sending mailbox, repeat the test on another day, and look for a pattern: a single provider going bad usually points at authentication or content at that provider, while every provider going bad points at the sender.
-- **Never arrived is its own signal.** A copy can go missing because the provider dropped or delayed it, or because the seed had not synced it yet. One missing copy means little; most copies missing at one provider usually means that provider is refusing or deferring your mail.
+- **Unobserved copies can have several causes.** The provider may have delayed or rejected the message, or the receiving mailbox may still be syncing. Check delivery notices and mailbox health before drawing a conclusion.
 
-Tests also feed the seed placement figures on the [Deliverability](./deliverability.mdx#the-dashboard) page, which roll every test in the window up by provider.
+The [Deliverability](./deliverability.mdx#the-dashboard) seed figures combine dedicated-panel results by provider. Read managed results on the individual test.
 
 </Fold>
 
@@ -370,9 +413,12 @@ Both open the test, or the batch. Change them under **Settings > Notifications**
 | Batches running at once per workspace | `5` |
 | How long a batch retries a deferred mailbox | `7` days from when it started |
 | Tests sending from one mailbox at once | `1` |
-| Seeds per test | up to `20` by default, at most `100` (operator setting). Seeds you chose by hand all get a copy, up to `50` |
+| Managed tests sent | One per workspace every seven days, with four copies per selected provider (Google Workspace, Microsoft 365 or both) |
+| Managed copies received | One per eligible mailbox every seven days |
+| Seeds per dedicated test | up to `20` by default, at most `100` (operator setting). Seeds you chose by hand all get a copy, up to `50` |
 | Your own seed inboxes | `50` per workspace |
-| Time for a copy to arrive | `120` minutes after it was sent |
+| Managed observation window | Up to `30` minutes after the last send |
+| Dedicated observation window | `120` minutes per copy, plus `30` minutes for linked Cloud sync |
 | Monitor interval | `1` to `30` days |
 
 </Fold>
@@ -380,6 +426,8 @@ Both open the test, or the batch. Change them under **Settings > Notifications**
 <Fold>
 
 ## Moving a workspace
+
+Managed tests travel as history with anonymous provider outcomes for completed full samples. Private routing, unsent work and the raw records behind automatic first conversations stay on the original instance.
 
 Placement tests and their results travel in a [workspace export](./workspace-export-import.mdx) as a record, under Delivery events (without what a paid test cost, since the balance does not travel), and so do placement batches with their mailboxes and results. A batch still running when it is exported arrives cancelled, so the destination never starts sending it. Campaign placement monitors travel with the campaigns. Which mailboxes are seed inboxes does not travel, so mark them again on the destination. A test that is still sending leaves its unsent copies behind.
 

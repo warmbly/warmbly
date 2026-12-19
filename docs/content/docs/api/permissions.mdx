@@ -1,6 +1,6 @@
 ---
 title: Permissions reference
-description: Complete reference for the 31 workspace and 5 agency API permissions available in Warmbly.
+description: Complete reference for the 34 workspace and 5 agency API permissions available in Warmbly.
 ---
 
 Warmbly uses a bitmask system for API permissions. Each permission is one bit in a `uint64`, so a single integer can express any combination of the permissions below.
@@ -16,7 +16,7 @@ These same permissions are the [OAuth](./oauth.mdx) scopes, lowercased: `READ_EM
 | `READ_CONTACTS` | 2 | 4 | read | View contact lists, segments, notes, and activities |
 | `READ_UNIBOX` | 3 | 8 | read | Access unified inbox |
 | `READ_ANALYTICS` | 4 | 16 | read | View analytics and statistics |
-| `WRITE_EMAILS` | 5 | 32 | write | Modify email account settings, and import mailboxes from a saved inbox vendor connection |
+| `WRITE_EMAILS` | 5 | 32 | write | Modify mailbox settings, link GraphKit for mailbox access and import from saved inbox vendors |
 | `WRITE_CAMPAIGNS` | 6 | 64 | write | Create and modify campaigns and sequences |
 | `WRITE_CONTACTS` | 7 | 128 | write | Create and modify contacts, segments, notes, activities |
 | `WRITE_UNIBOX` | 8 | 256 | write | Mark emails as read/unread and send replies |
@@ -49,8 +49,11 @@ These same permissions are the [OAuth](./oauth.mdx) scopes, lowercased: `READ_EM
 | `MANAGE_SOCIAL` | 35 | 34359738368 | write | Connect, configure and remove social accounts, upload voice notes, import leads and reply to conversations |
 | `READ_TEAM` | 36 | 68719476736 | read | View members and roles |
 | `MANAGE_TEAM` | 37 | 137438953472 | write | Invite and remove members, change their roles and access, manage invitations and custom roles |
+| `GRAPHKIT` | 38 | 274877906944 | special | Check a GraphKit connection and, with `AI_AGENT`, run the connecting member's GraphKit tools |
 
 Bits 26 to 29 and bit 31 exist only on [agency API keys](./authentication.mdx#agency-api-keys). A workspace key or OAuth app never holds them, and `POST /api-keys` refuses them as unknown bits.
+
+`GRAPHKIT` lets a member's credential check [GraphKit access](./endpoints.mdx#graphkit-connections). With `AI_AGENT`, it can also [find and run GraphKit tools](./mcp.mdx#work-across-both-apps), including changes, sends and purchases within that member's GraphKit permissions. Only the member who connected the workspaces can use those personal tools. Grant this permission only to a trusted agent. Existing credentials keep their original scopes.
 
 `AI_AGENT` gates the web and playbook tools (`search_web`, `fetch_url`, `load_skill`) on [`/v1/mcp`](./mcp.mdx) and [`/ai/tools`](./agent-tools.mdx); every other tool there checks its own scope. It also gates the [AI skills](./endpoints.mdx#ai-skills) endpoints for keys; creating, editing or deleting a playbook with a key further needs the member who created the key to hold `manage_settings`.
 
@@ -100,7 +103,7 @@ The agency's own endpoints under `/v1/agency/:agencyId`. Only an agency API key 
 | `AGENCY_TRANSFER_AI` | `POST /agency/:agencyId/clients/:orgId/ai-balance` |
 | `AGENCY_MIGRATE` | The `/agency/:agencyId/migrations` routes, which [migrate](../guides/migrate-from-another-tool.mdx#agencies) a source account into client workspaces. Mapping a source workspace to a new client also needs `AGENCY_MANAGE_CLIENTS` |
 
-An agency key never holds `API_KEYS`, `REALTIME_SUBSCRIBE`, `CONNECT_EMAILS` or `MANAGE_TEAM`: it manages no workspace keys or members, opens no realtime socket and takes no mailbox credentials.
+An agency key never holds `API_KEYS`, `REALTIME_SUBSCRIBE`, `CONNECT_EMAILS`, `MANAGE_TEAM` or `GRAPHKIT`. It cannot use personal GraphKit tools.
 
 ## What a role can delegate
 
@@ -120,6 +123,7 @@ An API key or an OAuth grant acts for a member of the workspace, so it never hol
 | `API_KEYS` | `manage_api_keys` |
 | `INTEGRATIONS` | `use_integrations` |
 | `AI_AGENT` | `use_ai` |
+| `GRAPHKIT` | `use_ai` and `use_integrations` |
 | `AI_RESEARCH` | `view_contacts` and `use_ai` |
 | `MANAGE_REPORTS` | `view_analytics` and `manage_campaigns` |
 | `MANAGE_TEAM` | `manage_team` |
@@ -149,22 +153,22 @@ READ_EMAILS | READ_CAMPAIGNS | READ_CONTACTS | READ_UNIBOX | READ_ANALYTICS
 = 90195001375
 ```
 
-### Full access (271723790335)
+### Full access (546601697279)
 
-Every workspace permission, `CONNECT_EMAILS` and `MANAGE_TEAM` included:
+Every workspace permission, `CONNECT_EMAILS`, `MANAGE_TEAM` and `GRAPHKIT` included.
 
 ```
-((1 << 26) - 1) | (1 << 30) | (1 << 32) | (1 << 33) | (1 << 34) | (1 << 35) | (1 << 36) | (1 << 37) = 271723790335
+((1 << 26) - 1) | (1 << 30) | (1 << 32) | (1 << 33) | (1 << 34) | (1 << 35) | (1 << 36) | (1 << 37) | (1 << 38) = 546601697279
 ```
 
-A key created from this preset can hand Warmbly mailbox passwords and change who is in the workspace. Pick the bits by hand for an integration that needs neither.
+A full access key can hand Warmbly mailbox passwords, change workspace membership and use the key creator's linked GraphKit tools. Pick individual scopes when the integration needs less access.
 
 ### Agency key presets
 
 `GET /agency/:agencyId/api-keys/permissions` returns the bits an agency key may hold, grouped as `workspace` and `agency`, with two presets:
 
 - **Read only (90530545695)**: the workspace read set plus `AGENCY_READ` and `AGENCY_READ_USAGE`, `90195001375 | 67108864 | 268435456`.
-- **Full access (137422166015)**: every bit an agency key may hold, which is every workspace bit except `API_KEYS`, `REALTIME_SUBSCRIBE`, `CONNECT_EMAILS` and `MANAGE_TEAM` (134268049407) plus the five agency bits (3154116608).
+- **Full access (137422166015)**: every bit an agency key may hold, which is every workspace bit except `API_KEYS`, `REALTIME_SUBSCRIBE`, `CONNECT_EMAILS`, `MANAGE_TEAM` and `GRAPHKIT` (134268049407) plus the five agency bits (3154116608).
 
 ## Working with bitmasks
 
@@ -204,14 +208,14 @@ function hasPermission(permissions, required) {
   return (p & r) === r;
 }
 
-hasPermission(271723790335, MANAGE_STORE); // true: full access holds it
+hasPermission(546601697279, MANAGE_STORE); // true: full access holds it
 ```
 
 Every value fits in a JSON number exactly (all are below 2^53), so only the arithmetic needs `BigInt`. Python and Go integers have no such limit.
 
 ### Rejecting unknown bits
 
-`POST /api-keys` rejects any request whose `permissions` field has bits outside the known set, so a stale client can't accidentally request a future permission. The current mask of valid bits is `271723790335`. `POST /agency/:agencyId/api-keys` does the same against `137422166015` and answers `400` `invalid_agency_key_permissions`.
+`POST /api-keys` rejects any request whose `permissions` field has bits outside the known set, so a stale client can't accidentally request a future permission. The current mask of valid bits is `546601697279`. `POST /agency/:agencyId/api-keys` does the same against `137422166015` and answers `400` `invalid_agency_key_permissions`.
 
 ## Common permission sets
 
@@ -313,6 +317,7 @@ export const Permissions = {
   // Team (workspace permissions)
   READ_TEAM: 68719476736,
   MANAGE_TEAM: 137438953472,
+  GRAPHKIT: 274877906944,
 } as const;
 ```
 
@@ -366,6 +371,7 @@ class Permissions:
     # Team (workspace permissions)
     READ_TEAM = 68719476736
     MANAGE_TEAM = 137438953472
+    GRAPHKIT = 274877906944
 ```
 
 </Tab>
@@ -418,6 +424,7 @@ const (
     // Team (workspace permissions)
     APIPermReadTeam                             // 68719476736
     APIPermManageTeam                           // 137438953472
+    APIPermGraphKit                             // 274877906944
 )
 ```
 

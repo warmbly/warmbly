@@ -1354,17 +1354,21 @@ const partnerCandidateColumns = `
 
 // WarmupPartnerCandidates includes qualified cross-tier partners, already inbound-capped.
 func (r *warmupRepository) WarmupPartnerCandidates(ctx context.Context, poolType string, senderID uuid.UUID) ([]models.WarmupPartnerCandidate, error) {
-	// Eligibility and the sender's workspace in one round trip.
+	// A pending managed copy reserves this pair in both directions until observation closes.
 	var eligible bool
 	var senderOrg *uuid.UUID
+	var reservedPairs []uuid.UUID
 	err := resultDB(ctx, r.db).QueryRow(ctx, `SELECT EXISTS (
  SELECT 1 FROM warmup_pool_participants wpp
  JOIN warmup_pools wp ON wp.id = wpp.pool_id
  JOIN email_accounts ea ON ea.id = wpp.email_account_id
  WHERE ea.id = $1 AND wp.pool_type = $2
 	 AND wpp.participant_role='sender_receiver' AND `+testSenderSQL+`
-	AND `+poolEligibleSQL+`), (SELECT organization_id FROM email_accounts WHERE id = $1)`, senderID, poolType).
-		Scan(&eligible, &senderOrg)
+	AND `+poolEligibleSQL+`), (SELECT organization_id FROM email_accounts WHERE id = $1),
+	ARRAY(SELECT CASE WHEN m.sender_account_id=$1 THEN m.recipient_account_id ELSE m.sender_account_id END
+	  FROM managed_placement_assignments m JOIN placement_results pr ON pr.id=m.result_id
+	  WHERE (m.sender_account_id=$1 OR m.recipient_account_id=$1) AND pr.folder='pending')`, senderID, poolType).
+		Scan(&eligible, &senderOrg, &reservedPairs)
 	if err != nil || !eligible {
 		return nil, err
 	}
@@ -1431,7 +1435,9 @@ func (r *warmupRepository) WarmupPartnerCandidates(ctx context.Context, poolType
 		return nil, err
 	}
 	// An address that bounced this workspace's warmup is not mailed by it again.
-	cands = slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool { return c.BouncedFrom(senderOrg) })
+	cands = slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool {
+		return c.BouncedFrom(senderOrg) || slices.Contains(reservedPairs, c.ID)
+	})
 	ownForeign := 0
 	for _, c := range cands {
 		if c.Origin == models.WarmupPartnerOwnTier && orgDistinct(c.OrganizationID, senderOrg) {
@@ -2210,6 +2216,8 @@ func (r *warmupRepository) PruneWarmupEventsBefore(ctx context.Context, before t
 		{`DELETE FROM mailbox_owner_activity
 		 WHERE bucket < NOW() - make_interval(days => ` + strconv.Itoa(config.WarmupOwnerActivityKeepDays) + `)`, nil},
 		{`DELETE FROM warmup_received WHERE created_at < $1 AND retired_at IS NOT NULL`, []any{before}},
+		{`DELETE FROM managed_placement_assignments m USING placement_results pr, placement_tests pt
+		 WHERE m.created_at < $1 AND m.result_id=pr.id AND pt.id=pr.test_id AND pt.finished_at IS NOT NULL`, []any{before}},
 		{`DELETE FROM warmup_tokens
 		 WHERE created_at < $1
 		   AND (sent_message_id = '' OR sent_retired_at IS NOT NULL

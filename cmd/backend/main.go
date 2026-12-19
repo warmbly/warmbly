@@ -84,6 +84,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/fleet"
 	"github.com/warmbly/warmbly/internal/app/fleetnode"
 	"github.com/warmbly/warmbly/internal/app/form"
+	"github.com/warmbly/warmbly/internal/app/graphkitworkspace"
 	"github.com/warmbly/warmbly/internal/app/group"
 	"github.com/warmbly/warmbly/internal/app/guardrail"
 	"github.com/warmbly/warmbly/internal/app/hubspot"
@@ -444,6 +445,7 @@ func main() {
 	var leadFinderServiceForHandler *leadfinder.Service
 	var companyEnrichServiceForHandler *companyenrich.Service
 	var socialServiceForHandler *social.Service
+	var graphKitWorkspaceService *graphkitworkspace.Service
 	var clayServiceForHandler *clay.Service
 	var postHogProxyEnabled bool
 
@@ -862,6 +864,11 @@ func main() {
 			log.Printf("AI provider misconfigured, AI features disabled: %v", rerr)
 		} else if provider, perr := generation.NewProvider(cfgAI); perr == nil {
 			aiProvider = provider
+			if wg, ok := provider.(generation.WritingGenerator); ok {
+				writingGenerator = wg
+			} else if cfgAI.AnthropicAPIKey != "" {
+				writingGenerator = generation.NewAnthropicClient(cfgAI)
+			}
 		}
 
 		// Warmup content bank + offline AI generator. The generator rides OpenAI's
@@ -878,14 +885,6 @@ func main() {
 			warmupContentService.WireJudge(typeSafeClient)
 		}
 
-		// Writing assistant generator: the OpenAI-compatible provider implements
-		// WritingGenerator directly; the Anthropic connector delegates writing to
-		// the dedicated Anthropic writing client. Neither configured => nil => 503.
-		if wg, ok := aiProvider.(generation.WritingGenerator); ok {
-			writingGenerator = wg
-		} else if aiProviderName == "anthropic" && aiKey != "" {
-			writingGenerator = generation.NewAnthropicClient(aiKey)
-		}
 		creditRepository = repository.NewCreditRepository(primaryDB)
 		savedCardChargeRepository := repository.NewSavedCardChargeRepository(primaryDB)
 		aiSettingsRepository = repository.NewAISettingsRepository(primaryDB)
@@ -1958,7 +1957,7 @@ func main() {
 		// AI automation nodes (ai_step / ai_switch) run over the same provider +
 		// credit ledger as the rest of the AI layer. Nil provider (no AI_PROVIDER)
 		// leaves the nodes returning a clean "not available".
-		integrationServiceForHandler.SetAI(aiProvider, creditService)
+		integrationServiceForHandler.SetAI(aiProvider, creditService, organizationRepository)
 		// The AI switch's optional web search shares the same pluggable backend as
 		// the campaign switch and dashboard agent.
 		integrationServiceForHandler.SetAISearch(aiSearch)
@@ -2056,9 +2055,7 @@ func main() {
 			organizationRepository, uniboxRepository, skillsService,
 			contactRepostory, aiDraftRepo, streamingPublisher,
 		)
-		if typeSafeClient != nil {
-			inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
-		}
+		inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
 		advancedService.WireInboxAgent(inboxAgentService)
 		// A reply queued on a thread resolves its pending agent draft, whichever path sent it.
 		if aware, ok := emailSendService.(emailsend.ThreadDraftsAware); ok {
@@ -2160,7 +2157,7 @@ func main() {
 		// Campaign "ai" sequence steps run over the same provider + credit
 		// ledger as the automation AI nodes. Nil provider leaves them
 		// returning a clean "not available".
-		tasksService.SetAI(aiProvider, creditService)
+		tasksService.SetAI(aiProvider, creditService, organizationRepository)
 
 		// The Review tab, and the per-lead copies the send path reads.
 		campaignReviewRepository := repository.NewCampaignReviewRepository(primaryDB.Pool)
@@ -2285,13 +2282,18 @@ func main() {
 			storeService.WireSignIns(connectLinkService, repository.NewStoreSignInLinkRepository(primaryDB.Pool))
 			connectLinkService.WirePartnerLinks(storeService.SignInLinks())
 		}
-		// Social accounts ride the store's GraphKit connection; its seats are billed in the store's run.
+		graphKitWorkspaceService = &graphkitworkspace.Service{Publisher: streamingPublisher, Repo: repository.GraphKitWorkspaces{Pool: primaryDB.Pool}, Cipher: cipherService, Cache: cache}
+		if oauthService != nil {
+			oauthService.WireGraphKitRevocation(graphKitWorkspaceService.Revoke)
+		}
 		socialServiceForHandler = social.New(social.Deps{
-			Store: storeService, Repo: repository.NewSocialRepository(primaryDB), Credits: creditService,
+			Workspace: graphKitWorkspaceService,
+			Store:     storeService, Repo: repository.NewSocialRepository(primaryDB), Credits: creditService,
 			Subscriptions: subscriptionRepository, Publisher: streamingPublisher, Contacts: contactService, Cipher: cipherService,
 			Replies: advancedService, Campaigns: campaignService, CampaignLogs: campaignLogRepository,
 		})
 		storeService.WireSocial(socialServiceForHandler)
+		aitools.RegisterGraphKitWorkspaceTools(aiToolRegistry, graphKitWorkspaceService)
 		// Social steps in campaigns: queued by the task handler, scheduled without a mailbox when a campaign has none.
 		if aware, ok := tasksService.(tasks.SocialAware); ok {
 			aware.WireSocial(socialServiceForHandler)
@@ -2351,8 +2353,8 @@ func main() {
 			Cache:     cache,
 			NewClient: sandboxVendors,
 		})
-		// A linked GraphKit workspace is a vendor that runs on the store's GraphKit connection.
 		vendorConnService.WireGraphKit(storeService)
+		vendorConnService.Workspace = graphKitWorkspaceService
 		storeService.WireLinkedMailboxes(vendorConnService)
 		delegationService.WirePurchasedTokens(partner.TokenRouter{Linked: vendorConnService, Fallback: storeService})
 		// A client names its own vendor account on a connect link.
@@ -2431,6 +2433,7 @@ func main() {
 		}
 		go vendorConnService.StartReconnect(ctx)
 		go vendorConnService.StartGraphKitAutoAdd(ctx)
+		go graphKitWorkspaceService.Start(ctx, socialServiceForHandler, vendorConnService)
 		go mailboxImportService.Start(ctx)
 		tasksService.SetAISearch(aiSearch)
 		// Research-mode AI variables run a bounded web-research agent over the
@@ -2840,6 +2843,14 @@ func main() {
 		integrationServiceForHandler.SetCRMModeCheck(crmModes.Mode)
 		webhookServiceForHandler.WireRecordSink(hubspotService.OnEvent)
 		webhookServiceForHandler.WireRecordSink(pipedriveService.OnEvent)
+
+		archiveQueue := repository.NewArchiveQueue(primaryDB.Pool)
+		go jobrun.Loop(ctx, "unibox_thread_updates", 2*time.Second, true, func(ctx context.Context) error {
+			return uniboxRepository.DrainThreadUpdates(ctx, streamingPublisher.PublishThreadUpdate)
+		})
+		go jobrun.Loop(ctx, "unibox_archives", 2*time.Second, true, func(ctx context.Context) error {
+			return archiveQueue.Drain(ctx, webhookServiceForHandler.AdmitArchive, integrationServiceForHandler.RunArchiveAction)
+		})
 		if advancedService != nil {
 			advancedService.WireCRMOutbox(crmModes)
 		}
@@ -2878,6 +2889,7 @@ func main() {
 		placementRepository = repository.NewPlacementRepository(primaryDB)
 		placementDeps := placement.Deps{
 			Repo:      placementRepository,
+			Warmup:    warmupRepository,
 			Emails:    emailRepostory,
 			Campaigns: campaignRepostory,
 			Contacts:  contactRepostory,
@@ -3142,24 +3154,25 @@ func main() {
 		WarmupContentService: warmupContentService,
 
 		// AI writing assistant + credit ledger
-		CreditService:    creditService,
-		BalanceService:   balanceService,
-		StoreService:     storeService,
-		SocialService:    socialServiceForHandler,
-		WritingGenerator: writingGenerator,
-		AIProvider:       aiProvider,
-		TypeSafe:         typeSafeAsker(typeSafeClient),
-		AISearch:         aiSearch,
-		AITools:          aiToolRegistry,
-		AIAgentService:   aiAgentService,
-		SlackService:     slackService,
-		MailPush:         mailPushSettings,
-		MailPushWaker:    mailPushWaker,
-		GmailPush:        mailpush.NewGmailPush(),
-		ResearchService:  researchService,
-		SkillsService:    skillsService,
-		MCPService:       mcpService,
-		AIDraftRepo:      aiDraftRepo,
+		CreditService:            creditService,
+		BalanceService:           balanceService,
+		StoreService:             storeService,
+		SocialService:            socialServiceForHandler,
+		GraphKitWorkspaceService: graphKitWorkspaceService,
+		WritingGenerator:         writingGenerator,
+		AIProvider:               aiProvider,
+		TypeSafe:                 typeSafeAsker(typeSafeClient),
+		AISearch:                 aiSearch,
+		AITools:                  aiToolRegistry,
+		AIAgentService:           aiAgentService,
+		SlackService:             slackService,
+		MailPush:                 mailPushSettings,
+		MailPushWaker:            mailPushWaker,
+		GmailPush:                mailpush.NewGmailPush(),
+		ResearchService:          researchService,
+		SkillsService:            skillsService,
+		MCPService:               mcpService,
+		AIDraftRepo:              aiDraftRepo,
 
 		// Pre-send email verification
 		EmailVerifyService: emailVerifyService,
