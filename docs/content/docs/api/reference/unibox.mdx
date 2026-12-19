@@ -288,6 +288,12 @@ Send `{"thread_ids":["thread-af83b21"],"folder":"archive"}` to file the entire c
 
 Pass `thread_id` for one conversation. Omit it for up to 100 pending drafts, newest first. The response wraps drafts in a `data` array. When the [inbox agent](../../guides/inbox-agent.mdx) skips a reply, the preview in `GET /unibox/thread` can include `ai_draft_skip_reason`. Both reads require `READ_UNIBOX`.
 
+## Approve an agent draft
+
+`POST /unibox/agent-drafts/:id/approve`
+
+Requires `WRITE_UNIBOX` and access to the sending mailbox. An optional `body` replaces the draft text. If scheduling is interrupted after the task is saved, Warmbly cancels that pending task before making the draft retryable. If cancellation cannot be confirmed, `409 draft_send_uncertain` keeps the draft claimed. Check Scheduled and Sent before sending another reply.
+
 ## Mark messages seen
 
 `PATCH /unibox/seen`

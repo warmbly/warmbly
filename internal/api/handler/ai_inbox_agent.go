@@ -131,6 +131,15 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 		// Finish the claim even if the request was cancelled during the send.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
 		defer cancel()
+		if resp != nil && resp.TaskID != uuid.Nil {
+			// A scheduler can accept the task before the caller loses its response.
+			if h.UniboxService == nil || h.UniboxService.CancelScheduled(ctx, *orgID, resp.TaskID, []uuid.UUID{draft.EmailAccountID}) != nil {
+				log.Warn().Str("draft_id", draftID.String()).Str("task_id", resp.TaskID.String()).Msg("inbox agent: send may have started, keeping approval claimed")
+				errx.Handle(c, errx.NewWithIdentifier(errx.Conflict, "draft_send_uncertain",
+					"This reply may already be sending. Check Scheduled and Sent before sending another reply."))
+				return
+			}
+		}
 		thread, rerr := h.AIDraftRepo.RecoverFailedApproval(ctx, *orgID, draftID)
 		if rerr != nil || thread == nil {
 			log.Error().Err(rerr).Str("draft_id", draftID.String()).Msg("inbox agent: failed to recover draft after send failure")

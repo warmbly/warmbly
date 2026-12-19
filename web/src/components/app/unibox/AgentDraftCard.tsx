@@ -6,6 +6,7 @@ import toast from "react-hot-toast/headless";
 import { useFitTextarea } from "@/hooks/useFitTextarea";
 import useAgentDrafts from "@/lib/api/hooks/app/unibox/useAgentDrafts";
 import { approveAgentDraft, discardAgentDraft } from "@/lib/api/client/app/unibox/agentDrafts";
+import type { AppError } from "@/lib/api/client/normalizeError";
 import { useConfirm } from "@/hooks/context/confirm";
 
 // AgentDraftCard surfaces the inbox agent's suggested reply for the open thread,
@@ -53,9 +54,9 @@ export default function AgentDraftCard({ threadId, replying, skipReason }: {
             toast.success("Reply sent");
             refresh();
         },
-        onError: () => {
+        onError: (error: AppError) => {
             // A draft retargeted at a newer message has a new id: reload to show it.
-            toast.error("Could not send the reply");
+            toast.error(error.code === "draft_send_uncertain" ? error.message : "Could not send the reply");
             refresh();
         },
     });
