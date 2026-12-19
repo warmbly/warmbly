@@ -31,6 +31,8 @@ type tickStats struct {
 	aborted bool
 	// answered is set when a full pass reached its end with every request to the server answered.
 	answered bool
+	// unanswered is set when a request to the server failed and the pass went on without it.
+	unanswered bool
 }
 
 func (s *tickStats) laneDenied(lane SyncLane) bool {

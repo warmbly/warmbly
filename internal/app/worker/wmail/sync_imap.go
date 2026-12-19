@@ -279,7 +279,7 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 		}
 	}
 
-	stats.answered = true
+	stats.answered = !stats.unanswered
 	complete = caughtUp && !w.imapRecoveryPending(folders)
 	return nil
 }
@@ -441,6 +441,7 @@ func (w *WMail) imapReconcileSkipped(ctx context.Context, box *models.Mailbox, s
 			nodeevidence.Emit(nodeevidence.SearchSkipped, w.ID, 0, 1)
 			log.Debug().Err(ferr).Str("email_id", w.ID.String()).Str("folder", skipped[i].Name).Msg("sync: search in skipped folder failed")
 			complete = false
+			stats.unanswered = true
 			continue
 		}
 		for id := range found {
