@@ -2005,7 +2005,7 @@ func main() {
 		// leaves Layer 3 disabled (the ambiguous middle resolves to "unknown").
 		if aiProvider != nil {
 			replyclassify.SetModelClassifier(func(ctx context.Context, system, user string) (string, error) {
-				res, err := aiProvider.Complete(ctx, generation.CompletionRequest{System: system, Prompt: user, MaxTokens: 16, Temperature: generation.Deterministic()})
+				res, err := aiProvider.Complete(ctx, generation.CompletionRequest{System: system, Prompt: user, MaxTokens: replyclassify.ModelMaxTokens, Temperature: generation.Deterministic()})
 				if err != nil {
 					return "", err
 				}
