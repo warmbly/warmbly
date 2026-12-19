@@ -29,6 +29,8 @@ type tickStats struct {
 	// aborted is set when the pass must end now: escalation, a control-plane
 	// failure, or cancellation. Every cursor is held where it stands.
 	aborted bool
+	// answered is set when a full pass reached its end with every request to the server answered.
+	answered bool
 }
 
 func (s *tickStats) laneDenied(lane SyncLane) bool {
@@ -145,6 +147,11 @@ func (w *WMail) endTick(ctx context.Context, stats *tickStats, complete bool) {
 	w.mapPage = mapPage{}
 	if stats.deferred > 0 {
 		nodeevidence.Emit(nodeevidence.PolicyDeferred, w.ID, 0, stats.deferred)
+	}
+	// Rides the next report like the completed-pass clock; mail left on budget does not make the server unreachable.
+	if stats.answered && ctx.Err() == nil && !stats.aborted {
+		reached := time.Now()
+		w.tracker.state.ReachedAt = &reached
 	}
 	complete = complete && ctx.Err() == nil && !stats.aborted && stats.deferred == 0 && w.tracker.state.BackfillCursor.GoogleRecovery == nil
 	w.tracker.tickComplete = complete

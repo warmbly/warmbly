@@ -279,6 +279,7 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 		}
 	}
 
+	stats.answered = true
 	complete = caughtUp && !w.imapRecoveryPending(folders)
 	return nil
 }

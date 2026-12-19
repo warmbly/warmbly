@@ -32,6 +32,7 @@ func newSyncTracker(seed *models.SyncState, emit func(models.SyncState) error) *
 	}
 	// A loaded checkpoint is not a completed pass in this worker incarnation.
 	t.state.TransportGeneration = uuid.Nil
+	t.state.ReachedAt = nil
 	if t.state.BackfillStatus == "" {
 		t.state.BackfillStatus = models.SyncBackfillPending
 	}

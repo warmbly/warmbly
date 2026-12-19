@@ -126,6 +126,8 @@ type SyncState struct {
 	LastSyncedAt *time.Time `json:"last_synced_at,omitempty" avro:"last_synced_at"`
 	// ReportedAt is when the worker made the report; a worker stamps each report later than its last, starting from the stored one.
 	ReportedAt *time.Time `json:"reported_at,omitempty" avro:"reported_at"`
+	// ReachedAt ends this worker's last full pass the server answered in full, mail left for later or not; not stored.
+	ReachedAt *time.Time `json:"reached_at,omitempty" avro:"reached_at"`
 }
 
 // Throttle reasons, stable strings the dashboard maps to copy.
