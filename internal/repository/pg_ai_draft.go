@@ -351,7 +351,7 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 		  AND (NOT $3::boolean OR (d.email_account_id = ANY($4::uuid[]) AND d.thread_id <> '' AND (
 			SELECT bool_and(m.email_id = ANY($4)) FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
 			WHERE ea.organization_id = $2
-			  AND (m.thread_id = d.thread_id OR (m.thread_id = '' AND m.id::text = d.thread_id))
+			  AND `+conversationKeySQL("m", "ARRAY[d.thread_id]")+`
 		  )))
 		RETURNING `+aiDraftCols, id, orgID, restricted, allowed), &d)
 	if errors.Is(err, pgx.ErrNoRows) {
