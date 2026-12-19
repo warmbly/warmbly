@@ -328,7 +328,7 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
       (function () {
         var DASHBOARD_HOST = 'app.warmbly.com';
         var UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
-        var PARTNER_CLICK = /^clk_[A-Za-z0-9_-]{1,60}$/;
+        var PARTNER_CLICK = /^[A-Za-z0-9_-]{1,64}$/;
         // Tolt uses ref. Older links may use via with the same key.
         var PARTNER_KEY = /^[A-Za-z0-9._-]{1,255}$/;
 
@@ -398,7 +398,7 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
 
         function partnerClick() {
           var params = new URLSearchParams(location.search);
-          var click = (params.get('wb_click') || '').trim();
+          var click = (params.get('wb_click') || params.get('dub_id') || '').trim();
           return PARTNER_CLICK.test(click) ? click : '';
         }
 
@@ -444,7 +444,7 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
         (function () {
           var params = new URLSearchParams(location.search);
           var key = (params.get('ref') || params.get('via') || '').trim();
-          if (!/^[A-Za-z0-9._-]{1,255}$/.test(key) || /^clk_[A-Za-z0-9_-]{1,60}$/.test(params.get('wb_click') || '')) return;
+          if (!/^[A-Za-z0-9._-]{1,255}$/.test(key) || /^[A-Za-z0-9_-]{1,64}$/.test(params.get('wb_click') || params.get('dub_id') || '')) return;
           window.wbPartnerClick = fetch('https://api.warmbly.com/partner-click', {
             method: 'POST',
             credentials: 'omit',

@@ -1575,7 +1575,7 @@ The two `/integrations/slack/link` routes that take a code do not need a workspa
 
 ## Public
 
-- `POST /partner-click` (unversioned, public, IP rate limited). Only available with the [partner program](../development/configuration.mdx#partner-program) enabled. The Warmbly marketing site sends the `ref` or `via` key as plain text without credentials and receives `{"clickId":"clk_..."}` or `204` if no click was recorded.
+- `POST /partner-click` (unversioned, public, with its own per-IP rate limit). Only available with the [partner program](../development/configuration.mdx#partner-program) enabled. The Warmbly marketing site sends the `ref` or `via` key as plain text without credentials and receives `{"clickId":"clk_..."}` or `204` if no click was recorded.
 
 The dashboard's display-only `POST /v1/dashboard-image` endpoint accepts a session JWT and `{"url":"https://..."}` and returns image bytes. It is not API-key-capable. It reads owned public blobs through the active store, or fetches a public HTTPS image without forwarding browser credentials, cookies or referrer. The read rate limit applies; the body is limited to 16 KiB, the URL to 8,192 characters, the image to 5 MiB, and the request to ten seconds. Non-images, non-public destinations, unsafe redirects and unsupported ports are refused. Nothing is stored or changed, so retries need no idempotency key. Saved and sent emails retain the original URLs.
 

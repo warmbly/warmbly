@@ -1367,21 +1367,20 @@ func (s *stripeService) handleInvoicePaid(ctx context.Context, event *stripe.Eve
 		}
 	}
 
+	// Try both independent, idempotent rewards before asking Stripe to retry either one.
+	var rewardErr *errx.Error
+	if s.referral != nil &&
+		inv.BillingReason == stripe.InvoiceBillingReasonSubscriptionCreate &&
+		inv.AmountPaid > 0 {
+		rewardErr = s.referral.RewardOnFirstInvoice(ctx, sub.OrganizationID, plan.ID, event.ID)
+	}
 	if s.partners != nil && subscriptionID != "" && inv.AmountPaid > 0 && inv.Currency == stripe.CurrencyUSD {
 		if err := s.partnerInvoice(ctx, sub.OrganizationID, subscriptionID, &inv, event.Data.Raw); err != nil {
 			errs.CaptureException(err)
 			return errx.New(errx.Internal, "failed to queue partner invoice")
 		}
 	}
-
-	// Referral reward: only the first invoice of a new subscription, and only
-	// once real money has changed hands (a $0 invoice is not a payment).
-	if s.referral != nil &&
-		inv.BillingReason == stripe.InvoiceBillingReasonSubscriptionCreate &&
-		inv.AmountPaid > 0 {
-		return s.referral.RewardOnFirstInvoice(ctx, sub.OrganizationID, plan.ID, event.ID)
-	}
-	return nil
+	return rewardErr
 }
 
 // handleChargeRefunded claws back a referral reward when an invitee's charge is

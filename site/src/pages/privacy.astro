@@ -79,6 +79,9 @@ const sections = [
   <p>
     If you sign up through that link, we share the click identifier, workspace identifier, and account owner's name and email with Tolt for attribution and fraud checks. For commissions we report the Stripe invoice identifier, payment date, billing interval and eligible base subscription amount. We also report full refunds. Mailboxes, domains, credits and other add-ons do not earn commissions.
   </p>
+  <p>
+    During the transition from Dub, we still send Dub the click and workspace identifiers for signups that began with a Dub click.
+  </p>
   <h3>Product analytics and session replay</h3>
   <p>
     Once you sign in to the dashboard, we measure how you use it under your account: which screens you open, what you click, how fast pages load, any error the app hits and where you are connecting from, together with your account id, email, name and organization. When a dashboard session hits an error, we also record it as a replay: a reconstruction of the screen and your clicks, kept by PostHog for the retention period configured there. Anything typed into a password field, the one-time codes you enter, and the keys, tokens and secrets the dashboard shows you are masked in the browser before anything is sent and never leave your machine. PostHog stores an identifier in your browser for this, in local storage and a cookie, so that your sessions belong to you and not to a stranger.

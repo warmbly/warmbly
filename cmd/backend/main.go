@@ -1194,9 +1194,16 @@ func main() {
 		// Where a signup came from, written onto the new org once it exists.
 		authService.WireAcquisition(organizationRepository)
 
-		partnerProgram = partners.New(cfg.GetSecretOptional(ctx, "TOLT_API_KEY", "tolt/api_key", ""), repository.NewPartnerReferralRepository(primaryDB.Pool))
+		partnerStore := repository.NewPartnerReferralRepository(primaryDB.Pool)
+		partnerProgram = partners.New(cfg.GetSecretOptional(ctx, "TOLT_API_KEY", "tolt/api_key", ""), partnerStore)
+		signups := &partners.Signups{Tolt: partnerProgram, Store: partnerStore, DubKey: cfg.GetSecretOptional(ctx, "DUB_API_KEY", "dub/api_key", "")}
+		if signups.DubKey != "" {
+			go signups.DrainLegacy(ctx)
+		}
+		if partnerProgram != nil || signups.DubKey != "" {
+			authService.WirePartners(signups)
+		}
 		if partnerProgram != nil {
-			authService.WirePartners(partnerProgram)
 			if w, ok := stripeService.(interface {
 				WirePartners(stripe.PartnerAttribution)
 			}); ok {

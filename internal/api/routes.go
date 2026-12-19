@@ -166,7 +166,7 @@ func Run(
 	r.GET("/tls/authorize", h.AuthorizeTLSDomain)
 
 	if h.PartnerProgram != nil {
-		r.POST("/partner-click", m.PublicIPRateLimitMiddleware(), h.PartnerClick)
+		r.POST("/partner-click", m.PartnerClickRateLimitMiddleware(), h.PartnerClick)
 	}
 
 	// PostHog reverse proxy. Content blockers drop requests to posthog.com, so

@@ -28,11 +28,11 @@ type PartnerPayment struct {
 	Refunded       bool
 }
 
-var partnerClickIDPattern = regexp.MustCompile(`^clk_[A-Za-z0-9_-]{1,60}$`)
+var partnerClickIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func NormalizePartnerClickID(v string) string {
 	v = strings.TrimSpace(v)
-	if !partnerClickIDPattern.MatchString(v) {
+	if !partnerClickIDPattern.MatchString(v) || v == "clk_" {
 		return ""
 	}
 	return v

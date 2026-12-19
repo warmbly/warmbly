@@ -40,7 +40,7 @@ type AcquisitionRecorder interface {
 }
 
 // PartnerReferrals records a signup that came through a partner-program link.
-// Satisfied by *partners.Service; wired only when the program is configured.
+// Satisfied by *partners.Signups; wired only when the program is configured.
 type PartnerReferrals interface {
 	RecordSignup(ctx context.Context, orgID uuid.UUID, clickID string, customer partners.Customer)
 }
