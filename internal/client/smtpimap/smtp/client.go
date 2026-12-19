@@ -221,7 +221,7 @@ var headerOrder = []string{
 	"MIME-Version", "Content-Type", "Content-Transfer-Encoding",
 }
 
-// writeHeaders writes headers in headerOrder, then a blank line.
+// writeHeaders writes headers in headerOrder, folded at the line length, then a blank line.
 func writeHeaders(msg *bytes.Buffer, headers map[string]string) {
 	rank := make(map[string]int, len(headerOrder))
 	for i, k := range headerOrder {
@@ -243,7 +243,8 @@ func writeHeaders(msg *bytes.Buffer, headers map[string]string) {
 		return keys[i] < keys[j]
 	})
 	for _, k := range keys {
-		fmt.Fprintf(msg, "%s: %s\r\n", k, headers[k])
+		msg.WriteString(mailhdr.Fold(k, headers[k]))
+		msg.WriteString("\r\n")
 	}
 	fmt.Fprint(msg, "\r\n")
 }
