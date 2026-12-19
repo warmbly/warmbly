@@ -59,7 +59,8 @@ func (h *Handler) PreviewPremiumPool(c *gin.Context) {
 }
 
 type setPremiumPoolRequest struct {
-	Size *int `json:"size" binding:"required"`
+	Size                *int   `json:"size" binding:"required"`
+	ExpectedChargeCents *int64 `json:"expected_charge_cents"`
 }
 
 // SetPremiumPool changes the workspace's Premium pool size and charges for it.
@@ -73,7 +74,7 @@ func (h *Handler) SetPremiumPool(c *gin.Context) {
 		errx.JSON(c, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "size is required."))
 		return
 	}
-	st, xerr := h.PremiumPoolService.SetSize(c.Request.Context(), orgID, *req.Size)
+	st, xerr := h.PremiumPoolService.SetSize(c.Request.Context(), orgID, *req.Size, req.ExpectedChargeCents)
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return

@@ -155,12 +155,17 @@ func (s *stripeService) PreviewPremiumPool(ctx context.Context, orgID uuid.UUID,
 	if xerr != nil {
 		return nil, xerr
 	}
-	item := premiumPoolItemParams(premiumPoolItem(stripeSub), size, chargeCents, yearly)
-	if item == nil {
-		return &PremiumPoolPreview{Currency: "usd"}, nil
+	existing := premiumPoolItem(stripeSub)
+	item := premiumPoolItemParams(existing, size, chargeCents, yearly)
+	// An immediate proration invoice can end today, even when the plan renews later.
+	nextBill := time.Unix(planItem(stripeSub).CurrentPeriodEnd, 0)
+	if item == nil || premiumPoolItemIs(existing, size, chargeCents, yearly) {
+		return &PremiumPoolPreview{Currency: "usd", NextBillingDate: nextBill}, nil
 	}
-	if err := ensurePremiumPoolProduct(); err != nil {
-		return nil, errx.New(errx.Internal, "failed to prepare the Premium pool product")
+	if item.PriceData != nil {
+		if err := ensurePremiumPoolProduct(); err != nil {
+			return nil, errx.New(errx.Internal, "failed to prepare the Premium pool product")
+		}
 	}
 	preview, err := invoice.CreatePreview(&stripe.InvoiceCreatePreviewParams{
 		AutomaticTax: &stripe.InvoiceCreatePreviewAutomaticTaxParams{Enabled: stripe.Bool(false)},
@@ -186,7 +191,7 @@ func (s *stripeService) PreviewPremiumPool(ctx context.Context, orgID uuid.UUID,
 		AmountDueCents:  due,
 		ProrationCents:  proration,
 		Currency:        string(preview.Currency),
-		NextBillingDate: time.Unix(preview.PeriodEnd, 0),
+		NextBillingDate: nextBill,
 	}, nil
 }
 
@@ -320,9 +325,9 @@ func planChangePremiumPool(stripeSub *stripe.Subscription, newPlan *models.Plan,
 		return nil, nil
 	}
 	size := premiumPoolItemSize(existing)
-	charge, ok := models.PremiumPoolCharge(size, newPlan.PremiumPoolIncluded, yearly)
-	if !ok {
-		charge = 0
+	charge, ok := newPlan.ExistingPremiumPoolCharge(size, yearly)
+	if !ok || size == 0 {
+		return nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", "The current Premium pool size could not be priced. Contact support before changing plans.")
 	}
 	if charge > 0 {
 		if err := ensurePremiumPoolProduct(); err != nil {
