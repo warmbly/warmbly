@@ -30,6 +30,7 @@ import (
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/climit"
 	"github.com/warmbly/warmbly/internal/pkg/idlepoll"
 	"github.com/warmbly/warmbly/internal/pkg/safehttp"
 	"github.com/warmbly/warmbly/internal/pkg/whdomain"
@@ -207,13 +208,9 @@ func (s *service) throttled(ctx context.Context, orgID uuid.UUID, eventType mode
 	}
 	bucket := s.now().Unix() / 60
 	key := fmt.Sprintf("wh:disp:%s:%s:%d", orgID, eventType, bucket)
-	n, err := s.cache.Incr(ctx, key).Result()
+	n, err := climit.Limit(ctx, s.cache, key, 2*time.Minute)
 	if err != nil {
 		return false // fail-open
-	}
-	if n == 1 {
-		// First hit in this window — set a short TTL so the key self-expires.
-		s.cache.Expire(ctx, key, 2*time.Minute)
 	}
 	if n > int64(limit) {
 		if n == int64(limit)+1 {
@@ -870,12 +867,9 @@ func (w *DeliveryWorker) rateLimited(ctx context.Context, endpointID uuid.UUID) 
 		return false
 	}
 	key := fmt.Sprintf("wh:rate:%s:%d", endpointID, time.Now().Unix())
-	n, err := w.cache.Incr(ctx, key).Result()
+	n, err := climit.Limit(ctx, w.cache, key, 2*time.Second)
 	if err != nil {
 		return false
-	}
-	if n == 1 {
-		w.cache.Expire(ctx, key, 2*time.Second)
 	}
 	return n > int64(w.ratePerSecond)
 }
