@@ -62,15 +62,31 @@ func (c *zapmail) header(ws, provider string) http.Header {
 	return h
 }
 
-// listWorkspaces pages through GET /v2/workspaces.
+// zapmailWorkspace is one workspace in GET /v2/workspaces.
+type zapmailWorkspace struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// listWorkspaces pages through GET /v2/workspaces. Each page returns the key's current workspace apart,
+// left out of workspaces (https://docs.zapmail.ai/list-workspaces-33940339e0.md), so it is added once.
 func (c *zapmail) listWorkspaces(ctx context.Context) ([]workspace, error) {
 	var out []workspace
+	seen := make(map[string]bool)
+	add := func(w *zapmailWorkspace) {
+		if w != nil && w.ID != "" && !seen[w.ID] {
+			seen[w.ID] = true
+			out = append(out, workspace{ID: w.ID, Name: w.Name})
+		}
+	}
 	for page := 1; page <= maxPages; page++ {
 		var res struct {
 			zapmailEnvelope
-			Data []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
+			Data struct {
+				NextPage         int                `json:"nextPage"`
+				TotalPages       int                `json:"totalPages"`
+				CurrentWorkspace *zapmailWorkspace  `json:"currentWorkspace"`
+				Workspaces       []zapmailWorkspace `json:"workspaces"`
 			} `json:"data"`
 		}
 		q := url.Values{"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(zapmailPageSize)}}
@@ -80,12 +96,12 @@ func (c *zapmail) listWorkspaces(ctx context.Context) ([]workspace, error) {
 		if err := res.err(); err != nil {
 			return nil, err
 		}
-		for _, w := range res.Data {
-			if w.ID != "" {
-				out = append(out, workspace{ID: w.ID, Name: w.Name})
-			}
+		add(res.Data.CurrentWorkspace)
+		for i := range res.Data.Workspaces {
+			add(&res.Data.Workspaces[i])
 		}
-		if len(res.Data) < zapmailPageSize {
+		more := res.Data.TotalPages > page || (res.Data.TotalPages == 0 && res.Data.NextPage > page)
+		if len(res.Data.Workspaces) == 0 || !more {
 			break
 		}
 	}
