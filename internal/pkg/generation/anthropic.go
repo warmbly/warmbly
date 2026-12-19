@@ -106,7 +106,7 @@ func NewAnthropicClient(apiKey string) *AnthropicClient {
 	}
 	return &AnthropicClient{
 		apiKey: apiKey,
-		http:   &http.Client{Timeout: 60 * time.Second},
+		http:   &http.Client{Timeout: 60 * time.Second, Transport: providerTransport},
 	}
 }
 
