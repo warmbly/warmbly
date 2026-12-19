@@ -138,6 +138,10 @@ func (c *Client) syncFolder(ctx context.Context, folder string) error {
 		}
 	}
 	next := c.DeltaLinks[folder]
+	// A stored link is requested only on Graph's own root, like every other continuation; any other starts the folder over.
+	if _, ok := pinnedGraphLink(next); !ok {
+		next = ""
+	}
 
 	if next == "" {
 		if c.OnRecoveryStart != nil {
@@ -168,6 +172,12 @@ func (c *Client) syncFolder(ctx context.Context, folder string) error {
 				continue
 			}
 			return err
+		}
+
+		for _, link := range []string{pg.NextLink, pg.DeltaLink} {
+			if _, ok := pinnedGraphLink(link); link != "" && !ok {
+				return errUnpinnedLink
+			}
 		}
 
 		recovering := next == c.initialDelta(folder) || reset || (c.Recovering != nil && c.Recovering(folder))
@@ -295,7 +305,8 @@ func (c *Client) FetchMessage(ctx context.Context, folder, id string) (*GraphMes
 // received on or after since, newest first, plus the link to the next page
 // ("" when exhausted). next is "" for the first page.
 func (c *Client) ListMessagesSince(ctx context.Context, folder string, since time.Time, next string, top int) ([]*GraphMessage, string, error) {
-	if next == "" {
+	// A stored link is requested only on Graph's own root; any other starts the listing from its first page.
+	if _, ok := pinnedGraphLink(next); !ok {
 		q := url.Values{}
 		q.Set("$filter", "receivedDateTime ge "+since.UTC().Format("2006-01-02T15:04:05Z"))
 		q.Set("$orderby", "receivedDateTime desc")
@@ -306,6 +317,9 @@ func (c *Client) ListMessagesSince(ctx context.Context, folder string, since tim
 	var pg listPage
 	if err := c.doJSON(ctx, "GET", next, nil, &pg); err != nil {
 		return nil, "", err
+	}
+	if _, ok := pinnedGraphLink(pg.NextLink); pg.NextLink != "" && !ok {
+		return nil, "", errUnpinnedLink
 	}
 	out := make([]*GraphMessage, 0, len(pg.Value))
 	for i := range pg.Value {
