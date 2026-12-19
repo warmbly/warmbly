@@ -68874,7 +68874,7 @@
           },
           "days_to_full_cap": {
             "type": "integer",
-            "description": "Clean days until the ceiling reaches the cap."
+            "description": "Clean days until the ceiling reaches the cap: 0 when it arrives today, -1 when no date is known because the ceiling climbs only with confirmed replies."
           },
           "held": {
             "type": "boolean",
