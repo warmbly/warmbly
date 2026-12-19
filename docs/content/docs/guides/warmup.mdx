@@ -141,7 +141,7 @@ A pool is the set of mailboxes that warm each other. Your mailbox exchanges warm
 
 | Pool | Stored as | Who is in it |
 |------|-----------|--------------|
-| Premium pool | `top` | A paid add-on: the workspace's established Google and Microsoft mailboxes that meet a placement bar, up to the number of slots the workspace holds. See [the Premium pool](#the-premium-pool). |
+| Premium pool | `top` | Established Google and Microsoft mailboxes that qualify for the workspace’s [Premium pool](#the-premium-pool), with a fixed number of slots or Unlimited. |
 | Regular pool | `premium` | Every mailbox of a workspace on a paid plan that does not hold a Premium pool slot. The default for paid accounts, isolated from lower-trust traffic. |
 | Free pool | `free` | Mailboxes of workspaces in their free trial or that kept the earlier free plan, and lower-trust mailboxes, kept separate so free traffic does not mix into paid reputation. Other workspaces without a plan do not join it. |
 
@@ -151,7 +151,7 @@ A mailbox belongs to exactly one pool at a time. When its plan changes, or it ta
 
 ### The Premium pool
 
-The Premium pool is a separate pool of established Google and Microsoft mailboxes that meet a placement bar. A workspace buys a size, a number of mailbox slots, on **Settings > Billing**; Business includes 250 and Agency Pro includes 1,000, shared across the agency's client workspaces. Sizes and prices are on [billing](./billing.mdx#premium-pool).
+In **Settings > Billing**, choose [250 slots or Unlimited](./billing.mdx#premium-pool). Unlimited admits every qualifying mailbox in your workspace, including new ones as they qualify. Business includes 250 slots. Agency Pro includes 1,000 shared across the agency’s client workspaces.
 
 Every 15 minutes a sweep fills each workspace's slots with its mailboxes that qualify:
 
@@ -162,7 +162,7 @@ Every 15 minutes a sweep fills each workspace's slots with its mailboxes that qu
 
 A mailbox that holds a slot keeps it until that inbox rate drops below 85%, so a mailbox near the bar does not flip in and out. When more mailboxes qualify than the workspace has slots, they are ranked: mailboxes set to **Prefer** first, then those already in the Premium pool, then the busiest, then the best placed. The rest keep warming in the Regular pool. A mailbox set to **Never** never takes a slot, and setting it leaves its slot at once. The setting is in the mailbox's settings, and through the API as `PATCH /emails/:id/premium-pool` with `preference` set to `auto`, `prefer` or `never`.
 
-No workspace holds more than 250 slots, or 15% of the slots all workspaces together can fill if that is more, at one time, so no single workspace makes up most of the pool. A purchased size above that cap waits until the pool grows.
+Fixed allocations, including agency slots and older paid sizes, can fill up to 250 slots or 15% of all slots that workspaces can fill, whichever is higher, within their allocation. Unlimited has no such cap. The same mailbox health, placement and sending rules apply to both options.
 
 Premium pool mailboxes write to each other. Only when a Premium pool sender has fewer than 40 Premium pool recipients outside its own workspace does it borrow proven Regular pool mailboxes, on the same terms the Regular pool borrows from the free pool (below). A Regular pool mailbox a Premium pool mailbox wrote to in the last 14 days can write back. Free pool mailboxes never reach the Premium pool directly.
 

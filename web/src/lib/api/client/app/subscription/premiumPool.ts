@@ -16,11 +16,11 @@ export async function previewPremiumPool(size: number): Promise<PremiumPoolPrevi
 }
 
 // Needs a fresh sign-in; the client prompts for it and retries, like a plan change.
-export async function setPremiumPoolSize(size: number): Promise<PremiumPoolStatus> {
+export async function setPremiumPoolSize(data: { size: number; expected_charge_cents: number }): Promise<PremiumPoolStatus> {
     return await Request<PremiumPoolStatus>({
         method: "PUT",
         url: `/subscription/premium-pool`,
-        data: { size },
+        data,
         authorization: true,
     });
 }

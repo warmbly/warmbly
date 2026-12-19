@@ -9,15 +9,15 @@ import usePremiumPool, { usePremiumPoolPreview, useSetPremiumPoolSize } from "@/
 import type PremiumPoolStatus from "@/lib/api/models/app/subscription/PremiumPool";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
-import { NumberInput } from "@/components/ui/field";
 import { fmtMoney, fromMinorUnits } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 import { Section } from "../_components/SectionShell";
 
 interface SizeTile {
     mailboxes: number;
-    /** What this workspace pays per its interval for the size, after what its plan includes. */
+    title: string;
     charge: number;
+    standardPrice?: number;
     included: boolean;
 }
 
@@ -28,18 +28,26 @@ function errorMessage(e: AppError): string {
     return buildError(e);
 }
 
-// A size above the last listed one is that size plus whole blocks.
-function priceAbove(st: PremiumPoolStatus, mailboxes: number): number {
-    const top = st.sizes[st.sizes.length - 1];
-    const monthly = top.monthly_cents + Math.round((mailboxes - top.mailboxes) / st.block) * st.block_cents;
-    const includedMonthly = st.sizes.find((s) => s.mailboxes === st.included)?.monthly_cents ?? 0;
-    return Math.max(monthly - includedMonthly, 0) * (st.yearly ? 10 : 1);
+function sizeLabel(mailboxes: number, unlimited: boolean) {
+    return unlimited ? "Unlimited mailboxes" : `${mailboxes.toLocaleString()} slots`;
 }
 
 export default function PremiumPoolCard() {
     const canManageBilling = usePermission("MANAGE_BILLING");
     const pool = usePremiumPool(canManageBilling);
-    if (!canManageBilling || pool.isError) return null;
+    if (!canManageBilling) return null;
+    if (pool.isError) {
+        return (
+            <Section eyebrow="Premium pool">
+                <p className="text-[12px] text-slate-600" role="alert">
+                    Couldn't load Premium pool pricing.{" "}
+                    <button type="button" className="text-sky-700 underline" disabled={pool.isFetching} onClick={() => void pool.refetch()}>
+                        {pool.isFetching ? "Retrying…" : "Try again"}
+                    </button>
+                </p>
+            </Section>
+        );
+    }
     if (pool.isPending) {
         return (
             <Section eyebrow="Premium pool">
@@ -48,46 +56,60 @@ export default function PremiumPoolCard() {
         );
     }
     if (!pool.data.available) return null;
-    return <PremiumPoolBody st={pool.data} />;
+    const st = pool.data;
+    return <PremiumPoolBody key={`${st.size}-${st.included}-${st.yearly}-${st.purchasable}`} st={st} />;
 }
 
 function PremiumPoolBody({ st }: { st: PremiumPoolStatus }) {
     const confirm = useConfirm();
     const setSize = useSetPremiumPoolSize();
-    const top = st.sizes[st.sizes.length - 1];
-    // The tile the workspace is on: what it bought, or what its plan includes.
     const current = st.effective;
     const [picked, setPicked] = React.useState<number | null>(null);
-    const [larger, setLarger] = React.useState(() =>
-        top && current > top.mailboxes ? current : (top?.mailboxes ?? 0) + st.block,
-    );
     const interval = st.yearly ? "year" : "month";
 
     const tiles: SizeTile[] = [
-        ...(st.included === 0 ? [{ mailboxes: 0, charge: 0, included: false }] : []),
-        // An included size below the plan's own is the same slots as the plan's, so it is not offered.
+        {
+            mailboxes: st.included,
+            title: st.included ? sizeLabel(st.included, false) : "No add-on",
+            charge: 0,
+            included: st.included > 0,
+        },
         ...st.sizes
-            .filter((s) => !(s.included && s.mailboxes < st.included))
-            .map((s) => ({ mailboxes: s.mailboxes, charge: s.charge_cents, included: s.included })),
+            .filter((s) => !s.included)
+            .map((s) => ({
+                mailboxes: s.mailboxes,
+                title: sizeLabel(s.mailboxes, s.unlimited),
+                charge: s.charge_cents,
+                standardPrice: s.business_discount ? (st.yearly ? s.yearly_cents : s.monthly_cents) : undefined,
+                included: false,
+            })),
     ];
-    const pickedTile = picked === null ? undefined : tiles.find((t) => t.mailboxes === picked);
-    const pickedCharge = picked === null ? 0 : pickedTile ? pickedTile.charge : priceAbove(st, picked);
-    const pickedIncluded = !!pickedTile?.included;
-    // An included size, or none at all, removes the add-on.
-    const requestSize = picked === null ? null : pickedIncluded ? 0 : picked;
-    const preview = usePremiumPoolPreview(picked !== null && picked !== current ? requestSize : null);
-
-    const pick = (mailboxes: number) => setPicked(mailboxes === current ? null : mailboxes);
+    const retired = !tiles.some((tile) => tile.mailboxes === current);
+    const selection = tiles.find((tile) => tile.mailboxes === picked);
+    const requestSize = selection && st.purchasable ? (selection.included ? 0 : selection.mailboxes) : null;
+    const preview = usePremiumPoolPreview(requestSize);
+    const ready = preview.isSuccess && !preview.isFetching && !setSize.isPending;
+    const price = selection?.charge
+        ? `${usd(selection.charge)} per ${interval}${selection.standardPrice ? " with your Business discount" : ""}`
+        : "No recurring add-on charge";
+    const due = preview.data && fromMinorUnits(preview.data.amount_due_cents, preview.data.currency);
+    const proration = preview.data && fromMinorUnits(preview.data.proration_cents, preview.data.currency);
+    const nextBill = preview.data ? new Date(preview.data.next_billing_date) : null;
+    const immediate = proration && proration < 0
+        ? `$${fmtMoney(-proration)} credit on your next invoice`
+        : due ? `$${fmtMoney(due)} charged now` : "Nothing charged now";
 
     const apply = () => {
-        if (picked === null || requestSize === null) return;
-        const label = picked === 0 ? "no Premium pool" : `${picked.toLocaleString()} Premium pool slots`;
-        const price = pickedIncluded || picked === 0 ? "No Premium pool charge from then on." : `${usd(pickedCharge)} per ${interval} from then on.`;
+        if (!selection || requestSize === null || !ready) return;
+        const change = requestSize === 0
+            ? `Remove the Premium pool add-on?${selection.included ? ` Your plan keeps ${selection.title}.` : ""}`
+            : `Switch the Premium pool to ${selection.title}?`;
+        const warning = retired ? " You can’t switch back to your current size." : "";
         confirm.show(
-            `Switch this workspace to ${label}? The change is prorated on the current invoice. ${price}`,
+            `${change} ${immediate}. ${price}.${warning}`,
             async () => {
                 try {
-                    await toast.promise(setSize.mutateAsync(requestSize), {
+                    await toast.promise(setSize.mutateAsync({ size: requestSize, expected_charge_cents: selection.charge }), {
                         loading: "Updating the Premium pool…",
                         success: "Premium pool updated",
                         error: (e: AppError) => errorMessage(e),
@@ -102,13 +124,10 @@ function PremiumPoolBody({ st }: { st: PremiumPoolStatus }) {
         );
     };
 
-    const due = preview.data ? fromMinorUnits(preview.data.amount_due_cents, preview.data.currency) : null;
-    const nextBill = preview.data ? new Date(preview.data.next_billing_date) : null;
-
     return (
         <Section
             eyebrow="Premium pool"
-            description="A warmup tier above the Regular pool. Your mailboxes that qualify take its slots; the rest keep warming in the Regular pool."
+            description="Unlimited covers every qualifying mailbox. Mailboxes that don’t qualify keep warming in the Regular pool."
         >
             <div className="rounded-lg border border-slate-200 overflow-hidden">
                 <div className="px-4 py-4 flex flex-wrap items-start gap-4 bg-gradient-to-b from-slate-50/60 to-white">
@@ -117,87 +136,76 @@ function PremiumPoolBody({ st }: { st: PremiumPoolStatus }) {
                     </div>
                     <div className="min-w-0 flex-1 basis-[220px]">
                         <div className="text-[15px] font-semibold text-slate-900 tracking-tight">
-                            {current > 0 ? `${current.toLocaleString()} slots` : "No slots"}
+                            {current > 0 ? sizeLabel(current, st.unlimited) : "No slots"}
                         </div>
                         <p className="text-[12px] text-slate-500 mt-1 leading-relaxed max-w-md">
-                            {st.qualifying.toLocaleString()} of your mailboxes {st.qualifying === 1 ? "qualifies" : "qualify"},{" "}
-                            {st.admitted.toLocaleString()} {st.admitted === 1 ? "holds" : "hold"} a slot.
+                            {st.qualifying.toLocaleString()} {st.qualifying === 1 ? "mailbox qualifies" : "mailboxes qualify"}.
                             {st.swept_at ? ` Last filled ${new Date(st.swept_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` : ""}
                         </p>
                     </div>
-                    <div className="flex flex-wrap gap-x-6 gap-y-2 shrink-0">
+                    <div className="flex flex-wrap gap-x-6 gap-y-2">
+                        {st.current_charge_cents > 0 && (
+                            <Stat label="Current rate" value={usd(st.current_charge_cents)} sub={`per ${interval}`} />
+                        )}
                         <Stat label="Included" value={st.included > 0 ? st.included.toLocaleString() : "None"} sub="with your plan" />
-                        <Stat label="Bought" value={st.size > st.included ? st.size.toLocaleString() : "None"} sub={`billed per ${interval}`} />
-                        <Stat label="In use" value={`${st.admitted.toLocaleString()} / ${current.toLocaleString()}`} sub="slots held" />
+                        <Stat label="In use" value={st.admitted.toLocaleString()} sub="slots held" />
                     </div>
                 </div>
 
-                {st.share_cap > 0 && current > st.share_cap && (
+                {!st.unlimited && st.share_cap > 0 && current > st.share_cap && (
                     <div className="px-4 py-2.5 border-t border-slate-200 bg-amber-50/60 text-[11.5px] text-amber-900 leading-relaxed">
                         While the Premium pool is its current size, one workspace holds at most {st.share_cap.toLocaleString()} slots at a time. Slots above that fill as the pool grows.
                     </div>
                 )}
 
                 <div className="px-4 py-4 border-t border-slate-200 space-y-3">
-                    <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Size</div>
-                    {!st.purchasable && st.reason && (
-                        <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11.5px] text-slate-600 leading-relaxed">{st.reason}</p>
-                    )}
-                    <div role="radiogroup" aria-label="Premium pool size" className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-1.5">
-                        {tiles.map((t) => (
-                            <SizeButton
-                                key={t.mailboxes}
-                                title={t.mailboxes === 0 ? "None" : `${t.mailboxes.toLocaleString()} slots`}
-                                price={t.included ? "Included in your plan" : t.mailboxes === 0 ? "No charge" : `${usd(t.charge)} / ${interval}`}
-                                current={t.mailboxes === current}
-                                selected={(picked ?? current) === t.mailboxes}
-                                disabled={!st.purchasable || setSize.isPending}
-                                onClick={() => pick(t.mailboxes)}
-                            />
-                        ))}
-                        {top && (
+                    {!st.purchasable ? (
+                        <p className="text-[12px] text-slate-600 leading-relaxed">{st.reason}</p>
+                    ) : (
+                        <>
+                            {retired && (
+                                <p className="text-[12px] text-amber-900 leading-relaxed">
+                                    You can keep your current size and rate. If you change or remove the add-on, you can’t switch back to this size.
+                                </p>
+                            )}
                             <div
-                                className={cn(
-                                    "rounded-md border px-3 py-2 flex flex-col gap-1.5",
-                                    (picked ?? current) > top.mailboxes ? "border-sky-300 bg-sky-50" : "border-slate-200 bg-white",
-                                )}
+                                role="group"
+                                aria-label="Premium pool size"
+                                className="grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(160px,1fr))]"
                             >
-                                <span className="text-[12px] font-medium text-slate-700">Larger</span>
-                                <NumberInput
-                                    value={larger}
-                                    min={top.mailboxes + st.block}
-                                    step={st.block}
-                                    disabled={!st.purchasable || setSize.isPending}
-                                    onChange={(n) => setLarger(n)}
-                                    onCommit={(n) => {
-                                        const blocks = Math.max(1, Math.round((n - top.mailboxes) / st.block));
-                                        const size = top.mailboxes + blocks * st.block;
-                                        setLarger(size);
-                                        pick(size);
-                                    }}
-                                    className="h-7"
-                                />
-                                <span className="text-[11px] text-slate-400 tabular-nums">
-                                    {usd(priceAbove(st, top.mailboxes + Math.max(1, Math.round((larger - top.mailboxes) / st.block)) * st.block))} / {interval}
-                                </span>
+                                {tiles.map((tile) => (
+                                    <SizeButton
+                                        key={tile.mailboxes}
+                                        title={tile.title}
+                                        price={tile.included ? "Included in your plan" : tile.charge ? `${usd(tile.charge)} / ${interval}` : "No charge"}
+                                        standardPrice={tile.standardPrice}
+                                        savings={tile.standardPrice && tile.standardPrice - tile.charge}
+                                        current={tile.mailboxes === current}
+                                        selected={(picked ?? current) === tile.mailboxes}
+                                        disabled={setSize.isPending}
+                                        onClick={() => setPicked(tile.mailboxes === current ? null : tile.mailboxes)}
+                                    />
+                                ))}
                             </div>
-                        )}
-                    </div>
+                        </>
+                    )}
 
-                    {picked !== null && (
+                    {requestSize !== null && (
                         <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 flex flex-wrap items-center gap-3">
-                            <div className="min-w-0 flex-1 text-[11.5px] leading-snug">
-                                <div className="text-slate-700 font-medium tabular-nums">
-                                    {pickedIncluded || picked === 0 ? "No Premium pool charge" : `${usd(pickedCharge)} per ${interval}`}
-                                </div>
+                            <div className="min-w-0 flex-1 basis-44 text-[11.5px] leading-snug" role="status">
+                                <div className="text-slate-700 font-medium tabular-nums">{price}</div>
                                 <div className="text-slate-500 tabular-nums">
-                                    {preview.isPending
+                                    {preview.isPending || preview.isFetching
                                         ? "Pricing this change…"
                                         : preview.isError
                                           ? errorMessage(preview.error as unknown as AppError)
-                                          : due !== null
-                                            ? `${due > 0 ? `Charged now $${fmtMoney(due)}` : due < 0 ? `Credit $${fmtMoney(Math.abs(due))}` : "Nothing charged now"}${nextBill && !Number.isNaN(nextBill.getTime()) ? `, next bill ${nextBill.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : ""}`
-                                            : ""}
+                                          : immediate}
+                                    {ready && nextBill && nextBill.getTime() > 0 && `. Next bill ${nextBill.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}.`}
+                                    {preview.isError && (
+                                        <button type="button" className="ml-1 text-sky-700 underline" disabled={preview.isFetching} onClick={() => void preview.refetch()}>
+                                            Try again
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                             <button
@@ -211,7 +219,7 @@ function PremiumPoolBody({ st }: { st: PremiumPoolStatus }) {
                             <button
                                 type="button"
                                 onClick={apply}
-                                disabled={!st.purchasable || setSize.isPending || preview.isError}
+                                disabled={!ready}
                                 className="h-7 px-3 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
                             >
                                 {setSize.isPending && <Loader2Icon className="w-3 h-3 animate-spin" />}
@@ -224,10 +232,9 @@ function PremiumPoolBody({ st }: { st: PremiumPoolStatus }) {
             <p className="text-[11px] text-slate-400 leading-relaxed inline-flex items-start gap-1.5">
                 <InfoIcon className="w-3 h-3 mt-0.5 shrink-0" />
                 <span>
-                    Slots are filled every 15 minutes. A mailbox qualifies when it is a Google or Microsoft mailbox, has been in a
-                    warmup pool for at least 30 days, is healthy, and at least 90% of 20 or more verified warmup deliveries to
-                    Google, Microsoft and Yahoo reached the inbox. It keeps its slot until that falls below 85%. A slot does not
-                    guarantee inbox placement.
+                    Warmbly checks eligibility every 15 minutes. Healthy Google and Microsoft mailboxes qualify after 30 days
+                    in a warmup pool with at least a 90% inbox rate across Google, Microsoft and Yahoo over 20 or more verified
+                    deliveries in the past seven days. The exit threshold is 85%. No warmup pool guarantees inbox placement.
                 </span>
             </p>
         </Section>
@@ -237,6 +244,8 @@ function PremiumPoolBody({ st }: { st: PremiumPoolStatus }) {
 function SizeButton({
     title,
     price,
+    standardPrice,
+    savings,
     current,
     selected,
     disabled,
@@ -244,6 +253,8 @@ function SizeButton({
 }: {
     title: string;
     price: string;
+    standardPrice?: number;
+    savings?: number;
     current: boolean;
     selected: boolean;
     disabled: boolean;
@@ -252,8 +263,7 @@ function SizeButton({
     return (
         <button
             type="button"
-            role="radio"
-            aria-checked={selected}
+            aria-pressed={selected}
             disabled={disabled}
             onClick={onClick}
             className={cn(
@@ -261,11 +271,23 @@ function SizeButton({
                 selected ? "border-sky-300 bg-sky-50" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50",
             )}
         >
-            <span className="flex items-center gap-1.5">
+            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <span className={cn("text-[12px] font-medium tabular-nums", selected ? "text-sky-700" : "text-slate-700")}>{title}</span>
                 {current && <span className="text-[9.5px] uppercase tracking-[0.12em] text-slate-400">Current</span>}
             </span>
-            <span className={cn("mt-0.5 block text-[11px] tabular-nums", selected ? "text-sky-600/80" : "text-slate-400")}>{price}</span>
+            <span className={cn("mt-0.5 block text-[12px] tabular-nums", selected ? "text-sky-700" : "text-slate-600")}>
+                {standardPrice && (
+                    <span className="mr-1.5 text-slate-500 line-through">
+                        <span className="sr-only">Standard rate </span>{usd(standardPrice)}
+                    </span>
+                )}
+                {price}
+            </span>
+            {savings && (
+                <span className="mt-1 block text-[11px] font-medium text-emerald-700">
+                    Business discount · Save {usd(savings)}
+                </span>
+            )}
         </button>
     );
 }
