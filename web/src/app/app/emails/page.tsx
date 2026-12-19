@@ -564,7 +564,13 @@ export default function AddressesPage() {
         [emailsData.emails],
     );
 
+    // Select all stands for every mailbox, so it waits until no page is missing.
+    const listWhole = !emailsData.isLoadingRest && !emailsData.isIncomplete;
+    const selectAllHeld = emailsData.isIncomplete
+        ? "Select all needs every mailbox, and some couldn't be loaded"
+        : "Select all waits until every mailbox is loaded";
     function isSelectedAll(): boolean {
+        if (!listWhole) return false;
         return emailsData.emails
             ? emailsData.emails.length > 0 && selected.length === emailsData.emails.length
             : false;
@@ -796,6 +802,8 @@ export default function AddressesPage() {
                                     <th className="pl-5 pr-2 py-2 w-11">
                                         <Checkbox
                                             checked={isSelectedAll()}
+                                            disabled={!listWhole}
+                                            title={listWhole ? undefined : selectAllHeld}
                                             onChange={() => {
                                                 if (isSelectedAll()) {
                                                     const listed = new Set(emailsData.emails.map((em) => em.id));
