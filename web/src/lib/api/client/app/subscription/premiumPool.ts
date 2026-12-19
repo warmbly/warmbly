@@ -2,8 +2,10 @@ import Request from "../../Request";
 import type PremiumPoolStatus from "@/lib/api/models/app/subscription/PremiumPool";
 import type { PremiumPoolPreview } from "@/lib/api/models/app/subscription/PremiumPool";
 
+const premiumPoolURL = "/subscription/premium-pool?catalog=2";
+
 export async function getPremiumPool(): Promise<PremiumPoolStatus> {
-    return await Request<PremiumPoolStatus>({ method: "GET", url: `/subscription/premium-pool`, authorization: true });
+    return await Request<PremiumPoolStatus>({ method: "GET", url: premiumPoolURL, authorization: true });
 }
 
 export async function previewPremiumPool(size: number): Promise<PremiumPoolPreview> {
@@ -19,7 +21,7 @@ export async function previewPremiumPool(size: number): Promise<PremiumPoolPrevi
 export async function setPremiumPoolSize(data: { size: number; expected_charge_cents: number }): Promise<PremiumPoolStatus> {
     return await Request<PremiumPoolStatus>({
         method: "PUT",
-        url: `/subscription/premium-pool`,
+        url: premiumPoolURL,
         data,
         authorization: true,
     });

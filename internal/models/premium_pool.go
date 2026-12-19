@@ -26,16 +26,19 @@ type PremiumPoolSize struct {
 }
 
 const (
+	PremiumPoolFixedSize = 250
 	// Reserve a positive size outside every historical offer for the integer column and Stripe metadata.
 	PremiumPoolUnlimited            = math.MaxInt32
 	premiumPoolBusinessMonthlyCents = 35000
+	PremiumPoolLegacyBlock          = 10000
+	PremiumPoolLegacyBlockCents     = 149000
 	// A year costs ten months.
 	PremiumPoolYearlyMonths = 10
 )
 
 // PremiumPoolSizes lists only the offers a workspace can buy today.
 var PremiumPoolSizes = []PremiumPoolSize{
-	{Mailboxes: 250, MonthlyCents: 14900},
+	{Mailboxes: PremiumPoolFixedSize, MonthlyCents: 14900},
 	{Mailboxes: PremiumPoolUnlimited, MonthlyCents: 50000},
 }
 
@@ -71,8 +74,8 @@ func existingPremiumPoolMonthlyCents(size int) (int64, bool) {
 	case 25000:
 		return 599000, true
 	}
-	if size >= 50000 && size <= 1000000 && size%10000 == 0 {
-		return 999000 + int64((size-50000)/10000)*149000, true
+	if size >= 50000 && size <= 1000000 && (size-50000)%PremiumPoolLegacyBlock == 0 {
+		return 999000 + int64((size-50000)/PremiumPoolLegacyBlock)*PremiumPoolLegacyBlockCents, true
 	}
 	return 0, false
 }
@@ -89,7 +92,7 @@ func (p *Plan) IsBusiness() bool {
 		return false
 	}
 	name := strings.ToLower(strings.TrimSpace(*p.Name))
-	return name == "business" || (p.PremiumPoolIncluded == 250 && strings.HasPrefix(name, "business "))
+	return name == "business" || (p.PremiumPoolIncluded == PremiumPoolFixedSize && strings.HasPrefix(name, "business "))
 }
 
 func (p *Plan) premiumPoolNetCharge(size int, cents int64, yearly bool) int64 {
@@ -162,7 +165,7 @@ func WarmupTierFor(poolType string) WarmupTier {
 // PremiumPoolStatus is a workspace's Premium pool: what it bought, what its
 // plan includes, and how the slots are used.
 type PremiumPoolStatus struct {
-	// Available is false when the tier is off on this instance or billing is not Stripe.
+	// Available requires Stripe, an enabled tier and a compatible client.
 	Available bool `json:"available"`
 	// Purchasable is false when the size cannot be changed here (agency-billed, no subscription, no product configured).
 	Purchasable bool   `json:"purchasable"`

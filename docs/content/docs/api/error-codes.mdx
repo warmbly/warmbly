@@ -843,9 +843,9 @@ The [Premium pool](../guides/billing.mdx#premium-pool) routes answer these. A re
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `premium_pool_invalid_size` | 400 | For `GET /subscription/premium-pool/preview` and `PUT /subscription/premium-pool`, use the `mailboxes` value of the 250-slot or Unlimited offer from `GET /subscription/premium-pool`, or `0` to remove the add-on. Retired sizes cannot be selected. |
+| `premium_pool_invalid_size` | 400 | For `GET /subscription/premium-pool/preview` and `PUT /subscription/premium-pool`, use the `mailboxes` value of the 250-slot or Unlimited offer from `GET /subscription/premium-pool?catalog=2`, or `0` to remove the add-on. Retired sizes cannot be selected. |
 | `invalid_premium_pool_preference` | 400 | `PATCH /emails/:id/premium-pool` sent a `preference` other than `auto`, `prefer` or `never` |
-| `premium_pool_change_in_progress` | 409 | Another change to this workspace's Premium pool size was in flight, or its plan changed after the size was priced, so this one was not applied. Reload the billing page and try again |
+| `premium_pool_change_in_progress` | 409 | A change was already in progress, the plan or rate changed, or the request omitted `expected_charge_cents` when selecting or leaving Unlimited or leaving a retired size. Reload the offers and confirm the current charge, using zero for removal. |
 | `premium_pool_payment_failed` | 402 | The card on file declined the prorated price increase, so the size was not changed. Update the card under **Settings > Billing** and try again. |
 | `premium_pool_unavailable` | 409 | The instance has disabled the Premium pool or uses billing without Stripe. The workspace may also lack an active paid plan, use its agency’s slots or have a plan an operator granted. A plan change can also return this code if the existing Premium pool item cannot be priced. The `message` explains which applies. |
 
