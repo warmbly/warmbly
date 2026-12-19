@@ -23,6 +23,10 @@ import (
 // modelTimeout bounds the single Layer-3 completion.
 const modelTimeout = 8 * time.Second
 
+// ModelMaxTokens caps the Layer-3 completion. A reasoning model spends tokens
+// thinking before its one-word answer; other models stop after the word.
+const ModelMaxTokens = 256
+
 const modelSystemPrompt = "You classify the sentiment of a reply to a cold sales email. " +
 	"Reply with exactly one lowercase word and nothing else: positive (interested, wants to talk, " +
 	"or asks about price or for more information), negative (rejection / not interested), " +
@@ -135,11 +139,15 @@ func modelBody(in Input) string {
 }
 
 // normalizeModelLabel reduces the model's free text to one of the three allowed
-// labels, tolerating stray punctuation/whitespace. Anything else is rejected so
+// labels, tolerating stray punctuation/whitespace and reasoning a backend
+// returns inline before a closing </think> tag. Anything else is rejected so
 // the caller falls back to "unknown".
 func normalizeModelLabel(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.Trim(s, ".\"' \n\t")
+	s = strings.ToLower(s)
+	if i := strings.LastIndex(s, "</think>"); i >= 0 {
+		s = s[i+len("</think>"):]
+	}
+	s = strings.Trim(strings.TrimSpace(s), ".\"' \n\t")
 	switch {
 	case strings.HasPrefix(s, ClassPositive):
 		return ClassPositive
