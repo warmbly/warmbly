@@ -13,8 +13,16 @@ import (
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
+// staleSyncUpdate is an update older than the stored message: the same folder and UIDVALIDITY, and a lower MODSEQ.
+func staleSyncUpdate(stored *models.EmailMessageStoreData, e *models.JobEventEmailUpdate) bool {
+	return e.ModSeq != 0 && e.FolderPath != "" && stored.FolderPath == e.FolderPath && stored.Mailbox == e.Mailbox && e.ModSeq < stored.ModSeq
+}
+
 func (s *JobsService) HandleUpdateEmail(ctx context.Context, e *models.JobEventEmailUpdate) error {
 	email, err := s.emailForSyncUpdate(ctx, e.UserID, e.EmailID, e.ID, func(message *models.EmailMessageStoreData) {
+		if staleSyncUpdate(message, e) {
+			return
+		}
 		token := warmupTokenFromMessage(message)
 		message.Flags = append([]string{}, e.Flags...)
 		if token != "" {
@@ -33,7 +41,7 @@ func (s *JobsService) HandleUpdateEmail(ctx context.Context, e *models.JobEventE
 		CaptureError(e.UserID, e.EmailID, fmt.Errorf("Email (%s): %w", e.ID.String(), err))
 		return err
 	}
-	if email == nil {
+	if email == nil || staleSyncUpdate(email, e) {
 		return nil
 	}
 
@@ -139,7 +147,9 @@ func (s *JobsService) applyRelayedFolder(ctx context.Context, e *models.JobEvent
 		update.ProviderID = &e.ProviderID
 	}
 	if e.FolderPath != "" && e.UID != 0 && e.Mailbox != 0 {
-		update.FolderPath, update.UID, update.Mailbox = &e.FolderPath, &e.UID, &e.Mailbox
+		// The stored MODSEQ belongs to the folder the message left, so it is cleared with the move.
+		var modSeq uint64
+		update.FolderPath, update.UID, update.Mailbox, update.ModSeq = &e.FolderPath, &e.UID, &e.Mailbox, &modSeq
 	}
 	return s.UniboxRepository.UpdateEntry(ctx, e.UserID, e.EmailID, e.ID, &update)
 }
