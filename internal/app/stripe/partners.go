@@ -149,9 +149,9 @@ func partnerPlanCredits(ctx context.Context, inv *stripe.Invoice, baseLines map[
 					net -= tax.Amount
 				}
 			}
-			deduction += max(net, 0)
+			deduction += net
 		}
-		credited += min(deduction, note.PrePaymentAmount)
+		credited += min(max(deduction, 0), note.PrePaymentAmount)
 	}
 	if err := notes.Err(); err != nil {
 		return 0, err
@@ -218,10 +218,6 @@ func partnerLineAmount(line *stripe.InvoiceLineItem, legacy legacyPartnerLine) i
 }
 
 func (s *stripeService) partnerRefund(ctx context.Context, orgID uuid.UUID, ch *stripe.Charge, raw json.RawMessage) error {
-	referred, err := s.partners.Referred(ctx, orgID)
-	if err != nil || !referred {
-		return err
-	}
 	var legacy struct {
 		Invoice *stripe.Invoice `json:"invoice"`
 	}

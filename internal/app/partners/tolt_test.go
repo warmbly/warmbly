@@ -154,6 +154,7 @@ func TestSignupReportsTheLead(t *testing.T) {
 	s, store := newService(t, srv)
 	org := uuid.New()
 
+	_ = store.RecordPartnerReferral(context.Background(), org, "clk_cl1ck_ID-9")
 	s.RecordSignup(context.Background(), org, "clk_cl1ck_ID-9", Customer{Email: "owner@example.com", Name: "Ada Lovelace"})
 	waitFor(t, f.got)
 	// The background report stamps the row after Tolt answers.

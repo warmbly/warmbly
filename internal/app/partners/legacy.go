@@ -15,29 +15,32 @@ import (
 )
 
 type LegacyStore interface {
-	RecordLegacyReferral(context.Context, uuid.UUID, string) error
 	ClaimLegacyReferrals(context.Context, int) ([]models.PartnerReferral, error)
 	MarkLegacyReferralReported(context.Context, uuid.UUID) error
 }
 
-// Signups drains old links and registration sessions without sending any payments to Dub.
+// Signups only sends previously queued legacy leads to Dub.
 type Signups struct {
 	Tolt   *Service
 	DubKey string
 	Store  LegacyStore
 }
 
-func (s *Signups) RecordSignup(ctx context.Context, orgID uuid.UUID, clickID string, customer Customer) {
-	if strings.HasPrefix(clickID, "clk_") {
+func (s *Signups) SignupClick(raw string) string {
+	click := models.NormalizePartnerClickID(raw)
+	if strings.HasPrefix(click, "clk_") {
 		if s.Tolt != nil {
-			s.Tolt.RecordSignup(ctx, orgID, clickID, customer)
+			return click
 		}
-		return
+	} else if s.DubKey != "" {
+		return click
 	}
-	if s.DubKey != "" && models.NormalizePartnerClickID(clickID) != "" {
-		if err := s.Store.RecordLegacyReferral(ctx, orgID, clickID); err != nil {
-			errs.CaptureException(err)
-		}
+	return ""
+}
+
+func (s *Signups) RecordSignup(ctx context.Context, orgID uuid.UUID, clickID string, customer Customer) {
+	if s.Tolt != nil {
+		s.Tolt.RecordSignup(ctx, orgID, clickID, customer)
 	}
 }
 

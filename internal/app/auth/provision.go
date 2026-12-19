@@ -101,19 +101,7 @@ func (s *authService) createAccount(ctx context.Context, address, passwordHash s
 		return u, nil
 	}
 
-	// Auto-create organization for new user
-	var org *models.Organization
-	if s.organizationService != nil {
-		orgName := displayname.DefaultWorkspace(u.FirstName)
-		var orgErr *errx.Error
-		org, orgErr = s.organizationService.Create(ctx, u.ID, orgName, "")
-		if orgErr != nil {
-			errs.CaptureException(orgErr)
-			// Don't fail registration if org creation fails
-		}
-	}
-
-	s.attributeWorkspace(ctx, u, org, attr.Acquisition)
+	org := s.signupWorkspace(ctx, u, attr.Acquisition)
 
 	// Fold the signup's own risk into the new workspace's posture. A signup
 	// signal alone can only ever reach `watch`, which by definition changes
@@ -146,9 +134,31 @@ func (s *authService) createAccount(ctx context.Context, address, passwordHash s
 	return u, nil
 }
 
-// attributeWorkspace records where a new workspace came from, once, and tells
-// the partner program about a signup that came through a partner's link.
-// Best-effort: attribution must never be the reason a signup fails.
+func (s *authService) signupWorkspace(ctx context.Context, u *models.User, acq models.OrgAcquisition) *models.Organization {
+	if s.organizationService == nil {
+		return nil
+	}
+	name := displayname.DefaultWorkspace(u.FirstName)
+	var click string
+	if s.partners != nil {
+		click = s.partners.SignupClick(acq.PartnerClickID)
+	}
+	var org *models.Organization
+	var xerr *errx.Error
+	if click != "" {
+		org, xerr = s.organizationService.CreateReferred(ctx, u.ID, name, click)
+	} else {
+		org, xerr = s.organizationService.Create(ctx, u.ID, name, "")
+	}
+	if xerr != nil {
+		errs.CaptureException(xerr)
+		return nil
+	}
+	s.attributeWorkspace(ctx, u, org, acq)
+	return org
+}
+
+// The workspace already owns the referral. Channel analytics and immediate reporting are best effort.
 func (s *authService) attributeWorkspace(ctx context.Context, u *models.User, org *models.Organization, acq models.OrgAcquisition) {
 	if org == nil {
 		return
