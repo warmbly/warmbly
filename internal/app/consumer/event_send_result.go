@@ -106,9 +106,9 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 		}
 	case "placement":
 		// The seed is searched for the Message-ID the provider actually sent.
-		if s.PlacementRepo != nil && result.MessageID != "" {
+		if s.PlacementRepo != nil {
 			if err := s.PlacementRepo.SetProbeMessageIDByTask(ctx, task.ID, result.MessageID); err != nil {
-				log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("could not record a placement probe's message id")
+				return err
 			}
 		}
 	case "warmup":

@@ -250,7 +250,7 @@ Run `warmbly <command> --help` for the flags, and `warmbly <command> <subcommand
 | `form` | lead capture forms, submissions and stats |
 | `deal`, `pipeline`, `task` | the CRM |
 | `analytics` | dashboard, deliverability, warmup, per-mailbox and per-campaign numbers |
-| `placement` | [inbox placement tests](../guides/placement-tests.mdx): overview, test, list, view, cancel, seed inboxes, a campaign's scheduled test, [batches](../guides/placement-tests.mdx#testing-a-fleet-with-batches) across many mailboxes (`batch-preview`, `batch-start`, `batches`, `batch`, `batch-senders`, `batch-cancel`) and fleet `coverage` |
+| `placement` | [Inbox placement tests](../guides/placement-tests.mdx), seed inboxes, campaign monitors, [batches](../guides/placement-tests.mdx#testing-a-fleet-with-batches) and fleet `coverage`. Run `warmbly placement overview --mailbox MAILBOX_ID` to check availability. Use `warmbly placement test --mailbox MAILBOX_ID --panel managed --provider google_workspace --gap-minutes 10 --subject "Agenda for Thursday" --text "Would Thursday morning work for a discussion of the agenda?"` to send four reviewed copies to Google Workspace participants. Omit `--provider` to send eight emails across Google Workspace and Microsoft 365. |
 | `audit` | the workspace's audit trail |
 | `advisor` | recommendations, and applying or dismissing them |
 | `webhook` | endpoints, deliveries, redelivery, event types |

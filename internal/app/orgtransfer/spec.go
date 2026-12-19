@@ -1084,8 +1084,11 @@ var Tables = []Table{
 	},
 	{
 		Name: "placement_results", Group: models.OrgDataGroupEvents,
-		PartnerRefs:   []string{"seed_account_id"},
-		Scope:         `test_id IN ` + orgPlacements,
+		PartnerRefs: []string{"seed_account_id"},
+		Scope: `test_id IN (SELECT pt.id FROM placement_tests pt WHERE pt.organization_id=$1 AND
+			(pt.panel<>'managed' OR (pt.status='completed' AND NOT EXISTS (
+				SELECT 1 FROM placement_results pr WHERE pr.test_id=pt.id AND pr.folder IN ('pending','cancelled','failed')))))`,
+		Owner:         `test_id IN ` + orgPlacements,
 		ResetOnImport: []string{"seed_account_id", "remote_seed_id", "task_id", "remote_synced_at"},
 	},
 	{
@@ -1227,6 +1230,7 @@ var ExcludedTables = map[string]string{
 	"mailbox_body_backfill":            "Pending copies from this instance's blob provider. The destination discovers its own local originals.",
 	"sync_arrival_outbox":              "Encrypted, org-key-owned arrival delivery queue bound to this instance's provider handles and body storage. Pending maps are excluded too so destination sync retries them; no queue secrets or blob references travel. Full instance backups retain queue, org keys and bodies together.",
 	"send_result_effects":              "Source-instance reconciliation delivery queue. Pending webhook and notification effects must drain on the source; imports must not replay customer notifications. Full instance backups retain the durable outbox.",
+	"managed_placement_assignments":    "Private network routing and receiving limits belong to this instance. A placement history grants no permission to contact another workspace.",
 	"warmup_received":                  "Raw receiving-mailbox observations and provider thread handles are source-instance evidence, not portable send authority. Aggregated warmup placement history travels; imported threads cannot continue without new verified observations.",
 	"diagnostic_auth_verifications":    "Bounded DKIM observations and grants bind source-instance workers, provider messages and cross-workspace diagnostic parents. They cannot authorize imported mail; destination verification starts unknown. Full instance database backups retain them.",
 	"warmup_pending_filings":           "Provider filing awaiting acknowledgement on this instance. The destination resyncs mailbox messages.",

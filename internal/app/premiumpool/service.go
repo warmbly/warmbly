@@ -30,8 +30,8 @@ type Settings interface {
 
 // Billing is the slice of the Stripe service that charges for a size.
 type Billing interface {
-	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*stripe.PremiumPoolPreview, *errx.Error)
-	SetPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*string, *errx.Error)
+	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, q stripe.PremiumPoolQuote) (*stripe.PremiumPoolPreview, *errx.Error)
+	SetPremiumPool(ctx context.Context, orgID uuid.UUID, q stripe.PremiumPoolQuote) (*string, *errx.Error)
 }
 
 type Service struct {
@@ -308,33 +308,26 @@ func (s *Service) purchasable(ctx context.Context, sub *models.Subscription) (*m
 	return plan, yearly, ""
 }
 
-// premiumPoolQuote is a size priced against the plan price Stripe must still bill when it is applied.
-type premiumPoolQuote struct {
-	planPriceID string
-	charge      int64
-	yearly      bool
-}
-
 // quote validates size and prices it for this workspace.
-func (s *Service) quote(ctx context.Context, orgID uuid.UUID, size int) (premiumPoolQuote, *errx.Error) {
+func (s *Service) quote(ctx context.Context, orgID uuid.UUID, size int) (stripe.PremiumPoolQuote, *errx.Error) {
 	if !s.enabled(ctx) {
-		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", "The Premium pool is not offered on this instance.")
+		return stripe.PremiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", "The Premium pool is not offered on this instance.")
 	}
 	sub, err := s.subs.GetByOrganizationID(ctx, orgID)
 	if err != nil {
-		return premiumPoolQuote{}, errx.New(errx.Internal, "failed to load the subscription")
+		return stripe.PremiumPoolQuote{}, errx.New(errx.Internal, "failed to load the subscription")
 	}
 	plan, yearly, reason := s.purchasable(ctx, sub)
 	if reason != "" {
-		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", reason)
+		return stripe.PremiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", reason)
 	}
 	charge, ok := plan.PremiumPoolCharge(size, yearly)
 	if !ok {
-		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "Choose 250 slots, Unlimited, or remove the Premium pool add-on.")
+		return stripe.PremiumPoolQuote{}, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "Choose 250 slots, Unlimited, or remove the Premium pool add-on.")
 	}
-	q := premiumPoolQuote{yearly: yearly, charge: charge}
+	q := stripe.PremiumPoolQuote{CurrentSize: sub.PremiumPoolSize, Size: size, Yearly: yearly, ChargeCents: charge}
 	if sub.StripePriceID != nil {
-		q.planPriceID = *sub.StripePriceID
+		q.PlanPriceID = *sub.StripePriceID
 	}
 	return q, nil
 }
@@ -345,7 +338,7 @@ func (s *Service) Preview(ctx context.Context, orgID uuid.UUID, size int) (*stri
 	if xerr != nil {
 		return nil, xerr
 	}
-	return s.billing.PreviewPremiumPool(ctx, orgID, q.planPriceID, size, q.charge, q.yearly)
+	return s.billing.PreviewPremiumPool(ctx, orgID, q)
 }
 
 // SetSize charges for size and records it; the next sweep fills the slots.
@@ -354,11 +347,15 @@ func (s *Service) SetSize(ctx context.Context, orgID uuid.UUID, size int, expect
 	if xerr != nil {
 		return nil, xerr
 	}
-	if expectedChargeCents != nil && q.charge != *expectedChargeCents {
+	// Old clients can still add and remove 250 slots, but cannot confirm Unlimited or leaving a retired size.
+	if expectedChargeCents == nil && (q.Size == models.PremiumPoolUnlimited || q.CurrentSize > models.PremiumPoolFixedSize) {
+		return nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_change_in_progress", "Reload Billing to review the current Premium pool prices before confirming.")
+	}
+	if expectedChargeCents != nil && q.ChargeCents != *expectedChargeCents {
 		return nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_change_in_progress", "Your Premium pool rate changed. Review the new price before confirming.")
 	}
-	// Billing refuses the quote if the plan it was priced on is no longer billed, and records the result.
-	if _, xerr := s.billing.SetPremiumPool(ctx, orgID, q.planPriceID, size, q.charge, q.yearly); xerr != nil {
+	// Billing verifies the plan and starting size under the workspace lock.
+	if _, xerr := s.billing.SetPremiumPool(ctx, orgID, q); xerr != nil {
 		return nil, xerr
 	}
 	go func() {

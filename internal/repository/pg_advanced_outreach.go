@@ -785,7 +785,7 @@ func (r *advancedOutreachRepository) GetDeliverabilityDashboard(ctx context.Cont
 		FROM placement_results pr JOIN placement_tests pt ON pt.id = pr.test_id
 		WHERE pt.organization_id = $1 AND pr.detected_at >= $2 AND pr.detected_at <= $3
 		  AND pr.folder IN ('inbox', 'promotions', 'other', 'spam', 'missing')
-		  AND pt.origin <> 'remote'
+		  AND pt.origin <> 'remote' AND pt.panel <> 'managed'
 		GROUP BY pr.provider, pr.folder`
 	if rows, perr := resultDB(ctx, r.db).Query(ctx, placementQuery, organizationID, from, to); perr == nil {
 		for rows.Next() {

@@ -299,7 +299,7 @@ func (s *JobsService) retryPendingWarmupVerification(ctx context.Context) error 
 		})
 		switch {
 		case err == nil:
-		case errors.Is(err, repository.ErrWarmupDeliveryPending):
+		case errors.Is(err, repository.ErrWarmupDeliveryPending), errors.Is(err, repository.ErrManagedConfirmation):
 			// The hold this loop exists for: the send's provider id is not recorded yet, so the lease brings it back.
 			waiting = append(waiting, err)
 		default:

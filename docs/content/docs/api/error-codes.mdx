@@ -545,7 +545,9 @@ The [inbox placement test](../guides/placement-tests.mdx) routes (`/placement/*`
 | `placement_too_many_running` | 429 | The workspace already has `3` tests running, counting each half of a tracking comparison. Wait for one to finish |
 | `placement_sender_busy` | 409 | The sending mailbox still has copies of another test waiting to be sent. One test sends from a mailbox at a time |
 | `placement_sender_unavailable` | 409 | The sending mailbox is not connected and active, or it is itself a seed inbox, which receives tests and cannot send one |
-| `placement_daily_budget` | 409 | The mailbox has too little of its daily limit left today for a useful test (at least five seeds per test, ten for a comparison), or for every seed chosen with `seed_ids`. A test that fits otherwise is sized down to what is left rather than refused. The `message` gives both numbers |
+| `placement_daily_budget` | 409 | The daily limit cannot cover the managed audience (four copies per provider), every seed chosen with `seed_ids` or a useful dedicated test (at least five seeds, ten for a comparison). Only dedicated tests with automatic selection can shrink to fit the remaining budget. The `message` gives both numbers |
+| `placement_managed_unavailable` | 409 | The hosted managed panel cannot run for this sender. Check the sender-specific overview, weekly allowance, sending capacity and pool eligibility. An incomplete panel never falls back to another audience. |
+| `placement_managed_copy` | 400 | Supply a short subject and plain-text body for an individual managed test. Remove links, personal information, placeholders, HTML, contact IDs and tracking. Choose Google Workspace, Microsoft 365 or both. |
 | `placement_no_seeds` | 409 | The panel has no seed inbox the test could use: none were added, none is connected, or every one is on the sender's own domain, which is always skipped |
 | `placement_panel_unavailable` | 409 | `panel` is `cloud` on an instance that is not linked to Warmbly Cloud |
 | `placement_invalid_seeds` | 400 | `seed_ids` names a mailbox that is not a seed inbox of the workspace, or one that is not connected and running right now; the `message` names it |
@@ -843,9 +845,9 @@ The [Premium pool](../guides/billing.mdx#premium-pool) routes answer these. A re
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `premium_pool_invalid_size` | 400 | For `GET /subscription/premium-pool/preview` and `PUT /subscription/premium-pool`, use the `mailboxes` value of the 250-slot or Unlimited offer from `GET /subscription/premium-pool`, or `0` to remove the add-on. Retired sizes cannot be selected. |
+| `premium_pool_invalid_size` | 400 | For `GET /subscription/premium-pool/preview` and `PUT /subscription/premium-pool`, use the `mailboxes` value of the 250-slot or Unlimited offer from `GET /subscription/premium-pool?catalog=2`, or `0` to remove the add-on. Retired sizes cannot be selected. |
 | `invalid_premium_pool_preference` | 400 | `PATCH /emails/:id/premium-pool` sent a `preference` other than `auto`, `prefer` or `never` |
-| `premium_pool_change_in_progress` | 409 | Another change to this workspace's Premium pool size was in flight, or its plan changed after the size was priced, so this one was not applied. Reload the billing page and try again |
+| `premium_pool_change_in_progress` | 409 | A change was already in progress, the starting size, plan or rate changed, or the request omitted `expected_charge_cents` when selecting or leaving Unlimited or leaving a retired size. Reload the offers and confirm the current charge, using zero for removal. |
 | `premium_pool_payment_failed` | 402 | The card on file declined the prorated price increase, so the size was not changed. Update the card under **Settings > Billing** and try again. |
 | `premium_pool_unavailable` | 409 | The instance has disabled the Premium pool or uses billing without Stripe. The workspace may also lack an active paid plan, use its agency’s slots or have a plan an operator granted. A plan change can also return this code if the existing Premium pool item cannot be priced. The `message` explains which applies. |
 

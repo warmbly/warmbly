@@ -4,7 +4,7 @@
 import type Pagination from "../Pagination";
 import type { TemplateScoreIssue } from "../campaigns/TemplateScore";
 
-export type PlacementPanel = "instance" | "workspace" | "cloud";
+export type PlacementPanel = "instance" | "workspace" | "cloud" | "managed";
 export type PlacementTracking = "campaign" | "on" | "off" | "compare";
 export type PlacementPace = "spaced" | "quick";
 export type PlacementTestStatus = "running" | "completed" | "cancelled" | "failed";
@@ -42,6 +42,8 @@ export interface PlacementUsage {
 
 export interface PlacementOverview {
     panels: PlacementPanelInfo[];
+    managed_enabled?: boolean;
+    managed?: PlacementPanelInfo;
     usage: PlacementUsage;
     workspace_seeds: number;
     /** Most seeds one test sends to. */
@@ -109,6 +111,9 @@ export interface PlacementTest {
     refunded_usd: number;
     created_at: Date;
     finished_at: Date | null;
+    managed_incomplete?: boolean;
+    managed_providers?: string[];
+    gap_minutes?: number;
     summary: PlacementCounts;
     families: PlacementFamilyCounts[] | null;
 }
@@ -160,6 +165,7 @@ export interface CreatePlacementTestRequest {
     /** Only seeds at these provider families. */
     families?: string[];
     pace?: PlacementPace;
+    gap_minutes?: number;
     /** The most dollars the caller agreed to pay for a test past the month's free tests. */
     max_usd?: number;
 }
@@ -206,12 +212,14 @@ export const PLACEMENT_MONITOR_INTERVAL_MIN = 1;
 export const PLACEMENT_MONITOR_INTERVAL_MAX = 30;
 
 export const PANEL_LABEL: Record<PlacementPanel, string> = {
+    managed: "Managed network",
     instance: "Shared panel",
     workspace: "Your seed inboxes",
     cloud: "Warmbly Cloud panel",
 };
 
 export const PANEL_HINT: Record<PlacementPanel, string> = {
+    managed: "Four first conversations per selected provider. Choose Google Workspace, Microsoft 365 or both.",
     instance: "Seed inboxes run for every workspace on this instance.",
     workspace: "Test mailboxes your workspace marked as seeds.",
     cloud: "Warmbly Cloud's seed inboxes, reached through your linked account.",

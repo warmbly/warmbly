@@ -36,6 +36,17 @@ func (h *Handler) GetPremiumPool(c *gin.Context) {
 		errx.JSON(c, xerr)
 		return
 	}
+	respondPremiumPoolStatus(c, st)
+}
+
+func respondPremiumPoolStatus(c *gin.Context, st *models.PremiumPoolStatus) {
+	// Older dashboards always price extra blocks and render every size as a mailbox count.
+	if c.Query("catalog") != "2" && st.Available {
+		st.Available, st.Purchasable = false, false
+		st.Reason = "Reload Billing to see the current Premium pool prices."
+		st.Sizes = []models.PremiumPoolSizeOffer{}
+		st.Block, st.BlockCents = models.PremiumPoolLegacyBlock, models.PremiumPoolLegacyBlockCents
+	}
 	c.JSON(http.StatusOK, st)
 }
 
@@ -80,7 +91,7 @@ func (h *Handler) SetPremiumPool(c *gin.Context) {
 		return
 	}
 	h.auditOrg(c, models.AuditActionUpdate, models.AuditEntitySubscription, nil, map[string]string{"premium_pool_size": strconv.Itoa(*req.Size)}, nil)
-	c.JSON(http.StatusOK, st)
+	respondPremiumPoolStatus(c, st)
 }
 
 type setPremiumPoolPreferenceRequest struct {

@@ -92,6 +92,16 @@ func SelfHosted() bool {
 	return BillingProvider() == "none"
 }
 
+// ManagedPlacementEnabled is the hosted operator's stop switch, including queued probes.
+func ManagedPlacementEnabled() bool {
+	if SelfHosted() {
+		return false
+	}
+	v := strings.TrimSpace(os.Getenv("MANAGED_PLACEMENT_ENABLED"))
+	enabled, _ := strconv.ParseBool(v)
+	return v == "" || enabled
+}
+
 // CaptchaProvider returns the selected captcha backend ("turnstile" | "none").
 // Explicit CAPTCHA_PROVIDER wins; otherwise it's "turnstile" only when a
 // TURNSTILE_SECRET is present, so a self-host that sets no secret runs with

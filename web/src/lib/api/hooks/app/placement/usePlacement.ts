@@ -1,5 +1,6 @@
 import { useContext } from "react";
 import { SocketContext } from "@/hooks/context/socket";
+import { useAppStore } from "@/stores/useAppStore";
 import {
     infiniteQueryOptions,
     keepPreviousData,
@@ -47,13 +48,25 @@ export const PLACEMENT_KEY = ["placement"] as const;
 
 export const placementOverviewQuery = queryOptions({
     queryKey: [...PLACEMENT_KEY, "overview"],
-    queryFn: getPlacementOverview,
+    queryFn: () => getPlacementOverview(),
 });
 
 export function usePlacementOverview(enabled = true) {
     return useQuery({
         ...placementOverviewQuery,
         enabled,
+    });
+}
+
+export function useManagedPanel(senderId: string, enabled: boolean) {
+    const workspaceId = useAppStore((s) => s.currentOrganization?.id);
+    return useQuery({
+        queryKey: [...PLACEMENT_KEY, "overview", workspaceId, senderId],
+        queryFn: () => getPlacementOverview(senderId),
+        select: (overview) => overview.managed ?? null,
+        enabled: !!senderId && enabled,
+        retry: false,
+        staleTime: 0,
     });
 }
 
