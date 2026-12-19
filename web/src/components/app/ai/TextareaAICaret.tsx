@@ -43,6 +43,7 @@ interface TextareaAICaretProps {
     onChange: (next: string) => void;
     // Kicks off the host's thread-grounded draft flow (the draft bar).
     onDraftReply?: () => void;
+    draftOnEmpty?: boolean;
     // Menu label + cost hint for the draft row; defaults suit the reply
     // composer, compose passes its own ("Draft this email with AI").
     draftLabel?: string;
@@ -77,6 +78,7 @@ export default function TextareaAICaret({
     value,
     onChange,
     onDraftReply,
+    draftOnEmpty = false,
     draftLabel = "Draft a reply from this thread",
     draftCost = fmtUsdAbout(AI_ESTIMATE_USD.replyDraft),
     contextHint,
@@ -174,15 +176,21 @@ export default function TextareaAICaret({
         return () => ta.removeEventListener("blur", onBlur);
     }, [textareaRef]);
 
-    // ⌘J / Ctrl+J opens the menu at the caret.
+    // Only the shortcut can bypass the menu, and only in an empty reply.
     React.useEffect(() => {
         const ta = textareaRef.current;
-        if (!ta) return;
+        if (!ta || !canAI) return;
         const onKey = (e: KeyboardEvent) => {
             if ((e.metaKey || e.ctrlKey) && e.key?.toLowerCase() === "j") {
                 // A non-collapsed selection belongs to the edit pill's ⌘J.
                 if (ta.selectionStart !== ta.selectionEnd) return;
                 e.preventDefault();
+                if (e.repeat || e.isComposing || phase === "busy") return;
+                if (draftOnEmpty && onDraftReply && !ta.value.trim()) {
+                    closeAll();
+                    onDraftReply();
+                    return;
+                }
                 const pos = ta.selectionStart ?? ta.value.length;
                 frozenCaret.current = pos;
                 expectedValue.current = ta.value;
@@ -194,7 +202,7 @@ export default function TextareaAICaret({
         };
         ta.addEventListener("keydown", onKey);
         return () => ta.removeEventListener("keydown", onKey);
-    }, [textareaRef, measure]);
+    }, [textareaRef, measure, canAI, phase, draftOnEmpty, onDraftReply, closeAll]);
 
     // Keep the layer glued through scroll/resize.
     React.useEffect(() => {

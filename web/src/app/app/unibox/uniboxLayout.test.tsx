@@ -132,7 +132,7 @@ describe("unibox desktop layout (#473)", SUITE, () => {
         await openThread("Subject 4");
         const messages = screen.getByRole("region", { name: "Conversation messages" });
         expect(messages).toHaveAttribute("tabindex", "0");
-        expect(messages.className).toContain("min-h-0");
+        expect(messages.classList).toContain("min-h-[min(100px,25%)]");
         expect(messages.className).toContain("overflow-y-auto");
         expect(messages.className).toContain("overflow-x-hidden");
         expect(messages.parentElement?.className).toContain("@container/thread");

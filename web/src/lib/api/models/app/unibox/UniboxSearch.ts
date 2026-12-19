@@ -62,6 +62,8 @@ export interface UniboxSearchParams {
   includeArchived?: boolean;
   /** Awaiting reply: threads where the last message was from us. */
   awaitingReply?: boolean;
+  /** Inbox or a mailbox, with the most recent message sent by someone else. */
+  waitingOnMe?: boolean;
   /** Agent drafts: threads with a pending inbox-agent reply draft. */
   agentDrafts?: boolean;
   /**

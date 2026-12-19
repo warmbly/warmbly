@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"hash/fnv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/app/webhook"
 	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
@@ -22,9 +24,25 @@ import (
 // reachable action node. Best-effort and bounded (visited set + hop cap guard
 // against cycles). Each action reuses runAction -> execAction unchanged.
 func (s *service) executeAutomationGraph(ctx context.Context, a models.Automation, eventType string, data map[string]any) {
+	run := &models.AutomationRun{AutomationID: a.ID, OrganizationID: a.OrganizationID, TriggerEvent: eventType, Status: "running"}
+	_ = s.repo.CreateAutomationRun(ctx, run)
+	status, results := s.walkAutomationGraph(ctx, a, run, data)
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.repo.FinishAutomationRun(finish, run.ID, status, "", results); err != nil {
+		log.Warn().Err(err).Str("run_id", run.ID.String()).Msg("could not finish automation run")
+	}
+	s.publishRun(finish, a, run.ID, eventType, status, data)
+}
+
+func (s *service) walkAutomationGraph(ctx context.Context, a models.Automation, run *models.AutomationRun, data map[string]any) (string, []models.AutomationNodeResult) {
+	eventType := run.TriggerEvent
 	// A stable per-event seed so random/chance splits + re-deliveries are
 	// deterministic for a given event.
 	baseSeed := stringFromMap(data, "delivery_id", "id", "booking_id", "contact_email", "invitee_email", "email")
+	if eventType == string(models.WebhookEventThreadArchived) {
+		baseSeed = run.ID.String()
+	}
 
 	byID := make(map[string]models.AutomationNode, len(a.Graph.Nodes))
 	for _, n := range a.Graph.Nodes {
@@ -50,9 +68,6 @@ func (s *service) executeAutomationGraph(ctx context.Context, a models.Automatio
 	// depth and Dispatch can stop a flow that keeps re-triggering itself.
 	ctx = webhook.WithAutomationDepth(ctx, int(toFloat(data[automationDepthKey]))+1)
 
-	// Best-effort run record — observability, never blocks the walk.
-	run := &models.AutomationRun{AutomationID: a.ID, OrganizationID: a.OrganizationID, TriggerEvent: eventType, Status: "running"}
-	_ = s.repo.CreateAutomationRun(ctx, run)
 	// Carry the run id through the event data (internal, underscore-prefixed so
 	// it's stripped from outbound webhooks) so an AI node can scope its credit
 	// idempotency key to this run.
@@ -149,9 +164,11 @@ func (s *service) executeAutomationGraph(ctx context.Context, a models.Automatio
 	if anyError {
 		status = "error"
 	}
-	_ = s.repo.FinishAutomationRun(ctx, run.ID, status, "", results)
-	s.announceRun(ctx, a, run.ID, eventType, status, data)
+	return status, results
+}
 
+func (s *service) publishRun(ctx context.Context, a models.Automation, runID uuid.UUID, eventType, status string, data map[string]any) {
+	s.announceRun(ctx, a, runID, eventType, status, data)
 	// Best-effort realtime: refresh the builder's run history live.
 	if s.publisher != nil {
 		s.publisher.PublishAutomationEvent(ctx, a.OrganizationID, uuid.Nil, pubsub.EventAutomationRun, a.ID.String(), a.Name)
@@ -491,6 +508,12 @@ func sampleEventData(triggerEvent string) map[string]any {
 		"company":       "Example Inc",
 	}
 	switch triggerEvent {
+	case "thread.archived":
+		return map[string]any{
+			"thread_id":        "example-thread",
+			"email_account_id": "00000000-0000-0000-0000-000000000003",
+			"folder":           models.FolderArchive,
+		}
 	case "campaign.reply_received":
 		base["intent"] = "positive"
 		base["confidence"] = 0.92

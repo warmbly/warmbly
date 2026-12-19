@@ -882,7 +882,7 @@ Salesforce reads `SALESFORCE_OAUTH_CLIENT_ID` and `SALESFORCE_OAUTH_CLIENT_SECRE
 |---|---|---|
 | `AI_PROVIDER` | `openai`, `openrouter`, `groq`, `ollama`, `anthropic` or `custom`. Omit every AI variable to run with AI off, in which case AI endpoints return a clean `503` and warmup uses only its built-in conversation library. Warmup batch generation requires `openai` or an unset provider with an OpenAI key | unset |
 | `AI_API_KEY` | Provider key. Not needed for `ollama` | unset |
-| `AI_MODEL`, `AI_MODEL_TRIAL`, `AI_MODEL_PAID` | Model selection, optionally split by plan | provider preset |
+| `AI_MODEL`, `AI_MODEL_TRIAL`, `AI_MODEL_PAID` | Select a model for all providers, including native Anthropic. The matching trial or paid override wins, then `AI_MODEL`, then the provider preset | provider preset |
 | `AI_BASE_URL` | Required for `custom`. Any OpenAI compatible endpoint | unset |
 | `AI_FREE` | Treats AI usage as uncharged | derived |
 | `SEARCH_PROVIDER` | Web search for the assistant, contact research, AI variables and the lead finder: `serper`, `searxng`, `ddgs`, `jina`, `brave`, `tavily` or `keenable`. A comma-separated list (`ddgs,jina`) is tried in order, and a provider that errors or finds nothing hands the query to the next | unset |

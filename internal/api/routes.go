@@ -1100,6 +1100,7 @@ func Run(
 				{
 					sequences.GET("", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.GetSequences)
 					sequences.POST("", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.CreateSequence)
+					sequences.POST("/append", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.AppendSequence)
 					// Static "reorder" sits beside the ":sid" param route; Gin routes
 					// the static segment first, so /:id/steps/reorder never collides
 					// with /:id/steps/:sid.
@@ -1363,6 +1364,7 @@ func Run(
 			unibox.Use(m.RateLimitMiddleware(models.RateLimitRead))
 			{
 				unibox.GET("", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxIncoming)
+				unibox.GET("/waiting-on-me", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxWaitingOnMe)
 				unibox.GET("/count", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUnseenCount)
 				unibox.GET("/overview", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxOverview)
 				unibox.GET("/thread", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxThread)
@@ -1514,6 +1516,7 @@ func Run(
 			{
 				outreach.GET("/settings", h.GetOutreachSettings)
 				outreach.PATCH("/settings", h.UpdateOutreachSettings)
+				outreach.PATCH("/settings/merge", h.UpdateOutreachSettings)
 			}
 
 			// The workspace suppression list (org-scoped). Reading it is a

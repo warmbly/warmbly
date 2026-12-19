@@ -41,6 +41,18 @@ func NewGroupRepostory(db *db.DB, group models.GroupType) GroupRepository {
 	}
 }
 
+// Only conversation labels have a lifecycle. A workspace's explicit choice
+// takes precedence over the built-in task titles, including for old labels.
+const taskLabelSQL = `COALESCE(c.clear_on_reply, lower(c.title) IN
+	('needs reply', 'needs review', 'question', 'interested', 'action required', 'follow up', 'gone quiet'))`
+
+func (r *groupRepository) clearOnReplySQL() string {
+	if r.Group == models.Categories {
+		return taskLabelSQL
+	}
+	return "NULL::boolean"
+}
+
 // Default palette for groups (folders / tags / categories) that omit a
 // color in the create request. Picking server-side keeps the API
 // forgiving for clients that just want "any reasonable color" while
@@ -111,13 +123,15 @@ func (r *groupRepository) Create(ctx context.Context, orgID, userID uuid.UUID, d
 	t := time.Now()
 	id := uuid.New()
 
-	// INSERT without RETURNING returns zero rows, so tx.Exec is the
-	// right call here. The previous tx.QueryRow + Scan would always
-	// fail with "sql: no rows in result set" once it got this far.
+	extraColumn, extraValue := "", ""
+	if r.Group == models.Categories {
+		extraColumn, extraValue = ", clear_on_reply", ", $8"
+	}
 	query = fmt.Sprintf(`
-		INSERT INTO %s (id, organization_id, user_id, title, color, position, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-	`, r.Group)
+		INSERT INTO %s AS c (id, organization_id, user_id, title, color, position, created_at, updated_at%s)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7%s)
+		RETURNING %s
+	`, r.Group, extraColumn, extraValue, r.clearOnReplySQL())
 
 	// userID is attribution: a uuid.Nil creator (no human behind the call)
 	// is stored as NULL rather than a uuid that references no user row.
@@ -136,13 +150,12 @@ func (r *groupRepository) Create(ctx context.Context, orgID, userID uuid.UUID, d
 		t,
 	}
 
-	_, err = tx.Exec(
-		ctx,
-		query,
-		params...,
-	)
-	if err != nil {
-		db.CaptureError(err, query, params, "exec")
+	if r.Group == models.Categories {
+		params = append(params, data.ClearOnReply)
+	}
+	var clear *bool
+	if err := tx.QueryRow(ctx, query, params...).Scan(&clear); err != nil {
+		db.CaptureError(err, query, params, "queryrow")
 		return nil, errx.InternalError()
 	}
 
@@ -154,9 +167,10 @@ func (r *groupRepository) Create(ctx context.Context, orgID, userID uuid.UUID, d
 	return &models.Group{
 		ID: id,
 
-		Title:    data.Title,
-		Color:    data.Color,
-		Position: position,
+		Title:        data.Title,
+		Color:        data.Color,
+		Position:     position,
+		ClearOnReply: clear,
 
 		CreatedAt: t,
 		UpdatedAt: t,
@@ -351,18 +365,23 @@ func (r *groupRepository) Update(ctx context.Context, orgID, id uuid.UUID, data 
 		argPos++
 	}
 
+	if data.ClearOnReply != nil && r.Group == models.Categories {
+		setClauses = append(setClauses, fmt.Sprintf("clear_on_reply = $%d", argPos))
+		args = append(args, *data.ClearOnReply)
+		argPos++
+	}
 	setClauses = append(setClauses, fmt.Sprintf("%s = $%d", "updated_at", argPos))
 	args = append(args, time.Now())
 	argPos++
 
 	query := fmt.Sprintf(
 		`
-			UPDATE %s SET %s
+			UPDATE %s AS c SET %s
 			WHERE organization_id = $1 AND id = $2
-			RETURNING id, title, color, position, created_at, updated_at
+			RETURNING id, title, color, position, created_at, updated_at, %s
 		`,
 		r.Group,
-		strings.Join(setClauses, ", "),
+		strings.Join(setClauses, ", "), r.clearOnReplySQL(),
 	)
 
 	var t models.Group
@@ -372,7 +391,7 @@ func (r *groupRepository) Update(ctx context.Context, orgID, id uuid.UUID, data 
 		args...,
 	)
 
-	err := row.Scan(&t.ID, &t.Title, &t.Color, &t.Position, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.Title, &t.Color, &t.Position, &t.CreatedAt, &t.UpdatedAt, &t.ClearOnReply)
 	if err != nil {
 		// No row means the id is unknown to this workspace, which is a 404 and
 		// not a server fault; the scope is what decides it either way.
@@ -393,11 +412,11 @@ func (r *groupRepository) Update(ctx context.Context, orgID, id uuid.UUID, data 
 // so created items still appear after a refresh.
 func (r *groupRepository) List(ctx context.Context, orgID uuid.UUID) ([]models.Group, *errx.Error) {
 	query := fmt.Sprintf(
-		`SELECT id, title, color, position, created_at, updated_at
-		   FROM %s
+		`SELECT id, title, color, position, created_at, updated_at, %s
+		   FROM %s AS c
 		  WHERE organization_id = $1
 		  ORDER BY position ASC, created_at ASC`,
-		r.Group,
+		r.clearOnReplySQL(), r.Group,
 	)
 
 	rows, err := r.DB.Query(ctx, query, orgID)
@@ -411,7 +430,7 @@ func (r *groupRepository) List(ctx context.Context, orgID uuid.UUID) ([]models.G
 	out := make([]models.Group, 0)
 	for rows.Next() {
 		var g models.Group
-		if err := rows.Scan(&g.ID, &g.Title, &g.Color, &g.Position, &g.CreatedAt, &g.UpdatedAt); err != nil {
+		if err := rows.Scan(&g.ID, &g.Title, &g.Color, &g.Position, &g.CreatedAt, &g.UpdatedAt, &g.ClearOnReply); err != nil {
 			db.CaptureError(err, query, nil, "scan")
 			return nil, errx.InternalError()
 		}

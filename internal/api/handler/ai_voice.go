@@ -22,6 +22,7 @@ func (h *Handler) orgVoice(ctx context.Context, orgID uuid.UUID, tone string) ge
 		vc.ProductDescription = org.ProductDescription
 		vc.ICPNotes = org.ICPNotes
 		vc.VoiceProfile = org.VoiceProfile
+		vc.Language = org.AILanguage
 	}
 	return vc
 }

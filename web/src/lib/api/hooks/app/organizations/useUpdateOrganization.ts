@@ -8,7 +8,7 @@ export default function useUpdateOrganization() {
     return useMutation({
         mutationFn: (data: Partial<Organization>) => updateOrganization(data),
         onSuccess: () => {
-            queryClient.invalidateQueries({
+            return queryClient.invalidateQueries({
                 queryKey: ["organizations", "current"],
             })
         }

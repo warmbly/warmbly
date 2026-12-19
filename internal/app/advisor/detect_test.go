@@ -508,7 +508,7 @@ func TestUpdatedPlacementGuidanceInvalidatesOldNarration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current.EvidenceHash() == legacy.EvidenceHash() || cacheKey(current) == cacheKey(&legacy) {
+	if current.EvidenceHash() == legacy.EvidenceHash() || cacheKey(current, "") == cacheKey(&legacy, "") {
 		t.Fatal("unchanged placement numbers would retain the old stop-sending narration after an upgrade")
 	}
 }
