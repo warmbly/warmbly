@@ -41,6 +41,7 @@ export interface VendorConnection {
     agency_connection_id?: string;
     /** A linked workspace's new mailboxes are imported on their own as they appear. */
     auto_add: boolean;
+    graphkit_account?: boolean;
 }
 
 export type VendorMailboxProvider = "google" | "microsoft" | "smtp" | "";

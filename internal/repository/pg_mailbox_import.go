@@ -165,7 +165,7 @@ func pendingGraphKitImports(ctx context.Context, q importQuerier, orgID uuid.UUI
 }
 
 const graphKitImportConnection = `SELECT 1 FROM mailbox_vendor_connections
-	WHERE organization_id=$1 AND id=$2 AND vendor='graphkit' AND status='active'
+	WHERE organization_id=$1 AND id=$2 AND mailbox_vendor_name(vendor)='graphkit' AND status='active'
 	AND ($3::timestamptz IS NULL OR (updated_at=$3 AND COALESCE(graphkit_auto_add,auto_add)))`
 
 func (r *mailboxImportRepository) GraphKitAutoAddAllowed(ctx context.Context, orgID, connectionID uuid.UUID, revision time.Time, mailboxID string) (bool, error) {
