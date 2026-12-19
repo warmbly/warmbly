@@ -87,15 +87,8 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 			repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
-				thread, err := s.UniboxRepository.ApplyThreadUpdate(ctx, task.ID)
-				if err != nil {
-					log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("could not clear conversation labels after reply")
-					return
-				}
-				if thread != nil && s.StreamingPublisher != nil {
-					s.StreamingPublisher.PublishEmailUpdated(ctx, &pubsub.EmailInboxEvent{
-						OrgID: thread.OrganizationID.String(), EmailAccountID: thread.EmailAccountID.String(), ThreadID: thread.ThreadID,
-					})
+				if err := s.UniboxRepository.ApplyThreadUpdate(ctx, task.ID, s.StreamingPublisher.PublishThreadUpdate); err != nil {
+					log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("conversation update pending after reply")
 				}
 			})
 		}

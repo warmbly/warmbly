@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/infrastructure/db"
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -70,8 +71,8 @@ type UniboxRepository interface {
 	// MoveToFolderBulk files both message and conversation selections in one transaction.
 	MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, error)
 	QueueReplyCleanup(ctx context.Context, taskID uuid.UUID, sentAt time.Time) error
-	ApplyThreadUpdate(ctx context.Context, id uuid.UUID) (*models.UniboxThreadRef, error)
-	DrainThreadUpdates(ctx context.Context, refresh func(context.Context, models.UniboxThreadRef)) error
+	ApplyThreadUpdate(ctx context.Context, id uuid.UUID, refresh ThreadRefresh) error
+	DrainThreadUpdates(ctx context.Context, refresh ThreadRefresh) error
 	// FolderRelayTargets resolves filed messages for the folder relay: only
 	// mailboxes with a worker and relay_folder_moves on, and never a warmup
 	// receipt, whose removal the warmup ladder would read as tampering.
@@ -292,19 +293,9 @@ func (r *uniboxRepository) CreateEntry(ctx context.Context, userID uuid.UUID, e 
 			EXISTS (SELECT 1 FROM fwd)
 		)
 		ON CONFLICT (id) DO NOTHING
-		RETURNING thread_id
+		RETURNING thread_id, filed_forward
 	`
 	folder := models.NormalizeFolder(e.Folder, e.Flags)
-	if folder == models.FolderSent {
-		query = `WITH inserted AS (` + query + `, email_id, internal_date, filed_forward), queued AS (
-			INSERT INTO unibox_thread_updates (organization_id, email_account_id, thread_id, sent_at)
-			SELECT ea.organization_id, i.email_id, i.thread_id, i.internal_date
-			FROM inserted i JOIN email_accounts ea ON ea.id = i.email_id
-			WHERE NOT i.filed_forward AND i.thread_id <> '' AND ea.organization_id IS NOT NULL
-			  AND EXISTS (SELECT 1 FROM unibox_thread_labels l WHERE l.organization_id = ea.organization_id AND l.thread_id = i.thread_id)
-		)
-		SELECT thread_id FROM inserted`
-	}
 
 	// The array columns are NOT NULL. A nil Go slice binds as SQL NULL, so a
 	// message with no In-Reply-To (any thread root) would fail the insert.
@@ -319,6 +310,7 @@ func (r *uniboxRepository) CreateEntry(ctx context.Context, userID uuid.UUID, e 
 		}
 	}
 	var threadID string
+	var filedForward bool
 	err = tx.QueryRow(ctx, query,
 		e.ID, userID, e.EmailID, e.Mailbox, e.FolderPath, e.ThreadID, e.MessageID,
 		e.GmailID, e.ParentID, e.UID, e.ModSeq,
@@ -329,13 +321,18 @@ func (r *uniboxRepository) CreateEntry(ctx context.Context, userID uuid.UUID, e 
 		// $28 is both columns: a message starts out where the provider put it,
 		// and only diverges once someone files it in Warmbly.
 		folder,
-	).Scan(&threadID)
+	).Scan(&threadID, &filedForward)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Already stored: the conflict leaves the row as it was.
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if folder == models.FolderSent && !filedForward && threadID != "" {
+		if err := queueSyncedReply(ctx, tx, e.ID); err != nil {
+			log.Warn().Err(err).Str("message_id", e.ID.String()).Msg("could not update labels for synced reply")
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
@@ -1730,8 +1727,8 @@ func (r *uniboxRepository) SetThreadLabels(ctx context.Context, orgID, userID uu
 			applier = userID
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO unibox_thread_labels (organization_id, user_id, thread_id, category_id)
-			SELECT $1, $2, $3, c.id
+			INSERT INTO unibox_thread_labels (organization_id, user_id, thread_id, category_id, explicitly_applied)
+			SELECT $1, $2, $3, c.id, true
 			FROM categories c
 			WHERE c.organization_id = $1 AND c.id = ANY($4)
 			ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
@@ -1780,17 +1777,18 @@ func (r *uniboxRepository) ListThreadLabels(ctx context.Context, orgID uuid.UUID
 // so an automation/step action can tag a conversation without clobbering labels
 // a teammate set by hand. Only the workspace's own categories are attached
 // (SELECT-guarded), mirroring SetThreadLabels; a bogus id is silently dropped.
-// An automation has no human behind it, so the applier is left NULL.
+// Refresh the application time on a repeat without replacing the original applier.
 func (r *uniboxRepository) AddThreadLabels(ctx context.Context, orgID uuid.UUID, threadID string, categoryIDs []uuid.UUID) error {
 	if threadID == "" || len(categoryIDs) == 0 {
 		return nil
 	}
 	_, err := r.db.Exec(ctx, `
-		INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
-		SELECT $1, $2, c.id
+		INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id, explicitly_applied)
+		SELECT $1, $2, c.id, true
 		FROM categories c
 		WHERE c.organization_id = $1 AND c.id = ANY($3)
-		ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
+		ON CONFLICT (organization_id, thread_id, category_id) DO UPDATE
+		SET explicitly_applied = true, created_at = GREATEST(unibox_thread_labels.created_at, EXCLUDED.created_at)
 	`, orgID, threadID, categoryIDs)
 	return err
 }

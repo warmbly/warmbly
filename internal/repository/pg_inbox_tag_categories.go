@@ -200,9 +200,7 @@ func normalizeMailboxAddress(raw string) string {
 // yesterday and is follow-up-due today must wear one, not both. Adding without
 // removing would leave a thread wearing its whole history.
 //
-// Only labels in `family` are ever removed. A label a person applied by hand,
-// and every classification label, are untouched. A new automatic state
-// replaces the old one independently of the reply and archive preference.
+// Only replace automatic states in this family, independently of the cleanup preference.
 func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, evaluated ThreadFollowUpState, family []string, want string) error {
 	threadID := evaluated.ThreadID
 	if threadID == "" || len(family) == 0 {
@@ -280,7 +278,7 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM unibox_thread_labels l USING categories c
 			WHERE l.organization_id = $1 AND l.thread_id = $2
-			  AND l.category_id = ANY($3) AND l.user_id IS NULL
+			  AND l.category_id = ANY($3) AND l.user_id IS NULL AND NOT l.explicitly_applied
 			  AND c.organization_id = $1 AND c.id = l.category_id
 			  AND ($4 OR c.clear_on_reply IS DISTINCT FROM false)
 		`, orgID, threadID, remove, eligible); err != nil {
@@ -300,9 +298,7 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 	return tx.Commit(ctx)
 }
 
-// RemoveAutoLabels takes automatic labels off a thread when no stored verdict
-// in it still carries them. Only rows with no applier are removed, so a label
-// a person applied by hand stays.
+// RemoveAutoLabels drops classifier labels once no stored verdict still carries them.
 func (s *TagCategoryStore) RemoveAutoLabels(ctx context.Context, orgID uuid.UUID, threadID string, slugs []string) error {
 	if threadID == "" || len(slugs) == 0 {
 		return nil
@@ -310,7 +306,7 @@ func (s *TagCategoryStore) RemoveAutoLabels(ctx context.Context, orgID uuid.UUID
 	_, err := s.db.Exec(ctx, `
 		DELETE FROM unibox_thread_labels l
 		USING categories c
-		WHERE l.organization_id = $1 AND l.thread_id = $2 AND l.user_id IS NULL
+		WHERE l.organization_id = $1 AND l.thread_id = $2 AND l.user_id IS NULL AND NOT l.explicitly_applied
 		  AND c.id = l.category_id AND c.organization_id = $1
 		  AND LOWER(c.title) IN (SELECT LOWER(x) FROM unnest($3::text[]) AS x)
 		  AND NOT EXISTS (

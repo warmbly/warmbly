@@ -254,7 +254,9 @@ Labeled conversations show colored chips on the row and in the header, and each 
 
 Under **Settings, Workspace, Clear labels on reply and archive**, choose which labels represent tasks. By default these are **Needs reply**, **Needs review**, **Question**, **Interested**, **Action required**, **Follow up** and **Gone quiet**. A successful reply or archiving the conversation clears the selected labels, including ones you applied by hand. Other labels, such as **Unsubscribe**, stay in place. Contact labels are unaffected. You need **Manage contacts** to change the selection.
 
-When a conversation spans mailboxes, archive it in Unibox with access to all of them to clear shared labels and trigger automations. Archiving in one provider's app only moves that mailbox's copy. If label cleanup has to retry after a reply, the sent message stays saved.
+For conversations shared across mailboxes, reply or archive in Unibox with access to all of them to clear shared labels. A reply sent from a provider's app still updates **Waiting on me** for people who can see it. Syncing one mailbox cannot clear shared labels or trigger an archive for the whole conversation.
+
+If label cleanup has to retry, the sent message stays saved. A label added by a person or an automation after the send stays in place.
 
 <Callout type="info" title="Labels vs mailbox tags">
 Labels mark conversations and contacts. Mailbox tags mark the mailboxes themselves (grouping accounts by client or domain). Both filter from the rail, but they describe different things.

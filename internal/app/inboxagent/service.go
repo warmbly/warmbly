@@ -334,7 +334,8 @@ func looksLikeSignature(line string) bool {
 		return false
 	}
 	for _, word := range words {
-		if len(word) > 1 && word == strings.ToUpper(word) {
+		initials := strings.ReplaceAll(word, ".", "")
+		if len([]rune(initials)) > 2 && word == strings.ToUpper(word) {
 			return false
 		}
 	}

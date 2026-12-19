@@ -49,6 +49,7 @@ The agent writes with the same context as an [AI reply draft](./unibox.mdx#ai-dr
 
 ## Cost and failures
 
+- **Shared conversations.** To approve a draft, you need access to the sending mailbox and all mailboxes holding the conversation.
 - **Scheduling interrupted.** Warmbly cancels the pending send before offering the same draft for approval again. If the send may already have started, the draft stays closed. Check **Scheduled** and **Sent** before writing another reply.
 - **Metered workspaces** pay for the tokens used to create each draft. If the model is unavailable, no draft is created and nothing is charged.
 - **Balance too low.** When the balance does not cover a typical draft, the agent simply does not draft that reply. Your inbox and campaigns are unaffected; you just handle that one by hand. Add money, or turn on automatic reload, under **Settings, Billing**.

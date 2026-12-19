@@ -6,6 +6,7 @@ ALTER TABLE unibox_emails
     ADD COLUMN ai_draft_skip_reason text,
     ADD COLUMN thread_archived_at timestamptz;
 ALTER TABLE categories ADD COLUMN clear_on_reply boolean;
+ALTER TABLE unibox_thread_labels ADD COLUMN explicitly_applied boolean NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN draft_on_empty_reply boolean NOT NULL DEFAULT false;
 ALTER TABLE tasks ADD COLUMN confirmed_sent_at timestamptz;
 ALTER TABLE inbox_tag_results ADD COLUMN draft_skip_reason text;
@@ -17,6 +18,7 @@ CREATE TABLE unibox_thread_updates (
     email_account_id uuid NOT NULL REFERENCES email_accounts(id) ON DELETE CASCADE,
     thread_id text NOT NULL,
     sent_at timestamptz,
+    provider_copy boolean NOT NULL DEFAULT false,
     available_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX unibox_thread_updates_due ON unibox_thread_updates (available_at, id);

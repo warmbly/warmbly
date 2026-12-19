@@ -292,7 +292,7 @@ Pass `thread_id` for one conversation. Omit it for up to 100 pending drafts, new
 
 `POST /unibox/agent-drafts/:id/approve`
 
-Requires `WRITE_UNIBOX` and access to the sending mailbox. An optional `body` replaces the draft text. If scheduling is interrupted after the task is saved, Warmbly cancels that pending task before making the draft retryable. If cancellation cannot be confirmed, `409 draft_send_uncertain` keeps the draft claimed. Check Scheduled and Sent before sending another reply.
+Requires `WRITE_UNIBOX` and access to the sending mailbox and every mailbox holding the conversation. A request outside that scope returns `403` and leaves the draft pending. An optional `body` replaces the draft text. If scheduling is interrupted after the task is saved, Warmbly cancels that pending task before making the draft retryable. If cancellation cannot be confirmed, `409 draft_send_uncertain` keeps the draft claimed. Check Scheduled and Sent before sending another reply.
 
 ## Mark messages seen
 

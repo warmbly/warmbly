@@ -87,9 +87,7 @@ type AIDraftRepository interface {
 	SetDraftStatus(ctx context.Context, orgID, id uuid.UUID, status string) (bool, error)
 	// RecoverFailedApproval restores the draft unless a newer verdict has ruled it out.
 	RecoverFailedApproval(ctx context.Context, orgID, id uuid.UUID) (*models.UniboxThreadRef, error)
-	// ClaimDraftForApproval flips a PENDING draft to approved and returns the row as
-	// claimed, which is exactly what the caller sends. nil when the draft is missing,
-	// already resolved, or (when allowed is non-nil) in a mailbox outside allowed.
+	// A restricted approval requires the sending mailbox and the entire conversation.
 	ClaimDraftForApproval(ctx context.Context, orgID, id uuid.UUID, allowed []uuid.UUID) (*models.AIThreadDraft, error)
 	// UpsertPendingDraftForThread writes a reply draft for the org's newest inbound
 	// message on the thread: it replaces the body of the thread's pending draft, or
@@ -348,9 +346,13 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 	var d models.AIThreadDraft
 	// One statement: it waits on an upsert holding the row and returns the version it claimed.
 	err := scanAIDraft(r.db.QueryRow(ctx, `
-		UPDATE ai_thread_drafts SET status = 'approved', updated_at = NOW()
-		WHERE id = $1 AND organization_id = $2 AND status = 'pending'
-		  AND (NOT $3::boolean OR email_account_id = ANY($4::uuid[]))
+		UPDATE ai_thread_drafts d SET status = 'approved', updated_at = NOW()
+		WHERE d.id = $1 AND d.organization_id = $2 AND d.status = 'pending'
+		  AND (NOT $3::boolean OR (d.email_account_id = ANY($4::uuid[]) AND d.thread_id <> '' AND (
+			SELECT bool_and(m.email_id = ANY($4)) FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+			WHERE ea.organization_id = $2
+			  AND (m.thread_id = d.thread_id OR (m.thread_id = '' AND m.id::text = d.thread_id))
+		  )))
 		RETURNING `+aiDraftCols, id, orgID, restricted, allowed), &d)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

@@ -2834,13 +2834,7 @@ func main() {
 
 		archiveQueue := repository.NewArchiveQueue(primaryDB.Pool)
 		go jobrun.Loop(ctx, "unibox_thread_updates", 2*time.Second, true, func(ctx context.Context) error {
-			return uniboxRepository.DrainThreadUpdates(ctx, func(ctx context.Context, thread models.UniboxThreadRef) {
-				if streamingPublisher != nil {
-					streamingPublisher.PublishEmailUpdated(ctx, &pubsub.EmailInboxEvent{
-						OrgID: thread.OrganizationID.String(), EmailAccountID: thread.EmailAccountID.String(), ThreadID: thread.ThreadID,
-					})
-				}
-			})
+			return uniboxRepository.DrainThreadUpdates(ctx, streamingPublisher.PublishThreadUpdate)
 		})
 		go jobrun.Loop(ctx, "unibox_archives", 2*time.Second, true, func(ctx context.Context) error {
 			return archiveQueue.Drain(ctx, webhookServiceForHandler.AdmitArchive, integrationServiceForHandler.RunArchiveAction)

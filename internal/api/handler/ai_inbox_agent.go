@@ -176,6 +176,9 @@ func (h *Handler) unclaimedDraftError(c *gin.Context, orgID, draftID uuid.UUID) 
 	if xerr := mailboxAllowed(c, draft.EmailAccountID); xerr != nil {
 		return xerr
 	}
+	if draft.Status == models.AIDraftPending && restrictedMailboxes(c) != nil {
+		return errx.New(errx.Forbidden, "Approving a draft requires access to every mailbox in the conversation.")
+	}
 	return errx.New(errx.Conflict, "this draft was already handled")
 }
 

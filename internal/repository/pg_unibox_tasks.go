@@ -49,7 +49,12 @@ var clearSentTasksSQL = fmt.Sprintf(`
 	WHERE l.organization_id = s.organization_id AND l.thread_id = s.thread_id
 	  AND c.organization_id = l.organization_id AND c.id = l.category_id
 	  AND `+taskLabelSQL+`
-	  AND (l.user_id IS NULL OR l.created_at <= s.sent_at)
+	  AND ((l.user_id IS NULL AND NOT l.explicitly_applied) OR l.created_at <= s.sent_at)
+	  AND (s.provider_mailbox IS NULL OR NOT EXISTS (
+		SELECT 1 FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+		WHERE ea.organization_id = s.organization_id AND m.thread_id = s.thread_id
+		  AND m.email_id <> s.provider_mailbox
+	  ))
 	  AND (lower(c.title) <> 'follow up' OR s.sent_at > NOW() - INTERVAL '%d days')
 	  AND (lower(c.title) <> 'gone quiet' OR s.sent_at > NOW() - INTERVAL '%d days')
 	  AND NOT EXISTS (
@@ -57,6 +62,30 @@ var clearSentTasksSQL = fmt.Sprintf(`
 		WHERE ea.organization_id = s.organization_id AND m.thread_id = s.thread_id
 		  AND m.folder = 'inbox' AND m.internal_date > s.sent_at
 	  )`, models.FollowUpDueDays, models.GoingColdDays)
+
+// Isolate optional work in savepoints so a label or queue failure cannot drop the Sent copy.
+func queueSyncedReply(ctx context.Context, tx pgx.Tx, messageID uuid.UUID) error {
+	const source = `WITH sent AS (
+		SELECT ea.organization_id, m.email_id AS provider_mailbox, m.thread_id, m.internal_date AS sent_at
+		FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+		WHERE m.id = $1 AND ea.organization_id IS NOT NULL AND NOT m.filed_forward
+		  AND EXISTS (SELECT 1 FROM unibox_thread_labels l WHERE l.organization_id = ea.organization_id AND l.thread_id = m.thread_id)
+	)`
+	err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		_, err := sp.Exec(ctx, source+`
+			INSERT INTO unibox_thread_updates (organization_id, email_account_id, thread_id, sent_at, provider_copy)
+			SELECT organization_id, provider_mailbox, thread_id, sent_at, true FROM sent`, messageID)
+		return err
+	})
+	if err == nil {
+		return nil
+	}
+	// If the queue is unavailable, the arrival already holds the conversation lock.
+	return pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		_, err := sp.Exec(ctx, source+clearSentTasksSQL, messageID)
+		return err
+	})
+}
 
 // The send transaction owns the receipt and its cleanup intent, never the label deletion.
 func (r *uniboxRepository) QueueReplyCleanup(ctx context.Context, taskID uuid.UUID, sentAt time.Time) error {
@@ -75,40 +104,60 @@ func (r *uniboxRepository) QueueReplyCleanup(ctx context.Context, taskID uuid.UU
 	return err
 }
 
-func (r *uniboxRepository) ApplyThreadUpdate(ctx context.Context, id uuid.UUID) (*models.UniboxThreadRef, error) {
+type ThreadRefresh func(context.Context, models.UniboxThreadRef) error
+
+func (r *uniboxRepository) ApplyThreadUpdate(ctx context.Context, id uuid.UUID, refresh ThreadRefresh) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer tx.Rollback(ctx)
 
 	var thread models.UniboxThreadRef
 	var sentAt *time.Time
+	var providerMailbox *uuid.UUID
 	err = tx.QueryRow(ctx, `
-		WITH claimed AS (DELETE FROM unibox_thread_updates WHERE id = $1 RETURNING *)
-		SELECT c.organization_id, c.email_account_id, c.thread_id, c.sent_at
-		FROM claimed c JOIN email_accounts ea ON ea.id = c.email_account_id AND ea.organization_id = c.organization_id`, id).
-		Scan(&thread.OrganizationID, &thread.EmailAccountID, &thread.ThreadID, &sentAt)
+		SELECT u.organization_id, u.email_account_id, u.thread_id, u.sent_at,
+			CASE WHEN u.provider_copy THEN u.email_account_id END
+		FROM unibox_thread_updates u JOIN email_accounts ea ON ea.id = u.email_account_id
+			AND ea.organization_id = u.organization_id
+		WHERE u.id = $1 FOR UPDATE OF u`, id).
+		Scan(&thread.OrganizationID, &thread.EmailAccountID, &thread.ThreadID, &sentAt, &providerMailbox)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, tx.Commit(ctx)
+		// A mailbox can leave a workspace while an update is queued.
+		if _, err := tx.Exec(ctx, `DELETE FROM unibox_thread_updates WHERE id = $1`, id); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if sentAt != nil {
 		if err := lockUniboxThread(ctx, tx, thread.OrganizationID, thread.ThreadID); err != nil {
-			return nil, err
+			return err
 		}
 		if _, err := tx.Exec(ctx, `WITH sent AS (
-			SELECT $1::uuid AS organization_id, $2::text AS thread_id, $3::timestamptz AS sent_at
-		)`+clearSentTasksSQL, thread.OrganizationID, thread.ThreadID, sentAt); err != nil {
-			return nil, err
+			SELECT $1::uuid AS organization_id, $2::text AS thread_id, $3::timestamptz AS sent_at, $4::uuid AS provider_mailbox
+		)`+clearSentTasksSQL, thread.OrganizationID, thread.ThreadID, sentAt, providerMailbox); err != nil {
+			return err
+		}
+		// A failed publish must retry only the refresh, never repeat the label deletion.
+		if _, err := tx.Exec(ctx, `UPDATE unibox_thread_updates SET sent_at = NULL WHERE id = $1`, id); err != nil {
+			return err
 		}
 	}
-	return &thread, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if err := refresh(ctx, thread); err != nil {
+		return err
+	}
+	_, err = r.db.Exec(ctx, `DELETE FROM unibox_thread_updates WHERE id = $1 AND sent_at IS NULL`, id)
+	return err
 }
 
-func (r *uniboxRepository) DrainThreadUpdates(ctx context.Context, refresh func(context.Context, models.UniboxThreadRef)) error {
+func (r *uniboxRepository) DrainThreadUpdates(ctx context.Context, refresh ThreadRefresh) error {
 	rows, err := r.db.Query(ctx, `
 		WITH due AS (
 			SELECT id FROM unibox_thread_updates WHERE available_at <= NOW()
@@ -129,12 +178,10 @@ func (r *uniboxRepository) DrainThreadUpdates(ctx context.Context, refresh func(
 			return errors.Join(failures, ctx.Err())
 		}
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)
-		thread, err := r.ApplyThreadUpdate(work, id)
+		err := r.ApplyThreadUpdate(work, id, refresh)
 		cancel()
 		if err != nil {
 			failures = errors.Join(failures, fmt.Errorf("thread update %s: %w", id, err))
-		} else if thread != nil {
-			refresh(ctx, *thread)
 		}
 	}
 	return failures
