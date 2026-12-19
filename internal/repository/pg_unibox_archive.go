@@ -64,7 +64,7 @@ func (q *ArchiveQueue) Drain(ctx context.Context, admit func(context.Context, mo
 				_, err = q.db.Exec(ctx, ackArchive, job.ID, job.leaseUntil)
 			}
 		} else if admit(ctx, job.UniboxThreadRef) {
-			err = q.expand(ctx, job)
+			err = q.enqueueArchiveDeliveries(ctx, job, models.WebhookEventThreadArchived)
 		} else {
 			_, err = q.db.Exec(ctx, ackArchive, job.ID, job.leaseUntil)
 		}
@@ -76,8 +76,7 @@ func (q *ArchiveQueue) Drain(ctx context.Context, admit func(context.Context, mo
 }
 
 // A failed fan-out leaves the original event intact and no partial deliveries.
-func (q *ArchiveQueue) expand(ctx context.Context, job ArchiveJob) error {
-	const event = models.WebhookEventThreadArchived
+func (q *ArchiveQueue) enqueueArchiveDeliveries(ctx context.Context, job ArchiveJob, event models.WebhookEventType) error {
 	payload, err := json.Marshal(models.WebhookPayload{
 		ID: job.ID, EventType: event, OrganizationID: job.OrganizationID,
 		CreatedAt: job.ArchivedAt.UTC(), Data: job.ArchiveEventData(),
