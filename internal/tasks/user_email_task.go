@@ -156,6 +156,16 @@ func (s *tasksService) HandleUserEmailTask(task *proto.ProcessTask) *errx.Error 
 			return xerr
 		}
 	}
+	// Read while pending too, so a failed read retries; files that are gone
+	// refuse the send rather than letting it leave without them.
+	attachmentRefs, aerr := s.uniboxAttachmentRefs(ctx, *account.OrganizationID, emailTask.AttachmentIDs)
+	if aerr != nil && !errors.Is(aerr, ErrUniboxAttachmentsMissing) {
+		errs.CaptureException(aerr)
+		return errx.InternalError()
+	}
+	if admissionErr == nil && aerr != nil {
+		admissionErr = aerr
+	}
 
 	// STEP 5: Claim from pending only, so a cancel that committed first ends the send here.
 	claimed, err := s.taskRepo.ClaimPendingTask(ctx, taskID)
@@ -219,6 +229,8 @@ func (s *tasksService) HandleUserEmailTask(task *proto.ProcessTask) *errx.Error 
 		ThreadID:  threadID,
 		IsWarmup:  false,
 		Tracking:  nil,
+
+		Attachments: attachmentRefs,
 
 		ManualPlanAllowance: planAllowance,
 	}
@@ -344,6 +356,8 @@ func userEmailRefusalReason(err error) string {
 		return models.ManualSendRefusal(limit.Window, limit.Limit)
 	case errors.Is(err, repository.ErrManualSendLimit):
 		return "the mailbox has reached its fair-use limit for unibox sends. Try again later or send from another mailbox."
+	case errors.Is(err, ErrUniboxAttachmentsMissing):
+		return "a file attached to it is no longer available. Attach it again and send."
 	case errors.Is(err, ErrWorkerOffline), errors.Is(err, ErrWorkerUnconfirmed):
 		return "its sending worker is offline. Try again in a few minutes."
 	case errors.Is(err, repository.ErrSendAdmissionDenied):
@@ -365,6 +379,33 @@ func (s *tasksService) manualPlanAllowance(ctx context.Context, org uuid.UUID) (
 		return 0, xerr
 	}
 	return models.ManualSendWorkspaceAllowance(daily), nil
+}
+
+// ErrUniboxAttachmentsMissing refuses a unibox send whose named files are gone
+// or no longer the organization's.
+var ErrUniboxAttachmentsMissing = errors.New("unibox send names attachments that are no longer available")
+
+// uniboxAttachmentRefs resolves a unibox send's files, within the mailbox's
+// organization, to the refs the worker fetches from object storage.
+func (s *tasksService) uniboxAttachmentRefs(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]models.AttachmentRef, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if s.uniboxAttachments == nil {
+		return nil, ErrUniboxAttachmentsMissing
+	}
+	atts, err := s.uniboxAttachments.ListByIDs(ctx, orgID, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(atts) != len(ids) {
+		return nil, ErrUniboxAttachmentsMissing
+	}
+	refs := make([]models.AttachmentRef, 0, len(atts))
+	for _, a := range atts {
+		refs = append(refs, a.Ref())
+	}
+	return refs, nil
 }
 
 func (s *tasksService) notifyUserEmailFailed(ctx context.Context, taskID uuid.UUID, account *models.Email, title, message string) {
