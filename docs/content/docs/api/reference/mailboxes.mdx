@@ -889,7 +889,7 @@ Connects an SMTP/IMAP mailbox in a single call.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `email` | string | yes | The mailbox address. |
+| `email` | string | yes | The mailbox address, bare, such as `sales@example.com`. It is stored and sent as given, so a value with a display name, angle brackets, a comment or a quoted local part (`Sales <sales@example.com>`, `<sales@example.com>`, `sales@example.com (Sales)`, `"sales team"@example.com`) answers `400`; put the name in `name`. |
 | `name` | string | no | Display name. |
 | `smtp` | object | yes | SMTP credentials: `username`, `password`, `host`, `port`, `security`, and optionally `tls_unverified` and `tls_pin`. |
 | `imap` | object | yes | IMAP credentials: `username`, `password`, `host`, `port`, `security`, and optionally `tls_unverified` and `tls_pin`. |
