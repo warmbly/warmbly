@@ -28,7 +28,7 @@ type OrgAcquisition struct {
 	UTMContent     string    `json:"utm_content,omitempty"`
 	// PartnerClickID is the partner-program click the signup carried. It rides
 	// the signup to the new workspace and is stored apart from the channel
-	// (organization_tolt_referrals), never in organization_acquisition.
+	// in the matching provider table, never in organization_acquisition.
 	PartnerClickID string `json:"partner_click_id,omitempty"`
 }
 

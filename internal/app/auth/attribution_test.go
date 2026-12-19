@@ -23,6 +23,8 @@ type recordedReferral struct {
 	calls    int
 }
 
+func (r *recordedReferral) SignupClick(raw string) string { return models.NormalizePartnerClickID(raw) }
+
 func (r *recordedReferral) RecordSignup(_ context.Context, orgID uuid.UUID, clickID string, c partners.Customer) {
 	r.org, r.click, r.customer = orgID, clickID, c
 	r.calls++
