@@ -666,7 +666,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
         role="region"
         aria-label="Conversation messages"
         tabIndex={0}
-        className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden divide-y divide-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
+        className="flex-1 min-h-[min(100px,25%)] min-w-0 overflow-y-auto overflow-x-hidden divide-y divide-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
       >
         {messages.map((email, i) => (
           <MessageBubble
@@ -698,7 +698,13 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
         ))}
       </motion.div>
 
-      {!restricted && <AgentDraftCard threadId={threadId} />}
+      {!restricted && (
+        <AgentDraftCard
+          threadId={threadId}
+          replying={!!replyState && !!replyTarget}
+          skipReason={!scheduledQ.data?.data.length ? q.data?.data.at(-1)?.ai_draft_skip_reason : undefined}
+        />
+      )}
 
       {!readOnly && (
       <AnimatePresence mode="wait" initial={false}>

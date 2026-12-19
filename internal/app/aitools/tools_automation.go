@@ -18,7 +18,7 @@ func (d Deps) registerAutomationTools(r *Registry) {
 		InputSchema: objectSchema(map[string]any{
 			"name": strProp("Automation name (required)."),
 			"trigger_event": enumProp("The event that starts the flow.",
-				"campaign.reply_received", "inbox.reply_received", "campaign.email_opened",
+				"campaign.reply_received", "inbox.reply_received", "thread.archived", "campaign.email_opened",
 				"campaign.email_clicked", "campaign.completed", "meeting.booked"),
 		}, "name"),
 		Risk:            generation.RiskWrite,
@@ -57,7 +57,7 @@ func (d Deps) registerAutomationTools(r *Registry) {
 			"name":          strProp("New name."),
 			"enabled":       boolProp("Enable or disable the automation."),
 			"trigger_event": enumProp("New trigger event.",
-				"campaign.reply_received", "inbox.reply_received", "campaign.email_opened",
+				"campaign.reply_received", "inbox.reply_received", "thread.archived", "campaign.email_opened",
 				"campaign.email_clicked", "campaign.completed", "meeting.booked"),
 		}, "automation_id"),
 		Risk:            generation.RiskWrite,

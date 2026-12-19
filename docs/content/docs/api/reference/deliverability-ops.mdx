@@ -131,7 +131,9 @@ The `unsubscribe` block is the workspace default for the opt-out appended after 
 
 `PATCH /outreach/settings`
 
-Replaces the organization's advanced outreach settings with the supplied object. Send the full settings block (the value is upserted, not deep-merged). A field the object omits takes its default, not its previous value. Returns no body on success.
+For a partial edit during an upgrade, use `PATCH /outreach/settings/merge`. It accepts the same body. Older servers reject that path, so the caller can retry once the upgrade finishes.
+
+Wrap the fields to change in a `settings` object. Nested objects merge with the workspace's current settings. Omitted fields keep their values and arrays replace the corresponding lists. A missing or null `settings` object, unknown fields or a null scalar setting returns `400` without saving anything.
 
 Auth: **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_settings`
 
@@ -139,7 +141,7 @@ Auth: **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_settings`
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `settings` | object | Yes | The full `AdvancedOutreachSettings` object (same shape as the GET response). |
+| `settings` | object | Yes | Any subset of the fields in the GET response. |
 
 ```json
 {

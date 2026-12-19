@@ -66,10 +66,12 @@ export default async function searchIncoming(
   if (p.cursor) usp.set("cursor", p.cursor);
   if (p.limit) usp.set("limit", String(p.limit));
 
+  // Older servers must fail this view instead of silently ignoring the filter.
+  const path = p.waitingOnMe ? "/unibox/waiting-on-me" : "/unibox";
   const qs = usp.toString();
   return Request<UniboxListResponse>({
     method: "GET",
-    url: `/unibox${qs ? `?${qs}` : ""}`,
+    url: `${path}${qs ? `?${qs}` : ""}`,
     authorization: true,
     signal,
   });

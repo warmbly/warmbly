@@ -76,6 +76,7 @@ func (v *orgVoicePreamble) VoiceInstructions(ctx context.Context, orgID uuid.UUI
 			vc.ProductDescription = org.ProductDescription
 			vc.ICPNotes = org.ICPNotes
 			vc.VoiceProfile = org.VoiceProfile
+			vc.Language = org.AILanguage
 		}
 	}
 	return generation.BuildAgentVoiceRules(vc)
