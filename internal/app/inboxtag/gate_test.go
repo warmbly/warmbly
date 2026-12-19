@@ -25,7 +25,7 @@ func TestDraftDecision(t *testing.T) {
 		{"closed intent", storedRow(KindHumanReply, IntentNotInterested, nil), false},
 		{"open intent", storedRow(KindHumanReply, IntentWantsInfo, nil), true},
 		{"legal threat", storedRow(KindHumanReply, IntentWantsInfo, map[string]Answer{SigLegalThreat: {Noul: 0.7}}), false},
-		{"needs a person", storedRow(KindHumanReply, IntentWantsInfo, map[string]Answer{SigNeedsHumanJudgement: {Noul: 0.9}}), false},
+		{"needs a person", storedRow(KindHumanReply, IntentWantsInfo, map[string]Answer{SigNeedsHumanJudgement: {Noul: 0.9}}), true},
 		{"one-line ack", storedRow(KindHumanReply, IntentQuestionAnswered, map[string]Answer{ScoreReplyEffort: {Score: 0}}), false},
 		{"real write-up", storedRow(KindHumanReply, IntentQuestionAnswered, map[string]Answer{ScoreReplyEffort: {Score: 2}}), true},
 	}

@@ -85,6 +85,15 @@ func parseUniboxWindow(sinceRaw, untilRaw string) (since, before *time.Time, xer
 }
 
 func (h *Handler) GetUniboxIncoming(c *gin.Context) {
+	h.getUniboxIncoming(c, c.Query("waiting_on_me"))
+}
+
+// Clients use this route when they require filtering even during a rolling upgrade.
+func (h *Handler) GetUniboxWaitingOnMe(c *gin.Context) {
+	h.getUniboxIncoming(c, "true")
+}
+
+func (h *Handler) getUniboxIncoming(c *gin.Context, waiting string) {
 	defer boundUniboxRead(c)()
 
 	orgID := middleware.GetOrganizationID(c)
@@ -197,6 +206,20 @@ func (h *Handler) GetUniboxIncoming(c *gin.Context) {
 		params.AwaitingReply = &v
 	}
 
+	switch waiting {
+	case "true":
+		if (params.Folder != nil && *params.Folder != models.FolderInbox) || params.IncludeArchived != nil ||
+			params.Direction != nil || params.Subject != nil || params.Sender != nil || params.Address != nil || params.AwaitingReply != nil {
+			errx.Handle(c, invalidUniboxFilter("waiting_on_me is for Inbox or mailbox views without a message search."))
+			return
+		}
+		params.WaitingOnMe = true
+	case "", "false":
+	default:
+		errx.Handle(c, invalidUniboxFilter("waiting_on_me must be true or false."))
+		return
+	}
+
 	if c.Query("agent_drafts") == "true" {
 		v := true
 		params.AgentDraft = &v
@@ -297,6 +320,7 @@ func (h *Handler) GetUniboxIncoming(c *gin.Context) {
 		return
 	}
 	params.EmailAccountIDs = scoped
+	params.AllowedMailboxes = restrictedMailboxes(c)
 
 	resp, xerr := h.UniboxService.Search(c.Request.Context(), *orgID, params)
 	if xerr != nil {
@@ -472,8 +496,8 @@ func (h *Handler) SetUniboxThreadLabels(c *gin.Context) {
 	uid, _ := middleware.GetUserUUID(c)
 
 	var req models.UniboxThreadLabels
-	if err := c.ShouldBindJSON(&req); err != nil {
-		errx.Handle(c, errx.InvalidBody(err))
+	if err := errx.DecodeStrictJSON(c.Request.Body, &req, "Only thread_id and category_ids are accepted. Use an empty array to clear the labels."); err != nil {
+		errx.Handle(c, err)
 		return
 	}
 
@@ -556,7 +580,11 @@ func (h *Handler) UniboxMoveFolder(c *gin.Context) {
 		return
 	}
 
+	data.AllowedMailboxes = restrictedMailboxes(c)
 	resp, xerr := h.UniboxService.MoveFolderBulk(c.Request.Context(), *orgID, &data)
+	if xerr == errx.ErrUniboxArchiveScope {
+		xerr = middleware.ErrEmailAccountNotAllowed(c)
+	}
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

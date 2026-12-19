@@ -183,15 +183,16 @@ func validText(s string) string {
 }
 
 type EmailMessageStoreDataPreview struct {
-	ID           uuid.UUID `json:"id"`
-	EmailID      uuid.UUID `json:"email_id"`
-	ThreadID     string    `json:"thread_id"`
-	FromAddr     []string  `json:"from_addr"`
-	ToAddr       []string  `json:"to_addr"`
-	Subject      string    `json:"subject"`
-	Snippet      string    `json:"snippet"`
-	InternalDate time.Time `json:"internal_date"`
-	Seen         bool      `json:"seen"`
+	AIDraftSkipReason *string   `json:"ai_draft_skip_reason,omitempty"`
+	ID                uuid.UUID `json:"id"`
+	EmailID           uuid.UUID `json:"email_id"`
+	ThreadID          string    `json:"thread_id"`
+	FromAddr          []string  `json:"from_addr"`
+	ToAddr            []string  `json:"to_addr"`
+	Subject           string    `json:"subject"`
+	Snippet           string    `json:"snippet"`
+	InternalDate      time.Time `json:"internal_date"`
+	Seen              bool      `json:"seen"`
 
 	// Thread-stacking fields. The inbox list collapses to one row per
 	// thread (the newest message), so these summarise the whole
@@ -383,6 +384,8 @@ type MailSearchParams struct {
 	// EmailAccountIDs restricts results to messages received by one of
 	// these mailboxes. Empty = no account filter.
 	EmailAccountIDs []uuid.UUID
+	// AllowedMailboxes limits cross-mailbox checks independently of a selected mailbox.
+	AllowedMailboxes []uuid.UUID
 	// TagIDs restricts results to mailboxes carrying any of these workspace
 	// mailbox tags, resolved in SQL. Combined with EmailAccountIDs it is the intersection.
 	TagIDs []uuid.UUID
@@ -395,6 +398,9 @@ type MailSearchParams struct {
 	// message in the thread was sent by the user (i.e. the recipient
 	// hasn't replied yet). nil = no filter.
 	AwaitingReply *bool
+
+	// WaitingOnMe keeps conversations whose newest Inbox or Sent message is from outside the workspace.
+	WaitingOnMe bool
 	// AgentDraft, when true, narrows to threads that have a pending
 	// inbox-agent draft awaiting human review (M10). nil = no filter.
 	AgentDraft *bool
@@ -436,7 +442,8 @@ type MarkSeen struct {
 // Delete = trash, Move to inbox = inbox). The store changes first; the move
 // is then relayed to each mailbox that has relay_folder_moves on.
 type MoveFolder struct {
-	EmailIDs []uuid.UUID `json:"email_ids"`
+	AllowedMailboxes []uuid.UUID `json:"-"`
+	EmailIDs         []uuid.UUID `json:"email_ids"`
 	// ThreadIDs files whole conversations. A row in the list knows its thread
 	// but not the ids inside it, and filing half a conversation leaves it in
 	// the view it was filed out of. Each entry is a thread id, or a message id
@@ -538,7 +545,7 @@ type UniboxOverview struct {
 // against what's stored, so a PUT-style replace is idempotent.
 type UniboxThreadLabels struct {
 	ThreadID    string      `json:"thread_id" binding:"required"`
-	CategoryIDs []uuid.UUID `json:"category_ids"`
+	CategoryIDs []uuid.UUID `json:"category_ids" binding:"required"`
 }
 
 // UniboxScheduledItem describes one queued outbound message the user
@@ -638,11 +645,23 @@ type MessageFolderRef struct {
 	ProviderFolder string `json:"provider_folder,omitempty" avro:"provider_folder"`
 }
 
+// UniboxThreadRef identifies the workspace and mailbox for a conversation change.
+type UniboxThreadRef struct {
+	OrganizationID uuid.UUID
+	EmailAccountID uuid.UUID
+	ThreadID       string
+}
+
+func (a UniboxThreadRef) ArchiveEventData() map[string]any {
+	return map[string]any{"thread_id": a.ThreadID, "email_account_id": a.EmailAccountID.String(), "folder": FolderArchive}
+}
+
 // FiledMessage is one row a filing matched, and whether it left another
 // folder to get there.
 type FiledMessage struct {
-	ID    uuid.UUID
-	Moved bool
+	ID        uuid.UUID
+	Moved     bool
+	FromInbox bool
 }
 
 // FolderRelayChunk bounds one MESSAGE_FOLDER event, under Gmail's 1000 ids
