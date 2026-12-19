@@ -57,7 +57,10 @@ func (r *PartnerReferralRepository) ListUnreportedPartnerReferrals(ctx context.C
 	rows, err := r.db.Query(ctx, `
 		SELECT r.organization_id, r.click_id, r.created_at, u.email, trim(concat_ws(' ', u.first_name, u.last_name))
 		FROM organization_tolt_referrals r JOIN users u ON u.id = r.signup_user_id
-		WHERE r.customer_id IS NULL AND r.created_at >= $1 AND r.created_at < $2
+		WHERE r.customer_id IS NULL AND r.created_at < $2
+		  AND (r.created_at >= $1 OR EXISTS (
+		      SELECT 1 FROM organization_tolt_payments p
+		      WHERE p.organization_id = r.organization_id AND p.amount_cents > 0 AND NOT p.refunded))
 		  AND (lead_attempted_at IS NULL OR lead_attempted_at < $2)
 		ORDER BY lead_attempted_at NULLS FIRST, r.created_at LIMIT $3`, after, before, limit)
 	if err != nil {
@@ -114,5 +117,40 @@ func (r *PartnerReferralRepository) MarkPartnerPaymentReported(ctx context.Conte
 	_, err := r.db.Exec(ctx, `
 		UPDATE organization_tolt_payments SET transaction_id = $3, refund_reported = $4, attempted_at = NULL
 		WHERE organization_id = $1 AND invoice_id = $2`, p.OrganizationID, p.InvoiceID, p.TransactionID, p.Refunded)
+	return err
+}
+
+func (r *PartnerReferralRepository) RecordLegacyReferral(ctx context.Context, orgID uuid.UUID, clickID string) error {
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO organization_partner_referrals (organization_id, dub_click_id)
+		VALUES ($1, $2) ON CONFLICT DO NOTHING`, orgID, clickID)
+	return err
+}
+
+func (r *PartnerReferralRepository) ClaimLegacyReferrals(ctx context.Context, limit int) ([]models.PartnerReferral, error) {
+	rows, err := r.db.Query(ctx, `
+		WITH pending AS (
+			SELECT organization_id FROM organization_partner_referrals
+			WHERE lead_reported_at IS NULL AND created_at >= now() - interval '7 days'
+			  AND (lead_attempted_at IS NULL OR lead_attempted_at < now() - interval '10 minutes')
+			ORDER BY lead_attempted_at NULLS FIRST, created_at LIMIT $1 FOR UPDATE SKIP LOCKED
+		)
+		UPDATE organization_partner_referrals r SET lead_attempted_at = now() FROM pending q
+		WHERE r.organization_id = q.organization_id
+		RETURNING r.organization_id, r.dub_click_id`, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (models.PartnerReferral, error) {
+		var ref models.PartnerReferral
+		err := row.Scan(&ref.OrganizationID, &ref.ClickID)
+		return ref, err
+	})
+}
+
+func (r *PartnerReferralRepository) MarkLegacyReferralReported(ctx context.Context, orgID uuid.UUID) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE organization_partner_referrals SET lead_reported_at = now()
+		WHERE organization_id = $1 AND lead_reported_at IS NULL`, orgID)
 	return err
 }

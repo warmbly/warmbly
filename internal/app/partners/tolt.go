@@ -75,12 +75,15 @@ func (s *Service) RecordClick(ctx context.Context, key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !strings.HasPrefix(result.ID, "clk_") {
+		return "", errors.New("tolt: invalid click id")
+	}
 	return models.NormalizePartnerClickID(result.ID), nil
 }
 
 func (s *Service) RecordSignup(ctx context.Context, orgID uuid.UUID, clickID string, customer Customer) {
 	clickID = models.NormalizePartnerClickID(clickID)
-	if clickID == "" {
+	if !strings.HasPrefix(clickID, "clk_") {
 		return
 	}
 	if err := s.store.RecordPartnerReferral(ctx, orgID, clickID); err != nil {
@@ -103,6 +106,8 @@ type lead struct {
 }
 
 func (s *Service) reportLead(ctx context.Context, orgID uuid.UUID, clickID string, customer Customer) error {
+	ctx, cancel := context.WithTimeout(ctx, 4*requestTimeout)
+	defer cancel()
 	claimed, err := s.store.ClaimPartnerLead(ctx, orgID, clickID)
 	if err != nil || !claimed {
 		return err

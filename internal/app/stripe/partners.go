@@ -3,10 +3,12 @@ package stripe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stripe/stripe-go/v86"
+	"github.com/stripe/stripe-go/v86/creditnote"
 	"github.com/stripe/stripe-go/v86/invoice"
 	"github.com/stripe/stripe-go/v86/invoicepayment"
 	"github.com/warmbly/warmbly/internal/models"
@@ -60,10 +62,12 @@ func (s *stripeService) partnerInvoice(ctx context.Context, orgID uuid.UUID, sub
 	if inv.StatusTransitions != nil && inv.StatusTransitions.PaidAt > 0 {
 		p.PaidAt = time.Unix(inv.StatusTransitions.PaidAt, 0).UTC()
 	}
+	baseLines := make(map[string]bool)
 	for i, line := range lines {
 		if line == nil {
 			continue
 		}
+		baseLines[line.ID] = false
 		var legacy legacyPartnerLine
 		if i < len(old.Lines.Data) {
 			legacy = old.Lines.Data[i]
@@ -81,6 +85,7 @@ func (s *stripeService) partnerInvoice(ctx context.Context, orgID uuid.UUID, sub
 			continue
 		}
 		amount := partnerLineAmount(line, legacy)
+		baseLines[line.ID] = true
 		p.AmountCents += amount
 		if amount > 0 {
 			p.Interval = models.DurationMonth
@@ -89,11 +94,72 @@ func (s *stripeService) partnerInvoice(ctx context.Context, orgID uuid.UUID, sub
 			}
 		}
 	}
+	if p.AmountCents > 0 && inv.PrePaymentCreditNotesAmount > 0 {
+		credited, err := partnerPlanCredits(ctx, inv, baseLines)
+		if err != nil {
+			return err
+		}
+		p.AmountCents -= credited
+	}
 	p.AmountCents = min(p.AmountCents, inv.AmountPaid)
 	if p.AmountCents <= 0 {
 		return nil
 	}
 	return s.partners.RecordPayment(ctx, p)
+}
+
+// Stripe leaves invoice lines unchanged when a credit note reduces the balance due.
+func partnerPlanCredits(ctx context.Context, inv *stripe.Invoice, baseLines map[string]bool) (int64, error) {
+	params := stripe.ListParams{Context: ctx}
+	notes := creditnote.List(&stripe.CreditNoteListParams{Invoice: stripe.String(inv.ID), ListParams: params})
+	var total, credited int64
+	for notes.Next() {
+		note := notes.CreditNote()
+		if note.Status != stripe.CreditNoteStatusIssued || note.PrePaymentAmount == 0 {
+			continue
+		}
+		total += note.PrePaymentAmount
+		var lines []*stripe.CreditNoteLineItem
+		if note.Lines != nil && !note.Lines.HasMore {
+			lines = note.Lines.Data
+		} else {
+			it := creditnote.ListLines(&stripe.CreditNoteListLinesParams{CreditNote: stripe.String(note.ID), ListParams: params})
+			for it.Next() {
+				lines = append(lines, it.CreditNoteLineItem())
+			}
+			if err := it.Err(); err != nil {
+				return 0, err
+			}
+		}
+		var deduction int64
+		for _, line := range lines {
+			// Apply unallocated credits to the base first. An add-on credit only offsets that add-on.
+			if eligible, known := baseLines[line.InvoiceLineItem]; known && !eligible && line.InvoiceLineItem != "" {
+				continue
+			}
+			net := line.Amount
+			if len(line.PretaxCreditAmounts) == 0 {
+				net -= line.DiscountAmount
+			}
+			for _, credit := range line.PretaxCreditAmounts {
+				net -= credit.Amount
+			}
+			for _, tax := range line.Taxes {
+				if tax.TaxBehavior == "inclusive" {
+					net -= tax.Amount
+				}
+			}
+			deduction += max(net, 0)
+		}
+		credited += min(deduction, note.PrePaymentAmount)
+	}
+	if err := notes.Err(); err != nil {
+		return 0, err
+	}
+	if total != inv.PrePaymentCreditNotesAmount {
+		return 0, errors.New("stripe: pending invoice credit note reconciliation")
+	}
+	return credited, nil
 }
 
 func partnerPlanPrice(line *stripe.InvoiceLineItem, legacy legacyPartnerLine, subID string) string {

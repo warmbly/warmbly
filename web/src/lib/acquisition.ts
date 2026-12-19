@@ -84,8 +84,12 @@ export function readAcquisition(search: string = window.location.search): Acquis
 }
 
 function partnerClick(params: URLSearchParams): string | undefined {
-    const value = params.get("wb_click")?.trim();
-    return value && /^clk_[A-Za-z0-9_-]{1,60}$/.test(value) ? value : undefined;
+    // Carry clicks from open pre-cutover links through the registration redirect.
+    for (const candidate of [params.get("wb_click"), params.get("dub_id")]) {
+        const value = candidate?.trim();
+        if (value && value !== "clk_" && /^[A-Za-z0-9_-]{1,64}$/.test(value)) return value;
+    }
+    return undefined;
 }
 
 // Omit the field entirely when no acquisition data is available.
