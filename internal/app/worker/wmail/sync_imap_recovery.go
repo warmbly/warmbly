@@ -133,7 +133,7 @@ func (w *WMail) imapRecoverFolders(ctx context.Context, folders []models.Mailbox
 		if view.UIDValidity != 0 && view.UIDValidity != recovery.Generation {
 			return errx.ErrMailResourceNotFound
 		}
-		uids, err := client.SearchSince(recovery.Since)
+		uids, err := client.SearchSince(recovery.Since, cur.UID)
 		if err != nil {
 			return err
 		}
