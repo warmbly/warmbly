@@ -282,6 +282,12 @@ func imapRelaySearchOrder(boxes []*models.Mailbox, refs []models.MessageFolderRe
 			add(box.Name)
 		}
 	}
+	// A folder that only has a junk-like name comes after the one the server marks \Junk: a filter may still deliver there.
+	for _, box := range boxes {
+		if box != nil && imap.IsSpamMailboxName(box.Name) {
+			add(box.Name)
+		}
+	}
 	return order
 }
 
