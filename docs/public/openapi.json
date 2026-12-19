@@ -66779,6 +66779,11 @@
             "type": "string",
             "format": "date-time",
             "description": "When the worker last reported which folders it could follow. Orders the skipped-folder counters independently of last_synced_at and does not mean a sync completed. Omitted until a worker reports folder coverage."
+          },
+          "reported_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the worker made the stored report. Omitted until an updated worker has reported."
           }
         },
         "required": [
