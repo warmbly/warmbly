@@ -171,6 +171,7 @@ Apply `fixtures/unibox-drafts.sql` to this worktree's isolated rich-seed databas
 then run `QA_UNIBOX_DRAFTS_FIXTURES=1 pnpm proof unibox-drafts`. The fixture adds
 one inert pending agent reply and places one synthetic mailbox message in Drafts.
 The walkthrough opens the agent reply for review without sending it.
+Run `QA_UNIBOX_DRAFTS_FIXTURES=1 pnpm proof unibox-replies` with the same fixture for workspace preferences, the unanswered filter and Ctrl+J. This walkthrough saves preferences in the local seed and simulates the model response.
 
 ## Fleet admin proof fixtures
 
