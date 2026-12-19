@@ -25,7 +25,7 @@ type anthropicProvider struct {
 func newAnthropicProvider(cfg ProviderConfig) *anthropicProvider {
 	return &anthropicProvider{
 		apiKey: cfg.AnthropicAPIKey,
-		http:   &http.Client{Timeout: 90 * time.Second},
+		http:   &http.Client{Timeout: 90 * time.Second, CheckRedirect: stayOnAnthropic},
 	}
 }
 
