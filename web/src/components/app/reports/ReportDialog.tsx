@@ -370,7 +370,8 @@ function ScopeEditor({ value, onChange }: { value: MemberAccess; onChange: (next
                         <ResourcePicker
                             icon={MegaphoneIcon}
                             items={campaignItems}
-                            loading={campaigns.isPending}
+                            loading={campaigns.isPending || campaigns.isLoadingRest}
+                            incomplete={campaigns.isIncomplete || campaigns.isLoadingError}
                             value={value.campaign_ids}
                             onChange={(ids) => set({ campaign_ids: ids })}
                             placeholder="Choose campaigns…"
@@ -382,7 +383,8 @@ function ScopeEditor({ value, onChange }: { value: MemberAccess; onChange: (next
                         <ResourcePicker
                             icon={InboxIcon}
                             items={mailboxItems}
-                            loading={emails.isPending}
+                            loading={emails.isPending || emails.isLoadingRest}
+                            incomplete={emails.isIncomplete || emails.isLoadingError}
                             value={value.email_account_ids}
                             onChange={(ids) => set({ email_account_ids: ids })}
                             placeholder="Choose mailboxes…"
