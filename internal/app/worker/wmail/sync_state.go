@@ -123,12 +123,10 @@ func (t *syncTracker) relay(now time.Time) error {
 		stamp = last.Truncate(time.Millisecond).Add(time.Millisecond)
 	}
 	t.state.ReportedAt = &stamp
-	if err := t.emit(t.state); err != nil {
-		return err
-	}
-	// One report carries it: a stamp the consumer refused as ahead of its clock must not turn valid on a later report.
+	err := t.emit(t.state)
+	// One report carries it, confirmed or not: a stamp the consumer refused as ahead of its clock must not turn valid on a later report.
 	t.state.ReachedAt = nil
-	return nil
+	return err
 }
 
 // startBackfill fixes the window when the import first runs, so an operator
