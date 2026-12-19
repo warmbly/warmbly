@@ -494,21 +494,13 @@ func (s *organizationService) GetBySlug(ctx context.Context, slug string) (*mode
 
 // Update updates an organization
 func (s *organizationService) Update(ctx context.Context, orgID uuid.UUID, req *models.UpdateOrganizationRequest) (*models.Organization, *errx.Error) {
-	org, err := s.orgRepo.GetByID(ctx, orgID)
-	if err != nil {
-		errs.CaptureException(err)
-		return nil, errx.New(errx.Internal, "failed to get organization")
-	}
-	if org == nil {
-		return nil, errx.ErrNotFound
-	}
-
+	patch := *req
 	if req.Name != nil {
 		name, nerr := displayname.Validate("Workspace name", *req.Name, displayname.Workspace, false)
 		if nerr != nil {
 			return nil, nerr
 		}
-		org.Name = name
+		patch.Name = &name
 	}
 	if req.Slug != nil {
 		if !slugPattern.MatchString(*req.Slug) {
@@ -519,44 +511,43 @@ func (s *organizationService) Update(ctx context.Context, orgID uuid.UUID, req *
 		if existing != nil && existing.ID != orgID {
 			return nil, errx.New(errx.Conflict, "slug already in use")
 		}
-		org.Slug = req.Slug
-	}
-	if req.PresenceShowOnline != nil {
-		org.PresenceShowOnline = *req.PresenceShowOnline
-	}
-	if req.PresenceShowActivity != nil {
-		org.PresenceShowActivity = *req.PresenceShowActivity
 	}
 	if req.ProductDescription != nil {
-		org.ProductDescription = strings.TrimSpace(*req.ProductDescription)
+		value := strings.TrimSpace(*req.ProductDescription)
+		patch.ProductDescription = &value
 	}
 	if req.ICPNotes != nil {
-		org.ICPNotes = strings.TrimSpace(*req.ICPNotes)
+		value := strings.TrimSpace(*req.ICPNotes)
+		patch.ICPNotes = &value
 	}
 	if req.VoiceProfile != nil {
-		org.VoiceProfile = strings.TrimSpace(*req.VoiceProfile)
+		value := strings.TrimSpace(*req.VoiceProfile)
+		patch.VoiceProfile = &value
 	}
-	if req.InboxAgentEnabled != nil {
-		org.InboxAgentEnabled = *req.InboxAgentEnabled
-	}
-	if req.AssistantSharedHistory != nil {
-		org.AssistantSharedHistory = *req.AssistantSharedHistory
+	if req.AILanguage != nil {
+		code := strings.ToLower(strings.TrimSpace(*req.AILanguage))
+		if code != "" && models.MailLanguageNames[code] == "" {
+			return nil, errx.New(errx.BadRequest, "Choose a supported AI language or leave it empty for automatic language selection.")
+		}
+		patch.AILanguage = &code
 	}
 	if req.Timezone != nil {
 		zone := strings.TrimSpace(*req.Timezone)
 		if zone != "" && !tz.Valid(zone) {
 			return nil, errx.ErrTimezone
 		}
-		org.Timezone = zone
+		patch.Timezone = &zone
 	}
 
-	org.UpdatedAt = time.Now()
-
-	if err := s.orgRepo.Update(ctx, org); err != nil {
+	org, err := s.orgRepo.Update(ctx, orgID, &patch)
+	if err != nil {
 		errs.CaptureException(err)
 		return nil, errx.New(errx.Internal, "failed to update organization")
 	}
 
+	if org == nil {
+		return nil, errx.ErrNotFound
+	}
 	return org, nil
 }
 

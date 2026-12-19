@@ -36,7 +36,7 @@ func (d Deps) registerInboxActionTools(r *Registry) {
 		InputSchema: objectSchema(map[string]any{
 			"thread_id":    strProp("The thread id."),
 			"category_ids": arrProp("Category (label) UUIDs to apply.", strProp("Category UUID.")),
-		}, "thread_id"),
+		}, "thread_id", "category_ids"),
 		Risk:            generation.RiskWrite,
 		RequiredOrgPerm: models.PermAccessUnibox,
 		RequiredAPIPerm: models.APIPermWriteUnibox,
@@ -188,7 +188,7 @@ func (d Deps) setThreadLabels(ctx context.Context, inv Invocation, args json.Raw
 	if err != nil {
 		return "", err
 	}
-	if in.ThreadID == "" {
+	if in.ThreadID == "" || in.CategoryIDs == nil {
 		return "", ErrInvalidArgs
 	}
 	catIDs := make([]uuid.UUID, 0, len(in.CategoryIDs))

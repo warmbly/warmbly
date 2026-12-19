@@ -321,6 +321,8 @@ export function useRealtimeEvents() {
       // A message read or removed takes its reply notification with it
       // (server side), so the bell refreshes along with the inbox.
       if (includes('EMAIL_UPDATED', 'EMAIL_DELETED', 'INBOX_UPDATE')) {
+        // A late classification can dismiss a pending suggestion on the open thread.
+        if (threadId) inboxRefresh.add([['unibox', 'agent-drafts', threadId]])
         refreshInbox([...INBOX_AGGREGATES, ['inbox-tagging'], ['notifications', 'feed']])
         return
       }

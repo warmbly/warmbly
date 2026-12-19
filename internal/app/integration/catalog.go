@@ -21,6 +21,7 @@ var (
 		string(models.WebhookEventMeetingCanceled),
 	}
 	notifyEvents = []string{
+		string(models.WebhookEventThreadArchived),
 		string(models.WebhookEventCampaignReplyReceived),
 		string(models.WebhookEventMeetingBooked),
 		string(models.WebhookEventMeetingRescheduled),
