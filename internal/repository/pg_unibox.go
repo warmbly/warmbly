@@ -1171,9 +1171,27 @@ func (r *uniboxRepository) GetUnseenCount(ctx context.Context, orgID uuid.UUID, 
 		args = append(args, *emailAccountID)
 	}
 
+	tx, err := r.beginWithoutJIT(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var count int64
-	err := r.db.QueryRow(ctx, query, args...).Scan(&count)
+	err = tx.QueryRow(ctx, query, args...).Scan(&count)
 	return count, err
+}
+
+// beginWithoutJIT opens a transaction with JIT off: these inbox reads are costed past JIT's thresholds by the organization's size, yet run faster than JIT compiles them.
+func (r *uniboxRepository) beginWithoutJIT(ctx context.Context) (pgx.Tx, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL jit = off`); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
 }
 
 func (r *uniboxRepository) UnseenCountForMailboxes(ctx context.Context, orgID uuid.UUID, accountIDs []uuid.UUID) (int64, error) {
@@ -1190,8 +1208,13 @@ func (r *uniboxRepository) UnseenCountForMailboxes(ctx context.Context, orgID uu
 			  AND s.snoozed_until > NOW()
 		  )
 		  AND NOT ` + automatedThreadSQL("ue.thread_id", "ue.automated", "$1")
+	tx, err := r.beginWithoutJIT(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var count int64
-	err := r.db.QueryRow(ctx, query, orgID, accountIDs).Scan(&count)
+	err = tx.QueryRow(ctx, query, orgID, accountIDs).Scan(&count)
 	return count, err
 }
 
@@ -1573,7 +1596,12 @@ func (r *uniboxRepository) queryPreviewList(ctx context.Context, query string, a
 // message_count, has_unread flag, and aggregated labels json. Mirrors
 // queryPreviewList's limit+1 keyset pagination.
 func (r *uniboxRepository) queryThreadList(ctx context.Context, query string, args []any, limit int) (*models.MailSearchResult, error) {
-	rows, err := r.db.Query(ctx, query, args...)
+	tx, err := r.beginWithoutJIT(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
