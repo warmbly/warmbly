@@ -202,6 +202,12 @@ the flow looks for reads "Set up an agency" only then. Run `QA_BILLING=1 pnpm pr
 `flows/plans-popup.flow.ts` records the plan chooser popup, opened from **Settings > Billing**, and the Plans
 tab's cards, on the same stack: `QA_BILLING=1 pnpm proof plans-popup`.
 
+For `QA_PREMIUM_POOL=1 pnpm proof premium-pool`, use the Stripe-enabled lite stack above. Leave the seeded
+Grow owner on Grow and set the dev workspace to monthly Business in this stack's isolated database.
+Use the `enterprise` option from the root Makefile's `seed-plan` recipe with the database from
+`.artifacts/stack/env.json`. Both offers come from the local API. The flow supplies a sample Stripe
+proration and dismisses the confirmation without submitting a purchase.
+
 ## Admin agency proof fixtures
 
 `flows/admin-agencies.flow.ts` records an operator giving an agency a plan, a pool of its own and extra sends

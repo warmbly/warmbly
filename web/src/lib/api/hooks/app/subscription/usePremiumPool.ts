@@ -18,6 +18,7 @@ export function usePremiumPoolPreview(size: number | null) {
         queryKey: ["subscription", "premium-pool", "preview", size],
         queryFn: () => previewPremiumPool(size as number),
         enabled: size !== null,
+        staleTime: 0,
         retry: false,
     });
 }
@@ -26,7 +27,8 @@ export function usePremiumPoolPreview(size: number | null) {
 export function useSetPremiumPoolSize() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: (size: number) => setPremiumPoolSize(size),
+        mutationFn: setPremiumPoolSize,
+        onError: () => void queryClient.invalidateQueries({ queryKey: premiumPoolQuery.queryKey }),
         onSuccess: (data) => {
             queryClient.setQueryData(premiumPoolQuery.queryKey, data);
             void queryClient.invalidateQueries({ queryKey: ["subscription"] });

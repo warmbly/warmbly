@@ -124,26 +124,24 @@ It is not for sale to everyone. A workspace can buy it only after Warmbly has [o
 
 ## Premium pool
 
-The [Premium pool](./warmup.mdx#the-premium-pool) is a paid add-on to a plan: a separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar. A workspace buys a size, the number of its mailboxes that may hold a Premium pool slot, and every 15 minutes Warmbly fills those slots with the mailboxes that qualify. Mailboxes that do not qualify, or do not fit, keep warming in the Regular pool. A size is a number of slots, not a promise that they fill, and no pool guarantees where mail lands.
+The [Premium pool](./warmup.mdx#the-premium-pool) is a separate warmup pool for established Google and Microsoft mailboxes. Choose an add-on in **Settings > Billing**. Warmbly checks which mailboxes qualify every 15 minutes. Other mailboxes keep warming in the Regular pool.
 
-| Size (mailboxes) | Monthly | Yearly |
+| Mailbox slots | Monthly | Yearly |
 | --- | --- | --- |
 | 250 | $149 | $1,490 |
-| 500 | $290 | $2,900 |
-| 1,000 | $490 | $4,900 |
-| 2,500 | $990 | $9,900 |
-| 5,000 | $1,690 | $16,900 |
-| 10,000 | $2,890 | $28,900 |
-| 25,000 | $5,990 | $59,900 |
-| 50,000 | $9,990 | $99,900 |
-| Each further 10,000 | +$1,490 | +$14,900 |
+| Unlimited | $500 | $5,000 |
 
-A yearly size costs ten months, so two months are free. Every size is self-serve; none needs a sales call.
+**Unlimited** covers every qualifying mailbox in the workspace, including mailboxes that qualify later. The plan’s fair use rules for connecting mailboxes still apply. Neither option guarantees inbox placement.
 
-- **Included sizes.** Business includes 250 slots. Agency Pro includes 1,000, shared across the agency's client workspaces, and agencies cannot buy more yet. Moving above an included size costs the difference between the two prices: a Business workspace moving to 1,000 pays $341 a month.
-- **Where it is billed.** The size is a line on the plan's own subscription, on the same interval. A raise is invoiced at once, prorated for the rest of the period; a cut is credited on the next invoice. **Settings > Billing** shows the size, how many slots are filled and how many mailboxes qualify, and previews the charge before you confirm. Changing it needs the **Manage billing** permission and a fresh sign-in, like changing the plan. A declined card leaves the size unchanged (`premium_pool_payment_failed`). Changing the plan re-prices the size for the new plan's included size and interval, and drops the line when the new plan includes as much.
-- **Who can buy.** A workspace on an active paid plan billed through Stripe. A client workspace billed through an agency uses the agency's slots, and a plan granted by an operator is changed through support.
-- **How slots fill.** Each mailbox's **Premium pool** setting, **Auto**, **Prefer** or **Never**, decides how it ranks; see [the Premium pool](./warmup.mdx#the-premium-pool) for the bar and the ranking.
+**Business** includes 250 slots. Only Business customers get Unlimited for **$350 a month** or **$3,500 a year**, saving $150 a month or $1,500 a year. Removing the add-on returns you to the 250 included slots. If you switch to another eligible plan and keep Unlimited, the standard rate applies.
+
+**Agency Pro** includes 1,000 slots shared across client workspaces. Agencies cannot buy more slots, and their clients use the agency’s allocation.
+
+The add-on follows your plan’s billing cycle. A year costs the same as ten monthly payments. **Settings > Billing** shows how many mailboxes qualify, how many hold a slot and a preview of the charge before you confirm. A price increase is prorated and charged immediately. A reduction gives you a credit on your next invoice. A declined card leaves your current size unchanged (`premium_pool_payment_failed`).
+
+You need an active paid Stripe subscription, **Manage billing** permission and a fresh sign-in to change the add-on. Contact support for a plan granted by an operator. Changing your base plan updates the billing interval and the add-on rate. If the new plan covers your full size, the add-on is removed.
+
+If you already pay for a different fixed size, you can keep it at its existing rate. Once you change or remove it, you can only choose from the two options above.
 
 The Premium pool is offered only when the instance turns it on. A self-hosted instance with `BILLING_PROVIDER=none` has no Premium pool, since nothing can sell a size.
 

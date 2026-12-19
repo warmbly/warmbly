@@ -2,7 +2,7 @@
 // /llms.txt (llmstxt.org), /llms-full.txt and a .md twin of the key pages.
 // Built from the same modules the HTML pages render, so the two cannot drift.
 import { DOCS, SITE, featureList, keyFacts, oneLiner, planLines } from './product';
-import { count, matrix, plans, premiumPoolBlock, premiumPoolFacts, premiumPoolSizes, premiumPoolYearlyMonths, pricingFaq, usd } from './plans';
+import { matrix, plans, premiumPoolBusinessRate, premiumPoolFacts, premiumPoolNote, premiumPoolSizes, premiumPoolYearlyMonths, pricingFaq, usd } from './plans';
 import { faqGroups } from './faq';
 import {
   addonLines,
@@ -173,7 +173,7 @@ export function pricingMd(): string {
     `- ${addonLines[0]} More at ${SITE}/mailboxes.md`,
     `- ${addonLines[1]} More at ${SITE}/social.md`,
     '- Agency send top-ups: 50,000 sends for $85 on Agency, $60 on Agency Pro.',
-    '- Premium pool: a separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar, priced by how many of your mailboxes may hold a slot (below).',
+    '- Premium pool: a separate warmup pool for established Google and Microsoft mailboxes that meet an inbox rate requirement.',
     '',
     '## Premium pool add-on',
     '',
@@ -181,10 +181,11 @@ export function pricingMd(): string {
     '',
     '| Mailbox slots | Monthly | Yearly |',
     '| --- | --- | --- |',
-    ...premiumPoolSizes.map((s) => `| ${count(s.mailboxes)} | ${usd(s.monthly)} | ${usd(s.monthly * premiumPoolYearlyMonths)} |`),
-    `| Each ${count(premiumPoolBlock.mailboxes)} more | +${usd(premiumPoolBlock.monthly)} | +${usd(premiumPoolBlock.monthly * premiumPoolYearlyMonths)} |`,
+    ...premiumPoolSizes.map((s) => `| ${s.mailboxes} | ${usd(s.monthly)} | ${usd(s.monthly * premiumPoolYearlyMonths)} |`),
     '',
-    'A workspace fills at most 250 slots at a time, or 15% of the slots every workspace together can fill when that is more. The Premium pool does not guarantee where mail lands.',
+    premiumPoolBusinessRate,
+    '',
+    premiumPoolNote,
     '',
     '## Questions',
     '',
