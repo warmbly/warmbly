@@ -70,7 +70,7 @@ func (r *pgEmailMessageMapRepository) AdmitArrival(ctx context.Context, data Ema
 	}
 	var body, sentDigest []byte
 	if b := pending.Body; b != nil {
-		data, err := (&emsg.EmailBlob{PlainText: b.Plain, HTMLBody: b.HTML}).EncodeBinary()
+		data, err := (&emsg.EmailBlob{PlainText: b.Plain, HTMLBody: b.HTML, ReceivedFiles: b.Files}).EncodeBinary()
 		if err != nil {
 			return arrivalFailure("payload_encoding", err)
 		}

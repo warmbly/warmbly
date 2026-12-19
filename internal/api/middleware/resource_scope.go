@@ -70,6 +70,8 @@ var scopeAwareRoutes = map[string]bool{
 	"GET /v1/unibox/thread/labels":           true,
 	"GET /v1/unibox/scheduled":               true,
 	"GET /v1/unibox/:id":                     true,
+
+	"GET /v1/unibox/:id/attachments/:attachmentId": true,
 }
 
 // ScopeCheck names how a scope action route holds its target to the member's grants.

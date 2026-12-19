@@ -796,6 +796,9 @@ func (w *WMail) imapStoreFetched(ctx context.Context, f *imap.Fetched, backfill 
 	if !w.admit(ctx, w.laneOf(ctx, f.Email.MessageID, f.Email, backfill), stats) {
 		return false, nil
 	}
+	f.KeepFiles = keepFiles(w.SmtpImapData.folder)
+	// The batch holds every message until it ends, so it must not hold their files.
+	defer func() { f.Email.Files = nil }()
 	if err := w.SmtpImapData.ImapClient.FetchBody(f); err != nil {
 		if err.Code == errx.MailErrorCodeNotFound {
 			return true, nil

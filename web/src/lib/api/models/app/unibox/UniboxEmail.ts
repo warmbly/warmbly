@@ -54,4 +54,15 @@ export interface UniboxEmailDetail {
   body_plain: string;
   /** True when the stored body could not be read and body_plain is only the preview. */
   body_truncated?: boolean;
+  attachments?: ReceivedAttachment[];
+}
+
+export interface ReceivedAttachment {
+  id: string;
+  filename: string;
+  mime_type: string;
+  /** In bytes; an estimate when the file is not available. */
+  size: number;
+  /** False when the file was left in the mailbox. */
+  available: boolean;
 }

@@ -3,9 +3,12 @@ package emsg
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/warmbly/warmbly/internal/models"
 )
 
 const Magic = "EMSG"
@@ -21,6 +24,7 @@ const (
 	FlagReplyTo       uint32 = 1 << 5
 	FlagReferences    uint32 = 1 << 6
 	FlagDispatchNonce uint32 = 1 << 7
+	FlagReceivedFiles uint32 = 1 << 8
 )
 
 // Attachment is a single attachment reference carried inside the dispatch payload.
@@ -52,6 +56,8 @@ type EmailBlob struct {
 	ReplyTo       string
 	References    string
 	DispatchNonce string
+	// ReceivedFiles describes the files a synced message came with, never what a send carries.
+	ReceivedFiles []models.ReceivedFile
 }
 
 // EncodeBinary serializes the blob into binary format. Layout:
@@ -95,6 +101,9 @@ func (b *EmailBlob) EncodeBinary() ([]byte, error) {
 	}
 	if b.DispatchNonce != "" {
 		flags |= FlagDispatchNonce
+	}
+	if len(b.ReceivedFiles) > 0 {
+		flags |= FlagReceivedFiles
 	}
 
 	buf := new(bytes.Buffer)
@@ -146,27 +155,35 @@ func (b *EmailBlob) EncodeBinary() ([]byte, error) {
 		binary.Write(buf, binary.BigEndian, uint32(len(b.DispatchNonce)))
 		buf.WriteString(b.DispatchNonce)
 	}
+	if flags&FlagReceivedFiles != 0 {
+		files, err := json.Marshal(b.ReceivedFiles)
+		if err != nil {
+			return nil, err
+		}
+		binary.Write(buf, binary.BigEndian, uint32(len(files)))
+		buf.Write(files)
+	}
 
 	return buf.Bytes(), nil
 }
 
-// MaxMailboxBodySize includes the header and both length-prefixed text parts.
+// MaxMailboxBodySize includes the header, both length-prefixed text parts and the list of files.
 func MaxMailboxBodySize(maxPart int) int64 {
-	return int64(len(Magic)+1+4) + 2*(4+int64(maxPart))
+	return int64(len(Magic)+1+4) + 3*(4+int64(maxPart))
 }
 
-// ValidateMailboxBody accepts exactly the two bounded text sections exported for a mailbox.
+// ValidateMailboxBody accepts exactly the bounded sections a synced message is stored with.
 func ValidateMailboxBody(data []byte, maxPart int) error {
 	invalid := errors.New("invalid mailbox body")
 	if len(data) < 9 || string(data[:4]) != Magic || data[4] != Version {
 		return invalid
 	}
 	flags := binary.BigEndian.Uint32(data[5:9])
-	if flags&^(FlagPlainText|FlagHTMLBody) != 0 {
+	if flags&^(FlagPlainText|FlagHTMLBody|FlagReceivedFiles) != 0 {
 		return invalid
 	}
 	data = data[9:]
-	for _, bit := range []uint32{FlagPlainText, FlagHTMLBody} {
+	for _, bit := range []uint32{FlagPlainText, FlagHTMLBody, FlagReceivedFiles} {
 		if flags&bit == 0 {
 			continue
 		}
@@ -299,6 +316,15 @@ func DecodeBinary(r io.Reader) (*EmailBlob, error) {
 			return nil, err
 		}
 		b.DispatchNonce = string(nonce)
+	}
+	if flags&FlagReceivedFiles != 0 {
+		files, err := readSection()
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(files, &b.ReceivedFiles); err != nil {
+			return nil, err
+		}
 	}
 
 	return b, nil

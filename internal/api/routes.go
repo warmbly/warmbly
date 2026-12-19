@@ -212,6 +212,7 @@ func Run(
 		node.PUT("/email-message-map", h.InternalPutEmailMessageMap)
 		node.POST("/email-message-map/arrival", h.InternalAdmitEmailArrival)
 		node.POST("/email-message-map/arrival/body", h.InternalAdmitEmailArrivalWithBody)
+		node.POST("/email-message-map/arrival/body/files", h.InternalAdmitEmailArrivalWithBody)
 		node.POST("/email-message-map/retire-body", h.InternalRetireWarmupBody)
 		node.DELETE("/email-message-map", h.InternalDeleteEmailMessageMap)
 
@@ -1418,6 +1419,7 @@ func Run(
 				// Keep /:id last — gin treats it as a catch-all so any
 				// fixed-name routes (above) must register first.
 				unibox.GET("/:id", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxEmail)
+				unibox.GET("/:id/attachments/:attachmentId", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.DownloadUniboxAttachment)
 			}
 
 			// API key management. JWT users need PermManageAPIKeys; API keys

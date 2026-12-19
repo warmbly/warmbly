@@ -49,6 +49,26 @@ type EmailMessage struct { // used for sending to the user
 	// BodyPlain holds only the preview snippet. Clients show a notice instead
 	// of presenting a partial message as the whole thing.
 	BodyTruncated bool `json:"body_truncated"`
+
+	Attachments []ReceivedFile `json:"attachments"`
+}
+
+// MaxReceivedFiles bounds how many files one received message lists.
+const MaxReceivedFiles = 20
+
+// ReceivedFile is a file that came with a message.
+type ReceivedFile struct {
+	// ID names the file inside its message.
+	ID       string `json:"id"`
+	Filename string `json:"filename"`
+	MimeType string `json:"mime_type"`
+	// Size is in bytes, and an estimate when the file is not available.
+	Size int64 `json:"size"`
+	// Available is false for a file left in the mailbox.
+	Available bool   `json:"available"`
+	Content   []byte `json:"-"`
+	// ProviderID is how the provider's API reads the file during sync; it is never stored.
+	ProviderID string `json:"-"`
 }
 
 // ForwardedMessage is a stored message as a forward carries it: the envelope
@@ -115,6 +135,11 @@ type EmailMessageData struct { // used when for kafka when an email arrives
 	// Body
 	BodyPlain string `json:"body_plain"`
 	BodyHTML  string `json:"body_html"`
+
+	// Files stay with the body, never on the bus.
+	Files []ReceivedFile `json:"-"`
+	// HasFiles asks the worker to list files a provider does not send with the message.
+	HasFiles bool `json:"-"`
 }
 
 type EmailMessageStoreData struct {

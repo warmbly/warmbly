@@ -570,6 +570,8 @@ type Fetched struct {
 	body  imap.BodyStructure
 	// bare is a message fetched without its structure; its body is parsed locally.
 	bare bool
+	// KeepFiles is how many bytes of attached files FetchBody reads; zero only lists them.
+	KeepFiles int64
 }
 
 // SearchSince returns the UIDs in the selected mailbox whose internal date is
@@ -1009,6 +1011,7 @@ func (c *Client) FetchBody(f *Fetched) *errx.MailError {
 		return errx.ErrMailServerUnreachable
 	}
 	f.Email.BodyPlain, f.Email.BodyHTML = plain, html
+	f.Email.Files = fetchFiles(c.client, f.uid, f.body, f.KeepFiles)
 	return nil
 }
 

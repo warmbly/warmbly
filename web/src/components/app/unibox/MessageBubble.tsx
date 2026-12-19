@@ -26,6 +26,7 @@ import {
     InfoIcon,
 } from "lucide-react";
 import EmailBody from "./EmailBody";
+import MessageAttachments from "./MessageAttachments";
 import MessageDetails from "./MessageDetails";
 import useUniboxEmail from "@/lib/api/hooks/app/unibox/useUniboxEmail";
 import type UniboxEmail from "@/lib/api/models/app/unibox/UniboxEmail";
@@ -66,6 +67,7 @@ export function MessageBubble({
     const [expanded, setExpanded] = React.useState(defaultExpanded);
     const [detailsOpen, setDetailsOpen] = React.useState(false);
     const body = useUniboxEmail(email.id, expanded);
+    const files = body.data?.attachments ?? [];
 
     // Collapsing folds the details away too, so the next open is the message.
     const toggleExpanded = () => {
@@ -299,7 +301,10 @@ export function MessageBubble({
                     transition={{ duration: 0.16 }}
                     className="min-w-0"
                 >
-                    <EmailBody html={body.data?.body_html} plain={body.data?.body_plain} blockRemote={!outbound} />
+                    {(!files.length || body.data?.body_html || body.data?.body_plain) && (
+                        <EmailBody html={body.data?.body_html} plain={body.data?.body_plain} blockRemote={!outbound} />
+                    )}
+                    {files.length > 0 && <MessageAttachments emailId={email.id} files={files} />}
                     {body.data?.body_truncated && (
                         <p className="mt-2 flex items-center gap-1.5 text-[11.5px] text-amber-700">
                             <AlertCircleIcon className="w-3.5 h-3.5 shrink-0" />

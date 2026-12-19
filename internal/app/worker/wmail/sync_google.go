@@ -335,6 +335,9 @@ func (w *WMail) googleStore(ctx context.Context, msg *models.EmailMessageData) e
 		UpdatedAt:    now,
 		CreatedAt:    now,
 	}
+	w.readFiles(ctx, msg, func(file models.ReceivedFile, _ int64) ([]byte, error) {
+		return w.GoogleData.Client.ReadFile(ctx, msg.GmailID, file.ProviderID)
+	})
 	// The map is keyed by the Gmail message id: it is the only identifier the
 	// history feed reports on remove/label events, so add must key the same
 	// way for those lookups to ever match.

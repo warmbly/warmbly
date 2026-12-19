@@ -129,6 +129,10 @@ func (r *httpEmailMessageMapRepository) AdmitArrival(ctx context.Context, data E
 	if pending.Body != nil {
 		// An older endpoint must never commit a mapping while ignoring the body.
 		path, proof = "/arrival/body", "2"
+		if len(pending.Body.Files) > 0 {
+			// Nor may one that knows the body but would drop the list of files.
+			path = "/arrival/body/files"
+		}
 	}
 	body, err := json.Marshal(struct {
 		Map     emailMessageMapPayload `json:"map"`

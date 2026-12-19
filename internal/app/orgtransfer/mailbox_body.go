@@ -1,6 +1,7 @@
 package orgtransfer
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -44,6 +45,15 @@ func exportMailboxBody(row map[string]json.RawMessage, key *cipher.Cipher, archi
 	}
 	data, err := key.OpenBytes([]byte(stored), scope)
 	if err != nil {
+		return nil, err
+	}
+	// Attached files stay with the source instance, and so does their list.
+	body, err := emsg.DecodeBinary(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	body.ReceivedFiles = nil
+	if data, err = body.EncodeBinary(); err != nil {
 		return nil, err
 	}
 	sealed, err := sealScopedValue(archiveKey, data, scope)

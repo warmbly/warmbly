@@ -90,8 +90,9 @@ type PendingArrival struct {
 }
 
 type ArrivalBody struct {
-	Plain []byte `json:"plain"`
-	HTML  []byte `json:"html"`
+	Plain []byte                `json:"plain"`
+	HTML  []byte                `json:"html"`
+	Files []models.ReceivedFile `json:"files,omitempty"`
 }
 
 type WarmupBodyRemoval struct {
