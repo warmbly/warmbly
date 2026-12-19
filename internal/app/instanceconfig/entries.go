@@ -24,6 +24,7 @@ const (
 	docsGeoIP       = "/development/configuration/#geoip"
 	docsWorkers     = "/development/configuration/#workers"
 	docsMailboxSync = "/development/configuration/#mailbox-sync"
+	docsVerify      = "/development/configuration/#pre-send-verification"
 	docsCaptcha     = "/development/configuration/#captcha"
 	docsSSO         = "/development/accounts-and-access/#single-sign-on"
 	docsFirstOwner  = "/development/accounts-and-access/#first-owner"
@@ -997,6 +998,12 @@ var table = []Entry{
 		Effect:     "true lets mailbox server detection ask Thunderbird's ISPDB about unknown domains, which sends it the domain name. Off by default on a self-host.",
 		DocsAnchor: docsWorkers,
 		Resolve:    func(*Runtime) string { return yesNo(config.MailhostISPDB()) },
+	},
+	{
+		Key: "EMAIL_VERIFY_SMTP_PROBE", Group: GroupMail, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "true lets pre-send verification connect to each contact's mail server on port 25 and ask about the address, from the backend's address. Off by default on a self-host; addresses it would have checked stay unverified and still send.",
+		DocsAnchor: docsVerify,
+		Resolve:    func(*Runtime) string { return yesNo(config.EmailVerifySMTPProbe()) },
 	},
 	{
 		Key: "MAILVENDOR_SANDBOX_URL", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,

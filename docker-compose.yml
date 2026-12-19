@@ -225,8 +225,10 @@ x-selfhost-env: &selfhost-env
   AI_BASE_URL: ${AI_BASE_URL:-}
   AI_FREE: ${AI_FREE:-}
 
-  # Pre-send verification. The HELO name must be a public FQDN for this host,
-  # or the probe is skipped and every address stays unknown.
+  # Pre-send verification. The SMTP probe is off on a self-host unless
+  # EMAIL_VERIFY_SMTP_PROBE=true; with it on, the HELO name must be a public
+  # FQDN for this host, or the probe is skipped and every address stays unknown.
+  EMAIL_VERIFY_SMTP_PROBE: ${EMAIL_VERIFY_SMTP_PROBE:-}
   EMAIL_VERIFY_HELO_HOST: ${EMAIL_VERIFY_HELO_HOST:-}
   EMAIL_VERIFY_MAIL_FROM: ${EMAIL_VERIFY_MAIL_FROM:-}
   EMAIL_VERIFY_MILLIONVERIFIER_API_KEY: ${EMAIL_VERIFY_MILLIONVERIFIER_API_KEY:-}
