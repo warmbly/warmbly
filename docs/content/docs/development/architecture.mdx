@@ -162,7 +162,7 @@ A worker that stops answering is a separate path (`internal/app/consumer/dead_wo
 
 ### Isolated egress
 
-Plans that reserve egress bind an organization to a worker (`dedicated_worker_assignments`). It is a strong placement preference, not a pin: the worker carries no marking, so if it dies the organization's mailboxes place normally instead of stranding, and the rotation loop pulls them onto a replacement once one exists. Mailboxes belonging to other tenants drift off a reserved worker on the same loop.
+Plans that reserve egress bind an organization to a worker (`dedicated_worker_assignments`). It is a strong placement preference, not a pin: the worker carries no marking, so if it dies the organization's mailboxes place normally instead of stranding, and the rotation loop pulls them onto a replacement once one exists. Mailboxes belonging to other tenants drift off a reserved worker on the same loop. A worker holds one live reservation and an organization holds one reserved worker: the database refuses a second of either. The admin panel's reserve action answers `409` with the reason when the database refuses the insert, which is a worker another organization holds or two reservations for one organization made at the same moment; for an organization that already holds a reservation it creates nothing and answers `200` with `new_reservation: false`. The upgrade that adds the worker rule keeps each worker's earliest live reservation and releases any later one.
 
 ## Node configuration
 
