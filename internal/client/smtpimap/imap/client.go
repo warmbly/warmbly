@@ -113,6 +113,9 @@ type Client struct {
 	// because a session the server's reply just closed reports no caps.
 	eSearch atomic.Bool
 
+	// capsUnreadable is set once the server's answer to CAPABILITY after login could not be read; later connects read go-imap's list. It outlives a reconnect.
+	capsUnreadable atomic.Bool
+
 	// folderOverflow is what the last Folders call had to leave out for the
 	// cap, folderConflicts what it left out for a duplicate UIDVALIDITY.
 	folderOverflow  atomic.Int32
@@ -340,8 +343,23 @@ func (c *Client) connectLocked() *errx.MailError {
 	// Dovecot, ...) typically advertise it only after authentication, so the
 	// check must run post-auth. Without it (Outlook.com, Microsoft 365 over
 	// IMAP, Yahoo, many hosted servers) the sync loop keys on UIDNEXT instead.
-	c.condStore.Store(c.client.Caps().Has(imap.CapCondStore) && changedSinceMode(c.changedSince.Load()) != changedSinceNone)
-	c.eSearch.Store(c.client.Caps().Has(imap.CapESearch))
+	// Asked for, not read: go-imap wakes the login's waiter before it drops the pre-login list.
+	var caps imap.CapSet
+	if !c.capsUnreadable.Load() {
+		var capErr error
+		if caps, capErr = client.Capability().Wait(); unreadableReply(capErr) {
+			// The unreadable answer took the session with it; from the next connect on, the list go-imap holds is read instead.
+			c.capsUnreadable.Store(true)
+			c.logUnreadable(capErr)
+			_ = client.Close()
+			return errx.ErrMailServerUnreachable
+		}
+	}
+	if caps == nil {
+		caps = client.Caps()
+	}
+	c.condStore.Store(caps.Has(imap.CapCondStore) && changedSinceMode(c.changedSince.Load()) != changedSinceNone)
+	c.eSearch.Store(caps.Has(imap.CapESearch))
 	if !stopSetup() || setupCtx.Err() != nil {
 		_ = client.Close()
 		return errx.ErrMailServerUnreachable
