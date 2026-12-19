@@ -102,6 +102,12 @@ func (s *emailService) reconcileWorkerAccounts(ctx context.Context, seen map[uui
 	for _, r := range reconcileDue(rows, seen, now, isLive) {
 		if err := s.LoadAccountOntoWorker(ctx, r.ID); err != nil {
 			log.Warn().Err(err).Str("email_id", r.ID.String()).Msg("worker reconciler: load account failed")
+			// Remembered as due, or a mailbox the failed load placed is taken for shipped and waits for its spread turn.
+			entry := reconcileEntry{next: now}
+			if r.WorkerID != nil {
+				entry.worker = *r.WorkerID
+			}
+			seen[r.ID] = entry
 			continue
 		}
 		// The load may have placed or moved it; remember where it went, or the next tick ships it again.
@@ -148,11 +154,19 @@ func reconcileDue(rows []repository.MailboxAssignment, seen map[uuid.UUID]reconc
 // workerReloadTimeout bounds one reload pass; a full worker is a thousand or more mailboxes loaded one by one.
 const workerReloadTimeout = 10 * time.Minute
 
+// workerReloadRetries is how many passes in a row retry what a pass failed to ship; then the reconciler's turn is the safety net.
+const workerReloadRetries = 3
+
+// workerReloadRetryWait is the pause before the first retry, doubling for each one after it.
+const workerReloadRetryWait = 15 * time.Second
+
 // workerReload is what one worker has asked for and not yet been given: everything, or the named mailboxes.
 type workerReload struct {
 	running bool
 	full    bool
 	ids     map[uuid.UUID]struct{}
+	// retries counts the passes in a row that failed to ship something.
+	retries int
 }
 
 // RequestWorkerReload re-ships a worker's mailboxes in the background: all of them when it booted, else the named ones.
@@ -197,26 +211,41 @@ func (s *emailService) runWorkerReloads(workerID uuid.UUID, r *workerReload) {
 		s.reloadMu.Unlock()
 
 		ctx, cancel := context.WithTimeout(context.Background(), workerReloadTimeout)
-		unreached := s.reloadWorkerAccounts(ctx, workerID, full, ids)
+		unreached, failed, listed := s.reloadWorkerAccounts(ctx, workerID, full, ids)
 		cancel()
+		s.reloadMu.Lock()
 		// A pass that ran out of time leaves the rest for the next one.
-		if len(unreached) > 0 {
-			s.reloadMu.Lock()
-			for _, id := range unreached {
+		for _, id := range unreached {
+			r.ids[id] = struct{}{}
+		}
+		var wait time.Duration
+		if (len(failed) > 0 || !listed) && r.retries < workerReloadRetries {
+			wait = workerReloadRetryWait << r.retries
+			r.retries++
+			r.full = r.full || full && !listed
+			for _, id := range failed {
 				r.ids[id] = struct{}{}
 			}
-			s.reloadMu.Unlock()
+			if !listed {
+				for id := range ids {
+					r.ids[id] = struct{}{}
+				}
+			}
+		} else {
+			r.retries = 0
 		}
+		s.reloadMu.Unlock()
+		time.Sleep(wait)
 	}
 }
 
 // reloadWorkerAccounts publishes the active mailboxes assigned to workerID back onto it: all of them, or those in only.
-// It returns the mailboxes it did not get to before ctx ran out.
-func (s *emailService) reloadWorkerAccounts(ctx context.Context, workerID uuid.UUID, full bool, only map[uuid.UUID]struct{}) []uuid.UUID {
+// It returns the mailboxes it did not get to before ctx ran out, those whose load failed, and whether the list was read.
+func (s *emailService) reloadWorkerAccounts(ctx context.Context, workerID uuid.UUID, full bool, only map[uuid.UUID]struct{}) (unreached, failed []uuid.UUID, listed bool) {
 	assigned, err := s.emailRepository.ListActiveAccountsByWorker(ctx, workerID)
 	if err != nil {
 		log.Warn().Err(err).Str("worker_id", workerID.String()).Msg("worker boot reload: list accounts failed")
-		return nil
+		return nil, nil, false
 	}
 	ids := assigned
 	if !full {
@@ -229,7 +258,6 @@ func (s *emailService) reloadWorkerAccounts(ctx context.Context, workerID uuid.U
 		}
 	}
 	loaded := 0
-	var unreached []uuid.UUID
 	for i, id := range ids {
 		if ctx.Err() != nil {
 			unreached = append(unreached, ids[i:]...)
@@ -241,14 +269,15 @@ func (s *emailService) reloadWorkerAccounts(ctx context.Context, workerID uuid.U
 				break
 			}
 			log.Warn().Err(err).Str("email_id", id.String()).Str("worker_id", workerID.String()).Msg("worker boot reload: load account failed")
+			failed = append(failed, id)
 			continue
 		}
 		loaded++
 	}
 	if len(ids) > 0 {
-		log.Info().Str("worker_id", workerID.String()).Bool("full", full).Int("loaded", loaded).Int("requested", len(ids)).Int("unreached", len(unreached)).Int("assigned", len(assigned)).Msg("worker boot reload: mailboxes re-shipped")
+		log.Info().Str("worker_id", workerID.String()).Bool("full", full).Int("loaded", loaded).Int("requested", len(ids)).Int("unreached", len(unreached)).Int("failed", len(failed)).Int("assigned", len(assigned)).Msg("worker boot reload: mailboxes re-shipped")
 	}
-	return unreached
+	return unreached, failed, true
 }
 
 // loadAccountBestEffort loads a freshly onboarded account onto its worker without
