@@ -176,7 +176,12 @@ func printCampaigns(io *iostreams.IOStreams, raw json.RawMessage) {
 	counts := map[string]int{}
 	var active []string
 	for _, c := range list.Data {
-		counts[c.Status]++
+		// Every paused_* state is a pause, as the dashboard and the ?status=paused filter count it.
+		if strings.HasPrefix(c.Status, "paused") {
+			counts["paused"]++
+		} else {
+			counts[c.Status]++
+		}
 		if c.Status == "active" || c.Status == "running" {
 			active = append(active, c.Name)
 		}
