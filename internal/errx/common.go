@@ -295,6 +295,7 @@ var (
 	// Filing a message is narrower than scoping a list: the other three are
 	// verdicts the provider reaches, not somewhere a user puts mail.
 	ErrUniboxFilableFolder = New(BadRequest, "Folder must be one of inbox, archive, trash.")
+	ErrUniboxArchiveScope  = New(Forbidden, "Archiving requires access to every mailbox in the conversation.")
 
 	// Servers
 	ErrIPAddr    = New(BadRequest, "Invalid IP Address.")

@@ -85,28 +85,32 @@ func (c *AnthropicClient) IsLocal() bool { return false }
 // ModelForTier returns the Anthropic writing model ID for the org's tier.
 func (c *AnthropicClient) ModelForTier(paid bool) string {
 	if paid {
-		return ModelWritingPaid
+		return c.modelPaid
 	}
-	return ModelWritingFree
+	return c.modelTrial
 }
 
 // AnthropicClient calls the Anthropic Messages API over plain HTTP. We use the
 // stdlib rather than adding an SDK dependency so the build stays lean; the
 // request shape is the documented v1/messages contract.
 type AnthropicClient struct {
-	apiKey string
-	http   *http.Client
+	apiKey     string
+	modelTrial string
+	modelPaid  string
+	http       *http.Client
 }
 
 // NewAnthropicClient returns a client, or nil if apiKey is empty so callers can
 // fall back to another provider.
-func NewAnthropicClient(apiKey string) *AnthropicClient {
-	if strings.TrimSpace(apiKey) == "" {
+func NewAnthropicClient(cfg ProviderConfig) *AnthropicClient {
+	if strings.TrimSpace(cfg.AnthropicAPIKey) == "" {
 		return nil
 	}
 	return &AnthropicClient{
-		apiKey: apiKey,
-		http:   &http.Client{Timeout: 60 * time.Second},
+		apiKey:     cfg.AnthropicAPIKey,
+		modelTrial: firstNonEmpty(cfg.AnthropicModelTrial, ModelWritingFree),
+		modelPaid:  firstNonEmpty(cfg.AnthropicModelPaid, ModelWritingPaid),
+		http:       &http.Client{Timeout: 60 * time.Second},
 	}
 }
 
@@ -143,7 +147,7 @@ func (c *AnthropicClient) GenerateWriting(ctx context.Context, model, prompt str
 		return nil, ErrNotConfigured
 	}
 	if model == "" {
-		model = ModelWritingFree
+		model = c.ModelForTier(false)
 	}
 
 	body, err := json.Marshal(anthropicRequest{

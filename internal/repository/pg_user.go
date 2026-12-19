@@ -76,7 +76,7 @@ type UserRepository interface {
 	// GetUndoSendSeconds returns the user's undo-send window without
 	// fetching the full user row (hot path: every instant send).
 	GetUndoSendSeconds(ctx context.Context, userID uuid.UUID) (int, error)
-	SetUndoSendSeconds(ctx context.Context, userID uuid.UUID, seconds int) error
+	SetSendPreferences(ctx context.Context, userID uuid.UUID, seconds int, draftOnEmpty *bool) (bool, error)
 
 	// IsEmpty reports whether the instance has no users at all. Drives the
 	// first-launch exemption for DISABLE_REGISTRATION and the bootstrap owner,
@@ -179,7 +179,7 @@ func (r *userRepository) getUser(ctx context.Context, key string, value any) (*m
 	q := fmt.Sprintf(
 		`SELECT u.id, u.email, COALESCE(u.contact_email, ''), u.first_name, u.last_name, u.avatar_url, u.referral_source, u.onboarding_completed_at, u.product_tour_completed_at,
 		   u.max_organizations, u.free_trial_used, u.admin_permissions,
-		   u.deletion_scheduled_at, u.deletion_scheduled_for, u.undo_send_seconds,
+		   u.deletion_scheduled_at, u.deletion_scheduled_for, u.undo_send_seconds, u.draft_on_empty_reply,
 		   u.updated_at, u.created_at,
 		   COALESCE(array_agg(ur.role_id) FILTER (WHERE ur.role_id IS NOT NULL), '{}') AS role_ids
 		  FROM users u
@@ -200,7 +200,7 @@ func (r *userRepository) getUser(ctx context.Context, key string, value any) (*m
 		params...,
 	).Scan(&u.ID, &u.Email, &u.ContactEmail, &u.FirstName, &u.LastName, &u.AvatarURL, &u.ReferralSource, &u.OnboardingCompletedAt, &u.ProductTourCompletedAt,
 		&u.MaxOrganizations, &u.FreeTrialUsed, &adminPerm,
-		&u.DeletionScheduledAt, &u.DeletionScheduledFor, &u.UndoSendSeconds,
+		&u.DeletionScheduledAt, &u.DeletionScheduledFor, &u.UndoSendSeconds, &u.DraftOnEmptyReply,
 		&u.UpdatedAt, &u.CreatedAt, &u.Roles)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -301,10 +301,13 @@ func (r *userRepository) GetUndoSendSeconds(ctx context.Context, userID uuid.UUI
 	return seconds, err
 }
 
-func (r *userRepository) SetUndoSendSeconds(ctx context.Context, userID uuid.UUID, seconds int) error {
-	const q = `UPDATE users SET undo_send_seconds = $2, updated_at = NOW() WHERE id = $1`
-	_, err := r.DB.Exec(ctx, q, userID, seconds)
-	return err
+func (r *userRepository) SetSendPreferences(ctx context.Context, userID uuid.UUID, seconds int, draftOnEmpty *bool) (bool, error) {
+	const q = `UPDATE users SET undo_send_seconds = $2,
+		draft_on_empty_reply = COALESCE($3, draft_on_empty_reply), updated_at = NOW()
+		WHERE id = $1 RETURNING draft_on_empty_reply`
+	var enabled bool
+	err := r.DB.QueryRow(ctx, q, userID, seconds, draftOnEmpty).Scan(&enabled)
+	return enabled, err
 }
 
 func (r *userRepository) RecordSignupMetadata(ctx context.Context, userID uuid.UUID, ip, userAgent string, emailRisk int, normalizedEmail string) error {

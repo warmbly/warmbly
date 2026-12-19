@@ -2,8 +2,39 @@ package mailhdr
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
+
+// ThreadParentIDs returns the direct parents followed by the most recent
+// References from sync, with a bound on the number of mail lookups per reply.
+func ThreadParentIDs(direct, flags []string) []string {
+	const maxParents = 20
+	var refs []string
+	for _, flag := range flags {
+		name, value, ok := strings.Cut(flag, ":")
+		if ok && strings.EqualFold(strings.TrimSpace(name), "References") {
+			refs = append(refs, strings.Fields(strings.ReplaceAll(value, ",", " "))...)
+		}
+	}
+	slices.Reverse(refs)
+	var out []string
+	seen := make(map[string]bool)
+	for _, values := range [][]string{direct, refs} {
+		for _, raw := range values {
+			id := strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), "<>"))
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+			if len(out) == maxParents {
+				return out
+			}
+		}
+	}
+	return out
+}
 
 // ReferenceIDs preserves ordered RFC message identifiers without accepting header text.
 func ReferenceIDs(ids []string) ([]string, error) {

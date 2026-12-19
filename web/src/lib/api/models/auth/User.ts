@@ -18,6 +18,7 @@ export default interface User {
     // Undo-send window in seconds (5..120). A stale server cache may omit
     // it briefly, so readers treat 0/undefined as the default 30.
     undo_send_seconds?: number;
+    draft_on_empty_reply?: boolean;
 
     // Platform admin access. is_admin is true for anyone holding any admin
     // permission; the dashboard only uses it to link to the admin panel.

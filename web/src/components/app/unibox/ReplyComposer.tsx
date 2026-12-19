@@ -51,6 +51,7 @@ import useUniboxOverview from "@/lib/api/hooks/app/unibox/useUniboxOverview";
 import { resolveSendAt, useOutboxStore } from "@/hooks/useOutboxStore";
 import { useUserProfile } from "@/hooks/context/user";
 import { useAppStore } from "@/stores";
+import { useFitTextarea } from "@/hooks/useFitTextarea";
 import useDraftReply from "@/lib/api/hooks/app/unibox/useDraftReply";
 import AIDraftBar, { useAIDraft } from "@/components/app/ai/AIDraftBar";
 import TextareaAIEdit from "@/components/app/ai/TextareaAIEdit";
@@ -259,6 +260,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
     // the draft bar (Keep / Adjust / Retry / Discard); the human sends.
     const draftReplyMut = useDraftReply();
     const bodyRef = React.useRef<HTMLTextAreaElement>(null);
+    useFitTextarea(bodyRef, html === null ? body : undefined);
     const generateDraft = React.useCallback(
         (instruction?: string) =>
             draftReplyMut.mutateAsync({
@@ -562,12 +564,12 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="border-t border-slate-200 bg-white shrink-0 flex flex-col shadow-[0_-6px_24px_-12px_rgba(15,23,42,0.10)]"
+            className="border-t border-slate-200 bg-white min-h-0 overflow-y-auto flex flex-col shadow-[0_-6px_24px_-12px_rgba(15,23,42,0.10)]"
         >
             {/* Target strip: one quiet line naming what this composer is
                 doing (same visual language as the compose window's header),
                 plus the close handle. */}
-            <div className="h-8 pl-4 pr-1.5 flex items-center gap-2 bg-slate-50 border-b border-slate-200 select-none">
+            <div className="sticky top-0 z-10 shrink-0 h-8 pl-4 pr-1.5 flex items-center gap-2 bg-slate-50 border-b border-slate-200 select-none">
                 <CornerUpLeftIcon
                     className={cn(
                         "w-3.5 h-3.5 shrink-0",
@@ -779,7 +781,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
             {/* Body. AI drafting overlays it instead of pushing layout: a
                 light sheen sweeps the textarea while generating and the
                 status/review card floats over the bottom edge. */}
-            <div className="relative">
+            <div className="relative flex min-h-[120px] flex-col">
             {html !== null ? (
                 <HtmlBody
                     id="reply-body"
@@ -788,11 +790,12 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                         if (canSend) handleInstant();
                     }}
                     onEscape={closeKeepingDraft}
-                    className="max-h-[28rem] px-4 py-2.5"
+                    className="px-4 py-2.5"
                 />
             ) : (
             <textarea
                 ref={bodyRef}
+                aria-label={mode === "forward" ? "Forwarding note" : "Reply"}
                 value={body}
                 onChange={(e) => setBody(e.target.value.slice(0, MAX_BODY_LEN))}
                 placeholder={
@@ -810,7 +813,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                         closeKeepingDraft();
                     }
                 }}
-                className="w-full min-h-[120px] max-h-72 px-4 py-3 text-[13px] text-slate-800 placeholder:text-slate-400 bg-transparent resize-y focus:outline-none"
+                className="w-full min-h-[120px] field-sizing-content px-4 py-3 text-[13px] text-slate-800 placeholder:text-slate-400 bg-transparent resize-none focus:outline-none"
             />
             )}
             {aiDraft.phase === "busy" && (
@@ -844,7 +847,8 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                 textareaRef={bodyRef}
                 value={body}
                 onChange={(next) => setBody(next.slice(0, MAX_BODY_LEN))}
-                onDraftReply={() => aiDraft.start()}
+                onDraftReply={aiDraft.phase === "idle" ? () => aiDraft.start() : undefined}
+                draftOnEmpty={mode === "reply" && user.draft_on_empty_reply}
                 contextHint={`It is a ${mode === "forward" ? "forward note" : "reply"} with the subject "${subject}".`}
                 maxLen={MAX_BODY_LEN}
             />
@@ -855,7 +859,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                 always knows what will (or will not) appear at the
                 bottom of their reply on send. */}
             {signatureState.kind === "on" && (
-                <div className="mx-4 mb-2 rounded-md border border-emerald-200/60 bg-emerald-50/40 overflow-hidden">
+                <div className="shrink-0 mx-4 mb-2 rounded-md border border-emerald-200/60 bg-emerald-50/40 overflow-hidden">
                     <div className="px-3 py-1.5 flex items-center gap-1.5 border-b border-emerald-200/40 bg-emerald-50/60">
                         <PenLineIcon className="w-3 h-3 text-emerald-700" />
                         <span className="text-[10px] uppercase tracking-[0.14em] text-emerald-800 font-semibold">
@@ -869,13 +873,13 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                             from {mailbox?.email ?? "this mailbox"}
                         </span>
                     </div>
-                    <pre className="px-3 py-2 m-0 font-sans text-[11.5px] text-slate-700 whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto md:max-h-none">
+                    <pre className="px-3 py-2 m-0 font-sans text-[11.5px] text-slate-700 whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto">
                         {signatureState.preview}
                     </pre>
                 </div>
             )}
             {signatureState.kind === "off" && (
-                <div className="mx-4 mb-2 px-3 py-2 rounded-md border border-amber-200/60 bg-amber-50/50 flex items-start gap-2 text-[11.5px] text-amber-900">
+                <div className="shrink-0 mx-4 mb-2 px-3 py-2 rounded-md border border-amber-200/60 bg-amber-50/50 flex items-start gap-2 text-[11.5px] text-amber-900">
                     <InfoIcon className="w-3 h-3 mt-0.5 shrink-0 text-amber-700" />
                     <span className="leading-snug">
                         A signature is saved for this mailbox but signature
@@ -886,7 +890,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                 </div>
             )}
             {signatureState.kind === "none" && (
-                <div className="mx-4 mb-2 px-3 py-1.5 rounded-md border border-dashed border-slate-200 text-[11px] text-slate-400 flex items-center gap-1.5">
+                <div className="shrink-0 mx-4 mb-2 px-3 py-1.5 rounded-md border border-dashed border-slate-200 text-[11px] text-slate-400 flex items-center gap-1.5">
                     <PenLineIcon className="w-3 h-3" />
                     No signature on this mailbox. Type one inline or set
                     one in mailbox settings.
@@ -899,7 +903,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                 + Discard chain doesn't overflow on a 360px-wide phone;
                 the counter (ml-auto) keeps the right edge whether it
                 wraps to a second line or stays on the first. */}
-            <div className="px-3 py-2 border-t border-slate-200/60 flex flex-wrap items-center gap-1.5">
+            <div className="sticky bottom-0 z-10 shrink-0 bg-white px-3 py-2 border-t border-slate-200/60 flex flex-wrap items-center gap-1.5">
                 <button
                     type="button"
                     onClick={handleInstant}
