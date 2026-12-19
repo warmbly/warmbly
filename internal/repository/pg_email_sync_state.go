@@ -60,6 +60,9 @@ func (r *pgEmailSyncStateRepository) ListProviderMessages(ctx context.Context, u
 	return out, rows.Err()
 }
 
+// ErrSyncReportSuperseded is a worker report made before the stored one; nothing of it is applied.
+var ErrSyncReportSuperseded = errors.New("email_sync_state: report older than the stored one")
+
 // SyncStatePrior is the stored state a report replaces, read under the report's lock.
 type SyncStatePrior struct {
 	BackfillStatus models.SyncBackfillStatus
@@ -121,11 +124,11 @@ func (r *pgEmailSyncStateRepository) put(ctx context.Context, userID, emailID uu
 	var assigned *uuid.UUID
 	var current uuid.UUID
 	var priorStatus *string
-	var priorThrottle, priorSynced *time.Time
+	var priorThrottle, priorSynced, priorReported *time.Time
 	// NO KEY UPDATE holds off reassignment without blocking the mailbox's foreign-key inserts.
-	err = tx.QueryRow(ctx, `SELECT a.worker_id, a.transport_generation, s.backfill_status::text, s.throttled_until, s.last_synced_at
+	err = tx.QueryRow(ctx, `SELECT a.worker_id, a.transport_generation, s.backfill_status::text, s.throttled_until, s.last_synced_at, s.reported_at
 		FROM email_accounts a LEFT JOIN email_sync_state s ON s.email_id = a.id
-		WHERE a.id=$1 FOR NO KEY UPDATE OF a`, emailID).Scan(&assigned, &current, &priorStatus, &priorThrottle, &priorSynced)
+		WHERE a.id=$1 FOR NO KEY UPDATE OF a`, emailID).Scan(&assigned, &current, &priorStatus, &priorThrottle, &priorSynced, &priorReported)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, nil, fmt.Errorf("email_sync_state: owner: %w", err)
 	}
@@ -138,6 +141,10 @@ func (r *pgEmailSyncStateRepository) put(ctx context.Context, userID, emailID uu
 	}
 	if generation != uuid.Nil && err == nil && generation != current {
 		return false, nil, nil
+	}
+	// The bus can hand back an older report after a newer one; a report without a stamp is from an older worker.
+	if workerID != nil && state.ReportedAt != nil && priorReported != nil && state.ReportedAt.Before(*priorReported) {
+		return false, nil, ErrSyncReportSuperseded
 	}
 	var prior *SyncStatePrior
 	if priorStatus != nil {
@@ -160,11 +167,11 @@ func (r *pgEmailSyncStateRepository) put(ctx context.Context, userID, emailID uu
 			email_id, user_id, backfill_status, backfill_cursor, backfill_synced,
 			backfill_since, backfill_started_at, backfill_completed_at,
 			throttled_until, throttle_reason, deferred, last_synced_at,
-			folders_skipped_cap, folders_skipped_conflict, folder_coverage_observed_at, updated_at
+			folders_skipped_cap, folders_skipped_conflict, folder_coverage_observed_at, reported_at, updated_at
 		) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
 		    CASE WHEN $12::timestamptz > to_timestamp(0) AND $12 <= now() THEN $12 END,
 		    CASE WHEN valid THEN $13 ELSE 0 END, CASE WHEN valid THEN $14 ELSE 0 END,
-		    CASE WHEN valid THEN $15::timestamptz END, now()
+		    CASE WHEN valid THEN $15::timestamptz END, $17::timestamptz, now()
 		FROM coverage
 		WHERE true
 		ON CONFLICT (email_id) DO UPDATE SET
@@ -195,16 +202,19 @@ func (r *pgEmailSyncStateRepository) put(ctx context.Context, userID, emailID uu
 				END AS fresh) coverage
 			),
 			last_synced_at = GREATEST(EXCLUDED.last_synced_at, email_sync_state.last_synced_at),
+			reported_at = COALESCE(EXCLUDED.reported_at, email_sync_state.reported_at),
 			updated_at = now()
 		-- A redelivered report leaves the row, and its dead tuple, alone.
 		WHERE (email_sync_state.user_id, email_sync_state.backfill_status, email_sync_state.backfill_cursor, email_sync_state.backfill_synced,
 		       email_sync_state.backfill_since, email_sync_state.backfill_started_at, email_sync_state.backfill_completed_at,
 		       email_sync_state.throttled_until, email_sync_state.throttle_reason, email_sync_state.deferred, email_sync_state.last_synced_at,
-		       email_sync_state.folders_skipped_cap, email_sync_state.folders_skipped_conflict, email_sync_state.folder_coverage_observed_at)
+		       email_sync_state.folders_skipped_cap, email_sync_state.folders_skipped_conflict, email_sync_state.folder_coverage_observed_at,
+		       email_sync_state.reported_at)
 		    IS DISTINCT FROM (EXCLUDED.user_id, EXCLUDED.backfill_status, EXCLUDED.backfill_cursor, EXCLUDED.backfill_synced,
 		       EXCLUDED.backfill_since, EXCLUDED.backfill_started_at, EXCLUDED.backfill_completed_at,
 		       EXCLUDED.throttled_until, EXCLUDED.throttle_reason, EXCLUDED.deferred, GREATEST(EXCLUDED.last_synced_at, email_sync_state.last_synced_at),
-		       EXCLUDED.folders_skipped_cap, EXCLUDED.folders_skipped_conflict, EXCLUDED.folder_coverage_observed_at)
+		       EXCLUDED.folders_skipped_cap, EXCLUDED.folders_skipped_conflict, EXCLUDED.folder_coverage_observed_at,
+		       COALESCE(EXCLUDED.reported_at, email_sync_state.reported_at))
 		RETURNING 1)
 		-- "Last synced" reads at minute precision, so a busy mailbox does not rewrite its account row every pass.
 		UPDATE email_accounts SET last_synced_at = $12 WHERE id = $1 AND $12::timestamptz IS NOT NULL
@@ -215,7 +225,7 @@ func (r *pgEmailSyncStateRepository) put(ctx context.Context, userID, emailID uu
 		emailID, userID, string(status), cursor, state.BackfillSynced,
 		state.BackfillSince, state.BackfillStartedAt, state.BackfillCompletedAt,
 		state.ThrottledUntil, state.ThrottleReason, state.Deferred, state.LastSyncedAt,
-		state.FoldersSkippedCap, state.FoldersSkippedConflict, state.FolderCoverageObservedAt, workerID,
+		state.FoldersSkippedCap, state.FoldersSkippedConflict, state.FolderCoverageObservedAt, workerID, state.ReportedAt,
 	)
 	if err != nil {
 		return false, nil, fmt.Errorf("email_sync_state: put: %w", err)
@@ -231,7 +241,7 @@ func (r *pgEmailSyncStateRepository) Get(ctx context.Context, emailID uuid.UUID)
 		SELECT backfill_status, backfill_cursor, backfill_synced,
 		       backfill_since, backfill_started_at, backfill_completed_at,
 		       throttled_until, throttle_reason, deferred, last_synced_at,
-		       folders_skipped_cap, folders_skipped_conflict, folder_coverage_observed_at
+		       folders_skipped_cap, folders_skipped_conflict, folder_coverage_observed_at, reported_at
 		FROM email_sync_state
 		WHERE email_id = $1
 	`
@@ -244,7 +254,7 @@ func (r *pgEmailSyncStateRepository) Get(ctx context.Context, emailID uuid.UUID)
 		&status, &cursor, &st.BackfillSynced,
 		&st.BackfillSince, &st.BackfillStartedAt, &st.BackfillCompletedAt,
 		&st.ThrottledUntil, &st.ThrottleReason, &st.Deferred, &st.LastSyncedAt,
-		&st.FoldersSkippedCap, &st.FoldersSkippedConflict, &st.FolderCoverageObservedAt,
+		&st.FoldersSkippedCap, &st.FoldersSkippedConflict, &st.FolderCoverageObservedAt, &st.ReportedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
