@@ -89,6 +89,7 @@ func (w *WMail) syncGraph(ctx context.Context, narrow bool) *errx.MailError {
 			return merr
 		}
 	}
+	stats.answered = true
 	complete = caughtUp
 	return nil
 }
