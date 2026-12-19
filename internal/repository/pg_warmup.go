@@ -125,6 +125,8 @@ type WarmupMailToRetire struct {
 type WarmupRepository interface {
 	// Pool management
 	IsPoolEligible(ctx context.Context, accountID uuid.UUID, poolType string, sending bool) (bool, error)
+	// ParticipantRole is the mailbox's pool role, empty when it is in no pool.
+	ParticipantRole(ctx context.Context, accountID uuid.UUID) (string, error)
 	GetPoolParticipants(ctx context.Context, poolType string, excludeBlocked bool) ([]uuid.UUID, error)
 	// MoveToPool joins this pool, or moves an existing membership over. A new
 	// member starts from the standing mirrored for its address (see migration
@@ -563,6 +565,15 @@ func (r *warmupRepository) IsPoolEligible(ctx context.Context, accountID uuid.UU
 	 AND CASE WHEN $3 THEN wpp.participant_role='sender_receiver' AND `+testSenderSQL+` ELSE `+testRecipientSQL+` END
 	AND `+poolEligibleSQL+`)`, accountID, poolType, sending).Scan(&ok)
 	return ok, err
+}
+
+func (r *warmupRepository) ParticipantRole(ctx context.Context, accountID uuid.UUID) (string, error) {
+	var role string
+	err := resultDB(ctx, r.db).QueryRow(ctx, `SELECT participant_role FROM warmup_pool_participants WHERE email_account_id = $1`, accountID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return role, err
 }
 
 // GetHealthStates is GetHealthState over a pool: the worst standing per
