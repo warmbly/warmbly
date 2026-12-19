@@ -147,6 +147,13 @@ func HandleError(err error) *errx.MailError {
 		}
 	}
 
+	// A send cancelled before its request reached a connection is a definite failure: nothing was submitted.
+	var unsent notSubmitted
+	if errors.As(err, &unsent) {
+		return errx.WithSendFailure(errx.ErrMailServerUnreachable, errx.SendFailure{Provider: "google", Protocol: "http",
+			Scope: "mailbox", ObservedAt: time.Now().UTC(), Disposition: errx.SendRetry})
+	}
+
 	// Non-API failures (DNS, TLS, timeouts) are transient transport errors.
 	// Returning nil here would silently swallow them and leave callers holding
 	// a typed-nil *MailError in an error interface.
