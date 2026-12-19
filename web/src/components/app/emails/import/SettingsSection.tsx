@@ -1,6 +1,7 @@
 // "Settings for every mailbox" and "If a mailbox is already connected": the
 // choices every import asks before it starts, whatever the rows came from.
 import React from "react";
+import { MANAGED_RECEIVING_NOTICE } from "@/lib/diagnosticParticipation";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDownIcon } from "lucide-react";
 import type { MailboxImportSettings, OnExisting } from "@/lib/api/models/app/emails/MailboxImport";
@@ -215,6 +216,7 @@ export function SettingsSection({
                                 )}
                                 {canWarmup && warmupChoice !== "off" && (
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                        <p className="col-span-full text-[11.5px] text-slate-500">{MANAGED_RECEIVING_NOTICE}</p>
                                         <p className="col-span-full text-[11.5px] text-slate-600" aria-live="polite">
                                             {warmupChoice === "on"
                                                 ? "Warmup is on for this batch, including existing mailboxes you choose to update."

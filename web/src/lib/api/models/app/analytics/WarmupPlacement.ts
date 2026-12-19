@@ -111,6 +111,16 @@ export interface PlacementMailbox extends PlacementCounts {
     daily_inbox_rate: (number | null)[];
 }
 
+export interface FirstConversationPlacement {
+    group: PlacementGroup;
+    sent: number;
+    inbox: number;
+    tabs: number;
+    spam: number;
+    other: number;
+    unobserved: number;
+}
+
 export default interface WarmupPlacement {
     email_account_id?: string;
     date_range: DateRange;
@@ -118,6 +128,7 @@ export default interface WarmupPlacement {
     rate: PlacementRate;
     daily: PlacementDay[];
     providers: PlacementProvider[];
+    first_conversations?: FirstConversationPlacement[];
     /** Workspace report only, worst rate first. */
     mailboxes?: PlacementMailbox[];
 }

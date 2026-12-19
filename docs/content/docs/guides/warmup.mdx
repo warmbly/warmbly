@@ -39,6 +39,10 @@ Pause to stop both sending and receiving warmup mail, or Stop to also turn diagn
 
 ## Good to know
 
+Eligible mailboxes on the hosted Regular pool can automatically receive a [managed placement test](./placement-tests.mdx#receiving-a-managed-test) from another customer when diagnostic receiving is enabled. The sender’s provider may show your mailbox address. At most one managed copy arrives per receiving mailbox every seven days. Warmbly records the first folder without requesting a read, reply or move for these copies. Disable receiving, pause warmup or stop participation to prevent future assignments.
+
+[Automatic insights](./placement-tests.mdx#automatic-insights) count first warmup conversations between two mailboxes and exclude replies. No extra mail is sent.
+
 - On Warmbly Cloud, every paid plan warms unlimited mailboxes in the Regular pool, and a workspace can add [Premium pool](#the-premium-pool) slots for its established Google and Microsoft mailboxes. A new workspace warms up to 2 mailboxes in the free pool during its 14-day [free trial](./billing.mdx#the-free-trial), and a workspace that had the free plan before it closed to new workspaces keeps warming up to 10 there. Otherwise warmup needs a paid plan.
 - A self-hosted instance warms every mailbox, but only against the other mailboxes on that instance, with no shared pool.
 - New mailboxes start with warmup off. Once on, it starts at `10` emails a day by default and climbs by `+1` a day to a ceiling of `40`.

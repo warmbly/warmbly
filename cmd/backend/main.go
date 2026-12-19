@@ -2874,6 +2874,7 @@ func main() {
 		placementRepository = repository.NewPlacementRepository(primaryDB)
 		placementDeps := placement.Deps{
 			Repo:      placementRepository,
+			Warmup:    warmupRepository,
 			Emails:    emailRepostory,
 			Campaigns: campaignRepostory,
 			Contacts:  contactRepostory,

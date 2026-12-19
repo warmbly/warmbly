@@ -64,6 +64,7 @@ import { campaignAnalyticsQuery } from "./lib/api/hooks/app/analytics/useCampaig
 import { campaignDailyStatsQuery } from "./lib/api/hooks/app/analytics/useCampaignDailyStats";
 import { dashboardQuery } from "./lib/api/hooks/app/analytics/useDashboard";
 import { warmupPlacementQuery } from "./lib/api/hooks/app/analytics/useWarmupPlacement";
+import { utcWindow } from "./components/app/placement/placement";
 import { accountsTrendWindow } from "./components/app/emails/accountsTrend";
 import { deliverabilityQuery } from "./lib/api/hooks/app/analytics/useDeliverability";
 import { usageOverviewQuery } from "./lib/api/hooks/app/analytics/useUsageOverview";
@@ -314,11 +315,13 @@ export const deliverabilityLoader = pageLoader((qc) => [qc.prefetchQuery(deliver
 export const placementLoader = pageLoader((qc, { search }) => {
     const tab = search.tab;
     const campaignId = search.campaign_id ?? null;
-    const onTests = tab !== "seeds" && tab !== "batches";
+    const onTests = tab !== "seeds" && tab !== "batches" && tab !== "insights";
+    const window = utcWindow(30);
     return [
         qc.prefetchQuery(placementOverviewQuery),
         qc.prefetchInfiniteQuery(placementBatchesQuery()),
-        tab !== "seeds" && qc.prefetchQuery(placementCoverageQuery),
+        tab === "insights" && qc.prefetchQuery(warmupPlacementQuery(undefined, window.from, window.to)),
+        (onTests || tab === "batches") && qc.prefetchQuery(placementCoverageQuery),
         onTests && qc.prefetchInfiniteQuery(placementTestsQuery(campaignId)),
         onTests && !!campaignId && qc.prefetchQuery(campaignQuery(campaignId)),
     ];
