@@ -143,10 +143,11 @@ type ProductAnalytics interface {
 	Capture(name string, req analytics.Request, properties map[string]any)
 }
 
-// PartnerAttribution tags a subscription checkout so the partner program's
-// Stripe app can attribute its payments. Satisfied by *partners.Service.
+// PartnerAttribution queues payments only after Stripe confirms a base plan charge.
 type PartnerAttribution interface {
-	CheckoutMetadata(ctx context.Context, orgID uuid.UUID) map[string]string
+	Referred(context.Context, uuid.UUID) (bool, error)
+	RecordPayment(context.Context, models.PartnerPayment) error
+	RefundPayment(context.Context, uuid.UUID, string) error
 }
 
 type stripeService struct {
@@ -173,7 +174,7 @@ type AgencyWebhooks interface {
 	HandleStripeEvent(ctx context.Context, event *stripe.Event) (bool, *errx.Error)
 }
 
-// WirePartners tags checkouts of partner-referred workspaces (nil = no program).
+// WirePartners connects the optional affiliate program.
 func (s *stripeService) WirePartners(p PartnerAttribution) { s.partners = p }
 
 // WireAgency routes agency billing events away from the workspace path.
@@ -297,12 +298,6 @@ func (s *stripeService) CreateCheckoutSessionUntil(ctx context.Context, userID u
 	}
 
 	businesscheckout.Apply(params)
-
-	if s.partners != nil {
-		for k, v := range s.partners.CheckoutMetadata(ctx, orgID) {
-			params.Metadata[k] = v
-		}
-	}
 
 	if customerID != "" {
 		params.Customer = stripe.String(customerID)
@@ -1372,6 +1367,13 @@ func (s *stripeService) handleInvoicePaid(ctx context.Context, event *stripe.Eve
 		}
 	}
 
+	if s.partners != nil && subscriptionID != "" && inv.AmountPaid > 0 && inv.Currency == stripe.CurrencyUSD {
+		if err := s.partnerInvoice(ctx, sub.OrganizationID, subscriptionID, &inv, event.Data.Raw); err != nil {
+			errs.CaptureException(err)
+			return errx.New(errx.Internal, "failed to queue partner invoice")
+		}
+	}
+
 	// Referral reward: only the first invoice of a new subscription, and only
 	// once real money has changed hands (a $0 invoice is not a payment).
 	if s.referral != nil &&
@@ -1386,7 +1388,7 @@ func (s *stripeService) handleInvoicePaid(ctx context.Context, event *stripe.Eve
 // refunded inside the clawback window. The referral service guards the window
 // and one-time semantics, so a refund outside the window is a no-op.
 func (s *stripeService) handleChargeRefunded(ctx context.Context, event *stripe.Event) *errx.Error {
-	if s.referral == nil {
+	if s.referral == nil && s.partners == nil {
 		return nil
 	}
 	var ch stripe.Charge
@@ -1396,11 +1398,22 @@ func (s *stripeService) handleChargeRefunded(ctx context.Context, event *stripe.
 	if ch.Customer == nil {
 		return nil
 	}
-	sub, _ := s.subRepo.GetByStripeCustomerID(ctx, ch.Customer.ID)
+	sub, err := s.subRepo.GetByStripeCustomerID(ctx, ch.Customer.ID)
+	if err != nil {
+		return errx.New(errx.Internal, "failed to get refund customer")
+	}
 	if sub == nil {
 		return nil
 	}
-	s.referral.ClawbackForInvitee(ctx, sub.OrganizationID, event.ID, "refund")
+	if s.referral != nil {
+		s.referral.ClawbackForInvitee(ctx, sub.OrganizationID, event.ID, "refund")
+	}
+	if s.partners != nil && ch.Refunded {
+		if err := s.partnerRefund(ctx, sub.OrganizationID, &ch, event.Data.Raw); err != nil {
+			errs.CaptureException(err)
+			return errx.New(errx.Internal, "failed to queue partner refund")
+		}
+	}
 	return nil
 }
 
