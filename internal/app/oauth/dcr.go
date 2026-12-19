@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/climit"
 )
 
 // Dynamic Client Registration (RFC 7591). An MCP client (Claude Code, Cursor,
@@ -203,12 +204,9 @@ func (s *Service) checkDCRRate(ctx context.Context, ip string) error {
 	}
 	bucket := time.Now().UTC().Unix() / 3600
 	key := fmt.Sprintf("oauth:dcr:%s:%d", ip, bucket)
-	n, err := s.cache.Incr(ctx, key).Result()
+	n, err := climit.Limit(ctx, s.cache, key, time.Hour)
 	if err != nil {
 		return nil
-	}
-	if n == 1 {
-		s.cache.Expire(ctx, key, time.Hour)
 	}
 	if n > dcrMaxPerIPPerHour {
 		return errTooManyRegistrations()

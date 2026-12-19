@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/errs"
+	"github.com/warmbly/warmbly/internal/pkg/climit"
 	"github.com/warmbly/warmbly/internal/pkg/crypt"
 )
 
@@ -122,17 +123,10 @@ func (s *authService) getRegistrationSession(ctx context.Context, sessionID uuid
 func (s *authService) canSendEmail(ctx context.Context, flow, email string) *errx.Error {
 	key := getEmailVerificationKey(flow, email)
 
-	count, err := s.cache.Incr(ctx, key).Result()
+	count, err := climit.Limit(ctx, s.cache, key, AuthEmailTTL)
 	if err != nil {
 		errs.CaptureException(err)
 		return errx.InternalError()
-	}
-
-	if count == 1 {
-		if err := s.cache.Expire(ctx, key, AuthEmailTTL).Err(); err != nil {
-			errs.CaptureException(err)
-			return errx.InternalError()
-		}
 	}
 
 	if count > AuthEmailLimit {
@@ -145,17 +139,10 @@ func (s *authService) canSendEmail(ctx context.Context, flow, email string) *err
 func (s *authService) passwordResetLimit(ctx context.Context, email string) *errx.Error {
 	key := getPasswordResetLimitKey(email)
 
-	count, err := s.cache.Incr(ctx, key).Result()
+	count, err := climit.Limit(ctx, s.cache, key, PasswordResetLimitTTL)
 	if err != nil {
 		errs.CaptureException(err)
 		return errx.InternalError()
-	}
-
-	if count == 1 {
-		if err := s.cache.Expire(ctx, key, PasswordResetLimitTTL).Err(); err != nil {
-			errs.CaptureException(err)
-			return errx.InternalError()
-		}
 	}
 
 	if count > PasswordResetLimit {

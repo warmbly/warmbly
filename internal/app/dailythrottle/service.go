@@ -5,8 +5,8 @@
 // once.
 //
 // Mechanism: per-(scope, resource, UTC-day) Redis counters with a 25h
-// TTL. CheckAndIncrement is the only entry point — atomic INCR plus a
-// SETEX on the first hit so the key always expires even if the
+// TTL. CheckAndIncrement is the only entry point; the count and the
+// expiry are set in one script, so the key always expires even if the
 // process crashes between calls. Resets at UTC midnight by the key
 // design, not by a scheduled job.
 package dailythrottle
@@ -21,6 +21,7 @@ import (
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/observability/errs"
+	"github.com/warmbly/warmbly/internal/pkg/climit"
 )
 
 // Resource enumerates the actions the throttle bounds. Keeping the
@@ -83,16 +84,11 @@ func (s *service) CheckAndIncrement(ctx context.Context, scope uuid.UUID, res Re
 		time.Now().UTC().Format("2006-01-02"),
 	)
 
-	count, err := s.cache.Incr(ctx, key).Result()
+	// A 25h expiry outlives the UTC day the key is named for.
+	count, err := climit.Limit(ctx, s.cache, key, 25*time.Hour)
 	if err != nil {
 		errs.CaptureException(err)
 		return nil // fail-open
-	}
-	// On the very first hit the TTL is unset; set a 25h floor so the
-	// counter always expires after the day rolls over even if the
-	// process restarts before midnight.
-	if count == 1 {
-		_ = s.cache.Expire(ctx, key, 25*time.Hour).Err()
 	}
 
 	if int(count) > ceiling {
