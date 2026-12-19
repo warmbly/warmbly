@@ -100,7 +100,7 @@ func (s *uniboxService) getByID(ctx context.Context, orgID, id uuid.UUID, markSe
 	}
 
 	var htmlBody string
-	resp.BodyPlain, htmlBody, resp.BodyTruncated = s.storedBody(ctx, orgID, ownerID, accountID, id, snippet, fixtureMessage)
+	resp.BodyPlain, htmlBody, resp.Attachments, resp.BodyTruncated = s.storedBody(ctx, orgID, ownerID, accountID, id, snippet, fixtureMessage)
 	// The HTML body comes from the sender's mail client and is rendered in
 	// the dashboard, so it is sanitized here rather than at each call site.
 	resp.BodyHTML = mailhtml.Sanitize(htmlBody)
@@ -109,13 +109,13 @@ func (s *uniboxService) getByID(ctx context.Context, orgID, id uuid.UUID, markSe
 }
 
 // If the original is unavailable, the inbox shows the preview and marks it as truncated.
-func (s *uniboxService) storedBody(ctx context.Context, orgID, ownerID, accountID, id uuid.UUID, snippet string, fixture bool) (plain, rawHTML string, truncated bool) {
+func (s *uniboxService) storedBody(ctx context.Context, orgID, ownerID, accountID, id uuid.UUID, snippet string, fixture bool) (plain, rawHTML string, files []models.ReceivedFile, truncated bool) {
 	out, err := s.GetBody(ctx, orgID, ownerID, accountID, id)
 	if err != nil {
 		if !fixture {
 			errs.CaptureException(err)
 		}
-		return snippet, "", !fixture
+		return snippet, "", []models.ReceivedFile{}, !fixture
 	}
 	plain, rawHTML = string(out.PlainText), string(out.HTMLBody)
 	if rawHTML != "" && !mailhtml.LooksLikeHTML(rawHTML) {
@@ -127,7 +127,7 @@ func (s *uniboxService) storedBody(ctx context.Context, orgID, ownerID, accountI
 		}
 		rawHTML = ""
 	}
-	return plain, rawHTML, false
+	return plain, rawHTML, append([]models.ReceivedFile{}, out.ReceivedFiles...), false
 }
 
 // isFixtureMessage reports whether a message came from the seed/sandbox

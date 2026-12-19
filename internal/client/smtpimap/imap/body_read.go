@@ -171,6 +171,7 @@ var errBodyMessageGone = errors.New("imap: body message no longer exists")
 
 func fetchSections(c *imapclient.Client, uid imap.UID, sections []*imap.FetchItemBodySection) (map[string][]byte, error) {
 	out := make(map[string][]byte, len(sections))
+	limit := sections[0].Partial.Size
 
 	cmd := c.Fetch(imap.UIDSetNum(uid), &imap.FetchOptions{
 		UID:         true,
@@ -190,8 +191,8 @@ func fetchSections(c *imapclient.Client, uid imap.UID, sections []*imap.FetchIte
 			// Belt and braces alongside the server-side Partial: a server that
 			// ignores the partial range must not be able to stream us an
 			// unbounded body.
-			n, err := io.Copy(buf, io.LimitReader(v.Literal, int64(config.MaxEmailBodySize)))
-			if err == nil && n < min(v.Literal.Size(), int64(config.MaxEmailBodySize)) {
+			n, err := io.Copy(buf, io.LimitReader(v.Literal, limit))
+			if err == nil && n < min(v.Literal.Size(), limit) {
 				err = io.ErrUnexpectedEOF
 			}
 			if err != nil {

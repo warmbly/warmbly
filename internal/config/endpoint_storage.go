@@ -14,4 +14,9 @@ var (
 	StorageEndpointEmailBody = func(userID, emailID, emailMessageID uuid.UUID) string {
 		return StorageEndpointMailboxPrefix(userID, emailID) + emailMessageID.String() + ".emsg"
 	}
+
+	// StorageEndpointReceivedFile holds one file that came with a message.
+	StorageEndpointReceivedFile = func(userID, emailID, emailMessageID uuid.UUID, fileID string) string {
+		return StorageEndpointMailboxPrefix(userID, emailID) + emailMessageID.String() + "/files/" + fileID
+	}
 )

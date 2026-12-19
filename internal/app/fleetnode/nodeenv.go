@@ -76,6 +76,7 @@ var NodeEnvKeys = []string{
 	"POSTHOG_ERROR_TRACKING",
 	"SENTRY_DSN",
 	"IMAP_IDLE",
+	"MAILBOX_ATTACHMENTS_MAX_MB",
 }
 
 // consumerEnvKeys reach a consumer and never a worker. A consumer runs the
