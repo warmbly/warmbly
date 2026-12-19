@@ -323,9 +323,15 @@ func imapLocation(boxes []*models.Mailbox, id uuid.UUID, folder string, uid uint
 	return models.JobEventFolderUpdate{ID: id}
 }
 
+// lookupJunk takes the folder the server marks \Junk before any folder that only has a junk-like name.
 func lookupJunk(boxes []*models.Mailbox) *models.Mailbox {
 	for _, b := range boxes {
-		if b != nil && imap.IsSpamMailbox(b.Name, b.Attrs) {
+		if b != nil && imap.IsSpamMailbox("", b.Attrs) {
+			return b
+		}
+	}
+	for _, b := range boxes {
+		if b != nil && imap.IsSpamMailboxName(b.Name) {
 			return b
 		}
 	}
