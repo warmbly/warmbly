@@ -55,7 +55,7 @@ export default function PremiumPoolCard() {
             </Section>
         );
     }
-    if (!pool.data.available) return null;
+    if (!pool.data.available || !pool.data.sizes.some((offer) => offer.unlimited)) return null;
     const st = pool.data;
     return <PremiumPoolBody key={`${st.size}-${st.included}-${st.yearly}-${st.purchasable}`} st={st} />;
 }

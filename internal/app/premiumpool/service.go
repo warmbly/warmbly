@@ -311,6 +311,7 @@ func (s *Service) purchasable(ctx context.Context, sub *models.Subscription) (*m
 // premiumPoolQuote is a size priced against the plan price Stripe must still bill when it is applied.
 type premiumPoolQuote struct {
 	planPriceID string
+	currentSize int
 	charge      int64
 	yearly      bool
 }
@@ -332,7 +333,7 @@ func (s *Service) quote(ctx context.Context, orgID uuid.UUID, size int) (premium
 	if !ok {
 		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "Choose 250 slots, Unlimited, or remove the Premium pool add-on.")
 	}
-	q := premiumPoolQuote{yearly: yearly, charge: charge}
+	q := premiumPoolQuote{currentSize: sub.PremiumPoolSize, yearly: yearly, charge: charge}
 	if sub.StripePriceID != nil {
 		q.planPriceID = *sub.StripePriceID
 	}
@@ -353,6 +354,10 @@ func (s *Service) SetSize(ctx context.Context, orgID uuid.UUID, size int, expect
 	q, xerr := s.quote(ctx, orgID, size)
 	if xerr != nil {
 		return nil, xerr
+	}
+	// Old clients can still add and remove 250 slots, but cannot confirm Unlimited or leaving a retired size.
+	if expectedChargeCents == nil && (size == models.PremiumPoolUnlimited || q.currentSize > models.PremiumPoolFixedSize) {
+		return nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_change_in_progress", "Reload Billing to review the current Premium pool prices before confirming.")
 	}
 	if expectedChargeCents != nil && q.charge != *expectedChargeCents {
 		return nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_change_in_progress", "Your Premium pool rate changed. Review the new price before confirming.")

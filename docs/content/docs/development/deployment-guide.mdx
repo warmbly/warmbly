@@ -848,9 +848,14 @@ Upgrading is safe with data in place: migrations are forward-only and apply on b
 
 ### Premium pool billing across versions
 
-On Stripe installations, roll out the backend before the dashboard. Keep plan and Premium pool changes on the updated backend and wait for all older admission jobs to drain before offering Unlimited. Existing fixed sizes keep their rates. No migration or new Stripe price ID is needed. Self-hosts with billing disabled have no extra steps.
+On Stripe installations, roll out the backend before the dashboard. The new dashboard requests `catalog=2` and hides the picker if the backend only offers fixed sizes. The updated backend hides the picker for older dashboards that do not request this catalog. Existing fixed sizes keep their rates. No migration or new Stripe price ID is needed. Self-hosts with billing disabled have no extra steps.
 
-The current and immediately preceding releases both store the numeric size in the subscription and Stripe item metadata. The previous release reads Unlimited as a fixed size and applies its share cap. If you roll back after selling Unlimited, keep the updated backend handling plan and add-on changes, or pause those changes until it returns. Only the updated backend can reprice Unlimited on a plan change. Leave the stored sizes and Stripe items in place.
+Before accepting Unlimited purchases, drain all older admission jobs. Keep both of these operations on the updated backend throughout the rollback window, including during a rollback of other services.
+
+- Run every Premium pool admission sweep on the updated backend, including scheduled sweeps and those triggered by size changes. Versions that predate Unlimited apply the fixed-size share cap and release mailboxes above it.
+- Route plan and add-on changes to a backend that can reprice Unlimited when a workspace changes plans. Pausing billing changes alone still leaves scheduled sweeps running.
+
+If you cannot keep both operations on the updated backend, defer Unlimited sales until the rollback window closes. Preserve the numeric sizes on subscriptions and in Stripe item metadata, the Stripe items and the mailbox admission timestamps. Leave the Premium pool enabled. Disabling it releases every admitted mailbox.
 
 ### Warmup day selection across versions
 
