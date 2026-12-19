@@ -316,7 +316,12 @@ func (s *schedulerService) CalculateNextWarmupTime(ctx context.Context, accountI
 
 // Scheduling and execution use the same day, hour and break constraints.
 func (s *schedulerService) snapWarmupToBehavior(account *models.Email, r behavior.Resolved, candidate time.Time) (time.Time, error) {
-	return warmupDispatchWindow(account, r, finalSlot(candidate))
+	at, err := warmupDispatchWindow(account, r, finalSlot(candidate))
+	if err != nil {
+		return at, err
+	}
+	// A slot the window moved to its opening minute lands on :00; draw its second like any other.
+	return humanizeSeconds(at), nil
 }
 
 // minutesToClock renders minutes-since-midnight as the "15:04" string the
