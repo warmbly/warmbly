@@ -169,8 +169,8 @@ func (r *organizationRepository) CreateReferred(ctx context.Context, org *models
 			query += `INSERT INTO organization_tolt_referrals (organization_id, signup_user_id, click_id)
 				SELECT id, owner_user_id, $8 FROM created`
 		} else {
-			query += `INSERT INTO organization_partner_referrals (organization_id, dub_click_id, manual_review)
-				SELECT id, $8, true FROM created`
+			query += `INSERT INTO organization_dub_clicks (organization_id, dub_click_id)
+				SELECT id, $8 FROM created`
 		}
 		args = append(args, clickID)
 	}

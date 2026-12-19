@@ -90,9 +90,11 @@ func (r *PartnerReferralRepository) RefundPartnerPayment(ctx context.Context, or
 			  AND r.active_organization_id IS NULL AND p.invoice_id = $1`, invoiceID)
 		return err
 	}
+	// The subscription lookup can precede deletion. The original billing key survives it.
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO organization_tolt_payments
-		(organization_id, invoice_id, amount_cents, refunded) VALUES ($1, $2, 0, true)
+		(organization_id, invoice_id, amount_cents, refunded)
+		SELECT organization_id, $2, 0, true FROM organization_tolt_referrals WHERE organization_id = $1
 		ON CONFLICT (organization_id, invoice_id) DO UPDATE SET refunded = true,
 		    amount_cents = CASE WHEN organization_tolt_payments.attempted_at IS NULL
 		        AND organization_tolt_payments.transaction_id IS NULL THEN 0
@@ -163,7 +165,7 @@ func (r *PartnerReferralRepository) ClaimLegacyReferrals(ctx context.Context, li
 	rows, err := r.db.Query(ctx, `
 		WITH pending AS (
 			SELECT organization_id FROM organization_partner_referrals
-			WHERE NOT manual_review AND lead_reported_at IS NULL AND created_at >= now() - interval '7 days'
+			WHERE lead_reported_at IS NULL AND created_at >= now() - interval '7 days'
 			  AND (lead_attempted_at IS NULL OR lead_attempted_at < now() - interval '10 minutes')
 			ORDER BY lead_attempted_at NULLS FIRST, created_at LIMIT $1 FOR UPDATE SKIP LOCKED
 		)

@@ -218,12 +218,6 @@ func partnerLineAmount(line *stripe.InvoiceLineItem, legacy legacyPartnerLine) i
 }
 
 func (s *stripeService) partnerRefund(ctx context.Context, orgID uuid.UUID, ch *stripe.Charge, raw json.RawMessage) error {
-	if orgID != uuid.Nil {
-		referred, err := s.partners.Referred(ctx, orgID)
-		if err != nil || !referred {
-			return err
-		}
-	}
 	var legacy struct {
 		Invoice *stripe.Invoice `json:"invoice"`
 	}
