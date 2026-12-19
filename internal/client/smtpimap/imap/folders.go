@@ -18,6 +18,8 @@ type FolderListing struct {
 	Folders []models.Mailbox
 	// Present includes names outside the sync cap, from the complete LIST.
 	Present map[string]struct{}
+	// Selected is the mailbox that stayed selected while the listing was read; its STATUS can be the values it held at SELECT.
+	Selected string
 }
 
 func (c *Client) ListFolders() (FolderListing, *errx.MailError) {
@@ -64,6 +66,10 @@ func (c *Client) listFoldersStatus(limit int) (FolderListing, map[string]struct{
 	defer c.lifecycle.RUnlock()
 	defer c.begin()()
 
+	var selected string
+	if sel := c.selection.Load(); sel != nil && c.selected.Load() {
+		selected = sel.name
+	}
 	caps := c.client.Caps()
 	status := &imap.StatusOptions{
 		UIDValidity: true,
@@ -145,7 +151,7 @@ func (c *Client) listFoldersStatus(limit int) (FolderListing, map[string]struct{
 		resp = append(resp, box)
 	}
 
-	return FolderListing{Folders: resp, Present: present}, unpaired, nil
+	return FolderListing{Folders: resp, Present: present, Selected: selected}, unpaired, nil
 }
 
 // examineUnpaired reads the cursors of the folders whose STATUS reply go-imap
