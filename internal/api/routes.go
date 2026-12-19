@@ -165,6 +165,10 @@ func Run(
 	// hostname interesting points here in public DNS.
 	r.GET("/tls/authorize", h.AuthorizeTLSDomain)
 
+	if h.PartnerProgram != nil {
+		r.POST("/partner-click", m.PublicIPRateLimitMiddleware(), h.PartnerClick)
+	}
+
 	// PostHog reverse proxy. Content blockers drop requests to posthog.com, so
 	// the frontends are pointed here and this forwards them. Public by
 	// necessity: it serves the browser before anyone has signed in. Only
@@ -954,6 +958,7 @@ func Run(
 				mailboxVendors.GET("/:id/reconnect", sourceWrite, h.MailboxVendorReconnectStatus)
 			}
 			// Only the interactive flow returns a browser link.
+			jwtOnly.POST("/emails/vendors/graphkit/link/account", m.RequireOrganization(), m.RequirePermission(models.PermManageEmails), m.RateLimitMiddleware(models.RateLimitWrite), h.StartGraphKitVendorAccount)
 			jwtOnly.POST("/emails/vendors/graphkit/link", m.RequireOrganization(), m.RequirePermission(models.PermManageEmails), m.RateLimitMiddleware(models.RateLimitWrite), h.StartGraphKitVendorLink)
 
 			// Integration OAuth handshake is JWT-only — it writes user-encrypted

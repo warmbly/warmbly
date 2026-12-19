@@ -745,13 +745,14 @@ type NewDelegatedAccount struct {
 
 // DelegatedMailbox is what minting a token for a delegated mailbox needs.
 type DelegatedMailbox struct {
-	AccountID      uuid.UUID
-	OrganizationID uuid.UUID
-	Provider       InboxProvider
-	Email          string
-	GrantID        uuid.UUID
-	Subject        string
-	Status         string
+	GraphKitConnectionID uuid.UUID
+	AccountID            uuid.UUID
+	OrganizationID       uuid.UUID
+	Provider             InboxProvider
+	Email                string
+	GrantID              uuid.UUID
+	Subject              string
+	Status               string
 }
 
 // EmailRef is the little of a mailbox a duplicate check needs.
