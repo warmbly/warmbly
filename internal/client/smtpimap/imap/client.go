@@ -279,7 +279,10 @@ func (c *Client) connectLocked() *errx.MailError {
 		return errx.ErrMailServerUnreachable
 	}
 	c.transport = raw
-	c.lifetimeStop = context.AfterFunc(lifetime, func() { _ = raw.Close() })
+	c.lifetimeStop = context.AfterFunc(lifetime, func() {
+		c.logout()
+		_ = raw.Close()
+	})
 	c.setupMu.Unlock()
 	conn := &idleConn{Conn: raw, timeout: timeout}
 	// Library greeting/STARTTLS waits precede client installation; close the pending socket too.
@@ -359,17 +362,48 @@ func (c *Client) Close() error {
 	if c.setupCancel != nil {
 		c.setupCancel()
 	}
-	if c.lifetimeStop != nil {
-		c.lifetimeStop()
+	if c.lifetimeStop != nil && !c.lifetimeStop() && c.transport != nil {
+		// The lifetime's end already started the LOGOUT, which closes the socket itself.
+		return nil
 	}
 	if c.transport == nil {
 		return nil
 	}
+	c.logout()
 	err := c.transport.Close()
 	if errors.Is(err, net.ErrClosed) {
 		return nil
 	}
 	return err
+}
+
+// logoutTimeout bounds the LOGOUT a closing session sends, so a dead socket cannot hold up the close.
+const logoutTimeout = time.Second
+
+// logout ends a signed-in session with LOGOUT, waiting at most logoutTimeout; it is skipped while a call holds or waits for the reconnect gate.
+func (c *Client) logout() {
+	if !c.lifecycle.TryRLock() {
+		return
+	}
+	defer c.lifecycle.RUnlock()
+	client := c.client
+	if client == nil {
+		return
+	}
+	if state := client.State(); state != imap.ConnStateAuthenticated && state != imap.ConnStateSelected {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = client.Logout().Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(logoutTimeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 // plainAuth signs in with LOGIN, which only ever runs on a TLS session or the
