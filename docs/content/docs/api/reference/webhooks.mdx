@@ -381,7 +381,9 @@ There is no `version` field in the payload. If an event's payload ever changes i
 
 ### Thread archived payload
 
-`thread.archived` carries `thread_id`, `email_account_id` and `folder` (`archive`). A bulk move raises one event per archived conversation. The event also covers an archive synced from the mailbox. Moving the same message to Archive again or moving only part of a conversation while a message remains in Inbox raises no event.
+`thread.archived` carries `thread_id`, `email_account_id` and `folder` (`archive`). A bulk move raises one event per archived conversation. A provider archive also counts when the conversation belongs to a single mailbox. A conversation spanning several mailboxes requires a Unibox archive with access to all of them.
+
+Filing a message while another remains in Inbox raises no event. Filing an extra copy after the conversation was archived raises no second event. Reopening the conversation and archiving it again starts a new event.
 
 Warmbly queues the event when it saves the move. If the backend restarts before it can create deliveries, the event stays queued. The usual dispatch limits apply. Use the event `id` to recognize a retried delivery.
 

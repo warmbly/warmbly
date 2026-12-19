@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -57,11 +58,24 @@ var clearSentTasksSQL = fmt.Sprintf(`
 		  AND m.folder = 'inbox' AND m.internal_date > s.sent_at
 	  )`, models.FollowUpDueDays, models.GoingColdDays)
 
-func (r *uniboxRepository) ClearTasksForReply(ctx context.Context, taskID uuid.UUID, sentAt time.Time) (*models.UniboxThreadRef, error) {
+// The send transaction owns the receipt and its cleanup intent, never the label deletion.
+func (r *uniboxRepository) QueueReplyCleanup(ctx context.Context, taskID uuid.UUID, sentAt time.Time) error {
 	var confirmed *time.Time
 	if !sentAt.IsZero() {
 		confirmed = &sentAt
 	}
+	_, err := resultDB(ctx, r.db).Exec(ctx, `
+		INSERT INTO unibox_thread_updates (id, organization_id, email_account_id, thread_id, sent_at)
+		SELECT t.id, ea.organization_id, t.email_account_id, et.thread_id,
+			COALESCE(t.confirmed_sent_at, $2::timestamptz, t.completed_at, t.created_at)
+		FROM tasks t JOIN email_tasks et ON et.task_id = t.id
+		JOIN email_accounts ea ON ea.id = t.email_account_id
+		WHERE t.id = $1 AND t.task_type = 'email' AND et.thread_id <> '' AND ea.organization_id IS NOT NULL
+		ON CONFLICT (id) DO NOTHING`, taskID, confirmed)
+	return err
+}
+
+func (r *uniboxRepository) ApplyThreadUpdate(ctx context.Context, id uuid.UUID) (*models.UniboxThreadRef, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -69,29 +83,61 @@ func (r *uniboxRepository) ClearTasksForReply(ctx context.Context, taskID uuid.U
 	defer tx.Rollback(ctx)
 
 	var thread models.UniboxThreadRef
-	var effective time.Time
+	var sentAt *time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT ea.organization_id, t.email_account_id, et.thread_id,
-			COALESCE(t.confirmed_sent_at, $2::timestamptz, t.completed_at, t.created_at)
-		FROM tasks t JOIN email_tasks et ON et.task_id = t.id
-		JOIN email_accounts ea ON ea.id = t.email_account_id
-		WHERE t.id = $1 AND t.task_type = 'email' AND et.thread_id <> '' AND ea.organization_id IS NOT NULL`, taskID, confirmed).
-		Scan(&thread.OrganizationID, &thread.EmailAccountID, &thread.ThreadID, &effective)
-	if err == pgx.ErrNoRows {
-		return nil, nil
+		WITH claimed AS (DELETE FROM unibox_thread_updates WHERE id = $1 RETURNING *)
+		SELECT c.organization_id, c.email_account_id, c.thread_id, c.sent_at
+		FROM claimed c JOIN email_accounts ea ON ea.id = c.email_account_id AND ea.organization_id = c.organization_id`, id).
+		Scan(&thread.OrganizationID, &thread.EmailAccountID, &thread.ThreadID, &sentAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, tx.Commit(ctx)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := lockUniboxThread(ctx, tx, thread.OrganizationID, thread.ThreadID); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, `WITH sent AS (
-		SELECT $1::uuid AS organization_id, $2::text AS thread_id, $3::timestamptz AS sent_at
-	)`+clearSentTasksSQL, thread.OrganizationID, thread.ThreadID, effective); err != nil {
-		return nil, err
+	if sentAt != nil {
+		if err := lockUniboxThread(ctx, tx, thread.OrganizationID, thread.ThreadID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `WITH sent AS (
+			SELECT $1::uuid AS organization_id, $2::text AS thread_id, $3::timestamptz AS sent_at
+		)`+clearSentTasksSQL, thread.OrganizationID, thread.ThreadID, sentAt); err != nil {
+			return nil, err
+		}
 	}
 	return &thread, tx.Commit(ctx)
+}
+
+func (r *uniboxRepository) DrainThreadUpdates(ctx context.Context, refresh func(context.Context, models.UniboxThreadRef)) error {
+	rows, err := r.db.Query(ctx, `
+		WITH due AS (
+			SELECT id FROM unibox_thread_updates WHERE available_at <= NOW()
+			ORDER BY available_at, id LIMIT 100 FOR UPDATE SKIP LOCKED
+		)
+		UPDATE unibox_thread_updates u SET available_at = NOW() + INTERVAL '1 minute'
+		FROM due WHERE u.id = due.id RETURNING u.id`)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return errors.Join(failures, ctx.Err())
+		}
+		work, cancel := context.WithTimeout(ctx, 5*time.Second)
+		thread, err := r.ApplyThreadUpdate(work, id)
+		cancel()
+		if err != nil {
+			failures = errors.Join(failures, fmt.Errorf("thread update %s: %w", id, err))
+		} else if thread != nil {
+			refresh(ctx, *thread)
+		}
+	}
+	return failures
 }
 
 func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, error) {
@@ -109,10 +155,10 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 		WHERE email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
 		  AND (id = ANY($2::uuid[]) OR (thread_id <> '' AND thread_id = ANY($3::text[]))
 		    OR (thread_id = '' AND id::text = ANY($3::text[])))`
+	if err := lockUniboxThreads(ctx, tx, "SELECT $1::uuid, thread_id "+selected, orgID, move.EmailIDs, move.ThreadIDs); err != nil {
+		return nil, err
+	}
 	if move.Folder == models.FolderArchive {
-		if err := lockUniboxThreads(ctx, tx, "SELECT $1::uuid, thread_id "+selected, orgID, move.EmailIDs, move.ThreadIDs); err != nil {
-			return nil, err
-		}
 		// Even filing by message ID can clear labels and fire an event for the whole thread.
 		if len(move.AllowedMailboxes) > 0 {
 			var denied bool
@@ -140,9 +186,10 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 			SELECT id, folder `+selected+`
 			ORDER BY id FOR UPDATE
 		)
-		UPDATE unibox_emails m SET folder = $4, updated_at = NOW()
+		UPDATE unibox_emails m SET folder = $4, updated_at = NOW(),
+			thread_archived_at = CASE WHEN $4 = 'archive' THEN m.thread_archived_at END
 		FROM selected s WHERE m.id = s.id
-		RETURNING m.id, s.folder <> $4`, orgID, move.EmailIDs, move.ThreadIDs, move.Folder)
+		RETURNING m.id, s.folder <> $4, s.folder = 'inbox'`, orgID, move.EmailIDs, move.ThreadIDs, move.Folder)
 	if err != nil {
 		return nil, err
 	}
@@ -151,13 +198,7 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 		return nil, err
 	}
 	if move.Folder == models.FolderArchive {
-		var moved []uuid.UUID
-		for _, row := range filed {
-			if row.Moved {
-				moved = append(moved, row.ID)
-			}
-		}
-		if err := recordArchivedThreads(ctx, tx, moved); err != nil {
+		if err := recordArchivedThreads(ctx, tx, filed, false); err != nil {
 			return nil, err
 		}
 	}
@@ -166,7 +207,17 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 
 // A partial filing that leaves another message in Inbox keeps its tasks.
 // Each completed transition queues one event in the same commit, even without labels.
-func recordArchivedThreads(ctx context.Context, tx pgx.Tx, moved []uuid.UUID) error {
+func recordArchivedThreads(ctx context.Context, tx pgx.Tx, filed []models.FiledMessage, providerMove bool) error {
+	var moved []uuid.UUID
+	fromInbox := []uuid.UUID{}
+	for _, row := range filed {
+		if row.Moved {
+			moved = append(moved, row.ID)
+			if row.FromInbox {
+				fromInbox = append(fromInbox, row.ID)
+			}
+		}
+	}
 	if len(moved) == 0 {
 		return nil
 	}
@@ -178,18 +229,23 @@ func recordArchivedThreads(ctx context.Context, tx pgx.Tx, moved []uuid.UUID) er
 			WHERE m.id = ANY($1) AND m.folder = 'archive' AND ea.organization_id IS NOT NULL
 			  AND (m.thread_id = '' OR NOT EXISTS (
 				SELECT 1 FROM unibox_emails other JOIN email_accounts oa ON oa.id = other.email_id
-				WHERE oa.organization_id = ea.organization_id AND other.thread_id = m.thread_id AND other.folder = 'inbox'
+				WHERE oa.organization_id = ea.organization_id AND other.thread_id = m.thread_id
+				  AND (other.folder = 'inbox'
+				    OR ($3::boolean AND other.email_id <> m.email_id)
+				    OR (NOT (m.id = ANY($2::uuid[])) AND other.folder = 'archive'
+				        AND other.thread_archived_at >= m.internal_date))
 			  ))
 			ORDER BY ea.organization_id, COALESCE(NULLIF(m.thread_id, ''), m.id::text), m.internal_date DESC, m.id DESC
 		), marked AS (
 			UPDATE unibox_emails m SET thread_archived_at = statement_timestamp()
 			FROM archived a WHERE m.id = a.id
+			RETURNING a.organization_id, a.email_id, a.thread_id, m.thread_archived_at
 		), cleared AS (
 			DELETE FROM unibox_thread_labels l USING categories c, archived a
 			WHERE l.organization_id = a.organization_id AND l.thread_id = a.thread_id
 			  AND c.organization_id = l.organization_id AND c.id = l.category_id AND `+taskLabelSQL+`
 		)
-		INSERT INTO unibox_archive_queue (organization_id, email_account_id, thread_id)
-		SELECT organization_id, email_id, thread_id FROM archived`, moved)
+		INSERT INTO unibox_archive_queue (organization_id, email_account_id, thread_id, archived_at)
+		SELECT organization_id, email_id, thread_id, thread_archived_at FROM marked`, moved, fromInbox, providerMove)
 	return err
 }

@@ -850,7 +850,9 @@ For the Unibox reply workflow upgrade, update scripts and saved tool calls first
 
 Apply the additive migration and roll out the API and consumer before updating the dashboard and CLI. While any previous API instances are serving traffic, send the complete `settings` object to `PATCH /outreach/settings`. The new clients use dedicated paths for partial settings edits, linked campaign steps and the **Waiting on me** filter. If an older instance refuses a path, retry after the rollout. Keep the expanded schema in place if you roll back to the previous release. It preserves saved preferences and draft decisions until the upgrade resumes.
 
-Only upgraded API and consumer instances queue new `thread.archived` events. The updated backend processes the queue in Postgres. Pending events survive a rollback and resume when an updated backend is running again. Wait until older servers have drained before relying on archive triggers.
+Only upgraded API and consumer instances queue new `thread.archived` events, reply label cleanup and draft refreshes. The updated backend processes these queues in Postgres. Pending work survives a rollback and resumes when an updated backend is running again. Wait until older servers have drained before relying on archive triggers.
+
+On a self-host, first confirm that the upgrade migration finished and `schema_migrations.dirty` is false. To roll back the application, leave the schema and queues intact and set `DB_MIGRATIONS_ON_START=false` on the previous backend before starting it. Its embedded migrator predates the new schema. Restore the normal startup migration setting when upgrading again.
 
 ### Premium pool billing across versions
 

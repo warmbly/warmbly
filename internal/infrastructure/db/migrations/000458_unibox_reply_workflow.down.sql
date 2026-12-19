@@ -1,4 +1,5 @@
 DROP TABLE unibox_archive_queue;
+DROP TABLE unibox_thread_updates;
 ALTER TABLE inbox_tag_results DROP COLUMN draft_skip_reason;
 ALTER TABLE tasks DROP COLUMN confirmed_sent_at;
 ALTER TABLE users DROP COLUMN draft_on_empty_reply;

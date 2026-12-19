@@ -324,10 +324,27 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 
 var signedName = regexp.MustCompile(`^\p{Lu}[\p{L}\p{M}'’.-]{0,39}(?:[ \t]+\p{Lu}[\p{L}\p{M}'’.-]{0,39}){0,2}$`)
 
+func looksLikeSignature(line string) bool {
+	if !signedName.MatchString(line) {
+		return false
+	}
+	words := strings.Fields(line)
+	switch strings.TrimRight(strings.ToLower(words[0]), ".") {
+	case "please", "kindly", "send", "confirm", "call", "reply", "forward", "share", "review", "schedule", "rsvp":
+		return false
+	}
+	for _, word := range words {
+		if len(word) > 1 && word == strings.ToUpper(word) {
+			return false
+		}
+	}
+	return true
+}
+
 // Short questions and requests can be worth answering even without a classifier.
 func trivialReply(text string) bool {
 	first, rest, _ := strings.Cut(replyclassify.StripQuoted(text), "\n")
-	if rest = strings.TrimSpace(rest); rest != "" && !signedName.MatchString(rest) {
+	if rest = strings.TrimSpace(rest); rest != "" && !looksLikeSignature(rest) {
 		return false
 	}
 	switch strings.Trim(strings.ToLower(first), " \t\r.,!…") {

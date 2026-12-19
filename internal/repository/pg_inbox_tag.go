@@ -170,7 +170,10 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 			WHERE $21::text <> '' AND d.organization_id = $1 AND d.status = 'pending'
 			  AND d.source_message_id = m.id AND m.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
 			  AND m.message_id = saved.message_id AND saved.message_id <> ''
-			RETURNING d.source_message_id
+			RETURNING d.source_message_id, m.email_id, d.thread_id
+		), refresh AS (
+			INSERT INTO unibox_thread_updates (organization_id, email_account_id, thread_id)
+			SELECT DISTINCT $1::uuid, email_id, thread_id FROM dismissed
 		)
 		UPDATE unibox_emails ue
 		SET automated = CASE WHEN ue.email_id = saved.email_account_id THEN saved.automated ELSE ue.automated END,

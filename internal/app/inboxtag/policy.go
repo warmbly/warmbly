@@ -444,7 +444,7 @@ func sortStrings(s []string) { sort.Strings(s) }
 const (
 	// LabelNeedsReply: they answered and we have not. The most actionable
 	// state on the page, and the easiest to lose.
-	LabelNeedsReply = "Needs reply"
+	LabelNeedsReply = models.LabelNeedsReply
 	// LabelFollowUp: we sent last, long enough ago to chase.
 	LabelFollowUp = models.LabelFollowUp
 	// LabelGoneQuiet: they were interested, then stopped answering. Its own
@@ -464,7 +464,7 @@ var FollowUpLabels = []string{LabelNeedsReply, LabelFollowUp, LabelGoneQuiet}
 const (
 	// OurCourtDays: how long we may sit on an inbound reply before it is worth
 	// flagging. Short, because this is our own delay.
-	OurCourtDays = 2
+	OurCourtDays = models.OurCourtDays
 	// FollowUpDueDays: silence after our message that is worth chasing. Three
 	// working days, allowing for a weekend.
 	FollowUpDueDays = models.FollowUpDueDays

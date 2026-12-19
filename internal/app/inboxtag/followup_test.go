@@ -169,7 +169,8 @@ func (f *fakeCategories) AddThreadLabels(_ context.Context, _ uuid.UUID, threadI
 	}
 	return nil
 }
-func (f *fakeCategories) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, threadID string, family []string, want string) error {
+func (f *fakeCategories) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, evaluated repository.ThreadFollowUpState, family []string, want string) error {
+	threadID := evaluated.ThreadID
 	if err := f.fail[threadID]; err != nil {
 		return err
 	}

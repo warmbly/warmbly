@@ -80,11 +80,14 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 	switch task.TaskType {
 	case "email":
 		if s.UniboxRepository != nil {
-			// A provider receipt is authoritative even when optional label cleanup fails.
+			if err := s.UniboxRepository.QueueReplyCleanup(ctx, task.ID, result.SentAt); err != nil {
+				return err
+			}
+			// Try immediately for the open conversation. The backend retries unfinished work.
 			repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
-				thread, err := s.UniboxRepository.ClearTasksForReply(ctx, task.ID, result.SentAt)
+				thread, err := s.UniboxRepository.ApplyThreadUpdate(ctx, task.ID)
 				if err != nil {
 					log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("could not clear conversation labels after reply")
 					return

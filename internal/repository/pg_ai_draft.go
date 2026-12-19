@@ -124,15 +124,19 @@ func scanAIDraft(row pgx.Row, d *models.AIThreadDraft) error {
 
 // Recheck at insertion because someone may have replied while the model was running.
 func currentDraftSource(org, thread, source string) string {
+	return unansweredDraftSource(org, thread, source, "src.folder = 'inbox' AND src.provider_folder NOT IN ('sent','drafts') AND NOT src.automated AND NOT "+workspaceSenderSQL("src.from_addr", org))
+}
+
+// An explicit draft can answer an archived message. Only automatic creation requires Inbox.
+func unansweredDraftSource(org, thread, source, eligible string) string {
 	return fmt.Sprintf(`EXISTS (
 		SELECT 1 FROM unibox_emails src
 		JOIN email_accounts account ON account.id = src.email_id AND account.organization_id = %[1]s
-		WHERE src.id = %[3]s AND src.thread_id = %[2]s AND src.folder = 'inbox'
-		  AND src.provider_folder NOT IN ('sent','drafts') AND NOT src.automated AND NOT %[4]s
+		WHERE src.id = %[3]s AND COALESCE(NULLIF(src.thread_id, ''), src.id::text) = %[2]s AND %[4]s
 		  AND NOT EXISTS (
 			SELECT 1 FROM email_tasks et JOIN tasks t ON t.id = et.task_id
 			JOIN email_accounts sender ON sender.id = t.email_account_id
-			WHERE sender.organization_id = %[1]s AND et.thread_id = src.thread_id
+			WHERE sender.organization_id = %[1]s AND et.thread_id = %[2]s
 			  AND ((t.send_result_state = 'sent' AND COALESCE(t.confirmed_sent_at, t.completed_at, t.created_at) >= src.internal_date)
 			    OR (t.send_result_state IS DISTINCT FROM 'sent' AND t.send_result_state IS DISTINCT FROM 'failed'
 			        AND t.status IN ('pending', 'active', 'completed') AND t.created_at >= src.internal_date))
@@ -140,10 +144,10 @@ func currentDraftSource(org, thread, source string) string {
 		  AND NOT EXISTS (
 			SELECT 1 FROM unibox_emails newer
 			JOIN email_accounts mb ON mb.id = newer.email_id AND mb.organization_id = %[1]s
-			WHERE newer.thread_id = src.thread_id AND newer.folder NOT IN ('drafts','spam','trash') AND NOT newer.filed_forward
+			WHERE newer.thread_id = %[2]s AND newer.folder NOT IN ('drafts','spam','trash') AND NOT newer.filed_forward
 			  AND (newer.internal_date, newer.id) > (src.internal_date, src.id)
 		  )
-	)`, org, thread, source, workspaceSenderSQL("src.from_addr", org))
+	)`, org, thread, source, eligible)
 }
 
 type DraftEligibility struct {
@@ -418,7 +422,7 @@ func (r *aiDraftRepository) RecoverFailedApproval(ctx context.Context, orgID, id
 					SELECT 1 FROM ai_thread_drafts newer
 					WHERE newer.organization_id = $1 AND newer.thread_id = d.thread_id AND newer.status = 'pending'
 				) OR (d.source_message_id IS NOT NULL AND COALESCE(m.provider_folder, '') <> 'sent'
-					AND NOT `+currentDraftSource("$1", "d.thread_id", "d.source_message_id")+`) AS superseded
+					AND NOT `+unansweredDraftSource("$1", "d.thread_id", "d.source_message_id", "src.folder NOT IN ('drafts','spam','trash')")+`) AS superseded
 			FROM ai_thread_drafts d
 			LEFT JOIN unibox_emails m ON m.id = d.source_message_id
 				AND m.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)

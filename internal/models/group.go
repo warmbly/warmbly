@@ -6,10 +6,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// Follow-up labels and the delay before each can be due after a fresh send.
+// Follow-up labels and the delay before each can be due.
 const (
+	LabelNeedsReply = "Needs reply"
 	LabelFollowUp   = "Follow up"
 	LabelGoneQuiet  = "Gone quiet"
+	OurCourtDays    = 2
 	FollowUpDueDays = 5
 	GoingColdDays   = 10
 )

@@ -1194,6 +1194,7 @@ var Tables = []Table{
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
 	"unibox_archive_queue":             "Pending archive events and actions drain on the source instance. Workspace imports must never replay them.",
+	"unibox_thread_updates":            "Pending reply label cleanup and draft refreshes run on the source instance before export.",
 	"graphkit_workspace_connections":   "Workspace access and synchronization belong to this issuer. Reconnect GraphKit on the destination.",
 	"outbound_message_bodies":          "Encrypted executor payloads belong to a live reservation on the source worker. Only full-instance backups retain them.",
 	"store_accounts":                   "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",

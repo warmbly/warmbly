@@ -69,7 +69,9 @@ type UniboxRepository interface {
 	MarkSeenByFolder(ctx context.Context, orgID uuid.UUID, folder string, seen bool) ([]uuid.UUID, error)
 	// MoveToFolderBulk files both message and conversation selections in one transaction.
 	MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, error)
-	ClearTasksForReply(ctx context.Context, taskID uuid.UUID, sentAt time.Time) (*models.UniboxThreadRef, error)
+	QueueReplyCleanup(ctx context.Context, taskID uuid.UUID, sentAt time.Time) error
+	ApplyThreadUpdate(ctx context.Context, id uuid.UUID) (*models.UniboxThreadRef, error)
+	DrainThreadUpdates(ctx context.Context, refresh func(context.Context, models.UniboxThreadRef)) error
 	// FolderRelayTargets resolves filed messages for the folder relay: only
 	// mailboxes with a worker and relay_folder_moves on, and never a warmup
 	// receipt, whose removal the warmup ladder would read as tampering.
@@ -294,11 +296,13 @@ func (r *uniboxRepository) CreateEntry(ctx context.Context, userID uuid.UUID, e 
 	`
 	folder := models.NormalizeFolder(e.Folder, e.Flags)
 	if folder == models.FolderSent {
-		query = `WITH inserted AS (` + query + `, email_id, internal_date, filed_forward), sent AS (
-			SELECT ea.organization_id, i.thread_id, i.internal_date AS sent_at
+		query = `WITH inserted AS (` + query + `, email_id, internal_date, filed_forward), queued AS (
+			INSERT INTO unibox_thread_updates (organization_id, email_account_id, thread_id, sent_at)
+			SELECT ea.organization_id, i.email_id, i.thread_id, i.internal_date
 			FROM inserted i JOIN email_accounts ea ON ea.id = i.email_id
-			WHERE NOT i.filed_forward AND i.thread_id <> ''
-		), cleared AS (` + clearSentTasksSQL + `)
+			WHERE NOT i.filed_forward AND i.thread_id <> '' AND ea.organization_id IS NOT NULL
+			  AND EXISTS (SELECT 1 FROM unibox_thread_labels l WHERE l.organization_id = ea.organization_id AND l.thread_id = i.thread_id)
+		)
 		SELECT thread_id FROM inserted`
 	}
 
@@ -436,6 +440,9 @@ func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id 
 	}
 	if e.Folder != nil {
 		setClauses = append(setClauses, fmt.Sprintf("folder = $%d", argPos))
+		if *e.Folder != models.FolderArchive {
+			setClauses = append(setClauses, "thread_archived_at = NULL")
+		}
 		args = append(args, *e.Folder)
 		argPos++
 	}
@@ -465,7 +472,7 @@ func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id 
 		WHERE user_id = $1 AND id = $2 AND email_id = $%d
 	`, strings.Join(setClauses, ", "), argPos)
 	args = append(args, emailID)
-	if e.Folder == nil || *e.Folder != models.FolderArchive {
+	if e.Folder == nil {
 		_, err := r.db.Exec(ctx, query, args...)
 		return err
 	}
@@ -494,8 +501,10 @@ func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id 
 	if _, err := tx.Exec(ctx, query, args...); err != nil {
 		return err
 	}
-	if previous != models.FolderArchive {
-		if err := recordArchivedThreads(ctx, tx, []uuid.UUID{id}); err != nil {
+	if *e.Folder == models.FolderArchive && previous != models.FolderArchive {
+		// A provider controls just its own mailbox, even when another mailbox shares this thread.
+		filed := []models.FiledMessage{{ID: id, Moved: true, FromInbox: previous == models.FolderInbox}}
+		if err := recordArchivedThreads(ctx, tx, filed, true); err != nil {
 			return err
 		}
 	}

@@ -659,8 +659,9 @@ func (a UniboxThreadRef) ArchiveEventData() map[string]any {
 // FiledMessage is one row a filing matched, and whether it left another
 // folder to get there.
 type FiledMessage struct {
-	ID    uuid.UUID
-	Moved bool
+	ID        uuid.UUID
+	Moved     bool
+	FromInbox bool
 }
 
 // FolderRelayChunk bounds one MESSAGE_FOLDER event, under Gmail's 1000 ids

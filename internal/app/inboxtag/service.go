@@ -51,7 +51,7 @@ type Categories interface {
 	// SyncExclusiveLabels makes one label from a family the only one on a
 	// thread. Follow-up states change with the calendar, so they are replaced
 	// rather than accumulated; nothing outside the named family is touched.
-	SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, threadID string, family []string, want string) error
+	SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, evaluated repository.ThreadFollowUpState, family []string, want string) error
 	// RemoveAutoLabels takes automatic labels off a thread that no stored
 	// verdict in it still carries. A label a person applied is never touched.
 	RemoveAutoLabels(ctx context.Context, orgID uuid.UUID, threadID string, slugs []string) error

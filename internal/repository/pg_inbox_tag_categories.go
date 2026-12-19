@@ -203,7 +203,8 @@ func normalizeMailboxAddress(raw string) string {
 // Only labels in `family` are ever removed. A label a person applied by hand,
 // and every classification label, are untouched. A new automatic state
 // replaces the old one independently of the reply and archive preference.
-func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, threadID string, family []string, want string) error {
+func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, evaluated ThreadFollowUpState, family []string, want string) error {
+	threadID := evaluated.ThreadID
 	if threadID == "" || len(family) == 0 {
 		return nil
 	}
@@ -234,33 +235,45 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 	// A send or a completed archive can overtake a sweep after it reads a page.
 	delay := 0
 	switch want {
+	case models.LabelNeedsReply:
+		delay = models.OurCourtDays
 	case models.LabelFollowUp:
 		delay = models.FollowUpDueDays
 	case models.LabelGoneQuiet:
 		delay = models.GoingColdDays
 	}
-	const cutoff = "CASE WHEN $3::int = 0 THEN m.internal_date ELSE m.due_before END"
+	const cutoff = "CASE WHEN m.folder = 'inbox' THEN m.internal_date ELSE m.due_before END"
 	var eligible bool
 	err = tx.QueryRow(ctx, `
 		WITH latest AS (
-			SELECT m.thread_id, m.folder, m.internal_date, NOW() - $3::int * INTERVAL '24 hours' AS due_before
+			SELECT m.id, m.thread_id, m.folder, m.internal_date, NOW() - $3::int * INTERVAL '24 hours' AS due_before
 			FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
 			WHERE ea.organization_id = $1 AND m.thread_id = $2
 			  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
 			ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
 		)
-		SELECT EXISTS (
-			SELECT 1 FROM latest m
-			WHERE ((m.folder = 'inbox' AND $3 = 0) OR
-			       (m.folder = 'sent' AND $3 > 0 AND m.internal_date <= m.due_before AND NOT EXISTS (
-						SELECT 1 FROM unibox_emails a JOIN email_accounts ea ON ea.id = a.email_id
-						WHERE ea.organization_id = $1 AND a.thread_id = $2 AND a.folder = 'archive'
-						  AND a.thread_archived_at >= m.internal_date
-				   )))
-			  AND NOT `+confirmedReplySQL("m.thread_id", cutoff, "")+`
-		)`, orgID, threadID, delay).Scan(&eligible)
+		SELECT m.internal_date <= m.due_before
+		  AND ((m.folder = 'inbox' AND $8::boolean) OR
+		       (m.folder = 'sent' AND NOT $8 AND NOT EXISTS (
+				SELECT 1 FROM unibox_emails a JOIN email_accounts ea ON ea.id = a.email_id
+				WHERE ea.organization_id = $1 AND a.thread_id = $2 AND a.folder = 'archive'
+				  AND a.thread_archived_at >= m.internal_date
+			   )))
+		  AND NOT `+confirmedReplySQL("m.thread_id", cutoff, "")+`
+		FROM latest m
+		WHERE (m.folder = 'inbox' AND $4::boolean AND m.id = $5 AND m.internal_date = $6)
+		   OR (m.folder = 'sent' AND NOT $4 AND m.internal_date = $7)`,
+		orgID, threadID, delay, evaluated.LastInboundAt.After(evaluated.LastOutboundAt),
+		evaluated.LastInboundID, evaluated.LastInboundAt, evaluated.LastOutboundAt,
+		want == "" || want == models.LabelNeedsReply).Scan(&eligible)
+	if err == pgx.ErrNoRows {
+		return nil
+	}
 	if err != nil {
 		return err
+	}
+	if want == models.LabelNeedsReply && !eligible {
+		return nil
 	}
 
 	if len(remove) > 0 {

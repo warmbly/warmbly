@@ -13,6 +13,7 @@ import (
 // the database; none of it is inferred, and none of it is asked of a model.
 type ThreadFollowUpState struct {
 	ThreadID       string
+	LastInboundID  *uuid.UUID
 	LastInboundAt  time.Time
 	LastOutboundAt time.Time
 	// BestIntent is the most recent trusted intent in this thread.
@@ -103,7 +104,7 @@ func followUpPageSQL(keyset string) string {
 // followUpStatesSQL resolves follow-up facts for the threads in a heads(id, thread_id) CTE; $1 is the org.
 // MATERIALIZED so the facts resolve once per query, not once per page row when the planner nests the join.
 const followUpStatesSQL = `states AS MATERIALIZED (
-		SELECT h.id, h.thread_id, agg.last_in, agg.last_out, agg.last_any,
+		SELECT h.id, h.thread_id, latest.id AS last_in_id, agg.last_in, agg.last_out, agg.last_any,
 		       COALESCE(best.intent, '') AS intent, COALESCE(newest.kind, '') AS kind
 		FROM heads h
 		CROSS JOIN LATERAL (
@@ -116,7 +117,7 @@ const followUpStatesSQL = `states AS MATERIALIZED (
 			WHERE o.thread_id = h.thread_id
 		) agg
 		LEFT JOIN LATERAL (
-			SELECT o.email_id, o.message_id
+			SELECT o.id, o.email_id, o.message_id
 			FROM unibox_emails o
 			JOIN email_accounts oa ON oa.id = o.email_id AND oa.organization_id = $1
 			WHERE o.thread_id = h.thread_id AND o.folder = 'inbox'
@@ -164,7 +165,7 @@ func (r *inboxTagRepository) FollowUpPage(ctx context.Context, orgID, mailboxID 
 	),
 	` + followUpStatesSQL + `
 	SELECT p.id, p.internal_date, p.thread_id, s.id IS NOT NULL,
-	       s.last_in, s.last_out, COALESCE(s.intent, ''), COALESCE(s.kind, '')
+	       s.last_in_id, s.last_in, s.last_out, COALESCE(s.intent, ''), COALESCE(s.kind, '')
 	FROM page p
 	LEFT JOIN states s ON s.id = p.id
 	ORDER BY p.internal_date DESC, p.id DESC
@@ -181,17 +182,18 @@ func (r *inboxTagRepository) FollowUpPage(ctx context.Context, orgID, mailboxID 
 			pos             = FollowUpPosition{MailboxID: mailboxID}
 			threadID        string
 			due             bool
+			inboundID       *uuid.UUID
 			lastIn, lastOut *time.Time
 			intent, kind    string
 		)
-		if err := rows.Scan(&pos.RowID, &pos.At, &threadID, &due, &lastIn, &lastOut, &intent, &kind); err != nil {
+		if err := rows.Scan(&pos.RowID, &pos.At, &threadID, &due, &inboundID, &lastIn, &lastOut, &intent, &kind); err != nil {
 			return FollowUpPage{}, err
 		}
 		out.Rows++
 		last := pos
 		out.Last = &last
 		if due {
-			out.States = append(out.States, followUpState(threadID, lastIn, lastOut, intent, kind, pos))
+			out.States = append(out.States, followUpState(threadID, inboundID, lastIn, lastOut, intent, kind, pos))
 		}
 	}
 	return out, rows.Err()
@@ -226,8 +228,8 @@ func followUpPageArgs(orgID, mailboxID uuid.UUID, since time.Time, after *Follow
 	return append(args, after.At, after.RowID), `AND (ue.internal_date, ue.id) < ($5, $6)`
 }
 
-func followUpState(threadID string, lastIn, lastOut *time.Time, intent, kind string, pos FollowUpPosition) ThreadFollowUpState {
-	st := ThreadFollowUpState{ThreadID: threadID, BestIntent: intent, LastKind: kind, Position: pos}
+func followUpState(threadID string, inboundID *uuid.UUID, lastIn, lastOut *time.Time, intent, kind string, pos FollowUpPosition) ThreadFollowUpState {
+	st := ThreadFollowUpState{ThreadID: threadID, LastInboundID: inboundID, BestIntent: intent, LastKind: kind, Position: pos}
 	if lastIn != nil {
 		st.LastInboundAt = *lastIn
 	}
@@ -290,7 +292,7 @@ func (r *inboxTagRepository) FollowUpThreadStates(ctx context.Context, orgID uui
 		SELECT DISTINCT NULL::uuid AS id, t AS thread_id FROM unnest($2::text[]) AS t WHERE t <> ''
 	),
 	`+followUpStatesSQL+`
-	SELECT s.thread_id, s.last_in, s.last_out, s.intent, s.kind
+	SELECT s.thread_id, s.last_in_id, s.last_in, s.last_out, s.intent, s.kind
 	FROM states s
 	WHERE s.last_any >= $3
 	ORDER BY s.thread_id`, orgID, threadIDs, since)
@@ -302,12 +304,13 @@ func (r *inboxTagRepository) FollowUpThreadStates(ctx context.Context, orgID uui
 	for rows.Next() {
 		var (
 			threadID, intent, kind string
+			inboundID              *uuid.UUID
 			lastIn, lastOut        *time.Time
 		)
-		if err := rows.Scan(&threadID, &lastIn, &lastOut, &intent, &kind); err != nil {
+		if err := rows.Scan(&threadID, &inboundID, &lastIn, &lastOut, &intent, &kind); err != nil {
 			return nil, err
 		}
-		out = append(out, followUpState(threadID, lastIn, lastOut, intent, kind, FollowUpPosition{}))
+		out = append(out, followUpState(threadID, inboundID, lastIn, lastOut, intent, kind, FollowUpPosition{}))
 	}
 	return out, rows.Err()
 }
