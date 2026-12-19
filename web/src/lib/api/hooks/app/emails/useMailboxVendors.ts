@@ -173,9 +173,10 @@ export function useCompleteGraphKitLink() {
     const qc = useQueryClient();
     return useMutation({
         mutationKey: sourceMutationKey("vendor-graphkit-complete"),
-        mutationFn: (sessionId: string) => completeGraphKitLink(sessionId),
+        mutationFn: completeGraphKitLink,
         onSuccess: (conn) => {
             store(conn);
+            void qc.invalidateQueries({ queryKey: [...VENDORS_KEY, conn.id, "mailboxes"] });
             void qc.invalidateQueries({ queryKey: ["graphkit-connection"] });
         },
     });

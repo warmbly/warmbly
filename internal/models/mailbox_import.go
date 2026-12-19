@@ -433,6 +433,8 @@ type VendorConnection struct {
 	Mailboxes      int        `json:"mailboxes"`
 	// AgencyConnectionID names the agency's account this connection was made from; only agency staff use it.
 	AgencyConnectionID *uuid.UUID `json:"agency_connection_id,omitempty"`
+	// GraphKitAccount marks a mailbox-only link with its own partner account.
+	GraphKitAccount bool `json:"graphkit_account,omitempty"`
 	// AutoAdd imports the connection's new mailboxes as they appear; only a linked GraphKit workspace offers it.
 	AutoAdd bool `json:"auto_add"`
 	// CreatedBy is who connected it; an automatic import runs as them.

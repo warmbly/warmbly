@@ -227,6 +227,7 @@ func main() {
 
 	var tokenService token.TokenService
 	var authService auth.AuthService
+	var partnerProgram *partners.Service
 	var externalAuthProviders models.ExternalAuthProviders
 	var userService user.UserService
 	var emailService email.EmailService
@@ -1193,16 +1194,16 @@ func main() {
 		// Where a signup came from, written onto the new org once it exists.
 		authService.WireAcquisition(organizationRepository)
 
-		// Partner program on Dub: hosted-only, off unless DUB_API_KEY is set.
-		if partnerProgram := partners.New(cfg.GetSecretOptional(ctx, "DUB_API_KEY", "dub/api_key", ""), repository.NewPartnerReferralRepository(primaryDB.Pool)); partnerProgram != nil {
+		partnerProgram = partners.New(cfg.GetSecretOptional(ctx, "TOLT_API_KEY", "tolt/api_key", ""), repository.NewPartnerReferralRepository(primaryDB.Pool))
+		if partnerProgram != nil {
 			authService.WirePartners(partnerProgram)
 			if w, ok := stripeService.(interface {
 				WirePartners(stripe.PartnerAttribution)
 			}); ok {
 				w.WirePartners(partnerProgram)
 			}
-			go partnerProgram.Start(ctx, 10*time.Minute)
-			log.Printf("Partner program: Dub attribution on")
+			go partnerProgram.Start(ctx, time.Minute)
+			log.Printf("Partner program: Tolt attribution on")
 		}
 
 		// Server-side product analytics. Nil (and therefore off) unless the
@@ -2344,7 +2345,7 @@ func main() {
 		vendorConnService.WireGraphKit(storeService)
 		vendorConnService.Workspace = graphKitWorkspaceService
 		storeService.WireLinkedMailboxes(vendorConnService)
-		delegationService.WirePurchasedTokens(partner.TokenRouter{Linked: vendorConnService, Fallback: storeService})
+		delegationService.WireLinkedTokens(vendorConnService)
 		// A client names its own vendor account on a connect link.
 		if connectLinkService != nil {
 			connectLinkService.WireVendors(vendorConnService)
@@ -2642,7 +2643,7 @@ func main() {
 		partnerService.WireMailboxes(partnerMailboxes)
 		if delegationService != nil {
 			// One token source for purchased Google mailboxes: a partner's callback for what it attached, else the store.
-			tokens := partner.TokenRouter{Partners: partnerService, Linked: vendorConnService}
+			tokens := partner.TokenRouter{Partners: partnerService}
 			if storeService != nil {
 				tokens.Fallback = storeService
 			}
@@ -3020,6 +3021,7 @@ func main() {
 
 	h := &handler.Handler{
 		AuthService:           authService,
+		PartnerProgram:        partnerProgram,
 		ExternalAuthProviders: externalAuthProviders,
 
 		MailDelivers:     mailTransport != nil && mailTransport.Delivers,

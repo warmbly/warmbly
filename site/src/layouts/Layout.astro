@@ -51,10 +51,7 @@ const posthogHost = import.meta.env.PUBLIC_POSTHOG_HOST ?? 'https://us.i.posthog
 // SDK builds toolbar links against the proxy, which does not serve the app.
 const posthogUiHost = import.meta.env.PUBLIC_POSTHOG_UI_HOST ?? 'https://us.posthog.com';
 
-// The partner program's link domain (a Dub domain such as go.warmbly.com).
-// Set, ?via=<partner> on any page records the click; unset, the build has no
-// partner-click code and its CSP allows no partner-program host.
-const partnerLinkDomain = (import.meta.env.PUBLIC_PARTNER_LINK_DOMAIN ?? '').trim();
+const toltTracking = import.meta.env.PUBLIC_TOLT_TRACKING === 'true';
 
 const siteOrigin = (Astro.site ?? new URL('https://warmbly.com')).toString().replace(/\/$/, '');
 const canonical = new URL(Astro.url.pathname, Astro.site ?? 'https://warmbly.com').toString();
@@ -324,23 +321,16 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
       Done here rather than in each CTA because there are dozens of these
       links across the site and a new one should not have to remember.
 
-      A partner referral travels the same way. A partner link is ?via=<partner>
-      (or the link service's own dub_id after a short link); once the partner
-      script below has recorded the click, its id replaces both in the address
-      bar as wb_click and is carried in links like the parameters above. Until
-      then via itself is carried, so the next page records it. No cookie: a
-      signup on a later, unlinked visit is not credited.
+      Partner links carry their key until Warmbly returns a Tolt click id.
+      The id travels in wb_click on the way to signup, without cookies.
     -->
     <script is:inline>
       (function () {
         var DASHBOARD_HOST = 'app.warmbly.com';
         var UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
-        // A partner click id is a short nanoid; anything else was not issued for a click.
-        var PARTNER_CLICK = /^[A-Za-z0-9_-]{1,64}$/;
-        // A partner's link key (the via value), e.g. john or acme-agency.
-        var PARTNER_KEY = /^[A-Za-z0-9._-]{1,100}$/;
-
-        renamePartnerParam();
+        var PARTNER_CLICK = /^clk_[A-Za-z0-9_-]{1,60}$/;
+        // Tolt uses ref. Older links may use via with the same key.
+        var PARTNER_KEY = /^[A-Za-z0-9._-]{1,255}$/;
 
         // This script sits in <head>, so the anchors it rewrites do not exist
         // yet. Wait for the parsed document before touching any of them.
@@ -399,32 +389,17 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
 
           var click = partnerClick();
           if (click) carried.set('wb_click', click);
-          else if (partnerKey()) carried.set('via', partnerKey());
+          else {
+            var key = (params.get('ref') || params.get('via') || '').trim();
+            if (PARTNER_KEY.test(key)) carried.set('via', key);
+          }
           return carried;
-        }
-
-        function partnerKey() {
-          var key = (new URLSearchParams(location.search).get('via') || '').trim();
-          return PARTNER_KEY.test(key) ? key : '';
         }
 
         function partnerClick() {
           var params = new URLSearchParams(location.search);
-          var click = (params.get('wb_click') || params.get('dub_id') || '').trim();
+          var click = (params.get('wb_click') || '').trim();
           return PARTNER_CLICK.test(click) ? click : '';
-        }
-
-        // The link service names its parameter after itself; show ours instead.
-        function renamePartnerParam() {
-          var params = new URLSearchParams(location.search);
-          if (!params.has('dub_id')) return;
-          var click = partnerClick();
-          params.delete('dub_id');
-          if (click) params.set('wb_click', click);
-          var search = params.toString();
-          try {
-            history.replaceState(history.state, '', location.pathname + (search ? '?' + search : '') + location.hash);
-          } catch (e) { /* The click still travels in the links. */ }
         }
 
         function externalHost(value) {
@@ -451,7 +426,7 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
           carried.forEach(function (value, name) {
             url.searchParams.set(name, value);
           });
-          // A link decorated before the click was recorded keeps no stale via.
+          if (toPage && (carried.has('via') || carried.has('wb_click'))) url.searchParams.delete('ref');
           if (carried.has('wb_click')) url.searchParams.delete('via');
           link.href = url.toString();
         }
@@ -462,31 +437,27 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
       })();
     </script>
     <!--
-      Partner click: ?via=<partner> asks the partner program to record the
-      click and swaps via for the click id (wb_click) in the address bar, so a
-      reload records nothing twice. One request, made by this browser so the
-      click carries its own location; no cookie, no third-party script. A
-      failed request leaves via in place for the next page to retry, and a
-      click into the dashboard waits briefly for one still in flight.
+      The backend holds the API key. Only the partner link key leaves this page.
     -->
-    {partnerLinkDomain && (
-      <script is:inline define:vars={{ partnerLinkDomain }}>
+    {toltTracking && (
+      <script is:inline data-tolt-click>
         (function () {
           var params = new URLSearchParams(location.search);
-          var key = (params.get('via') || '').trim();
-          if (!/^[A-Za-z0-9._-]{1,100}$/.test(key) || /^[A-Za-z0-9_-]{1,64}$/.test(params.get('wb_click') || '')) return;
-          window.wbPartnerClick = fetch('https://api.dub.co/track/click', {
+          var key = (params.get('ref') || params.get('via') || '').trim();
+          if (!/^[A-Za-z0-9._-]{1,255}$/.test(key) || /^clk_[A-Za-z0-9_-]{1,60}$/.test(params.get('wb_click') || '')) return;
+          window.wbPartnerClick = fetch('https://api.warmbly.com/partner-click', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ domain: partnerLinkDomain, key: key, url: location.href, referrer: document.referrer }),
+            credentials: 'omit',
+            body: key,
           }).then(function (res) { return res.ok ? res.json() : null; }).then(function (data) {
             var click = data && data.clickId;
-            if (typeof click !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(click)) return;
+            if (typeof click !== 'string' || !/^clk_[A-Za-z0-9_-]{1,60}$/.test(click)) return;
             var now = new URLSearchParams(location.search);
+            now.delete('ref');
             now.delete('via');
             now.set('wb_click', click);
             history.replaceState(history.state, '', location.pathname + '?' + now.toString() + location.hash);
-          }).catch(function () { /* Blocked or offline: via stays for the next page. */ })
+          }).catch(function () { /* Blocked or offline: keep the link key for the next page. */ })
             .then(function () { window.wbPartnerClick = null; });
         })();
       </script>

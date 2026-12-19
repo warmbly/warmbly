@@ -75,11 +75,16 @@ func (s *Service) apply(ctx context.Context, ev graphkit.Event) error {
 	if ev.AccountExternalID == nil {
 		return nil
 	}
+	linked := strings.HasPrefix(ev.Type, "mailbox_link.") || strings.HasPrefix(ev.Type, "linked_mailbox.")
 	orgID, err := uuid.Parse(*ev.AccountExternalID)
 	if err != nil {
-		return nil
+		org, _, ok := graphkit.ParseMailboxAccount(*ev.AccountExternalID)
+		if !linked || !ok {
+			return nil
+		}
+		orgID = org
 	}
-	if strings.HasPrefix(ev.Type, "mailbox_link.") || strings.HasPrefix(ev.Type, "linked_mailbox.") {
+	if linked {
 		s.mu.Lock()
 		l := s.linked
 		s.mu.Unlock()
