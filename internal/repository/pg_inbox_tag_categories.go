@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/warmbly/warmbly/internal/models"
 )
 
 // TagCategoryStore resolves a tag slug to the workspace category row it files
@@ -143,21 +145,26 @@ func (s *TagCategoryStore) AddThreadLabels(ctx context.Context, orgID uuid.UUID,
 	if threadID == "" || len(categoryIDs) == 0 {
 		return nil
 	}
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
-		SELECT $1, $2, c.id
-		FROM categories c
-		WHERE c.organization_id = $1 AND c.id = ANY($3)
-		  AND (NOT `+taskLabelSQL+` OR (
-			SELECT m.folder = 'inbox' AND m.message_id = $4 AND NOT `+confirmedReplySQL("m", "")+`
-			FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
-			WHERE ea.organization_id = $1 AND m.thread_id = $2
-			  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
-			ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
-		  ))
-		ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
-	`, orgID, threadID, categoryIDs, messageID)
-	return err
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockUniboxThread(ctx, tx, orgID, threadID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
+			SELECT $1, $2, c.id
+			FROM categories c
+			WHERE c.organization_id = $1 AND c.id = ANY($3)
+			  AND (NOT `+taskLabelSQL+` OR (
+				SELECT m.folder = 'inbox' AND m.message_id = $4 AND NOT `+confirmedReplySQL("m.thread_id", "m.internal_date", "")+`
+				FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+				WHERE ea.organization_id = $1 AND m.thread_id = $2
+				  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
+				ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
+			  ))
+			ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
+		`, orgID, threadID, categoryIDs, messageID)
+		return err
+	})
 }
 
 // IsOwnAddress reports whether the sender belongs to this workspace.
@@ -221,6 +228,11 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if wantID != uuid.Nil {
+		if err := lockUniboxThread(ctx, tx, orgID, threadID); err != nil {
+			return err
+		}
+	}
 
 	if len(remove) > 0 {
 		if _, err := tx.Exec(ctx, `
@@ -234,17 +246,31 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 	}
 
 	if wantID != uuid.Nil {
+		// The sweep may have read the thread before a send or archive. A new
+		// reply resets the reminder clock even while its Sent copy is in transit.
+		delay := 0
+		switch want {
+		case models.LabelFollowUp:
+			delay = models.FollowUpDueDays
+		case models.LabelGoneQuiet:
+			delay = models.GoingColdDays
+		}
+		const cutoff = "CASE WHEN $4::int = 0 THEN m.internal_date ELSE m.due_before END"
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
-			SELECT $1, $2, $3 WHERE (
-				SELECT m.folder = 'sent' OR (m.folder = 'inbox' AND NOT `+confirmedReplySQL("m", "")+`)
+			WITH latest AS (
+				SELECT m.thread_id, m.folder, m.internal_date, NOW() - $4::int * INTERVAL '24 hours' AS due_before
 				FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
 				WHERE ea.organization_id = $1 AND m.thread_id = $2
 				  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
 				ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
 			)
+			INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
+			SELECT $1, $2, $3 FROM latest m
+			WHERE ((m.folder = 'inbox' AND $4 = 0) OR
+			       (m.folder = 'sent' AND $4 > 0 AND m.internal_date <= m.due_before))
+			  AND NOT `+confirmedReplySQL("m.thread_id", cutoff, "")+`
 			ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
-		`, orgID, threadID, wantID); err != nil {
+		`, orgID, threadID, wantID, delay); err != nil {
 			return err
 		}
 	}

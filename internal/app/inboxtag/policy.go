@@ -446,11 +446,11 @@ const (
 	// state on the page, and the easiest to lose.
 	LabelNeedsReply = "Needs reply"
 	// LabelFollowUp: we sent last, long enough ago to chase.
-	LabelFollowUp = "Follow up"
+	LabelFollowUp = models.LabelFollowUp
 	// LabelGoneQuiet: they were interested, then stopped answering. Its own
 	// label because a stalled deal needs something different from a person
 	// than an unanswered cold email.
-	LabelGoneQuiet = "Gone quiet"
+	LabelGoneQuiet = models.LabelGoneQuiet
 )
 
 // FollowUpLabels is the set this feature keeps in sync on a thread. Only these

@@ -1051,7 +1051,7 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 			args = append(args, params.AllowedMailboxes)
 			argPos++
 		}
-		query += " AND NOT " + confirmedReplySQL("b", sendScope)
+		query += " AND NOT " + confirmedReplySQL("b.thread_id", "b.internal_date", sendScope)
 	}
 
 	// Awaiting reply: the representative (latest) message is from one of

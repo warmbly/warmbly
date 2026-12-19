@@ -30,14 +30,14 @@ func lockUniboxThread(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, threadID 
 
 // A confirmed Unibox reply counts before its Sent copy syncs. A scheduled,
 // cancelled or failed send leaves the incoming message waiting for an answer.
-func confirmedReplySQL(message, mailboxScope string) string {
+func confirmedReplySQL(thread, since, mailboxScope string) string {
 	return fmt.Sprintf(`EXISTS (
 		SELECT 1 FROM email_tasks et JOIN tasks d ON d.id = et.task_id
 		JOIN email_accounts sender ON sender.id = d.email_account_id
-		WHERE sender.organization_id = $1 AND et.thread_id = %[1]s.thread_id
+		WHERE sender.organization_id = $1 AND et.thread_id = %[1]s
 		  AND et.thread_id <> '' AND d.send_result_state = 'sent'
-		  AND COALESCE(d.confirmed_sent_at, d.completed_at, d.created_at) >= %[1]s.internal_date%[2]s
-	)`, message, mailboxScope)
+		  AND COALESCE(d.confirmed_sent_at, d.completed_at, d.created_at) >= %[2]s%[3]s
+	)`, thread, since, mailboxScope)
 }
 
 // Both a confirmed Unibox reply and a newly synced Sent copy can complete a task.
@@ -61,20 +61,36 @@ func (r *uniboxRepository) ClearTasksForReply(ctx context.Context, taskID uuid.U
 	if !sentAt.IsZero() {
 		confirmed = &sentAt
 	}
+	tx, err := beginResultTx(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
 	var thread models.UniboxThreadRef
-	err := resultDB(ctx, r.db).QueryRow(ctx, `
-		WITH sent AS (
-			SELECT ea.organization_id, t.email_account_id, et.thread_id, COALESCE(t.confirmed_sent_at, $2::timestamptz, t.completed_at, t.created_at) AS sent_at
-			FROM tasks t JOIN email_tasks et ON et.task_id = t.id
-			JOIN email_accounts ea ON ea.id = t.email_account_id
-			WHERE t.id = $1 AND t.task_type = 'email' AND et.thread_id <> '' AND ea.organization_id IS NOT NULL
-		), cleared AS (`+clearSentTasksSQL+`)
-		SELECT organization_id, email_account_id, thread_id FROM sent`, taskID, confirmed).
-		Scan(&thread.OrganizationID, &thread.EmailAccountID, &thread.ThreadID)
+	var effective time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT ea.organization_id, t.email_account_id, et.thread_id,
+			COALESCE(t.confirmed_sent_at, $2::timestamptz, t.completed_at, t.created_at)
+		FROM tasks t JOIN email_tasks et ON et.task_id = t.id
+		JOIN email_accounts ea ON ea.id = t.email_account_id
+		WHERE t.id = $1 AND t.task_type = 'email' AND et.thread_id <> '' AND ea.organization_id IS NOT NULL`, taskID, confirmed).
+		Scan(&thread.OrganizationID, &thread.EmailAccountID, &thread.ThreadID, &effective)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
-	return &thread, err
+	if err != nil {
+		return nil, err
+	}
+	if err := lockUniboxThread(ctx, tx, thread.OrganizationID, thread.ThreadID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `WITH sent AS (
+		SELECT $1::uuid AS organization_id, $2::text AS thread_id, $3::timestamptz AS sent_at
+	)`+clearSentTasksSQL, thread.OrganizationID, thread.ThreadID, effective); err != nil {
+		return nil, err
+	}
+	return &thread, tx.Commit(ctx)
 }
 
 func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, []models.UniboxThreadRef, error) {
