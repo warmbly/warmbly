@@ -272,17 +272,7 @@ func (s *authService) createExternalUser(ctx context.Context, email *mail.Addres
 		return u, nil
 	}
 
-	var org *models.Organization
-	if s.organizationService != nil {
-		orgName := displayname.DefaultWorkspace(u.FirstName)
-		var orgErr *errx.Error
-		org, orgErr = s.organizationService.Create(ctx, u.ID, orgName, "")
-		if orgErr != nil {
-			errs.CaptureException(orgErr)
-			// Don't fail the sign-in if org creation fails.
-		}
-	}
-	s.attributeWorkspace(ctx, u, org, acq)
+	org := s.signupWorkspace(ctx, u, acq)
 
 	if s.trialService != nil && org != nil {
 		if terr := s.trialService.StartFreeTrialWithOrg(ctx, u.ID, org.ID); terr != nil {

@@ -1401,14 +1401,15 @@ func (s *stripeService) handleChargeRefunded(ctx context.Context, event *stripe.
 	if err != nil {
 		return errx.New(errx.Internal, "failed to get refund customer")
 	}
-	if sub == nil {
-		return nil
-	}
-	if s.referral != nil {
-		s.referral.ClawbackForInvitee(ctx, sub.OrganizationID, event.ID, "refund")
+	var orgID uuid.UUID
+	if sub != nil {
+		orgID = sub.OrganizationID
+		if s.referral != nil {
+			s.referral.ClawbackForInvitee(ctx, orgID, event.ID, "refund")
+		}
 	}
 	if s.partners != nil && ch.Refunded {
-		if err := s.partnerRefund(ctx, sub.OrganizationID, &ch, event.Data.Raw); err != nil {
+		if err := s.partnerRefund(ctx, orgID, &ch, event.Data.Raw); err != nil {
 			errs.CaptureException(err)
 			return errx.New(errx.Internal, "failed to queue partner refund")
 		}

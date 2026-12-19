@@ -17,6 +17,13 @@ type PartnerReferral struct {
 	CreatedAt      time.Time
 }
 
+type PartnerErasure struct {
+	ExternalID    uuid.UUID
+	CustomerID    string
+	ClickID       string
+	NeedsCustomer bool
+}
+
 type PartnerPayment struct {
 	OrganizationID uuid.UUID
 	InvoiceID      string
