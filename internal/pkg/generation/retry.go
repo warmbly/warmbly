@@ -85,6 +85,8 @@ func (t retryTransport) retryWait(attempt int, resp *http.Response, err error) (
 	var wait time.Duration
 	if secs, perr := strconv.Atoi(v); perr == nil {
 		wait = time.Duration(min(secs, int(maxRetryWait/time.Second)+1)) * time.Second
+	} else if errors.Is(perr, strconv.ErrRange) {
+		wait = maxRetryWait + time.Second // more seconds than an int holds is longer than any wait
 	} else if at, perr := http.ParseTime(v); perr == nil {
 		wait = time.Until(at)
 	} else {
