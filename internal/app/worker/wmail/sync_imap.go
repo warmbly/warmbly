@@ -97,7 +97,8 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 
 	for i := range folders {
 		box := &folders[i]
-		condStore := client.HasCondStore() && box.HighestModSeq > 0
+		noModSeq, examined := w.examined[box.Name]
+		condStore := client.HasCondStore() && box.HighestModSeq > 0 && !noModSeq
 		// The listing is remembered before anything is decided from it, so
 		// the departure check below reads the previous pass, never this one.
 		prevListing, listedBefore := w.listed[box.Name]
@@ -137,11 +138,13 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 			*befBox = saved
 			delete(w.flagScan, box.Name)
 			delete(w.drafts, box.Name)
+			delete(w.examined, box.Name)
 			continue
 		}
 
+		// A session selects each CONDSTORE folder once, to learn a NOMODSEQ answer or a newer generation; after that the listing decides, except for a folder the server kept selected through it, whose listed cursors can be stale.
 		var selected *imap.Selected
-		if condStore && !stats.aborted {
+		if condStore && (!examined || box.Name == listing.Selected) && !stats.aborted {
 			view, err := client.SelectForSyncState(box.Name)
 			if err != nil {
 				return err
@@ -152,6 +155,7 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 				caughtUp = false
 				continue
 			}
+			w.markExamined(box.Name, !condStore)
 		}
 		changed := imapFolderChanged(befBox, box, condStore)
 		// A pass cut short by the search cap left rows unexamined, so the
@@ -168,6 +172,10 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 			}
 			fullyProcessed = done
 			view = sel
+			if condStore && view.HighestModSeq == 0 {
+				// Quiet passes select nothing, so the folder keeps its flag scan from this answer.
+				w.markExamined(box.Name, true)
+			}
 			condStore = condStore && view.HighestModSeq > 0
 			touched = ids
 		} else if changed {
@@ -263,6 +271,7 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 			delete(w.listed, name)
 			delete(w.skipPending, name)
 			delete(w.drafts, name)
+			delete(w.examined, name)
 			// The backfill floor goes with the folder. A name is reusable,
 			// and a floor left behind would be inherited by whatever is
 			// created under it next.
@@ -508,6 +517,14 @@ func imapFolderChanged(before, now *models.Mailbox, condStore bool) bool {
 		return before.HighestModSeq != now.HighestModSeq
 	}
 	return before.UIDNext != now.UIDNext
+}
+
+// markExamined records that this session selected the folder, and whether the SELECT answered NOMODSEQ.
+func (w *WMail) markExamined(name string, noModSeq bool) {
+	if w.examined == nil {
+		w.examined = make(map[string]bool)
+	}
+	w.examined[name] = noModSeq
 }
 
 // imapIncremental stores what changed in one folder since the held cursor.
@@ -1201,6 +1218,10 @@ func (w *WMail) imapFollowRenames(folders []models.Mailbox, present map[string]s
 		if d, ok := w.drafts[from.Name]; ok {
 			delete(w.drafts, from.Name)
 			w.drafts[to[0].Name] = d
+		}
+		if v, ok := w.examined[from.Name]; ok {
+			delete(w.examined, from.Name)
+			w.examined[to[0].Name] = v
 		}
 		w.tracker.renameFolder(from.Name, to[0].Name)
 		from.Name = to[0].Name
