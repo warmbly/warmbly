@@ -9,8 +9,10 @@ import (
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
+	"net/http/httptrace"
 	"net/textproto"
 	"strings"
+	"sync/atomic"
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
@@ -40,12 +42,18 @@ func (c *Client) SendMessage(
 	// returns when you READ a parsed message; submitting one to Send is
 	// rejected outright with "'raw' RFC822 payload message string or uploading
 	// message via /upload/* URL required". Every send goes through raw.
-	return c.sendRaw(fromName, fromEmail, to, cc, bcc, messageID, subject, bodyPlain, bodyHTML, parent, attachments, customHeaders...)
+	return c.sendRaw(ctx, fromName, fromEmail, to, cc, bcc, messageID, subject, bodyPlain, bodyHTML, parent, attachments, customHeaders...)
 }
+
+// notSubmitted marks a send cancelled before its request reached a connection, so Gmail cannot have accepted it.
+type notSubmitted struct{ error }
+
+func (e notSubmitted) Unwrap() error { return e.error }
 
 // sendRaw builds an RFC 5322 message and submits it as base64url-encoded Raw,
 // which is the only body Gmail's Send endpoint accepts.
 func (c *Client) sendRaw(
+	ctx context.Context,
 	fromName, fromEmail string,
 	to, cc, bcc []string,
 	messageID,
@@ -101,8 +109,19 @@ func (c *Client) sendRaw(
 		msg.ThreadId = parent.ThreadID
 	}
 
-	sent, err := c.srv.Users.Messages.Send("me", msg).Do()
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("send message failed: %w", notSubmitted{err})
+	}
+	var asked, connected atomic.Bool
+	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { asked.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
+	sent, err := c.srv.Users.Messages.Send("me", msg).Context(traced).Do()
 	if err != nil {
+		if ctx.Err() != nil && asked.Load() && !connected.Load() {
+			err = notSubmitted{err}
+		}
 		return nil, fmt.Errorf("send message failed: %w", err)
 	}
 	return sent, nil
