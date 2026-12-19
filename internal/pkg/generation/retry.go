@@ -1,6 +1,7 @@
 package generation
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net"
@@ -36,7 +37,12 @@ func (t retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return resp, err
 		}
 		if resp != nil {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			head, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+			if dl, ok := req.Context().Deadline(); ok && time.Until(dl) <= wait {
+				// Reading the refusal used the time the wait needed: hand it back with what was read put back.
+				resp.Body = readCloser{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+				return resp, nil
+			}
 			_ = resp.Body.Close()
 		}
 		timer := time.NewTimer(wait)
@@ -50,6 +56,12 @@ func (t retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
+}
+
+// readCloser reads from one place and closes another.
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 // retryWait says whether an attempt may be repeated and after how long.
