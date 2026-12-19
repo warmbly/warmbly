@@ -40,12 +40,13 @@ func (c *Client) SendMessage(
 	// returns when you READ a parsed message; submitting one to Send is
 	// rejected outright with "'raw' RFC822 payload message string or uploading
 	// message via /upload/* URL required". Every send goes through raw.
-	return c.sendRaw(fromName, fromEmail, to, cc, bcc, messageID, subject, bodyPlain, bodyHTML, parent, attachments, customHeaders...)
+	return c.sendRaw(ctx, fromName, fromEmail, to, cc, bcc, messageID, subject, bodyPlain, bodyHTML, parent, attachments, customHeaders...)
 }
 
 // sendRaw builds an RFC 5322 message and submits it as base64url-encoded Raw,
 // which is the only body Gmail's Send endpoint accepts.
 func (c *Client) sendRaw(
+	ctx context.Context,
 	fromName, fromEmail string,
 	to, cc, bcc []string,
 	messageID,
@@ -101,7 +102,7 @@ func (c *Client) sendRaw(
 		msg.ThreadId = parent.ThreadID
 	}
 
-	sent, err := c.srv.Users.Messages.Send("me", msg).Do()
+	sent, err := c.srv.Users.Messages.Send("me", msg).Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("send message failed: %w", err)
 	}
