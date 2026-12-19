@@ -38,13 +38,14 @@ func (h *Handler) UpdateOutreachSettings(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.BadRequest, "invalid user id"))
 		return
 	}
-	// An omitted field takes its default, so an older client cannot switch a default-on setting off.
-	req := models.UpsertOutreachSettingsRequest{Settings: models.DefaultAdvancedOutreachSettings()}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		errx.JSON(c, errx.InvalidBody(err))
+	var req struct {
+		Settings map[string]any `json:"settings" binding:"required"`
+	}
+	if err := errx.DecodeStrictJSON(c.Request.Body, &req, "Wrap all changes in a single settings object."); err != nil {
+		errx.JSON(c, err)
 		return
 	}
-	if xerr := h.AdvancedService.UpdateOrganizationSettings(c.Request.Context(), *orgID, userID, &req.Settings); xerr != nil {
+	if xerr := h.AdvancedService.UpdateOrganizationSettings(c.Request.Context(), *orgID, userID, req.Settings); xerr != nil {
 		errx.JSON(c, xerr)
 		return
 	}

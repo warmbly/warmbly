@@ -21,6 +21,8 @@ import { useConversationActions } from "@/hooks/useConversationActions";
 import useUniboxSearch from "@/lib/api/hooks/app/unibox/useUniboxSearch";
 import { useShortcutActions } from "@/hooks/useShortcutActions";
 import { useScopeReadOnly } from "@/hooks/usePermission";
+import useBrowseState from "@/hooks/useBrowseState";
+import { inboxBooleanSchema } from "@/lib/browse-inbox";
 import useInboxDebouncedValue from "@/hooks/useBrowseDebouncedValue";
 import { useScrollMemory } from "@/hooks/useScrollMemory";
 import { useAppStore } from "@/stores";
@@ -133,11 +135,16 @@ export function ConversationList({
   // keystroke.
   const debouncedSearch = useInboxDebouncedValue(search, scopeKey);
   const debouncedFrom = useInboxDebouncedValue(params.from, scopeKey);
+  const canWaitOnMe = scopeKey === "folder:inbox" || scopeKey.startsWith("mailbox:");
+  const [waitingOnMe, setWaitingOnMe] = useBrowseState(
+    `unibox.list.waiting.${canWaitOnMe ? scopeKey : "off"}`, false, inboxBooleanSchema,
+  );
   const merged: UniboxSearchParams = React.useMemo(() => {
     const next: UniboxSearchParams = { ...params, from: debouncedFrom?.trim() || undefined };
     if (debouncedSearch.trim()) next.query = debouncedSearch.trim();
+    if (canWaitOnMe && waitingOnMe && !next.query && !next.from) next.waitingOnMe = true;
     return next;
-  }, [params, debouncedSearch, debouncedFrom]);
+  }, [params, debouncedSearch, debouncedFrom, canWaitOnMe, waitingOnMe]);
 
   const emptyScope = params.accountIds?.length === 0 || params.categoryIds?.length === 0;
   const result = useUniboxSearch(merged, scopeKey, !emptyScope);
@@ -645,6 +652,12 @@ export function ConversationList({
             </kbd>
           )}
         </div>
+        {canWaitOnMe && !search.trim() && !params.from?.trim() && (
+          <label className="mt-2 flex w-fit cursor-pointer items-center gap-1.5 text-[11.5px] text-slate-600 hover:text-slate-900">
+            <Checkbox checked={waitingOnMe} onChange={(e) => setWaitingOnMe(e.target.checked)} />
+            Hide threads where we sent the last message
+          </label>
+        )}
         <UniboxFilterChips
           params={params}
           base={baseParams}

@@ -8,6 +8,8 @@ package inboxagent
 
 import (
 	"context"
+	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/replyclassify"
 	"github.com/warmbly/warmbly/internal/app/unibox"
 	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
@@ -42,7 +45,7 @@ type OrgReader interface {
 // written against the first hundred characters of each email answers the
 // greeting and misses the question.
 type ThreadReader interface {
-	GroundingByThread(ctx context.Context, orgID uuid.UUID, threadID string, limit int) ([]models.MessageGrounding, error)
+	GroundingByThread(ctx context.Context, orgID uuid.UUID, threadID string, limit int, sourceID *uuid.UUID) ([]models.MessageGrounding, error)
 }
 
 // SkillsSource optionally contributes the org's enabled skills preamble.
@@ -58,6 +61,7 @@ type ContactReader interface {
 
 // DraftPublisher emits the AI_DRAFT_READY realtime event (*pubsub.StreamingPublisher).
 type DraftPublisher interface {
+	PublishEmailUpdated(ctx context.Context, event *pubsub.EmailInboxEvent)
 	PublishAIDraftReady(ctx context.Context, orgID, actorID uuid.UUID, threadID, draftID, emailID string)
 }
 
@@ -68,7 +72,7 @@ type Service interface {
 	DraftForReply(ctx context.Context, r models.InboxAgentReply)
 	// WireDraftGate attaches the tagging verdict gate: a reply the classifier
 	// read as closed, a one-line acknowledgement or a legal threat is not
-	// drafted. Optional; without it every human reply is drafted.
+	// drafted. Local content checks also run without a stored verdict.
 	WireDraftGate(g DraftGate)
 }
 
@@ -123,10 +127,10 @@ func NewService(
 // DraftForReply kicks off drafting on a detached context so the caller (inbound
 // reply processing) never blocks on the model. All work is best-effort.
 func (s *service) DraftForReply(_ context.Context, r models.InboxAgentReply) {
-	if s.provider == nil || s.credits == nil || s.orgs == nil || s.threads == nil || s.draftRepo == nil {
+	if s.orgs == nil || s.threads == nil || s.draftRepo == nil || s.feature == nil {
 		return
 	}
-	if r.OrganizationID == uuid.Nil || r.ThreadID == "" || r.Counterpart == "" {
+	if r.OrganizationID == uuid.Nil || r.SourceMessageID == uuid.Nil || r.ThreadID == "" || r.Counterpart == "" {
 		return
 	}
 	go func() {
@@ -139,69 +143,98 @@ func (s *service) DraftForReply(_ context.Context, r models.InboxAgentReply) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), draftTimeout)
 		defer cancel()
-		s.draft(ctx, r)
+		if reason := s.draft(ctx, r); reason != "" {
+			s.recordSkip(r, reason)
+		}
 	}()
 }
 
-// draft runs the full pipeline: entitlement + opt-in, dedupe, balance pre-check,
-// generate, reserve (insert), charge, publish. It charges only after a draft row
-// is reserved, and unwinds the row if the charge fails, so an org is never
-// charged for a draft it did not receive.
-func (s *service) draft(ctx context.Context, r models.InboxAgentReply) {
-	// Paid entitlement.
-	if allowed, ferr := s.feature.CanUseInboxAgent(ctx, r.OrganizationID); ferr != nil || !allowed {
-		return
+func (s *service) recordSkip(r models.InboxAgentReply, reason string) {
+	log.Info().Str("source_message_id", r.SourceMessageID.String()).Str("reason", reason).Msg("inbox agent: draft skipped")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	changed, err := s.draftRepo.RecordDraftSkip(ctx, r.OrganizationID, r.SourceMessageID, reason)
+	if err != nil {
+		log.Warn().Str("source_message_id", r.SourceMessageID.String()).Msg("inbox agent: could not record draft decision")
+	} else if changed && s.publisher != nil {
+		s.publisher.PublishEmailUpdated(ctx, &pubsub.EmailInboxEvent{
+			BaseEvent: pubsub.BaseEvent{UserID: r.OwnerUserID.String()},
+			OrgID:     r.OrganizationID.String(), EmailAccountID: r.SourceMailboxID.String(),
+			ThreadID: r.ThreadID, MessageID: r.SourceMessageID.String(),
+		})
 	}
-	// Per-org opt-in + voice grounding come from the org row.
-	org, oerr := s.orgs.GetByID(ctx, r.OrganizationID)
-	if oerr != nil || org == nil || !org.InboxAgentEnabled {
-		return
-	}
+}
 
-	// A trivial ack ("thanks", "ok, got it") does not warrant a paid reply
-	// draft. Reuse the classifier's content-sanity gate so an org isn't charged
-	// for a reply to a one-liner.
+// An empty result means the agent delivered a draft or the workspace has not opted in.
+func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
+	org, err := s.orgs.GetByID(ctx, r.OrganizationID)
+	if err != nil || org == nil || !org.InboxAgentEnabled {
+		return ""
+	}
+	state, err := s.draftRepo.DraftEligibility(ctx, r.OrganizationID, r.ThreadID, r.SourceMessageID)
+	if r.CampaignID == uuid.Nil && !org.InboxAgentAllReplies {
+		// Explain the opt-in on replies we could have drafted. Leave ordinary
+		// inbound mail alone when the agent only handles campaign replies.
+		if err == nil && state.StartedHere && state.Current && !state.AlreadyDrafted {
+			return "The inbox agent is set to campaign replies only."
+		}
+		return ""
+	}
+	if err != nil {
+		return "The conversation could not be checked."
+	}
+	switch {
+	case !state.Current:
+		return "This message is no longer waiting for a reply."
+	case r.CampaignID == uuid.Nil && !state.StartedHere:
+		return "This conversation was started outside the workspace."
+	}
 	replyText := r.BodyText
 	if strings.TrimSpace(replyText) == "" {
 		replyText = r.Snippet
 	}
-	if !replyclassify.WorthModeling(replyclassify.Input{BodyText: replyText}) {
-		return
+	if r.IntentClass == replyclassify.ClassUnsubscribe || replyclassify.IsOptOut(r.Subject, replyText) {
+		return "The sender asked to stop receiving email."
 	}
-	// The classifier's verdict, when the message has one: nothing spent
-	// answering "no thanks", "please remove me" or a threat to sue.
+	if replyclassify.IsLegalThreat(r.Subject, replyText) {
+		return "Possible legal threat. Review this message personally."
+	}
 	if s.gate != nil {
 		if ok, why := s.gate.ShouldDraft(ctx, r.OrganizationID, r.InReplyTo); !ok {
-			log.Debug().Str("thread_id", r.ThreadID).Str("reason", why).Msg("inbox agent: draft skipped on the classifier's verdict")
-			return
+			return why
+		}
+	}
+	if r.IntentClass == replyclassify.ClassNegative {
+		return "The sender declined."
+	}
+	if state.AlreadyDrafted {
+		return "There is already a draft for this conversation."
+	}
+	if trivialReply(replyText) {
+		return "This looks like an acknowledgement."
+	}
+	if allowed, ferr := s.feature.CanUseInboxAgent(ctx, r.OrganizationID); ferr != nil || !allowed {
+		return "The inbox agent is unavailable for this workspace."
+	}
+	if s.provider == nil || s.credits == nil {
+		return "AI is not configured."
+	}
+	if !s.provider.IsLocal() {
+		if err := s.credits.Reserve(ctx, r.OrganizationID, credits.EstimateInboxAgentThread); err != nil {
+			return "The workspace balance or spending limit did not cover a draft."
 		}
 	}
 
-	// Dedupe: never draft twice for the same inbound message, and at most one
-	// pending draft per thread. Cheap pre-check before any model spend.
-	src := &r.SourceMessageID
-	if r.SourceMessageID == uuid.Nil {
-		src = nil
-	}
-	if has, herr := s.draftRepo.HasActiveDraft(ctx, r.OrganizationID, r.ThreadID, src); herr != nil || has {
-		return
-	}
-
-	// Balance + abuse-cap check so a broke/capped org never does free model
-	// work; the draft is charged its actual usage below.
-	if err := s.credits.Reserve(ctx, r.OrganizationID, credits.EstimateInboxAgentThread); err != nil {
-		return
-	}
-
 	// Ground the draft in the thread history + org voice + enabled skills.
-	history := s.threadHistory(ctx, r.OrganizationID, r.ThreadID)
+	history := s.threadHistory(ctx, r.OrganizationID, r.ThreadID, r.SourceMessageID)
 	if history == "" {
-		return
+		return "The conversation could not be read."
 	}
 	voice := generation.VoiceContext{
 		ProductDescription: org.ProductDescription,
 		ICPNotes:           org.ICPNotes,
 		VoiceProfile:       org.VoiceProfile,
+		Language:           org.AILanguage,
 	}
 	system := generation.BuildReplyRules(voice)
 	if s.skills != nil {
@@ -216,7 +249,14 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) {
 		Model:  model,
 	})
 	if gerr != nil || res == nil || strings.TrimSpace(res.Text) == "" {
-		return
+		return "The AI provider could not generate a reply."
+	}
+
+	// A verdict may have arrived while the model was running.
+	if s.gate != nil {
+		if ok, why := s.gate.ShouldDraft(ctx, r.OrganizationID, r.InReplyTo); !ok {
+			return why
+		}
 	}
 
 	// Reserve the draft row (the partial unique indexes enforce dedupe under a
@@ -226,7 +266,7 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) {
 		EmailAccountID:  r.EmailAccountID,
 		OwnerUserID:     r.OwnerUserID,
 		ThreadID:        r.ThreadID,
-		SourceMessageID: src,
+		SourceMessageID: &r.SourceMessageID,
 		ToAddr:          r.Counterpart,
 		Subject:         mailhdr.ReplySubject(r.Subject),
 		InReplyTo:       r.InReplyTo,
@@ -243,9 +283,19 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) {
 		draft.CampaignID = &r.CampaignID
 	}
 	if cerr := s.draftRepo.CreateDraft(ctx, draft); cerr != nil {
-		// ErrDraftExists => another run/existing draft won the race; anything else
-		// is a store failure. Either way: no charge, no draft delivered.
-		return
+		switch {
+		case errors.Is(cerr, repository.ErrDraftOutdated):
+			if s.gate != nil {
+				if ok, why := s.gate.ShouldDraft(ctx, r.OrganizationID, r.InReplyTo); !ok {
+					return why
+				}
+			}
+			return "This message is no longer waiting for a reply."
+		case errors.Is(cerr, repository.ErrDraftExists):
+			return "There is already a draft for this conversation."
+		default:
+			return "The draft could not be saved."
+		}
 	}
 
 	// Charge exactly once (idempotency key = the draft id, unique per reserve).
@@ -263,25 +313,51 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) {
 			if derr := s.draftRepo.DeleteDraft(delCtx, draft.ID); derr != nil {
 				log.Error().Err(derr).Str("draft_id", draft.ID.String()).Msg("inbox agent: failed to unwind unpaid draft after a charge failure")
 			}
-			return
+			return "The workspace could not be charged for this draft."
 		}
 	}
-
-	// Live: the whole team sees the draft land on the thread awaiting review. The
-	// source id is optional (the event routes on org_id/thread_id); render it
-	// nil-safely — src is nil when the inbound message had no stored id.
-	emailID := ""
-	if src != nil {
-		emailID = src.String()
-	}
 	if s.publisher != nil {
-		s.publisher.PublishAIDraftReady(ctx, r.OrganizationID, uuid.Nil, r.ThreadID, draft.ID.String(), emailID)
+		s.publisher.PublishAIDraftReady(ctx, r.OrganizationID, uuid.Nil, r.ThreadID, draft.ID.String(), r.SourceMessageID.String())
 	}
+	return ""
+}
+
+var signedName = regexp.MustCompile(`^\p{Lu}[\p{L}\p{M}'’.-]{0,39}(?:[ \t]+\p{Lu}[\p{L}\p{M}'’.-]{0,39}){0,2}$`)
+
+func looksLikeSignature(line string) bool {
+	if !signedName.MatchString(line) {
+		return false
+	}
+	words := strings.Fields(line)
+	switch strings.TrimRight(strings.ToLower(words[0]), ".") {
+	case "please", "kindly", "send", "confirm", "call", "reply", "forward", "share", "review", "schedule", "rsvp":
+		return false
+	}
+	for _, word := range words {
+		initials := strings.ReplaceAll(word, ".", "")
+		if len([]rune(initials)) > 2 && word == strings.ToUpper(word) {
+			return false
+		}
+	}
+	return true
+}
+
+// Short questions and requests can be worth answering even without a classifier.
+func trivialReply(text string) bool {
+	first, rest, _ := strings.Cut(replyclassify.StripQuoted(text), "\n")
+	if rest = strings.TrimSpace(rest); rest != "" && !looksLikeSignature(rest) {
+		return false
+	}
+	switch strings.Trim(strings.ToLower(first), " \t\r.,!…") {
+	case "", "ok", "okay", "thanks", "thank you", "got it", "received", "thanks, received", "thanks, got it", "noted", "merci", "bien reçu", "merci, bien reçu":
+		return true
+	}
+	return false
 }
 
 // threadHistory renders the thread's messages oldest-first for grounding.
-func (s *service) threadHistory(ctx context.Context, orgID uuid.UUID, threadID string) string {
-	msgs, err := s.threads.GroundingByThread(ctx, orgID, threadID, maxThreadMessages)
+func (s *service) threadHistory(ctx context.Context, orgID uuid.UUID, threadID string, sourceID uuid.UUID) string {
+	msgs, err := s.threads.GroundingByThread(ctx, orgID, threadID, maxThreadMessages, &sourceID)
 	if err != nil || len(msgs) == 0 {
 		return ""
 	}

@@ -105,6 +105,8 @@ Inbox, send history, delivery events, and logs are the ones that grow without li
 
 Click-tracking links travel with **Send history**, for campaign sends and [direct mail](./mailboxes.mdx#tracking-direct-mail) alike. Leave the group out and the links already in recipients' inboxes stop resolving on the destination; per-link clicks recorded under **Campaigns** still arrive, without the link they came through.
 
+Let the source backend finish processing pending [Unibox archive events](../api/reference/webhooks.mdx#thread-archived-payload), reply label cleanup and draft refreshes before exporting. A workspace import skips these queues to avoid repeating actions. A full-instance database backup preserves them.
+
 The pending warmup-filing queue stays on its source instance. The destination resyncs mail and files recognized warmup messages using its own workers and the mailbox's placement setting.
 
 Campaign contacts waiting for an uncertain send retain that protection with **Campaigns**, even when you omit **Send history**. Imported uncertain commands cannot execute again. Without their send history, those contacts stay protected because the destination cannot confirm the original outcome. Manual resume does not remove this protection.

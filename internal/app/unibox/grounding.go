@@ -18,7 +18,7 @@ const GroundingLimitMax = 20
 // oldest first. Every AI surface used to ground on the preview snippet, so a
 // draft answered the first line of an email and ignored the rest of it.
 func (s *uniboxService) ThreadGrounding(ctx context.Context, orgID uuid.UUID, threadID string, limit int) ([]models.MessageGrounding, *errx.Error) {
-	out, err := s.uniboxRepository.GroundingByThread(ctx, orgID, threadID, clampGroundingLimit(limit))
+	out, err := s.uniboxRepository.GroundingByThread(ctx, orgID, threadID, clampGroundingLimit(limit), nil)
 	if err != nil {
 		errs.CaptureException(err)
 		return nil, errx.InternalError()
