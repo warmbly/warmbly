@@ -91,14 +91,18 @@ func (m *memVendors) Create(_ context.Context, c *models.VendorConnection, _ uui
 	m.conns[c.ID] = &cp
 	return nil
 }
-func (m *memVendors) SaveGraphKitLink(ctx context.Context, orgID, userID uuid.UUID, _ *repository.GraphKitWorkspace, label string) (uuid.UUID, error) {
+func (m *memVendors) SaveGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, _ *repository.GraphKitWorkspace, label string) (uuid.UUID, error) {
 	for _, c := range m.conns {
-		if c.OrganizationID == orgID && c.Vendor == mailvendor.VendorGraphKit {
+		if c.OrganizationID == orgID && c.Vendor == mailvendor.VendorGraphKit && (accountID == uuid.Nil && !c.GraphKitAccount || accountID == c.ID) {
 			c.Label, c.Status, c.LastError = label, "active", ""
 			return c.ID, nil
 		}
 	}
-	c := &models.VendorConnection{ID: uuid.New(), OrganizationID: orgID, Vendor: mailvendor.VendorGraphKit, Label: label, AutoAdd: true}
+	dedicated := accountID != uuid.Nil
+	if !dedicated {
+		accountID = uuid.New()
+	}
+	c := &models.VendorConnection{ID: accountID, GraphKitAccount: dedicated, OrganizationID: orgID, Vendor: mailvendor.VendorGraphKit, Label: label, AutoAdd: true}
 	return c.ID, m.Create(ctx, c, userID)
 }
 

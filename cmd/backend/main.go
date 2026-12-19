@@ -2344,7 +2344,7 @@ func main() {
 		vendorConnService.WireGraphKit(storeService)
 		vendorConnService.Workspace = graphKitWorkspaceService
 		storeService.WireLinkedMailboxes(vendorConnService)
-		delegationService.WirePurchasedTokens(partner.TokenRouter{Linked: vendorConnService, Fallback: storeService})
+		delegationService.WireLinkedTokens(vendorConnService)
 		// A client names its own vendor account on a connect link.
 		if connectLinkService != nil {
 			connectLinkService.WireVendors(vendorConnService)
@@ -2642,7 +2642,7 @@ func main() {
 		partnerService.WireMailboxes(partnerMailboxes)
 		if delegationService != nil {
 			// One token source for purchased Google mailboxes: a partner's callback for what it attached, else the store.
-			tokens := partner.TokenRouter{Partners: partnerService, Linked: vendorConnService}
+			tokens := partner.TokenRouter{Partners: partnerService}
 			if storeService != nil {
 				tokens.Fallback = storeService
 			}
