@@ -181,7 +181,9 @@ function CampaignClocks({ workspaceZone }: { workspaceZone: string }) {
             {open && !loading && campaigns.length > 0 && (
                 <ClockList
                     action={
-                        own.length > 0 ? (
+                        list.isIncomplete ? (
+                            <NotAllLoaded>Not every campaign could be loaded, so they cannot all be set at once.</NotAllLoaded>
+                        ) : own.length > 0 ? (
                             <AlignButton busy={busy} onClick={followAll}>
                                 Set all {own.length} to follow the workspace
                             </AlignButton>
@@ -290,7 +292,9 @@ function MailboxClocks({ workspaceZone }: { workspaceZone: string }) {
             {open && !loading && mailboxes.length > 0 && (
                 <ClockList
                     action={
-                        own.length > 0 ? (
+                        list.isIncomplete ? (
+                            <NotAllLoaded>Not every mailbox could be loaded, so they cannot all be set at once.</NotAllLoaded>
+                        ) : own.length > 0 ? (
                             <AlignButton busy={busy} onClick={followAll}>
                                 Set all {own.length} to follow the workspace
                             </AlignButton>
@@ -478,6 +482,11 @@ function AlignButton({ busy, onClick, children }: { busy: boolean; onClick: () =
             {children}
         </button>
     );
+}
+
+// Stands in for "Set all" when a page of the list failed: acting on the loaded rows would leave the rest unchanged.
+function NotAllLoaded({ children }: { children: React.ReactNode }) {
+    return <span className="text-[11.5px] text-amber-700">{children}</span>;
 }
 
 function AllAligned({ children }: { children: React.ReactNode }) {
