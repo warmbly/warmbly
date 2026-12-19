@@ -228,6 +228,11 @@ var Tables = []Table{
 		Note:                    "Inbox vendor accounts (InboxKit, Zapmail, ...) the workspace imports from. Above email_accounts, whose vendor_connection_id names them. A connection made from an agency's account holds no key, so it travels without one.",
 	},
 	{
+		Name: "graphkit_auto_add_exclusions", Group: models.OrgDataGroupCore,
+		Scope: `connection_id IN (SELECT id FROM mailbox_vendor_connections WHERE organization_id = $1)`,
+		Note:  "GraphKit mailboxes explicitly disconnected from this workspace stay out of automatic imports.",
+	},
+	{
 		Name: "mailbox_domain_grants", Group: models.OrgDataGroupCore,
 		Scope: scopeOrg,
 		// A grant is recorded only after the workspace proves the domain or
@@ -383,7 +388,7 @@ var Tables = []Table{
 	{
 		Name: "oauth_access_grants", Group: models.OrgDataGroupCore,
 		PartnerRefs:   []string{"application_id"},
-		Scope:         scopeOrg + " AND application_id NOT IN ('" + models.GraphKitOAuthApplicationID.String() + "', '" + models.GraphKitMailboxApplicationID.String() + "')",
+		Scope:         scopeOrg + " AND application_id NOT IN ('" + models.GraphKitOAuthApplicationID.String() + "', '" + models.GraphKitMailboxApplicationID.String() + "', '" + models.GraphKitWorkspaceApplicationID.String() + "')",
 		Owner:         scopeOrg,
 		Note:          "GraphKit pins authorization to the issuing instance. Reconnect it on the destination.",
 		ResetOnImport: []string{"last_used_at", "refresh_rotated_at", "refresh_replay_sealed"},
@@ -1185,6 +1190,7 @@ var Tables = []Table{
 // with the reason. Kept as data so the docs page and the coverage test both
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
+	"graphkit_workspace_connections":   "Workspace access and synchronization belong to this issuer. Reconnect GraphKit on the destination.",
 	"outbound_message_bodies":          "Encrypted executor payloads belong to a live reservation on the source worker. Only full-instance backups retain them.",
 	"store_accounts":                   "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_quotes":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",

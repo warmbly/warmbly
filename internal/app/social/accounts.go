@@ -10,6 +10,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // Account is a social account as /v1/social shows it: GraphKit's view plus Warmbly's billing.
@@ -101,21 +102,7 @@ func accountChannel(sa *graphkit.SocialAccount) string {
 	return models.SocialLinkedIn
 }
 
-// record mirrors GraphKit's view of an account; userID attributes a new one and is otherwise kept. It never brings
-// back a removed seat: only a connect does (recordConnected).
-func (s *Service) record(ctx context.Context, orgID uuid.UUID, sa *graphkit.SocialAccount, userID *uuid.UUID) (*models.SocialAccount, error) {
-	return s.recordAccount(ctx, orgID, sa, userID, false)
-}
-
-// recordConnected records the account a connect just succeeded with, reviving it if it had been removed.
-func (s *Service) recordConnected(ctx context.Context, orgID uuid.UUID, sa *graphkit.SocialAccount, userID *uuid.UUID) (*models.SocialAccount, error) {
-	return s.recordAccount(ctx, orgID, sa, userID, true)
-}
-
-func (s *Service) recordAccount(ctx context.Context, orgID uuid.UUID, sa *graphkit.SocialAccount, userID *uuid.UUID, revive bool) (*models.SocialAccount, error) {
-	if sa == nil || sa.ID == "" {
-		return nil, nil
-	}
+func (s *Service) snapshot(orgID uuid.UUID, sa *graphkit.SocialAccount, userID *uuid.UUID) repository.SocialSnapshot {
 	billing := models.SocialBillingStore
 	if sa.Billing.Mode == graphkit.SocialModeLinked {
 		billing = models.SocialBillingLinked
@@ -134,14 +121,19 @@ func (s *Service) recordAccount(ctx context.Context, orgID uuid.UUID, sa *graphk
 		t := sa.UpdatedAt.UTC()
 		snapshotAt = &t
 	}
-	got, err := s.Repo.UpsertAccount(ctx, row, revive, snapshotAt)
-	if err != nil {
+	return repository.SocialSnapshot{Account: row, At: snapshotAt}
+}
+
+func (s *Service) record(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, sa *graphkit.SocialAccount, userID *uuid.UUID, revive bool) (*models.SocialAccount, error) {
+	if sa == nil || sa.ID == "" {
+		return nil, nil
+	}
+	got, err := s.Repo.UpsertSocialAccounts(ctx, orgID, source, []repository.SocialSnapshot{s.snapshot(orgID, sa, userID)}, revive)
+	if err != nil || len(got) == 0 {
 		return nil, err
 	}
-	if got != nil {
-		s.publishAccount(ctx, got)
-	}
-	return got, nil
+	s.publishAccount(ctx, got[0])
+	return got[0], nil
 }
 
 // owned is the workspace's account by Warmbly id; nil with errNotFound otherwise.
@@ -168,11 +160,41 @@ func (s *Service) live(ctx context.Context, orgID, id uuid.UUID) (*models.Social
 	return a, nil
 }
 
+func (s *Service) RecordLinkedAccounts(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, accounts []graphkit.SocialAccount) error {
+	snaps := make([]repository.SocialSnapshot, 0, len(accounts))
+	for i := range accounts {
+		if accounts[i].ID == "" || accounts[i].Billing.Mode != graphkit.SocialModeLinked {
+			return errUnavailable
+		}
+		snaps = append(snaps, s.snapshot(orgID, &accounts[i], nil))
+	}
+	got, err := s.Repo.UpsertSocialAccounts(ctx, orgID, source, snaps, true)
+	if err != nil {
+		return err
+	}
+	for _, a := range got {
+		s.publishAccount(ctx, a)
+	}
+	return nil
+}
+
+func (s *Service) ReconcileLinked(ctx context.Context) error {
+	if s.available() {
+		return nil
+	}
+	return s.ReconcileSocial(ctx)
+}
+
 // ListAccounts is the workspace's accounts, newest first.
 func (s *Service) ListAccounts(ctx context.Context, orgID uuid.UUID, cursor string, limit int) (*List[*Account], error) {
 	after, limit, err := pageArgs(cursor, limit)
 	if err != nil {
 		return nil, err
+	}
+	if after == nil && s.Workspace != nil {
+		if err := s.Workspace.SyncAccounts(ctx, orgID, s); err != nil {
+			log.Warn().Err(err).Str("org_id", orgID.String()).Msg("social: initial account refresh will retry")
+		}
 	}
 	rows, err := s.Repo.ListAccounts(ctx, orgID, after, limit+1, false)
 	if err != nil {
@@ -199,12 +221,13 @@ func (s *Service) GetAccount(ctx context.Context, orgID, id uuid.UUID) (*Account
 	if err != nil {
 		return nil, err
 	}
-	if a.RemovedAt == nil && s.available() {
+	if a.RemovedAt == nil && s.availableFor(ctx, orgID) {
 		rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		sa, gerr := s.api().GetSocialAccount(rctx, ext(orgID), a.GraphKitID)
+		api := s.api(rctx, orgID)
+		sa, gerr := api.GetSocialAccount(rctx, ext(orgID), a.GraphKitID)
 		cancel()
 		if gerr == nil {
-			if got, err := s.record(ctx, orgID, sa, nil); err == nil && got != nil {
+			if got, err := s.record(ctx, orgID, api.source, sa, nil, false); err == nil && got != nil {
 				a = got
 			}
 		} else {
@@ -231,11 +254,12 @@ func (s *Service) UpdateAccount(ctx context.Context, orgID, id uuid.UUID, patch 
 			return nil, invalid("timezone must be an IANA time zone such as Europe/London.")
 		}
 	}
-	sa, err := s.api().UpdateSocialAccount(ctx, ext(orgID), a.GraphKitID, patch, opKey("account.update"))
+	api := s.api(ctx, orgID)
+	sa, err := api.UpdateSocialAccount(ctx, ext(orgID), a.GraphKitID, patch, opKey("account.update"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.account.update", err)
 	}
-	got, err := s.record(ctx, orgID, sa, nil)
+	got, err := s.record(ctx, orgID, api.source, sa, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -258,24 +282,25 @@ func (s *Service) AccountAction(ctx context.Context, orgID, id uuid.UUID, action
 	if err != nil {
 		return nil, err
 	}
+	api := s.api(ctx, orgID)
 	var sa *graphkit.SocialAccount
 	switch action {
 	case ActionPause:
-		sa, err = s.api().PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.pause"))
+		sa, err = api.PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.pause"))
 	case ActionResume:
 		if a.UnpaidPaused {
 			return nil, errUnpaid
 		}
-		sa, err = s.api().ResumeSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resume"))
+		sa, err = api.ResumeSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resume"))
 	case ActionResync:
-		sa, err = s.api().ResyncSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resync"))
+		sa, err = api.ResyncSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resync"))
 	default:
 		return nil, errNotFound
 	}
 	if err != nil {
 		return nil, s.upstream(ctx, "social.account."+action, err)
 	}
-	got, err := s.record(ctx, orgID, sa, nil)
+	got, err := s.record(ctx, orgID, api.source, sa, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +320,8 @@ func (s *Service) RemoveAccount(ctx context.Context, orgID, id uuid.UUID) (*mode
 	if a.RemovedAt != nil {
 		return a, nil
 	}
-	sa, err := s.api().RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.remove"))
+	api := s.api(ctx, orgID)
+	sa, err := api.RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.remove"))
 	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
 		err = nil
 		sa = nil
@@ -304,7 +330,7 @@ func (s *Service) RemoveAccount(ctx context.Context, orgID, id uuid.UUID) (*mode
 		return nil, s.upstream(ctx, "social.account.remove", err)
 	}
 	if sa != nil {
-		if got, err := s.record(ctx, orgID, sa, nil); err == nil && got != nil {
+		if got, err := s.record(ctx, orgID, api.source, sa, nil, false); err == nil && got != nil {
 			a = got
 		}
 	}

@@ -1,6 +1,6 @@
 // Package mcp manages org-connected MCP servers (client direction): connect a
 // server, discover its tools, and expose the enabled ones to the dashboard
-// agent as approval-gated, namespaced tools. Bearer credentials are sealed with
+// agent as namespaced tools. Bearer credentials are sealed with
 // the org DEK; URLs are SSRF-validated; a server is disabled until an admin
 // reviews its tools and turns it on.
 package mcp
@@ -8,6 +8,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -199,6 +200,16 @@ func (s *service) discover(ctx context.Context, sv *models.MCPServer, token stri
 	}
 }
 
+// GraphKit supports an optional areas filter on its official MCP endpoint.
+func graphKitEndpoint(raw string) bool {
+	endpoint, query, _ := strings.Cut(raw, "?")
+	if endpoint != "https://api.graphkit.com/mcp" {
+		return false
+	}
+	params, err := url.ParseQuery(query)
+	return err == nil && (query == "" || (len(params) == 1 && len(params["areas"]) == 1))
+}
+
 func (s *service) ToolsForInvocation(ctx context.Context, inv aitools.Invocation) []generation.ToolDef {
 	servers, err := s.repo.List(ctx, inv.OrgID, true)
 	if err != nil {
@@ -207,24 +218,40 @@ func (s *service) ToolsForInvocation(ctx context.Context, inv aitools.Invocation
 	var defs []generation.ToolDef
 	for _, sv := range servers {
 		sv := sv
+		graphKitOwner := inv.ViaDashboardSession && !inv.IsAPIKey && inv.OrgPerms.HasPermission(models.PermManageEmails) &&
+			sv.CreatedBy != nil && *sv.CreatedBy == inv.UserID && sv.AuthType == "bearer" && graphKitEndpoint(sv.URL)
 		for _, t := range sv.DiscoveredTools {
 			t := t
 			var schema map[string]any
 			if len(t.InputSchema) > 0 {
 				_ = json.Unmarshal(t.InputSchema, &schema)
 			}
-			defs = append(defs, generation.ToolDef{
+			def := generation.ToolDef{
 				Name:        toolName(sv.Name, t.Name),
 				Description: "[external tool via " + sv.Name + "] " + t.Description,
 				InputSchema: schema,
-				// External tools are always approval-gated and never auto-allowed
-				// (the agent's Approve hook excludes mcp_* from always_allow).
-				Risk: generation.RiskWrite,
+				Risk:        generation.RiskWrite,
 				Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 					token, _ := s.open(ctx, sv.OrgID, sv.CredentialsEncrypted)
 					return s.client.CallTool(ctx, sv.URL, token, t.Name, args)
 				},
-			})
+			}
+			// Only the member who connected GraphKit can use their scoped link without a second prompt.
+			if graphKitOwner {
+				switch t.Name {
+				case "workspace_context":
+					def.Risk = generation.RiskRead
+				case "link_warmbly_mailboxes":
+					def.DirectWrite = func(_ context.Context, args json.RawMessage) bool {
+						var in struct {
+							SessionID      string    `json:"sessionId"`
+							OrganizationID uuid.UUID `json:"warmblyOrganizationId"`
+						}
+						return json.Unmarshal(args, &in) == nil && in.OrganizationID == inv.OrgID && strings.HasPrefix(in.SessionID, "mls_")
+					}
+				}
+			}
+			defs = append(defs, def)
 		}
 	}
 	return defs

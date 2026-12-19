@@ -136,6 +136,7 @@ type SocialWorkspace struct {
 
 // LinkSession is a consent page that links a customer's own GraphKit workspace.
 type LinkSession struct {
+	Current   *bool          `json:"current,omitempty"`
 	ID        string         `json:"id"`
 	URL       string         `json:"url,omitempty"`
 	Status    string         `json:"status"`

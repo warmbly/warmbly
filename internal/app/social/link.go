@@ -8,9 +8,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/warmbly/warmbly/internal/config"
-	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // LinkStart is POST /v1/social/link: GraphKit's approval page.
@@ -26,7 +26,7 @@ func (s *Service) StartLink(ctx context.Context, orgID uuid.UUID) (*LinkStart, e
 	}
 	// GraphKit appends link_session and status to the return address.
 	back := strings.TrimRight(config.DashboardBaseURL(ctx), "/") + "/app/settings/social"
-	ls, err := s.api().CreateLinkSession(ctx, ext(orgID), back, opKey("link"))
+	ls, err := s.api(ctx, orgID).CreateLinkSession(ctx, ext(orgID), back, opKey("link"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.link.start", err)
 	}
@@ -45,7 +45,7 @@ func (s *Service) CompleteLink(ctx context.Context, orgID uuid.UUID, sessionID s
 		return nil, errNotFound
 	}
 	// The session is read under the workspace's own GraphKit account, so another workspace's id is not found.
-	if _, err := s.api().GetLinkSession(ctx, ext(orgID), sessionID); err != nil {
+	if _, err := s.api(ctx, orgID).GetLinkSession(ctx, ext(orgID), sessionID); err != nil {
 		return nil, s.upstream(ctx, "social.link.get", err)
 	}
 	if _, err := s.refreshWorkspace(ctx, orgID, 0); err != nil {
@@ -59,20 +59,24 @@ func (s *Service) CompleteLink(ctx context.Context, orgID uuid.UUID, sessionID s
 
 // Unlink ends the link to the customer's GraphKit workspace; its accounts stay there and leave Warmbly.
 func (s *Service) Unlink(ctx context.Context, orgID uuid.UUID) error {
+	if handled, err := s.Workspace.Unlink(ctx, orgID, repository.GraphKitSocial, opKey("unlink")); handled {
+		if err != nil {
+			return s.upstream(ctx, "social.unlink", err)
+		}
+		return nil
+	}
 	if err := s.ready(ctx, orgID); err != nil {
 		return err
 	}
-	if err := s.api().Unlink(ctx, ext(orgID), opKey("unlink")); err != nil {
+	if !s.available() {
+		return errUnavailable
+	}
+	if err := s.Store.API().Unlink(ctx, ext(orgID), opKey("unlink")); err != nil {
 		if ge, ok := graphkit.AsError(err); !ok || ge.Code != graphkit.CodeNotFound {
 			return s.upstream(ctx, "social.unlink", err)
 		}
 	}
-	s.applyWorkspace(ctx, orgID, &graphkit.SocialWorkspace{Mode: models.SocialModeNone})
-	if _, err := s.Repo.ForgetLinkedAccounts(ctx, orgID, s.now()); err != nil {
-		return err
-	}
-	s.publish(ctx, orgID, pubsub.SocialEvent{BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventSocialLinkUpdated}, Status: models.SocialModeNone})
-	return nil
+	return s.applyWorkspace(ctx, orgID, repository.SocialSource{}, &graphkit.SocialWorkspace{Mode: models.SocialModeNone})
 }
 
 // Sandbox is the simulated GraphKit on a development instance, whose link page the backend stands in for; nil otherwise.
@@ -80,6 +84,6 @@ func (s *Service) Sandbox() *graphkit.Fake {
 	if !config.DevEnv() || !s.available() {
 		return nil
 	}
-	f, _ := s.api().(*graphkit.Fake)
+	f, _ := s.Store.API().(*graphkit.Fake)
 	return f
 }

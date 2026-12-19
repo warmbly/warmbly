@@ -28,6 +28,8 @@ import {
     PopoverMenuItem,
     PopoverMenuTrigger,
 } from "@/components/ui/popover-menu";
+import GraphKitWorkspaceCard from "@/components/app/social/GraphKitWorkspaceCard";
+import { useGraphKitConnection } from "@/lib/api/hooks/app/social/useGraphKitConnection";
 import { useConfirm } from "@/hooks/context/confirm";
 import { useGrantConfig } from "@/lib/api/hooks/app/emails/useMailboxGrants";
 import {
@@ -91,8 +93,10 @@ export default function VendorAccountStep({
     const del = useDeleteVendorConnection();
     const reconnect = useStartVendorReconnect();
     const link = useStartGraphKitLink();
+    const workspace = useGraphKitConnection();
+    const showLinkedMailboxes = React.useCallback(() => setMode({ kind: "list" }), []);
     const autoAdd = useSetVendorAutoAdd();
-    const linkVendors = catalog.filter((v) => v.link);
+    const linkVendors = catalog.filter((v) => v.link && !(v.id === "graphkit" && workspace.data?.mailboxes));
     const keyVendors = catalog.filter((v) => !v.link);
 
     const startLink = () => {
@@ -124,6 +128,10 @@ export default function VendorAccountStep({
     const openUpdate = (conn: VendorConnection) => {
         // A linked workspace has no key: it is linked again on GraphKit's page.
         if (conn.vendor === "graphkit") {
+            if (workspace.data?.workspace_id || !linkVendors.some((v) => v.id === "graphkit")) {
+                setMode({ kind: "vendors" });
+                return;
+            }
             startLink();
             return;
         }
@@ -251,11 +259,10 @@ export default function VendorAccountStep({
                             <div>
                                 <p className="text-[13px] font-medium text-slate-900">Which vendor are your mailboxes with?</p>
                                 <p className="text-[11.5px] text-slate-500 mt-0.5">
-                                    {linkVendors.length > 0
-                                        ? "Link a workspace, or paste an API key from the vendor, then pick the mailboxes to bring in."
-                                        : "Paste an API key from the vendor and pick the mailboxes to bring in. Their passwords come straight from the vendor."}
+                                    Link a workspace or paste your vendor’s API key. Then pick the mailboxes to bring in.
                                 </p>
                             </div>
+                            <GraphKitWorkspaceCard onMailboxLink={showLinkedMailboxes} />
                             {!catalogError &&
                                 linkVendors.map((v) => (
                                     <LinkVendorCard
@@ -359,7 +366,7 @@ function ConnectionRow({
             tabIndex={0}
             onClick={onOpen}
             onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                     e.preventDefault();
                     onOpen();
                 }
@@ -493,8 +500,7 @@ function LinkVendorCard({
                         {linked && <Pill className="text-emerald-700 bg-emerald-50">Linked</Pill>}
                     </div>
                     <p className="text-[11.5px] text-slate-500 mt-0.5 leading-snug">
-                        Pick your workspace on GraphKit and approve Warmbly. Mailboxes connect through Google and Microsoft authorization,
-                        with no passwords, and new ones are added as they appear.
+                        Link mailboxes only. New non-admin mailboxes import automatically unless you turn that off.
                     </p>
                 </div>
             </div>

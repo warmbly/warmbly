@@ -205,7 +205,7 @@ func (p placementTools) getBatch(ctx context.Context, inv Invocation, args json.
 func (p placementTools) runBatch(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	// An API key may be limited to some mailboxes, which this path cannot
 	// see; the REST endpoint applies that limit.
-	if inv.IsAPIKey {
+	if inv.IsAPIKey && !inv.GraphKitWorkspace {
 		return "", errors.New("start a placement batch with POST /placement/batches, which applies this key's mailbox limits")
 	}
 	in, err := decodeArgs[struct {
@@ -365,7 +365,7 @@ func (p placementTools) get(ctx context.Context, inv Invocation, args json.RawMe
 
 func (p placementTools) run(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	// Same reason as runBatch: the key's mailbox limits are applied by the REST endpoint.
-	if inv.IsAPIKey {
+	if inv.IsAPIKey && !inv.GraphKitWorkspace {
 		return "", errors.New("start a placement test with POST /placement/tests, which applies this key's mailbox limits")
 	}
 	in, err := decodeArgs[struct {

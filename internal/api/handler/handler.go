@@ -47,6 +47,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/fleetnode"
 	"github.com/warmbly/warmbly/internal/app/fleetscale"
 	"github.com/warmbly/warmbly/internal/app/form"
+	"github.com/warmbly/warmbly/internal/app/graphkitworkspace"
 	"github.com/warmbly/warmbly/internal/app/group"
 	"github.com/warmbly/warmbly/internal/app/hubspot"
 	"github.com/warmbly/warmbly/internal/app/instancecheck"
@@ -295,10 +296,10 @@ type Handler struct {
 	CreditService  credits.CreditService
 	BalanceService *balance.Service
 	// StoreService sells domains and mailboxes; nil or disabled when GraphKit is not configured.
-	StoreService *store.Service
-	// SocialService is the social add-on on the store's GraphKit connection; nil when not wired.
-	SocialService    *social.Service
-	WritingGenerator generation.WritingGenerator
+	StoreService             *store.Service
+	GraphKitWorkspaceService *graphkitworkspace.Service
+	SocialService            *social.Service
+	WritingGenerator         generation.WritingGenerator
 
 	// AI provider layer (RunAgent tool-loop backend) + pluggable web search,
 	// shared by the dashboard agent, research, automation AI nodes, and the

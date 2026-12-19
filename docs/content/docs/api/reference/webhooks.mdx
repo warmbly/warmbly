@@ -645,7 +645,7 @@ These events are in the catalog with `deprecated: true` and are never delivered.
 
 ## GraphKit connection webhooks
 
-The built-in [GraphKit connection](../../guides/integrations.mdx#connect-warmbly-to-graphkit) uses `POST /webhooks`, `POST /webhooks/:id/verify` and `DELETE /webhooks/:id` only for its own callback on `api.graphkit.com`. It can subscribe to `campaign.reply_received`, `campaign.email_bounced` and `campaign.unsubscribed`.
+Each built-in [GraphKit campaign or workspace connection](../../guides/integrations.mdx#connect-warmbly-to-graphkit) uses `POST /webhooks`, `POST /webhooks/:id/verify` and `DELETE /webhooks/:id` only for its own callback on `api.graphkit.com`. It can subscribe to `campaign.reply_received`, `campaign.email_bounced` and `campaign.unsubscribed`.
 
 Each grant has one callback. To verify or delete it, GraphKit sends that grant's OAuth access token in the `Authorization: Bearer wmat_...` header. A workspace API key cannot manage the callback.
 
@@ -653,7 +653,7 @@ GraphKit saves its signing secret before requesting the signed challenge. If the
 
 If repeated failures cause Warmbly to disable the endpoint, its queued deliveries pause without using up attempts. Warmbly does not queue new events for a disabled endpoint. In GraphKit, open the connection's **Webhook** tab and choose **Verify webhook**. Only this connection can request a new signed challenge. Warmbly resumes delivery when GraphKit echoes the current challenge successfully. The endpoint ID, signing secret and delivery history stay in place.
 
-Each delivery requires an active grant and a member with workspace-wide access and all six GraphKit permissions. If the member loses required permissions or an operator temporarily blocks their sign-in, queued deliveries wait without using up attempts. Restoring access resumes delivery on an enabled endpoint while the grant is still valid. An auto-disabled endpoint also needs a successful challenge.
+Each delivery requires an active grant and a member with workspace-wide access and all required permissions for that grant. Withdrawing optional email sending leaves delivery enabled. If the member loses required permissions or an operator temporarily blocks their sign-in, queued deliveries wait without using up attempts. Restoring access resumes delivery on an enabled endpoint while the grant is still valid. An auto-disabled endpoint also needs a successful challenge.
 
 Revoking one grant removes its callback and queued deliveries and leaves other connections in place. Suspending GraphKit removes its callbacks and their queued deliveries across the instance. After an operator lifts the suspension, choose **Verify webhook** to register a replacement.
 

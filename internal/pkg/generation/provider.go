@@ -35,6 +35,8 @@ type ToolDef struct {
 	// InputSchema is a JSON Schema object describing the tool's arguments.
 	InputSchema map[string]any
 	Risk        RiskClass
+	// DirectWrite checks the target of an interactive dashboard write. It never applies to sends.
+	DirectWrite func(context.Context, json.RawMessage) bool
 	// Deferred keeps the tool off the request until the model finds it through tool search.
 	Deferred bool
 	// Handler executes the tool for the given JSON args and returns a result
