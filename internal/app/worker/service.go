@@ -81,6 +81,7 @@ func (s *WorkerService) Init() error {
 		s.mailManager.WireTokenBroker(s.TokenBroker)
 	}
 	s.mailManager.ExecutorID, _ = uuid.Parse(s.ID)
+	s.mailManager.OnComplaint = s.RecordComplaint
 
 	return nil
 }
