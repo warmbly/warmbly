@@ -9,8 +9,7 @@ export async function getOutreachSettings(): Promise<OutreachSettings> {
     });
 }
 
-// Replaces the whole settings object; callers send the blocks they are not
-// editing back unchanged. Returns 204, so there is no body to parse.
+// The server merges fields inside each block. Lists replace the saved list.
 export async function updateOutreachSettings(settings: OutreachSettings): Promise<void> {
     await Request({
         method: "PATCH",

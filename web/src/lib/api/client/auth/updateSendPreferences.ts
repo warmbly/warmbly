@@ -1,18 +1,18 @@
 import Request from "../Request";
 
-export interface SendPreferencesResponse {
+export interface SendPreferences {
     undo_send_seconds: number;
+    draft_on_empty_reply: boolean;
 }
 
-// Persists the undo-send window (5..120 seconds). The current value rides
-// the /auth/me user object as undo_send_seconds.
+// Both preferences are returned by /auth/me.
 export default async function updateSendPreferences(
-    undoSendSeconds: number,
-): Promise<SendPreferencesResponse> {
-    return await Request<SendPreferencesResponse>({
+    data: SendPreferences,
+): Promise<SendPreferences> {
+    return await Request<SendPreferences>({
         method: "PUT",
         url: "/auth/me/send-preferences",
-        data: { undo_send_seconds: undoSendSeconds },
+        data,
         authorization: true,
     });
 }

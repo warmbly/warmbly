@@ -13,7 +13,7 @@ When an endpoint says "JWT permission: X / API permission: Y", the dual-auth mid
 
 An [agency API key](./authentication.mdx#agency-api-keys) (`wmagency_`) reaches every **API key accepted** route below in one client workspace of its agency, named by the `Warmbly-Organization` header, under the same permission as a workspace key; the exceptions are API key self-service and OAuth apps, which answer `403` `agency_key_not_allowed`. It never reaches a **JWT only** route, except the [agency routes](#agencies) that say they accept it. It does reach the [MCP server](./mcp.mdx#agencies), with or without the header.
 
-A member restricted to [selected resources](../guides/team-roles.mdx#access-scope) is held to a short list of routes whatever credential they use, and those routes filter to their grants. The reads are `GET /campaigns`, `/campaigns-overview`, `/campaigns/:id` with its `/logs`, `/steps` and `/ab-variants`, `GET /analytics/dashboard` (whose `campaign_ids` and `folder_ids` filters must name granted campaigns and folders), `/analytics/campaigns/compare`, `/analytics/campaigns/:id` with `/daily` and `/hourly`, `GET /analytics/accounts` and `/analytics/accounts/:id`, `GET /emails` and `/emails/:id`, and the unibox reads `GET /unibox`, `/unibox/count`, `/unibox/overview`, `/unibox/thread`, `/unibox/thread/labels`, `/unibox/scheduled` and `/unibox/:id` (which, for them, does not mark the message read). Their own account routes under `/auth/*`, `/me/*`, `GET /organization`, `/organization/current`, `/organization/switch/:id`, `/invitations`, `GET /subscription`, `/subscription/features`, `GET /timezones` and `POST /getaway` keep working. With a role that [lets clients act](../guides/team-roles.mdx#client-roles), they can also call `PUT /unibox/thread/labels`, `PATCH /unibox/seen`, `PATCH /unibox/folder`, `POST /unibox/reply`, `POST /unibox/snooze`, `DELETE /unibox/snooze` and `DELETE /unibox/scheduled/:task_id` (with `access_unibox`), `PATCH /campaigns/:id`, `POST /campaigns/:id/steps`, `PATCH` and `DELETE /campaigns/:id/steps/:sid`, `PATCH /campaigns/:id/steps/reorder`, and `PATCH /campaigns/:id/step-layout` (with `manage_campaigns`), and `POST /campaigns/:id/start` and `/stop` (with `send_campaigns`). Each write is checked against their grants before anything changes: a reply needs a granted sending mailbox and a `thread_id` whose messages all sit in granted mailboxes, inbox changes need every named message or conversation in granted mailboxes, `PATCH /campaigns/:id` refuses `status`, `email_tags`, `sender_strategy`, `folders`, `tracking_domain`, `cc` and `bcc`, steps accept only email, wait and end actions, and a campaign edit, a step change and a start each need the campaign to send only from granted mailboxes in an explicit list with no mailbox tags. Every other route, and a write without such a role, answers `403` `member_access_restricted`, and a campaign or mailbox outside their grants answers `404`. An API key's own mailbox allowlist still applies on top: the key reaches the mailboxes on both lists.
+A member restricted to [selected resources](../guides/team-roles.mdx#access-scope) is held to a short list of routes whatever credential they use, and those routes filter to their grants. The reads are `GET /campaigns`, `/campaigns-overview`, `/campaigns/:id` with its `/logs`, `/steps` and `/ab-variants`, `GET /analytics/dashboard` (whose `campaign_ids` and `folder_ids` filters must name granted campaigns and folders), `/analytics/campaigns/compare`, `/analytics/campaigns/:id` with `/daily` and `/hourly`, `GET /analytics/accounts` and `/analytics/accounts/:id`, `GET /emails` and `/emails/:id`, and the unibox reads `GET /unibox`, `/unibox/waiting-on-me`, `/unibox/count`, `/unibox/overview`, `/unibox/thread`, `/unibox/thread/labels`, `/unibox/scheduled` and `/unibox/:id` (which, for them, does not mark the message read). Their own account routes under `/auth/*`, `/me/*`, `GET /organization`, `/organization/current`, `/organization/switch/:id`, `/invitations`, `GET /subscription`, `/subscription/features`, `GET /timezones` and `POST /getaway` keep working. With a role that [lets clients act](../guides/team-roles.mdx#client-roles), they can also call `PUT /unibox/thread/labels`, `PATCH /unibox/seen`, `PATCH /unibox/folder`, `POST /unibox/reply`, `POST /unibox/snooze`, `DELETE /unibox/snooze` and `DELETE /unibox/scheduled/:task_id` (with `access_unibox`), `PATCH /campaigns/:id`, `POST /campaigns/:id/steps`, `POST /campaigns/:id/steps/append`, `PATCH` and `DELETE /campaigns/:id/steps/:sid`, `PATCH /campaigns/:id/steps/reorder`, and `PATCH /campaigns/:id/step-layout` (with `manage_campaigns`), and `POST /campaigns/:id/start` and `/stop` (with `send_campaigns`). Each write is checked against their grants before anything changes: a reply needs a granted sending mailbox and a `thread_id` whose messages all sit in granted mailboxes, inbox changes need every named message or conversation in granted mailboxes, `PATCH /campaigns/:id` refuses `status`, `email_tags`, `sender_strategy`, `folders`, `tracking_domain`, `cc` and `bcc`, steps accept only email, wait and end actions, and a campaign edit, a step change and a start each need the campaign to send only from granted mailboxes in an explicit list with no mailbox tags. Every other route, and a write without such a role, answers `403` `member_access_restricted`, and a campaign or mailbox outside their grants answers `404`. An API key's own mailbox allowlist still applies on top: the key reaches the mailboxes on both lists.
 
 All paths below are relative to the versioned base URL `https://api.warmbly.com/v1` (for example `/campaigns` is `https://api.warmbly.com/v1/campaigns`). See [versioning](./index.mdx) for details.
 
@@ -484,6 +484,7 @@ Campaigns, steps and activity logs are scoped to the selected organization for s
 | GET | `/campaigns/:id/lead-timezones` | `READ_CAMPAIGNS` |
 | GET | `/campaigns/:id/forms` | `READ_CAMPAIGNS` |
 | GET/POST/PATCH/DELETE | `/campaigns/:id/steps[/:sid]` | `READ_CAMPAIGNS` for GET, `WRITE_CAMPAIGNS` otherwise |
+| POST | `/campaigns/:id/steps/append` | `WRITE_CAMPAIGNS` |
 | PATCH | `/campaigns/:id/steps/reorder` | `WRITE_CAMPAIGNS` |
 | PATCH | `/campaigns/:id/step-layout` | `WRITE_CAMPAIGNS` |
 | POST | `/generation/write` | `WRITE_CAMPAIGNS` |
@@ -492,6 +493,8 @@ Campaigns, steps and activity logs are scoped to the selected organization for s
 | GET | `/email-images` | `READ_CAMPAIGNS` |
 | POST | `/email-images` | `WRITE_CAMPAIGNS` |
 | DELETE | `/email-images/:id` | `WRITE_CAMPAIGNS` |
+
+`POST /campaigns/:id/steps/append` appends to a linear sequence in one transaction. Upgraded servers also accept `POST /campaigns/:id/steps?link=true`. The first step needs no predecessor. Each later step becomes the previous step's next destination. Pause an active campaign first. If the sequence branches, contains an explicit stop or has disconnected steps, the request fails without adding a step. Use `POST /campaigns/:id/steps` without `link` or with `link=false` to create a detached step for the sequence editor.
 
 `POST /campaigns/:id/attachments` takes a multipart `file` and optional `step_id`. The file can be up to 15 MiB and its final extension must match its content. Supported formats are PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP and ZIP. Unencrypted PDFs can use classic cross-reference tables, cross-reference streams, a combination of the two, and compressed object streams within the [format limits](../guides/campaigns.mdx#campaign-attachments).
 
@@ -701,8 +704,11 @@ A source's `column_mapping` is validated when the source is written, not on its 
 | Method | Path | API Permission |
 |--------|------|----------------|
 | GET | `/unibox` | `READ_UNIBOX` |
+| GET | `/unibox/waiting-on-me` | `READ_UNIBOX` |
 | GET | `/unibox/count` | `READ_UNIBOX` |
 | GET | `/unibox/thread` | `READ_UNIBOX` |
+| GET | `/unibox/thread/labels` | `READ_UNIBOX` |
+| PUT | `/unibox/thread/labels` | `WRITE_UNIBOX` |
 | GET | `/unibox/:id` | `READ_UNIBOX` |
 | PATCH | `/unibox/seen` | `WRITE_UNIBOX` |
 | PATCH | `/unibox/folder` | `WRITE_UNIBOX` |
@@ -718,6 +724,14 @@ A source's `column_mapping` is validated when the source is written, not on its 
 | POST | `/unibox/agent-drafts/:id/approve` | `WRITE_UNIBOX` |
 | POST | `/unibox/agent-drafts/:id/discard` | `WRITE_UNIBOX` |
 | PUT | `/unibox/ai-drafts/by-thread` | `WRITE_UNIBOX` |
+
+`GET /unibox/waiting-on-me?folder=inbox` (also `GET /unibox?folder=inbox&waiting_on_me=true` on upgraded servers) keeps threads whose newest Inbox or Sent message is in Inbox and came from outside the workspace. The filter runs before pagination. You can also use it with a mailbox selection and no folder. Combining it with a message search, another folder, `include_archived=true`, `direction` or `awaiting_reply=true` returns `400`.
+
+`PUT /unibox/thread/labels` replaces a conversation's labels. Both fields are required. Send `{"thread_id":"THREAD_ID","category_ids":[]}` to clear the set, or put workspace label UUIDs in the array. Unknown fields such as `label_ids`, missing or null arrays and label IDs outside the workspace return `400` and leave the labels unchanged.
+
+`GET /unibox/agent-drafts?thread_id=THREAD_ID` narrows the pending drafts to one conversation. Message previews can include `ai_draft_skip_reason` when the [inbox agent](../guides/inbox-agent.mdx) skips a reply. Archiving a conversation clears its task labels and raises [`thread.archived`](./reference/webhooks.mdx#thread-archived-payload).
+
+For signed-in users, `PUT /auth/me/send-preferences` accepts `draft_on_empty_reply` alongside `undo_send_seconds`. Omit the preference to keep it. In workspace settings, `PATCH /organization/current` accepts `ai_language` (a supported mail language code such as `fr`, or `""` for automatic), `inbox_agent_enabled` and `inbox_agent_all_replies`. The latter extends the agent to replies in other conversations a workspace mailbox started.
 
 `PATCH /unibox/folder` re-files into `inbox`, `archive` or `trash`. Name the messages with `email_ids`, the conversations with `thread_ids`, or both; up to 500 of each. Prefer `thread_ids` when you have one: filing part of a conversation leaves it listed, because a thread shows wherever any message of it still sits. The move is then relayed to each mailbox with `relay_folder_moves` on (the default): the provider's copy is archived, moved to its trash, or put back in its inbox, after the response and best-effort, and the next sync will not undo a filing either way, because the provider's placement is tracked separately and followed only when the provider itself moves the message. `sent`, `drafts` and `spam` are placements a provider reaches rather than somewhere a person files mail, so they are rejected with a `400`. See [filing a conversation](../guides/unibox.mdx#filing-a-conversation).
 
@@ -773,7 +787,7 @@ The same `WRITE_EMAILS` mailbox PATCH accepts `test_mode` (`diagnostic`, `off`, 
 
 Use `sort=oldest` to see the oldest conversations first or keep the default `sort=newest`. Filter by `read_state=read` or `read_state=unread`. Keep the same filters and order when passing a cursor. See [List incoming mail](./reference/unibox.mdx#list-incoming-mail).
 
-The `agent-drafts` endpoints back the [inbox agent](../guides/inbox-agent.mdx): the agent drafts a suggested reply on an inbound human reply and holds it here for review. `GET` lists the pending drafts; `approve` sends one (optionally with an edited `body`) through the normal reply path and is safe to retry with an `Idempotency-Key`; `discard` dismisses it. Approving is the only path that sends. An approval claims the draft in one step and sends the draft as it stood at that moment, so a concurrent `PUT /unibox/ai-drafts/by-thread` either lands before the claim and is what gets sent, or comes after it and leaves the approved draft unchanged. An edited `body` replaces only the text; the recipient, subject and threading are the claimed draft's.
+The `agent-drafts` endpoints back the [inbox agent](../guides/inbox-agent.mdx): the agent drafts a suggested reply on an inbound human reply and holds it here for review. `GET` lists the pending drafts; `approve` sends one (optionally with an edited `body`) through the normal reply path and is safe to retry with an `Idempotency-Key`; `discard` dismisses it. Approving is the only path that sends. An approval claims the draft in one step and sends the draft as it stood at that moment, so a concurrent `PUT /unibox/ai-drafts/by-thread` either lands before the claim and is what gets sent, or comes after it and leaves the approved draft unchanged. An edited `body` replaces only the text. The recipient, subject and threading stay as claimed. If [approval](./reference/unibox.mdx#approve-an-agent-draft) returns `409 draft_send_uncertain`, check Scheduled and Sent before sending another reply.
 
 `PUT /unibox/ai-drafts/by-thread` lets an API key hand in a reply it wrote itself, for the team to review in the same Drafts view. Send `thread_id`, `body` (plain text, up to 8000 characters) and `source` (a short label naming the tool that wrote it, such as `my-agent`, up to 40 letters, digits, dots, dashes or underscores, kept as the draft's model). `intent_class` (up to 40 characters) and `confidence` (0 to 1) are optional. The draft answers the newest message on the thread that came from someone else: it replaces the body of the thread's pending draft (and points it at that message if it answered an older one, under a new `id`, so an approval of the version that answered the older message sends nothing), or creates a pending draft addressed to that sender with the subject `Re: ...`. The response is `{"id", "status": "pending", "created"}`, and repeating the call is safe. It never sends and never changes an approved or discarded draft: `404 thread_not_found` when the workspace has no inbound message on the thread, `409 already_sent` when an approved draft already answers the newest inbound message, and `409 draft_discarded` when a discarded one does. A resolved draft answers the message it was written for, so a reply that arrives later (even one synced after the approval but dated before it) gets a fresh pending draft. A key limited to certain mailboxes can only draft on threads that arrive in them.
 
@@ -980,9 +994,12 @@ The `listing` routes publish an app to the [community directory](./oauth.mdx#pub
 
 ### Operations
 
+Both `PATCH /outreach/settings` and `PATCH /outreach/settings/merge` require a `settings` object. Use the second path for partial edits during a rolling upgrade. For example, `{"settings":{"inbox_tagging":{"hold_on_not_now":true}}}` updates one option. Nested objects merge with saved values, omitted fields stay unchanged and arrays replace the corresponding lists. A missing or null envelope or an unknown setting returns `400` without saving. Success returns `204`.
+
 | Method | Path | API Permission |
 |--------|------|----------------|
 | GET/PATCH | `/outreach/settings` | `WRITE_CAMPAIGNS` |
+| PATCH | `/outreach/settings/merge` | `WRITE_CAMPAIGNS` |
 | POST | `/deliverability/events` | `WRITE_CAMPAIGNS` |
 | GET | `/suppressions` | `READ_CONTACTS` |
 | POST | `/suppressions` | `WRITE_CONTACTS` |
@@ -1062,6 +1079,8 @@ Folders (on campaigns), tags (on mailboxes) and labels (on contacts, inbox conve
 | PATCH | `/categories/:id` | `WRITE_CONTACTS` |
 | PATCH | `/categories/:id/move` | `WRITE_CONTACTS` |
 | DELETE | `/categories/:id` | `WRITE_CONTACTS` |
+
+`POST /categories` and `PATCH /categories/:id` accept `clear_on_reply`. Set it to `true` for a task label that clears on a successful reply or archive, or `false` to keep it. When omitted on creation, [the workspace defaults](../guides/unibox.mdx#labels) apply. This setting only affects labels on conversations.
 
 ### Reference data
 

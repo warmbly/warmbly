@@ -2,6 +2,7 @@ package pubsub
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -381,8 +382,19 @@ func (p *StreamingPublisher) PublishEmailReceived(ctx context.Context, event *Em
 
 // PublishEmailUpdated notifies user that an inbox row changed.
 func (p *StreamingPublisher) PublishEmailUpdated(ctx context.Context, event *EmailInboxEvent) {
-	if p.client == nil {
-		return
+	_ = p.publishEmailUpdated(ctx, event)
+}
+
+// Queued updates stay pending until the event bus accepts the refresh.
+func (p *StreamingPublisher) PublishThreadUpdate(ctx context.Context, thread models.UniboxThreadRef) error {
+	return p.publishEmailUpdated(ctx, &EmailInboxEvent{
+		OrgID: thread.OrganizationID.String(), EmailAccountID: thread.EmailAccountID.String(), ThreadID: thread.ThreadID,
+	})
+}
+
+func (p *StreamingPublisher) publishEmailUpdated(ctx context.Context, event *EmailInboxEvent) error {
+	if p == nil || p.client == nil {
+		return errors.New("email update publisher is unavailable")
 	}
 
 	event.EventType = EventEmailUpdated
@@ -394,9 +406,7 @@ func (p *StreamingPublisher) PublishEmailUpdated(ctx context.Context, event *Ema
 		"event_type": string(EventEmailUpdated),
 	}
 
-	if err := p.publish(ctx, TopicEmailInbox, event, attrs); err != nil {
-		// Log error but don't fail
-	}
+	return p.publish(ctx, TopicEmailInbox, event, attrs)
 }
 
 // PublishEmailDeleted notifies user that an inbox row was removed.

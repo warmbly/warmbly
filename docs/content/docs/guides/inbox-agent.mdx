@@ -3,28 +3,27 @@ title: Inbox agent
 description: When someone replies, the inbox agent drafts a suggested reply in your voice and holds it in the unibox for you to approve, edit, or discard. It never sends on its own.
 ---
 
-The inbox agent watches your replies. When a real person replies to one of your campaigns, it reads the thread, drafts a suggested reply in your [voice](./unibox.mdx#ai-reply-drafts), and attaches it to the conversation for you to review. You approve and send it, edit it first, or discard it. Nothing is ever sent because the agent wrote it: a person decides every time.
+The inbox agent reads the conversation and suggests a reply in your [workspace voice](./unibox.mdx#ai-drafts). Review the suggestion in Unibox, edit it if you like, then approve and send it or discard it. Only a person can send the reply.
 
-This is a paid feature and it is off until you turn it on.
+The agent is off by default. Hosted workspaces need a paid plan. Self-hosters need to [configure an AI provider](../development/configuration.mdx#ai-and-search).
 
 ## Turning it on
 
-Open **Settings, Workspace** and find **Inbox agent** (it needs the **Manage settings** permission). Toggle **Draft replies for me** on. From then on, every inbound human reply to a campaign gets a draft.
+In **Settings, Workspace**, turn on **Draft replies for me** under **Inbox agent**. You need the **Manage settings** permission. By default the agent handles campaign replies. Turn on **Include other conversations we started** to cover conversations where a workspace mailbox sent the first message, including a contact's next reply after you answered by hand. This can increase AI usage.
 
 <Callout type="info" title="Paid and opt-in">
-The inbox agent is available on paid plans and is off by default. Turning it on is an explicit choice, and each reply it drafts is charged to the workspace balance for the tokens it uses, typically $0.05 to $0.06. See [Balance and usage](./ai-credits.mdx).
+On a metered plan each draft uses the workspace balance, typically $0.05 to $0.06. A local or unmetered provider skips the balance check. See [Balance and usage](./ai-credits.mdx).
 </Callout>
 
 ## What triggers a draft
 
-A draft is created when all of these are true:
+A new reply must be the latest message in the conversation, from outside the workspace, and still in the inbox. The agent checks for a pending draft and for a reply you have already sent or queued. It checks again before saving, so you can keep working while it writes.
 
-- A person replies to one of your campaign emails (automated replies like out-of-office and bounces never trigger it).
-- Your workspace is on a paid plan and has the inbox agent turned on.
-- The workspace balance covers a typical draft (about $0.05).
-- The reply has enough substance to answer. A one-line acknowledgement ("thanks", "got it") is skipped, so you are never charged to draft a reply to a throwaway line.
+The agent skips automated mail, refusals, removal requests, legal threats and simple acknowledgements. If [inbox tagging](./inbox-tagging.mdx) gives a reply at least a 50% chance of needing no answer, it counts as an acknowledgement. These checks also apply to messages marked **Needs review**. A request that calls for human judgement can still get a draft because you review every suggestion.
 
-The agent does not start new conversations and never messages a new recipient. It only ever drafts a reply to someone who already replied to you.
+Without a stored classification, Warmbly checks the text locally for explicit threats, opt-outs and short acknowledgements, including a thank-you signed with a name. These checks can miss indirect wording. A short question can still receive a draft.
+
+If a classification arrives later and rules out a reply, the matching pending draft is discarded. Approved drafts and drafts for other messages stay as they are. If approval fails after a newer message arrives, the agent discards the outdated suggestion. When the agent skips a reply, look below the latest message for **No AI draft** and the reason.
 
 ## Reviewing a draft
 
@@ -46,11 +45,13 @@ Each thread holds at most one pending draft at a time, and once you approve or d
 
 ## What the draft is grounded in
 
-The agent writes with the same context as an [AI reply draft](./unibox.mdx#ai-reply-drafts): the full thread so far, read as the messages themselves rather than their preview lines, what Warmbly knows about the contact (their name, company, and any custom fields on their record), your workspace [voice profile](./unibox.mdx#ai-reply-drafts) (what you sell, who you sell to, your house voice), and any [enabled skills](./ai-skills.mdx). The more you fill in your voice profile and keep contact records complete, the more the drafts sound like you and speak to the person.
+The agent writes with the same context as an [AI reply draft](./unibox.mdx#ai-drafts). It uses up to 20 recent messages, what Warmbly knows about the contact (their name, company, and any custom fields on their record), your workspace [voice profile and writing language](./unibox.mdx#ai-drafts) (what you sell, who you sell to, your house voice), and any [enabled skills](./ai-skills.mdx). The more you fill in your voice profile and keep contact records complete, the more the drafts sound like you and speak to the person.
 
 ## Cost and failures
 
-- **Charged for what each handled reply uses**, when a draft is created. If the model is unavailable, no draft is created and nothing is charged.
+- **Shared conversations.** To approve a draft, you need access to the sending mailbox and all mailboxes holding the conversation.
+- **Scheduling interrupted.** Warmbly cancels the pending send before offering the same draft for approval again. If the send may already have started, the draft stays closed. Check **Scheduled** and **Sent** before writing another reply.
+- **Metered workspaces** pay for the tokens used to create each draft. If the model is unavailable, no draft is created and nothing is charged.
 - **Balance too low.** When the balance does not cover a typical draft, the agent simply does not draft that reply. Your inbox and campaigns are unaffected; you just handle that one by hand. Add money, or turn on automatic reload, under **Settings, Billing**.
 - **No auto-send, ever.** There is no setting that lets the agent send for you. Approving is always a person's explicit action.
 

@@ -101,6 +101,7 @@ Triggers, conditions, and actions only take effect after **Save**. **Test** save
 | Trigger | Fires when |
 | --- | --- |
 | Reply received | A contact replies to a campaign email |
+| Conversation archived | A conversation is archived in Unibox, or through provider sync for a single-mailbox conversation |
 | Contact created | A new contact is added by hand, through the API, by a form or by an automation (bulk file imports and sheet syncs stay quiet, see below) |
 | Form submitted | A hosted [form](./forms.mdx) receives a submission |
 | Meeting booked / rescheduled / canceled | A Calendly or Cal.com meeting changes |
@@ -112,6 +113,10 @@ Triggers, conditions, and actions only take effect after **Save**. **Test** save
 | Campaign action | A campaign sequence reaches a "Run automation" step |
 
 Each trigger carries its own event data (a reply carries contact email, reply intent, classifier confidence, and the inbox tagging verdict when tagging is on). Those are the values your conditions test and your action text inserts. Full per-trigger variable list: [Personalization & expressions](./expressions.mdx).
+
+**Conversation archived** fires once per conversation in a bulk archive. Filing an individual message while another message in the thread is still in Inbox keeps the conversation open. For conversations shared across mailboxes, archive in Unibox with access to all of them. You can use `thread_id`, `email_account_id` and `folder` in the flow.
+
+Warmbly queues the event with the folder change. Queued work resumes after a backend restart. Check run history for the outcome of an action that already started. Warmbly avoids automatically repeating it because it may already have reached the connected service.
 
 **Campaign action** never fires by itself; it runs only from a campaign step, still evaluating your conditions.
 
@@ -263,6 +268,8 @@ Unknown tokens render empty rather than failing.
 **Test** saves the canvas and dry-runs it against sample data: no messages sent, no records changed. It shows the exact path taken, on the canvas (each step it reached is marked, the rest fade back) and as a list with a preview of each action. AI steps are the exception, running for real so you see actual output, which charges the balance for what each AI step uses.
 
 **History** shows recent real runs: success or error, start time, and per-step results (error text on failure, a short summary on success). It updates live as the automation fires.
+
+If the backend restarts, queued **Conversation archived** actions can resume before execution starts. If an action may already have reached its destination and the result is unknown, the run shows an interruption error. Check the destination before retrying. Warmbly retries saving a known result without repeating the action.
 
 <Callout type="info" title="Best-effort by design">
 Runs are best-effort and bounded against loops, so one failing step won't block the rest. The run is still recorded as errored so you can see what went wrong.

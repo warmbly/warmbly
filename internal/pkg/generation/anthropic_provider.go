@@ -18,14 +18,18 @@ import (
 // AI_PROVIDER=anthropic and get the identical Provider
 // behavior.
 type anthropicProvider struct {
-	apiKey string
-	http   *http.Client
+	apiKey     string
+	modelTrial string
+	modelPaid  string
+	http       *http.Client
 }
 
 func newAnthropicProvider(cfg ProviderConfig) *anthropicProvider {
 	return &anthropicProvider{
-		apiKey: cfg.AnthropicAPIKey,
-		http:   &http.Client{Timeout: 90 * time.Second, Transport: providerTransport},
+		apiKey:     cfg.AnthropicAPIKey,
+		modelTrial: firstNonEmpty(cfg.AnthropicModelTrial, ModelAgentFreeAnthropic),
+		modelPaid:  firstNonEmpty(cfg.AnthropicModelPaid, ModelAgentPaidAnthropic),
+		http:       &http.Client{Timeout: 90 * time.Second, Transport: providerTransport},
 	}
 }
 
@@ -37,9 +41,9 @@ func (p *anthropicProvider) IsLocal() bool { return false }
 
 func (p *anthropicProvider) ModelForTier(paid bool) string {
 	if paid {
-		return ModelAgentPaidAnthropic
+		return p.modelPaid
 	}
-	return ModelAgentFreeAnthropic
+	return p.modelTrial
 }
 
 // --- Anthropic Messages wire types (tool-use) ---
@@ -189,7 +193,7 @@ func (p *anthropicProvider) Complete(ctx context.Context, req CompletionRequest)
 	}
 	model := req.Model
 	if model == "" {
-		model = ModelAgentFreeAnthropic
+		model = p.ModelForTier(false)
 	}
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
@@ -218,7 +222,7 @@ func (p *anthropicProvider) Complete(ctx context.Context, req CompletionRequest)
 func (p *anthropicProvider) RunAgent(ctx context.Context, req AgentRequest) (*AgentResult, error) {
 	model := req.Model
 	if model == "" {
-		model = ModelAgentFreeAnthropic
+		model = p.ModelForTier(false)
 	}
 	maxIter := req.MaxIterations
 	if maxIter <= 0 {

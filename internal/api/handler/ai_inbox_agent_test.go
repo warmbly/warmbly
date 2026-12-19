@@ -233,9 +233,9 @@ func (r *approveDraftRepo) ClaimDraftForApproval(_ context.Context, _, _ uuid.UU
 	return r.claimed, nil
 }
 
-func (r *approveDraftRepo) RevertApprovedToPending(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+func (r *approveDraftRepo) RecoverFailedApproval(context.Context, uuid.UUID, uuid.UUID) (*models.UniboxThreadRef, error) {
 	r.reverted = true
-	return true, nil
+	return &models.UniboxThreadRef{}, nil
 }
 
 // recordingSender captures the one send it is asked for.
