@@ -109,6 +109,7 @@ const followUpStatesSQL = `states AS MATERIALIZED (
 		CROSS JOIN LATERAL (
 			SELECT MAX(o.internal_date) FILTER (WHERE o.folder = 'inbox') AS last_in,
 			       MAX(o.internal_date) FILTER (WHERE o.folder = 'sent')  AS last_out,
+			       MAX(o.thread_archived_at) FILTER (WHERE o.folder = 'archive') AS archived_at,
 			       MAX(o.internal_date) AS last_any
 			FROM unibox_emails o
 			JOIN email_accounts oa ON oa.id = o.email_id AND oa.organization_id = $1
@@ -143,6 +144,7 @@ const followUpStatesSQL = `states AS MATERIALIZED (
 		 AND newest.status = 'complete'
 		 AND newest.review_reason <> 'kind'
 		WHERE agg.last_out IS NOT NULL
+		  AND (agg.last_in IS NOT NULL OR agg.archived_at IS NULL OR agg.last_out > agg.archived_at)
 	)`
 
 // FollowUpPage reads one bounded page of a mailbox and resolves facts only for threads whose newest workspace message is on it.

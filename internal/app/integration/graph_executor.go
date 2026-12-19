@@ -22,6 +22,13 @@ import (
 // reachable action node. Best-effort and bounded (visited set + hop cap guard
 // against cycles). Each action reuses runAction -> execAction unchanged.
 func (s *service) executeAutomationGraph(ctx context.Context, a models.Automation, eventType string, data map[string]any) {
+	run := &models.AutomationRun{AutomationID: a.ID, OrganizationID: a.OrganizationID, TriggerEvent: eventType, Status: "running"}
+	_ = s.repo.CreateAutomationRun(ctx, run)
+	s.walkAutomationGraph(ctx, a, run, data)
+}
+
+func (s *service) walkAutomationGraph(ctx context.Context, a models.Automation, run *models.AutomationRun, data map[string]any) {
+	eventType := run.TriggerEvent
 	// A stable per-event seed so random/chance splits + re-deliveries are
 	// deterministic for a given event.
 	baseSeed := stringFromMap(data, "delivery_id", "id", "booking_id", "contact_email", "invitee_email", "email")
@@ -50,9 +57,6 @@ func (s *service) executeAutomationGraph(ctx context.Context, a models.Automatio
 	// depth and Dispatch can stop a flow that keeps re-triggering itself.
 	ctx = webhook.WithAutomationDepth(ctx, int(toFloat(data[automationDepthKey]))+1)
 
-	// Best-effort run record — observability, never blocks the walk.
-	run := &models.AutomationRun{AutomationID: a.ID, OrganizationID: a.OrganizationID, TriggerEvent: eventType, Status: "running"}
-	_ = s.repo.CreateAutomationRun(ctx, run)
 	// Carry the run id through the event data (internal, underscore-prefixed so
 	// it's stripped from outbound webhooks) so an AI node can scope its credit
 	// idempotency key to this run.

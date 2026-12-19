@@ -580,7 +580,11 @@ func (h *Handler) UniboxMoveFolder(c *gin.Context) {
 		return
 	}
 
+	data.AllowedMailboxes = restrictedMailboxes(c)
 	resp, xerr := h.UniboxService.MoveFolderBulk(c.Request.Context(), *orgID, &data)
+	if xerr == errx.ErrUniboxArchiveScope {
+		xerr = middleware.ErrEmailAccountNotAllowed(c)
+	}
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

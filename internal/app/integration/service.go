@@ -178,6 +178,7 @@ type Service interface {
 	// sink. It forwards only map-shaped payloads (the common event shape) to
 	// Dispatch; struct payloads are ignored.
 	DispatchAny(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any)
+	RunArchiveAction(ctx context.Context, job repository.ArchiveJob) error
 
 	// Slack app access for internal/app/slackapp. The bot token never leaves
 	// this package except through SlackBotToken.

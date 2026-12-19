@@ -604,18 +604,19 @@ func (r *webhookRepository) ListDeliveriesByApp(ctx context.Context, appID uuid.
 	return out, hasMore, nil
 }
 
+const matchingWebhookEndpointsSQL = `FROM webhook_endpoints
+		WHERE organization_id = $1
+		  AND enabled
+		  AND verified_at IS NOT NULL
+		  AND (event_types @> ARRAY[$2]::text[] OR (cardinality(event_types) = 0 AND NOT $3))`
+
 func (r *webhookRepository) MatchingEndpoints(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType) ([]models.WebhookEndpoint, error) {
 	// Only enabled, verified endpoints receive events. Empty event_types matches
 	// everything EXCEPT firehose events, which require an explicit subscription.
 	isFirehose := models.IsFirehoseEvent(eventType)
 	rows, err := r.db.Query(ctx, `
 		SELECT `+endpointCols+`
-		FROM webhook_endpoints
-		WHERE organization_id = $1
-		  AND enabled
-		  AND verified_at IS NOT NULL
-		  AND (event_types @> ARRAY[$2]::text[] OR (cardinality(event_types) = 0 AND NOT $3))
-	`, orgID, string(eventType), isFirehose)
+		`+matchingWebhookEndpointsSQL, orgID, string(eventType), isFirehose)
 	if err != nil {
 		return nil, err
 	}

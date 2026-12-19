@@ -19,8 +19,7 @@ func NewDraftGate(repo repository.InboxTagRepository) *DraftGate {
 	return &DraftGate{repo: repo}
 }
 
-// ShouldDraft reports whether to draft, and the reason when not. A message
-// with no stored verdict is drafted: the gate only ever declines on evidence.
+// Missing verdicts leave the decision to the agent's offline content checks.
 func (g *DraftGate) ShouldDraft(ctx context.Context, orgID uuid.UUID, messageID string) (bool, string) {
 	if g == nil || g.repo == nil || messageID == "" {
 		return true, ""

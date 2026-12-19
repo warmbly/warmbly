@@ -201,9 +201,8 @@ func normalizeMailboxAddress(raw string) string {
 // removing would leave a thread wearing its whole history.
 //
 // Only labels in `family` are ever removed. A label a person applied by hand,
-// and every classification label, are untouched. An empty `want` removes the
-// family entirely, which is the right answer for a thread that has been
-// answered or closed.
+// and every classification label, are untouched. A new automatic state
+// replaces the old one independently of the reply and archive preference.
 func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, threadID string, family []string, want string) error {
 	if threadID == "" || len(family) == 0 {
 		return nil
@@ -228,10 +227,40 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if wantID != uuid.Nil {
-		if err := lockUniboxThread(ctx, tx, orgID, threadID); err != nil {
-			return err
-		}
+	if err := lockUniboxThread(ctx, tx, orgID, threadID); err != nil {
+		return err
+	}
+
+	// A send or a completed archive can overtake a sweep after it reads a page.
+	delay := 0
+	switch want {
+	case models.LabelFollowUp:
+		delay = models.FollowUpDueDays
+	case models.LabelGoneQuiet:
+		delay = models.GoingColdDays
+	}
+	const cutoff = "CASE WHEN $3::int = 0 THEN m.internal_date ELSE m.due_before END"
+	var eligible bool
+	err = tx.QueryRow(ctx, `
+		WITH latest AS (
+			SELECT m.thread_id, m.folder, m.internal_date, NOW() - $3::int * INTERVAL '24 hours' AS due_before
+			FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+			WHERE ea.organization_id = $1 AND m.thread_id = $2
+			  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
+			ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
+		)
+		SELECT EXISTS (
+			SELECT 1 FROM latest m
+			WHERE ((m.folder = 'inbox' AND $3 = 0) OR
+			       (m.folder = 'sent' AND $3 > 0 AND m.internal_date <= m.due_before AND NOT EXISTS (
+						SELECT 1 FROM unibox_emails a JOIN email_accounts ea ON ea.id = a.email_id
+						WHERE ea.organization_id = $1 AND a.thread_id = $2 AND a.folder = 'archive'
+						  AND a.thread_archived_at >= m.internal_date
+				   )))
+			  AND NOT `+confirmedReplySQL("m.thread_id", cutoff, "")+`
+		)`, orgID, threadID, delay).Scan(&eligible)
+	if err != nil {
+		return err
 	}
 
 	if len(remove) > 0 {
@@ -239,38 +268,19 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 			DELETE FROM unibox_thread_labels l USING categories c
 			WHERE l.organization_id = $1 AND l.thread_id = $2
 			  AND l.category_id = ANY($3) AND l.user_id IS NULL
-			  AND c.organization_id = $1 AND c.id = l.category_id AND c.clear_on_reply IS DISTINCT FROM false
-		`, orgID, threadID, remove); err != nil {
+			  AND c.organization_id = $1 AND c.id = l.category_id
+			  AND ($4 OR c.clear_on_reply IS DISTINCT FROM false)
+		`, orgID, threadID, remove, eligible); err != nil {
 			return err
 		}
 	}
 
-	if wantID != uuid.Nil {
-		// The sweep may have read the thread before a send or archive. A new
-		// reply resets the reminder clock even while its Sent copy is in transit.
-		delay := 0
-		switch want {
-		case models.LabelFollowUp:
-			delay = models.FollowUpDueDays
-		case models.LabelGoneQuiet:
-			delay = models.GoingColdDays
-		}
-		const cutoff = "CASE WHEN $4::int = 0 THEN m.internal_date ELSE m.due_before END"
+	if eligible && wantID != uuid.Nil {
 		if _, err := tx.Exec(ctx, `
-			WITH latest AS (
-				SELECT m.thread_id, m.folder, m.internal_date, NOW() - $4::int * INTERVAL '24 hours' AS due_before
-				FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
-				WHERE ea.organization_id = $1 AND m.thread_id = $2
-				  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
-				ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
-			)
 			INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
-			SELECT $1, $2, $3 FROM latest m
-			WHERE ((m.folder = 'inbox' AND $4 = 0) OR
-			       (m.folder = 'sent' AND $4 > 0 AND m.internal_date <= m.due_before))
-			  AND NOT `+confirmedReplySQL("m.thread_id", cutoff, "")+`
+			VALUES ($1, $2, $3)
 			ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
-		`, orgID, threadID, wantID, delay); err != nil {
+		`, orgID, threadID, wantID); err != nil {
 			return err
 		}
 	}

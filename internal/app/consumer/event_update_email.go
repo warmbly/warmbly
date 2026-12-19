@@ -13,14 +13,6 @@ import (
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
-func (s *JobsService) updateInboxMessage(ctx context.Context, userID, mailboxID, id uuid.UUID, update *repository.UpdateUniboxEntry) error {
-	archived, err := s.UniboxRepository.UpdateEntry(ctx, userID, mailboxID, id, update)
-	if err == nil && archived != nil && s.AdvancedService != nil {
-		s.AdvancedService.EmitCampaignEvent(ctx, archived.OrganizationID, models.WebhookEventThreadArchived, archived.ArchiveEventData())
-	}
-	return err
-}
-
 func (s *JobsService) HandleUpdateEmail(ctx context.Context, e *models.JobEventEmailUpdate) error {
 	email, err := s.emailForSyncUpdate(ctx, e.UserID, e.EmailID, e.ID, func(message *models.EmailMessageStoreData) {
 		token := warmupTokenFromMessage(message)
@@ -80,7 +72,7 @@ func (s *JobsService) HandleUpdateEmail(ctx context.Context, e *models.JobEventE
 		}
 	}
 
-	if err := s.updateInboxMessage(ctx, e.UserID, e.EmailID, e.ID, &updateData); err != nil {
+	if err := s.UniboxRepository.UpdateEntry(ctx, e.UserID, e.EmailID, e.ID, &updateData); err != nil {
 		return err
 	}
 
@@ -127,7 +119,7 @@ func (s *JobsService) HandleFolderUpdate(ctx context.Context, e *models.JobEvent
 	if folder != email.Folder {
 		update.Folder = &folder
 	}
-	if err := s.updateInboxMessage(ctx, e.UserID, e.EmailID, e.ID, &update); err != nil {
+	if err := s.UniboxRepository.UpdateEntry(ctx, e.UserID, e.EmailID, e.ID, &update); err != nil {
 		return err
 	}
 
@@ -149,7 +141,7 @@ func (s *JobsService) applyRelayedFolder(ctx context.Context, e *models.JobEvent
 	if e.FolderPath != "" && e.UID != 0 && e.Mailbox != 0 {
 		update.FolderPath, update.UID, update.Mailbox = &e.FolderPath, &e.UID, &e.Mailbox
 	}
-	return s.updateInboxMessage(ctx, e.UserID, e.EmailID, e.ID, &update)
+	return s.UniboxRepository.UpdateEntry(ctx, e.UserID, e.EmailID, e.ID, &update)
 }
 
 // emailForSyncUpdate rechecks visible mail if verification won the pending-row lock.

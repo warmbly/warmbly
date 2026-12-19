@@ -1937,7 +1937,6 @@ func main() {
 		// Fan reply + bounce events from the advanced-outreach brain out to
 		// customer webhooks AND third-party integration actions (Slack / CRM).
 		advancedService.WireDispatcher(webhookService)
-		uniboxService.WireEvents(advancedService)
 		// Let instant action chains (reply/open/click branches) launch a
 		// "run_automation" node, the same flow the scheduler runs at a step
 		// boundary. Backend ingests deliverability + can process replies too.
@@ -2832,6 +2831,11 @@ func main() {
 		integrationServiceForHandler.SetCRMModeCheck(crmModes.Mode)
 		webhookServiceForHandler.WireRecordSink(hubspotService.OnEvent)
 		webhookServiceForHandler.WireRecordSink(pipedriveService.OnEvent)
+
+		archiveQueue := repository.NewArchiveQueue(primaryDB.Pool)
+		go jobrun.Loop(ctx, "unibox_archives", 2*time.Second, true, func(ctx context.Context) error {
+			return archiveQueue.Drain(ctx, webhookServiceForHandler.AdmitArchive, integrationServiceForHandler.RunArchiveAction)
+		})
 		if advancedService != nil {
 			advancedService.WireCRMOutbox(crmModes)
 		}

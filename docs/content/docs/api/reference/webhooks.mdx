@@ -383,6 +383,8 @@ There is no `version` field in the payload. If an event's payload ever changes i
 
 `thread.archived` carries `thread_id`, `email_account_id` and `folder` (`archive`). A bulk move raises one event per archived conversation. The event also covers an archive synced from the mailbox. Moving the same message to Archive again or moving only part of a conversation while a message remains in Inbox raises no event.
 
+Warmbly queues the event when it saves the move. If the backend restarts before it can create deliveries, the event stays queued. The usual dispatch limits apply. Use the event `id` to recognize a retried delivery.
+
 ### Campaign completed payload
 
 `campaign.completed` carries `campaign_id`, `campaign_name` and `reason`: `all_sent` when every lead finished the sequence, `end_date` when the campaign reached its end date. A campaign paused because verification refused its remaining leads, one waiting on held leads, and a continuous campaign out of leads are not complete and do not raise it.

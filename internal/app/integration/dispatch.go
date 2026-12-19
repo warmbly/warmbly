@@ -79,6 +79,44 @@ func (s *service) DispatchAny(ctx context.Context, orgID uuid.UUID, eventType mo
 	}
 }
 
+// The queue ID doubles as the run ID. Retry loads and inserts, never an action already started.
+func (s *service) RunArchiveAction(ctx context.Context, job repository.ArchiveJob) error {
+	const event = string(models.WebhookEventThreadArchived)
+	data := job.ArchiveEventData()
+	if job.AutomationID != nil {
+		a, err := s.repo.GetAutomation(ctx, job.OrganizationID, *job.AutomationID)
+		if err != nil || a == nil || !a.Enabled || a.TriggerEvent != event {
+			return err
+		}
+		run := &models.AutomationRun{ID: job.ID, AutomationID: a.ID, OrganizationID: job.OrganizationID, TriggerEvent: event, Status: "running"}
+		if err := s.repo.CreateAutomationRun(ctx, run); err != nil {
+			if repository.IsUniqueViolation(err) {
+				return nil
+			}
+			return err
+		}
+		s.walkAutomationGraph(ctx, *a, run, data)
+		return nil
+	}
+	if job.SubscriptionID == nil {
+		return errors.New("archive action has no target")
+	}
+	target, err := s.repo.MatchingDispatchTarget(ctx, job.OrganizationID, event, *job.SubscriptionID)
+	if err != nil || target == nil || !subscriptionMatchesFilter(target.Subscription, data) {
+		return err
+	}
+	run := newDispatchRun(target.Subscription)
+	run.ID = job.ID
+	if err := s.repo.CreateSyncRun(ctx, run); err != nil {
+		if repository.IsUniqueViolation(err) {
+			return nil
+		}
+		return err
+	}
+	_ = s.runStartedAction(ctx, *target, data, run)
+	return nil
+}
+
 // runAction executes one connection-backed action, logging a sync run and
 // updating connection health. It returns the action error (nil on success or a
 // filtered-out no-op) so callers like the automation executor can record the
@@ -91,14 +129,22 @@ func (s *service) runAction(ctx context.Context, target repository.DispatchTarge
 	if !subscriptionMatchesFilter(sub, data) {
 		return nil
 	}
-	run := &models.IntegrationSyncRun{
+	run := newDispatchRun(sub)
+	_ = s.repo.CreateSyncRun(ctx, run)
+	return s.runStartedAction(ctx, target, data, run)
+}
+
+func newDispatchRun(sub models.IntegrationEventSubscription) *models.IntegrationSyncRun {
+	return &models.IntegrationSyncRun{
 		ConnectionID:   sub.ConnectionID,
 		OrganizationID: sub.OrganizationID,
 		Kind:           "event_dispatch",
 		Detail:         fmt.Sprintf("%s on %s", sub.Action, sub.EventType),
 	}
-	_ = s.repo.CreateSyncRun(ctx, run)
+}
 
+func (s *service) runStartedAction(ctx context.Context, target repository.DispatchTarget, data map[string]any, run *models.IntegrationSyncRun) error {
+	sub := target.Subscription
 	if err := s.execAction(ctx, target, data); err != nil {
 		_ = s.repo.FinishSyncRun(ctx, run.ID, "error", truncate(err.Error(), 480), 0)
 		// Don't clobber a reauth_required status the token path already set.

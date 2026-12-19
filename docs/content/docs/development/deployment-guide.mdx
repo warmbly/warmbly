@@ -850,6 +850,8 @@ For the Unibox reply workflow upgrade, update scripts and saved tool calls first
 
 Apply the additive migration and roll out the API and consumer before updating the dashboard and CLI. While any previous API instances are serving traffic, send the complete `settings` object to `PATCH /outreach/settings`. The new clients use dedicated paths for partial settings edits, linked campaign steps and the **Waiting on me** filter. If an older instance refuses a path, retry after the rollout. Keep the expanded schema in place if you roll back to the previous release. It preserves saved preferences and draft decisions until the upgrade resumes.
 
+Only upgraded API and consumer instances queue new `thread.archived` events. The updated backend processes the queue in Postgres. Pending events survive a rollback and resume when an updated backend is running again. Wait until older servers have drained before relying on archive triggers.
+
 ### Premium pool billing across versions
 
 On Stripe installations, roll out the backend before the dashboard. The new dashboard requests `catalog=2` and hides the picker if the backend only offers fixed sizes. The updated backend hides the picker for older dashboards that do not request this catalog. Existing fixed sizes keep their rates. No migration or new Stripe price ID is needed. Self-hosts with billing disabled have no extra steps.

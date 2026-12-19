@@ -153,10 +153,14 @@ type DraftEligibility struct {
 }
 
 func (r *aiDraftRepository) DraftEligibility(ctx context.Context, orgID uuid.UUID, threadID string, sourceID uuid.UUID) (DraftEligibility, error) {
+	return draftEligibility(ctx, r.db, orgID, threadID, sourceID)
+}
+
+func draftEligibility(ctx context.Context, q draftQuerier, orgID uuid.UUID, threadID string, sourceID uuid.UUID) (DraftEligibility, error) {
 	var state DraftEligibility
 	var direct, flags []string
 	var firstDate time.Time
-	err := r.db.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT `+currentDraftSource("$1", "$2", "$3")+`,
 			ue.folder = 'sent' OR ue.provider_folder = 'sent',
 			EXISTS (SELECT 1 FROM ai_thread_drafts
@@ -176,7 +180,7 @@ func (r *aiDraftRepository) DraftEligibility(ctx context.Context, orgID uuid.UUI
 
 	// Without a synced Sent copy the first message can still name our send.
 	if parents := mailhdr.ThreadParentIDs(direct, flags); len(parents) > 0 {
-		err = r.db.QueryRow(ctx, `SELECT EXISTS (
+		err = q.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM tasks t JOIN email_accounts sender ON sender.id = t.email_account_id
 			WHERE sender.organization_id = $1 AND t.task_type IN ('campaign','email')
 			  AND t.send_result_state = 'sent' AND COALESCE(t.confirmed_sent_at, t.created_at) <= $3
@@ -195,6 +199,15 @@ func (r *aiDraftRepository) RecordDraftSkip(ctx context.Context, orgID, sourceID
 	return res.RowsAffected() > 0, err
 }
 
+// Copies of one RFC message may have different thread IDs in different mailboxes.
+func lockDraftSource(ctx context.Context, tx pgx.Tx, source string, args ...any) error {
+	return lockUniboxThreads(ctx, tx, `
+		WITH source(organization_id, thread_id, message_id) AS (`+source+`)
+		SELECT organization_id, thread_id FROM source
+		UNION ALL
+		SELECT organization_id, 'message:' || message_id FROM source WHERE message_id <> ''`, args...)
+}
+
 func (r *aiDraftRepository) CreateDraft(ctx context.Context, d *models.AIThreadDraft) error {
 	if d.ID == uuid.Nil {
 		d.ID = uuid.New()
@@ -210,8 +223,27 @@ func (r *aiDraftRepository) CreateDraft(ctx context.Context, d *models.AIThreadD
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := lockUniboxThread(ctx, tx, d.OrganizationID, d.ThreadID); err != nil {
+	if err := lockDraftSource(ctx, tx, `
+		SELECT ea.organization_id, m.thread_id, m.message_id
+		FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+		WHERE ea.organization_id = $1 AND m.id = $2`, d.OrganizationID, d.SourceMessageID); err != nil {
 		return err
+	}
+	// Sync can reveal an older external opener while a non-campaign draft is being written.
+	if d.CampaignID == nil {
+		if d.SourceMessageID == nil {
+			return ErrDraftOutdated
+		}
+		state, err := draftEligibility(ctx, tx, d.OrganizationID, d.ThreadID, *d.SourceMessageID)
+		if err != nil {
+			return err
+		}
+		if state.AlreadyDrafted {
+			return ErrDraftExists
+		}
+		if !state.Current || !state.StartedHere {
+			return ErrDraftOutdated
+		}
 	}
 	result, err := tx.Exec(ctx, `
 		INSERT INTO ai_thread_drafts
@@ -369,9 +401,11 @@ func (r *aiDraftRepository) RecoverFailedApproval(ctx context.Context, orgID, id
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err := lockUniboxThreads(ctx, tx, `
-		SELECT organization_id, thread_id FROM ai_thread_drafts
-		WHERE organization_id = $1 AND id = $2`, orgID, id); err != nil {
+	if err := lockDraftSource(ctx, tx, `
+		SELECT d.organization_id, d.thread_id, m.message_id FROM ai_thread_drafts d
+		LEFT JOIN unibox_emails m ON m.id = d.source_message_id
+		  AND m.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
+		WHERE d.organization_id = $1 AND d.id = $2`, orgID, id); err != nil {
 		return nil, err
 	}
 
@@ -383,7 +417,8 @@ func (r *aiDraftRepository) RecoverFailedApproval(ctx context.Context, orgID, id
 				t.draft_skip_reason, EXISTS (
 					SELECT 1 FROM ai_thread_drafts newer
 					WHERE newer.organization_id = $1 AND newer.thread_id = d.thread_id AND newer.status = 'pending'
-				) AS superseded
+				) OR (d.source_message_id IS NOT NULL AND COALESCE(m.provider_folder, '') <> 'sent'
+					AND NOT `+currentDraftSource("$1", "d.thread_id", "d.source_message_id")+`) AS superseded
 			FROM ai_thread_drafts d
 			LEFT JOIN unibox_emails m ON m.id = d.source_message_id
 				AND m.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
@@ -598,6 +633,7 @@ func (r *aiDraftRepository) ReplyTargetForThread(ctx context.Context, orgID uuid
 
 // draftQuerier is a transaction or the pool.
 type draftQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 

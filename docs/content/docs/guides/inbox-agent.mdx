@@ -21,7 +21,9 @@ A new reply must be the latest message in the conversation, from outside the wor
 
 The agent skips automated mail, refusals, removal requests, legal threats and simple acknowledgements. If [inbox tagging](./inbox-tagging.mdx) gives a reply at least a 50% chance of needing no answer, it counts as an acknowledgement. These checks also apply to messages marked **Needs review**. A request that calls for human judgement can still get a draft because you review every suggestion.
 
-If a classification arrives later and rules out a reply, the matching pending draft is discarded. Approved drafts and drafts for other messages stay as they are. When the agent skips a reply, look below the latest message for **No AI draft** and the reason.
+Without a stored classification, Warmbly checks the text locally for explicit threats, opt-outs and short acknowledgements, including a thank-you signed with a name. These checks can miss indirect wording. A short question can still receive a draft.
+
+If a classification arrives later and rules out a reply, the matching pending draft is discarded. Approved drafts and drafts for other messages stay as they are. If approval fails after a newer message arrives, the agent discards the outdated suggestion. When the agent skips a reply, look below the latest message for **No AI draft** and the reason.
 
 ## Reviewing a draft
 

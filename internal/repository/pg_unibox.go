@@ -36,7 +36,7 @@ type UpdateUniboxEntry struct {
 
 type UniboxRepository interface {
 	CreateEntry(ctx context.Context, userID uuid.UUID, e *models.EmailMessageStoreData) error
-	UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) (*models.UniboxThreadRef, error)
+	UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) error
 	GetIncoming(ctx context.Context, userID uuid.UUID, limit int, cursor string) (*models.MailSearchResult, error)
 	GetByID(ctx context.Context, userID, id uuid.UUID) (*models.EmailMessageStoreData, error)
 	GetForSync(ctx context.Context, userID, emailID, id uuid.UUID) (*models.EmailMessageStoreData, error)
@@ -68,7 +68,7 @@ type UniboxRepository interface {
 	// folder for the whole workspace (the sidebar's "mark all as read").
 	MarkSeenByFolder(ctx context.Context, orgID uuid.UUID, folder string, seen bool) ([]uuid.UUID, error)
 	// MoveToFolderBulk files both message and conversation selections in one transaction.
-	MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, []models.UniboxThreadRef, error)
+	MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, error)
 	ClearTasksForReply(ctx context.Context, taskID uuid.UUID, sentAt time.Time) (*models.UniboxThreadRef, error)
 	// FolderRelayTargets resolves filed messages for the folder relay: only
 	// mailboxes with a worker and relay_folder_moves on, and never a warmup
@@ -404,7 +404,7 @@ func textArray(v []string) []string {
 	return v
 }
 
-func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) (*models.UniboxThreadRef, error) {
+func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) error {
 	setClauses := []string{"updated_at = NOW()"}
 	args := []any{userID, id}
 	argPos := 3
@@ -456,7 +456,7 @@ func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id 
 	}
 
 	if argPos == 3 {
-		return nil, nil
+		return nil
 	}
 
 	query := fmt.Sprintf(`
@@ -467,44 +467,39 @@ func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id 
 	args = append(args, emailID)
 	if e.Folder == nil || *e.Folder != models.FolderArchive {
 		_, err := r.db.Exec(ctx, query, args...)
-		return nil, err
+		return err
 	}
 
 	// A provider move can race the relay of a local archive. Serialize on the
 	// same row as a local filing and only publish a real folder transition.
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer tx.Rollback(ctx)
 	if err := lockUniboxThreads(ctx, tx, `SELECT a.organization_id, m.thread_id
 		FROM unibox_emails m JOIN email_accounts a ON a.id = m.email_id
 		WHERE m.user_id = $1 AND m.email_id = $2 AND m.id = $3`, userID, emailID, id); err != nil {
-		return nil, err
+		return err
 	}
 	var previous string
 	err = tx.QueryRow(ctx, `SELECT folder FROM unibox_emails
 		WHERE user_id = $1 AND email_id = $2 AND id = $3 FOR UPDATE`, userID, emailID, id).Scan(&previous)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := tx.Exec(ctx, query, args...); err != nil {
-		return nil, err
+		return err
 	}
-	var archived *models.UniboxThreadRef
 	if previous != models.FolderArchive {
-		threads, err := clearArchivedTasks(ctx, tx, []uuid.UUID{id})
-		if err != nil {
-			return nil, err
-		}
-		if len(threads) > 0 {
-			archived = &threads[0]
+		if err := recordArchivedThreads(ctx, tx, []uuid.UUID{id}); err != nil {
+			return err
 		}
 	}
-	return archived, tx.Commit(ctx)
+	return tx.Commit(ctx)
 }
 
 func (r *uniboxRepository) GetIncoming(ctx context.Context, userID uuid.UUID, limit int, cursor string) (*models.MailSearchResult, error) {
@@ -1045,13 +1040,22 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 	if params.WaitingOnMe {
 		query += window + " AND b.folder = 'inbox' AND NOT " + workspaceSenderSQL("b.from_addr", "$1")
 		// A teammate can answer from a different mailbox, including a shared Reply-To.
-		sendScope := ""
+		sendScope, syncedScope := "", ""
 		if len(params.AllowedMailboxes) > 0 {
+			syncedScope = fmt.Sprintf(" AND sent.email_id = ANY($%d)", argPos)
 			sendScope = fmt.Sprintf(" AND d.email_account_id = ANY($%d)", argPos)
 			args = append(args, params.AllowedMailboxes)
 			argPos++
 		}
 		query += " AND NOT " + confirmedReplySQL("b.thread_id", "b.internal_date", sendScope)
+		if len(params.EmailAccountIDs) > 0 || len(params.TagIDs) > 0 {
+			query += ` AND NOT EXISTS (
+				SELECT 1 FROM unibox_emails sent JOIN email_accounts ea ON ea.id = sent.email_id
+				WHERE ea.organization_id = $1 AND b.thread_id <> '' AND sent.thread_id = b.thread_id
+				  AND sent.folder = 'sent' AND NOT sent.filed_forward
+				  AND (sent.internal_date, sent.id) > (b.internal_date, b.id)` + syncedScope + `
+			)`
+		}
 	}
 
 	// Awaiting reply: the representative (latest) message is from one of

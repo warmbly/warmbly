@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 )
 
@@ -61,7 +62,7 @@ func (r *uniboxRepository) ClearTasksForReply(ctx context.Context, taskID uuid.U
 	if !sentAt.IsZero() {
 		confirmed = &sentAt
 	}
-	tx, err := beginResultTx(ctx, r.db)
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -93,13 +94,13 @@ func (r *uniboxRepository) ClearTasksForReply(ctx context.Context, taskID uuid.U
 	return &thread, tx.Commit(ctx)
 }
 
-func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, []models.UniboxThreadRef, error) {
+func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, error) {
 	if len(move.EmailIDs) == 0 && len(move.ThreadIDs) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -110,7 +111,25 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 		    OR (thread_id = '' AND id::text = ANY($3::text[])))`
 	if move.Folder == models.FolderArchive {
 		if err := lockUniboxThreads(ctx, tx, "SELECT $1::uuid, thread_id "+selected, orgID, move.EmailIDs, move.ThreadIDs); err != nil {
-			return nil, nil, err
+			return nil, err
+		}
+		// Even filing by message ID can clear labels and fire an event for the whole thread.
+		if len(move.AllowedMailboxes) > 0 {
+			var denied bool
+			err := tx.QueryRow(ctx, `
+				WITH targets AS (SELECT id, thread_id `+selected+`)
+				SELECT EXISTS (
+					SELECT 1 FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+					WHERE ea.organization_id = $1 AND NOT (m.email_id = ANY($4::uuid[]))
+					  AND (m.id IN (SELECT id FROM targets) OR
+					       (m.thread_id <> '' AND m.thread_id IN (SELECT thread_id FROM targets)))
+				)`, orgID, move.EmailIDs, move.ThreadIDs, move.AllowedMailboxes).Scan(&denied)
+			if err != nil {
+				return nil, err
+			}
+			if denied {
+				return nil, errx.ErrUniboxArchiveScope
+			}
 		}
 	}
 
@@ -125,13 +144,12 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 		FROM selected s WHERE m.id = s.id
 		RETURNING m.id, s.folder <> $4`, orgID, move.EmailIDs, move.ThreadIDs, move.Folder)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	filed, err := pgx.CollectRows(rows, pgx.RowToStructByPos[models.FiledMessage])
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var archived []models.UniboxThreadRef
 	if move.Folder == models.FolderArchive {
 		var moved []uuid.UUID
 		for _, row := range filed {
@@ -139,24 +157,23 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 				moved = append(moved, row.ID)
 			}
 		}
-		archived, err = clearArchivedTasks(ctx, tx, moved)
-		if err != nil {
-			return nil, nil, err
+		if err := recordArchivedThreads(ctx, tx, moved); err != nil {
+			return nil, err
 		}
 	}
-	return filed, archived, tx.Commit(ctx)
+	return filed, tx.Commit(ctx)
 }
 
 // A partial filing that leaves another message in Inbox keeps its tasks.
-// Newly archived conversations are returned once, including label-free ones.
-func clearArchivedTasks(ctx context.Context, tx pgx.Tx, moved []uuid.UUID) ([]models.UniboxThreadRef, error) {
+// Each completed transition queues one event in the same commit, even without labels.
+func recordArchivedThreads(ctx context.Context, tx pgx.Tx, moved []uuid.UUID) error {
 	if len(moved) == 0 {
-		return nil, nil
+		return nil
 	}
-	rows, err := tx.Query(ctx, `
+	_, err := tx.Exec(ctx, `
 		WITH archived AS (
 			SELECT DISTINCT ON (ea.organization_id, COALESCE(NULLIF(m.thread_id, ''), m.id::text))
-				ea.organization_id, m.email_id, COALESCE(NULLIF(m.thread_id, ''), m.id::text) AS thread_id
+				m.id, ea.organization_id, m.email_id, COALESCE(NULLIF(m.thread_id, ''), m.id::text) AS thread_id
 			FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
 			WHERE m.id = ANY($1) AND m.folder = 'archive' AND ea.organization_id IS NOT NULL
 			  AND (m.thread_id = '' OR NOT EXISTS (
@@ -164,14 +181,15 @@ func clearArchivedTasks(ctx context.Context, tx pgx.Tx, moved []uuid.UUID) ([]mo
 				WHERE oa.organization_id = ea.organization_id AND other.thread_id = m.thread_id AND other.folder = 'inbox'
 			  ))
 			ORDER BY ea.organization_id, COALESCE(NULLIF(m.thread_id, ''), m.id::text), m.internal_date DESC, m.id DESC
+		), marked AS (
+			UPDATE unibox_emails m SET thread_archived_at = statement_timestamp()
+			FROM archived a WHERE m.id = a.id
 		), cleared AS (
 			DELETE FROM unibox_thread_labels l USING categories c, archived a
 			WHERE l.organization_id = a.organization_id AND l.thread_id = a.thread_id
 			  AND c.organization_id = l.organization_id AND c.id = l.category_id AND `+taskLabelSQL+`
 		)
+		INSERT INTO unibox_archive_queue (organization_id, email_account_id, thread_id)
 		SELECT organization_id, email_id, thread_id FROM archived`, moved)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[models.UniboxThreadRef])
+	return err
 }

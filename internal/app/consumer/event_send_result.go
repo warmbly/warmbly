@@ -80,17 +80,21 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 	switch task.TaskType {
 	case "email":
 		if s.UniboxRepository != nil {
-			thread, err := s.UniboxRepository.ClearTasksForReply(ctx, task.ID, result.SentAt)
-			if err != nil {
-				return err
-			}
-			if thread != nil && s.StreamingPublisher != nil {
-				repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
+			// A provider receipt is authoritative even when optional label cleanup fails.
+			repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				thread, err := s.UniboxRepository.ClearTasksForReply(ctx, task.ID, result.SentAt)
+				if err != nil {
+					log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("could not clear conversation labels after reply")
+					return
+				}
+				if thread != nil && s.StreamingPublisher != nil {
 					s.StreamingPublisher.PublishEmailUpdated(ctx, &pubsub.EmailInboxEvent{
 						OrgID: thread.OrganizationID.String(), EmailAccountID: thread.EmailAccountID.String(), ThreadID: thread.ThreadID,
 					})
-				})
-			}
+				}
+			})
 		}
 		return s.fileSentForward(ctx, task.ID)
 	case "campaign":

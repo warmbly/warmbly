@@ -9,6 +9,7 @@ package inboxagent
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -71,7 +72,7 @@ type Service interface {
 	DraftForReply(ctx context.Context, r models.InboxAgentReply)
 	// WireDraftGate attaches the tagging verdict gate: a reply the classifier
 	// read as closed, a one-line acknowledgement or a legal threat is not
-	// drafted. Optional; without it every human reply is drafted.
+	// drafted. Local content checks also run without a stored verdict.
 	WireDraftGate(g DraftGate)
 }
 
@@ -194,6 +195,9 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 	}
 	if r.IntentClass == replyclassify.ClassUnsubscribe || replyclassify.IsOptOut(r.Subject, replyText) {
 		return "The sender asked to stop receiving email."
+	}
+	if replyclassify.IsLegalThreat(r.Subject, replyText) {
+		return "Possible legal threat. Review this message personally."
 	}
 	if s.gate != nil {
 		if ok, why := s.gate.ShouldDraft(ctx, r.OrganizationID, r.InReplyTo); !ok {
@@ -318,10 +322,15 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 	return ""
 }
 
+var signedName = regexp.MustCompile(`^\p{Lu}[\p{L}\p{M}'’.-]{0,39}(?:[ \t]+\p{Lu}[\p{L}\p{M}'’.-]{0,39}){0,2}$`)
+
 // Short questions and requests can be worth answering even without a classifier.
 func trivialReply(text string) bool {
-	text = strings.ToLower(strings.TrimSpace(replyclassify.StripQuoted(text)))
-	switch strings.Trim(text, " \n\t\r.,!…") {
+	first, rest, _ := strings.Cut(replyclassify.StripQuoted(text), "\n")
+	if rest = strings.TrimSpace(rest); rest != "" && !signedName.MatchString(rest) {
+		return false
+	}
+	switch strings.Trim(strings.ToLower(first), " \t\r.,!…") {
 	case "", "ok", "okay", "thanks", "thank you", "got it", "received", "thanks, received", "thanks, got it", "noted", "merci", "bien reçu", "merci, bien reçu":
 		return true
 	}

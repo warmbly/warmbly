@@ -442,7 +442,8 @@ type MarkSeen struct {
 // Delete = trash, Move to inbox = inbox). The store changes first; the move
 // is then relayed to each mailbox that has relay_folder_moves on.
 type MoveFolder struct {
-	EmailIDs []uuid.UUID `json:"email_ids"`
+	AllowedMailboxes []uuid.UUID `json:"-"`
+	EmailIDs         []uuid.UUID `json:"email_ids"`
 	// ThreadIDs files whole conversations. A row in the list knows its thread
 	// but not the ids inside it, and filing half a conversation leaves it in
 	// the view it was filed out of. Each entry is a thread id, or a message id

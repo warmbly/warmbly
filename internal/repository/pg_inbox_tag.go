@@ -168,18 +168,20 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 			UPDATE ai_thread_drafts d SET status = 'discarded', updated_at = NOW()
 			FROM saved, unibox_emails m
 			WHERE $21::text <> '' AND d.organization_id = $1 AND d.status = 'pending'
-			  AND d.source_message_id = m.id AND m.email_id = saved.email_account_id
+			  AND d.source_message_id = m.id AND m.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
 			  AND m.message_id = saved.message_id AND saved.message_id <> ''
 			RETURNING d.source_message_id
 		)
 		UPDATE unibox_emails ue
-		SET automated = saved.automated,
+		SET automated = CASE WHEN ue.email_id = saved.email_account_id THEN saved.automated ELSE ue.automated END,
 		    ai_draft_skip_reason = CASE WHEN ue.id IN (SELECT source_message_id FROM dismissed)
 		        THEN $21 ELSE ue.ai_draft_skip_reason END
 		FROM saved
-		WHERE ue.email_id = saved.email_account_id
-		  AND ue.message_id = saved.message_id
-		  AND (ue.automated IS DISTINCT FROM saved.automated OR ue.id IN (SELECT source_message_id FROM dismissed))
+		WHERE ue.id IN (
+			SELECT m.id FROM unibox_emails m
+			WHERE m.email_id = $2 AND m.message_id = $3 AND m.automated IS DISTINCT FROM $18
+			UNION ALL SELECT source_message_id FROM dismissed
+		)
 	`
 	answers := res.Answers
 	if len(answers) == 0 {
@@ -190,7 +192,8 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 		labels = []string{}
 	}
 	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
-		if err := lockUniboxThread(ctx, tx, res.OrganizationID, res.ThreadID); err != nil {
+		if err := lockDraftSource(ctx, tx, "SELECT $1::uuid, $2::text, $3::text",
+			res.OrganizationID, res.ThreadID, res.MessageID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, q,

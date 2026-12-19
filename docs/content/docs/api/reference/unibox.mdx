@@ -32,7 +32,7 @@ Returns the inbox list, collapsed to one row per thread (the newest message), wi
 | `read_state` | query | string | `unread` includes threads with at least one unread matching message. `read` includes threads where all matching messages are read. Omit for both. |
 | `unseen` | query | boolean | Legacy filter. `true` selects unread threads and `false` leaves the list unfiltered. An explicit `read_state` takes precedence. |
 | `awaiting_reply` | query | boolean | `true` returns only threads where the latest message was sent by you (recipient has not replied). |
-| `waiting_on_me` | query | boolean | `true` shows conversations whose last Inbox or Sent message is from outside the workspace and still in Inbox. A confirmed reply counts even before its Sent copy syncs. Use this with `folder=inbox` or a mailbox selection. Message searches, other folders, `include_archived=true`, `direction` and `awaiting_reply=true` are incompatible. |
+| `waiting_on_me` | query | boolean | `true` shows conversations whose last Inbox or Sent message is from outside the workspace and still in Inbox. A confirmed reply counts even before its Sent copy syncs. A mailbox selection also counts replies synced from other mailboxes you can access. Use this with `folder=inbox` or a mailbox selection. Message searches, other folders, `include_archived=true`, `direction` and `awaiting_reply=true` are incompatible. |
 | `snoozed` | query | string | `true` returns only snoozed threads. Omit to exclude snoozed threads (default). |
 | `since` | query | string | Earliest message date, inclusive. A date (`YYYY-MM-DD`) starts at 00:00 UTC that day; an RFC 3339 timestamp (`2026-06-11T09:00:00+02:00`) is used exactly. |
 | `until` | query | string | Latest message date. A date (`YYYY-MM-DD`) includes that whole UTC day; an RFC 3339 timestamp is an exclusive bound, so a message at exactly that instant is left out. |
@@ -280,7 +280,7 @@ Returns the resulting label set in a `data` array.
 
 `PATCH /unibox/folder`
 
-Send `{"thread_ids":["thread-af83b21"],"folder":"archive"}` to file the entire conversation. An archive clears [task labels](../../guides/unibox.mdx#labels) and raises [`thread.archived`](./webhooks.mdx#thread-archived-payload). Filing individual messages with `email_ids` keeps the tasks while another message remains in Inbox. Requires `WRITE_UNIBOX`.
+Send `{"thread_ids":["thread-af83b21"],"folder":"archive"}` to file the entire conversation. An archive clears [task labels](../../guides/unibox.mdx#labels) and raises [`thread.archived`](./webhooks.mdx#thread-archived-payload). Filing individual messages with `email_ids` keeps the tasks while another message remains in Inbox. Archiving requires `WRITE_UNIBOX` and access to every mailbox in the affected conversation, even when the request names one message.
 
 ## List pending agent drafts
 

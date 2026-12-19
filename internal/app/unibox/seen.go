@@ -160,17 +160,15 @@ func (s *uniboxService) MoveFolderBulk(ctx context.Context, orgID uuid.UUID, dat
 	if !models.FilableFolder(data.Folder) {
 		return nil, errx.ErrUniboxFilableFolder
 	}
-	filed, archived, err := s.uniboxRepository.MoveToFolderBulk(ctx, orgID, data)
+	filed, err := s.uniboxRepository.MoveToFolderBulk(ctx, orgID, data)
+	if err == errx.ErrUniboxArchiveScope {
+		return nil, errx.ErrUniboxArchiveScope
+	}
 	if err != nil {
 		errs.CaptureException(err)
 		return nil, errx.InternalError()
 	}
 	s.relayFolder(ctx, orgID, filed)
-	if s.events != nil {
-		for _, thread := range archived {
-			s.events.EmitCampaignEvent(ctx, orgID, models.WebhookEventThreadArchived, thread.ArchiveEventData())
-		}
-	}
 	return data, nil
 }
 

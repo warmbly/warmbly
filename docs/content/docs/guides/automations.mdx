@@ -116,6 +116,8 @@ Each trigger carries its own event data (a reply carries contact email, reply in
 
 **Conversation archived** fires once per conversation in a bulk archive. Filing an individual message while another message in the thread is still in Inbox keeps the conversation open. You can use `thread_id`, `email_account_id` and `folder` in the flow.
 
+Warmbly queues the event with the folder change. Queued work resumes after a backend restart. Check run history for the outcome of an action that already started. Warmbly avoids automatically repeating it because it may already have reached the connected service.
+
 **Campaign action** never fires by itself; it runs only from a campaign step, still evaluating your conditions.
 
 **Contact created** fires once per new contact, with the contact's fields and its first-touch source, so a condition can branch on `source` (a form, the API, an automation) or on any field. A contact that already existed and was only updated does not fire it. Bulk arrivals are deliberately silent: a file import or a Google Sheets sync of ten thousand rows would otherwise run ten thousand flows and flood every webhook, so those paths never raise it, and neither does a single API request adding more than 100 contacts.
