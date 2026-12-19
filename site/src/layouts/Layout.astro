@@ -328,7 +328,7 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
       (function () {
         var DASHBOARD_HOST = 'app.warmbly.com';
         var UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
-        var PARTNER_CLICK = /^clk_[A-Za-z0-9_-]{1,60}$/;
+        var PARTNER_CLICK = /^[A-Za-z0-9_-]{1,64}$/;
         // Tolt uses ref. Older links may use via with the same key.
         var PARTNER_KEY = /^[A-Za-z0-9._-]{1,255}$/;
 
@@ -387,19 +387,19 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
           if (!ref && document.referrer) ref = externalHost(document.referrer);
           if (ref) carried.set('wb_ref', ref.slice(0, 255));
 
-          var click = partnerClick();
+          var clicks = [params.get('wb_click'), params.get('dub_id')].map(trimmed);
+          var click = clicks.find(function (value) { return /^clk_[A-Za-z0-9_-]{1,60}$/.test(value); }) ||
+            clicks.find(function (value) { return value !== 'clk_' && PARTNER_CLICK.test(value); });
           if (click) carried.set('wb_click', click);
-          else {
-            var key = (params.get('ref') || params.get('via') || '').trim();
-            if (PARTNER_KEY.test(key)) carried.set('via', key);
+          if (!click || !click.startsWith('clk_')) {
+            var key = [params.get('ref'), params.get('via')].map(trimmed).find(function (value) { return PARTNER_KEY.test(value); });
+            if (key) carried.set('via', key);
           }
           return carried;
         }
 
-        function partnerClick() {
-          var params = new URLSearchParams(location.search);
-          var click = (params.get('wb_click') || '').trim();
-          return PARTNER_CLICK.test(click) ? click : '';
+        function trimmed(value) {
+          return (value || '').trim();
         }
 
         function externalHost(value) {
@@ -427,7 +427,10 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
             url.searchParams.set(name, value);
           });
           if (toPage && (carried.has('via') || carried.has('wb_click'))) url.searchParams.delete('ref');
-          if (carried.has('wb_click')) url.searchParams.delete('via');
+          if (carried.has('wb_click')) {
+            url.searchParams.delete('dub_id');
+            if (!carried.has('via')) url.searchParams.delete('via');
+          }
           link.href = url.toString();
         }
 
@@ -443,18 +446,21 @@ if (breadcrumbJsonLd) extraJsonLd.push(breadcrumbJsonLd);
       <script is:inline data-tolt-click>
         (function () {
           var params = new URLSearchParams(location.search);
-          var key = (params.get('ref') || params.get('via') || '').trim();
-          if (!/^[A-Za-z0-9._-]{1,255}$/.test(key) || /^clk_[A-Za-z0-9_-]{1,60}$/.test(params.get('wb_click') || '')) return;
+          function param(name) { return (params.get(name) || '').trim(); }
+          var key = ['ref', 'via'].map(param).find(function (value) { return /^[A-Za-z0-9._-]{1,255}$/.test(value); });
+          var toltClick = /^clk_[A-Za-z0-9_-]{1,60}$/;
+          if (!key || toltClick.test(param('wb_click')) || toltClick.test(param('dub_id'))) return;
           window.wbPartnerClick = fetch('https://api.warmbly.com/partner-click', {
             method: 'POST',
             credentials: 'omit',
             body: key,
           }).then(function (res) { return res.ok ? res.json() : null; }).then(function (data) {
             var click = data && data.clickId;
-            if (typeof click !== 'string' || !/^clk_[A-Za-z0-9_-]{1,60}$/.test(click)) return;
+            if (typeof click !== 'string' || !toltClick.test(click)) return;
             var now = new URLSearchParams(location.search);
             now.delete('ref');
             now.delete('via');
+            now.delete('dub_id');
             now.set('wb_click', click);
             history.replaceState(history.state, '', location.pathname + '?' + now.toString() + location.hash);
           }).catch(function () { /* Blocked or offline: keep the link key for the next page. */ })

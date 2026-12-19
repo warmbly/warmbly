@@ -1217,6 +1217,7 @@ var ExcludedTables = map[string]string{
 	"social_contact_state":             "Invitation, connection, reply and Open Profile state between campaign contacts and social accounts connected through this instance's GraphKit partner account; it rebuilds when the destination connects the accounts.",
 	"linkedin_imports":                 "Progress of background LinkedIn imports on this instance. The contacts they created travel with the contacts group.",
 	"organization_partner_referrals":   "Legacy partner attribution stays with the original instance.",
+	"organization_dub_clicks":          "Legacy click review belongs to the source instance's Dub program.",
 	"organization_tolt_referrals":      "The Tolt customer belongs to this instance's partner program.",
 	"organization_tolt_payments":       "Partner commissions stay with the original Stripe invoices.",
 	"partner_organizations":            "The link to the reseller that manages and bills the workspace names a partner, its keys and its billing on the source instance. An imported workspace is an ordinary one; the reseller links a workspace again through its own API.",

@@ -17,6 +17,13 @@ type PartnerReferral struct {
 	CreatedAt      time.Time
 }
 
+type PartnerErasure struct {
+	ExternalID    uuid.UUID
+	CustomerID    string
+	ClickID       string
+	NeedsCustomer bool
+}
+
 type PartnerPayment struct {
 	OrganizationID uuid.UUID
 	InvoiceID      string
@@ -28,11 +35,11 @@ type PartnerPayment struct {
 	Refunded       bool
 }
 
-var partnerClickIDPattern = regexp.MustCompile(`^clk_[A-Za-z0-9_-]{1,60}$`)
+var partnerClickIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func NormalizePartnerClickID(v string) string {
 	v = strings.TrimSpace(v)
-	if !partnerClickIDPattern.MatchString(v) {
+	if !partnerClickIDPattern.MatchString(v) || v == "clk_" {
 		return ""
 	}
 	return v
