@@ -977,7 +977,7 @@ func (w *WMail) imapBackfill(ctx context.Context, folders []models.Mailbox, stat
 			w.tracker.setFolder(key, models.SyncFolderCursor{Done: true})
 			continue
 		}
-		uids, err := client.SearchSince(since)
+		uids, err := client.SearchSince(since, cur.UID)
 		if err != nil {
 			return err
 		}

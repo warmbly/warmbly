@@ -37,7 +37,8 @@ type ImapConn interface {
 	// UIDVALIDITY, so the reconciliation can refuse to diff across a change.
 	SelectForSyncGen(mailbox string) (uint32, uint32, *errx.MailError)
 	FetchFlags(ctx context.Context, uidFrom uint32) (map[uint32]imap.FlagState, *errx.MailError)
-	SearchSince(since time.Time) ([]goimap.UID, *errx.MailError)
+	// SearchSince is the dated set, limited to UIDs below below unless it is zero.
+	SearchSince(since time.Time, below uint32) ([]goimap.UID, *errx.MailError)
 	FetchEnvelopes(ctx context.Context, uids []goimap.UID) ([]*imap.Fetched, *errx.MailError)
 	FetchBody(f *imap.Fetched) *errx.MailError
 
