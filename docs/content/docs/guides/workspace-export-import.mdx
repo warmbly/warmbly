@@ -157,7 +157,7 @@ Either way, an SMTP/IMAP mailbox keeps its [server certificate](./mailboxes.mdx#
 
 Webhook signing secrets follow the same rule, including the one an [OAuth app](../api/oauth.mdx#receiving-events-as-an-app-webhooks) signs its deliveries with. Without the option, rotate the app's webhook secret on the destination before relying on its deliveries.
 
-The [GraphKit email connection](./integrations.mdx#connect-warmbly-to-graphkit) stays with the instance that authorized it. Even with credentials included, its campaign and mailbox authorizations, two-way workspace and social credentials, event cursors, webhook and delivery history stay on the source. Each GraphKit vendor account keeps its automatic import preference and the IDs of disconnected mailboxes. Restore each account separately unless it is already linked on the destination. Connect the destination in GraphKit using its server URL, update any steps that use the old connection, then disconnect the source. Automatic imports cover new non-admin mailboxes created after the new link. Select earlier mailboxes explicitly.
+The [GraphKit email connection](./integrations.mdx#connect-warmbly-to-graphkit) stays with the instance that authorized it. Even with credentials included, its campaign and mailbox authorizations, two-way workspace and social credentials, event cursors, webhook and delivery history stay on the source. Before importing independent GraphKit mailbox accounts, upgrade the destination to a release that supports multiple GraphKit links. Each GraphKit vendor account keeps its automatic import preference and the IDs of disconnected mailboxes. Restore each account separately unless it is already linked on the destination. Connect the destination in GraphKit using its server URL, update any steps that use the old connection, then disconnect the source. Automatic imports cover new non-admin mailboxes created after the new link. Select earlier mailboxes explicitly.
 
 </Fold>
 
@@ -208,7 +208,7 @@ Some things belong to an instance rather than to a workspace, so they are not ap
 | Not imported | Why |
 |--------------|-----|
 | Billing history | Subscription, credits, and referral balances belong to the platform that was paid. The destination issues its own |
-| Partner referral | Which partner a workspace signed up through belongs to the source instance's partner program, and its commissions follow the subscription there |
+| Partner referral | The referral, Tolt customer ID and commission records stay with the original instance and its Stripe invoices |
 | Agency membership | The link to an [agency](./agencies.mdx), its plan, its shared send pool and its shared AI balance belong to the source instance, and the archive does not carry it. The workspace arrives outside any agency, and members the agency added arrive as ordinary members. The agency's brand, portal domain and [API keys](./agencies.mdx#api) stay with the agency; the workspace's own [brand](./white-label.mdx) and its logo travel |
 | Plan limit overrides | A capacity grant is a decision by one platform's operators, not a property the workspace carries |
 | Plan offers | They are granted by one platform's operators. The destination's operators decide their own, and the archive does not carry them at all |

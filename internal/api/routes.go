@@ -165,6 +165,10 @@ func Run(
 	// hostname interesting points here in public DNS.
 	r.GET("/tls/authorize", h.AuthorizeTLSDomain)
 
+	if h.PartnerProgram != nil {
+		r.POST("/partner-click", m.PublicIPRateLimitMiddleware(), h.PartnerClick)
+	}
+
 	// PostHog reverse proxy. Content blockers drop requests to posthog.com, so
 	// the frontends are pointed here and this forwards them. Public by
 	// necessity: it serves the browser before anyone has signed in. Only

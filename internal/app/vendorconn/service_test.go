@@ -124,9 +124,9 @@ func (m *memVendors) Get(_ context.Context, org, id uuid.UUID) (*models.VendorCo
 	}
 	return nil, nil
 }
-func (m *memVendors) Delete(_ context.Context, org, id uuid.UUID) (bool, error) {
-	if c, ok := m.conns[id]; ok && c.OrganizationID == org {
-		delete(m.conns, id)
+func (m *memVendors) Delete(_ context.Context, conn *models.VendorConnection) (bool, error) {
+	if c, ok := m.conns[conn.ID]; ok && c.OrganizationID == conn.OrganizationID && (!c.GraphKitAccount || c.UpdatedAt.Equal(conn.UpdatedAt)) {
+		delete(m.conns, conn.ID)
 		return true, nil
 	}
 	return false, nil

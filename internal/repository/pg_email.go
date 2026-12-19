@@ -2356,7 +2356,7 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 	if vendorID != nil && sourceID != "" {
 		const exclude = `INSERT INTO graphkit_auto_add_exclusions (connection_id, vendor_mailbox_id)
 			SELECT id, $3 FROM mailbox_vendor_connections
-			WHERE organization_id = $1 AND id = $2 AND mailbox_vendor_name(vendor) = 'graphkit'
+			WHERE organization_id = $1 AND id = $2 AND vendor = 'graphkit'
 			FOR NO KEY UPDATE
 			ON CONFLICT DO NOTHING`
 		if _, err := tx.Exec(ctx, exclude, orgID, *vendorID, sourceID); err != nil {

@@ -209,7 +209,7 @@ type VendorConnectionRepository interface {
 	List(ctx context.Context, orgID uuid.UUID) ([]models.VendorConnection, error)
 	// Get returns the connection with its sealed credentials.
 	Get(ctx context.Context, orgID, id uuid.UUID) (*models.VendorConnection, error)
-	Delete(ctx context.Context, orgID, id uuid.UUID) (bool, error)
+	Delete(ctx context.Context, c *models.VendorConnection) (bool, error)
 	// Update replaces the label and, when sealed is not empty, the credentials.
 	Update(ctx context.Context, orgID, id uuid.UUID, label, sealed string) (bool, error)
 	// SetAutoAdd turns importing a connection's new mailboxes as they appear on or off.
@@ -391,8 +391,10 @@ func (r *vendorConnectionRepository) Get(ctx context.Context, orgID, id uuid.UUI
 	return &c, nil
 }
 
-func (r *vendorConnectionRepository) Delete(ctx context.Context, orgID, id uuid.UUID) (bool, error) {
-	tag, err := r.DB.Exec(ctx, `DELETE FROM mailbox_vendor_connections WHERE organization_id = $1 AND id = $2`, orgID, id)
+func (r *vendorConnectionRepository) Delete(ctx context.Context, c *models.VendorConnection) (bool, error) {
+	// A new consent can complete while the previous grant is being revoked.
+	tag, err := r.DB.Exec(ctx, `DELETE FROM mailbox_vendor_connections WHERE organization_id = $1 AND id = $2
+		AND (vendor <> 'graphkit_account' OR updated_at = $3)`, c.OrganizationID, c.ID, c.UpdatedAt)
 	if err != nil {
 		db.CaptureError(err, "delete mailbox_vendor_connections", nil, "exec")
 		return false, err

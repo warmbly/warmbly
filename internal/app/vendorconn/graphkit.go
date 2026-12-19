@@ -346,6 +346,9 @@ func (s *Service) unlinkGraphKit(ctx context.Context, c *models.VendorConnection
 		}
 	}
 	if !s.graphKitAvailable() {
+		if c.GraphKitAccount {
+			return errGraphKitUnavailable
+		}
 		return nil
 	}
 	client, err := s.linkedClient(ctx, c)

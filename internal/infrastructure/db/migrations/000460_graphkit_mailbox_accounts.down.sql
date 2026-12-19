@@ -4,6 +4,8 @@ DO $$ BEGIN
         RAISE EXCEPTION 'Independent GraphKit links require the expanded mailbox vendor schema';
     END IF;
 END $$;
+DROP TRIGGER remember_graphkit_account_disconnect ON public.email_accounts;
+DROP FUNCTION public.remember_graphkit_account_disconnect();
 ALTER TABLE public.mailbox_vendor_connections
     ADD CONSTRAINT mailbox_vendor_connections_vendor_check CHECK (
         vendor IN ('inboxkit', 'zapmail', 'mailforge', 'infraforge', 'maildoso', 'cheapinboxes', 'scaledmail', 'graphkit')
