@@ -117,7 +117,7 @@ type Service interface {
 	// (ai_step / ai_switch) use. Both may be nil (AI steps then fail with a clear
 	// "not available" error); the provider is nil when no AI_PROVIDER is
 	// configured.
-	SetAI(p generation.Provider, c credits.CreditService)
+	SetAI(p generation.Provider, c credits.CreditService, orgs generation.WorkspaceReader)
 	// SetAISearch wires the optional web-search backend an ai-mode AI switch may
 	// use to look up the event's company. Nil leaves web search unavailable (the
 	// node runs without it). Mirrors tasks.Service.SetAISearch.
@@ -275,6 +275,7 @@ type service struct {
 	native     NativeActions
 	publisher  *pubsub.StreamingPublisher
 	aiProvider generation.Provider
+	aiOrgs     generation.WorkspaceReader
 	credits    credits.CreditService
 	aiSearch   generation.SearchClient
 	salesforce SalesforceBridge
@@ -304,7 +305,8 @@ func NewService(repo repository.IntegrationRepository, cipherSvc cipher.CipherSe
 func (s *service) SetNativeActions(n NativeActions)          { s.native = n }
 func (s *service) SetPublisher(p *pubsub.StreamingPublisher) { s.publisher = p }
 func (s *service) SetEvents(e EventDispatcher)               { s.events = e }
-func (s *service) SetAI(p generation.Provider, c credits.CreditService) {
+func (s *service) SetAI(p generation.Provider, c credits.CreditService, orgs generation.WorkspaceReader) {
+	s.aiOrgs = orgs
 	s.aiProvider = p
 	s.credits = c
 }

@@ -541,6 +541,12 @@ Auth: Session only (not available to API keys).
 }
 ```
 
+### Update send preferences
+
+`PUT /auth/me/send-preferences`
+
+This session-only endpoint returns the updated preferences. Send `undo_send_seconds` (an integer from 5 to 120) and optionally `draft_on_empty_reply` (boolean, initially `false`). Omit the latter to keep the current shortcut behaviour. When enabled, **Ctrl+J** or **⌘J** in an empty reply starts an AI draft for review.
+
 ### Complete onboarding
 
 `PATCH /auth/me/onboarding`
@@ -1316,7 +1322,7 @@ Auth: Session only (not available to API keys).
 
 `PATCH /organization/current`
 
-Updates the current organization (name, slug, timezone, presence privacy toggles). A presence privacy change re-gates connected sockets live.
+Updates workspace identity, timezone, AI preferences and presence privacy. A presence privacy change re-gates connected sockets live.
 
 Auth: Session only (not available to API keys). **Org permission** `manage_settings`.
 
@@ -1328,6 +1334,9 @@ Auth: Session only (not available to API keys). **Org permission** `manage_setti
 | `slug` | string | no | New workspace slug. |
 | `presence_show_online` | boolean | no | When false the realtime service tracks no member (nobody appears online). |
 | `presence_show_activity` | boolean | no | When false online is still shown but viewing/editing detail is stripped. |
+| `ai_language` | string | no | Default language for AI writing. Use a supported mail language code such as `fr`. An empty string restores automatic selection. |
+| `inbox_agent_enabled` | boolean | no | Turn on suggested replies for human review. Defaults to `false`. |
+| `inbox_agent_all_replies` | boolean | no | Include replies in other conversations a workspace mailbox started. Requires the agent to be enabled to draft. Defaults to `false`. |
 | `timezone` | string | no | Workspace timezone, an IANA name. New campaigns default to it and mailboxes with no timezone of their own read their hours in it. Send an empty string to clear it, after which those fall back to UTC. |
 
 ```json

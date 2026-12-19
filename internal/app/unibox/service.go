@@ -14,7 +14,12 @@ import (
 	"github.com/warmbly/warmbly/internal/tasksched"
 )
 
+type EventPublisher interface {
+	EmitCampaignEvent(context.Context, uuid.UUID, models.WebhookEventType, map[string]any)
+}
+
 type UniboxService interface {
+	WireEvents(EventPublisher)
 	Search(
 		ctx context.Context,
 		orgID uuid.UUID,
@@ -116,6 +121,7 @@ type uniboxService struct {
 	// providers. Optional: without it the unibox still works and only
 	// Warmbly's own copy changes.
 	publisher events.Publisher
+	events    EventPublisher
 	// overview shares one overview computation per organization between concurrent readers.
 	overview *overviewCache
 }
@@ -126,6 +132,10 @@ type uniboxService struct {
 // unibox.
 func (s *uniboxService) WireProviderRelay(p events.Publisher) {
 	s.publisher = p
+}
+
+func (s *uniboxService) WireEvents(p EventPublisher) {
+	s.events = p
 }
 
 func NewService(

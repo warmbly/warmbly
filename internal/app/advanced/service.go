@@ -1,6 +1,7 @@
 package advanced
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,7 +47,7 @@ type Service interface {
 	// ProcessSocialReply runs an inbound social message through the reply path.
 	ProcessSocialReply(ctx context.Context, in models.SocialReply) *errx.Error
 	GetOrganizationSettings(ctx context.Context, organizationID uuid.UUID) (*models.AdvancedOutreachSettings, *errx.Error)
-	UpdateOrganizationSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, settings *models.AdvancedOutreachSettings) *errx.Error
+	UpdateOrganizationSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, patch map[string]any) *errx.Error
 
 	GetCampaignSettings(ctx context.Context, campaignID uuid.UUID) (*models.CampaignAdvancedSettings, *errx.Error)
 	// EffectiveSettings is the org settings with the campaign's overrides
@@ -304,25 +305,31 @@ func (s *service) GetOrganizationSettings(ctx context.Context, organizationID uu
 	return settings, nil
 }
 
-func (s *service) UpdateOrganizationSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, settings *models.AdvancedOutreachSettings) *errx.Error {
-	if settings == nil {
+func (s *service) UpdateOrganizationSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, patch map[string]any) *errx.Error {
+	if patch == nil {
 		return errx.New(errx.BadRequest, "settings are required")
 	}
-	settings.Normalize()
-	if err := settings.Validate(); err != nil {
-		return errx.NewWithIdentifier(errx.BadRequest, "invalid_setting", err.Error())
+	for key, block := range patch {
+		if _, ok := block.(map[string]any); !ok && key != "custom" {
+			return errx.New(errx.BadRequest, "Each settings block must be a JSON object.")
+		}
 	}
-	var saved []models.InboxTagQuestion
-	if current, err := s.repo.GetOutreachSettings(ctx, organizationID); err == nil && current != nil {
-		saved = current.InboxTagging.Questions
-	}
-	if err := inboxtag.ValidateQuestions(settings.InboxTagging.Questions, saved); err != nil {
-		return errx.NewWithIdentifier(errx.BadRequest, "invalid_setting", err.Error())
-	}
-	if err := s.repo.UpsertOutreachSettings(ctx, organizationID, updatedBy, settings); err != nil {
-		return toErrx(err)
-	}
-	return nil
+	err := s.repo.EditOutreachSettings(ctx, organizationID, updatedBy, func(current *models.AdvancedOutreachSettings) error {
+		settings, err := mergeSettingsMap(current, patch)
+		if err != nil {
+			return err
+		}
+		settings.Normalize()
+		if err := settings.Validate(); err != nil {
+			return errx.NewWithIdentifier(errx.BadRequest, "invalid_setting", err.Error())
+		}
+		if err := inboxtag.ValidateQuestions(settings.InboxTagging.Questions, current.InboxTagging.Questions); err != nil {
+			return errx.NewWithIdentifier(errx.BadRequest, "invalid_setting", err.Error())
+		}
+		*current = *settings
+		return nil
+	})
+	return toErrx(err)
 }
 
 func (s *service) GetCampaignSettings(ctx context.Context, campaignID uuid.UUID) (*models.CampaignAdvancedSettings, *errx.Error) {
@@ -486,52 +493,61 @@ func mergeSettings(base, override *models.AdvancedOutreachSettings) (*models.Adv
 		return &copy, nil
 	}
 
-	baseRaw, err := json.Marshal(base)
-	if err != nil {
-		return nil, err
-	}
 	overrideRaw, err := json.Marshal(override)
 	if err != nil {
 		return nil, err
 	}
 
-	var baseMap map[string]interface{}
 	var overrideMap map[string]interface{}
-	if err := json.Unmarshal(baseRaw, &baseMap); err != nil {
-		return nil, err
-	}
 	if err := json.Unmarshal(overrideRaw, &overrideMap); err != nil {
 		return nil, err
 	}
-	mergedMap := mergeMap(baseMap, overrideMap)
-	outRaw, err := json.Marshal(mergedMap)
+	return mergeSettingsMap(base, overrideMap)
+}
+
+func mergeSettingsMap(base *models.AdvancedOutreachSettings, overrideMap map[string]any) (*models.AdvancedOutreachSettings, error) {
+	baseRaw, err := json.Marshal(base)
+	if err != nil {
+		return nil, err
+	}
+	var baseMap map[string]any
+	if err := json.Unmarshal(baseRaw, &baseMap); err != nil {
+		return nil, err
+	}
+	if err := mergeSettingsFields(baseMap, overrideMap, ""); err != nil {
+		return nil, err
+	}
+	outRaw, err := json.Marshal(baseMap)
 	if err != nil {
 		return nil, err
 	}
 	var out models.AdvancedOutreachSettings
-	if err := json.Unmarshal(outRaw, &out); err != nil {
+	if err := errx.DecodeStrictJSON(bytes.NewReader(outRaw), &out, "The settings object contains an unknown field. Check the names returned by GET /outreach/settings."); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func mergeMap(base, override map[string]interface{}) map[string]interface{} {
-	out := make(map[string]interface{}, len(base))
-	for k, v := range base {
-		out[k] = v
-	}
-	for k, ov := range override {
-		if ovm, ok := ov.(map[string]interface{}); ok {
-			if bv, exists := out[k]; exists {
-				if bvm, ok := bv.(map[string]interface{}); ok {
-					out[k] = mergeMap(bvm, ovm)
-					continue
-				}
+func mergeSettingsFields(dst, changes map[string]any, prefix string) *errx.Error {
+	for key, value := range changes {
+		// JSON null otherwise decodes to false, zero or "" for scalar settings.
+		// Lists can be nil in older responses, and custom holds arbitrary JSON.
+		if value == nil && !strings.HasPrefix(prefix, "custom.") {
+			switch dst[key].(type) {
+			case bool, float64, string:
+				return errx.New(errx.BadRequest, "The setting "+prefix+key+" cannot be null.")
 			}
 		}
-		out[k] = ov
+		current, object := dst[key].(map[string]any)
+		if patch, ok := value.(map[string]any); ok && object {
+			if err := mergeSettingsFields(current, patch, prefix+key+"."); err != nil {
+				return err
+			}
+			continue
+		}
+		dst[key] = value
 	}
-	return out
+	return nil
 }
 
 func (s *service) ShouldSuppressRecipient(ctx context.Context, organizationID uuid.UUID, recipient string) (bool, string, *errx.Error) {
@@ -1742,35 +1758,6 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 			if s.realtime != nil && account.OrganizationID != nil {
 				s.realtime.PublishEmailReplied(ctx, account.OrganizationID.String(), account.UserID, cID.String(), ctID.String(), sender, sID.String())
 			}
-
-			// Inbox agent (M10): best-effort, paid + opt-in checked inside. Drafts a
-			// suggested reply for this human reply, awaiting human approval in the
-			// unibox. Self-detaches, so it never blocks reply ingest.
-			if s.inboxAgent != nil && account.OrganizationID != nil {
-				ownerID, _ := uuid.Parse(account.UserID)
-				// An answer from a shared reply inbox leaves from the mailbox
-				// the contact wrote to, as the composer's does.
-				draftFrom := emailAccountID
-				if viaReplyTo && senderAccountID != nil {
-					draftFrom = *senderAccountID
-				}
-				s.inboxAgent.DraftForReply(ctx, models.InboxAgentReply{
-					OrganizationID:  *account.OrganizationID,
-					EmailAccountID:  draftFrom,
-					OwnerUserID:     ownerID,
-					SourceMessageID: msg.ID,
-					ThreadID:        msg.ThreadID,
-					Counterpart:     sender,
-					Subject:         msg.Subject,
-					Snippet:         msg.Snippet,
-					BodyText:        msg.BodyText,
-					InReplyTo:       msg.MessageID,
-					ContactID:       ctID,
-					CampaignID:      cID,
-					IntentClass:     replyResult.Class,
-					Confidence:      replyResult.Confidence,
-				})
-			}
 		}
 
 		// INSTANT reply trigger: if the contact's CURRENT step has a reply_* intent
@@ -1785,10 +1772,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		s.fireInstantActions(ctx, cID, ctID, sID, "reply")
 	}
 
-	// Everything above is detection, and a reply is a reply whatever the
-	// workspace automates on it. The switch governs only what follows:
-	// intents, holds, pauses, opt-outs, CRM tasks and the fan-out.
-	if !settings.ReplyIntent.Enabled {
+	if !settings.ReplyIntent.Enabled && s.inboxAgent == nil {
 		return nil
 	}
 
@@ -1818,17 +1802,39 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		replyClaimToken = claimToken
 	}
 
-	// The recorded intent is the classifier's verdict, so a webhook, the
-	// timeline and a CRM task agree with the campaign's reply counts; the
-	// workspace's keyword lists decide only a reply nothing else decided.
-	intent, confidence, decided := verdictIntent(verdict)
-	if !decided {
-		intent, confidence = classifyReply(text, settings.ReplyIntent)
-	}
 	if !replyClaimCompleted {
 		if err := s.campaignProgressRepo.CompleteIncomingReply(ctx, emailAccountID, msg.ID, replyClaimToken); err != nil {
 			return toErrx(err)
 		}
+	}
+
+	// Drafting shares the durable reply claim and runs independently of reply automations.
+	if s.inboxAgent != nil && !replyclassify.IsAutomated(verdict.Class) {
+		ownerID, _ := uuid.Parse(account.UserID)
+		draft := models.InboxAgentReply{
+			OrganizationID: *account.OrganizationID, EmailAccountID: emailAccountID,
+			OwnerUserID: ownerID, SourceMessageID: msg.ID, ThreadID: msg.ThreadID,
+			Counterpart: sender, Subject: msg.Subject, Snippet: msg.Snippet, BodyText: msg.BodyText,
+			InReplyTo: msg.MessageID, IntentClass: verdict.Class, Confidence: verdict.Confidence,
+		}
+		if contactID != nil {
+			draft.ContactID = *contactID
+		}
+		if campaignID != nil && contactID != nil && sequenceID != nil {
+			draft.CampaignID = *campaignID
+			if viaReplyTo && senderAccountID != nil {
+				draft.EmailAccountID = *senderAccountID
+			}
+		}
+		s.inboxAgent.DraftForReply(ctx, draft)
+	}
+
+	if !settings.ReplyIntent.Enabled {
+		return nil
+	}
+	intent, confidence, decided := verdictIntent(verdict)
+	if !decided {
+		intent, confidence = classifyReply(text, settings.ReplyIntent)
 	}
 
 	var held *time.Time

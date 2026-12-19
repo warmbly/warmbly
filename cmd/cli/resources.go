@@ -49,11 +49,12 @@ type argSpec struct {
 // flagSpec is one flag. Query flags become query parameters; the rest become
 // body fields, so `campaign create --name X` needs no JSON.
 type flagSpec struct {
-	Name  string
-	Short string
-	Help  string
-	Kind  flagKind
-	Query bool
+	Name      string
+	Short     string
+	Help      string
+	Kind      flagKind
+	Query     bool
+	DefaultOn bool
 	// Key overrides the body field or query parameter name, which otherwise
 	// is the flag name with dashes turned into underscores.
 	Key string
@@ -185,7 +186,7 @@ func buildEndpoint(f *Factory, resourceName string, e endpoint) *cobra.Command {
 		case flagFloat:
 			floats[fl.Name] = cmd.Flags().Float64P(fl.Name, fl.Short, 0, fl.Help)
 		case flagBool:
-			bools[fl.Name] = cmd.Flags().BoolP(fl.Name, fl.Short, false, fl.Help)
+			bools[fl.Name] = cmd.Flags().BoolP(fl.Name, fl.Short, fl.DefaultOn, fl.Help)
 		case flagStrings:
 			slices[fl.Name] = cmd.Flags().StringSliceP(fl.Name, fl.Short, nil, fl.Help)
 		default:
@@ -223,7 +224,7 @@ func buildEndpoint(f *Factory, resourceName string, e endpoint) *cobra.Command {
 		query := url.Values{}
 		body := map[string]any{}
 		for _, fl := range e.Flag {
-			if !c.Flags().Changed(fl.Name) {
+			if !c.Flags().Changed(fl.Name) && !fl.DefaultOn {
 				continue
 			}
 			var value any

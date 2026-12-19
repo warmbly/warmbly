@@ -1779,11 +1779,14 @@ A bare array of `Sequence` objects (no envelope).
 
 `POST /campaigns/:id/steps`
 
-Append a new sequence step to the campaign. **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_campaigns`.
+Create a new sequence step. **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_campaigns`.
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
 | `id` | path | uuid | Campaign id. |
+| `link` | query | boolean | `true` appends to a linear sequence and connects the previous step. Defaults to `false` for direct API calls. The [CLI](../cli.mdx) passes `true` unless you give it `--link=false`. |
+
+With `link=true`, creating the step and connecting it happen in one transaction. The first step needs no predecessor. An active campaign, an explicit stop, a branch or disconnected steps return `409` without inserting a step. Pause an active campaign before appending. For a branching sequence, create a detached step and connect it in the editor.
 
 ### Request body
 

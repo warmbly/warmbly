@@ -206,11 +206,11 @@ func (*syncTruthLookup) UpdatePendingEmail(context.Context, uuid.UUID, uuid.UUID
 	return false, nil
 }
 
-func (r *syncTruthLookup) UpdateEntry(_ context.Context, _, _, _ uuid.UUID, update *repository.UpdateUniboxEntry) error {
+func (r *syncTruthLookup) UpdateEntry(_ context.Context, _, _, _ uuid.UUID, update *repository.UpdateUniboxEntry) (*models.UniboxThreadRef, error) {
 	if update.Seen != nil {
 		r.message.Seen = *update.Seen
 	}
-	return nil
+	return nil, nil
 }
 
 type syncTruthOutbox struct {

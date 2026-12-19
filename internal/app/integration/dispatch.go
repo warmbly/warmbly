@@ -301,6 +301,8 @@ func renderEventMessage(sub models.IntegrationEventSubscription, data map[string
 	m := eventMessage{Email: email, Subject: subject}
 
 	switch eventType {
+	case models.WebhookEventThreadArchived:
+		m.Title = "Conversation archived"
 	case models.WebhookEventCampaignReplyReceived:
 		m.Title = "📨 New reply"
 		// The inbox-tagging labels, when present, are what the inbox shows.

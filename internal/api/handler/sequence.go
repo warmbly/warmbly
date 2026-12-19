@@ -37,12 +37,21 @@ func (h *Handler) CreateSequence(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.SequenceService.Create(c.Request.Context(), orgID.String(), id)
+	var resp *models.Sequence
+	var err *errx.Error
+	switch c.DefaultQuery("link", "false") {
+	case "true":
+		resp, err = h.SequenceService.Append(c.Request.Context(), orgID.String(), id, &data)
+	case "false":
+		resp, err = h.SequenceService.Create(c.Request.Context(), orgID.String(), id)
+	default:
+		err = errx.New(errx.BadRequest, "link must be true or false.")
+	}
 	if err != nil {
 		errx.Handle(c, err)
 		return
 	}
-	if data != (models.UpdateSequence{}) {
+	if c.Query("link") != "true" && data != (models.UpdateSequence{}) {
 		updated, uerr := h.SequenceService.Update(c.Request.Context(), orgID.String(), id, resp.ID.String(), &data)
 		if uerr != nil {
 			// A refused body leaves no blank step behind.

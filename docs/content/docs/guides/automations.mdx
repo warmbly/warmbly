@@ -101,6 +101,7 @@ Triggers, conditions, and actions only take effect after **Save**. **Test** save
 | Trigger | Fires when |
 | --- | --- |
 | Reply received | A contact replies to a campaign email |
+| Conversation archived | A conversation is archived in Unibox or through a mailbox sync |
 | Contact created | A new contact is added by hand, through the API, by a form or by an automation (bulk file imports and sheet syncs stay quiet, see below) |
 | Form submitted | A hosted [form](./forms.mdx) receives a submission |
 | Meeting booked / rescheduled / canceled | A Calendly or Cal.com meeting changes |
@@ -112,6 +113,8 @@ Triggers, conditions, and actions only take effect after **Save**. **Test** save
 | Campaign action | A campaign sequence reaches a "Run automation" step |
 
 Each trigger carries its own event data (a reply carries contact email, reply intent, classifier confidence, and the inbox tagging verdict when tagging is on). Those are the values your conditions test and your action text inserts. Full per-trigger variable list: [Personalization & expressions](./expressions.mdx).
+
+**Conversation archived** fires once per conversation in a bulk archive. Filing an individual message while another message in the thread is still in Inbox keeps the conversation open. You can use `thread_id`, `email_account_id` and `folder` in the flow.
 
 **Campaign action** never fires by itself; it runs only from a campaign step, still evaluating your conditions.
 

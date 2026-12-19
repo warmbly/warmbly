@@ -491,6 +491,12 @@ func sampleEventData(triggerEvent string) map[string]any {
 		"company":       "Example Inc",
 	}
 	switch triggerEvent {
+	case "thread.archived":
+		return map[string]any{
+			"thread_id":        "example-thread",
+			"email_account_id": "00000000-0000-0000-0000-000000000003",
+			"folder":           models.FolderArchive,
+		}
 	case "campaign.reply_received":
 		base["intent"] = "positive"
 		base["confidence"] = 0.92

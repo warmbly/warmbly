@@ -274,7 +274,9 @@ Run `warmbly <command> --help` for the flags, and `warmbly <command> <subcommand
 ```bash
 # Create a campaign, add a step, check it, start it
 warmbly campaign create --name "Q3 outbound" --daily-limit 40
+# Each step links to the previous one in a linear sequence.
 warmbly campaign add-step CAMPAIGN_ID --subject "Quick question" --wait-after 0
+# Use --link=false only for a separate branch you will connect in the editor.
 warmbly campaign preflight CAMPAIGN_ID
 warmbly campaign start CAMPAIGN_ID
 
@@ -298,7 +300,12 @@ warmbly campaign set-lead-cc CAMPAIGN_ID CONTACT_ID --cc COLLEAGUE_ID
 
 # The inbox
 warmbly inbox list --unseen --limit 20
+warmbly inbox list --waiting-on-me
 warmbly inbox thread --email-id EMAIL_ID
+warmbly inbox set-labels --input '{"thread_id":"THREAD_ID","category_ids":["LABEL_ID"]}'
+
+# Change one workspace option. Other fields keep their saved values.
+warmbly settings edit --input '{"settings":{"inbox_tagging":{"hold_on_not_now":true}}}'
 
 # Contacts in and out
 warmbly contact create --email jane@example.com --first-name Jane --company Acme

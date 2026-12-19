@@ -36,7 +36,7 @@ type UpdateUniboxEntry struct {
 
 type UniboxRepository interface {
 	CreateEntry(ctx context.Context, userID uuid.UUID, e *models.EmailMessageStoreData) error
-	UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) error
+	UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) (*models.UniboxThreadRef, error)
 	GetIncoming(ctx context.Context, userID uuid.UUID, limit int, cursor string) (*models.MailSearchResult, error)
 	GetByID(ctx context.Context, userID, id uuid.UUID) (*models.EmailMessageStoreData, error)
 	GetForSync(ctx context.Context, userID, emailID, id uuid.UUID) (*models.EmailMessageStoreData, error)
@@ -67,13 +67,9 @@ type UniboxRepository interface {
 	// MarkSeenByFolder flips the read state of every message in one canonical
 	// folder for the whole workspace (the sidebar's "mark all as read").
 	MarkSeenByFolder(ctx context.Context, orgID uuid.UUID, folder string, seen bool) ([]uuid.UUID, error)
-	// MoveToFolderBulk re-files the given messages into one canonical folder,
-	// org-scoped like MarkSeenBulk, and returns every row it matched.
-	MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID, folder string) ([]models.FiledMessage, error)
-	// MoveThreadsToFolder files whole conversations. Filing part of one leaves
-	// it in the view it was filed out of, which reads as the action having
-	// done nothing.
-	MoveThreadsToFolder(ctx context.Context, orgID uuid.UUID, threadIDs []string, folder string) ([]models.FiledMessage, error)
+	// MoveToFolderBulk files both message and conversation selections in one transaction.
+	MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, []models.UniboxThreadRef, error)
+	ClearTasksForReply(ctx context.Context, taskID uuid.UUID, sentAt time.Time) (*models.UniboxThreadRef, error)
 	// FolderRelayTargets resolves filed messages for the folder relay: only
 	// mailboxes with a worker and relay_folder_moves on, and never a warmup
 	// receipt, whose removal the warmup ladder would read as tampering.
@@ -194,7 +190,7 @@ var mailFieldsFull = []string{
 
 var mailFieldsPreview = []string{
 	"id", "email_id", "thread_id", "from_addr", "to_addr",
-	"subject", "snippet", "internal_date", "seen",
+	"subject", "snippet", "internal_date", "seen", "ai_draft_skip_reason",
 }
 
 // Folders a view never shows unless it names one. Junk is junk; archive is
@@ -252,6 +248,18 @@ func ownAddressSQL(arrayExpr, orgArg string) string {
 			)`, arrayExpr, bareAddrSQL("own.addr"), orgArg)
 }
 
+// Include a mailbox's configured From identity when checking who owes a reply.
+func workspaceSenderSQL(arrayExpr, orgArg string) string {
+	return fmt.Sprintf(`EXISTS (
+		SELECT 1 FROM unnest(%s) AS sender(addr)
+		WHERE %s IN (
+			SELECT lower(email) FROM email_accounts WHERE organization_id = %[3]s
+			UNION ALL
+			SELECT lower(send_as_email) FROM email_accounts WHERE organization_id = %[3]s AND send_as_email <> ''
+		)
+	)`, arrayExpr, bareAddrSQL("sender.addr"), orgArg)
+}
+
 // CreateEntry stores a synced message. A mailbox's copy of a forward it sent
 // from Unibox is filed into the conversation it was forwarded from, and e
 // carries the thread it was stored under.
@@ -284,6 +292,15 @@ func (r *uniboxRepository) CreateEntry(ctx context.Context, userID uuid.UUID, e 
 		ON CONFLICT (id) DO NOTHING
 		RETURNING thread_id
 	`
+	folder := models.NormalizeFolder(e.Folder, e.Flags)
+	if folder == models.FolderSent {
+		query = `WITH inserted AS (` + query + `, email_id, internal_date, filed_forward), sent AS (
+			SELECT ea.organization_id, i.thread_id, i.internal_date AS sent_at
+			FROM inserted i JOIN email_accounts ea ON ea.id = i.email_id
+			WHERE NOT i.filed_forward AND i.thread_id <> ''
+		), cleared AS (` + clearSentTasksSQL + `)
+		SELECT thread_id FROM inserted`
+	}
 
 	// The array columns are NOT NULL. A nil Go slice binds as SQL NULL, so a
 	// message with no In-Reply-To (any thread root) would fail the insert.
@@ -297,7 +314,7 @@ func (r *uniboxRepository) CreateEntry(ctx context.Context, userID uuid.UUID, e 
 		e.Snippet, e.Seen, e.CreatedAt, e.UpdatedAt, e.BodyText,
 		// $28 is both columns: a message starts out where the provider put it,
 		// and only diverges once someone files it in Warmbly.
-		models.NormalizeFolder(e.Folder, e.Flags),
+		folder,
 	).Scan(&threadID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Already stored: the conflict leaves the row as it was.
@@ -374,7 +391,7 @@ func textArray(v []string) []string {
 	return v
 }
 
-func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) error {
+func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) (*models.UniboxThreadRef, error) {
 	setClauses := []string{"updated_at = NOW()"}
 	args := []any{userID, id}
 	argPos := 3
@@ -426,17 +443,50 @@ func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id 
 	}
 
 	if argPos == 3 {
-		return nil // nothing to update
+		return nil, nil
 	}
 
 	query := fmt.Sprintf(`
 		UPDATE unibox_emails
 		SET %s
-		WHERE user_id = $1 AND id = $2
-	`, strings.Join(setClauses, ", "))
+		WHERE user_id = $1 AND id = $2 AND email_id = $%d
+	`, strings.Join(setClauses, ", "), argPos)
+	args = append(args, emailID)
+	if e.Folder == nil || *e.Folder != models.FolderArchive {
+		_, err := r.db.Exec(ctx, query, args...)
+		return nil, err
+	}
 
-	_, err := r.db.Exec(ctx, query, args...)
-	return err
+	// A provider move can race the relay of a local archive. Serialize on the
+	// same row as a local filing and only publish a real folder transition.
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var previous string
+	err = tx.QueryRow(ctx, `SELECT folder FROM unibox_emails
+		WHERE user_id = $1 AND email_id = $2 AND id = $3 FOR UPDATE`, userID, emailID, id).Scan(&previous)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, query, args...); err != nil {
+		return nil, err
+	}
+	var archived *models.UniboxThreadRef
+	if previous != models.FolderArchive {
+		threads, err := clearArchivedTasks(ctx, tx, []uuid.UUID{id})
+		if err != nil {
+			return nil, err
+		}
+		if len(threads) > 0 {
+			archived = &threads[0]
+		}
+	}
+	return archived, tx.Commit(ctx)
 }
 
 func (r *uniboxRepository) GetIncoming(ctx context.Context, userID uuid.UUID, limit int, cursor string) (*models.MailSearchResult, error) {
@@ -642,6 +692,13 @@ func (r *uniboxRepository) GetByThreadWithin(ctx context.Context, orgID, emailID
 	return res, nil
 }
 
+// Task Message-IDs can be stored with or without the enclosing angle brackets.
+const replyParentIDsSQL = `ARRAY(
+	SELECT v FROM unnest(ue.in_reply_to) AS parent(raw),
+	LATERAL (VALUES (btrim(parent.raw, '<> ')), ('<' || btrim(parent.raw, '<> ') || '>')) AS form(v)
+	WHERE btrim(parent.raw, '<> ') <> ''
+)`
+
 // annotateAnsweredMailboxes marks each message that replies to a send from
 // another workspace mailbox with that mailbox, read from the task whose
 // Message-ID its In-Reply-To names.
@@ -662,12 +719,7 @@ func (r *uniboxRepository) annotateAnsweredMailboxes(ctx context.Context, orgID 
 			JOIN email_accounts sender ON sender.id = t.email_account_id AND sender.organization_id = $1
 			WHERE t.task_type <> 'warmup'
 			  AND t.email_account_id <> ue.email_id
-			  AND t.message_id = ANY(ARRAY(
-			        SELECT v
-			        FROM unnest(ue.in_reply_to) AS parent(raw),
-			             LATERAL (VALUES (btrim(parent.raw, '<> ')), ('<' || btrim(parent.raw, '<> ') || '>')) AS form(v)
-			        WHERE btrim(parent.raw, '<> ') <> ''
-			  ))
+			  AND t.message_id = ANY(` + replyParentIDsSQL + `)
 			ORDER BY t.created_at DESC
 			LIMIT 1
 		) answered
@@ -769,13 +821,16 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 	argPos := 2
 
 	inner := fmt.Sprintf(`
-		SELECT %s, ue.automated
+		SELECT %s, ue.automated, ue.folder
 		FROM unibox_emails ue
 		WHERE ue.email_id = ANY(ARRAY(SELECT id FROM email_accounts WHERE organization_id = $1))`, strings.Join(previewCols, ", "))
 
 	// Folder scoping. nil = every working folder; IncludeArchived widens that
 	// to everything except junk, which is what "All mail" means.
 	switch {
+	case params.WaitingOnMe:
+		// Keep sent messages until the latest row has been chosen for each thread.
+		inner += " AND ue.folder IN ('inbox', 'sent') AND NOT ue.filed_forward"
 	case params.Folder != nil:
 		inner += fmt.Sprintf(` AND ue.folder = $%d`, argPos)
 		args = append(args, *params.Folder)
@@ -807,16 +862,26 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 			)`
 	}
 
+	// Date filters on this view apply to the latest message. An older date
+	// range must never hide a more recent answer and revive a completed task.
+	window, dateColumn := "", "ue.internal_date"
+	if params.WaitingOnMe {
+		dateColumn = "b.internal_date"
+	}
 	if params.Since != nil {
-		inner += fmt.Sprintf(` AND ue.internal_date >= $%d`, argPos)
+		window += fmt.Sprintf(` AND %s >= $%d`, dateColumn, argPos)
 		args = append(args, *params.Since)
 		argPos++
 	}
 
 	if params.Before != nil {
-		inner += fmt.Sprintf(` AND ue.internal_date < $%d`, argPos)
+		window += fmt.Sprintf(` AND %s < $%d`, dateColumn, argPos)
 		args = append(args, *params.Before)
 		argPos++
+	}
+
+	if !params.WaitingOnMe {
+		inner += window
 	}
 
 	if params.Subject != nil && *params.Subject != "" {
@@ -957,6 +1022,11 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 			))) = $%d`, argPos)
 		args = append(args, *params.Unseen)
 		argPos++
+	}
+
+	if params.WaitingOnMe {
+		query += window + " AND b.folder = 'inbox' AND NOT " + workspaceSenderSQL("b.from_addr", "$1")
+		query += " AND NOT " + confirmedReplySQL("b", agentMailboxScope)
 	}
 
 	// Awaiting reply: the representative (latest) message is from one of
@@ -1364,58 +1434,6 @@ func (r *uniboxRepository) SeenRelayTargets(ctx context.Context, orgID uuid.UUID
 	return out, rows.Err()
 }
 
-func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID, folder string) ([]models.FiledMessage, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	return r.fileRows(ctx,
-		`UPDATE unibox_emails u SET folder = $1, updated_at = NOW()
-		 FROM unibox_emails prev
-		 WHERE prev.id = u.id AND u.id = ANY($3)
-		   AND u.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $2)
-		 RETURNING u.id, prev.folder <> $1`,
-		folder, orgID, ids,
-	)
-}
-
-// MoveThreadsToFolder files every message in the named conversations. Filing
-// by thread rather than by id is what makes a list row able to archive what it
-// shows: the row knows the conversation, not the messages inside it.
-func (r *uniboxRepository) MoveThreadsToFolder(ctx context.Context, orgID uuid.UUID, threadIDs []string, folder string) ([]models.FiledMessage, error) {
-	if len(threadIDs) == 0 {
-		return nil, nil
-	}
-	return r.fileRows(ctx,
-		`UPDATE unibox_emails u SET folder = $1, updated_at = NOW()
-		 FROM unibox_emails prev
-		 WHERE prev.id = u.id AND COALESCE(NULLIF(u.thread_id, ''), u.id::text) = ANY($3)
-		   AND u.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $2)
-		 RETURNING u.id, prev.folder <> $1`,
-		folder, orgID, threadIDs,
-	)
-}
-
-// fileRows runs a filing UPDATE. Rows already in the folder come back too,
-// unmoved: the provider may still disagree with them. prev is the row as the
-// statement found it, which is how the folder it left is read.
-func (r *uniboxRepository) fileRows(ctx context.Context, query string, args ...any) ([]models.FiledMessage, error) {
-	rows, err := r.db.Query(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var filed []models.FiledMessage
-	for rows.Next() {
-		var f models.FiledMessage
-		if err := rows.Scan(&f.ID, &f.Moved); err != nil {
-			return nil, err
-		}
-		filed = append(filed, f)
-	}
-	return filed, rows.Err()
-}
-
 // FolderRelayTargets reads back where each filed row sits now, and where its
 // provider last had it, so the relay moves only what the provider disagrees on.
 func (r *uniboxRepository) FolderRelayTargets(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]models.FolderRelayTarget, error) {
@@ -1535,7 +1553,7 @@ func (r *uniboxRepository) queryPreviewList(ctx context.Context, query string, a
 		var e models.EmailMessageStoreDataPreview
 		if err := rows.Scan(
 			&e.ID, &e.EmailID, &e.ThreadID, &e.FromAddr, &e.ToAddr,
-			&e.Subject, &e.Snippet, &e.InternalDate, &e.Seen,
+			&e.Subject, &e.Snippet, &e.InternalDate, &e.Seen, &e.AIDraftSkipReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1585,7 +1603,7 @@ func (r *uniboxRepository) queryThreadList(ctx context.Context, query string, ar
 		var labelsJSON []byte
 		if err := rows.Scan(
 			&e.ID, &e.EmailID, &e.ThreadID, &e.FromAddr, &e.ToAddr,
-			&e.Subject, &e.Snippet, &e.InternalDate, &e.Seen,
+			&e.Subject, &e.Snippet, &e.InternalDate, &e.Seen, &e.AIDraftSkipReason,
 			&e.MessageCount, &e.HasUnread, &labelsJSON, &e.CampaignID,
 		); err != nil {
 			return nil, err
@@ -1625,19 +1643,15 @@ func (r *uniboxRepository) queryThreadList(ctx context.Context, query string, ar
 
 // ── Conversation labels ─────────────────────────────────────────────────
 
-// SetThreadLabels replaces the full label set on a thread. Only the
-// workspace's own categories are attached (a SELECT-guarded insert), so a
-// bogus or another workspace's category_id is silently dropped rather than
-// trusted. Idempotent: re-sending the same set is a no-op.
-//
-// The label belongs to the workspace, like the inbox it hangs off: a teammate
-// must see how a conversation was filed. userID records who filed it.
+var ErrInvalidThreadLabels = errors.New("invalid thread label set")
+
+// SetThreadLabels replaces the full label set after checking every requested category.
 func (r *uniboxRepository) SetThreadLabels(ctx context.Context, orgID, userID uuid.UUID, threadID string, categoryIDs []uuid.UUID) ([]models.MiniCategory, error) {
 	if threadID == "" {
 		return nil, errors.New("threadID required")
 	}
 	if categoryIDs == nil {
-		categoryIDs = []uuid.UUID{}
+		return nil, ErrInvalidThreadLabels
 	}
 
 	tx, err := r.db.Begin(ctx)
@@ -1645,6 +1659,21 @@ func (r *uniboxRepository) SetThreadLabels(ctx context.Context, orgID, userID uu
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+
+	if len(categoryIDs) > 0 {
+		var valid bool
+		err := tx.QueryRow(ctx, `
+			WITH owned AS (
+				SELECT id FROM categories WHERE organization_id = $1 AND id = ANY($2::uuid[]) FOR KEY SHARE
+			)
+			SELECT NOT EXISTS (SELECT unnest($2::uuid[]) EXCEPT SELECT id FROM owned)`, orgID, categoryIDs).Scan(&valid)
+		if err != nil {
+			return nil, err
+		}
+		if !valid {
+			return nil, ErrInvalidThreadLabels
+		}
+	}
 
 	// Drop labels no longer in the desired set. With an empty set this
 	// clears every label (category_id = ANY('{}') is false → NOT false).
@@ -2218,12 +2247,14 @@ const groundingColumns = `id, from_addr, to_addr, subject, body_text, snippet, i
 // GroundingByThread returns a conversation oldest-first for prompt grounding.
 func (r *uniboxRepository) GroundingByThread(ctx context.Context, orgID uuid.UUID, threadID string, limit int) ([]models.MessageGrounding, error) {
 	query := `
-		SELECT ` + groundingColumns + `
-		FROM unibox_emails
-		WHERE email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
-		  AND thread_id = $2
-		ORDER BY internal_date ASC, id ASC
-		LIMIT $3
+		SELECT * FROM (
+			SELECT ` + groundingColumns + `
+			FROM unibox_emails
+			WHERE email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
+			  AND thread_id = $2 AND folder NOT IN ('trash', 'spam', 'drafts')
+			ORDER BY internal_date DESC, id DESC
+			LIMIT $3
+		) recent ORDER BY internal_date, id
 	`
 	return r.scanGrounding(ctx, query, orgID, threadID, limit)
 }

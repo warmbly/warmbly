@@ -25,9 +25,9 @@ func (r *seenSyncRepo) GetForSync(context.Context, uuid.UUID, uuid.UUID, uuid.UU
 	return r.stored, nil
 }
 
-func (r *seenSyncRepo) UpdateEntry(_ context.Context, _, _, _ uuid.UUID, e *repository.UpdateUniboxEntry) error {
+func (r *seenSyncRepo) UpdateEntry(_ context.Context, _, _, _ uuid.UUID, e *repository.UpdateUniboxEntry) (*models.UniboxThreadRef, error) {
 	r.updates = append(r.updates, *e)
-	return nil
+	return nil, nil
 }
 
 func (r *seenSyncRepo) seenWritten(t *testing.T) bool {

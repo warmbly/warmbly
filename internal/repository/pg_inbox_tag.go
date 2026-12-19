@@ -27,6 +27,8 @@ type InboxTagResult struct {
 	Priority         string
 	NeedsReview      bool
 	ReviewReason     string
+	// DraftSkipReason is the policy decision at write time, including on reclassification.
+	DraftSkipReason string `json:"-"`
 	// Automated is a trusted verdict that no person wrote the message. It is
 	// mirrored onto unibox_emails.automated, which is what keeps the
 	// conversation out of the inbox.
@@ -161,13 +163,22 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 				status = 'complete',
 				updated_at = NOW()
 			RETURNING email_account_id, message_id, automated
+		), dismissed AS (
+			UPDATE ai_thread_drafts d SET status = 'discarded', updated_at = NOW()
+			FROM saved, unibox_emails m
+			WHERE $21::text <> '' AND d.organization_id = $1 AND d.status = 'pending'
+			  AND d.source_message_id = m.id AND m.email_id = saved.email_account_id
+			  AND m.message_id = saved.message_id AND saved.message_id <> ''
+			RETURNING d.source_message_id
 		)
 		UPDATE unibox_emails ue
-		SET automated = saved.automated
+		SET automated = saved.automated,
+		    ai_draft_skip_reason = CASE WHEN ue.id IN (SELECT source_message_id FROM dismissed)
+		        THEN $21 ELSE ue.ai_draft_skip_reason END
 		FROM saved
 		WHERE ue.email_id = saved.email_account_id
 		  AND ue.message_id = saved.message_id
-		  AND ue.automated IS DISTINCT FROM saved.automated
+		  AND (ue.automated IS DISTINCT FROM saved.automated OR ue.id IN (SELECT source_message_id FROM dismissed))
 	`
 	answers := res.Answers
 	if len(answers) == 0 {
@@ -181,7 +192,7 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 		res.OrganizationID, res.EmailAccountID, res.MessageID, res.ThreadID,
 		res.Kind, res.KindConfidence, res.KindSource, res.Intent, res.IntentConfidence,
 		res.Relevance, res.Priority, res.NeedsReview, res.ReviewReason, answers, labels, res.Model, res.InputTokens,
-		res.Automated, res.Campaign, res.ReturnDate,
+		res.Automated, res.Campaign, res.ReturnDate, res.DraftSkipReason,
 	)
 	return err
 }

@@ -126,7 +126,7 @@ func (s *JobsService) HandleFlagsAdd(ctx context.Context, e *models.JobEventFlag
 		email.Folder = folder
 	}
 
-	if err := s.UniboxRepository.UpdateEntry(
+	if err := s.updateInboxMessage(
 		ctx,
 		e.UserID,
 		e.EmailID,
@@ -216,7 +216,7 @@ func (s *JobsService) HandleFlagsRemove(ctx context.Context, e *models.JobEventF
 		email.Folder = folder
 	}
 
-	if err := s.UniboxRepository.UpdateEntry(
+	if err := s.updateInboxMessage(
 		ctx,
 		e.UserID,
 		e.EmailID,

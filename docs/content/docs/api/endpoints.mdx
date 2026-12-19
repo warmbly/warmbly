@@ -493,6 +493,8 @@ Campaigns, steps and activity logs are scoped to the selected organization for s
 | POST | `/email-images` | `WRITE_CAMPAIGNS` |
 | DELETE | `/email-images/:id` | `WRITE_CAMPAIGNS` |
 
+`POST /campaigns/:id/steps?link=true` appends to a linear sequence in one transaction. The first step needs no predecessor. Each later step becomes the previous step's next destination. Pause an active campaign first. If the sequence branches, contains an explicit stop or has disconnected steps, the request fails without adding a step. Omit `link` or pass `link=false` to create a detached step for the sequence editor.
+
 `POST /campaigns/:id/attachments` takes a multipart `file` and optional `step_id`. The file can be up to 15 MiB and its final extension must match its content. Supported formats are PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPG/JPEG, GIF, WebP and ZIP. Unencrypted PDFs can use classic cross-reference tables, cross-reference streams, a combination of the two, and compressed object streams within the [format limits](../guides/campaigns.mdx#campaign-attachments).
 
 The server derives the outgoing MIME type from the file, preserves the original bytes and refuses unsupported, malformed or mismatched content with `400 invalid_attachment` before storage or quota reservation. Client MIME declarations do not select the type. Duplication and workspace/admin archive restore preserve existing private files without revalidating them as new uploads.
@@ -703,6 +705,8 @@ A source's `column_mapping` is validated when the source is written, not on its 
 | GET | `/unibox` | `READ_UNIBOX` |
 | GET | `/unibox/count` | `READ_UNIBOX` |
 | GET | `/unibox/thread` | `READ_UNIBOX` |
+| GET | `/unibox/thread/labels` | `READ_UNIBOX` |
+| PUT | `/unibox/thread/labels` | `WRITE_UNIBOX` |
 | GET | `/unibox/:id` | `READ_UNIBOX` |
 | PATCH | `/unibox/seen` | `WRITE_UNIBOX` |
 | PATCH | `/unibox/folder` | `WRITE_UNIBOX` |
@@ -718,6 +722,14 @@ A source's `column_mapping` is validated when the source is written, not on its 
 | POST | `/unibox/agent-drafts/:id/approve` | `WRITE_UNIBOX` |
 | POST | `/unibox/agent-drafts/:id/discard` | `WRITE_UNIBOX` |
 | PUT | `/unibox/ai-drafts/by-thread` | `WRITE_UNIBOX` |
+
+`GET /unibox?folder=inbox&waiting_on_me=true` keeps threads whose newest Inbox or Sent message is in Inbox and came from outside the workspace. The filter runs before pagination. You can also use it with a mailbox selection and no folder. Combining it with a message search, another folder, `include_archived=true`, `direction` or `awaiting_reply=true` returns `400`.
+
+`PUT /unibox/thread/labels` replaces a conversation's labels. Both fields are required. Send `{"thread_id":"THREAD_ID","category_ids":[]}` to clear the set, or put workspace label UUIDs in the array. Unknown fields such as `label_ids`, missing or null arrays and label IDs outside the workspace return `400` and leave the labels unchanged.
+
+`GET /unibox/agent-drafts?thread_id=THREAD_ID` narrows the pending drafts to one conversation. Message previews can include `ai_draft_skip_reason` when the [inbox agent](../guides/inbox-agent.mdx) skips a reply. Archiving a conversation clears its task labels and raises [`thread.archived`](./reference/webhooks.mdx#thread-archived-payload).
+
+For signed-in users, `PUT /auth/me/send-preferences` accepts `draft_on_empty_reply` alongside `undo_send_seconds`. Omit the preference to keep it. In workspace settings, `PATCH /organization/current` accepts `ai_language` (a supported mail language code such as `fr`, or `""` for automatic), `inbox_agent_enabled` and `inbox_agent_all_replies`. The latter extends the agent to replies in other conversations a workspace mailbox started.
 
 `PATCH /unibox/folder` re-files into `inbox`, `archive` or `trash`. Name the messages with `email_ids`, the conversations with `thread_ids`, or both; up to 500 of each. Prefer `thread_ids` when you have one: filing part of a conversation leaves it listed, because a thread shows wherever any message of it still sits. The move is then relayed to each mailbox with `relay_folder_moves` on (the default): the provider's copy is archived, moved to its trash, or put back in its inbox, after the response and best-effort, and the next sync will not undo a filing either way, because the provider's placement is tracked separately and followed only when the provider itself moves the message. `sent`, `drafts` and `spam` are placements a provider reaches rather than somewhere a person files mail, so they are rejected with a `400`. See [filing a conversation](../guides/unibox.mdx#filing-a-conversation).
 
@@ -976,6 +988,8 @@ The `listing` routes publish an app to the [community directory](./oauth.mdx#pub
 
 ### Operations
 
+`PATCH /outreach/settings` requires a `settings` object. For example, `{"settings":{"inbox_tagging":{"hold_on_not_now":true}}}` updates one option. Nested objects merge with saved values, omitted fields stay unchanged and arrays replace the corresponding lists. A missing or null envelope or an unknown setting returns `400` without saving. Success returns `204`.
+
 | Method | Path | API Permission |
 |--------|------|----------------|
 | GET/PATCH | `/outreach/settings` | `WRITE_CAMPAIGNS` |
@@ -1058,6 +1072,8 @@ Folders (on campaigns), tags (on mailboxes) and labels (on contacts, inbox conve
 | PATCH | `/categories/:id` | `WRITE_CONTACTS` |
 | PATCH | `/categories/:id/move` | `WRITE_CONTACTS` |
 | DELETE | `/categories/:id` | `WRITE_CONTACTS` |
+
+`POST /categories` and `PATCH /categories/:id` accept `clear_on_reply`. Set it to `true` for a task label that clears on a successful reply or archive, or `false` to keep it. When omitted on creation, [the workspace defaults](../guides/unibox.mdx#labels) apply. This setting only affects labels on conversations.
 
 ### Reference data
 

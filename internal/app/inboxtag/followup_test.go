@@ -157,7 +157,7 @@ func (f *fakeCategories) EnsureAll(_ context.Context, _ uuid.UUID, slugs []strin
 	f.seeded = slugs
 	return nil
 }
-func (f *fakeCategories) AddThreadLabels(_ context.Context, _ uuid.UUID, threadID string, ids []uuid.UUID) error {
+func (f *fakeCategories) AddThreadLabels(_ context.Context, _ uuid.UUID, threadID, _ string, ids []uuid.UUID) error {
 	if f.labels == nil {
 		f.labels = map[string]map[string]bool{}
 	}

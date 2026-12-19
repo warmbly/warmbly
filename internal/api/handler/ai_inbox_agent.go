@@ -40,7 +40,13 @@ func (h *Handler) ListAgentDrafts(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"data": []models.AIThreadDraft{}})
 		return
 	}
-	drafts, err := h.AIDraftRepo.ListPendingDrafts(c.Request.Context(), *orgID, 100)
+	var drafts []models.AIThreadDraft
+	var err error
+	if threadID := c.Query("thread_id"); threadID != "" {
+		drafts, err = h.AIDraftRepo.ListPendingDraftsForThread(c.Request.Context(), *orgID, threadID)
+	} else {
+		drafts, err = h.AIDraftRepo.ListPendingDrafts(c.Request.Context(), *orgID, 100)
+	}
 	if err != nil {
 		errx.Handle(c, errx.InternalError())
 		return

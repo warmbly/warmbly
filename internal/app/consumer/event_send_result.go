@@ -79,6 +79,19 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 	}
 	switch task.TaskType {
 	case "email":
+		if s.UniboxRepository != nil {
+			thread, err := s.UniboxRepository.ClearTasksForReply(ctx, task.ID, result.SentAt)
+			if err != nil {
+				return err
+			}
+			if thread != nil && s.StreamingPublisher != nil {
+				repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
+					s.StreamingPublisher.PublishEmailUpdated(ctx, &pubsub.EmailInboxEvent{
+						OrgID: thread.OrganizationID.String(), EmailAccountID: thread.EmailAccountID.String(), ThreadID: thread.ThreadID,
+					})
+				})
+			}
+		}
 		return s.fileSentForward(ctx, task.ID)
 	case "campaign":
 		s.repairCampaignSendStamp(ctx, task)

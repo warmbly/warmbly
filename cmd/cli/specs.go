@@ -142,11 +142,12 @@ ask before they do it.`,
 				}, Empty: "This campaign has no steps yet."},
 			},
 			{
-				Name: "add-step", Short: "Add a sequence step",
+				Name: "add-step", Short: "Append a step to a linear sequence",
 				Method: http.MethodPost, Path: "/campaigns/{id}/steps", Body: bodyRequired,
 				Args:    []argSpec{{Name: "id", Help: "The campaign's id"}},
 				Example: "  $ warmbly campaign add-step CAMPAIGN_ID --subject \"Quick question\" --body-html \"<p>Hi {{.FirstName}}</p>\"",
 				Flag: []flagSpec{
+					{Name: "link", Help: "Connect the previous step. Use --link=false to add a separate branch", Kind: flagBool, Query: true, DefaultOn: true},
 					{Name: "subject", Help: "Subject line"},
 					{Name: "body-html", Help: "HTML body"},
 					{Name: "body-plain", Help: "Plain text body"},
@@ -903,7 +904,8 @@ Replying and composing put real mail on the wire, so both ask before they do.`,
 					flagSpec{Name: "from", Help: "Filter by sender", Query: true},
 					flagSpec{Name: "subject", Help: "Filter by subject", Query: true},
 					flagSpec{Name: "unseen", Help: "Only unread messages", Kind: flagBool, Query: true},
-					flagSpec{Name: "awaiting-reply", Help: "Only threads waiting on a reply", Kind: flagBool, Query: true, Key: "awaiting_reply"},
+					flagSpec{Name: "awaiting-reply", Help: "Threads waiting for the recipient to reply", Kind: flagBool, Query: true, Key: "awaiting_reply"},
+					flagSpec{Name: "waiting-on-me", Help: "Only threads where the last message came from outside the workspace", Kind: flagBool, Query: true, Key: "waiting_on_me"},
 					flagSpec{Name: "automated", Help: "true for only mail nobody wrote (alerts, bounces, auto-replies), false to leave it out", Query: true},
 					flagSpec{Name: "campaign", Help: "Only conversations from this campaign's sends (campaign id)", Query: true, Key: "campaign_id"},
 					flagSpec{Name: "contact", Help: "Only conversations with this contact (contact id)", Query: true, Key: "contact_id"},
@@ -1030,6 +1032,7 @@ which is the unified view.`,
 			{
 				Name: "set-labels", Short: "Replace a thread's labels",
 				Method: http.MethodPut, Path: "/unibox/thread/labels", Body: bodyRequired,
+				Example: `  $ warmbly inbox set-labels --input '{"thread_id":"THREAD_ID","category_ids":[]}'`,
 				Success: "Labels updated.",
 			},
 		},
@@ -2269,6 +2272,9 @@ func settingsSpec() resource {
 				Name: "edit", Aliases: []string{"update"}, Short: "Change the outreach settings",
 				Method: http.MethodPatch, Path: "/outreach/settings", Body: bodyRequired,
 				Long: `Change the workspace's outreach settings.
+
+Wrap the fields to change in {"settings":{...}}. Omitted fields keep their saved
+values. An array replaces that list in full.
 
 These apply across every campaign, so they are the right place for a policy
 decision (auto-suppress on bounce, honour unsubscribes globally) and the wrong

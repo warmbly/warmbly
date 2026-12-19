@@ -862,6 +862,11 @@ func main() {
 			log.Printf("AI provider misconfigured, AI features disabled: %v", rerr)
 		} else if provider, perr := generation.NewProvider(cfgAI); perr == nil {
 			aiProvider = provider
+			if wg, ok := provider.(generation.WritingGenerator); ok {
+				writingGenerator = wg
+			} else if cfgAI.AnthropicAPIKey != "" {
+				writingGenerator = generation.NewAnthropicClient(cfgAI)
+			}
 		}
 
 		// Warmup content bank + offline AI generator. The generator rides OpenAI's
@@ -878,14 +883,6 @@ func main() {
 			warmupContentService.WireJudge(typeSafeClient)
 		}
 
-		// Writing assistant generator: the OpenAI-compatible provider implements
-		// WritingGenerator directly; the Anthropic connector delegates writing to
-		// the dedicated Anthropic writing client. Neither configured => nil => 503.
-		if wg, ok := aiProvider.(generation.WritingGenerator); ok {
-			writingGenerator = wg
-		} else if aiProviderName == "anthropic" && aiKey != "" {
-			writingGenerator = generation.NewAnthropicClient(aiKey)
-		}
 		creditRepository = repository.NewCreditRepository(primaryDB)
 		savedCardChargeRepository := repository.NewSavedCardChargeRepository(primaryDB)
 		aiSettingsRepository = repository.NewAISettingsRepository(primaryDB)
@@ -1940,6 +1937,7 @@ func main() {
 		// Fan reply + bounce events from the advanced-outreach brain out to
 		// customer webhooks AND third-party integration actions (Slack / CRM).
 		advancedService.WireDispatcher(webhookService)
+		uniboxService.WireEvents(advancedService)
 		// Let instant action chains (reply/open/click branches) launch a
 		// "run_automation" node, the same flow the scheduler runs at a step
 		// boundary. Backend ingests deliverability + can process replies too.
@@ -1958,7 +1956,7 @@ func main() {
 		// AI automation nodes (ai_step / ai_switch) run over the same provider +
 		// credit ledger as the rest of the AI layer. Nil provider (no AI_PROVIDER)
 		// leaves the nodes returning a clean "not available".
-		integrationServiceForHandler.SetAI(aiProvider, creditService)
+		integrationServiceForHandler.SetAI(aiProvider, creditService, organizationRepository)
 		// The AI switch's optional web search shares the same pluggable backend as
 		// the campaign switch and dashboard agent.
 		integrationServiceForHandler.SetAISearch(aiSearch)
@@ -2056,9 +2054,7 @@ func main() {
 			organizationRepository, uniboxRepository, skillsService,
 			contactRepostory, aiDraftRepo, streamingPublisher,
 		)
-		if typeSafeClient != nil {
-			inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
-		}
+		inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
 		advancedService.WireInboxAgent(inboxAgentService)
 		// A reply queued on a thread resolves its pending agent draft, whichever path sent it.
 		if aware, ok := emailSendService.(emailsend.ThreadDraftsAware); ok {
@@ -2150,7 +2146,7 @@ func main() {
 		// Campaign "ai" sequence steps run over the same provider + credit
 		// ledger as the automation AI nodes. Nil provider leaves them
 		// returning a clean "not available".
-		tasksService.SetAI(aiProvider, creditService)
+		tasksService.SetAI(aiProvider, creditService, organizationRepository)
 
 		// The Review tab, and the per-lead copies the send path reads.
 		campaignReviewRepository := repository.NewCampaignReviewRepository(primaryDB.Pool)

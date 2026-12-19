@@ -27,6 +27,7 @@ package inboxtag
 import (
 	"sort"
 
+	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
 )
 
@@ -466,12 +467,12 @@ const (
 	OurCourtDays = 2
 	// FollowUpDueDays: silence after our message that is worth chasing. Three
 	// working days, allowing for a weekend.
-	FollowUpDueDays = 5
+	FollowUpDueDays = models.FollowUpDueDays
 	// GoingColdDays: silence after a POSITIVE exchange. Longer than
 	// FollowUpDueDays on purpose: someone who said yes has earned more patience
 	// than someone who never answered, and chasing them at day five reads as
 	// pushy rather than diligent.
-	GoingColdDays = 10
+	GoingColdDays = models.GoingColdDays
 )
 
 // positiveIntents are the ones that make later silence expensive. A thread that

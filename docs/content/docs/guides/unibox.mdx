@@ -53,6 +53,8 @@ Browsing filters, searches and view choices are [remembered in your browser tab]
 
 One inbox for every connected mailbox. Read, sort, and reply from a single screen instead of logging into each account. Three columns: a **scope rail** for picking what to look at, a **conversation list**, and a **thread view** where you read and reply.
 
+In **Inbox** or an individual mailbox, tick **Hide threads where we sent the last message** to see conversations waiting on you. The list checks the newest message in Inbox and Sent, including messages from any of your workspace addresses. A contact's next reply brings the conversation back. Searches and other folders keep their usual results.
+
 Verified [warmup mail](./warmup.mdx) stays out of Unibox, including your mailbox's Sent copies and warmup run by [Warmbly Cloud](./warmbly-cloud.mdx). It does not create inbox notifications, raise the unread count or trigger reply classification. The consumer also checks existing messages in batches (once a day and after every restart) and removes confirmed warmup from Unibox, and any reply notification it had raised goes with it. This leaves the messages in your email provider and keeps ordinary conversations intact.
 
 ### Warmup from other services
@@ -248,7 +250,9 @@ Every open message has a details toggle on its recipient line, the `to` under th
 
 Labels are one workspace list, used on [contacts](./contacts-crm.mdx#labels), on conversations here and by [forms](./forms.mdx), so `Interested` means the same thing on a contact as it does on a conversation. The list is shared with the rest of the team too: a label anyone creates is available to everyone, and a conversation one member labels shows that label to the next. Label with the tag button in the conversation header or `c`: search existing labels, tick what applies, or type a name and **Create**. A conversation can carry several.
 
-Labeled conversations show colored chips on the row and in the header, and each label appears in the rail with its own count for one-click filtering. Labels you apply are never touched by the system. [Automatic inbox tagging](./inbox-tagging.mdx) adds its own labels alongside them, additively, and never removes one a person applied.
+Labeled conversations show colored chips on the row and in the header, and each label appears in the rail with its own count for one-click filtering. [Automatic inbox tagging](./inbox-tagging.mdx) can add labels to the same conversation.
+
+Under **Settings, Workspace, Clear labels on reply and archive**, choose which labels represent tasks. By default these are **Needs reply**, **Needs review**, **Question**, **Interested**, **Action required**, **Follow up** and **Gone quiet**. A successful reply or archiving the conversation clears the selected labels, including ones you applied by hand. Other labels, such as **Unsubscribe**, stay in place. Contact labels are unaffected. You need **Manage contacts** to change the selection.
 
 <Callout type="info" title="Labels vs mailbox tags">
 Labels mark conversations and contacts. Mailbox tags mark the mailboxes themselves (grouping accounts by client or domain). Both filter from the rail, but they describe different things.
@@ -352,7 +356,11 @@ These reply drafts are personal to your signed-in user and workspace in this bro
 
 ### AI drafts
 
-AI lives at your cursor, not in the toolbar. With the cursor in the body, click the sparkle (or press **⌘J**) for three options: write something inline, **Draft a reply from this thread**, or **Continue writing**.
+Click the sparkle or press **Ctrl+J** (**⌘J** on Mac) in the message body to open the AI menu. You can write something inline, choose **Draft a reply from this thread**, or **Continue writing**.
+
+To skip the menu on an empty reply, turn on **Draft an empty reply** under **Settings, Profile**. The shortcut then starts a draft immediately, with the usual AI usage charge on metered workspaces. When you have already written something, the menu still opens. This preference only affects replies.
+
+The reply editor and the AI suggestion grow as text appears, including text added by AI. They leave room to read the conversation. While you are replying, the editor gets more space and a long suggestion scrolls.
 
 A thread draft is grounded in the whole conversation, the contact's record and campaign membership, and your workspace **voice profile**. Grounding reads the messages themselves, not their preview lines, with quoted history stripped and the most recent messages given the most room, so the draft answers what was actually asked rather than the opening sentence. While it writes, a review bar offers **Keep**, **Retry**, **Adjust** (steer with an instruction like "shorter"), or **Discard**. Nothing sends until you press Send. Each draft is charged to the [workspace balance](./ai-credits.mdx) for what it uses, typically $0.02 to $0.03.
 
@@ -360,9 +368,9 @@ Select any text for a floating **Edit with AI** pill: quick actions (improve, sh
 
 An edit applies your instruction and leaves everything else alone: it does not rewrite the passage into a fresh email, and "fix the grammar" changes the grammar and nothing more. Personalization tokens, conditions, spintax, AI blocks, form links and links (their destinations included) are carried through unchanged, so rewriting copy never drops a `{{.FirstName}}` or an opt-out link. Bold, italic and headings inside the rewritten selection are not preserved, so select around them when the styling matters. When the model decides the passage already satisfies the instruction, the review row says **No change** rather than claiming a rewrite you cannot see.
 
-Set your voice profile under **Settings, Workspace**: what you sell, who to, and how you want to sound. It grounds every AI writing surface.
+Under **Settings, Workspace**, set your voice profile and **AI writing language**. Choose a language for new AI writing throughout the workspace, including Remie, campaigns and reply drafts. **Automatic** lets replies follow the conversation. Changing the setting leaves existing drafts alone.
 
-For drafts written automatically on every inbound reply and held for approval, turn on the [inbox agent](./inbox-agent.mdx). It never sends on its own.
+For suggested replies held for approval on eligible conversations, turn on the [inbox agent](./inbox-agent.mdx). It never sends on its own.
 
 </Fold>
 

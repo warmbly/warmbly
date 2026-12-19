@@ -228,7 +228,7 @@ var ErrProviderNotConfigured = errors.New("no LLM provider configured: set AI_PR
 const (
 	defaultMaxIterations           = 12
 	defaultAgentTokens             = 2048
-	agentFinalResponseInstructions = "\n\nThis is the final turn within this run's budget. No more tools are available. Answer the user's question in their language using only the evidence already gathered. Clearly distinguish confirmed findings from uncertainty. If the cause or answer could not be verified, say so and name the missing evidence or next step. Do not invent findings or claim unperformed actions."
+	agentFinalResponseInstructions = "\n\nThis is the final turn within this run's budget. No more tools are available. Answer the user's question using only the evidence already gathered. Follow the language requested by the user or configured for the workspace, otherwise use the user's language. Clearly distinguish confirmed findings from uncertainty. If the cause or answer could not be verified, say so and name the missing evidence or next step. Do not invent findings or claim unperformed actions."
 )
 
 // ProviderConfig configures provider construction. Only the keys and optional
@@ -253,7 +253,9 @@ type ProviderConfig struct {
 
 	// AnthropicAPIKey enables the Anthropic connector (used only when no OpenAI
 	// key is set).
-	AnthropicAPIKey string
+	AnthropicAPIKey     string
+	AnthropicModelTrial string
+	AnthropicModelPaid  string
 
 	// Search is the pluggable web-search client used by the search_web tool
 	// (M2). Optional; when nil the tool returns a clean not-configured error.

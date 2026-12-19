@@ -539,6 +539,16 @@ func (s *organizationService) Update(ctx context.Context, orgID uuid.UUID, req *
 	if req.InboxAgentEnabled != nil {
 		org.InboxAgentEnabled = *req.InboxAgentEnabled
 	}
+	if req.InboxAgentAllReplies != nil {
+		org.InboxAgentAllReplies = *req.InboxAgentAllReplies
+	}
+	if req.AILanguage != nil {
+		code := strings.ToLower(strings.TrimSpace(*req.AILanguage))
+		if code != "" && models.MailLanguageNames[code] == "" {
+			return nil, errx.New(errx.BadRequest, "Choose a supported AI language or leave it empty for automatic language selection.")
+		}
+		org.AILanguage = code
+	}
 	if req.AssistantSharedHistory != nil {
 		org.AssistantSharedHistory = *req.AssistantSharedHistory
 	}

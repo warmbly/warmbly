@@ -23,15 +23,16 @@ const (
 // entire definition of the resource commands: dispatch, flags, help and the
 // request all come from it, so adding an endpoint is adding a row.
 type apiSpec struct {
-	name    string   // "campaign start"
-	summary string   // one line for help output
-	method  string   // HTTP method
-	path    string   // /v1-relative path, may contain {id} and {child}
-	body    bodyMode // what --data means here
-	child   string   // flag name filling {child}, e.g. "step"
-	query   []string // query parameters exposed as flags
-	sends   bool     // true when the command can put real mail on the wire
-	idLabel string   // what {id} is called in help, when it is not a uuid
+	name          string   // "campaign start"
+	summary       string   // one line for help output
+	method        string   // HTTP method
+	path          string   // /v1-relative path, may contain {id} and {child}
+	body          bodyMode // what --data means here
+	child         string   // flag name filling {child}, e.g. "step"
+	query         []string // query parameters exposed as flags
+	queryDefaults map[string]string
+	sends         bool   // true when the command can put real mail on the wire
+	idLabel       string // what {id} is called in help, when it is not a uuid
 }
 
 // idPlaceholder is what the generated help shows for --id. Most resources are
@@ -55,7 +56,7 @@ var apiSpecs = []apiSpec{
 	{name: "campaign update", summary: "Update a campaign", method: "PATCH", path: "/campaigns/{id}", body: bodyRequired},
 	{name: "campaign delete", summary: "Delete a campaign", method: "DELETE", path: "/campaigns/{id}"},
 	{name: "campaign steps", summary: "List a campaign's sequence steps", method: "GET", path: "/campaigns/{id}/steps"},
-	{name: "campaign add-step", summary: "Add a sequence step", method: "POST", path: "/campaigns/{id}/steps", body: bodyRequired},
+	{name: "campaign add-step", summary: "Append a step to a linear sequence, or use --link=false for a separate branch", method: "POST", path: "/campaigns/{id}/steps", body: bodyRequired, query: []string{"link"}, queryDefaults: map[string]string{"link": "true"}},
 	{name: "campaign update-step", summary: "Update a sequence step", method: "PATCH", path: "/campaigns/{id}/steps/{child}", body: bodyRequired, child: "step"},
 	{name: "campaign delete-step", summary: "Delete a sequence step", method: "DELETE", path: "/campaigns/{id}/steps/{child}", child: "step"},
 	{name: "campaign senders", summary: "Show the campaign's sender pool and weights", method: "GET", path: "/campaigns/{id}/senders"},
@@ -128,7 +129,7 @@ var apiSpecs = []apiSpec{
 	{name: "mailbox release", summary: "Put a held mailbox back into campaign sending", method: "POST", path: "/emails/{id}/release"},
 
 	// Unified inbox.
-	{name: "inbox list", summary: "List inbox messages", method: "GET", path: "/unibox", query: []string{"limit", "cursor", "address", "direction", "folder", "from", "subject", "unseen", "awaiting_reply", "campaign_id", "contact_id", "since", "until"}},
+	{name: "inbox list", summary: "List inbox messages", method: "GET", path: "/unibox", query: []string{"limit", "cursor", "address", "direction", "folder", "from", "subject", "unseen", "awaiting_reply", "waiting_on_me", "campaign_id", "contact_id", "since", "until"}},
 	{name: "inbox count", summary: "The unseen message count", method: "GET", path: "/unibox/count"},
 	{name: "inbox overview", summary: "Per-mailbox and per-tag inbox rollup", method: "GET", path: "/unibox/overview"},
 	{name: "inbox thread", summary: "One conversation thread", method: "GET", path: "/unibox/thread", query: []string{"thread_id", "email_id", "limit", "cursor"}},
@@ -263,7 +264,7 @@ func runAPIResource(ctx context.Context, family string, args []string) error {
 	}
 	queryVals := make(map[string]*string, len(spec.query))
 	for _, q := range spec.query {
-		queryVals[q] = fs.String(q, "", "query parameter "+q)
+		queryVals[q] = fs.String(q, spec.queryDefaults[q], "query parameter "+q)
 	}
 
 	if err := fs.Parse(args); err != nil {

@@ -139,7 +139,7 @@ func (s *TagCategoryStore) EnsureAll(ctx context.Context, orgID uuid.UUID, slugs
 // not lose it because the classifier ran again. Only the workspace's own
 // categories are attached (the SELECT is the guard), and the applier is left
 // NULL because there is no human behind an automatic label.
-func (s *TagCategoryStore) AddThreadLabels(ctx context.Context, orgID uuid.UUID, threadID string, categoryIDs []uuid.UUID) error {
+func (s *TagCategoryStore) AddThreadLabels(ctx context.Context, orgID uuid.UUID, threadID, messageID string, categoryIDs []uuid.UUID) error {
 	if threadID == "" || len(categoryIDs) == 0 {
 		return nil
 	}
@@ -148,8 +148,15 @@ func (s *TagCategoryStore) AddThreadLabels(ctx context.Context, orgID uuid.UUID,
 		SELECT $1, $2, c.id
 		FROM categories c
 		WHERE c.organization_id = $1 AND c.id = ANY($3)
+		  AND (NOT `+taskLabelSQL+` OR (
+			SELECT m.folder = 'inbox' AND m.message_id = $4 AND NOT `+confirmedReplySQL("m", "")+`
+			FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+			WHERE ea.organization_id = $1 AND m.thread_id = $2
+			  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
+			ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
+		  ))
 		ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
-	`, orgID, threadID, categoryIDs)
+	`, orgID, threadID, categoryIDs, messageID)
 	return err
 }
 
@@ -217,9 +224,10 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 
 	if len(remove) > 0 {
 		if _, err := tx.Exec(ctx, `
-			DELETE FROM unibox_thread_labels
-			WHERE organization_id = $1 AND thread_id = $2
-			  AND category_id = ANY($3) AND user_id IS NULL
+			DELETE FROM unibox_thread_labels l USING categories c
+			WHERE l.organization_id = $1 AND l.thread_id = $2
+			  AND l.category_id = ANY($3) AND l.user_id IS NULL
+			  AND c.organization_id = $1 AND c.id = l.category_id AND c.clear_on_reply IS DISTINCT FROM false
 		`, orgID, threadID, remove); err != nil {
 			return err
 		}
@@ -228,7 +236,13 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 	if wantID != uuid.Nil {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
-			VALUES ($1, $2, $3)
+			SELECT $1, $2, $3 WHERE (
+				SELECT m.folder = 'sent' OR (m.folder = 'inbox' AND NOT `+confirmedReplySQL("m", "")+`)
+				FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+				WHERE ea.organization_id = $1 AND m.thread_id = $2
+				  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
+				ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
+			)
 			ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
 		`, orgID, threadID, wantID); err != nil {
 			return err
