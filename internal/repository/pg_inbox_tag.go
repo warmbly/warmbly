@@ -139,8 +139,8 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 				organization_id, email_account_id, message_id, thread_id,
 				kind, kind_confidence, kind_source, intent, intent_confidence,
 				relevance, priority, needs_review, review_reason, answers, labels, model, input_tokens,
-				automated, campaign, return_date
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+				automated, campaign, return_date, draft_skip_reason
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,NULLIF($21::text,''))
 			ON CONFLICT (organization_id, message_id) DO UPDATE SET
 				email_account_id = EXCLUDED.email_account_id,
 				thread_id = EXCLUDED.thread_id,
@@ -160,6 +160,7 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 				automated = EXCLUDED.automated,
 				campaign = EXCLUDED.campaign,
 				return_date = EXCLUDED.return_date,
+				draft_skip_reason = EXCLUDED.draft_skip_reason,
 				status = 'complete',
 				updated_at = NOW()
 			RETURNING email_account_id, message_id, automated
@@ -188,13 +189,18 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 	if labels == nil {
 		labels = []string{}
 	}
-	_, err := r.db.Exec(ctx, q,
-		res.OrganizationID, res.EmailAccountID, res.MessageID, res.ThreadID,
-		res.Kind, res.KindConfidence, res.KindSource, res.Intent, res.IntentConfidence,
-		res.Relevance, res.Priority, res.NeedsReview, res.ReviewReason, answers, labels, res.Model, res.InputTokens,
-		res.Automated, res.Campaign, res.ReturnDate, res.DraftSkipReason,
-	)
-	return err
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if err := lockUniboxThread(ctx, tx, res.OrganizationID, res.ThreadID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, q,
+			res.OrganizationID, res.EmailAccountID, res.MessageID, res.ThreadID,
+			res.Kind, res.KindConfidence, res.KindSource, res.Intent, res.IntentConfidence,
+			res.Relevance, res.Priority, res.NeedsReview, res.ReviewReason, answers, labels, res.Model, res.InputTokens,
+			res.Automated, res.Campaign, res.ReturnDate, res.DraftSkipReason,
+		)
+		return err
+	})
 }
 
 func (r *inboxTagRepository) ListForReview(ctx context.Context, orgID uuid.UUID, limit, offset int, needsReviewOnly bool) ([]InboxTagResult, int, error) {

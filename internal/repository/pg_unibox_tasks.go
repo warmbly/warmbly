@@ -11,6 +11,23 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
+// Acquire all conversation locks in the same order, in a statement before reading
+// the state they protect. A later statement sees the previous writer's commit.
+func lockUniboxThreads(ctx context.Context, tx pgx.Tx, scope string, args ...any) error {
+	_, err := tx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(lock_id) FROM (
+			SELECT DISTINCT hashtextextended('unibox:' || u.organization_id::text || ':' || u.thread_id, 0) AS lock_id
+			FROM (`+scope+`) AS u(organization_id, thread_id)
+			WHERE u.organization_id IS NOT NULL AND u.thread_id <> ''
+			ORDER BY 1
+		) locks`, args...)
+	return err
+}
+
+func lockUniboxThread(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, threadID string) error {
+	return lockUniboxThreads(ctx, tx, "SELECT $1::uuid, $2::text", orgID, threadID)
+}
+
 // A confirmed Unibox reply counts before its Sent copy syncs. A scheduled,
 // cancelled or failed send leaves the incoming message waiting for an answer.
 func confirmedReplySQL(message, mailboxScope string) string {
@@ -19,7 +36,7 @@ func confirmedReplySQL(message, mailboxScope string) string {
 		JOIN email_accounts sender ON sender.id = d.email_account_id
 		WHERE sender.organization_id = $1 AND et.thread_id = %[1]s.thread_id
 		  AND et.thread_id <> '' AND d.send_result_state = 'sent'
-		  AND COALESCE(d.completed_at, d.created_at) >= %[1]s.internal_date%[2]s
+		  AND COALESCE(d.confirmed_sent_at, d.completed_at, d.created_at) >= %[1]s.internal_date%[2]s
 	)`, message, mailboxScope)
 }
 
@@ -47,7 +64,7 @@ func (r *uniboxRepository) ClearTasksForReply(ctx context.Context, taskID uuid.U
 	var thread models.UniboxThreadRef
 	err := resultDB(ctx, r.db).QueryRow(ctx, `
 		WITH sent AS (
-			SELECT ea.organization_id, t.email_account_id, et.thread_id, COALESCE($2::timestamptz, t.completed_at, t.created_at) AS sent_at
+			SELECT ea.organization_id, t.email_account_id, et.thread_id, COALESCE(t.confirmed_sent_at, $2::timestamptz, t.completed_at, t.created_at) AS sent_at
 			FROM tasks t JOIN email_tasks et ON et.task_id = t.id
 			JOIN email_accounts ea ON ea.id = t.email_account_id
 			WHERE t.id = $1 AND t.task_type = 'email' AND et.thread_id <> '' AND ea.organization_id IS NOT NULL
@@ -70,14 +87,22 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 	}
 	defer tx.Rollback(ctx)
 
+	const selected = `
+		FROM unibox_emails
+		WHERE email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
+		  AND (id = ANY($2::uuid[]) OR (thread_id <> '' AND thread_id = ANY($3::text[]))
+		    OR (thread_id = '' AND id::text = ANY($3::text[])))`
+	if move.Folder == models.FolderArchive {
+		if err := lockUniboxThreads(ctx, tx, "SELECT $1::uuid, thread_id "+selected, orgID, move.EmailIDs, move.ThreadIDs); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	// Lock in a stable order and read the actual previous folder under that
 	// lock. Repeated filings may need another provider relay but no new event.
 	rows, err := tx.Query(ctx, `
 		WITH selected AS (
-			SELECT id, folder FROM unibox_emails
-			WHERE email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
-			  AND (id = ANY($2::uuid[]) OR (thread_id <> '' AND thread_id = ANY($3::text[]))
-			    OR (thread_id = '' AND id::text = ANY($3::text[])))
+			SELECT id, folder `+selected+`
 			ORDER BY id FOR UPDATE
 		)
 		UPDATE unibox_emails m SET folder = $4, updated_at = NOW()

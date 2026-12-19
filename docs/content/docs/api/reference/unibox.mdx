@@ -13,6 +13,8 @@ The list, thread, message, overview, unread-count and conversation-label reads a
 
 `GET /unibox`
 
+Use `GET /unibox/waiting-on-me` for the same list with `waiting_on_me=true` enforced. This path lets clients detect older servers that do not support the filter.
+
 Returns the inbox list, collapsed to one row per thread (the newest message), with filtering and cursor pagination. Auth: **Scope** `READ_UNIBOX` · **Org permission** `access_unibox`.
 
 | Parameter | In | Type | Description |
@@ -240,7 +242,7 @@ The response wraps the labels in a `data` array.
 
 `PUT /unibox/thread/labels`
 
-Replaces the conversation's labels for the workspace. Retries with the same set are safe. Missing or null `category_ids`, unknown fields such as `label_ids`, and IDs outside the workspace return `400`. A refused request leaves the previous set intact.
+Replaces the conversation's labels for the workspace. Retries with the same set are safe. Missing or null `category_ids`, unknown fields such as `label_ids`, and IDs outside the workspace return `400`. A refused request leaves the previous set intact. To clear all labels on both current and previous versions, send `"category_ids":[]` explicitly. Update saved tool calls and scripts that omit the array before upgrading.
 
 Requires **Scope** `WRITE_UNIBOX` and **Org permission** `access_unibox`.
 

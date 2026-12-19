@@ -85,6 +85,15 @@ func parseUniboxWindow(sinceRaw, untilRaw string) (since, before *time.Time, xer
 }
 
 func (h *Handler) GetUniboxIncoming(c *gin.Context) {
+	h.getUniboxIncoming(c, c.Query("waiting_on_me"))
+}
+
+// Clients use this route when they require filtering even during a rolling upgrade.
+func (h *Handler) GetUniboxWaitingOnMe(c *gin.Context) {
+	h.getUniboxIncoming(c, "true")
+}
+
+func (h *Handler) getUniboxIncoming(c *gin.Context, waiting string) {
 	defer boundUniboxRead(c)()
 
 	orgID := middleware.GetOrganizationID(c)
@@ -197,7 +206,7 @@ func (h *Handler) GetUniboxIncoming(c *gin.Context) {
 		params.AwaitingReply = &v
 	}
 
-	switch c.Query("waiting_on_me") {
+	switch waiting {
 	case "true":
 		if (params.Folder != nil && *params.Folder != models.FolderInbox) || params.IncludeArchived != nil ||
 			params.Direction != nil || params.Subject != nil || params.Sender != nil || params.Address != nil || params.AwaitingReply != nil {
@@ -311,6 +320,7 @@ func (h *Handler) GetUniboxIncoming(c *gin.Context) {
 		return
 	}
 	params.EmailAccountIDs = scoped
+	params.AllowedMailboxes = restrictedMailboxes(c)
 
 	resp, xerr := h.UniboxService.Search(c.Request.Context(), *orgID, params)
 	if xerr != nil {

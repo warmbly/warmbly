@@ -322,7 +322,7 @@ func buildEndpoint(f *Factory, resourceName string, e endpoint) *cobra.Command {
 		}
 		req := api.Request{
 			Method:         e.Method,
-			Path:           path,
+			Path:           api.TypedCommandPath(path, query),
 			Query:          query,
 			Body:           payload,
 			IdempotencyKey: idemKey,

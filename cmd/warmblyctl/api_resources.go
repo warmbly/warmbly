@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/warmbly/warmbly/internal/cli/api"
 )
 
 // bodyMode says what a typed command does with --data.
@@ -156,7 +158,7 @@ var apiSpecs = []apiSpec{
 
 	// Organization-wide sending settings.
 	{name: "settings outreach", summary: "The organization's outreach and suppression settings", method: "GET", path: "/outreach/settings"},
-	{name: "settings set-outreach", summary: "Update the outreach settings", method: "PATCH", path: "/outreach/settings", body: bodyRequired},
+	{name: "settings set-outreach", summary: "Update the outreach settings", method: "PATCH", path: "/outreach/settings/merge", body: bodyRequired},
 
 	// Webhooks.
 	{name: "webhook list", summary: "List webhook endpoints", method: "GET", path: "/webhooks"},
@@ -305,6 +307,9 @@ func runAPIResource(ctx context.Context, family string, args []string) error {
 
 	query := url.Values{}
 	for k, v := range queryVals {
+		if k == "link" && *v != "true" && *v != "false" {
+			return fmt.Errorf("--link must be true or false")
+		}
 		if strings.TrimSpace(*v) != "" {
 			query.Set(k, strings.TrimSpace(*v))
 		}
@@ -319,7 +324,7 @@ func runAPIResource(ctx context.Context, family string, args []string) error {
 	if err != nil {
 		return err
 	}
-	payload, err := client.do(ctx, spec.method, path, query, bodyOrNil(body), idemKey)
+	payload, err := client.do(ctx, spec.method, api.TypedCommandPath(path, query), query, bodyOrNil(body), idemKey)
 	if err != nil {
 		return err
 	}

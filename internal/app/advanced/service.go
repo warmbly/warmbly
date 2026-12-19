@@ -11,7 +11,6 @@ import (
 	"math/rand"
 	"net/mail"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -499,7 +498,9 @@ func mergeSettings(base, override *models.AdvancedOutreachSettings) (*models.Adv
 	}
 
 	var overrideMap map[string]interface{}
-	if err := json.Unmarshal(overrideRaw, &overrideMap); err != nil {
+	overrideDecoder := json.NewDecoder(bytes.NewReader(overrideRaw))
+	overrideDecoder.UseNumber()
+	if err := overrideDecoder.Decode(&overrideMap); err != nil {
 		return nil, err
 	}
 	return mergeSettingsMap(base, overrideMap)
@@ -511,7 +512,9 @@ func mergeSettingsMap(base *models.AdvancedOutreachSettings, overrideMap map[str
 		return nil, err
 	}
 	var baseMap map[string]any
-	if err := json.Unmarshal(baseRaw, &baseMap); err != nil {
+	baseDecoder := json.NewDecoder(bytes.NewReader(baseRaw))
+	baseDecoder.UseNumber()
+	if err := baseDecoder.Decode(&baseMap); err != nil {
 		return nil, err
 	}
 	if err := mergeSettingsFields(baseMap, overrideMap, ""); err != nil {
@@ -532,9 +535,12 @@ func mergeSettingsFields(dst, changes map[string]any, prefix string) *errx.Error
 	for key, value := range changes {
 		// JSON null otherwise decodes to false, zero or "" for scalar settings.
 		// Lists can be nil in older responses, and custom holds arbitrary JSON.
+		if !strings.HasPrefix(prefix, "custom.") && key != strings.ToLower(key) {
+			return errx.New(errx.BadRequest, "Use the exact setting names returned by GET /outreach/settings.")
+		}
 		if value == nil && !strings.HasPrefix(prefix, "custom.") {
 			switch dst[key].(type) {
-			case bool, float64, string:
+			case bool, json.Number, string:
 				return errx.New(errx.BadRequest, "The setting "+prefix+key+" cannot be null.")
 			}
 		}
@@ -1171,36 +1177,6 @@ func (s *service) stopCompanyLeads(ctx context.Context, account *models.Email, e
 	}
 }
 
-// maxThreadParents bounds how many ancestors of one reply are looked up.
-const maxThreadParents = 20
-
-// threadParentIDs is every Message-ID an inbound message answers: its
-// In-Reply-To, then its References from the newest back.
-func threadParentIDs(msg *models.EmailMessageStoreData) []string {
-	if msg == nil {
-		return nil
-	}
-	var refs []string
-	for _, v := range replyclassify.FlagHeaders(msg.Flags)["References"] {
-		refs = append(refs, strings.Fields(strings.ReplaceAll(v, ",", " "))...)
-	}
-	slices.Reverse(refs)
-	seen := map[string]bool{}
-	var out []string
-	for _, mid := range append(append([]string{}, msg.InReplyTo...), refs...) {
-		id := cleanMessageID(mid)
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, id)
-		if len(out) == maxThreadParents {
-			break
-		}
-	}
-	return out
-}
-
 // buildReplyHeaders synthesizes the header map the reply classifier's Layer 1
 // (header) scan reads. EmailMessageStoreData does not carry the full raw header
 // block, but it does carry the structured fields the deterministic markers care
@@ -1501,7 +1477,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 
 	// First, try exact message threading via In-Reply-To, then References, so
 	// a colleague answering the lead's own reply still finds our send.
-	parents := threadParentIDs(msg)
+	parents := mailhdr.ThreadParentIDs(msg.InReplyTo, msg.Flags)
 	for _, candidate := range parents {
 		task, err := s.taskRepo.GetTaskByMessageID(ctx, candidate)
 		if err != nil || task == nil || task.TaskType != "campaign" {
@@ -1813,7 +1789,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		ownerID, _ := uuid.Parse(account.UserID)
 		draft := models.InboxAgentReply{
 			OrganizationID: *account.OrganizationID, EmailAccountID: emailAccountID,
-			OwnerUserID: ownerID, SourceMessageID: msg.ID, ThreadID: msg.ThreadID,
+			OwnerUserID: ownerID, SourceMailboxID: emailAccountID, SourceMessageID: msg.ID, ThreadID: msg.ThreadID,
 			Counterpart: sender, Subject: msg.Subject, Snippet: msg.Snippet, BodyText: msg.BodyText,
 			InReplyTo: msg.MessageID, IntentClass: verdict.Class, Confidence: verdict.Confidence,
 		}

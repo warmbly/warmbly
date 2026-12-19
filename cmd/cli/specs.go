@@ -2270,7 +2270,7 @@ func settingsSpec() resource {
 			},
 			{
 				Name: "edit", Aliases: []string{"update"}, Short: "Change the outreach settings",
-				Method: http.MethodPatch, Path: "/outreach/settings", Body: bodyRequired,
+				Method: http.MethodPatch, Path: "/outreach/settings/merge", Body: bodyRequired,
 				Long: `Change the workspace's outreach settings.
 
 Wrap the fields to change in {"settings":{...}}. Omitted fields keep their saved

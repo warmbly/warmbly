@@ -159,7 +159,7 @@ type UniboxRepository interface {
 	// GroundingByThread and GroundingByAddress return message text for AI
 	// prompts. They are separate from the preview queries because they select
 	// the body column, which is far too big to carry on a list response.
-	GroundingByThread(ctx context.Context, orgID uuid.UUID, threadID string, limit int) ([]models.MessageGrounding, error)
+	GroundingByThread(ctx context.Context, orgID uuid.UUID, threadID string, limit int, sourceID *uuid.UUID) ([]models.MessageGrounding, error)
 	GroundingByAddress(ctx context.Context, orgID uuid.UUID, address string, limit int) ([]models.MessageGrounding, error)
 }
 
@@ -304,8 +304,18 @@ func (r *uniboxRepository) CreateEntry(ctx context.Context, userID uuid.UUID, e 
 
 	// The array columns are NOT NULL. A nil Go slice binds as SQL NULL, so a
 	// message with no In-Reply-To (any thread root) would fail the insert.
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if e.ThreadID != "" {
+		if err := lockUniboxThreads(ctx, tx, "SELECT organization_id, $2::text FROM email_accounts WHERE id = $1", e.EmailID, e.ThreadID); err != nil {
+			return err
+		}
+	}
 	var threadID string
-	err := r.db.QueryRow(ctx, query,
+	err = tx.QueryRow(ctx, query,
 		e.ID, userID, e.EmailID, e.Mailbox, e.FolderPath, e.ThreadID, e.MessageID,
 		e.GmailID, e.ParentID, e.UID, e.ModSeq,
 		textArray(e.Flags), textArray(e.BCC), textArray(e.CC), textArray(e.FromAddr),
@@ -321,6 +331,9 @@ func (r *uniboxRepository) CreateEntry(ctx context.Context, userID uuid.UUID, e 
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	e.ThreadID = threadID
@@ -464,6 +477,11 @@ func (r *uniboxRepository) UpdateEntry(ctx context.Context, userID, emailID, id 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockUniboxThreads(ctx, tx, `SELECT a.organization_id, m.thread_id
+		FROM unibox_emails m JOIN email_accounts a ON a.id = m.email_id
+		WHERE m.user_id = $1 AND m.email_id = $2 AND m.id = $3`, userID, emailID, id); err != nil {
+		return nil, err
+	}
 	var previous string
 	err = tx.QueryRow(ctx, `SELECT folder FROM unibox_emails
 		WHERE user_id = $1 AND email_id = $2 AND id = $3 FOR UPDATE`, userID, emailID, id).Scan(&previous)
@@ -1026,7 +1044,14 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 
 	if params.WaitingOnMe {
 		query += window + " AND b.folder = 'inbox' AND NOT " + workspaceSenderSQL("b.from_addr", "$1")
-		query += " AND NOT " + confirmedReplySQL("b", agentMailboxScope)
+		// A teammate can answer from a different mailbox, including a shared Reply-To.
+		sendScope := ""
+		if len(params.AllowedMailboxes) > 0 {
+			sendScope = fmt.Sprintf(" AND d.email_account_id = ANY($%d)", argPos)
+			args = append(args, params.AllowedMailboxes)
+			argPos++
+		}
+		query += " AND NOT " + confirmedReplySQL("b", sendScope)
 	}
 
 	// Awaiting reply: the representative (latest) message is from one of
@@ -2245,18 +2270,23 @@ func (r *uniboxRepository) SetBodyText(ctx context.Context, id uuid.UUID, bodyTe
 const groundingColumns = `id, from_addr, to_addr, subject, body_text, snippet, internal_date`
 
 // GroundingByThread returns a conversation oldest-first for prompt grounding.
-func (r *uniboxRepository) GroundingByThread(ctx context.Context, orgID uuid.UUID, threadID string, limit int) ([]models.MessageGrounding, error) {
+func (r *uniboxRepository) GroundingByThread(ctx context.Context, orgID uuid.UUID, threadID string, limit int, sourceID *uuid.UUID) ([]models.MessageGrounding, error) {
 	query := `
 		SELECT * FROM (
 			SELECT ` + groundingColumns + `
 			FROM unibox_emails
 			WHERE email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
 			  AND thread_id = $2 AND folder NOT IN ('trash', 'spam', 'drafts')
+			  AND ($4::uuid IS NULL OR NOT filed_forward)
 			ORDER BY internal_date DESC, id DESC
 			LIMIT $3
 		) recent ORDER BY internal_date, id
 	`
-	return r.scanGrounding(ctx, query, orgID, threadID, limit)
+	messages, err := r.scanGrounding(ctx, query, orgID, threadID, limit, sourceID)
+	if err == nil && sourceID != nil && (len(messages) == 0 || messages[len(messages)-1].ID != *sourceID) {
+		return nil, ErrDraftOutdated
+	}
+	return messages, err
 }
 
 // GroundingByAddress returns the most recent correspondence with one address in
@@ -2274,8 +2304,8 @@ func (r *uniboxRepository) GroundingByAddress(ctx context.Context, orgID uuid.UU
 	return r.scanGrounding(ctx, query, orgID, address, limit)
 }
 
-func (r *uniboxRepository) scanGrounding(ctx context.Context, query string, orgID uuid.UUID, match string, limit int) ([]models.MessageGrounding, error) {
-	rows, err := r.db.Query(ctx, query, orgID, match, limit)
+func (r *uniboxRepository) scanGrounding(ctx context.Context, query string, orgID uuid.UUID, match string, limit int, extra ...any) ([]models.MessageGrounding, error) {
+	rows, err := r.db.Query(ctx, query, append([]any{orgID, match, limit}, extra...)...)
 	if err != nil {
 		return nil, err
 	}

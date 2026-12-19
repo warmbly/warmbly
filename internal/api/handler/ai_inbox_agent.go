@@ -6,11 +6,13 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -20,6 +22,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/emailsend"
 	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -125,10 +128,20 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 
 	resp, xerr := h.EmailSendService.SendEmail(c.Request.Context(), userID, *orgID, draft.EmailAccountID, sendReq)
 	if xerr != nil {
-		// The send failed after the claim: return the draft to pending so the human
-		// can retry. A failed revert leaves it approved and unsent, so log it.
-		if reverted, rerr := h.AIDraftRepo.RevertApprovedToPending(c.Request.Context(), *orgID, draftID); rerr != nil || !reverted {
-			log.Error().Err(rerr).Str("draft_id", draftID.String()).Bool("reverted", reverted).Msg("inbox agent: failed to revert draft to pending after send failure")
+		// Finish the claim even if the request was cancelled during the send.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
+		defer cancel()
+		thread, rerr := h.AIDraftRepo.RecoverFailedApproval(ctx, *orgID, draftID)
+		if rerr != nil || thread == nil {
+			log.Error().Err(rerr).Str("draft_id", draftID.String()).Msg("inbox agent: failed to recover draft after send failure")
+		} else if h.StreamingPublisher != nil {
+			event := &pubsub.EmailInboxEvent{
+				OrgID: orgID.String(), EmailAccountID: thread.EmailAccountID.String(), ThreadID: thread.ThreadID,
+			}
+			if draft.SourceMessageID != nil {
+				event.MessageID = draft.SourceMessageID.String()
+			}
+			h.StreamingPublisher.PublishEmailUpdated(ctx, event)
 		}
 		errx.Handle(c, xerr)
 		return

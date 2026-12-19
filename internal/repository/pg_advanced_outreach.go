@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -104,7 +105,9 @@ func unmarshalJSON[T any](b []byte, out *T) error {
 	if len(b) == 0 {
 		return nil
 	}
-	return json.Unmarshal(b, out)
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+	return decoder.Decode(out)
 }
 
 func (r *advancedOutreachRepository) GetOutreachSettings(ctx context.Context, organizationID uuid.UUID) (*models.AdvancedOutreachSettings, error) {
@@ -137,7 +140,7 @@ func (r *advancedOutreachRepository) EditOutreachSettings(ctx context.Context, o
 			return err
 		}
 		current := models.DefaultAdvancedOutreachSettings()
-		if err := json.Unmarshal(raw, &current); err != nil {
+		if err := unmarshalJSON(raw, &current); err != nil {
 			return err
 		}
 		if err := edit(&current); err != nil {

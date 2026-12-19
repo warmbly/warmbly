@@ -44,7 +44,7 @@ type OrgReader interface {
 // written against the first hundred characters of each email answers the
 // greeting and misses the question.
 type ThreadReader interface {
-	GroundingByThread(ctx context.Context, orgID uuid.UUID, threadID string, limit int) ([]models.MessageGrounding, error)
+	GroundingByThread(ctx context.Context, orgID uuid.UUID, threadID string, limit int, sourceID *uuid.UUID) ([]models.MessageGrounding, error)
 }
 
 // SkillsSource optionally contributes the org's enabled skills preamble.
@@ -158,7 +158,7 @@ func (s *service) recordSkip(r models.InboxAgentReply, reason string) {
 	} else if changed && s.publisher != nil {
 		s.publisher.PublishEmailUpdated(ctx, &pubsub.EmailInboxEvent{
 			BaseEvent: pubsub.BaseEvent{UserID: r.OwnerUserID.String()},
-			OrgID:     r.OrganizationID.String(), EmailAccountID: r.EmailAccountID.String(),
+			OrgID:     r.OrganizationID.String(), EmailAccountID: r.SourceMailboxID.String(),
 			ThreadID: r.ThreadID, MessageID: r.SourceMessageID.String(),
 		})
 	}
@@ -222,7 +222,7 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 	}
 
 	// Ground the draft in the thread history + org voice + enabled skills.
-	history := s.threadHistory(ctx, r.OrganizationID, r.ThreadID)
+	history := s.threadHistory(ctx, r.OrganizationID, r.ThreadID, r.SourceMessageID)
 	if history == "" {
 		return "The conversation could not be read."
 	}
@@ -281,6 +281,11 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 	if cerr := s.draftRepo.CreateDraft(ctx, draft); cerr != nil {
 		switch {
 		case errors.Is(cerr, repository.ErrDraftOutdated):
+			if s.gate != nil {
+				if ok, why := s.gate.ShouldDraft(ctx, r.OrganizationID, r.InReplyTo); !ok {
+					return why
+				}
+			}
 			return "This message is no longer waiting for a reply."
 		case errors.Is(cerr, repository.ErrDraftExists):
 			return "There is already a draft for this conversation."
@@ -324,8 +329,8 @@ func trivialReply(text string) bool {
 }
 
 // threadHistory renders the thread's messages oldest-first for grounding.
-func (s *service) threadHistory(ctx context.Context, orgID uuid.UUID, threadID string) string {
-	msgs, err := s.threads.GroundingByThread(ctx, orgID, threadID, maxThreadMessages)
+func (s *service) threadHistory(ctx context.Context, orgID uuid.UUID, threadID string, sourceID uuid.UUID) string {
+	msgs, err := s.threads.GroundingByThread(ctx, orgID, threadID, maxThreadMessages, &sourceID)
 	if err != nil || len(msgs) == 0 {
 		return ""
 	}

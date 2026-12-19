@@ -384,6 +384,8 @@ type MailSearchParams struct {
 	// EmailAccountIDs restricts results to messages received by one of
 	// these mailboxes. Empty = no account filter.
 	EmailAccountIDs []uuid.UUID
+	// AllowedMailboxes limits cross-mailbox checks independently of a selected mailbox.
+	AllowedMailboxes []uuid.UUID
 	// TagIDs restricts results to mailboxes carrying any of these workspace
 	// mailbox tags, resolved in SQL. Combined with EmailAccountIDs it is the intersection.
 	TagIDs []uuid.UUID

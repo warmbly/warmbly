@@ -54,7 +54,6 @@ export default async function searchIncoming(
   if (p.sortBy === "oldest") usp.set("sort", "oldest");
   if (p.snoozed === true) usp.set("snoozed", "true");
   else if (p.snoozed === "any") usp.set("snoozed", "any");
-  if (p.waitingOnMe) usp.set("waiting_on_me", "true");
   if (p.awaitingReply) usp.set("awaiting_reply", "true");
   if (p.agentDrafts) usp.set("agent_drafts", "true");
   if (p.categoryIds && p.categoryIds.length > 0) {
@@ -67,10 +66,12 @@ export default async function searchIncoming(
   if (p.cursor) usp.set("cursor", p.cursor);
   if (p.limit) usp.set("limit", String(p.limit));
 
+  // Older servers must fail this view instead of silently ignoring the filter.
+  const path = p.waitingOnMe ? "/unibox/waiting-on-me" : "/unibox";
   const qs = usp.toString();
   return Request<UniboxListResponse>({
     method: "GET",
-    url: `/unibox${qs ? `?${qs}` : ""}`,
+    url: `${path}${qs ? `?${qs}` : ""}`,
     authorization: true,
     signal,
   });
