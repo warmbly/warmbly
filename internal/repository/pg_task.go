@@ -1007,7 +1007,9 @@ func (r *taskRepository) RecordTaskFailure(ctx context.Context, taskID uuid.UUID
 	// Then insert failure record
 	query := `
 		INSERT INTO task_failures (task_id, title, message)
-		VALUES ($1, $2, $3)
+		VALUES ($1, $2, CASE WHEN EXISTS (
+		  SELECT 1 FROM placement_results pr JOIN placement_tests pt ON pt.id=pr.test_id
+		  WHERE pr.task_id=$1 AND pt.panel='managed') THEN 'Managed placement send failed' ELSE $3 END)
 		ON CONFLICT (task_id) DO UPDATE
 		SET title = EXCLUDED.title,
 		    message = EXCLUDED.message

@@ -54,14 +54,27 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 		return nil
 	}
 	e.Message.ValidText()
-	if recorder, ok := s.PlacementRepo.(interface {
-		RecordProbeObservation(context.Context, uuid.UUID, string, string, []string, time.Time) error
-	}); ok && !strings.EqualFold(e.Message.Folder, models.FolderSent) && e.Message.MessageID != "" {
-		finish := arrivaldiag.Begin(ctx, arrivaldiag.ProbeObservation)
-		err := recorder.RecordProbeObservation(ctx, e.Message.EmailID, e.Message.MessageID, e.Message.Folder, e.Message.Flags, time.Now().UTC())
-		finish()
+	if s.PlacementRepo != nil && e.ReportOriginalMessageID != "" {
+		managed, err := s.PlacementRepo.IsManagedReport(ctx, e.Message.EmailID, e.ReportOriginalMessageID)
 		if err != nil {
-			return fmt.Errorf("record seed observation: %w", err)
+			return fmt.Errorf("%w: managed report lookup: %w", errWarmupVerification, err)
+		}
+		if managed {
+			return nil
+		}
+	}
+	if s.PlacementRepo != nil && e.Message.MessageID != "" {
+		finish := arrivaldiag.Begin(ctx, arrivaldiag.ProbeObservation)
+		handled, err := s.PlacementRepo.RecordPlacementArrival(ctx, e.Message, firstSenderAddress(e.Message.FromAddr), firstSenderAddress(e.Message.ToAddr), time.Now().UTC())
+		finish()
+		if errors.Is(err, repository.ErrManagedConfirmation) {
+			return fmt.Errorf("%w: %w", errWarmupVerification, err)
+		}
+		if err != nil {
+			return fmt.Errorf("record placement observation: %w", err)
+		}
+		if handled {
+			return nil
 		}
 	}
 	warmupToken := warmupTokenFromMessage(e.Message)

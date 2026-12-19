@@ -17,7 +17,7 @@ import React, { useMemo, useState } from "react";
 import { signatureToPlain } from "@/lib/email/signaturePlain";
 import useBrowseState from "@/hooks/useBrowseState";
 import { mailboxTab, type MailboxTab } from "@/lib/browse-accounts-analytics";
-import { diagnosticSendingAllowed, diagnosticWarmupActive } from "@/lib/diagnosticParticipation";
+import { diagnosticSendingAllowed, diagnosticWarmupActive, MANAGED_RECEIVING_NOTICE, START_WARMUP_NOTICE } from "@/lib/diagnosticParticipation";
 import { cloudStandingUnavailable } from "@/lib/mailboxStatus";
 import { AnimatePresence, motion } from "framer-motion";
 import AdvisorStrip from "@/components/app/advisor/AdvisorStrip";
@@ -1457,7 +1457,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
             onError: (e) => toast.error(buildError(e as unknown as AppError)),
         });
         if (action === "start" || action === "resume") {
-            confirm.show("Authorize automated warmup sends and replies? Starting from Off also enables receiving tests with spam rescue, reads, importance and stars or flags where supported. Tests are disclosed automation, not organic engagement or a proven reputation boost. Provider policies still apply.", execute);
+            confirm.show(START_WARMUP_NOTICE, execute);
         } else execute();
     };
 
@@ -1593,6 +1593,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                             <span>Allow receiving tests and automated mailbox actions</span>
                             <Toggle value={!!form.test_receive_enabled} onChange={(v) => update({ test_receive_enabled: v })} ariaLabel="Allow receiving tests and automated mailbox actions" />
                         </div>
+                        <p className="text-xs text-slate-500">{MANAGED_RECEIVING_NOTICE} Managed tests stay where they land and receive no automated replies. Disable receiving here to stop future tests.</p>
                     </>}
                     <p className="text-xs text-slate-500">Save to apply. Sending also requires an active schedule and sender role. Receiving also requires warmup to be on; a paused mailbox receives nothing. Receiving allows automated spam rescue, reads, importance and stars or flags where supported. Receive-only does not authorize replies. Actions are probabilistic, not human engagement or a guaranteed reputation improvement. Off also stops placement tests, not legitimate campaign mail.</p>
                     <label className="flex items-center justify-between gap-3 text-xs text-slate-700">

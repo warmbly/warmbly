@@ -37,6 +37,7 @@ Anything flagged on [Instance health](./instance-health.mdx) links back to the s
 |---|---|---|---|
 | `APP_ENV` | `dev` or `prod`. `dev` tolerates the published default secrets and turns on Gin debug logging. Set `prod` for anything other people can reach | `dev` | yes |
 | `DEPLOYMENT_MODE` | `self_hosted` or `cloud`. Picks the auth defaults in [authentication](#authentication); every one stays individually overridable. A joining node receives the mode its control plane resolved | `self_hosted` under compose | yes |
+| `MANAGED_PLACEMENT_ENABLED` | Hosted control planes only. Set to `false` to stop new managed placement tests and prevent unsent managed copies from starting. Existing observations can still settle. Automatic first-conversation reporting is independent. See [rolling deployment](./data-control.mdx#managed-placement-and-first-conversations) | Enabled on hosted deployments, always disabled on self-hosts | yes |
 | `ALLOW_INSECURE_DEFAULTS` | `true` lets the backend boot even when a secret still holds its published default. Only for a throwaway instance | unset | yes |
 | `GIN_MODE` | `debug` or `release` | `release` | yes |
 | `LOG_LEVEL` | Lowest level of the structured log lines the Go services (backend, consumer, worker, forms) write: `debug`, `info`, `warn` or `error`. Startup messages and the HTTP access log are not filtered by it. `debug` adds a line for every event a service reads or publishes, so leave it off unless you are tracing something | `debug` when `APP_ENV=dev`, `info` otherwise | yes |

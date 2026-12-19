@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { MANAGED_RECEIVING_NOTICE } from "@/lib/diagnosticParticipation";
 import { AnimatePresence, motion } from "framer-motion";
 import { FlameIcon, InfoIcon, XIcon } from "lucide-react";
 import toast from "react-hot-toast/headless";
@@ -155,6 +156,9 @@ export default function BulkWarmupDialog({
                                 )}
 
                                 <div className="px-5 py-4">
+                                    <p className="mb-3 text-[11.5px] leading-relaxed text-slate-600">
+                                        Starting from Off enables automated diagnostic sends, replies and receiving. {MANAGED_RECEIVING_NOTICE}
+                                    </p>
                                     <SettingRow
                                         title="Use the same settings for every mailbox"
                                         description={customize
