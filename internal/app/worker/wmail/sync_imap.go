@@ -136,6 +136,7 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 			}
 			*befBox = saved
 			delete(w.flagScan, box.Name)
+			delete(w.drafts, box.Name)
 			continue
 		}
 
@@ -198,11 +199,16 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 		}
 
 		// Drafts are the one folder where the server dropping a UID means the
-		// row is gone, so they are reconciled every pass, changed or not: a
-		// full pass has to clean up rows older workers left behind.
-		if imapCanonicalFolder(box) == models.FolderDrafts && !stats.aborted {
-			if err := w.imapReconcileDrafts(ctx, box, touched, stats); err != nil {
-				return err
+		// row is gone. A session's first pass cleans up rows older workers left;
+		// later ones reconcile on a change, a departure or an unlisted relayed draft.
+		if imapCanonicalFolder(box) == models.FolderDrafts {
+			d := w.draftRows(box.Name)
+			// A folder the server kept selected through the listing can show stale counts, so it is reconciled as before.
+			d.owed = d.owed || changed || listedBefore && imapMovedOut(prevListing, box) || box.Name == listing.Selected
+			if (d.owed || len(d.relayed) > 0) && !stats.aborted {
+				if err := w.imapReconcileDrafts(ctx, box, touched, stats); err != nil {
+					return err
+				}
 			}
 		} else if movedOut && !stats.aborted {
 			if err := w.imapReconcileSkipped(ctx, box, skipped, touched, stats); err != nil {
@@ -256,6 +262,7 @@ func (w *WMail) Sync(ctx context.Context) *errx.MailError {
 			delete(w.flagScan, name)
 			delete(w.listed, name)
 			delete(w.skipPending, name)
+			delete(w.drafts, name)
 			// The backfill floor goes with the folder. A name is reusable,
 			// and a floor left behind would be inherited by whatever is
 			// created under it next.
@@ -617,6 +624,7 @@ func (w *WMail) imapReconcileDrafts(ctx context.Context, box *models.Mailbox, to
 		return w.controlPlaneError(err, stats)
 	}
 	if len(stored) == 0 {
+		w.draftsReconciled(box.Name, stored)
 		return nil
 	}
 	_, gen, serr := w.SmtpImapData.ImapClient.SelectForSyncGen(box.Name)
@@ -654,7 +662,45 @@ func (w *WMail) imapReconcileDrafts(ctx context.Context, box *models.Mailbox, to
 			return w.controlPlaneError(err, stats)
 		}
 	}
+	w.draftsReconciled(box.Name, stored)
 	return nil
+}
+
+// imapDraftRows is what the session knows about one Drafts folder's rows.
+type imapDraftRows struct {
+	// owed holds from the first pass, a change or a departure until a reconciliation completes.
+	owed bool
+	// relayed is the Message-IDs relayed from the folder that no reconciliation has listed yet.
+	relayed map[string]struct{}
+}
+
+// draftRows is a Drafts folder's state; a folder the session has not reconciled yet is owed one.
+func (w *WMail) draftRows(name string) *imapDraftRows {
+	if w.drafts == nil {
+		w.drafts = make(map[string]*imapDraftRows)
+	}
+	d := w.drafts[name]
+	if d == nil {
+		d = &imapDraftRows{owed: true, relayed: make(map[string]struct{})}
+		w.drafts[name] = d
+	}
+	return d
+}
+
+// relayedDraft keeps the Drafts folder being walked reconciled until messageID's row is listed back.
+func (w *WMail) relayedDraft(messageID string) {
+	if w.SmtpImapData.folder == models.FolderDrafts {
+		w.draftRows(w.SmtpImapData.folderPath).relayed[messageID] = struct{}{}
+	}
+}
+
+// draftsReconciled settles a Drafts folder after a completed reconciliation that listed stored.
+func (w *WMail) draftsReconciled(name string, stored []repository.StoredFolderMessage) {
+	d := w.draftRows(name)
+	d.owed = false
+	for _, m := range stored {
+		delete(d.relayed, m.MessageID)
+	}
 }
 
 // imapApply routes one fetched batch: known messages get an UPDATE_EMAIL,
@@ -772,6 +818,7 @@ func (w *WMail) imapApply(ctx context.Context, fetched []*imap.Fetched, backfill
 }
 
 func (w *WMail) imapUpdateKnown(f *imap.Fetched, id uuid.UUID) error {
+	w.relayedDraft(f.Email.MessageID)
 	return w.onEvent(models.JobEventTypeEmailUpdate, &models.JobEventEmailUpdate{
 		UserID:     w.UserID,
 		EmailID:    w.ID,
@@ -805,6 +852,7 @@ func (w *WMail) imapStoreFetched(ctx context.Context, f *imap.Fetched, backfill 
 	if err := w.imapStore(ctx, f.Email); err != nil {
 		return false, w.controlPlaneError(err, stats)
 	}
+	w.relayedDraft(f.Email.MessageID)
 	w.laneCache.forget(f.Email.MessageID)
 	if backfill {
 		if recovery != nil && !recovery.Initial {
@@ -1149,6 +1197,10 @@ func (w *WMail) imapFollowRenames(folders []models.Mailbox, present map[string]s
 		if w.skipPending[from.Name] {
 			delete(w.skipPending, from.Name)
 			w.skipPending[to[0].Name] = true
+		}
+		if d, ok := w.drafts[from.Name]; ok {
+			delete(w.drafts, from.Name)
+			w.drafts[to[0].Name] = d
 		}
 		w.tracker.renameFolder(from.Name, to[0].Name)
 		from.Name = to[0].Name
