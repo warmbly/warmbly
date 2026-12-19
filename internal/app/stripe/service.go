@@ -62,9 +62,9 @@ type StripeService interface {
 	ChangePlan(ctx context.Context, orgID uuid.UUID, newPlanID uuid.UUID, prorationBehavior, discountCode, interval string) (*stripe.Subscription, *errx.Error)
 	PreviewPlanChange(ctx context.Context, orgID uuid.UUID, newPlanID uuid.UUID) (*ProrationPreview, *errx.Error)
 
-	// The Premium pool add-on: a second item on the plan subscription, chargeCents an interval.
-	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*PremiumPoolPreview, *errx.Error)
-	SetPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*string, *errx.Error)
+	// The Premium pool add-on is a second item on the plan subscription.
+	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, q PremiumPoolQuote) (*PremiumPoolPreview, *errx.Error)
+	SetPremiumPool(ctx context.Context, orgID uuid.UUID, q PremiumPoolQuote) (*string, *errx.Error)
 
 	// Webhooks
 	VerifyWebhook(payload []byte, signature string) (*stripe.Event, *errx.Error)
