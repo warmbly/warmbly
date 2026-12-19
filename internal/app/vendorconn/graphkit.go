@@ -40,6 +40,7 @@ type GraphKit interface {
 	Enabled() bool
 	API() graphkit.API
 	EnsureAccount(ctx context.Context, orgID uuid.UUID) error
+	EnsureMailboxAccount(ctx context.Context, orgID, id uuid.UUID) error
 }
 
 // WireGraphKit enables separate mailbox links through the instance store.
@@ -49,15 +50,25 @@ func (s *Service) graphKitAvailable() bool {
 	return s != nil && s.gk != nil && s.gk.Enabled() && s.gk.API() != nil
 }
 
-func (s *Service) linkedAPI(ctx context.Context, orgID uuid.UUID) (graphkit.API, error) {
-	api, err := s.Workspace.Mailboxes(ctx, orgID)
-	if err == nil && api == nil && s.graphKitAvailable() {
+func (s *Service) linkedClient(ctx context.Context, c *models.VendorConnection) (linkedClient, error) {
+	if c.GraphKitAccount {
+		if !s.graphKitAvailable() {
+			return linkedClient{}, errGraphKitUnavailable
+		}
+		return linkedClient{api: s.gk.API(), ext: graphkit.MailboxAccount(c.OrganizationID, c.ID)}, nil
+	}
+	api, err := s.Workspace.Mailboxes(ctx, c.OrganizationID)
+	if err != nil {
+		return linkedClient{}, err
+	}
+	if api == nil && s.graphKitAvailable() {
 		api = s.gk.API()
 	}
-	return api, err
+	if api == nil {
+		return linkedClient{}, errGraphKitUnavailable
+	}
+	return linkedClient{api: api, ext: c.OrganizationID.String()}, nil
 }
-
-func graphKitExt(orgID uuid.UUID) string { return orgID.String() }
 
 func graphKitKey(op string) string { return "vendor:graphkit:" + op + ":" + uuid.NewString() }
 
@@ -174,14 +185,39 @@ func (s *Service) ensureGraphKitAccount(ctx context.Context, orgID uuid.UUID) *e
 	return nil
 }
 
-// StartGraphKitLink opens the interactive workspace picker.
+// StartGraphKitAccount opens an independent consent page. Only an explicit retry reuses an account.
+func (s *Service) StartGraphKitAccount(ctx context.Context, orgID, id uuid.UUID) (*LinkStart, *errx.Error) {
+	if !s.graphKitAvailable() {
+		return nil, errGraphKitUnavailable
+	}
+	if id == uuid.Nil {
+		id = uuid.New()
+	} else {
+		c, xerr := s.get(ctx, orgID, id)
+		if xerr != nil {
+			return nil, xerr
+		}
+		if !c.GraphKitAccount || c.AgencyConnectionID != nil {
+			return nil, errx.ErrNotFound
+		}
+	}
+	if err := s.gk.EnsureMailboxAccount(ctx, orgID, id); err != nil {
+		return nil, vendorError(graphKitLabel, err)
+	}
+	return s.startLink(ctx, graphkit.MailboxAccount(orgID, id), "?mailbox_link_account="+id.String())
+}
+
+// StartGraphKitLink opens the original organization-wide link.
 func (s *Service) StartGraphKitLink(ctx context.Context, orgID uuid.UUID) (*LinkStart, *errx.Error) {
 	if xerr := s.ensureGraphKitAccount(ctx, orgID); xerr != nil {
 		return nil, xerr
 	}
-	// GraphKit appends mailbox_link_session and status to the return address.
-	back := strings.TrimRight(config.DashboardBaseURL(ctx), "/") + "/app/emails"
-	ls, err := s.gk.API().CreateMailboxLinkSession(ctx, graphKitExt(orgID), back, graphKitKey("link"))
+	return s.startLink(ctx, orgID.String(), "")
+}
+
+func (s *Service) startLink(ctx context.Context, ext, query string) (*LinkStart, *errx.Error) {
+	back := strings.TrimRight(config.DashboardBaseURL(ctx), "/") + "/app/emails" + query
+	ls, err := s.gk.API().CreateMailboxLinkSession(ctx, ext, back, graphKitKey("link"))
 	if err != nil {
 		return nil, vendorError(graphKitLabel, graphKitErr(err))
 	}
@@ -209,7 +245,7 @@ func (s *Service) PrepareGraphKitLink(ctx context.Context, orgID, workspaceID uu
 		}
 		api = s.gk.API()
 	}
-	ls, err := api.PrepareMailboxLinkSession(ctx, graphKitExt(orgID), workspaceID.String(), graphKitKey("prepare"))
+	ls, err := api.PrepareMailboxLinkSession(ctx, orgID.String(), workspaceID.String(), graphKitKey("prepare"))
 	if err != nil {
 		return nil, vendorError(graphKitLabel, graphKitErr(err))
 	}
@@ -236,22 +272,33 @@ func (s *Service) GraphKitLinkPrepared(ctx context.Context, digest string) bool 
 }
 
 // CompleteGraphKitLink only records a current link read under the caller's own partner account.
-func (s *Service) CompleteGraphKitLink(ctx context.Context, orgID, userID uuid.UUID, sessionID string) (*models.VendorConnection, *errx.Error) {
+func (s *Service) CompleteGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, sessionID string) (*models.VendorConnection, *errx.Error) {
 	if !strings.HasPrefix(sessionID, "mls_") || len(sessionID) > 100 {
 		return nil, errx.ErrNotFound
 	}
-	api, pair, err := s.Workspace.MailboxLink(ctx, orgID)
-	if err != nil || (api == nil && !s.graphKitAvailable()) {
-		return nil, errGraphKitUnavailable
+	var api graphkit.API
+	var pair *repository.GraphKitWorkspace
+	ext := orgID.String()
+	if accountID != uuid.Nil {
+		ext = graphkit.MailboxAccount(orgID, accountID)
+	} else {
+		var err error
+		api, pair, err = s.Workspace.MailboxLink(ctx, orgID)
+		if err != nil {
+			return nil, errGraphKitUnavailable
+		}
 	}
 	if api == nil {
+		if !s.graphKitAvailable() {
+			return nil, errGraphKitUnavailable
+		}
 		api = s.gk.API()
 	}
-	ls, err := api.GetMailboxLinkSession(ctx, graphKitExt(orgID), sessionID)
+	ls, err := api.GetMailboxLinkSession(ctx, ext, sessionID)
 	if ge, ok := graphkit.AsError(err); ok && ge.Status == http.StatusNotFound && pair != nil && !pair.Mailboxes && s.graphKitAvailable() {
 		// A separate browser link may have started while the paired mailbox service was off.
 		api, pair = s.gk.API(), nil
-		ls, err = api.GetMailboxLinkSession(ctx, graphKitExt(orgID), sessionID)
+		ls, err = api.GetMailboxLinkSession(ctx, ext, sessionID)
 	}
 	if err != nil {
 		if ge, ok := graphkit.AsError(err); ok && ge.Status == http.StatusNotFound {
@@ -264,7 +311,7 @@ func (s *Service) CompleteGraphKitLink(ctx context.Context, orgID, userID uuid.U
 	}
 	if ls.Current == nil {
 		// An older GraphKit server reports the live link separately.
-		current, err := api.GetMailboxLink(ctx, graphKitExt(orgID))
+		current, err := api.GetMailboxLink(ctx, ext)
 		if err != nil {
 			return nil, vendorError(graphKitLabel, graphKitErr(err))
 		}
@@ -277,7 +324,7 @@ func (s *Service) CompleteGraphKitLink(ctx context.Context, orgID, userID uuid.U
 	if ls.Workspace != nil && strings.TrimSpace(ls.Workspace.Name) != "" {
 		label = ls.Workspace.Name
 	}
-	id, err := s.repo.SaveGraphKitLink(ctx, orgID, userID, pair, cleanLabel(label, mailvendor.VendorGraphKit))
+	id, err := s.repo.SaveGraphKitLink(ctx, orgID, userID, accountID, pair, cleanLabel(label, mailvendor.VendorGraphKit))
 	if errors.Is(err, repository.ErrGraphKitWorkspaceConflict) {
 		return nil, errx.New(errx.Conflict, "Check the current GraphKit link before linking again.")
 	}
@@ -288,43 +335,27 @@ func (s *Service) CompleteGraphKitLink(ctx context.Context, orgID, userID uuid.U
 	return s.get(ctx, orgID, id)
 }
 
-// graphKitConnection is the workspace's linked GraphKit connection, nil when it has none.
-func (s *Service) graphKitConnection(ctx context.Context, orgID uuid.UUID) (*models.VendorConnection, *errx.Error) {
-	list, err := s.repo.List(ctx, orgID)
-	if err != nil {
-		return nil, errx.InternalError()
-	}
-	var saved *models.VendorConnection
-	for i := range list {
-		if list[i].Vendor != mailvendor.VendorGraphKit {
-			continue
-		}
-		if list[i].Status == "active" {
-			return &list[i], nil
-		}
-		if saved == nil {
-			saved = &list[i]
-		}
-	}
-	return saved, nil
-}
-
 // unlinkGraphKit ends the link at GraphKit before the connection is forgotten here.
-func (s *Service) unlinkGraphKit(ctx context.Context, orgID uuid.UUID) *errx.Error {
-	if handled, err := s.Workspace.Unlink(ctx, orgID, repository.GraphKitMailboxes, graphKitKey("unlink")); handled {
-		if err != nil {
-			return vendorError(graphKitLabel, graphKitErr(err))
+func (s *Service) unlinkGraphKit(ctx context.Context, c *models.VendorConnection) *errx.Error {
+	if !c.GraphKitAccount {
+		if handled, err := s.Workspace.Unlink(ctx, c.OrganizationID, repository.GraphKitMailboxes, graphKitKey("unlink")); handled {
+			if err != nil {
+				return vendorError(graphKitLabel, graphKitErr(err))
+			}
+			return nil
+		}
+	}
+	if !s.graphKitAvailable() {
+		if c.GraphKitAccount {
+			return errGraphKitUnavailable
 		}
 		return nil
 	}
-	api, err := s.linkedAPI(ctx, orgID)
+	client, err := s.linkedClient(ctx, c)
 	if err != nil {
 		return errGraphKitUnavailable
 	}
-	if api == nil {
-		return nil
-	}
-	if err := api.DeleteMailboxLink(ctx, graphKitExt(orgID), graphKitKey("unlink")); err != nil {
+	if err := client.api.DeleteMailboxLink(ctx, client.ext, graphKitKey("unlink")); err != nil {
 		if ge, ok := graphkit.AsError(err); ok && (ge.Status == http.StatusNotFound || ge.Code == graphkit.CodeMailboxLinkMissing) {
 			return nil
 		}
@@ -399,7 +430,7 @@ func (s *Service) authorizeLinked(ctx context.Context, r mailboximport.VendorAut
 	if s.grants == nil {
 		return DomainAuthorization{}
 	}
-	g, gerr := s.grants.BrokeredGrant(ctx, r.OrgID, r.UserID, r.Provider, r.Email)
+	g, gerr := s.grants.BrokeredGrant(ctx, r.OrgID, r.UserID, c.ID, r.Provider, r.Email)
 	if gerr != nil {
 		switch {
 		case gerr.ResponseCode() == "microsoft_tenant_consent_required":
@@ -413,44 +444,37 @@ func (s *Service) authorizeLinked(ctx context.Context, r mailboximport.VendorAut
 	return DomainAuthorization{GrantID: &g.ID}
 }
 
-// LinkedGoogleToken mints a token for a Google mailbox of the workspace's linked GraphKit workspace; handled is
-// false when the address is not one, so the next broker is asked.
-func (s *Service) LinkedGoogleToken(ctx context.Context, orgID uuid.UUID, email string, scopes []string) (*oauth2.Token, bool, error) {
-	c, xerr := s.graphKitConnection(ctx, orgID)
+// LinkedGoogleToken uses the same vendor connection during import and subsequent token refreshes.
+func (s *Service) LinkedGoogleToken(ctx context.Context, orgID, id uuid.UUID, email string, scopes []string) (*oauth2.Token, error) {
+	c, xerr := s.get(ctx, orgID, id)
 	if xerr != nil {
-		return nil, true, xerr
+		return nil, xerr
 	}
-	if c == nil || c.Status != "active" {
-		return nil, false, nil
+	if c.Vendor != mailvendor.VendorGraphKit || c.Status != "active" {
+		return nil, mailvendor.ErrUnauthorized
 	}
-	api, err := s.linkedAPI(ctx, orgID)
+	if !gmailOnly(scopes) {
+		return nil, errors.New("a linked GraphKit mailbox grants Gmail access only")
+	}
+	client, err := s.linkedClient(ctx, c)
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
-	if api == nil {
-		return nil, false, nil
-	}
-	ext := graphKitExt(orgID)
-	list, err := s.listed(ctx, c, linkedClient{api: api, ext: ext})
+	list, err := s.listed(ctx, c, client)
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
-	email = strings.ToLower(strings.TrimSpace(email))
 	for _, m := range list {
-		if m.Email != email || m.Provider != mailvendor.ProviderGoogle {
+		if !strings.EqualFold(m.Email, strings.TrimSpace(email)) || m.Provider != mailvendor.ProviderGoogle {
 			continue
 		}
-		if !gmailOnly(scopes) {
-			return nil, true, errors.New("a linked GraphKit mailbox grants Gmail access only")
-		}
-		// GraphKit's default pair (full Gmail and basic settings) covers every Gmail scope Warmbly asks for.
-		tok, err := api.LinkedMailboxAccessToken(ctx, ext, m.ID, nil, graphKitKey("token"))
+		tok, err := client.api.LinkedMailboxAccessToken(ctx, client.ext, m.ID, nil, graphKitKey("token"))
 		if err != nil {
-			return nil, true, err
+			return nil, err
 		}
-		return &oauth2.Token{AccessToken: tok.AccessToken, TokenType: "Bearer", Expiry: tok.ExpiresAt}, true, nil
+		return &oauth2.Token{AccessToken: tok.AccessToken, TokenType: "Bearer", Expiry: tok.ExpiresAt}, nil
 	}
-	return nil, false, nil
+	return nil, mailvendor.ErrNotFound
 }
 
 func gmailOnly(scopes []string) bool {
@@ -465,25 +489,49 @@ func gmailOnly(scopes []string) bool {
 // ApplyLinkedEvent is GraphKit's mailbox_link.* and linked_mailbox.* webhooks: the link ending marks the
 // connection unlinked, and a mailbox appearing or turning ready refreshes the list and imports it when asked to.
 func (s *Service) ApplyLinkedEvent(ctx context.Context, orgID uuid.UUID, ev graphkit.Event) error {
-	c, xerr := s.graphKitConnection(ctx, orgID)
-	if xerr != nil {
-		return xerr
+	if ev.AccountExternalID == nil {
+		return nil
+	}
+	var c *models.VendorConnection
+	if org, id, ok := graphkit.ParseMailboxAccount(*ev.AccountExternalID); ok {
+		if org != orgID {
+			return nil
+		}
+		conn, err := s.repo.Get(ctx, orgID, id)
+		if err != nil {
+			return err
+		}
+		if conn == nil || !conn.GraphKitAccount {
+			return nil
+		}
+		c = conn
+	} else {
+		if _, ok, err := s.Workspace.AcceptEvent(ctx, orgID, ev, repository.GraphKitMailboxes); err != nil || !ok {
+			return err
+		}
+		list, err := s.repo.List(ctx, orgID)
+		if err != nil {
+			return err
+		}
+		for i := range list {
+			if list[i].Vendor == mailvendor.VendorGraphKit && !list[i].GraphKitAccount && list[i].Status == "active" {
+				c = &list[i]
+				break
+			}
+		}
 	}
 	if c == nil || c.Status != "active" {
 		return nil
-	}
-	if _, ok, err := s.Workspace.AcceptEvent(ctx, orgID, ev, repository.GraphKitMailboxes); err != nil || !ok {
-		return err
 	}
 	s.lists.Delete(c.ID)
 	switch ev.Type {
 	case graphkit.EventMailboxLinkUpdated:
 		// Webhooks can arrive after a later link was completed.
-		api, err := s.linkedAPI(ctx, orgID)
-		if err != nil || api == nil {
+		client, err := s.linkedClient(ctx, c)
+		if err != nil {
 			return err
 		}
-		link, err := api.GetMailboxLink(ctx, graphKitExt(orgID))
+		link, err := client.api.GetMailboxLink(ctx, client.ext)
 		if err != nil {
 			return err
 		}
@@ -529,12 +577,11 @@ func (s *Service) autoAdd(ctx context.Context, id, orgID uuid.UUID) {
 	if xerr != nil || c.Vendor != mailvendor.VendorGraphKit || !c.AutoAdd || c.Status != "active" || c.CreatedBy == nil {
 		return
 	}
-	api, err := s.linkedAPI(ctx, orgID)
-	if err != nil || api == nil {
+	client, err := s.linkedClient(ctx, c)
+	if err != nil {
 		return
 	}
-	client := linkedClient{api: api, ext: graphKitExt(orgID)}
-	link, err := api.GetMailboxLink(ctx, client.ext)
+	link, err := client.api.GetMailboxLink(ctx, client.ext)
 	if err != nil || link == nil || link.Status != graphkit.MailboxLinkLinked || link.LinkedAt == nil {
 		return
 	}
@@ -563,7 +610,7 @@ func (s *Service) autoAdd(ctx context.Context, id, orgID uuid.UUID) {
 		return
 	}
 	// GraphKit may have replaced the upstream link while we were paging through its inventory.
-	current, err := api.GetMailboxLink(ctx, client.ext)
+	current, err := client.api.GetMailboxLink(ctx, client.ext)
 	if err != nil || current == nil || current.Status != graphkit.MailboxLinkLinked || current.LinkedAt == nil || !current.LinkedAt.Equal(*link.LinkedAt) {
 		return
 	}

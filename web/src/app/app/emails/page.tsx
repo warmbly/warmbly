@@ -469,6 +469,7 @@ export default function AddressesPage() {
                 (prev) => {
                     const next = new URLSearchParams(prev);
                     next.delete("mailbox_link_session");
+                    next.delete("mailbox_link_account");
                     next.delete("status");
                     return next;
                 },
@@ -481,7 +482,8 @@ export default function AddressesPage() {
             p?.setAddEmail(true);
             return;
         }
-        completeLink.mutate(session, {
+        const account = searchParams.get("mailbox_link_account") ?? undefined;
+        completeLink.mutate({ session_id: session, mailbox_link_account: account }, {
             onSuccess: (conn) => {
                 toast.success(`Linked ${conn.label}`);
                 setAddEmailIntent({ view: "vendor", vendorConnectionId: conn.id, startOnPick: true });

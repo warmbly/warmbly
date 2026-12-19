@@ -36,7 +36,7 @@ func (s *Service) SetPurchasedSignature(ctx context.Context, orgID uuid.UUID, ad
 		if s.purchased.Simulated() {
 			return nil
 		}
-		ts = s.purchasedGoogleSource(orgID, address, gmail.GmailSettingsBasicScope)
+		ts = s.purchasedGoogleSource(orgID, uuid.Nil, address, gmail.GmailSettingsBasicScope)
 	case s.googleEnabled():
 		var err error
 		if ts, err = s.googleSource(address, gmail.GmailSettingsBasicScope); err != nil {

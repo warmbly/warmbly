@@ -270,11 +270,23 @@ func (s *service) importTable(
 			"This instance has no %s table, so those %d rows were skipped.", t.Name, mt.Rows)}, nil
 	}
 	if t.Name == "mailbox_vendor_connections" && ic.rules != nil {
-		err = tx.QueryRow(ctx, `SELECT id::text FROM mailbox_vendor_connections
-			WHERE organization_id=$1 AND vendor='graphkit' AND status='active'
-			ORDER BY created_at,id LIMIT 1`, orgID).Scan(&ic.rules.graphKitLink)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return 0, nil, fmt.Errorf("check destination GraphKit link: %w", err)
+		rows, err := tx.Query(ctx, `SELECT id::text, vendor FROM mailbox_vendor_connections
+			WHERE organization_id=$1 AND mailbox_vendor_name(vendor)='graphkit' AND status='active'`, orgID)
+		if err != nil {
+			return 0, nil, fmt.Errorf("check destination GraphKit links: %w", err)
+		}
+		ic.rules.graphKitLinks = make(map[string]string)
+		for rows.Next() {
+			var id, vendor string
+			if err = rows.Scan(&id, &vendor); err != nil {
+				rows.Close()
+				return 0, nil, err
+			}
+			ic.rules.graphKitLinks[id] = vendor
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return 0, nil, err
 		}
 	}
 
