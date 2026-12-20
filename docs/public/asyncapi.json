@@ -184,12 +184,12 @@
         "required": ["event_type", "seq"],
         "description": "Invalidation-oriented: the body carries ids, not full resource state. Refetch over REST for current contents. Permission- and intent-filtered identically for live and replayed events.",
         "properties": {
-          "event_type": { "type": "string", "description": "e.g. AUDIT_CREATED, CAMPAIGN_UPDATED, CAMPAIGN_PAUSED, EMAIL_SENT, EMAIL_BOUNCED, EMAIL_RECEIVED, STORE_ORDER_UPDATED, STORE_DOMAIN_UPDATED, STORE_MAILBOX_UPDATED, SOCIAL_ACCOUNT_UPDATED, SOCIAL_CONNECTION_UPDATED, SOCIAL_LINK_UPDATED, SOCIAL_MESSAGE, SOCIAL_IMPORT_UPDATED, SOCIAL_ACTION_UPDATED. Also the frame event name. A SOCIAL_* event adds, as they apply, channel, account_id, session_id, conversation_id, import_id, contact_id, action_type, status and direction." },
+          "event_type": { "type": "string", "description": "e.g. AUDIT_CREATED, CAMPAIGN_UPDATED, CAMPAIGN_PAUSED, EMAIL_SENT, EMAIL_BOUNCED, TASK_PROGRESS, EMAIL_RECEIVED, EMAIL_UPDATED, STORE_ORDER_UPDATED, STORE_DOMAIN_UPDATED, STORE_MAILBOX_UPDATED, SOCIAL_ACCOUNT_UPDATED, SOCIAL_CONNECTION_UPDATED, SOCIAL_LINK_UPDATED, SOCIAL_MESSAGE, SOCIAL_IMPORT_UPDATED, SOCIAL_ACTION_UPDATED. Also the frame event name. A SOCIAL_* event adds, as they apply, channel, account_id, session_id, conversation_id, import_id, contact_id, action_type, status and direction. An EMAIL_UPDATED event carries email_account_id and thread_id; message_id is empty when the whole conversation changed (for example an archive or a label change). One with only org_id, an empty email_account_id and no thread_id means several conversations in the workspace changed; refresh the workspace inbox. A TASK_PROGRESS event adds task_id, status (scheduled, active, failed, or deferred when a send was held back before it left and nothing was sent; a send handed to its worker is reported by EMAIL_SENT with status completed, which is a hand-off, not delivery: the worker can still fail it. When the hand-off itself cannot be confirmed, TASK_PROGRESS reports failed and no EMAIL_SENT follows, even if the worker later sends the email), contact_id, contact_email, contact_name, step_id, step_name, step_index, progress, total_contacts, total_emails and processed_count." },
           "seq": { "type": "integer", "description": "Monotonic per-organization sequence. Track the highest seen; dedupe replays by it." },
           "org_id": { "type": "string", "format": "uuid" },
-          "user_id": { "type": "string", "format": "uuid" },
+          "user_id": { "anyOf": [{ "type": "string", "format": "uuid" }, { "type": "string", "const": "" }], "description": "Empty on an event with no acting user, such as a workspace-wide EMAIL_UPDATED." },
           "campaign_id": { "type": "string", "format": "uuid" },
-          "email_account_id": { "type": "string", "format": "uuid" }
+          "email_account_id": { "anyOf": [{ "type": "string", "format": "uuid" }, { "type": "string", "const": "" }], "description": "Empty on a workspace-wide EMAIL_UPDATED." }
         },
         "additionalProperties": true
       },
