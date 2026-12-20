@@ -38,6 +38,8 @@ function pruneOldResults(): void {
 }
 
 export default async function globalSetup(): Promise<void> {
+  const site = process.env.QA_SITE === "1";
+  if (site && !process.env.QA_WEB_URL) throw new Error("Set QA_WEB_URL to this worktree's local marketing site.");
   if (env.mode === "none") {
     throw new Error("this worktree has no stack running. Start one with `pnpm stack up` (in qa/), or set QA_WEB_URL and QA_API_URL to a local stack you started yourself.");
   }
@@ -45,9 +47,12 @@ export default async function globalSetup(): Promise<void> {
   assertLocal(env.apiURL);
 
   const down = [];
-  if (!(await reachable(env.webURL))) down.push(`dashboard ${env.webURL}`);
-  if (!(await reachable(`${env.apiURL}/health`))) down.push(`backend ${env.apiURL}`);
-  if (!(await reachable(`${env.mailpitURL}/api/v1/info`))) down.push(`mailpit ${env.mailpitURL}`);
+  if (!(await reachable(env.webURL))) {
+    if (site) throw new Error(`Start the local marketing site at ${env.webURL} with pnpm dev in site/.`);
+    down.push(`dashboard ${env.webURL}`);
+  }
+  if (!site && !(await reachable(`${env.apiURL}/health`))) down.push(`backend ${env.apiURL}`);
+  if (!site && !(await reachable(`${env.mailpitURL}/api/v1/info`))) down.push(`mailpit ${env.mailpitURL}`);
   if (down.length) {
     throw new Error(`not reachable: ${down.join(", ")}. Start this worktree's stack with \`pnpm stack up\` (in qa/), or run \`pnpm doctor\`.`);
   }
@@ -58,7 +63,7 @@ export default async function globalSetup(): Promise<void> {
     rmSync(RUN_DIR, { recursive: true, force: true });
     mkdirSync(RUN_DIR, { recursive: true });
     pruneOldResults();
-    await ensureSession();
+    if (!site) await ensureSession();
   } catch (err) {
     releaseRecordingLock();
     throw err;

@@ -497,15 +497,15 @@ QA_AGENCY_FIXTURES=1 QA_PORTAL_URL=http://portal.localhost:8095 QA_PORTAL_CONNEC
 
 Stop the preview and portal processes afterwards along with the stack.
 
-## Marketing site agency pages
+## Marketing site pages
 
-`flows/site-agencies.flow.ts` records the agency sections of the marketing site (pricing cards, cost per
-client, what every agency plan includes, the agencies page). Run `pnpm dev --host 127.0.0.1 --port <port>` in
-`site/`, keep this worktree's stack up (the harness checks the backend), then:
+Run `pnpm dev --host 127.0.0.1 --port <port>` in `site/`. With `QA_SITE=1`, the harness selects
+only `site-*.flow.ts` and records the local marketing site without starting a dashboard session.
+Use `signedIn: false` for these flows. From `qa/`, run:
 
 ```bash
-QA_WEB_URL=http://127.0.0.1:<port> QA_API_URL=http://localhost:<API> QA_MAILPIT_URL=http://localhost:<MAILPIT> \
-  QA_SITE=1 pnpm proof site-agencies
+QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-agencies
+QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-affiliates
 ```
 
 ## Agency client view proof fixtures
