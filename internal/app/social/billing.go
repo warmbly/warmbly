@@ -34,6 +34,16 @@ func (s *Service) PendingSeatKeys(ctx context.Context, orgID uuid.UUID, before t
 	return s.Repo.PendingSeatKeys(ctx, orgID, before)
 }
 
+// SeatPriceForRun resolves the price before Store locks the billing account.
+func (s *Service) SeatPriceForRun(ctx context.Context, orgID uuid.UUID) (*models.Micro, error) {
+	price, err := s.seatPrice(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	micros := models.Micro(price.MonthlyMicros)
+	return &micros, nil
+}
+
 // ReserveSeats implements store.Social, at the price the workspace's plan sets now.
 func (s *Service) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, dueBefore, retryBefore time.Time) (int, error) {
 	price, err := s.seatPrice(ctx, orgID)
@@ -55,7 +65,7 @@ func (s *Service) SeatBatch(ctx context.Context, orgID uuid.UUID, key string) (s
 // SeatsDue implements store.Social.
 func (s *Service) SeatsDue(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) (store.SeatBatch, error) {
 	rows, err := s.Repo.SeatsDue(ctx, orgID, dueBefore)
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return store.SeatBatch{}, err
 	}
 	price, err := s.seatPrice(ctx, orgID)

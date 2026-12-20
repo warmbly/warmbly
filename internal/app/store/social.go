@@ -27,6 +27,7 @@ type Social interface {
 	OrgsWithSeats(ctx context.Context, limit int) ([]uuid.UUID, error)
 	// PendingSeatKeys are charge keys seats are reserved under and not settled since before.
 	PendingSeatKeys(ctx context.Context, orgID uuid.UUID, before time.Time) ([]string, error)
+	SeatPriceForRun(ctx context.Context, orgID uuid.UUID) (*models.Micro, error)
 	// ReserveSeats reserves under key the seats whose month runs out before dueBefore and the
 	// unpaid ones last tried before retryBefore, at the price in force now; it returns how many.
 	ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, dueBefore, retryBefore time.Time) (int, error)
@@ -102,7 +103,7 @@ func (s *Service) PaymentFor(ctx context.Context, orgID uuid.UUID, due, addMonth
 
 // Collect tops the balance up from the card for what it does not cover, keyed by key, before a debit of due.
 func (s *Service) Collect(ctx context.Context, orgID uuid.UUID, due int64, key, description string, offSession bool) error {
-	return s.collect(ctx, orgID, due, key, description, offSession)
+	return s.collect(ctx, orgID, due, key, description, chargeOptions{offSession: offSession})
 }
 
 // NotifyBilling tells whoever manages billing.

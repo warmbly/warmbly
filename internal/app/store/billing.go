@@ -269,7 +269,7 @@ func (s *Service) chargeRenewal(ctx context.Context, d *models.StoreDomain, pric
 		}
 		return s.renewalUnpaid(ctx, d, price, cause)
 	}
-	if err := s.collect(ctx, orgID, price, key, reason, !manual); err != nil {
+	if err := s.collect(ctx, orgID, price, key, reason, chargeOptions{offSession: !manual}); err != nil {
 		if paymentFailed(err) {
 			return refused(err)
 		}
