@@ -4,6 +4,7 @@ import Icon from './Icon.astro';
 import Photo from './Photo.astro';
 import { GITHUB_PATH } from '../lib/marks';
 import { getRepoStars, REPO_URL } from '../lib/github';
+import { commissionPercent } from '../lib/affiliateCalc';
 
 interface Props {
   /** Render as transparent over the sky hero, with light text. Becomes solid once scrolled past the hero. */
@@ -54,6 +55,7 @@ const useCases = [
 type MegaItem = { icon: string; href: string; title: string; desc: string };
 type NavItem = {
   label: string;
+  badge?: string;
   href: string;
   match?: string;
   mega?: boolean;
@@ -80,6 +82,7 @@ const nav: NavItem[] = [
   },
   { label: 'Deliverability',href: '/deliverability/',match: '/deliverability' },
   { label: 'Pricing',       href: '/pricing/',       match: '/pricing' },
+  { label: 'Affiliates', href: '/affiliates/', match: '/affiliates', badge: `Earn ${commissionPercent}%` },
   { label: 'Blog',          href: '/blog/',          match: '/blog' },
   { label: 'Docs',          href: 'https://docs.warmbly.com' },
 ];
@@ -99,17 +102,17 @@ function active(match?: string) {
     onSky ? 'header-on-sky' : 'site-header-solid border-b border-transparent bg-white/85 backdrop-blur-md',
   ].join(' ')}
 >
-  <div class="container-page flex h-16 items-center gap-6">
+  <div class="container-page flex h-16 items-center gap-2 whitespace-nowrap lg:max-xl:px-6 xl:gap-6">
     <Wordmark size="md" />
 
-    <nav class="hidden lg:flex items-center gap-0.5 ml-4 relative">
+    <nav class="hidden lg:flex items-center gap-0.5 2xl:ml-4 relative">
       {nav.map((n) => (
         n.mega ? (
           <div class="mega-wrapper relative" data-mega>
             <a
               href={n.href}
               class={
-                'nav-link h-9 px-3 inline-flex items-center gap-1.5 text-[14px] transition-colors ' +
+                'nav-link h-9 px-1.5 xl:px-3 inline-flex items-center gap-1.5 text-[14px] transition-colors ' +
                 (active(n.match)
                   ? (onSky ? 'is-active' : 'text-slate-900')
                   : (onSky ? '' : 'text-slate-600 hover:text-slate-900'))
@@ -123,7 +126,7 @@ function active(match?: string) {
 
             <!-- Dropdown: a full-width panel under the header, a quiet grid of
                  links on the left and a large photo tile on the right. -->
-            <div class="mega-panel pointer-events-none opacity-0 transition-[opacity,transform] duration-200 ease-out" style="position: fixed; top: 64px; left: 0; right: 0;">
+            <div class="mega-panel whitespace-normal pointer-events-none opacity-0 transition-[opacity,transform] duration-200 ease-out" style="position: fixed; top: 64px; left: 0; right: 0;">
               <div class="border-b border-slate-200/80 bg-white shadow-[0_40px_80px_-40px_rgba(15,23,42,0.28)]">
                 <div class="container-page py-8">
                   <div class="grid grid-cols-[1fr_360px] gap-10">
@@ -174,26 +177,28 @@ function active(match?: string) {
         ) : (
           <a
             href={n.href}
+            aria-current={active(n.match) ? 'page' : undefined}
             class={
-              'nav-link h-9 px-3 inline-flex items-center text-[14px] transition-colors ' +
+              'nav-link h-9 px-1.5 xl:px-3 inline-flex items-center gap-1.5 text-[14px] transition-colors ' +
               (active(n.match)
                 ? (onSky ? 'is-active' : 'text-slate-900')
                 : (onSky ? '' : 'text-slate-600 hover:text-slate-900'))
             }
           >
             {n.label}
+            {n.badge && <span class="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800 ring-1 ring-inset ring-emerald-600/15">{n.badge}</span>}
           </a>
         )
       ))}
     </nav>
 
-    <div class="ml-auto flex items-center gap-2">
+    <div class="ml-auto flex items-center gap-2 lg:max-xl:gap-1">
       <a
         href={REPO_URL}
         target="_blank"
         rel="noopener noreferrer"
         aria-label={stars ? `Warmbly on GitHub, ${stars} stars` : 'Warmbly on GitHub'}
-        class="group hidden md:inline-flex h-9 items-center gap-2 rounded-full pl-3 pr-3.5 text-[14px] text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+        class="group hidden md:inline-flex h-9 items-center gap-2 rounded-full pl-3 pr-3.5 text-[14px] text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 lg:max-xl:px-2 lg:max-xl:[&>span]:hidden"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={GITHUB_PATH} /></svg>
         {stars ? (
@@ -210,7 +215,7 @@ function active(match?: string) {
         aria-label="Join the Warmbly Discord"
         title="Discord"
         class={
-          'cta-ghost inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ' +
+          'cta-ghost hidden min-[390px]:inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ' +
           (onSky ? '' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100')
         }
       >
@@ -293,8 +298,11 @@ function active(match?: string) {
             </div>
           </div>
         ) : (
-          <a href={n.href} class="mobile-link group flex items-center justify-between py-4 border-b border-slate-100 text-[19px] font-medium text-slate-900" style={`--i:${i}`}>
-            <span>{n.label}</span>
+          <a href={n.href} aria-current={active(n.match) ? 'page' : undefined} class="mobile-link group flex items-center justify-between py-4 border-b border-slate-100 text-[19px] font-medium text-slate-900" style={`--i:${i}`}>
+            <span class="inline-flex items-center gap-2.5">
+              {n.label}
+              {n.badge && <span class="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 ring-1 ring-inset ring-emerald-600/15">{n.badge}</span>}
+            </span>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-slate-300 group-hover:text-slate-500 transition-colors"><path d="M9 18l6-6-6-6"/></svg>
           </a>
         )

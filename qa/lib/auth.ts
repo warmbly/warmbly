@@ -20,6 +20,7 @@ export type Account = { email: string; password: string };
 
 // Reuses the saved session while it still works: every fresh login sends a code email, and those are budgeted.
 export async function ensureSession(account: Account = { email: env.email, password: env.password }): Promise<string> {
+  if (process.env.QA_SITE === "1") throw new Error("Marketing site recordings must use signedIn: false.");
   const file = authFile(account.email);
   const saved = readTokens(file);
   if (saved && (await sessionWorks(saved))) {

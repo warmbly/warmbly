@@ -42,9 +42,9 @@ leaves dead air in the video while the model thinks.
 Several agents share this machine, and every stack and browser holds real
 memory. The harness enforces the expensive parts; the rest is on you.
 
-- **one recording at a time, machine-wide.** `pnpm proof` (and `pnpm aria`)
-  take a lock in the system temp directory; a second one waits for the first
-  instead of starting its own Chromium. Never fan recording out to subagents:
+- **one recording at a time, machine-wide.** `pnpm proof`, `pnpm aria` and
+  `pnpm share` take a lock in the system temp directory. This keeps a new run
+  from replacing media during publication. Never fan recording out to subagents:
   they would only queue behind each other while each holds a context
 - **one stack per worktree**, in the smallest mode the flow needs. `lite` is
   enough for anything that only reads or edits records
@@ -497,15 +497,15 @@ QA_AGENCY_FIXTURES=1 QA_PORTAL_URL=http://portal.localhost:8095 QA_PORTAL_CONNEC
 
 Stop the preview and portal processes afterwards along with the stack.
 
-## Marketing site agency pages
+## Marketing site pages
 
-`flows/site-agencies.flow.ts` records the agency sections of the marketing site (pricing cards, cost per
-client, what every agency plan includes, the agencies page). Run `pnpm dev --host 127.0.0.1 --port <port>` in
-`site/`, keep this worktree's stack up (the harness checks the backend), then:
+Run `pnpm dev --host 127.0.0.1 --port <port>` in `site/`. With `QA_SITE=1`, the harness selects
+only `site-*.flow.ts` and records the local marketing site without starting a dashboard session.
+Use `signedIn: false` for these flows. From `qa/`, run:
 
 ```bash
-QA_WEB_URL=http://127.0.0.1:<port> QA_API_URL=http://localhost:<API> QA_MAILPIT_URL=http://localhost:<MAILPIT> \
-  QA_SITE=1 pnpm proof site-agencies
+QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-agencies
+QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-affiliates
 ```
 
 ## Agency client view proof fixtures
