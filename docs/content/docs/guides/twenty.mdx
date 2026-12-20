@@ -1,0 +1,60 @@
+---
+title: Twenty
+description: "Connect a self-hosted Twenty workspace for verified People sync and controlled person upserts."
+---
+
+Twenty is available as a beta API-key integration for self-hosted deployments. Warmbly verifies a workspace-scoped key against an explicit HTTPS API origin, reads People, metadata, and workspace members, and can use Twenty as the workspace CRM for the supported People surface.
+
+## Current release boundary
+
+The self-hosted Twenty integration supports:
+
+- explicit HTTPS origin (no path, query, fragment, or userinfo) with an owner-created workspace-scoped API key stored encrypted
+- verified self-host `/rest` profile probing People, metadata, and workspace members before saving
+- GET-first reconciliation for People, Companies, Opportunities, Tasks, Notes, and task/note target edges (`taskTargets`, `noteTargets`)
+- durable per-object-kind checkpoints (`WithTwentyCheckpoint`) that commit mirror rows and continuation cursors atomically
+- automatic HMAC-SHA256 signed workspace webhook registration (`POST /api/v1/integrations/twenty/webhooks/:connectionId`) alongside 5-minute atomic checkpointed pulls
+- positive-reply outcomes (optional stage update and Opportunity creation) and campaign exit rules (`HoldLeadEverywhere` on new Opportunities or opt-outs)
+- `All People` and saved Twenty People view (`/rest/metadata/views`) imports with local suppression and open-deal guards, plus selective native backfill (`deals`, `tasks`, `notes`)
+- staged read-only cutover preview before switching CRM authority, with offline switch-back to Warmbly's native CRM
+- email and calendar activity remain owned by Twenty's own integrations; Warmbly does not create duplicate activity records or Notes for outreach and bookings
+
+A verified connection can be selected as the active CRM only after the target identity, connection, and initial read contract pass. A selected target that becomes blocked refuses provider writes rather than falling back silently to Warmbly's native CRM.
+
+## Connect a workspace
+
+Open **Integrations**, find **Twenty**, and choose **Connect**. Enter the API origin for the workspace and a workspace-scoped API key with permission to read People, metadata, and workspace members. The same key must be allowed to update and create People when the workspace will use explicit People pushes.
+
+For self-hosted Twenty, use the externally reachable HTTPS origin that Warmbly's backend can reach. A reverse proxy is required when the Twenty service itself is not directly reachable. A private-only origin is not supported by the current hosted transport path. This guide targets the pinned self-host REST profile used by the deployment. Twenty Cloud parity is not promised.
+
+## People sync
+
+When Twenty is the selected CRM, Warmbly keeps the supported People projection in the local mirror:
+
+- primary email is the identity key and secondary email addresses are preserved but never used to select a record
+- first name, last name, primary phone and job title are projected only when present
+- provider response envelopes are checked for the exact operation key, record identity, page information and cursor progress
+- a malformed successful response, an ambiguous mutation or a lost lease pauses that operation for reconciliation instead of guessing
+- a pull page commits its mirror changes and checkpoint together; a failed transaction leaves the previous cursor in place
+
+Explicit manual pushes and the supported `twenty.upsert_person` automation action use the same write boundary. They do not create deals, tasks, notes or synthetic timeline events.
+
+## Verification status
+
+Connection verification covers authenticated self-host reads for People, metadata, and workspace members. The adapter also validates the self-host REST envelopes used for People create, update, soft archive and restore, but archive and restore are not exposed as general dashboard actions in the current People-only release.
+
+The current capability matrix does not certify company associations, opportunities, tasks, notes, relation edges, custom field writes, authenticated webhooks or full bidirectional activity sync. Those capabilities remain unavailable rather than using an unverified fallback.
+
+## Data and activity ownership
+
+The connection stores the origin and encrypted key. The organization-owned target pin, explicit field bindings, People mirror links, and confirmed field baselines travel with workspace data. Pull cursors, leases, ambiguous operation ledgers and provider retry state are instance-local and are not exported.
+
+Warmbly does not turn sends, replies, opens, clicks, bounces, unsubscribes, bookings, email activities, calendar events or timeline entries into synthetic Twenty Notes. Twenty's native email and calendar integrations own those records.
+
+## Revalidation and recovery
+
+Revalidate the connection after upgrading a self-hosted Twenty installation or changing its reverse-proxy route. If the workspace identity, route profile, permissions or response envelopes change, Warmbly blocks provider-dependent work and retains the local evidence rather than redirecting credentials or guessing a new endpoint.
+
+The target identity is immutable for a workspace. Reconnecting a different Twenty workspace does not overwrite the pinned identity. Disconnecting removes Warmbly's stored credential and blocks the target; it does not delete anything in Twenty. A later reconnect must verify the same target before People sync resumes.
+
+The dedicated Twenty page shows the canonical origin, workspace witness, health state, People sync boundary, and unavailable object families. It never shows the API key.

@@ -3,6 +3,7 @@
 // generic so the UI can dig in without round-trips to the type system.
 
 export type IntegrationProvider =
+    | "twenty"
     | "hubspot"
     | "salesforce"
     | "pipedrive"
@@ -368,6 +369,7 @@ export const PUSHABLE_PROVIDERS: IntegrationProvider[] = [
 
 // Display names for providers, used by contextual menus that list connections.
 export const PROVIDER_LABELS: Record<IntegrationProvider, string> = {
+    twenty: "Twenty",
     hubspot: "HubSpot",
     salesforce: "Salesforce",
     pipedrive: "Pipedrive",

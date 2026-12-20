@@ -1,0 +1,179 @@
+package twenty
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/repository"
+)
+
+// CutoverService coordinates read-only staged previews, guarded publication,
+// and offline switch-back for Twenty Phase 2 CRM adoption.
+type CutoverService struct {
+	Repo        repository.CRMProviderRepository
+	Connections ConnectionReader
+}
+
+// Start creates a new read-only staging run for the verified Twenty target,
+// capturing the incumbent CRM mode and freezing the upper query bound.
+func (c *CutoverService) Start(ctx context.Context, scope models.TwentySyncScope) (*models.TwentyCutoverRun, *errx.Error) {
+	if c == nil || c.Repo == nil || scope.OrganizationID == uuid.Nil || scope.ConnectionID == uuid.Nil || scope.Generation <= 0 {
+		return nil, errx.New(errx.BadRequest, "incomplete Twenty cutover scope")
+	}
+	if active, err := c.Repo.GetActiveTwentyCutoverRun(ctx, scope.OrganizationID); err == nil && active != nil {
+		return active, nil
+	}
+	settings, err := c.Repo.GetSettings(ctx, scope.OrganizationID)
+	if err != nil {
+		return nil, errx.InternalError()
+	}
+	startingProvider := models.CRMProviderNative
+	var startingConn *uuid.UUID
+	var startingUpdated *time.Time
+	if settings != nil {
+		startingProvider = settings.Provider
+		startingConn = settings.ConnectionID
+		u := settings.UpdatedAt
+		startingUpdated = &u
+	}
+	now := time.Now().UTC()
+	rev := scope.ConfigurationRevision
+	if rev <= 0 {
+		rev = 1
+	}
+	run := &models.TwentyCutoverRun{
+		ID:                      uuid.New(),
+		OrganizationID:          scope.OrganizationID,
+		ConnectionID:            scope.ConnectionID,
+		Generation:              scope.Generation,
+		ConfigurationRevision:   rev,
+		StartingProvider:        startingProvider,
+		StartingConnectionID:    startingConn,
+		StartingSettingsUpdated: startingUpdated,
+		State:                   models.TwentyCutoverStaging,
+		ReviewToken:             uuid.New(),
+		WindowUpper:             &now,
+		Counts:                  map[string]int64{},
+	}
+	if err := c.Repo.CreateTwentyCutoverRun(ctx, run); err != nil {
+		return nil, errx.InternalError()
+	}
+	return run, nil
+}
+
+// StagePeoplePage stages one read-only People page without modifying either authority.
+func (c *CutoverService) StagePeoplePage(ctx context.Context, run *models.TwentyCutoverRun, people []Person) error {
+	if run == nil || c == nil || c.Repo == nil {
+		return errors.New("cutover run is required")
+	}
+	emails := make([]string, 0, len(people))
+	for _, p := range people {
+		if e := NormalizeEmail(p.Emails.PrimaryEmail); e != "" {
+			emails = append(emails, e)
+		}
+	}
+	localIDs, err := c.Repo.ContactIDsByEmail(ctx, run.OrganizationID, emails)
+	if err != nil {
+		return err
+	}
+	for _, p := range people {
+		if p.ID == uuid.Nil {
+			continue
+		}
+		outcome := models.TwentyStageUnlinkedPerson
+		var candidate *uuid.UUID
+		if email := NormalizeEmail(p.Emails.PrimaryEmail); email != "" {
+			if id, ok := localIDs[email]; ok && id != uuid.Nil {
+				outcome = models.TwentyStageMatch
+				cid := id
+				candidate = &cid
+			}
+		}
+		projRaw, _ := json.Marshal(personProperties(p))
+		if err := c.Repo.UpsertTwentyStageRow(ctx, &models.TwentyCutoverStageRow{
+			OrganizationID:    run.OrganizationID,
+			RunID:             run.ID,
+			ObjectKind:        "person",
+			ProviderID:        p.ID,
+			ProviderUpdatedAt: p.UpdatedAt,
+			VersionDigest:     VersionDigest(p),
+			CandidateLocalID:  candidate,
+			Projection:        projRaw,
+			Outcome:           outcome,
+		}); err != nil {
+			return err
+		}
+		if run.Counts == nil {
+			run.Counts = map[string]int64{}
+		}
+		run.Counts[string(outcome)]++
+	}
+	return nil
+}
+
+// MarkReady transitions a staging run to ready_for_review once all pages are staged.
+func (c *CutoverService) MarkReady(ctx context.Context, run *models.TwentyCutoverRun) (bool, error) {
+	if run == nil || c == nil || c.Repo == nil {
+		return false, errors.New("cutover run is required")
+	}
+	ok, err := c.Repo.UpdateTwentyCutoverRunState(ctx, run.OrganizationID, run.ID, models.TwentyCutoverStaging, models.TwentyCutoverReadyForReview, run.Counts, "")
+	if ok {
+		run.State = models.TwentyCutoverReadyForReview
+	}
+	return ok, err
+}
+
+// Activate commits the prepared run after verifying the review token and
+// checking that incumbent settings have not drifted.
+func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken uuid.UUID) (*models.CRMSettings, *errx.Error) {
+	if c == nil || c.Repo == nil || orgID == uuid.Nil || runID == uuid.Nil || reviewToken == uuid.Nil {
+		return nil, errx.New(errx.BadRequest, "cutover activation parameters are required")
+	}
+	run, err := c.Repo.GetTwentyCutoverRun(ctx, orgID, runID)
+	if err != nil {
+		return nil, errx.InternalError()
+	}
+	if run == nil || run.ReviewToken != reviewToken || run.State != models.TwentyCutoverReadyForReview {
+		return nil, errx.New(errx.Conflict, "Twenty cutover review is stale or invalid")
+	}
+	current, err := c.Repo.GetSettings(ctx, orgID)
+	if err != nil {
+		return nil, errx.InternalError()
+	}
+	if current != nil && current.Provider != run.StartingProvider {
+		return nil, errx.New(errx.Conflict, "CRM settings changed during Twenty cutover review")
+	}
+	ok, err := c.Repo.UpdateTwentyCutoverRunState(ctx, orgID, runID, models.TwentyCutoverReadyForReview, models.TwentyCutoverActivated, run.Counts, "")
+	if err != nil {
+		return nil, errx.InternalError()
+	}
+	if !ok {
+		return nil, errx.New(errx.Conflict, "Twenty cutover run was modified concurrently")
+	}
+	row := current
+	if row == nil {
+		row = &repository.CRMSettingsRow{OrganizationID: orgID, Config: models.DefaultCRMProviderConfigFor(models.CRMProviderTwenty)}
+	}
+	connID := run.ConnectionID
+	row.Provider = models.CRMProviderTwenty
+	row.ConnectionID = &connID
+	now := time.Now().UTC()
+	row.SetupCompletedAt = &now
+	if err := c.Repo.UpsertSettings(ctx, row); err != nil {
+		return nil, errx.InternalError()
+	}
+	return &models.CRMSettings{
+		OrganizationID:   orgID,
+		Provider:         row.Provider,
+		ConnectionID:     row.ConnectionID,
+		Config:           row.Config,
+		SetupCompletedAt: row.SetupCompletedAt,
+		UpdatedAt:        row.UpdatedAt,
+	}, nil
+}

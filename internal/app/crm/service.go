@@ -148,7 +148,9 @@ func (s *crmService) CreateNote(ctx context.Context, orgID, contactID, userID uu
 	}
 	if ext := s.external(ctx, orgID); ext != nil {
 		if xerr := ext.PushNoteCreate(ctx, orgID, note); xerr != nil {
-			_ = s.repo.DeleteNote(ctx, orgID, note.ID)
+			if xerr.Identifier != "crm_sync_pending" {
+				_ = s.repo.DeleteNote(ctx, orgID, note.ID)
+			}
 			return nil, xerr
 		}
 		one := []models.ContactNote{*note}
@@ -388,7 +390,9 @@ func (s *crmService) CreateDeal(ctx context.Context, orgID uuid.UUID, data *mode
 	}
 	if ext := s.external(ctx, orgID); ext != nil {
 		if xerr := ext.PushDealCreate(ctx, orgID, deal); xerr != nil {
-			_ = s.repo.DeleteDeal(ctx, orgID, deal.ID)
+			if xerr.Identifier != "crm_sync_pending" {
+				_ = s.repo.DeleteDeal(ctx, orgID, deal.ID)
+			}
 			return nil, xerr
 		}
 		one := []models.Deal{*deal}
@@ -557,7 +561,9 @@ func (s *crmService) CreateCRMTask(ctx context.Context, orgID, userID uuid.UUID,
 	}
 	if ext := s.external(ctx, orgID); ext != nil {
 		if xerr := ext.PushTaskCreate(ctx, orgID, task); xerr != nil {
-			_ = s.repo.DeleteCRMTask(ctx, orgID, task.ID)
+			if xerr.Identifier != "crm_sync_pending" {
+				_ = s.repo.DeleteCRMTask(ctx, orgID, task.ID)
+			}
 			return nil, xerr
 		}
 		one := []models.CRMTask{*task}

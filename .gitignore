@@ -120,3 +120,6 @@ compliance/
 
 # Local Cloudflare Worker dev state (wrangler dev)
 .wrangler/
+
+# Agents
+plans/

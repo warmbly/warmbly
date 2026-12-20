@@ -1,6 +1,5 @@
 // Package crmmode routes the CRM mode endpoints to the provider a workspace
-// runs its CRM on (HubSpot or Pipedrive), so the dashboard reads one API
-// whichever CRM is connected.
+// runs its CRM on, so the dashboard reads one API whichever CRM is connected.
 package crmmode
 
 import (
@@ -102,7 +101,7 @@ func (r *Registry) For(ctx context.Context, orgID uuid.UUID) (Provider, *errx.Er
 		return p, nil
 	}
 	return nil, errx.NewWithIdentifier(errx.Conflict, "crm_not_connected",
-		"Connect HubSpot or Pipedrive and choose it as your CRM first.")
+		"Connect HubSpot, Pipedrive or Twenty and choose it as your CRM first.")
 }
 
 // EnqueuePush queues a record written outside the dashboard for whichever
@@ -161,10 +160,10 @@ func (r *Registry) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mod
 	var p Provider
 	if upd.Provider != nil && upd.Provider.External() {
 		if p = r.Get(*upd.Provider); p == nil {
-			return nil, errx.New(errx.BadRequest, "provider must be native, hubspot or pipedrive")
+			return nil, errx.New(errx.BadRequest, "provider must be native, hubspot, pipedrive or twenty")
 		}
 	} else if upd.Provider != nil && *upd.Provider != models.CRMProviderNative {
-		return nil, errx.New(errx.BadRequest, "provider must be native, hubspot or pipedrive")
+		return nil, errx.New(errx.BadRequest, "provider must be native, hubspot, pipedrive or twenty")
 	} else {
 		p = r.owner(ctx, orgID, before)
 	}

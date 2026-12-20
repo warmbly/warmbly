@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -15,11 +16,12 @@ const (
 	CRMProviderNative    CRMProvider = "native"
 	CRMProviderHubSpot   CRMProvider = "hubspot"
 	CRMProviderPipedrive CRMProvider = "pipedrive"
+	CRMProviderTwenty    CRMProvider = "twenty"
 )
 
 // External reports a provider other than Warmbly's own CRM.
 func (p CRMProvider) External() bool {
-	return p == CRMProviderHubSpot || p == CRMProviderPipedrive
+	return p == CRMProviderHubSpot || p == CRMProviderPipedrive || p == CRMProviderTwenty
 }
 
 // CRM object types a provider record can mirror (crm_external_links.object_type).
@@ -287,6 +289,8 @@ type CRMSettings struct {
 	Config           CRMProviderConfig `json:"config"`
 	SetupCompletedAt *time.Time        `json:"setup_completed_at,omitempty"`
 	UpdatedAt        time.Time         `json:"updated_at"`
+	// TwentyTarget is present only for the Twenty provider and is safe to render.
+	TwentyTarget *TwentyTargetBinding `json:"twenty_target,omitempty"`
 	// Read-only facts about the connected account, for links and headers.
 	Account *CRMAccount `json:"account,omitempty"`
 }
@@ -537,6 +541,116 @@ type CRMImportPerson struct {
 	Company   string `json:"company"`
 }
 
+// TwentyTargetState is the lifecycle of an immutable Twenty workspace target.
+type TwentyTargetState string
+
+const (
+	TwentyTargetPending TwentyTargetState = "pending_verification"
+	TwentyTargetActive  TwentyTargetState = "active"
+	TwentyTargetBlocked TwentyTargetState = "blocked"
+)
+
+// TwentyTargetBinding pins a workspace to one verified Twenty target. Tokens
+// remain in the integration connection and are never represented here.
+type TwentyTargetBinding struct {
+	OrganizationID        uuid.UUID         `json:"organization_id"`
+	ConnectionID          *uuid.UUID        `json:"connection_id,omitempty"`
+	Origin                string            `json:"origin"`
+	WorkspaceID           string            `json:"workspace_identity"`
+	Generation            int64             `json:"generation"`
+	ConfigurationRevision int64             `json:"configuration_revision"`
+	SchemaFingerprint     string            `json:"schema_fingerprint,omitempty"`
+	State                 TwentyTargetState `json:"state"`
+	CreatedAt             time.Time         `json:"created_at"`
+	UpdatedAt             time.Time         `json:"updated_at"`
+}
+
+// TwentyFieldBinding is an explicitly configured, schema-backed field mapping.
+type TwentyFieldBinding struct {
+	ID               uuid.UUID       `json:"id"`
+	OrganizationID   uuid.UUID       `json:"organization_id"`
+	ProviderObjectID uuid.UUID       `json:"provider_object_id"`
+	ProviderFieldID  uuid.UUID       `json:"provider_field_id"`
+	LocalEntity      string          `json:"local_entity"`
+	LocalField       string          `json:"local_field"`
+	ProviderType     string          `json:"provider_type"`
+	Direction        string          `json:"direction"`
+	ClearPolicy      string          `json:"clear_policy"`
+	State            string          `json:"state"`
+	Revision         int64           `json:"revision"`
+	Label            string          `json:"label"`
+	APIName          string          `json:"api_name"`
+	LeafConfig       json.RawMessage `json:"leaf_config,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UpdatedAt        time.Time       `json:"updated_at"`
+}
+
+// TwentyOperationState records an ambiguous or in-flight provider mutation.
+type TwentyOperationState string
+
+const (
+	TwentyOperationPrepared          TwentyOperationState = "prepared"
+	TwentyOperationDispatchedUnknown TwentyOperationState = "dispatched_unknown"
+	TwentyOperationRemoteIdentified  TwentyOperationState = "remote_identified"
+	TwentyOperationCompleted         TwentyOperationState = "completed"
+	TwentyOperationNeedsReview       TwentyOperationState = "needs_review"
+)
+
+// TwentyOperation is the durable identity and fencing envelope for one
+// provider mutation. It contains no credential or request body.
+type TwentyOperation struct {
+	ID               uuid.UUID            `json:"id"`
+	OrganizationID   uuid.UUID            `json:"organization_id"`
+	Generation       int64                `json:"generation"`
+	ConfigurationRev int64                `json:"configuration_revision"`
+	ObjectKind       string               `json:"object_kind"`
+	LocalOperationID uuid.UUID            `json:"local_operation_id"`
+	IdentityToken    string               `json:"identity_token,omitempty"`
+	ClaimToken       *uuid.UUID           `json:"-"`
+	ClaimExpiresAt   *time.Time           `json:"-"`
+	State            TwentyOperationState `json:"state"`
+	ExternalID       *uuid.UUID           `json:"external_id,omitempty"`
+	Phase            string               `json:"phase"`
+	LastErrorCode    string               `json:"last_error_code,omitempty"`
+	CreatedAt        time.Time            `json:"created_at"`
+	UpdatedAt        time.Time            `json:"updated_at"`
+}
+
+// TwentyPullCheckpoint is instance-local runtime state and never moves in an
+// organization archive.
+type TwentyPullCheckpoint struct {
+	OrganizationID   uuid.UUID  `json:"organization_id"`
+	Generation       int64      `json:"generation"`
+	ObjectKind       string     `json:"object_kind"`
+	QueryRevision    *int64     `json:"query_revision,omitempty"`
+	WindowLower      *time.Time `json:"window_lower,omitempty"`
+	WindowUpper      *time.Time `json:"window_upper,omitempty"`
+	NextCursor       string     `json:"next_cursor,omitempty"`
+	CompletedThrough *time.Time `json:"completed_through,omitempty"`
+	LastUpdatedAt    *time.Time `json:"last_updated_at,omitempty"`
+	LastRecordID     *uuid.UUID `json:"last_record_id,omitempty"`
+	RestartCount     int        `json:"restart_count"`
+	LeaseToken       *uuid.UUID `json:"-"`
+	LeaseUntil       *time.Time `json:"-"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+// TwentyFieldBaseline stores the last confirmed value for one mapped leaf.
+type TwentyFieldBaseline struct {
+	OrganizationID  uuid.UUID       `json:"organization_id"`
+	Generation      int64           `json:"generation"`
+	BindingID       uuid.UUID       `json:"binding_id"`
+	LocalRecordID   uuid.UUID       `json:"local_record_id"`
+	LeafKey         string          `json:"leaf_key"`
+	RemoteID        uuid.UUID       `json:"remote_id"`
+	BindingRevision int64           `json:"binding_revision"`
+	Present         bool            `json:"present"`
+	IsNull          bool            `json:"is_null"`
+	NormalizedValue json.RawMessage `json:"normalized_value,omitempty"`
+	Conflict        bool            `json:"conflict"`
+	ObservedAt      time.Time       `json:"observed_at"`
+}
+
 // CRMImportResult names the contact import draft a list import produced; the
 // dashboard finishes it in the regular import review.
 type CRMImportResult struct {
@@ -557,4 +671,88 @@ type CRMBackfillPreview struct {
 	Deals int64 `json:"deals"`
 	Tasks int64 `json:"tasks"`
 	Notes int64 `json:"notes"`
+}
+
+// TwentySyncScope is the immutable tenant/connection/generation/revision scope
+// carried across internal Twenty Phase 2 operations.
+type TwentySyncScope struct {
+	OrganizationID        uuid.UUID `json:"organization_id"`
+	ConnectionID          uuid.UUID `json:"connection_id"`
+	Generation            int64     `json:"generation"`
+	ConfigurationRevision int64     `json:"configuration_revision"`
+}
+
+// TwentyCutoverState is the lifecycle state of one staged Twenty cutover run.
+type TwentyCutoverState string
+
+const (
+	TwentyCutoverStaging        TwentyCutoverState = "staging"
+	TwentyCutoverReadyForReview TwentyCutoverState = "ready_for_review"
+	TwentyCutoverPublishing     TwentyCutoverState = "publishing"
+	TwentyCutoverActivated      TwentyCutoverState = "activated"
+	TwentyCutoverCancelled      TwentyCutoverState = "cancelled"
+	TwentyCutoverFailed         TwentyCutoverState = "failed"
+)
+
+// TwentyCutoverRun is one resumable read-only preview and activation run.
+type TwentyCutoverRun struct {
+	ID                      uuid.UUID          `json:"id"`
+	OrganizationID          uuid.UUID          `json:"organization_id"`
+	ConnectionID            uuid.UUID          `json:"connection_id"`
+	Generation              int64              `json:"generation"`
+	ConfigurationRevision   int64              `json:"configuration_revision"`
+	StartingProvider        CRMProvider        `json:"starting_provider"`
+	StartingConnectionID    *uuid.UUID         `json:"starting_connection_id,omitempty"`
+	StartingSettingsUpdated *time.Time         `json:"starting_settings_updated_at,omitempty"`
+	State                   TwentyCutoverState `json:"state"`
+	ReviewToken             uuid.UUID          `json:"review_token"`
+	WindowLower             *time.Time         `json:"window_lower,omitempty"`
+	WindowUpper             *time.Time         `json:"window_upper,omitempty"`
+	Counts                  map[string]int64   `json:"counts"`
+	LastError               string             `json:"last_error,omitempty"`
+	CreatedAt               time.Time          `json:"created_at"`
+	UpdatedAt               time.Time          `json:"updated_at"`
+}
+
+// TwentyStageOutcome classifies one staged provider record during cutover.
+type TwentyStageOutcome string
+
+const (
+	TwentyStageMatch             TwentyStageOutcome = "match"
+	TwentyStageNewMirror         TwentyStageOutcome = "new_mirror"
+	TwentyStageUnlinkedPerson    TwentyStageOutcome = "unlinked_person"
+	TwentyStageAmbiguous         TwentyStageOutcome = "ambiguous"
+	TwentyStageMissingDependency TwentyStageOutcome = "missing_dependency"
+	TwentyStageBlockedMapping    TwentyStageOutcome = "blocked_mapping"
+)
+
+// TwentyCutoverStageRow holds one normalized staged record for preview/publish.
+type TwentyCutoverStageRow struct {
+	OrganizationID    uuid.UUID          `json:"organization_id"`
+	RunID             uuid.UUID          `json:"run_id"`
+	ObjectKind        string             `json:"object_kind"`
+	ProviderID        uuid.UUID          `json:"provider_id"`
+	ProviderUpdatedAt *time.Time         `json:"provider_updated_at,omitempty"`
+	VersionDigest     string             `json:"version_digest"`
+	CandidateLocalID  *uuid.UUID         `json:"candidate_local_id,omitempty"`
+	Projection        json.RawMessage    `json:"projection"`
+	Outcome           TwentyStageOutcome `json:"outcome"`
+	CreatedAt         time.Time          `json:"created_at"`
+}
+
+// TwentyRelationLink stores one verified taskTarget or noteTarget edge.
+type TwentyRelationLink struct {
+	ID             uuid.UUID  `json:"id"`
+	OrganizationID uuid.UUID  `json:"organization_id"`
+	Generation     int64      `json:"generation"`
+	Kind           string     `json:"kind"`
+	ParentRemoteID uuid.UUID  `json:"parent_remote_id"`
+	TargetKind     string     `json:"target_kind"`
+	TargetRemoteID uuid.UUID  `json:"target_remote_id"`
+	EdgeRemoteID   uuid.UUID  `json:"edge_remote_id"`
+	Owned          bool       `json:"owned"`
+	ArchivedAt     *time.Time `json:"archived_at,omitempty"`
+	VersionDigest  string     `json:"version_digest"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }

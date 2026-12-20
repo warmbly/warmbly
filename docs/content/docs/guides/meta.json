@@ -46,6 +46,7 @@
     "---Integrations---",
     "webhooks",
     "integrations",
+    "twenty",
     "slack",
     "hubspot",
     "pipedrive",

@@ -164,6 +164,19 @@ func Capabilities() map[IntegrationProvider]ProviderCapability {
 		},
 	}
 
+	twentyPerson := CapabilityObject{
+		Name: "person", Label: "Person",
+		DedupeKeys: []string{"email"}, Required: []string{"email"},
+		WarmblyFields: warmblyContactFields(),
+		ExternalFields: []FieldDef{
+			{Key: "primaryEmail", Label: "Primary email"},
+			{Key: "firstName", Label: "First name"},
+			{Key: "lastName", Label: "Last name"},
+			{Key: "primaryPhoneNumber", Label: "Phone"},
+			{Key: "jobTitle", Label: "Job title"},
+		},
+	}
+
 	return map[IntegrationProvider]ProviderCapability{
 		IntegrationHubSpot: {
 			Provider: IntegrationHubSpot, Directions: pushOnly,
@@ -189,6 +202,15 @@ func Capabilities() map[IntegrationProvider]ProviderCapability {
 			Actions: []CapabilityAction{{
 				ID: IntegrationActionPipedriveUpsert, Label: "Create or update person",
 				Description: "Upsert a Pipedrive person (matched by email).",
+				Object:      "person",
+			}},
+		},
+		IntegrationTwenty: {
+			Provider: IntegrationTwenty, Directions: pushOnly,
+			Objects: []CapabilityObject{twentyPerson},
+			Actions: []CapabilityAction{{
+				ID: IntegrationActionTwentyUpsert, Label: "Create or update Twenty person",
+				Description: "Match a Twenty person by primary email, then update only changed mapped fields or create one after a complete lookup.",
 				Object:      "person",
 			}},
 		},

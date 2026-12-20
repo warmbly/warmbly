@@ -63,6 +63,34 @@ type CRMProviderRepository interface {
 	PurgeJobs(ctx context.Context) error
 	SyncHealth(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider) (*models.CRMSyncHealth, error)
 
+	// Twenty state is target-bound and generation-fenced; implementations live in
+	// pg_twenty.go so the established CRM mirror contract stays provider-neutral.
+	GetTwentyTarget(ctx context.Context, orgID uuid.UUID) (*models.TwentyTargetBinding, error)
+	PutTwentyTarget(ctx context.Context, target *models.TwentyTargetBinding) error
+	ActivateTwentyTarget(ctx context.Context, orgID, connectionID uuid.UUID, workspaceID, origin string) (*models.TwentyTargetBinding, error)
+	BlockTwentyTarget(ctx context.Context, orgID uuid.UUID, generation int64) error
+	ListTwentyFieldBindings(ctx context.Context, orgID uuid.UUID) ([]models.TwentyFieldBinding, error)
+	UpsertTwentyFieldBinding(ctx context.Context, binding *models.TwentyFieldBinding) error
+	DeleteTwentyFieldBinding(ctx context.Context, orgID, bindingID uuid.UUID, revision int64) error
+	PrepareTwentyOperation(ctx context.Context, orgID uuid.UUID, generation, configurationRevision int64, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error)
+	AdvanceTwentyOperation(ctx context.Context, orgID, operationID uuid.UUID, generation, configurationRevision int64, from, to models.TwentyOperationState, externalID *uuid.UUID, phase, errorCode string) (bool, error)
+	ClaimTwentyOperation(ctx context.Context, operationID, claimToken uuid.UUID, lease time.Duration) (bool, error)
+	GetTwentyCheckpoint(ctx context.Context, orgID uuid.UUID, generation int64, objectKind string) (*models.TwentyPullCheckpoint, error)
+	ClaimTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, lease time.Duration) (uuid.UUID, bool, error)
+	SaveTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID) (bool, error)
+	WithTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID, mirror TwentyCheckpointMirror) (bool, error)
+	UpsertTwentyBaseline(ctx context.Context, baseline *models.TwentyFieldBaseline) error
+	ListTwentyBaselines(ctx context.Context, orgID uuid.UUID, generation int64, bindingID, localRecordID uuid.UUID) ([]models.TwentyFieldBaseline, error)
+	CreateTwentyCutoverRun(ctx context.Context, run *models.TwentyCutoverRun) error
+	GetTwentyCutoverRun(ctx context.Context, orgID, runID uuid.UUID) (*models.TwentyCutoverRun, error)
+	GetActiveTwentyCutoverRun(ctx context.Context, orgID uuid.UUID) (*models.TwentyCutoverRun, error)
+	UpdateTwentyCutoverRunState(ctx context.Context, orgID, runID uuid.UUID, from, to models.TwentyCutoverState, counts map[string]int64, lastErr string) (bool, error)
+	UpsertTwentyStageRow(ctx context.Context, row *models.TwentyCutoverStageRow) error
+	ListTwentyStageRows(ctx context.Context, orgID, runID uuid.UUID, objectKind string, limit int) ([]models.TwentyCutoverStageRow, error)
+	UpsertTwentyRelationLink(ctx context.Context, link *models.TwentyRelationLink) error
+	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
+	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
+
 	GetCursor(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string) (*time.Time, error)
 	SetCursor(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, at *time.Time, runErr string) error
 
@@ -71,8 +99,11 @@ type CRMProviderRepository interface {
 	PruneStages(ctx context.Context, orgID, pipelineID uuid.UUID, provider models.CRMProvider, keepExternal []string) error
 	PrunePipelines(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, keepExternal []string) error
 	MirrorDeal(ctx context.Context, in *MirrorDeal) (uuid.UUID, bool, error)
+	MirrorDealTx(ctx context.Context, tx pgx.Tx, in *MirrorDeal) (uuid.UUID, bool, error)
 	MirrorTask(ctx context.Context, in *MirrorTask) (uuid.UUID, bool, error)
+	MirrorTaskTx(ctx context.Context, tx pgx.Tx, in *MirrorTask) (uuid.UUID, bool, error)
 	MirrorNote(ctx context.Context, in *MirrorNote) (uuid.UUID, bool, error)
+	MirrorNoteTx(ctx context.Context, tx pgx.Tx, in *MirrorNote) (uuid.UUID, bool, error)
 	DeleteMirrored(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error
 	OpenDealContactIDs(ctx context.Context, orgID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]bool, error)
 	MoveDeal(ctx context.Context, orgID, dealID, pipelineID, stageID uuid.UUID) error
@@ -1190,6 +1221,14 @@ func (r *crmProviderRepository) MirrorDeal(ctx context.Context, in *MirrorDeal) 
 		return uuid.Nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	localID, created, err := r.MirrorDealTx(ctx, tx, in)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return localID, created, tx.Commit(ctx)
+}
+
+func (r *crmProviderRepository) MirrorDealTx(ctx context.Context, tx pgx.Tx, in *MirrorDeal) (uuid.UUID, bool, error) {
 	if err := lockExternal(ctx, tx, in.OrganizationID, models.CRMObjectDeal, in.ExternalID); err != nil {
 		return uuid.Nil, false, err
 	}
@@ -1206,7 +1245,7 @@ func (r *crmProviderRepository) MirrorDeal(ctx context.Context, in *MirrorDeal) 
 	}
 	var localID uuid.UUID
 	created := false
-	err = tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
+	err := tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
 		WHERE organization_id = $1 AND provider = $2 AND object_type = 'deal' AND external_id = $3`,
 		in.OrganizationID, in.Provider, in.ExternalID).Scan(&localID)
 	insert := func() error {
@@ -1249,7 +1288,7 @@ func (r *crmProviderRepository) MirrorDeal(ctx context.Context, in *MirrorDeal) 
 		ObjectType: models.CRMObjectDeal, LocalID: localID, ExternalID: in.ExternalID, Meta: in.Meta}); err != nil {
 		return uuid.Nil, false, err
 	}
-	return localID, created, tx.Commit(ctx)
+	return localID, created, nil
 }
 
 // lockExternal serializes mirror writes of one provider record across
@@ -1274,12 +1313,20 @@ func (r *crmProviderRepository) MirrorTask(ctx context.Context, in *MirrorTask) 
 		return uuid.Nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	localID, created, err := r.MirrorTaskTx(ctx, tx, in)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return localID, created, tx.Commit(ctx)
+}
+
+func (r *crmProviderRepository) MirrorTaskTx(ctx context.Context, tx pgx.Tx, in *MirrorTask) (uuid.UUID, bool, error) {
 	if err := lockExternal(ctx, tx, in.OrganizationID, models.CRMObjectTask, in.ExternalID); err != nil {
 		return uuid.Nil, false, err
 	}
 	var localID uuid.UUID
 	created := false
-	err = tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
+	err := tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
 		WHERE organization_id = $1 AND provider = $2 AND object_type = 'task' AND external_id = $3`,
 		in.OrganizationID, in.Provider, in.ExternalID).Scan(&localID)
 	insert := func() error {
@@ -1320,7 +1367,7 @@ func (r *crmProviderRepository) MirrorTask(ctx context.Context, in *MirrorTask) 
 		ObjectType: models.CRMObjectTask, LocalID: localID, ExternalID: in.ExternalID, Meta: in.Meta}); err != nil {
 		return uuid.Nil, false, err
 	}
-	return localID, created, tx.Commit(ctx)
+	return localID, created, nil
 }
 
 func (r *crmProviderRepository) MirrorNote(ctx context.Context, in *MirrorNote) (uuid.UUID, bool, error) {
@@ -1329,12 +1376,20 @@ func (r *crmProviderRepository) MirrorNote(ctx context.Context, in *MirrorNote) 
 		return uuid.Nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	localID, created, err := r.MirrorNoteTx(ctx, tx, in)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return localID, created, tx.Commit(ctx)
+}
+
+func (r *crmProviderRepository) MirrorNoteTx(ctx context.Context, tx pgx.Tx, in *MirrorNote) (uuid.UUID, bool, error) {
 	if err := lockExternal(ctx, tx, in.OrganizationID, models.CRMObjectNote, in.ExternalID); err != nil {
 		return uuid.Nil, false, err
 	}
 	var localID uuid.UUID
 	created := false
-	err = tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
+	err := tx.QueryRow(ctx, `SELECT local_id FROM crm_external_links
 		WHERE organization_id = $1 AND provider = $2 AND object_type = 'note' AND external_id = $3`,
 		in.OrganizationID, in.Provider, in.ExternalID).Scan(&localID)
 	insert := func() error {
@@ -1373,7 +1428,7 @@ func (r *crmProviderRepository) MirrorNote(ctx context.Context, in *MirrorNote) 
 		ObjectType: models.CRMObjectNote, LocalID: localID, ExternalID: in.ExternalID, Meta: in.Meta}); err != nil {
 		return uuid.Nil, false, err
 	}
-	return localID, created, tx.Commit(ctx)
+	return localID, created, nil
 }
 
 var mirrorTables = map[string]string{

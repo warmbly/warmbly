@@ -7,13 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
-	"github.com/warmbly/warmbly/internal/pkg/emailverify"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
+	"github.com/warmbly/warmbly/internal/app/twenty"
+	"github.com/warmbly/warmbly/internal/pkg/emailverify"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -234,6 +236,9 @@ type Service interface {
 	// SetSalesforce routes Salesforce pushes, upsert actions and new
 	// connections through the native sync.
 	SetSalesforce(b SalesforceBridge)
+	// SetTwentyPeoplePusher wires the typed, GET-first Twenty People mutation
+	// boundary. Other Twenty objects remain unavailable until their contracts ship.
+	SetTwentyPeoplePusher(p TwentyPeoplePusher)
 	// SetSlackInstallHook is told who approved a Slack install, so the member
 	// who connected Slack is linked without a separate step.
 	SetSlackInstallHook(h SlackInstallHook)
@@ -244,6 +249,12 @@ type ProviderAccess struct {
 	Token       string
 	InstanceURL string
 	Conn        *models.IntegrationConnection
+}
+
+// TwentyPeoplePusher is the narrow mutation port for explicit Twenty person
+// upserts. Implementations must validate organization and target scope.
+type TwentyPeoplePusher interface {
+	PushContact(ctx context.Context, orgID, connectionID uuid.UUID, contact twenty.ContactProjection) (twenty.PeopleMutationResult, error)
 }
 
 // SalesforceBridge is the native Salesforce sync as the integration surface
@@ -268,20 +279,21 @@ type EventDispatcher interface {
 }
 
 type service struct {
-	refresh    singleflight.Group
-	crmMode    func(ctx context.Context, orgID uuid.UUID) models.CRMProvider
-	repo       repository.IntegrationRepository
-	cipher     cipher.CipherService
-	oauth      *OAuthManager
-	native     NativeActions
-	publisher  *pubsub.StreamingPublisher
-	aiProvider generation.Provider
-	aiOrgs     generation.WorkspaceReader
-	credits    credits.CreditService
-	aiSearch   generation.SearchClient
-	salesforce SalesforceBridge
-	slackHook  SlackInstallHook
-	events     EventDispatcher
+	refresh      singleflight.Group
+	crmMode      func(ctx context.Context, orgID uuid.UUID) models.CRMProvider
+	repo         repository.IntegrationRepository
+	cipher       cipher.CipherService
+	oauth        *OAuthManager
+	native       NativeActions
+	publisher    *pubsub.StreamingPublisher
+	aiProvider   generation.Provider
+	aiOrgs       generation.WorkspaceReader
+	credits      credits.CreditService
+	aiSearch     generation.SearchClient
+	salesforce   SalesforceBridge
+	twentyPeople TwentyPeoplePusher
+	slackHook    SlackInstallHook
+	events       EventDispatcher
 
 	checkMu sync.RWMutex
 	checks  map[models.IntegrationProvider]CredentialCheck
@@ -311,9 +323,10 @@ func (s *service) SetAI(p generation.Provider, c credits.CreditService, orgs gen
 	s.aiProvider = p
 	s.credits = c
 }
-func (s *service) SetAISearch(sc generation.SearchClient) { s.aiSearch = sc }
-func (s *service) SetSalesforce(b SalesforceBridge)       { s.salesforce = b }
-func (s *service) SetSlackInstallHook(h SlackInstallHook) { s.slackHook = h }
+func (s *service) SetAISearch(sc generation.SearchClient)     { s.aiSearch = sc }
+func (s *service) SetSalesforce(b SalesforceBridge)           { s.salesforce = b }
+func (s *service) SetTwentyPeoplePusher(p TwentyPeoplePusher) { s.twentyPeople = p }
+func (s *service) SetSlackInstallHook(h SlackInstallHook)     { s.slackHook = h }
 
 func (s *service) Repo() repository.IntegrationRepository { return s.repo }
 
@@ -404,7 +417,11 @@ func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider
 		}
 	}
 
-	if check := s.credentialCheck(provider); check != nil {
+	check := s.credentialCheck(provider)
+	if provider == models.IntegrationTwenty && check == nil {
+		return nil, errors.New("Twenty connection verification is unavailable")
+	}
+	if check != nil {
 		facts, err := check(ctx, config)
 		if err != nil {
 			return nil, err
@@ -412,6 +429,15 @@ func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider
 		for k, v := range facts {
 			displayFields[k] = v
 		}
+	}
+
+	if provider == models.IntegrationTwenty {
+		origin, _ := displayFields["origin"].(string)
+		key, _ := config["api_key"].(string)
+		if origin == "" || strings.TrimSpace(key) == "" {
+			return nil, errors.New("Twenty verification did not confirm an origin and API key")
+		}
+		config = map[string]any{"origin": origin, "api_key": strings.TrimSpace(key)}
 	}
 
 	var inboundSecret, inboundSealed string
@@ -473,12 +499,26 @@ func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider
 		conn.HealthCheckedAt = &now
 	}
 
-	if err := s.repo.UpsertConnection(ctx, &repository.ConnectionWrite{
+	if conn.ID == uuid.Nil {
+		conn.ID = uuid.New()
+	}
+	write := &repository.ConnectionWrite{
 		Conn:                conn,
 		ConfigEncrypted:     configEnc,
 		InboundSecret:       inboundSecret,
 		InboundSecretSealed: inboundSealed,
-	}); err != nil {
+	}
+	if provider == models.IntegrationTwenty {
+		witness, _ := displayFields["workspace_witness_id"].(string)
+		origin, _ := config["origin"].(string)
+		workspaceID, parseErr := uuid.Parse(witness)
+		if parseErr != nil || workspaceID == uuid.Nil {
+			return nil, errors.New("Twenty workspace identity witness is unavailable")
+		}
+		if err := s.repo.UpsertTwentyConnection(ctx, write, workspaceID.String(), origin); err != nil {
+			return nil, fmt.Errorf("Twenty connection activation failed: %w", err)
+		}
+	} else if err := s.repo.UpsertConnection(ctx, write); err != nil {
 		return nil, err
 	}
 
@@ -489,8 +529,17 @@ func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider
 }
 
 func (s *service) Disconnect(ctx context.Context, orgID, id uuid.UUID) error {
-	if conn, err := s.repo.GetConnectionByID(ctx, orgID, id); err == nil && conn != nil && conn.Provider == models.IntegrationSalesforce {
+	conn, err := s.repo.GetConnectionByID(ctx, orgID, id)
+	if err != nil {
+		return err
+	}
+	if conn != nil && conn.Provider == models.IntegrationSalesforce {
 		s.revokeSalesforce(ctx, conn)
+	}
+	if conn != nil && conn.Provider == models.IntegrationTwenty {
+		if err := s.repo.DetachTwentyConnection(ctx, orgID, id); err != nil {
+			return err
+		}
 	}
 	return s.repo.DeleteConnection(ctx, orgID, id)
 }
@@ -806,8 +855,8 @@ func (s *service) CreateEventSubscription(ctx context.Context, orgID, connID uui
 	if !models.IsValidWebhookEventType(eventType) {
 		return nil, fmt.Errorf("unknown event type: %s", eventType)
 	}
-	if !models.ProviderSupportsAction(conn.Provider, action) {
-		return nil, ErrActionProviderMismatch
+	if err := checkConnectionAction(conn.Provider, action); err != nil {
+		return nil, err
 	}
 	// SSRF guard for action configs that carry an outbound URL.
 	if err := validateOutboundConfigURLs(config); err != nil {
@@ -877,6 +926,9 @@ func (s *service) CreateAutomation(ctx context.Context, orgID uuid.UUID, w model
 
 func (s *service) UpdateAutomation(ctx context.Context, orgID, id uuid.UUID, w models.AutomationWrite) (*models.Automation, error) {
 	a, err := s.buildAutomation(ctx, orgID, w)
+	if errors.Is(err, ErrTwentyWritesUnavailable) && !w.Enabled {
+		return s.disableSavedTwentyAutomation(ctx, orgID, id, w.Graph)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -901,6 +953,36 @@ func (s *service) UpdateAutomation(ctx context.Context, orgID, id uuid.UUID, w m
 		return nil, err
 	}
 	if err := s.repo.UpdateAutomation(ctx, a); err != nil {
+		return nil, err
+	}
+	return s.GetAutomation(ctx, orgID, id)
+}
+
+// disableSavedTwentyAutomation preserves the stored graph instead of accepting unsupported edits.
+func (s *service) disableSavedTwentyAutomation(ctx context.Context, orgID, id uuid.UUID, graph models.AutomationGraph) (*models.Automation, error) {
+	existing, err := s.repo.GetAutomation(ctx, orgID, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, ErrTwentyWritesUnavailable
+	}
+	requested, err := json.Marshal(graph)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := json.Marshal(existing.Graph)
+	if err != nil {
+		return nil, err
+	}
+	if string(requested) != string(stored) {
+		return nil, ErrTwentyWritesUnavailable
+	}
+	existing.Enabled = false
+	if err := s.keepFedCampaignsRunning(ctx, existing); err != nil {
+		return nil, err
+	}
+	if err := s.repo.UpdateAutomation(ctx, existing); err != nil {
 		return nil, err
 	}
 	return s.GetAutomation(ctx, orgID, id)
@@ -1033,8 +1115,8 @@ func (s *service) validateAutomationGraph(ctx context.Context, orgID uuid.UUID, 
 			if conn == nil {
 				return errors.New("an action node references an unknown integration")
 			}
-			if !models.ProviderSupportsAction(conn.Provider, n.Action) {
-				return ErrActionProviderMismatch
+			if err := checkConnectionAction(conn.Provider, n.Action); err != nil {
+				return err
 			}
 			cfg := map[string]any{}
 			if len(n.Config) > 0 {
@@ -1681,6 +1763,9 @@ func (s *service) SendTestEvent(ctx context.Context, orgID, connID uuid.UUID) (i
 	}
 	if conn == nil {
 		return 0, fmt.Errorf("connection not found")
+	}
+	if conn.Provider == models.IntegrationTwenty {
+		return 0, nil
 	}
 	// Ensure a signing secret first so an automation test is signed like prod.
 	if isAutomationProvider(conn.Provider) {

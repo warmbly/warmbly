@@ -21,7 +21,7 @@ export interface CrmProviderState {
 export default function useCrmProvider(): CrmProviderState {
     const { data, isLoading } = useCrmSettings();
     const provider = data?.provider ?? "native";
-    const isExternal = provider === "hubspot" || provider === "pipedrive";
+    const isExternal = provider === "hubspot" || provider === "pipedrive" || provider === "twenty";
     const account = data?.account;
     return {
         provider,
