@@ -15,6 +15,7 @@ import pixelmatch from "pixelmatch";
 import pngjs from "pngjs";
 import { ARTIFACTS, assertLocal, QA_DIR, RUN_DIR } from "../lib/env.ts";
 import type { RunInfo } from "../lib/global-setup.ts";
+import { acquireRecordingLock, releaseRecordingLock } from "../lib/lock.ts";
 import type { Box, FlowMeta, Shot } from "../lib/proof.ts";
 
 const { PNG } = pngjs;
@@ -260,4 +261,7 @@ function main(): void {
   console.log(`publish: ${firstPublish || flags.has("--replace-body") ? "description updated" : "comment posted"} on ${pr.url}`);
 }
 
+// Keep the run metadata and media together until publication and baseline capture finish.
+await acquireRecordingLock(QA_DIR);
+process.once("exit", releaseRecordingLock);
 main();

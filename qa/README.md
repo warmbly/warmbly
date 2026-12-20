@@ -42,9 +42,9 @@ leaves dead air in the video while the model thinks.
 Several agents share this machine, and every stack and browser holds real
 memory. The harness enforces the expensive parts; the rest is on you.
 
-- **one recording at a time, machine-wide.** `pnpm proof` (and `pnpm aria`)
-  take a lock in the system temp directory; a second one waits for the first
-  instead of starting its own Chromium. Never fan recording out to subagents:
+- **one recording at a time, machine-wide.** `pnpm proof`, `pnpm aria` and
+  `pnpm share` take a lock in the system temp directory. This keeps a new run
+  from replacing media during publication. Never fan recording out to subagents:
   they would only queue behind each other while each holds a context
 - **one stack per worktree**, in the smallest mode the flow needs. `lite` is
   enough for anything that only reads or edits records
