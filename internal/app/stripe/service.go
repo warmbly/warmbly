@@ -143,10 +143,11 @@ type ProductAnalytics interface {
 	Capture(name string, req analytics.Request, properties map[string]any)
 }
 
-// PartnerAttribution tags a subscription checkout so the partner program's
-// Stripe app can attribute its payments. Satisfied by *partners.Service.
+// PartnerAttribution queues payments only after Stripe confirms a base plan charge.
 type PartnerAttribution interface {
-	CheckoutMetadata(ctx context.Context, orgID uuid.UUID) map[string]string
+	Referred(context.Context, uuid.UUID) (bool, error)
+	RecordPayment(context.Context, models.PartnerPayment) error
+	RefundPayment(context.Context, uuid.UUID, string) error
 }
 
 type stripeService struct {
@@ -173,7 +174,7 @@ type AgencyWebhooks interface {
 	HandleStripeEvent(ctx context.Context, event *stripe.Event) (bool, *errx.Error)
 }
 
-// WirePartners tags checkouts of partner-referred workspaces (nil = no program).
+// WirePartners connects the optional affiliate program.
 func (s *stripeService) WirePartners(p PartnerAttribution) { s.partners = p }
 
 // WireAgency routes agency billing events away from the workspace path.
@@ -297,12 +298,6 @@ func (s *stripeService) CreateCheckoutSessionUntil(ctx context.Context, userID u
 	}
 
 	businesscheckout.Apply(params)
-
-	if s.partners != nil {
-		for k, v := range s.partners.CheckoutMetadata(ctx, orgID) {
-			params.Metadata[k] = v
-		}
-	}
 
 	if customerID != "" {
 		params.Customer = stripe.String(customerID)
@@ -711,6 +706,10 @@ func (s *stripeService) ProcessWebhookEvent(ctx context.Context, event *stripe.E
 		return errx.New(errx.Internal, "failed to check webhook event")
 	}
 	if exists {
+		// A receipt from an older handler may predate support for detached refunds.
+		if s.partners != nil && event.Type == "charge.refunded" {
+			return s.handleChargeRefunded(ctx, event, true)
+		}
 		return nil // Already processed
 	}
 
@@ -768,7 +767,7 @@ func (s *stripeService) processWorkspaceEvent(ctx context.Context, event *stripe
 	case "payment_intent.succeeded":
 		processErr = s.handlePaymentIntentSucceeded(ctx, event)
 	case "charge.refunded":
-		processErr = s.handleChargeRefunded(ctx, event)
+		processErr = s.handleChargeRefunded(ctx, event, false)
 	case "setup_intent.succeeded":
 		processErr = s.handleSetupIntentSucceeded(ctx, event)
 	}
@@ -1372,35 +1371,50 @@ func (s *stripeService) handleInvoicePaid(ctx context.Context, event *stripe.Eve
 		}
 	}
 
-	// Referral reward: only the first invoice of a new subscription, and only
-	// once real money has changed hands (a $0 invoice is not a payment).
+	// Try both independent, idempotent rewards before asking Stripe to retry either one.
+	var rewardErr *errx.Error
 	if s.referral != nil &&
 		inv.BillingReason == stripe.InvoiceBillingReasonSubscriptionCreate &&
 		inv.AmountPaid > 0 {
-		return s.referral.RewardOnFirstInvoice(ctx, sub.OrganizationID, plan.ID, event.ID)
+		rewardErr = s.referral.RewardOnFirstInvoice(ctx, sub.OrganizationID, plan.ID, event.ID)
 	}
-	return nil
+	if s.partners != nil && subscriptionID != "" && inv.AmountPaid > 0 && inv.Currency == stripe.CurrencyUSD {
+		if err := s.partnerInvoice(ctx, sub.OrganizationID, subscriptionID, &inv, event.Data.Raw); err != nil {
+			errs.CaptureException(err)
+			return errx.New(errx.Internal, "failed to queue partner invoice")
+		}
+	}
+	return rewardErr
 }
 
-// handleChargeRefunded claws back a referral reward when an invitee's charge is
-// refunded inside the clawback window. The referral service guards the window
-// and one-time semantics, so a refund outside the window is a no-op.
-func (s *stripeService) handleChargeRefunded(ctx context.Context, event *stripe.Event) *errx.Error {
-	if s.referral == nil {
+// Redelivery can only reverse an existing detached invoice, never repeat an invite reward clawback.
+func (s *stripeService) handleChargeRefunded(ctx context.Context, event *stripe.Event, detachedOnly bool) *errx.Error {
+	if s.referral == nil && s.partners == nil {
 		return nil
 	}
 	var ch stripe.Charge
 	if err := json.Unmarshal(event.Data.Raw, &ch); err != nil {
 		return errx.New(errx.Internal, "failed to parse charge")
 	}
-	if ch.Customer == nil {
-		return nil
+	var orgID uuid.UUID
+	if !detachedOnly && ch.Customer != nil {
+		sub, err := s.subRepo.GetByStripeCustomerID(ctx, ch.Customer.ID)
+		if err != nil {
+			return errx.New(errx.Internal, "failed to get refund customer")
+		}
+		if sub != nil {
+			orgID = sub.OrganizationID
+			if s.referral != nil {
+				s.referral.ClawbackForInvitee(ctx, orgID, event.ID, "refund")
+			}
+		}
 	}
-	sub, _ := s.subRepo.GetByStripeCustomerID(ctx, ch.Customer.ID)
-	if sub == nil {
-		return nil
+	if s.partners != nil && ch.Refunded {
+		if err := s.partnerRefund(ctx, orgID, &ch, event.Data.Raw); err != nil {
+			errs.CaptureException(err)
+			return errx.New(errx.Internal, "failed to queue partner refund")
+		}
 	}
-	s.referral.ClawbackForInvitee(ctx, sub.OrganizationID, event.ID, "refund")
 	return nil
 }
 

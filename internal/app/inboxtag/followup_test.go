@@ -157,7 +157,7 @@ func (f *fakeCategories) EnsureAll(_ context.Context, _ uuid.UUID, slugs []strin
 	f.seeded = slugs
 	return nil
 }
-func (f *fakeCategories) AddThreadLabels(_ context.Context, _ uuid.UUID, threadID string, ids []uuid.UUID) error {
+func (f *fakeCategories) AddThreadLabels(_ context.Context, _ uuid.UUID, threadID, _ string, ids []uuid.UUID) error {
 	if f.labels == nil {
 		f.labels = map[string]map[string]bool{}
 	}
@@ -169,7 +169,8 @@ func (f *fakeCategories) AddThreadLabels(_ context.Context, _ uuid.UUID, threadI
 	}
 	return nil
 }
-func (f *fakeCategories) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, threadID string, family []string, want string) error {
+func (f *fakeCategories) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, evaluated repository.ThreadFollowUpState, family []string, want string) error {
+	threadID := evaluated.ThreadID
 	if err := f.fail[threadID]; err != nil {
 		return err
 	}

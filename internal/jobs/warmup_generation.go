@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -51,6 +52,9 @@ func (j *WarmupGenerationJob) Run(ctx context.Context) error {
 	}
 
 	if err := j.svc.RunScheduled(ctx); err != nil {
+		if errors.Is(err, repository.ErrGenerationQuotaCooldown) {
+			return nil
+		}
 		return err
 	}
 	j.lastRun = time.Now()

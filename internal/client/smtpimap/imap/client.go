@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/textproto"
 	"slices"
@@ -51,6 +52,10 @@ type Client struct {
 
 	// syncView is the sync pass's selected folder, re-opened by each sync step after a warmup action; guarded by mu.
 	syncView *selection
+
+	// Some servers accept HEADER but reject a combined HEADER.FIELDS and BODYSTRUCTURE request.
+	simpleFetch bool
+	plainList   atomic.Bool
 
 	// sentMailboxName caches the resolved Sent folder for this connection.
 	// Guarded by mu.
@@ -445,7 +450,7 @@ func (c *Client) SelectForSync(mailbox string) (uint32, *errx.MailError) {
 	defer c.begin()()
 	data, err := c.selectForSyncLocked(mailbox)
 	if err != nil {
-		return 0, c.handleError(err)
+		return 0, c.commandError("EXAMINE", err)
 	}
 	return data.NumMessages, nil
 }
@@ -463,7 +468,7 @@ func (c *Client) SelectForSyncGen(mailbox string) (uint32, uint32, *errx.MailErr
 	defer c.begin()()
 	data, err := c.selectForSyncLocked(mailbox)
 	if err != nil {
-		return 0, 0, c.handleError(err)
+		return 0, 0, c.commandError("EXAMINE", err)
 	}
 	return data.NumMessages, data.UIDValidity, nil
 }
@@ -488,7 +493,7 @@ func (c *Client) SelectForSyncState(mailbox string) (Selected, *errx.MailError) 
 	defer c.begin()()
 	data, err := c.selectForSyncLocked(mailbox)
 	if err != nil {
-		return Selected{}, c.handleError(err)
+		return Selected{}, c.commandError("EXAMINE", err)
 	}
 	return Selected{
 		Count:         data.NumMessages,
@@ -510,7 +515,15 @@ func (c *Client) selectForSyncLocked(mailbox string) (*imap.SelectData, error) {
 
 // examineLocked is the sync's read-only SELECT; CONDSTORE only where advertised, or a strict server answers BAD.
 func (c *Client) examineLocked(mailbox string) (*imap.SelectData, error) {
-	return c.selectMailbox(mailbox, &imap.SelectOptions{ReadOnly: true, CondStore: c.condStore.Load()})
+	cond := c.condStore.Load()
+	data, err := c.selectMailbox(mailbox, &imap.SelectOptions{ReadOnly: true, CondStore: cond})
+	if cond && commandRejected(err) {
+		data, err = c.selectMailbox(mailbox, &imap.SelectOptions{ReadOnly: true})
+		if err == nil {
+			c.condStore.Store(false)
+		}
+	}
+	return data, err
 }
 
 // resumeSync is resumeSyncLocked taking its own lifecycle read lock; mu is held.
@@ -610,7 +623,7 @@ func (c *Client) SearchSince(since time.Time, below uint32) ([]imap.UID, *errx.M
 		// date: a concurrent SELECT of a missing folder leaves none, and the
 		// BAD that earns says nothing about SEARCH.
 		if sel == nil || c.selection.Load() != sel || !searchRefused(err) {
-			return nil, c.handleError(err)
+			return nil, c.commandError("UID SEARCH SINCE", err)
 		}
 		if floor > 1 {
 			// The range may be what was refused, so the plain dated form is asked before the date is given up.
@@ -839,8 +852,13 @@ func (c *Client) FetchFlags(ctx context.Context, uidFrom uint32) (map[uint32]Fla
 	if err := c.resumeSyncLocked(); err != nil {
 		return nil, c.handleError(err)
 	}
+	// A numeric end avoids "*" on an empty view and still captures arrivals since EXAMINE.
+	var end imap.UID
+	if sel := c.selection.Load(); sel != nil && sel.count == 0 {
+		end = math.MaxUint32
+	}
 	var set imap.UIDSet
-	set.AddRange(imap.UID(uidFrom), 0)
+	set.AddRange(imap.UID(uidFrom), end)
 	cmd := c.client.Fetch(set, &imap.FetchOptions{UID: true, Flags: true, Envelope: true})
 	out := map[uint32]FlagState{}
 	for em := cmd.Next(); em != nil; em = cmd.Next() {
@@ -869,7 +887,7 @@ func (c *Client) FetchFlags(ctx context.Context, uidFrom uint32) (map[uint32]Fla
 		}
 	}
 	if err := cmd.Close(); err != nil {
-		return nil, c.handleError(err)
+		return nil, c.commandError("UID FETCH flags", err)
 	}
 	return out, nil
 }
@@ -885,7 +903,7 @@ func (c *Client) uidSearch(criteria *imap.SearchCriteria) ([]imap.UID, *errx.Mai
 	}
 	data, err := c.client.UIDSearch(criteria, nil).Wait()
 	if err != nil {
-		return nil, c.handleError(err)
+		return nil, c.commandError("UID SEARCH", err)
 	}
 	return data.AllUIDs(), nil
 }
@@ -909,12 +927,18 @@ func (c *Client) FetchEnvelopes(ctx context.Context, uids []imap.UID) ([]*Fetche
 	view := c.envelopeView()
 	var collected []*Fetched
 	for _, req := range c.planEnvelopes(view, uids) {
-		fetched, err := c.fetchEnvelopeSet(ctx, req.uids, req.rung == envelopeFull)
+		fetched, err := c.fetchEnvelopeSet(ctx, req.uids, req.rung == envelopeFull, c.simpleFetch)
+		if !c.simpleFetch && commandRejected(err) && c.envelopeView() == view && view != "" && ctx.Err() == nil {
+			fetched, err = c.fetchEnvelopeSet(ctx, req.uids, false, true)
+			if err == nil {
+				c.simpleFetch = true
+			}
+		}
 		if err != nil {
 			if unreadableReply(err) {
 				c.stepDownEnvelopes(view, req)
 			}
-			return nil, c.handleError(err)
+			return nil, c.commandError("UID FETCH envelope", err)
 		}
 		collected = append(collected, fetched...)
 		if ctx.Err() != nil {
@@ -925,12 +949,18 @@ func (c *Client) FetchEnvelopes(ctx context.Context, uids []imap.UID) ([]*Fetche
 }
 
 // fetchEnvelopeSet runs one envelope FETCH, with or without the structure.
-func (c *Client) fetchEnvelopeSet(ctx context.Context, uids []imap.UID, structure bool) ([]*Fetched, error) {
+func (c *Client) fetchEnvelopeSet(ctx context.Context, uids []imap.UID, structure, simple bool) ([]*Fetched, error) {
 	var set imap.UIDSet
 	for _, uid := range uids {
 		set.AddNum(uid)
 	}
 	var bodyStructure *imap.FetchItemBodyStructure
+	header := &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: evidenceFetchFields, Peek: true}
+	if simple {
+		structure = false
+		header.HeaderFields = nil
+		header.Partial = &imap.SectionPartial{Size: 32 * 1024}
+	}
 	if structure {
 		bodyStructure = &imap.FetchItemBodyStructure{Extended: true}
 	}
@@ -943,14 +973,10 @@ func (c *Client) fetchEnvelopeSet(ctx context.Context, uids []imap.UID, structur
 		// never advertised it for one is a malformed fetch-att, and a strict
 		// parser answers BAD and syncs nothing: issue #405, where IONOS said
 		// `BAD expected fetch-att instead of "MODSEQ BODY.P"` on every pass.
-		ModSeq:       c.selectedCondStore(),
+		ModSeq:       !simple && c.selectedCondStore(),
 		InternalDate: true,
 		RFC822Size:   true,
-		BodySection: []*imap.FetchItemBodySection{{
-			Specifier:    imap.PartSpecifierHeader,
-			HeaderFields: evidenceFetchFields,
-			Peek:         true,
-		}},
+		BodySection:  []*imap.FetchItemBodySection{header},
 	})
 	var collected []*Fetched
 
@@ -1032,12 +1058,15 @@ func (c *Client) FetchBody(f *Fetched) *errx.MailError {
 		plain, html, err = fetchMIMEText(c.client, f.uid)
 	} else {
 		plain, html, err = fetchTextParts(c.client, f.uid, f.body)
+		if commandRejected(err) {
+			plain, html, err = fetchMIMEText(c.client, f.uid)
+		}
 	}
 	if errors.Is(err, errBodyMessageGone) {
 		return errx.ErrMailResourceNotFound
 	}
 	if err != nil {
-		if mailErr := c.handleError(err); mailErr.Code != errx.MailErrorCodeNotFound {
+		if mailErr := c.commandError("UID FETCH body", err); mailErr.Code != errx.MailErrorCodeNotFound {
 			return mailErr
 		}
 		return errx.ErrMailServerUnreachable

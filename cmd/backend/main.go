@@ -227,6 +227,7 @@ func main() {
 
 	var tokenService token.TokenService
 	var authService auth.AuthService
+	var partnerProgram *partners.Service
 	var externalAuthProviders models.ExternalAuthProviders
 	var userService user.UserService
 	var emailService email.EmailService
@@ -862,6 +863,11 @@ func main() {
 			log.Printf("AI provider misconfigured, AI features disabled: %v", rerr)
 		} else if provider, perr := generation.NewProvider(cfgAI); perr == nil {
 			aiProvider = provider
+			if wg, ok := provider.(generation.WritingGenerator); ok {
+				writingGenerator = wg
+			} else if cfgAI.AnthropicAPIKey != "" {
+				writingGenerator = generation.NewAnthropicClient(cfgAI)
+			}
 		}
 
 		// Warmup content bank + offline AI generator. The generator rides OpenAI's
@@ -878,14 +884,6 @@ func main() {
 			warmupContentService.WireJudge(typeSafeClient)
 		}
 
-		// Writing assistant generator: the OpenAI-compatible provider implements
-		// WritingGenerator directly; the Anthropic connector delegates writing to
-		// the dedicated Anthropic writing client. Neither configured => nil => 503.
-		if wg, ok := aiProvider.(generation.WritingGenerator); ok {
-			writingGenerator = wg
-		} else if aiProviderName == "anthropic" && aiKey != "" {
-			writingGenerator = generation.NewAnthropicClient(aiKey)
-		}
 		creditRepository = repository.NewCreditRepository(primaryDB)
 		savedCardChargeRepository := repository.NewSavedCardChargeRepository(primaryDB)
 		aiSettingsRepository = repository.NewAISettingsRepository(primaryDB)
@@ -1196,16 +1194,23 @@ func main() {
 		// Where a signup came from, written onto the new org once it exists.
 		authService.WireAcquisition(organizationRepository)
 
-		// Partner program on Dub: hosted-only, off unless DUB_API_KEY is set.
-		if partnerProgram := partners.New(cfg.GetSecretOptional(ctx, "DUB_API_KEY", "dub/api_key", ""), repository.NewPartnerReferralRepository(primaryDB.Pool)); partnerProgram != nil {
-			authService.WirePartners(partnerProgram)
+		partnerStore := repository.NewPartnerReferralRepository(primaryDB.Pool)
+		partnerProgram = partners.New(cfg.GetSecretOptional(ctx, "TOLT_API_KEY", "tolt/api_key", ""), partnerStore)
+		signups := &partners.Signups{Tolt: partnerProgram, Store: partnerStore, DubKey: cfg.GetSecretOptional(ctx, "DUB_API_KEY", "dub/api_key", "")}
+		if signups.DubKey != "" {
+			go signups.DrainLegacy(ctx)
+		}
+		if partnerProgram != nil || signups.DubKey != "" {
+			authService.WirePartners(signups)
+		}
+		if partnerProgram != nil {
 			if w, ok := stripeService.(interface {
 				WirePartners(stripe.PartnerAttribution)
 			}); ok {
 				w.WirePartners(partnerProgram)
 			}
-			go partnerProgram.Start(ctx, 10*time.Minute)
-			log.Printf("Partner program: Dub attribution on")
+			go partnerProgram.Start(ctx, time.Minute)
+			log.Printf("Partner program: Tolt attribution on")
 		}
 
 		// Server-side product analytics. Nil (and therefore off) unless the
@@ -1958,7 +1963,7 @@ func main() {
 		// AI automation nodes (ai_step / ai_switch) run over the same provider +
 		// credit ledger as the rest of the AI layer. Nil provider (no AI_PROVIDER)
 		// leaves the nodes returning a clean "not available".
-		integrationServiceForHandler.SetAI(aiProvider, creditService)
+		integrationServiceForHandler.SetAI(aiProvider, creditService, organizationRepository)
 		// The AI switch's optional web search shares the same pluggable backend as
 		// the campaign switch and dashboard agent.
 		integrationServiceForHandler.SetAISearch(aiSearch)
@@ -2056,9 +2061,7 @@ func main() {
 			organizationRepository, uniboxRepository, skillsService,
 			contactRepostory, aiDraftRepo, streamingPublisher,
 		)
-		if typeSafeClient != nil {
-			inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
-		}
+		inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
 		advancedService.WireInboxAgent(inboxAgentService)
 		// A reply queued on a thread resolves its pending agent draft, whichever path sent it.
 		if aware, ok := emailSendService.(emailsend.ThreadDraftsAware); ok {
@@ -2150,7 +2153,7 @@ func main() {
 		// Campaign "ai" sequence steps run over the same provider + credit
 		// ledger as the automation AI nodes. Nil provider leaves them
 		// returning a clean "not available".
-		tasksService.SetAI(aiProvider, creditService)
+		tasksService.SetAI(aiProvider, creditService, organizationRepository)
 
 		// The Review tab, and the per-lead copies the send path reads.
 		campaignReviewRepository := repository.NewCampaignReviewRepository(primaryDB.Pool)
@@ -2349,7 +2352,7 @@ func main() {
 		vendorConnService.WireGraphKit(storeService)
 		vendorConnService.Workspace = graphKitWorkspaceService
 		storeService.WireLinkedMailboxes(vendorConnService)
-		delegationService.WirePurchasedTokens(partner.TokenRouter{Linked: vendorConnService, Fallback: storeService})
+		delegationService.WireLinkedTokens(vendorConnService)
 		// A client names its own vendor account on a connect link.
 		if connectLinkService != nil {
 			connectLinkService.WireVendors(vendorConnService)
@@ -2647,7 +2650,7 @@ func main() {
 		partnerService.WireMailboxes(partnerMailboxes)
 		if delegationService != nil {
 			// One token source for purchased Google mailboxes: a partner's callback for what it attached, else the store.
-			tokens := partner.TokenRouter{Partners: partnerService, Linked: vendorConnService}
+			tokens := partner.TokenRouter{Partners: partnerService}
 			if storeService != nil {
 				tokens.Fallback = storeService
 			}
@@ -2836,6 +2839,14 @@ func main() {
 		integrationServiceForHandler.SetCRMModeCheck(crmModes.Mode)
 		webhookServiceForHandler.WireRecordSink(hubspotService.OnEvent)
 		webhookServiceForHandler.WireRecordSink(pipedriveService.OnEvent)
+
+		archiveQueue := repository.NewArchiveQueue(primaryDB.Pool)
+		go jobrun.Loop(ctx, "unibox_thread_updates", 2*time.Second, true, func(ctx context.Context) error {
+			return uniboxRepository.DrainThreadUpdates(ctx, streamingPublisher.PublishThreadUpdate)
+		})
+		go jobrun.Loop(ctx, "unibox_archives", 2*time.Second, true, func(ctx context.Context) error {
+			return archiveQueue.Drain(ctx, webhookServiceForHandler.AdmitArchive, integrationServiceForHandler.RunArchiveAction)
+		})
 		if advancedService != nil {
 			advancedService.WireCRMOutbox(crmModes)
 		}
@@ -3017,6 +3028,7 @@ func main() {
 
 	h := &handler.Handler{
 		AuthService:           authService,
+		PartnerProgram:        partnerProgram,
 		ExternalAuthProviders: externalAuthProviders,
 
 		MailDelivers:     mailTransport != nil && mailTransport.Delivers,

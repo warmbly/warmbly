@@ -53,6 +53,22 @@ func connectionFailureReason(err error) string {
 	return errx.MailConnectionReasonFailed
 }
 
+func commandRejected(err error) bool {
+	var reply *imap.Error
+	return errors.As(err, &reply) && reply.Type == imap.StatusResponseTypeBad &&
+		(reply.Code == "" || reply.Code == imap.ResponseCodeParse || reply.Code == imap.ResponseCodeClientBug)
+}
+
+// Keep the command name when a server gives the same BAD reply to unrelated requests.
+func (c *Client) commandError(stage string, err error) *errx.MailError {
+	mailErr := c.handleError(err)
+	if commandRejected(err) && mailErr.Code == errx.MailErrorCodeImapUnknown {
+		mailErr.Message = stage + ": " + mailErr.Message
+		mailErr.Failure = &errx.SendFailure{Protocol: "imap", Stage: stage, Cause: "BAD"}
+	}
+	return mailErr
+}
+
 func (c *Client) handleError(err error) *errx.MailError {
 	if errors.Is(err, errSyncViewMoved) {
 		// Handled like a folder gone mid-walk: the next pass re-baselines it.
@@ -210,7 +226,7 @@ func (c *Client) loginError(err error) *errx.MailError {
 var loginRefusedPhrases = []string{
 	"authentication failed", "authentication failure", "login failed", "logon failure", "login incorrect",
 	"invalid credentials", "invalid login", "invalid user", "invalid password", "incorrect password",
-	"incorrect username", "wrong password", "bad password", "password incorrect", "unknown user",
+	"incorrect username", "wrong password", "bad password", "password incorrect", "wrong authorization code", "unknown user",
 	"user unknown", "no such user", "user not found", "user does not exist", "account not found",
 	"account does not exist", "mailbox doesn't exist", "mailbox does not exist",
 }

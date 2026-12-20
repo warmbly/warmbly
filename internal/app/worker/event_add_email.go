@@ -101,7 +101,18 @@ func (w *WorkerService) loadMailbox(ctx context.Context, e *models.AddWorkerEmai
 		return
 	}
 	previous := w.mailManager.Get(e.ID)
+	w.loadTLSFailures.Delete(e.ID)
 	if err := w.mailManager.AddWMail(ctx, e); err != nil {
+		var mailErr *errx.MailError
+		if errors.As(err, &mailErr) && mailErr.Code.RequiresCertificateConfirmation() {
+			w.loadTLSFailures.Store(e.ID, mailErr)
+			if load.removed.Load() {
+				w.loadTLSFailures.CompareAndDelete(e.ID, mailErr)
+			}
+		}
+		if load.removed.Load() {
+			return
+		}
 		log.Error().Err(err).Str("email_id", e.ID.String()).Msg("failed to add email account to worker")
 		w.reportLoadFailure(e, err)
 		return

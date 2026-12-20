@@ -159,7 +159,7 @@ func (r *agencyHomeRepository) MailboxStats(ctx context.Context, orgIDs []uuid.U
 // agencyMailboxesSQL lists mailboxes with the standing agencyMailboxStatsSQL counts, so the list and the totals agree.
 var agencyMailboxesSQL = `
 	SELECT ea.id, ea.organization_id, o.name, ea.email, COALESCE(ea.name, ''), ea.provider::text, ea.status::text,
-	       m.erroring, ea.warmup IS NOT NULL, m.held, COALESCE(vc.vendor, ''), COALESCE(ea.campaign_limit, 0), ea.created_at
+	       m.erroring, ea.warmup IS NOT NULL, m.held, COALESCE(mailbox_vendor_name(vc.vendor), ''), COALESCE(ea.campaign_limit, 0), ea.created_at
 	FROM email_accounts ea
 	JOIN organizations o ON o.id = ea.organization_id
 	LEFT JOIN mailbox_vendor_connections vc ON vc.id = ea.vendor_connection_id

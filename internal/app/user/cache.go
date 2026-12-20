@@ -53,5 +53,9 @@ func (s *userService) getUser(ctx context.Context, userID uuid.UUID) (*models.Us
 		return nil, errx.InternalError()
 	}
 
+	// Older cache writers omit this preference. Reload it without confusing an explicit false with a miss.
+	if user.DraftOnEmptyReply == nil {
+		return nil, nil
+	}
 	return &user, nil
 }

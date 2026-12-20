@@ -21,9 +21,10 @@ type OrganizationRepository interface {
 	SeedTesterWorkspace(ctx context.Context, orgID, adminID uuid.UUID, ip, userAgent string) (*models.TesterSampleData, error)
 	// Organization CRUD
 	Create(ctx context.Context, org *models.Organization) error
+	CreateReferred(ctx context.Context, org *models.Organization, clickID string) error
 	GetByID(ctx context.Context, id uuid.UUID) (*models.Organization, error)
 	GetBySlug(ctx context.Context, slug string) (*models.Organization, error)
-	Update(ctx context.Context, org *models.Organization) error
+	Update(ctx context.Context, orgID uuid.UUID, patch *models.UpdateOrganizationRequest) (*models.Organization, error)
 	UpdateAvatar(ctx context.Context, orgID uuid.UUID, avatarURL *string) error
 	Delete(ctx context.Context, id uuid.UUID) error
 
@@ -151,14 +152,29 @@ func NewOrganizationRepository(db *pgxpool.Pool) OrganizationRepository {
 
 // Create creates a new organization
 func (r *organizationRepository) Create(ctx context.Context, org *models.Organization) error {
+	return r.CreateReferred(ctx, org, "")
+}
+
+func (r *organizationRepository) CreateReferred(ctx context.Context, org *models.Organization, clickID string) error {
 	query := `
 		INSERT INTO organizations (id, name, slug, owner_user_id, created_at, updated_at, timezone)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
 	now := time.Now()
-	if _, err := r.db.Exec(ctx, query,
-		org.ID, org.Name, org.Slug, org.OwnerUserID, now, now, org.Timezone,
-	); err != nil {
+	args := []any{org.ID, org.Name, org.Slug, org.OwnerUserID, now, now, org.Timezone}
+	// Commit the referral with the workspace so a disconnected signup still leaves a retryable lead.
+	if clickID != "" {
+		query = "WITH created AS (" + query + " RETURNING id, owner_user_id) "
+		if strings.HasPrefix(clickID, "clk_") {
+			query += `INSERT INTO organization_tolt_referrals (organization_id, signup_user_id, click_id)
+				SELECT id, owner_user_id, $8 FROM created`
+		} else {
+			query += `INSERT INTO organization_dub_clicks (organization_id, dub_click_id)
+				SELECT id, $8 FROM created`
+		}
+		args = append(args, clickID)
+	}
+	if _, err := r.db.Exec(ctx, query, args...); err != nil {
 		return err
 	}
 
@@ -170,14 +186,16 @@ func (r *organizationRepository) Create(ctx context.Context, org *models.Organiz
 	return nil
 }
 
-// GetByID retrieves an organization by ID
-func (r *organizationRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Organization, error) {
-	query := `
-		SELECT id, name, slug, avatar_url, owner_user_id, created_at, updated_at,
+const organizationFields = `id, name, slug, avatar_url, owner_user_id, created_at, updated_at,
 		       deletion_scheduled_at, deletion_scheduled_for,
 		       presence_show_online, presence_show_activity,
 		       product_description, icp_notes, voice_profile, inbox_agent_enabled,
-		       assistant_shared_history, timezone, category
+		       assistant_shared_history, timezone, category, ai_language, inbox_agent_all_replies`
+
+// GetByID retrieves an organization by ID
+func (r *organizationRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Organization, error) {
+	query := `
+		SELECT ` + organizationFields + `
 		FROM organizations WHERE id = $1
 	`
 	return r.scanOrganization(ctx, query, id)
@@ -186,11 +204,7 @@ func (r *organizationRepository) GetByID(ctx context.Context, id uuid.UUID) (*mo
 // GetBySlug retrieves an organization by slug
 func (r *organizationRepository) GetBySlug(ctx context.Context, slug string) (*models.Organization, error) {
 	query := `
-		SELECT id, name, slug, avatar_url, owner_user_id, created_at, updated_at,
-		       deletion_scheduled_at, deletion_scheduled_for,
-		       presence_show_online, presence_show_activity,
-		       product_description, icp_notes, voice_profile, inbox_agent_enabled,
-		       assistant_shared_history, timezone, category
+		SELECT ` + organizationFields + `
 		FROM organizations WHERE slug = $1
 	`
 	return r.scanOrganization(ctx, query, slug)
@@ -199,7 +213,7 @@ func (r *organizationRepository) GetBySlug(ctx context.Context, slug string) (*m
 func (r *organizationRepository) scanOrganization(ctx context.Context, query string, args ...interface{}) (*models.Organization, error) {
 	row := r.db.QueryRow(ctx, query, args...)
 	var org models.Organization
-	err := row.Scan(&org.ID, &org.Name, &org.Slug, &org.AvatarURL, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt, &org.DeletionScheduledAt, &org.DeletionScheduledFor, &org.PresenceShowOnline, &org.PresenceShowActivity, &org.ProductDescription, &org.ICPNotes, &org.VoiceProfile, &org.InboxAgentEnabled, &org.AssistantSharedHistory, &org.Timezone, &org.Category)
+	err := row.Scan(&org.ID, &org.Name, &org.Slug, &org.AvatarURL, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt, &org.DeletionScheduledAt, &org.DeletionScheduledFor, &org.PresenceShowOnline, &org.PresenceShowActivity, &org.ProductDescription, &org.ICPNotes, &org.VoiceProfile, &org.InboxAgentEnabled, &org.AssistantSharedHistory, &org.Timezone, &org.Category, &org.AILanguage, &org.InboxAgentAllReplies)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
@@ -209,21 +223,23 @@ func (r *organizationRepository) scanOrganization(ctx context.Context, query str
 	return &org, nil
 }
 
-// Update updates an organization
-func (r *organizationRepository) Update(ctx context.Context, org *models.Organization) error {
-	query := `
+// Each autosave touches only its own fields, including explicit false and empty values.
+func (r *organizationRepository) Update(ctx context.Context, orgID uuid.UUID, patch *models.UpdateOrganizationRequest) (*models.Organization, error) {
+	const query = `
 		UPDATE organizations
-		SET name = $2, slug = $3, presence_show_online = $4,
-		    presence_show_activity = $5,
-		    product_description = $7, icp_notes = $8, voice_profile = $9,
-		    inbox_agent_enabled = $10,
-		    assistant_shared_history = $11,
-		    timezone = $12,
-		    updated_at = $6
-		WHERE id = $1
-	`
-	_, err := r.db.Exec(ctx, query, org.ID, org.Name, org.Slug, org.PresenceShowOnline, org.PresenceShowActivity, time.Now(), org.ProductDescription, org.ICPNotes, org.VoiceProfile, org.InboxAgentEnabled, org.AssistantSharedHistory, org.Timezone)
-	return err
+		SET name = COALESCE($2, name), slug = COALESCE($3, slug),
+		    presence_show_online = COALESCE($4, presence_show_online),
+		    presence_show_activity = COALESCE($5, presence_show_activity),
+		    product_description = COALESCE($6, product_description),
+		    icp_notes = COALESCE($7, icp_notes), voice_profile = COALESCE($8, voice_profile),
+		    inbox_agent_enabled = COALESCE($9, inbox_agent_enabled),
+		    assistant_shared_history = COALESCE($10, assistant_shared_history),
+		    timezone = COALESCE($11, timezone), ai_language = COALESCE($12, ai_language),
+		    inbox_agent_all_replies = COALESCE($13, inbox_agent_all_replies), updated_at = NOW()
+		WHERE id = $1 RETURNING ` + organizationFields
+	return r.scanOrganization(ctx, query, orgID, patch.Name, patch.Slug, patch.PresenceShowOnline,
+		patch.PresenceShowActivity, patch.ProductDescription, patch.ICPNotes, patch.VoiceProfile,
+		patch.InboxAgentEnabled, patch.AssistantSharedHistory, patch.Timezone, patch.AILanguage, patch.InboxAgentAllReplies)
 }
 
 // UpdateAvatar sets (or clears) the organization's avatar URL.
@@ -317,11 +333,7 @@ func (r *organizationRepository) GetUserOrganizations(ctx context.Context, userI
 // GetUserDefaultOrganization retrieves the first organization a user owns
 func (r *organizationRepository) GetUserDefaultOrganization(ctx context.Context, userID uuid.UUID) (*models.Organization, error) {
 	query := `
-		SELECT id, name, slug, avatar_url, owner_user_id, created_at, updated_at,
-		       deletion_scheduled_at, deletion_scheduled_for,
-		       presence_show_online, presence_show_activity,
-		       product_description, icp_notes, voice_profile, inbox_agent_enabled,
-		       assistant_shared_history, timezone, category
+		SELECT ` + organizationFields + `
 		FROM organizations WHERE owner_user_id = $1
 		ORDER BY created_at ASC LIMIT 1
 	`

@@ -535,7 +535,29 @@ func (s *Service) orgName(ctx context.Context, orgID uuid.UUID) string {
 	return orgID.String()
 }
 
-// ensureAccount makes sure the workspace has a GraphKit account.
+// EnsureMailboxAccount configures the same broker identity as the store without changing its account.
+func (s *Service) EnsureMailboxAccount(ctx context.Context, orgID, id uuid.UUID) error {
+	if !s.Enabled() {
+		return errDisabled
+	}
+	ext := graphkit.MailboxAccount(orgID, id)
+	api := s.api()
+	acct, err := api.UpsertAccount(ctx, ext, graphkit.AccountInput{Name: s.orgName(ctx, orgID)}, "vendor:account:"+uuid.NewString())
+	if err != nil {
+		return err
+	}
+	if acct.ExternalID != ext {
+		return errDisabled
+	}
+	want := s.accountIdentity()
+	key := "vendor:identity:" + uuid.NewString()
+	if want.Empty() {
+		return api.DeleteAccountDelegation(ctx, ext, key)
+	}
+	_, err = api.PutAccountDelegation(ctx, ext, want, key)
+	return err
+}
+
 func (s *Service) ensureAccount(ctx context.Context, orgID uuid.UUID) error {
 	acct, err := s.Repo.GetAccount(ctx, orgID)
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 )
 
 type memStore struct {
+	Store
 	mu        sync.Mutex
 	refs      map[uuid.UUID]*models.PartnerReferral
 	attempted map[uuid.UUID]time.Time
@@ -26,7 +27,7 @@ func (m *memStore) RecordPartnerReferral(_ context.Context, orgID uuid.UUID, cli
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.refs[orgID]; !ok {
-		m.refs[orgID] = &models.PartnerReferral{OrganizationID: orgID, DubClickID: clickID, CreatedAt: time.Now()}
+		m.refs[orgID] = &models.PartnerReferral{OrganizationID: orgID, ClickID: clickID, CreatedAt: time.Now()}
 	}
 	return nil
 }
@@ -42,19 +43,18 @@ func (m *memStore) GetPartnerReferral(_ context.Context, orgID uuid.UUID) (*mode
 	return &cp, nil
 }
 
-func (m *memStore) MarkPartnerLeadReported(_ context.Context, orgID uuid.UUID) error {
+func (m *memStore) MarkPartnerLeadReported(_ context.Context, orgID uuid.UUID, customerID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Now()
-	m.refs[orgID].LeadReportedAt = &now
+	m.refs[orgID].CustomerID = customerID
 	return nil
 }
 
-func (m *memStore) MarkPartnerLeadAttempted(_ context.Context, orgID uuid.UUID) error {
+func (m *memStore) ClaimPartnerLead(_ context.Context, orgID uuid.UUID, clickID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.attempted[orgID] = time.Now()
-	return nil
+	return m.refs[orgID].ClickID == clickID, nil
 }
 
 // ListUnreportedPartnerReferrals mirrors the SQL: never-tried first, then least recently tried, then oldest.
@@ -63,7 +63,7 @@ func (m *memStore) ListUnreportedPartnerReferrals(_ context.Context, after, befo
 	defer m.mu.Unlock()
 	var out []models.PartnerReferral
 	for _, ref := range m.refs {
-		if ref.LeadReportedAt == nil && !ref.CreatedAt.Before(after) && ref.CreatedAt.Before(before) {
+		if ref.CustomerID == "" && !ref.CreatedAt.Before(after) && ref.CreatedAt.Before(before) {
 			out = append(out, *ref)
 		}
 	}
@@ -84,7 +84,7 @@ func (m *memStore) ListUnreportedPartnerReferrals(_ context.Context, after, befo
 	return out, nil
 }
 
-type fakeDub struct {
+type fakeTolt struct {
 	mu     sync.Mutex
 	status int
 	// failClicks answers 404 for these click ids whatever status says.
@@ -94,10 +94,14 @@ type fakeDub struct {
 	got        chan struct{}
 }
 
-func newFakeDub(t *testing.T, status int) (*fakeDub, *httptest.Server) {
-	f := &fakeDub{status: status, got: make(chan struct{}, 8)}
+func newFakeTolt(t *testing.T, status int) (*fakeTolt, *httptest.Server) {
+	f := &fakeTolt{status: status, got: make(chan struct{}, 8)}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/track/lead" {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/clicks/") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": click{ID: strings.TrimPrefix(r.URL.Path, "/clicks/"), PartnerID: "part_1"}})
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/customers" {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		}
 		var body map[string]any
@@ -106,15 +110,16 @@ func newFakeDub(t *testing.T, status int) (*fakeDub, *httptest.Server) {
 		f.leads = append(f.leads, body)
 		f.auth = append(f.auth, r.Header.Get("Authorization"))
 		status := f.status
-		if click, _ := body["clickId"].(string); f.failClicks[click] {
+		if click, _ := body["click_id"].(string); f.failClicks[click] {
 			status = http.StatusNotFound
 		}
 		f.mu.Unlock()
 		w.WriteHeader(status)
 		if status >= 400 {
-			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"Click not found: sk_secret_echo"}}`))
+			_, _ = w.Write([]byte(`{"code":"not_found","message":"Click not found: sk_secret_echo"}`))
 		} else {
-			_, _ = w.Write([]byte(`{"click":{"id":"x"},"customer":{}}`))
+			body["id"] = "cus_1"
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": body})
 		}
 		f.got <- struct{}{}
 	}))
@@ -124,7 +129,7 @@ func newFakeDub(t *testing.T, status int) (*fakeDub, *httptest.Server) {
 
 func newService(t *testing.T, srv *httptest.Server) (*Service, *memStore) {
 	store := &memStore{refs: map[uuid.UUID]*models.PartnerReferral{}, attempted: map[uuid.UUID]time.Time{}}
-	s := New("dub_test_key", store)
+	s := New("tolt_test_key", store)
 	s.baseURL = srv.URL
 	return s, store
 }
@@ -134,28 +139,29 @@ func waitFor(t *testing.T, ch chan struct{}) {
 	select {
 	case <-ch:
 	case <-time.After(3 * time.Second):
-		t.Fatal("Dub was never called")
+		t.Fatal("Tolt was never called")
 	}
 }
 
 func TestNewIsOffWithoutAKey(t *testing.T) {
 	if New("  ", &memStore{}) != nil {
-		t.Fatal("an empty DUB_API_KEY must leave the program off")
+		t.Fatal("an empty TOLT_API_KEY must leave the program off")
 	}
 }
 
-func TestSignupReportsTheLeadAndCheckoutCarriesTheCustomer(t *testing.T) {
-	f, srv := newFakeDub(t, http.StatusOK)
+func TestSignupReportsTheLead(t *testing.T) {
+	f, srv := newFakeTolt(t, http.StatusOK)
 	s, store := newService(t, srv)
 	org := uuid.New()
 
-	s.RecordSignup(context.Background(), org, "cl1ck_ID-9", Customer{Email: "owner@example.com", Name: "Ada Lovelace"})
+	_ = store.RecordPartnerReferral(context.Background(), org, "clk_cl1ck_ID-9")
+	s.RecordSignup(context.Background(), org, "clk_cl1ck_ID-9", Customer{Email: "owner@example.com", Name: "Ada Lovelace"})
 	waitFor(t, f.got)
-	// The background report stamps the row after Dub answers.
+	// The background report stamps the row after Tolt answers.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		ref, _ := store.GetPartnerReferral(context.Background(), org)
-		if ref.LeadReportedAt != nil {
+		if ref.CustomerID != "" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -167,80 +173,37 @@ func TestSignupReportsTheLeadAndCheckoutCarriesTheCustomer(t *testing.T) {
 	f.mu.Lock()
 	lead, auth := f.leads[0], f.auth[0]
 	f.mu.Unlock()
-	if auth != "Bearer dub_test_key" {
+	if auth != "Bearer tolt_test_key" {
 		t.Fatalf("authorization = %q", auth)
 	}
 	want := map[string]any{
-		"clickId": "cl1ck_ID-9", "eventName": "Sign up", "customerExternalId": org.String(),
-		"customerEmail": "owner@example.com", "customerName": "Ada Lovelace", "mode": "wait",
+		"click_id": "clk_cl1ck_ID-9", "partner_id": "part_1", "customer_id": org.String(),
+		"email": "owner@example.com", "name": "Ada Lovelace",
 	}
 	for k, v := range want {
 		if lead[k] != v {
 			t.Errorf("%s = %v, want %v", k, lead[k], v)
 		}
 	}
-
-	md := s.CheckoutMetadata(context.Background(), org)
-	if md["dubCustomerExternalId"] != org.String() || len(md) != 1 {
-		t.Fatalf("checkout metadata = %v", md)
-	}
-	f.mu.Lock()
-	calls := len(f.leads)
-	f.mu.Unlock()
-	if calls != 1 {
-		t.Fatalf("a reported lead must not be sent again at checkout, got %d calls", calls)
-	}
-}
-
-func TestCheckoutRetriesALeadDubNeverAccepted(t *testing.T) {
-	f, srv := newFakeDub(t, http.StatusServiceUnavailable)
-	s, store := newService(t, srv)
-	org := uuid.New()
-
-	s.RecordSignup(context.Background(), org, "abc123", Customer{Email: "owner@example.com"})
-	waitFor(t, f.got)
-	if ref, _ := store.GetPartnerReferral(context.Background(), org); ref.LeadReportedAt != nil {
-		t.Fatal("a refused lead must not be marked reported")
-	}
-
-	f.mu.Lock()
-	f.status = http.StatusOK
-	f.mu.Unlock()
-	md := s.CheckoutMetadata(context.Background(), org)
-	waitFor(t, f.got)
-	if md["dubCustomerExternalId"] != org.String() {
-		t.Fatalf("checkout metadata = %v", md)
-	}
-	if ref, _ := store.GetPartnerReferral(context.Background(), org); ref.LeadReportedAt == nil {
-		t.Fatal("the checkout retry must mark the lead reported")
-	}
-}
-
-func TestUnreferredWorkspaceCheckoutCarriesNothing(t *testing.T) {
-	_, srv := newFakeDub(t, http.StatusOK)
-	s, _ := newService(t, srv)
-	if md := s.CheckoutMetadata(context.Background(), uuid.New()); len(md) != 0 {
-		t.Fatalf("got %v, want no metadata", md)
-	}
 }
 
 func TestForgedClickIDIsNeitherStoredNorSent(t *testing.T) {
-	f, srv := newFakeDub(t, http.StatusOK)
+	f, srv := newFakeTolt(t, http.StatusOK)
 	s, store := newService(t, srv)
 	org := uuid.New()
 	s.RecordSignup(context.Background(), org, `x"><script>`, Customer{})
 	if ref, _ := store.GetPartnerReferral(context.Background(), org); ref != nil {
-		t.Fatal("a click id Dub could not have issued must not be stored")
+		t.Fatal("a click id Tolt could not have issued must not be stored")
 	}
 	select {
 	case <-f.got:
-		t.Fatal("Dub must not be called for a refused click id")
+		t.Fatal("Tolt must not be called for a refused click id")
 	case <-time.After(100 * time.Millisecond):
 	}
 }
 
 func TestReportErrorNamesTheCodeButNotTheKeyOrMessage(t *testing.T) {
-	_, srv := newFakeDub(t, http.StatusNotFound)
+	_, srv := newFakeTolt(t, http.StatusNotFound)
 	s, store := newService(t, srv)
 	org := uuid.New()
 	_ = store.RecordPartnerReferral(context.Background(), org, "abc")
@@ -252,44 +215,35 @@ func TestReportErrorNamesTheCodeButNotTheKeyOrMessage(t *testing.T) {
 	if !strings.Contains(msg, "404") || !strings.Contains(msg, "not_found") {
 		t.Fatalf("error should name status and code: %q", msg)
 	}
-	if strings.Contains(msg, "dub_test_key") || strings.Contains(msg, "sk_secret_echo") {
-		t.Fatalf("error leaks a secret or Dub's message: %q", msg)
-	}
-}
-
-func TestCustomerFieldsDubWouldRefuseAreDropped(t *testing.T) {
-	if dubEmail("Ada <ada@example.com>") != "" || dubEmail(strings.Repeat("a", 95)+"@x.com") != "" {
-		t.Fatal("a display-name form or over-long address must be dropped")
-	}
-	if got := truncateRunes(strings.Repeat("é", 120), dubFieldMax); len([]rune(got)) != dubFieldMax {
-		t.Fatalf("name not truncated to %d runes", dubFieldMax)
+	if strings.Contains(msg, "tolt_test_key") || strings.Contains(msg, "sk_secret_echo") {
+		t.Fatalf("error leaks a secret or Tolt's message: %q", msg)
 	}
 }
 
 func TestSweepReportsOnlySettledRecentUnreportedSignups(t *testing.T) {
-	f, srv := newFakeDub(t, http.StatusOK)
+	f, srv := newFakeTolt(t, http.StatusOK)
 	s, store := newService(t, srv)
 	now := time.Now()
 	stuck, fresh, stale := uuid.New(), uuid.New(), uuid.New()
-	store.refs[stuck] = &models.PartnerReferral{OrganizationID: stuck, DubClickID: "stuck", CreatedAt: now.Add(-time.Hour)}
-	store.refs[fresh] = &models.PartnerReferral{OrganizationID: fresh, DubClickID: "fresh", CreatedAt: now.Add(-time.Minute)}
-	store.refs[stale] = &models.PartnerReferral{OrganizationID: stale, DubClickID: "stale", CreatedAt: now.Add(-8 * 24 * time.Hour)}
+	store.refs[stuck] = &models.PartnerReferral{OrganizationID: stuck, ClickID: "stuck", CreatedAt: now.Add(-time.Hour)}
+	store.refs[fresh] = &models.PartnerReferral{OrganizationID: fresh, ClickID: "fresh", CreatedAt: now.Add(-time.Minute)}
+	store.refs[stale] = &models.PartnerReferral{OrganizationID: stale, ClickID: "stale", CreatedAt: now.Add(-8 * 24 * time.Hour)}
 
 	s.retryUnreported(context.Background(), now)
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.leads) != 1 || f.leads[0]["clickId"] != "stuck" || f.leads[0]["customerExternalId"] != stuck.String() {
+	if len(f.leads) != 1 || f.leads[0]["click_id"] != "stuck" || f.leads[0]["customer_id"] != stuck.String() {
 		t.Fatalf("sweep sent %v, want only the settled unreported signup", f.leads)
 	}
-	if ref, _ := store.GetPartnerReferral(context.Background(), stuck); ref.LeadReportedAt == nil {
-		t.Fatal("a swept lead Dub accepted must be marked reported")
+	if ref, _ := store.GetPartnerReferral(context.Background(), stuck); ref.CustomerID == "" {
+		t.Fatal("a swept lead Tolt accepted must be marked reported")
 	}
 }
 
-// A full batch of clicks Dub keeps refusing must not starve a later signup.
+// A full batch of clicks Tolt keeps refusing must not starve a later signup.
 func TestSweepRotatesPastReferralsThatKeepFailing(t *testing.T) {
-	f, srv := newFakeDub(t, http.StatusOK)
+	f, srv := newFakeTolt(t, http.StatusOK)
 	f.got = make(chan struct{}, 512)
 	f.failClicks = map[string]bool{}
 	s, store := newService(t, srv)
@@ -298,15 +252,15 @@ func TestSweepRotatesPastReferralsThatKeepFailing(t *testing.T) {
 		org := uuid.New()
 		click := fmt.Sprintf("bad%d", i)
 		f.failClicks[click] = true
-		store.refs[org] = &models.PartnerReferral{OrganizationID: org, DubClickID: click, CreatedAt: now.Add(-2 * time.Hour)}
+		store.refs[org] = &models.PartnerReferral{OrganizationID: org, ClickID: click, CreatedAt: now.Add(-2 * time.Hour)}
 	}
 	good := uuid.New()
-	store.refs[good] = &models.PartnerReferral{OrganizationID: good, DubClickID: "good", CreatedAt: now.Add(-time.Hour)}
+	store.refs[good] = &models.PartnerReferral{OrganizationID: good, ClickID: "good", CreatedAt: now.Add(-time.Hour)}
 
 	s.retryUnreported(context.Background(), now)
 	s.retryUnreported(context.Background(), now)
 
-	if ref, _ := store.GetPartnerReferral(context.Background(), good); ref.LeadReportedAt == nil {
+	if ref, _ := store.GetPartnerReferral(context.Background(), good); ref.CustomerID == "" {
 		t.Fatal("the valid referral was starved by a batch of failing ones")
 	}
 }
