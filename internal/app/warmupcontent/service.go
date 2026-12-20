@@ -160,6 +160,10 @@ func (s *service) RunScheduled(ctx context.Context) error {
 		log.Warn().Int("retired", retired).Msg("warmup generation: retired threads with unsafe spam placement")
 	}
 
+	// Keep the bank intact while a provider billing refusal is cooling down.
+	if err := s.repo.CheckGenerationQuota(ctx, time.Duration(settings.CadenceHours)*time.Hour); err != nil {
+		return err
+	}
 	remaining := dailyRemaining(ctx, s.repo, settings.DailyGenerationCap)
 	if settings.DailyGenerationCap > 0 && remaining <= 0 {
 		log.Info().Msg("warmup generation: daily cap reached; scheduled run skipped")
@@ -198,6 +202,12 @@ func (s *service) RunScheduled(ctx context.Context) error {
 				}
 				if recycle > 0 {
 					retired, err := s.repo.RefreshUnusedConversations(ctx, pool.PoolType, segment, recycle)
+					if errors.Is(err, repository.ErrGenerationQuotaCooldown) {
+						if scheduleErr != nil {
+							return scheduleErr
+						}
+						return err
+					}
 					if err != nil {
 						log.Warn().Err(err).Str("segment", segment).Msg("warmup generation: refresh retirement failed")
 					} else if retired > 0 {
@@ -232,6 +242,12 @@ func (s *service) RunScheduled(ctx context.Context) error {
 				Model:    settings.Model,
 				Count:    count,
 			})
+			if errors.Is(err, repository.ErrGenerationQuotaCooldown) {
+				if scheduleErr != nil {
+					return scheduleErr
+				}
+				return err
+			}
 			if errors.Is(err, repository.ErrScheduledGenerationInFlight) {
 				// Its output is not in the bank until the poller ingests it, so the deficit stands meanwhile.
 				continue
@@ -239,6 +255,9 @@ func (s *service) RunScheduled(ctx context.Context) error {
 			if err != nil {
 				log.Warn().Err(err).Str("segment", segment).Msg("warmup generation: scheduled batch not submitted")
 				scheduleErr = errors.Join(scheduleErr, fmt.Errorf("warmup batch submission failed for %s: %w", segmentLabel(segment), err))
+				if errors.Is(err, generation.ErrBatchQuota) {
+					return scheduleErr
+				}
 				continue
 			}
 			if settings.DailyGenerationCap > 0 {

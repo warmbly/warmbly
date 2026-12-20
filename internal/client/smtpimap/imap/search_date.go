@@ -132,7 +132,7 @@ func (c *Client) fetchInternalDates(from imap.UID, day time.Time) ([]imap.UID, i
 		}
 	}
 	if err := cmd.Close(); err != nil {
-		return nil, 0, c.handleError(err)
+		return nil, 0, c.commandError("UID FETCH date", err)
 	}
 	slices.Sort(found)
 	return found, top, nil
