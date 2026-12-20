@@ -14,22 +14,24 @@ const (
 	ViewCampaignLeads = "campaign_leads"
 	// ViewUniboxRail is the unibox scope rail. It has no columns or sort; its
 	// layout is a UniboxRailLayout.
-	ViewUniboxRail    = "unibox_rail"
-	ViewMailboxImport = "mailbox_import"
+	ViewUniboxRail        = "unibox_rail"
+	ViewMailboxImport     = "mailbox_import"
+	ViewMailboxWarmupDays = "mailbox_warmup_days"
 )
 
 // KnownViews is the set of view names GET/PUT /me/views/:view accepts.
 var KnownViews = map[string]bool{
-	ViewContacts:      true,
-	ViewCampaignLeads: true,
-	ViewUniboxRail:    true,
-	ViewMailboxImport: true,
+	ViewContacts:          true,
+	ViewCampaignLeads:     true,
+	ViewUniboxRail:        true,
+	ViewMailboxImport:     true,
+	ViewMailboxWarmupDays: true,
 }
 
 // ViewHasLayout reports whether a view saves a layout document rather than
 // columns and a sort.
 func ViewHasLayout(view string) bool {
-	return view == ViewUniboxRail || view == ViewMailboxImport
+	return view == ViewUniboxRail || view == ViewMailboxImport || view == ViewMailboxWarmupDays
 }
 
 // MailboxImportPreferences holds only choices that carry over to another batch.
@@ -39,7 +41,11 @@ type MailboxImportPreferences struct {
 	WarmupMax       *int  `json:"warmup_max,omitempty"`
 	WarmupIncrease  *int  `json:"warmup_increase,omitempty"`
 	WarmupReplyRate *int  `json:"warmup_reply_rate,omitempty"`
-	WarmupDays      *int  `json:"warmup_days,omitempty"`
+}
+
+// Keep days independent of older dashboards that replace the whole import layout.
+type MailboxWarmupDaysPreferences struct {
+	WarmupDays *int `json:"warmup_days,omitempty"`
 }
 
 // ViewBuiltinColumns lists the built-in column ids each view can render, in

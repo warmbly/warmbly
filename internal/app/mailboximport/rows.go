@@ -131,6 +131,10 @@ func buildRows(bc buildContext, body [][]string, firstLine int) []builtRow {
 		}
 		r := buildRow(bc, get, firstLine+i)
 		r.fields = rowFields(bc, rec)
+		// With duplicate headers, keep the cell that supplied the schedule.
+		if col, ok := cols[models.ImportFieldWarmupDays]; ok {
+			r.fields[bc.headers[col]] = get(models.ImportFieldWarmupDays)
+		}
 		if r.email != "" && r.status != models.ImportPreviewInvalid {
 			key := strings.ToLower(r.email)
 			if seen[key] {

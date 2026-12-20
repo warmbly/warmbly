@@ -309,6 +309,23 @@ An install from before the portal service keeps working when it is updated: only
 
 Upgrade the backend first and confirm its database migrations complete before upgrading consumers. Consumers wait up to two minutes for the clean migration version required by their embedded code before starting database-dependent work. If the backend is still old or a migration failed, the consumer exits with an actionable schema-readiness error and can retry through the container restart policy. It does not run migrations or ignore missing tables.
 
+Upgrade all backend replicas before using [warmup sending days on imports](../guides/mailbox-import.mdx#settings-for-every-mailbox). Each replica runs imports. The previous release preserves saved schedules and preferences but can finish an outstanding import without applying its day choices. Let those imports finish, including pending sign-ins, before a planned rollback.
+
+After an emergency rollback, review affected rows before import history expires. This read-only query shows the requested settings for one workspace. Replace the placeholder with its UUID. A nonempty mapped cell takes precedence. An updated mailbox without a mapped value keeps its schedule unless the batch override is true. Compare with the mailbox's current settings and any later edits before correcting days in **Mailboxes**.
+
+```sql
+SELECT r.import_id, r.line, r.email_account_id, r.status,
+       r.fields ->> (i.settings ->> 'warmup_days_header') AS mapped_days,
+       i.settings ->> 'warmup_days' AS batch_days,
+       i.settings ->> 'update_existing_warmup_days' AS batch_override
+FROM mailbox_imports i JOIN mailbox_import_rows r ON r.import_id = i.id
+WHERE i.organization_id = '<workspace-uuid>'
+  AND i.settings ?| ARRAY['warmup_days', 'warmup_days_header']
+  AND i.settings ->> 'warmup' IS DISTINCT FROM 'false'
+  AND r.status IN ('connected', 'updated')
+ORDER BY i.created_at, r.line;
+```
+
 Migrations `000462` and `000463` build indexes concurrently on `tasks` and `warmup_tasks` for the hourly warmup safety check. Allow extra time and disk space on instances with a long send history. Writes can continue during indexing. The previous release can run with both indexes in place during a rollback.
 
 An interrupted concurrent build can leave an invalid index with the expected name. Before upgrading consumers, confirm that this query returns two rows with `indisvalid` set to true. If either index is missing or invalid, stop the rollout and investigate the migration logs. Do not force the migration version.

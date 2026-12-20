@@ -67,6 +67,7 @@ type Allowance interface {
 // WarmupScheduler seeds a mailbox's warmup chain right away.
 type WarmupScheduler interface {
 	EnsureWarmupScheduled(ctx context.Context, accountID uuid.UUID) error
+	ReplaceWarmupSchedule(ctx context.Context, accountID uuid.UUID) error
 }
 
 // Auditor records what the import did, on the audit spine that keeps every dashboard live.
@@ -505,7 +506,15 @@ func (s *Service) Create(ctx context.Context, c CreateInput) (*models.MailboxImp
 		inserts = append(inserts, ins)
 	}
 
-	settings, _ := json.Marshal(c.Options.Settings)
+	// Older runners discard the sealed payload on completion. Keep the mapping with the retained cells.
+	var daysHeader string
+	if col, ok := columnFor(p.suggestion.mapping)[models.ImportFieldWarmupDays]; ok && !batchWarmupOff(c.Options.Settings) {
+		daysHeader = p.suggestion.headers[col]
+	}
+	settings, _ := json.Marshal(struct {
+		models.MailboxImportSettings
+		DaysHeader string `json:"warmup_days_header,omitempty"`
+	}{c.Options.Settings, daysHeader})
 	columns, _ := json.Marshal(p.suggestion.headers)
 	source := "file"
 	if len(c.Input.File) == 0 {

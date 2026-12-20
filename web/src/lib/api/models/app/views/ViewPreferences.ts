@@ -2,12 +2,13 @@ import type { MailboxImportSettings } from "../emails/MailboxImport";
 
 // The lists that save columns and a sort.
 export type ColumnViewName = "contacts" | "campaign_leads";
-export type ViewName = ColumnViewName | "unibox_rail" | "mailbox_import";
+export type ViewName = ColumnViewName | "unibox_rail" | "mailbox_import" | "mailbox_warmup_days";
 
 export type MailboxImportPreferences = Pick<MailboxImportSettings,
-    "warmup" | "warmup_start" | "warmup_max" | "warmup_increase" | "warmup_reply_rate" | "warmup_days">;
+    "warmup" | "warmup_start" | "warmup_max" | "warmup_increase" | "warmup_reply_rate">;
 
 type ViewLayout<V extends ViewName> = V extends "mailbox_import" ? MailboxImportPreferences :
+    V extends "mailbox_warmup_days" ? Pick<MailboxImportSettings, "warmup_days"> :
     V extends "unibox_rail" ? UniboxRailLayout : never;
 
 // The unibox scope rail's arrangement, the layout of the unibox_rail view.

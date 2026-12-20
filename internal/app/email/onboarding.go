@@ -213,7 +213,7 @@ func (s *emailService) OAuthFinish(ctx context.Context, userID, code, state stri
 	if sess.EmailAccountID != nil {
 		acc, xerr := s.finishReauth(ctx, sess, provider, tok, owner)
 		if xerr == nil && acc != nil && sess.OrganizationID != nil {
-			s.resolveImportSignin(ctx, *sess.OrganizationID, acc)
+			acc = s.resolveImportSignin(ctx, *sess.OrganizationID, acc)
 		}
 		if xerr == nil {
 			s.captureAvatar(acc, provider, tok)
@@ -281,7 +281,7 @@ func (s *emailService) createOAuthMailbox(ctx context.Context, userID string, or
 		s.publishAccountEvent(ctx, pubsub.EventAccountConnected, acc)
 		s.dispatchAccountConnected(ctx, orgID, acc)
 		if orgID != nil {
-			s.resolveImportSignin(ctx, *orgID, acc)
+			acc = s.resolveImportSignin(ctx, *orgID, acc)
 		}
 		// Assign a worker and load the mailbox so it starts sending/syncing
 		// immediately; the reconciler is the fallback if this fails.

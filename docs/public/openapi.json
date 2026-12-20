@@ -79498,12 +79498,12 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 127,
-            "description": "Initial warmup days for new mailboxes. Monday is bit 0. Use 0 to follow the sending plan, 31 for weekdays or 127 for every day. Does not enable warmup."
+            "description": "Initial warmup days for new mailboxes. Monday is bit 0. Use 0 to follow the sending plan, 31 for weekdays or 127 for every day. Does not enable warmup. Ignored when batch warmup is false."
           },
           "update_existing_warmup_days": {
             "type": "boolean",
             "default": false,
-            "description": "Apply the batch warmup days to existing mailboxes being updated. A mapped warmup_days cell overrides the batch for its row."
+            "description": "Apply the batch warmup days to existing mailboxes being updated. A mapped warmup_days cell overrides the batch for its row. Batch warmup=false ignores both batch and mapped days even when this option is true. Cloud-warmed mailboxes require explicit days on import."
           },
           "reply_to": {
             "type": "string"

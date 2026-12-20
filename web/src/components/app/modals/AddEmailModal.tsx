@@ -186,10 +186,7 @@ export default function AddEmailModal() {
     const single = user.addEmail && ["gmail", "outlook", "gmail_app_password", "smtp_imap"].includes(view);
     const days = useImportSettings({ mode: single ? "single" : "inactive" });
     const oauth = useMailboxOAuth({
-        onConnected: () => {
-            if (!oauth.viaCloud) days.remember();
-            user.setAddEmail(false);
-        },
+        onConnected: () => user.setAddEmail(false),
         onAllowance: () => openAllowance(true),
         onNotConfigured: setNotConfigured,
         onPersonalGmail: () => navigate("gmail_app_password"),
@@ -232,7 +229,7 @@ export default function AddEmailModal() {
 
     function startOAuth(provider: OAuthProvider, loginHint?: string) {
         setNotConfigured(null);
-        void oauth.start(provider, { loginHint, warmupDays: days.settings.warmup_days });
+        void oauth.start(provider, { loginHint, warmupDays: days.settings.warmup_days, rememberDays: days.remember });
     }
 
     // Every way out of the modal (close, backdrop, Escape, back to the picker)

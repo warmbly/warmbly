@@ -93,7 +93,7 @@ func validate(view string, upd *models.ViewPreferencesUpdate) *errx.Error {
 	}
 	if upd.Columns != nil {
 		cols := *upd.Columns
-		if view == models.ViewMailboxImport && len(cols) > 0 {
+		if (view == models.ViewMailboxImport || view == models.ViewMailboxWarmupDays) && len(cols) > 0 {
 			return errx.NewWithIdentifier(errx.BadRequest, "invalid_column", "this view has no columns")
 		}
 		if len(cols) > models.ViewPreferencesMaxColumns {
@@ -149,6 +149,17 @@ func validateLayout(view string, upd *models.ViewPreferencesUpdate) *errx.Error 
 	}
 	dec := json.NewDecoder(bytes.NewReader(upd.Layout))
 	dec.DisallowUnknownFields()
+	if view == models.ViewMailboxWarmupDays {
+		var prefs models.MailboxWarmupDaysPreferences
+		if err := dec.Decode(&prefs); err != nil {
+			return invalid("invalid layout")
+		}
+		if xerr := inputvalidate.MailboxUpdate(&models.UpdateEmail{WarmupDays: prefs.WarmupDays}); xerr != nil {
+			return invalid(xerr.Message)
+		}
+		upd.Layout, _ = json.Marshal(prefs)
+		return nil
+	}
 	if view == models.ViewMailboxImport {
 		var prefs models.MailboxImportPreferences
 		if err := dec.Decode(&prefs); err != nil {
@@ -156,7 +167,7 @@ func validateLayout(view string, upd *models.ViewPreferencesUpdate) *errx.Error 
 		}
 		if xerr := inputvalidate.MailboxUpdate(&models.UpdateEmail{
 			WarmupBase: prefs.WarmupStart, WarmupMax: prefs.WarmupMax,
-			WarmupIncrease: prefs.WarmupIncrease, WarmupReplyRate: prefs.WarmupReplyRate, WarmupDays: prefs.WarmupDays,
+			WarmupIncrease: prefs.WarmupIncrease, WarmupReplyRate: prefs.WarmupReplyRate,
 		}); xerr != nil {
 			return invalid(xerr.Message)
 		}

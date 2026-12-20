@@ -188,7 +188,7 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 				updated = *w.AccountUpdated
 			} else {
 				// A worker from the previous release saved only the account ID.
-				updated = acc.CreatedAt.Before(w.ImportCreatedAt)
+				updated = workSettings(w, p).WarmupDays != nil || acc.CreatedAt.Before(w.ImportCreatedAt)
 			}
 			s.recordConnection(ctx, w, p, acc, updated)
 			return
@@ -205,8 +205,8 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		return
 	}
 
-	// Only older, non-brokered imports need to infer ownership from the creation time.
-	if !p.VendorBrokered && existing != nil && w.Attempts > 1 && w.AccountID == nil && w.AccountUpdated == nil {
+	// Creation time alone cannot authorize a new schedule on a retry.
+	if !p.VendorBrokered && existing != nil && w.Attempts > 1 && w.AccountID == nil && w.AccountUpdated == nil && workSettings(w, p).WarmupDays == nil {
 		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), existing.ID.String())
 		if xerr == nil && acc != nil && acc.CreatedAt.After(w.ImportCreatedAt) {
 			s.recordConnection(ctx, w, p, acc, false)
@@ -867,11 +867,17 @@ func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID stri
 		warmup := models.UpdateEmail{
 			WarmupBase: st.WarmupStart, WarmupMax: st.WarmupMax,
 			WarmupIncrease: st.WarmupIncrease, WarmupReplyRate: st.WarmupReplyRate, WarmupDays: st.WarmupDays,
+			RequireLocalSendingPlan: true,
 		}
 		if _, xerr := s.emails.Update(ctx, orgID.String(), userID, accountID.String(), &warmup); xerr != nil {
 			notes = append(notes, settingsFailure("Warmup settings could not be saved.", xerr))
 			if st.Warmup != nil && *st.Warmup {
 				return strings.Join(append(notes, "The import did not start warmup."), " ")
+			}
+		} else if warmup.WarmupDays != nil && s.warmup != nil {
+			if err := s.warmup.ReplaceWarmupSchedule(ctx, accountID); err != nil {
+				log.Warn().Err(err).Str("account_id", accountID.String()).Msg("mailbox import: replacing the warmup schedule failed")
+				notes = append(notes, "Warmup days were saved, but the next warmup time could not be updated.")
 			}
 		}
 	}
@@ -960,26 +966,40 @@ func joinNote(a, b string) string {
 	return a + " " + b
 }
 
-// ResolveSignin receives settings only for rows that accept this sign-in.
-func (s *Service) ResolveSignin(ctx context.Context, orgID uuid.UUID, email string, accountID uuid.UUID) error {
+// ResolveSignin reports whether the caller should reload the mailbox.
+func (s *Service) ResolveSignin(ctx context.Context, orgID uuid.UUID, email string, accountID uuid.UUID) (bool, error) {
 	rows, err := s.repo.ResolveSignin(ctx, orgID, email, accountID)
 	if err != nil {
-		return err
+		return false, err
 	}
+	var changed bool
+	var pending error
 	for _, w := range rows {
-		if w.Payload != "" && w.CreatedBy != nil {
-			if ciph, err := s.cipher.Cipher(ctx, orgID); err == nil {
-				if p, xerr := unseal(ctx, ciph, w.Payload); xerr == nil {
-					p.email, p.importID = w.Email, w.ImportID
-					if note := s.applySettings(ctx, orgID, w.CreatedBy.String(), accountID, p, mailboxSettings(w, p, w.AccountUpdated != nil && *w.AccountUpdated), false); note != "" {
-						_ = s.repo.FinishRow(ctx, w.ImportID, w.Line, 0, models.ImportRowConnected, "", "", note, &accountID, false)
-					}
+		if w.Code != "already_connected" {
+			note := "Mailbox connected. The import settings are no longer available."
+			if w.Payload != "" && w.CreatedBy != nil {
+				ciph, err := s.cipher.Cipher(ctx, orgID)
+				if err != nil {
+					pending = err
+					continue
 				}
+				p, xerr := unseal(ctx, ciph, w.Payload)
+				if xerr != nil {
+					pending = xerr
+					continue
+				}
+				p.email, p.importID = w.Email, w.ImportID
+				note = s.applySettings(ctx, orgID, w.CreatedBy.String(), accountID, p, mailboxSettings(w, p, w.AccountUpdated != nil && *w.AccountUpdated), false)
+				changed = true
+			}
+			if err := s.repo.FinishRow(ctx, w.ImportID, w.Line, w.Attempts, models.ImportRowConnected, "", "", note, &accountID, false); err != nil {
+				pending = err
+				continue
 			}
 		}
 		s.publish(ctx, orgID, w.ImportID, models.ImportRunning, true)
 	}
-	return nil
+	return changed, pending
 }
 
 // reconcileSignins catches a sign-in that connected a mailbox by any other path.
@@ -989,7 +1009,7 @@ func (s *Service) reconcileSignins(ctx context.Context) {
 		return
 	}
 	for _, p := range pending {
-		if err := s.ResolveSignin(ctx, p.OrgID, p.Email, p.AccountID); err != nil {
+		if _, err := s.ResolveSignin(ctx, p.OrgID, p.Email, p.AccountID); err != nil {
 			log.Warn().Err(err).Msg("mailbox import: reconciling sign-in rows failed")
 		}
 	}

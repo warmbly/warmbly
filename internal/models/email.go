@@ -933,6 +933,10 @@ type UpdateEmail struct {
 	WarmupStartTime *string `json:"warmup_start_time"`
 	WarmupEndTime   *string `json:"warmup_end_time"`
 	WarmupDays      *int    `json:"warmup_days"`
+
+	// Imports must leave a Cloud schedule intact when the local plan cannot apply.
+	RequireLocalSendingPlan bool `json:"-"`
+
 	// WarmupVolumeMode "auto" writes the recommended ramp; "manual" keeps the numbers sent.
 	WarmupVolumeMode *WarmupVolumeMode `json:"warmup_volume_mode"`
 
