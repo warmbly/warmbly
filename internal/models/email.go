@@ -737,6 +737,7 @@ type NewDelegatedAccount struct {
 	MailHost       string
 	GrantID        uuid.UUID
 	SkipExisting   bool
+	ImportClaim    *MailboxImportClaim `json:"-"`
 	GraphKit       *GraphKitImportRow
 	// Subject is who tokens are minted for: the address (Google) or the Graph user id (Microsoft).
 	Subject string
@@ -782,7 +783,8 @@ func (r EmailRef) Movable(provider InboxProvider) bool {
 }
 
 type NewSMTPIMAPAccount struct {
-	WarmupDays             int `json:"-"`
+	ImportClaim            *MailboxImportClaim `json:"-"`
+	WarmupDays             int                 `json:"-"`
 	OrganizationID         *uuid.UUID
 	DisableSendingBehavior bool `json:"-"`
 	// Purchased is a mailbox bought in the store: it is billed per mailbox, so the plan's mailbox allowance does not bound it.

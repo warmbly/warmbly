@@ -240,6 +240,8 @@ type MailboxImport struct {
 }
 
 type MailboxImportRow struct {
+	WritesExistingDays bool `json:"-"`
+
 	Line           int               `json:"line"`
 	Email          string            `json:"email"`
 	Name           string            `json:"name"`
@@ -413,13 +415,16 @@ type GraphKitImportSource struct {
 	NewOnly         bool
 }
 
-// GraphKitImportRow identifies the lease that may create this mailbox.
+// MailboxImportClaim identifies the lease that may create this mailbox.
+type MailboxImportClaim struct {
+	ImportID uuid.UUID
+	Line     int
+	Attempt  int
+}
+
 type GraphKitImportRow struct {
 	GraphKitImportSource
 	MailboxID string
-	ImportID  uuid.UUID
-	Line      int
-	Attempt   int
 }
 
 // VendorConnection is an inbox vendor account the workspace imports from. Its credentials never leave the server.

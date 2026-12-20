@@ -103,11 +103,11 @@ The [mailbox import](../guides/mailbox-import.mdx) routes under `/emails/imports
 | Method | Path | API Permission |
 |--------|------|----------------|
 | POST | `/emails/imports/preview` | `CONNECT_EMAILS` |
-| POST | `/emails/imports` | `CONNECT_EMAILS` |
+| POST | `/emails/imports` | `CONNECT_EMAILS`, plus `WRITE_EMAILS` for existing schedule changes |
 | GET | `/emails/imports` | `WRITE_EMAILS` |
 | GET | `/emails/imports/:id` | `READ_EMAILS` |
 | GET | `/emails/imports/:id/rows` | `WRITE_EMAILS` |
-| PATCH | `/emails/imports/:id/rows/:line` | `CONNECT_EMAILS` |
+| PATCH | `/emails/imports/:id/rows/:line` | `CONNECT_EMAILS`, plus `WRITE_EMAILS` for imports that can replace existing schedules |
 | POST | `/emails/imports/:id/retry` | `WRITE_EMAILS` (`CONNECT_EMAILS` with a `password`) |
 | POST | `/emails/imports/:id/cancel` | `WRITE_EMAILS` |
 | POST | `/emails/imports/:id/dismiss` | `WRITE_EMAILS` |
@@ -126,7 +126,9 @@ Preview and create take `multipart/form-data`: `file` (CSV, TSV or XLSX up to 10
 
 Set `options.settings.warmup` to `true` to start warmup as each mailbox connects. The import saves any supplied `warmup_start`, `warmup_max`, `warmup_increase`, `warmup_reply_rate` and `warmup_days` before starting. If that save fails, the row's `message` explains why warmup did not start. Omitting `warmup` leaves the mailbox's warmup state unchanged.
 
-File, vendor and administrator grant imports accept `settings.warmup_days` for new mailboxes. Use a Monday-first bitmask from `0` to `127` (`0` follows the sending plan, `31` selects weekdays and `127` selects every day). To apply the batch days to existing mailboxes too, send `on_existing: "update"` and `settings.update_existing_warmup_days: true`. A mapped [warmup_days column](../guides/mailbox-import.mdx#settings-for-every-mailbox) overrides the batch for that row, including on updates. Batch `warmup: false` ignores both mapped and batch days. When updating a Cloud-warmed mailbox, choose explicit days. The import reports a row warning for `0` and leaves the warmup settings unchanged. Skipped mailboxes keep their settings.
+With `on_existing: "update"` (the default), mapping a warmup days column or applying batch days to existing mailboxes requires `WRITE_EMAILS` in addition to `CONNECT_EMAILS` for file, paste and administrator grant imports. The same scopes apply when fixing a row. This additional check does not apply when batch warmup is off or existing mailboxes are skipped.
+
+File, vendor and administrator grant imports accept `settings.warmup_days` for new mailboxes. Use a Monday-first bitmask from `0` to `127` (`0` follows the sending plan, `31` selects weekdays and `127` selects every day). To apply the batch days to existing mailboxes too, send `on_existing: "update"` and `settings.update_existing_warmup_days: true`. A mapped [warmup_days column](../guides/mailbox-import.mdx#settings-for-every-mailbox) overrides the batch for that row, including on updates. Batch `warmup: false` ignores both mapped and batch days. Omitting days preserves the current Cloud schedule. When changing a Cloud-warmed mailbox, choose explicit days. The import reports a row warning for `0` and leaves the warmup settings unchanged. Skipped mailboxes keep their settings.
 
 ### GraphKit connections
 
@@ -196,7 +198,7 @@ GraphKit checks the issuing server with `GET /emails/vendors/graphkit/link/proof
 | POST | `/emails/grants/google/start` | `CONNECT_EMAILS` |
 | POST | `/emails/grants/google/finish` | `CONNECT_EMAILS` |
 | POST | `/emails/grants/microsoft/consent-links` | `CONNECT_EMAILS` |
-| POST | `/emails/grants/:id/connect` | `CONNECT_EMAILS` |
+| POST | `/emails/grants/:id/connect` | `CONNECT_EMAILS`, plus `WRITE_EMAILS` to apply warmup days to existing mailboxes |
 | POST | `/emails/grants/:id/check` | `WRITE_EMAILS` |
 | DELETE | `/emails/grants/:id` | `WRITE_EMAILS` |
 

@@ -174,8 +174,13 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 	p.email, p.importID = w.Email, w.ImportID
 	userID := w.CreatedBy.String()
 	orgID := w.OrgID
+	claim := &models.MailboxImportClaim{ImportID: w.ImportID, Line: w.Line, Attempt: w.Attempts}
 
 	// A grant can resolve an alias to a different address. Resume the exact mailbox we saved.
+	if w.AccountID == nil && w.AccountUpdated != nil {
+		s.finish(ctx, w, models.ImportRowSkipped, "mailbox_removed", "", "The imported mailbox was removed.", nil, false)
+		return
+	}
 	if w.AccountID != nil && (w.Attempts > 1 || w.AccountUpdated != nil) && w.Attempts <= 2*maxAttempts {
 		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), w.AccountID.String())
 		if xerr != nil && !errors.Is(xerr, errx.ErrNotFound) {
@@ -193,6 +198,8 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			s.recordConnection(ctx, w, p, acc, updated)
 			return
 		}
+		s.finish(ctx, w, models.ImportRowSkipped, "mailbox_removed", "", "The imported mailbox was removed.", nil, false)
+		return
 	}
 	if w.Attempts > maxAttempts {
 		s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, "This row stopped the import worker more than once.", nil, true)
@@ -308,21 +315,17 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, causeInfo(causeInternal).Title, nil, true)
 			return
 		}
-		data := models.NewDelegatedAccount{GrantID: *p.GrantID, Email: w.Email, Name: p.Name, SkipExisting: w.OnExisting == "skip"}
+		data := models.NewDelegatedAccount{GrantID: *p.GrantID, Email: w.Email, Name: p.Name, SkipExisting: w.OnExisting == "skip", ImportClaim: claim}
 		if p.VendorBrokered && p.VendorConnectionID != nil {
 			data.GraphKit = &models.GraphKitImportRow{
 				GraphKitImportSource: models.GraphKitImportSource{ConnectionID: *p.VendorConnectionID, AutoAddRevision: p.AutoAddRevision},
-				MailboxID:            p.VendorMailboxID, ImportID: w.ImportID, Line: w.Line, Attempt: w.Attempts,
+				MailboxID:            p.VendorMailboxID,
 			}
 		}
 		acc, updated, xerr := s.delegator.Connect(rowCtx, orgID, userID, data)
 		if xerr != nil {
-			// A lost commit response or follow-up read can leave a complete checkpoint.
-			if data.GraphKit != nil && xerr.Code == errx.Internal {
-				row, _, err := s.repo.GetRow(ctx, orgID, w.ImportID, w.Line)
-				if err != nil || row != nil && row.EmailAccountID != nil {
-					return
-				}
+			if xerr.Code == errx.Internal && s.mayHaveCommitted(ctx, w) {
+				return
 			}
 			if p.AutoAddRevision != nil && errors.Is(xerr, repository.ErrGraphKitImportChanged) {
 				s.finish(ctx, w, models.ImportRowSkipped, "", "", xerr.Message, nil, false)
@@ -378,11 +381,15 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 	xerr = retryUnanswered(rowCtx, func() *errx.Error {
 		var xerr *errx.Error
 		acc, xerr = s.emails.OnboardSMTPIMAP(rowCtx, userID, &orgID, &models.NewSMTPIMAPAccount{
-			Email: w.Email, Name: p.Name, SMTP: p.SMTP, IMAP: p.IMAP, MailHost: p.MailHost, AuthMethod: p.AuthMethod,
+			ImportClaim: claim,
+			Email:       w.Email, Name: p.Name, SMTP: p.SMTP, IMAP: p.IMAP, MailHost: p.MailHost, AuthMethod: p.AuthMethod,
 		})
 		return xerr
 	})
 	if xerr != nil {
+		if xerr.Code == errx.Internal && s.mayHaveCommitted(ctx, w) {
+			return
+		}
 		if errors.Is(xerr, errx.ErrEmailOnboardAlreadyExists) {
 			// A teammate connected it between the check and the insert.
 			s.finish(ctx, w, models.ImportRowSkipped, "already_connected", "", "Already in this workspace.", nil, false)
@@ -392,6 +399,12 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		return
 	}
 	s.recordConnection(ctx, w, p, acc, false)
+}
+
+// A lost commit response or follow-up read can leave a complete checkpoint.
+func (s *Service) mayHaveCommitted(ctx context.Context, w repository.ImportWorkRow) bool {
+	row, _, err := s.repo.GetRow(ctx, w.OrgID, w.ImportID, w.Line)
+	return err != nil || row != nil && row.EmailAccountID != nil
 }
 
 // unansweredBackoff is the first wait before a connect no worker answered is tried again; it triples.
@@ -808,7 +821,7 @@ func workSettings(w repository.ImportWorkRow, p payload) models.MailboxImportSet
 func mailboxSettings(w repository.ImportWorkRow, p payload, existing bool) models.MailboxImportSettings {
 	st := workSettings(w, p)
 	// Only a mapped row or an explicit batch override can replace an existing schedule.
-	if existing && !st.UpdateExistingWarmupDays && p.Settings.WarmupDays == nil {
+	if existing && (w.OnExisting == "skip" || (!st.UpdateExistingWarmupDays && p.Settings.WarmupDays == nil)) {
 		st.WarmupDays = nil
 	}
 	return st

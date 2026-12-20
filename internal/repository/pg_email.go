@@ -443,26 +443,41 @@ func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string
 		db.CaptureError(err, query, nil, "exec")
 		return nil, errx.InternalError()
 	}
-	if row := data.GraphKit; row != nil {
-		// Commit the exact mailbox and its recovery checkpoint together, including for aliases.
-		tag, err := tx.Exec(ctx, `UPDATE mailbox_import_rows r SET email_account_id=$5,account_updated=false
-			FROM mailbox_imports i WHERE i.organization_id=$1 AND i.id=$2 AND i.source='vendor' AND i.vendor='graphkit'
-			AND i.status='running' AND r.import_id=i.id AND r.line=$3 AND r.attempts=$4
-			AND r.status='running' AND r.email_account_id IS NULL AND r.lease_until>clock_timestamp()`,
-			data.OrganizationID, row.ImportID, row.Line, row.Attempt, id)
-		if err != nil {
-			db.CaptureError(err, "", nil, "exec")
-			return nil, errx.InternalError()
-		}
-		if tag.RowsAffected() != 1 {
-			return nil, ErrGraphKitImportChanged
-		}
+	if xerr := checkpointMailboxTx(ctx, tx, data.OrganizationID, data.ImportClaim, id, data.GraphKit != nil); xerr != nil {
+		return nil, xerr
 	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
 		return nil, errx.InternalError()
 	}
 	return r.GetByID(ctx, id)
+}
+
+// Commit a new mailbox and its import checkpoint together, including for grant aliases.
+func checkpointMailboxTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, claim *models.MailboxImportClaim, id uuid.UUID, graphKit bool) *errx.Error {
+	if claim == nil {
+		if graphKit {
+			return ErrGraphKitImportChanged
+		}
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `UPDATE mailbox_import_rows r SET email_account_id=$5, account_updated=false
+		FROM mailbox_imports i WHERE i.organization_id=$1 AND i.id=$2
+		AND (NOT $6::boolean OR (i.source='vendor' AND i.vendor='graphkit'))
+		AND i.status='running' AND r.import_id=i.id AND r.line=$3 AND r.attempts=$4
+		AND r.status='running' AND r.email_account_id IS NULL AND r.lease_until>clock_timestamp()`,
+		orgID, claim.ImportID, claim.Line, claim.Attempt, id, graphKit)
+	if err != nil {
+		db.CaptureError(err, "", nil, "exec")
+		return errx.InternalError()
+	}
+	if tag.RowsAffected() != 1 {
+		if graphKit {
+			return ErrGraphKitImportChanged
+		}
+		return errx.New(errx.Conflict, "The mailbox import is no longer active.")
+	}
+	return nil
 }
 
 // managedExpr is whether the mailbox aliased ea holds a token another instance
@@ -1293,6 +1308,9 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		return nil, errx.InternalError()
 	}
 
+	if xerr := checkpointMailboxTx(ctx, tx, data.OrganizationID, data.ImportClaim, id, false); xerr != nil {
+		return nil, xerr
+	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
 		return nil, errx.InternalError()

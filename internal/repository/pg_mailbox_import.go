@@ -461,13 +461,16 @@ func (r *mailboxImportRepository) ListRows(ctx context.Context, orgID, id uuid.U
 }
 
 func (r *mailboxImportRepository) GetRow(ctx context.Context, orgID, id uuid.UUID, line int) (*models.MailboxImportRow, string, error) {
-	query := `SELECT ` + importRowColumns + `, r.payload
+	query := `SELECT ` + importRowColumns + `, r.payload,
+		       i.on_existing = 'update' AND i.settings->>'warmup' IS DISTINCT FROM 'false'
+		       AND (i.settings ? 'warmup_days_header' OR
+		            (i.settings ? 'warmup_days' AND i.settings @> '{"update_existing_warmup_days":true}'))
 		FROM mailbox_import_rows r
 		JOIN mailbox_imports i ON i.id = r.import_id
 		WHERE i.organization_id = $1 AND r.import_id = $2 AND r.line = $3`
 	var row models.MailboxImportRow
 	var payload string
-	if err := scanImportRow(r.DB.QueryRow(ctx, query, orgID, id, line), &row, &payload); err != nil {
+	if err := scanImportRow(r.DB.QueryRow(ctx, query, orgID, id, line), &row, &payload, &row.WritesExistingDays); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, "", nil
 		}
@@ -516,7 +519,7 @@ func (r *mailboxImportRepository) Requeue(ctx context.Context, id uuid.UUID, lin
 		    account_updated = CASE WHEN $3 = '' THEN account_updated END,
 		    payload = CASE WHEN $3 = '' THEN payload ELSE $3 END, updated_at = now()
 		WHERE import_id = $1 AND line = $2
-		  AND (status = 'failed' OR (status = 'needs_signin' AND (lease_until IS NULL OR lease_until < now()) AND cause <> '` + ParkedVendorCause + `'))`
+		  AND (status = 'failed' OR (status = 'needs_signin' AND lease_until IS NULL AND cause <> '` + ParkedVendorCause + `'))`
 	tag, err := r.DB.Exec(ctx, query, id, line, payload)
 	if err != nil {
 		db.CaptureError(err, query, nil, "exec")
@@ -667,7 +670,16 @@ func (r *mailboxImportRepository) Touch(ctx context.Context, id uuid.UUID, line,
 }
 
 func (r *mailboxImportRepository) SettleOrphans(ctx context.Context) error {
-	query := `
+	// Deletion clears the foreign key. Never transfer an unfinished claim to a replacement mailbox.
+	query := `UPDATE mailbox_import_rows
+		SET status = 'skipped', payload = '', lease_until = NULL, updated_at = now(),
+		    code = 'mailbox_removed', cause = '', message = 'The imported mailbox was removed.'
+		WHERE status = 'needs_signin' AND lease_until < now() AND email_account_id IS NULL`
+	if _, err := r.DB.Exec(ctx, query); err != nil {
+		db.CaptureError(err, query, nil, "exec")
+		return err
+	}
+	query = `
 		UPDATE mailbox_import_rows r
 		SET status = 'cancelled', payload = '', lease_until = NULL, updated_at = now()
 		FROM mailbox_imports i
@@ -740,7 +752,7 @@ func (r *mailboxImportRepository) ResolveSignin(ctx context.Context, orgID uuid.
 			JOIN mailbox_imports i ON i.id = r.import_id
 			JOIN email_accounts ea ON ea.organization_id = i.organization_id AND ea.id = $3 AND lower(ea.email) = lower(r.email)
 			WHERE i.organization_id = $1 AND i.status <> 'cancelled' AND r.status = 'needs_signin' AND lower(r.email) = lower($2)
-			  AND (r.lease_until IS NULL OR r.lease_until < now())
+			  AND (r.lease_until IS NULL OR (r.lease_until < now() AND r.email_account_id = $3))
 			FOR SHARE OF i FOR UPDATE OF r
 		)
 		UPDATE mailbox_import_rows r
@@ -780,7 +792,7 @@ func (r *mailboxImportRepository) PendingSignins(ctx context.Context, limit int)
 		JOIN mailbox_imports i ON i.id = r.import_id
 		JOIN email_accounts ea ON ea.organization_id = i.organization_id AND lower(ea.email) = lower(r.email)
 		WHERE r.status = 'needs_signin' AND i.status <> 'cancelled'
-		  AND (r.lease_until IS NULL OR r.lease_until < now())
+		  AND (r.lease_until IS NULL OR (r.lease_until < now() AND r.email_account_id = ea.id))
 		LIMIT $1`
 	rows, err := r.DB.Query(ctx, query, limit)
 	if err != nil {
@@ -806,7 +818,7 @@ func (r *mailboxImportRepository) ParkedRows(ctx context.Context, cause string, 
 		FROM mailbox_import_rows r
 		JOIN mailbox_imports i ON i.id = r.import_id
 		WHERE r.status = 'needs_signin' AND r.cause = $1 AND r.payload <> '' AND i.status = 'running'
-		  AND (r.lease_until IS NULL OR r.lease_until < now())
+		  AND r.lease_until IS NULL
 		ORDER BY r.updated_at
 		LIMIT $2`
 	rows, err := r.DB.Query(ctx, query, cause, limit)
@@ -884,7 +896,7 @@ func (r *mailboxImportRepository) CoveredSigninRows(ctx context.Context, limit i
 		JOIN mailbox_imports i ON i.id = r.import_id
 		WHERE r.status = 'needs_signin' AND r.cause IN ('microsoft_signin', 'google_signin')
 		  AND r.payload <> '' AND i.status <> 'cancelled'
-		  AND (r.lease_until IS NULL OR r.lease_until < now())
+		  AND r.lease_until IS NULL
 		  AND EXISTS (
 			SELECT 1 FROM mailbox_domain_grants g
 			WHERE g.organization_id = i.organization_id AND g.status = 'active'
@@ -921,7 +933,7 @@ func (r *mailboxImportRepository) ResumeParked(ctx context.Context, id uuid.UUID
 	query := `
 		UPDATE mailbox_import_rows
 		SET status = 'queued', lease_until = NULL, attempts = 0, code = '', cause = '', message = '', updated_at = now()
-		WHERE import_id = $1 AND line = $2 AND status = 'needs_signin' AND (lease_until IS NULL OR lease_until < now()) AND cause = $3`
+		WHERE import_id = $1 AND line = $2 AND status = 'needs_signin' AND lease_until IS NULL AND cause = $3`
 	tag, err := tx.Exec(ctx, query, id, line, cause)
 	if err != nil {
 		db.CaptureError(err, query, nil, "exec")
