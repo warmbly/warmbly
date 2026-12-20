@@ -202,6 +202,12 @@ func (s *service) RunScheduled(ctx context.Context) error {
 				}
 				if recycle > 0 {
 					retired, err := s.repo.RefreshUnusedConversations(ctx, pool.PoolType, segment, recycle)
+					if errors.Is(err, repository.ErrGenerationQuotaCooldown) {
+						if scheduleErr != nil {
+							return scheduleErr
+						}
+						return err
+					}
 					if err != nil {
 						log.Warn().Err(err).Str("segment", segment).Msg("warmup generation: refresh retirement failed")
 					} else if retired > 0 {

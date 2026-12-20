@@ -387,8 +387,14 @@ func (s *service) ExecuteDuePendingDeletions(ctx context.Context) (int, int, err
 			continue
 		}
 
-		deleteErr := s.runHardDelete(ctx, &d)
-		if !s.recordDeletionOutcome(ctx, &d, deleteErr) {
+		if err := s.runHardDelete(ctx, &d); err != nil {
+			s.recordDeletionFailure(ctx, &d, err)
+			failed++
+			continue
+		}
+
+		if err := s.repo.MarkCompleted(ctx, d.ID); err != nil {
+			errs.CaptureException(err)
 			failed++
 			continue
 		}
@@ -401,14 +407,12 @@ func (s *service) ExecuteDuePendingDeletions(ctx context.Context) (int, int, err
 	return executed, failed, nil
 }
 
-// A scheduler timeout must not cancel the status update for a claimed deletion.
-func (s *service) recordDeletionOutcome(ctx context.Context, d *models.ScheduledDeletion, deleteErr error) bool {
+// A scheduler timeout must not prevent recording a retry. Completion stays on the scheduler context.
+func (s *service) recordDeletionFailure(ctx context.Context, d *models.ScheduledDeletion, deleteErr error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	var err error
 	switch {
-	case deleteErr == nil:
-		err = s.repo.MarkCompleted(ctx, d.ID)
 	case errors.Is(deleteErr, repository.ErrAccountHoldsSharedWork), errors.Is(deleteErr, repository.ErrOwnedWorkspaceBilled),
 		errors.Is(deleteErr, repository.ErrOwnedAgencyBilled), errors.Is(deleteErr, repository.ErrStorePurchasesActive):
 		log.Info().Err(deleteErr).Str("deletion_id", d.ID.String()).Msg("scheduled account deletion is waiting")
@@ -418,9 +422,8 @@ func (s *service) recordDeletionOutcome(ctx context.Context, d *models.Scheduled
 		err = s.repo.MarkFailed(ctx, d.ID, deleteErr.Error())
 	}
 	if err != nil {
-		errs.CaptureException(fmt.Errorf("record deletion outcome %s: %w", d.ID, err))
+		errs.CaptureException(fmt.Errorf("record deletion failure %s: %w", d.ID, err))
 	}
-	return deleteErr == nil && err == nil
 }
 
 // runHardDelete performs the actual destructive DB operation for a single
