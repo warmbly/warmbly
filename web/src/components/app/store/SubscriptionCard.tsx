@@ -45,7 +45,9 @@ function Card({ m }: { m: StoreMailbox }) {
 
     const askResume = () =>
         confirm.show(
-            `Keep ${m.email}? It renews for ${fmtMonthly(m.monthly_micros)} on ${ends ?? "its renewal date"}.`,
+            m.monthly_micros > 0 && status?.metered !== false
+                ? `Keep ${m.email} at ${fmtMonthly(m.monthly_micros)}? If the next month is due, we’ll collect it separately now. We use your added funds first and charge your saved card for any shortfall. A minimum card charge may apply.`
+                : `Keep ${m.email}? It will continue to renew monthly.`,
             async () => {
                 try {
                     await resume.mutateAsync(m.id);
@@ -78,7 +80,14 @@ function Card({ m }: { m: StoreMailbox }) {
                     <div className="text-[11px] text-slate-500">
                         {ended
                             ? "Bought through Warmbly. No longer billed."
-                            : `Bought through Warmbly. ${paid ? `Paid through ${paid}. ` : ""}${nextCharge && !m.cancels_at ? `Next charge ${nextCharge} with your other mailboxes.` : "Billed monthly with your other mailboxes."}`}
+                            : `Bought through Warmbly. ${paid ? `Paid through ${paid}. ` : ""}`}
+                        {!ended && !m.cancels_at && status?.metered && (
+                            status.next_bundle_unavailable
+                                ? "The next charge date is temporarily unavailable."
+                                : nextCharge && status.next_bundle?.mailboxes
+                                  ? `Next mailbox bill ${nextCharge}.`
+                                  : "Billed monthly with your other mailboxes."
+                        )}
                     </div>
                     {!ended && <MailboxRateNote mailbox={m} />}
                 </div>

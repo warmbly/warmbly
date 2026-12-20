@@ -225,6 +225,9 @@ function RatesPanel({ status, balance }: { status: StoreStatus; balance: Balance
                     ? `Your monthly billing day is the ${ordinal(billingDay)}. Mailboxes renew together in advance.`
                     : "Your first mailbox or social account sets your monthly billing day."}
             </p>
+            {status.metered && status.next_bundle_unavailable && (
+                <p className="mt-2 text-[11.5px] text-slate-600 leading-relaxed">The next bill amount and date are temporarily unavailable. Renewals still run as scheduled.</p>
+            )}
             {terms && next && next.mailboxes > 0 && next.amount_micros > 0 && balance.auto_reload?.enabled === false && (
                 <p className="mt-2 text-[11.5px] text-slate-600 leading-relaxed">
                     <span className="font-medium text-slate-900">

@@ -62,8 +62,9 @@ type Status struct {
 	MailboxRenewalWithoutAutoReload *MailboxRenewalTerms `json:"mailbox_renewal_without_auto_reload,omitempty"`
 	// BillingDay is the day of the month mailboxes are billed (1-28); nil before the first mailbox.
 	BillingDay *int `json:"billing_day"`
-	// NextBundle is the next monthly mailbox charge; nil when nothing is due.
-	NextBundle *NextBundle `json:"next_bundle"`
+	// NextBundleUnavailable distinguishes a failed forecast from an empty bill.
+	NextBundle            *NextBundle `json:"next_bundle"`
+	NextBundleUnavailable bool        `json:"next_bundle_unavailable,omitempty"`
 	// DefaultForwardingURL is the website new domains forward to unless the buyer changes it; "" for none.
 	DefaultForwardingURL string `json:"default_forwarding_url"`
 	// Photos is whether mailbox profile photos can be uploaded here.

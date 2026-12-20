@@ -149,8 +149,8 @@ type StoreRepository interface {
 	ReserveMailboxCharge(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string) (int64, error)
 	// ReserveRun is a billing run: it moves the workspace's next billing date from anchor to next and
 	// reserves the run's mailboxes under key in one write, so a run happens once and leaves none behind.
-	// ran is false when another run already moved the date.
-	ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time) (ran bool, err error)
+	// An early run also requires automatic reload to still be off at reservation.
+	ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time, early bool) (ran bool, err error)
 	MailboxesByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.StoreMailbox, error)
 	// PendingChargeKeys are the workspace's batches reserved before reservedBefore and not finished.
 	PendingChargeKeys(ctx context.Context, orgID uuid.UUID, reservedBefore time.Time) ([]string, error)
@@ -247,14 +247,16 @@ func noRows[T any](v *T, err error) (*T, error) {
 
 // ---- accounts -----------------------------------------------------------
 
+const storeAutoReloadEnabled = `EXISTS (SELECT 1 FROM org_ai_settings WHERE org_id = $1 AND auto_reload_enabled)`
+
 func (r *storeRepository) GetAccount(ctx context.Context, orgID uuid.UUID) (*models.StoreAccount, error) {
 	var a models.StoreAccount
 	var day *int16
 	err := r.db.QueryRow(ctx, `SELECT organization_id, graphkit_account_id, registrant, identity_digest, plan_notice_at, bill_day, next_bill_anchor,
-		reload_decided, reload_managed, reload_threshold_micros, reload_amount_micros, created_at, updated_at
+		reload_decided, reload_managed, reload_threshold_micros, reload_amount_micros, created_at, updated_at, `+storeAutoReloadEnabled+`
 		FROM store_accounts WHERE organization_id = $1`, orgID).
 		Scan(&a.OrganizationID, &a.GraphKitAccountID, &a.Registrant, &a.IdentityDigest, &a.PlanNoticeAt, &day, &a.NextBillAnchor,
-			&a.ReloadDecided, &a.ReloadManaged, &a.ReloadThreshold, &a.ReloadAmount, &a.CreatedAt, &a.UpdatedAt)
+			&a.ReloadDecided, &a.ReloadManaged, &a.ReloadThreshold, &a.ReloadAmount, &a.CreatedAt, &a.UpdatedAt, &a.AutoReloadEnabled)
 	if day != nil {
 		a.BillDay = int(*day)
 	}
@@ -965,7 +967,7 @@ func (r *storeRepository) ReserveMailboxCharge(ctx context.Context, orgID uuid.U
 	return r.affected(ctx, reserveMailboxes, orgID, ids, paid, key, prices)
 }
 
-func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time) (bool, error) {
+func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time, early bool) (bool, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -979,9 +981,17 @@ func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows 
 	if tag.RowsAffected() == 0 {
 		return false, nil
 	}
+	if early {
+		// Read a fresh snapshot after locking the same account row as UpsertAutoReload.
+		var enabled bool
+		if err := tx.QueryRow(ctx, `SELECT `+storeAutoReloadEnabled, orgID).Scan(&enabled); err != nil || enabled {
+			return false, err
+		}
+	}
 	if len(rows) > 0 {
 		ids, paid, prices := reservation(rows)
-		if _, err := tx.Exec(ctx, reserveMailboxes, orgID, ids, paid, key, prices); err != nil {
+		reserved, err := tx.Exec(ctx, reserveMailboxes, orgID, ids, paid, key, prices)
+		if err != nil || (early && reserved.RowsAffected() == 0) {
 			return false, err
 		}
 	}

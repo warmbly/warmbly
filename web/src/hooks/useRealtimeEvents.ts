@@ -703,7 +703,7 @@ export function useRealtimeEvents() {
           // Money added, an automatic reload, a reset or a settings change
           // refreshes the balance, invoices and activity for every teammate.
           credit_purchase: [['subscription', 'credits'], ['subscription']],
-          credit_grant: [['subscription', 'credits'], ['subscription']],
+          credit_grant: [['subscription', 'credits'], ['subscription'], ['store', 'status']],
           // AI assistant sessions (per-user; refreshes the session list).
           ai_session: [['ai', 'sessions']],
           // AI skills (org playbooks).

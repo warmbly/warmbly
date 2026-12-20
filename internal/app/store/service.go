@@ -411,10 +411,8 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 	}
 	out.PlanActive = active
 	out.MinCardChargeMicros = r.MinCardCharge()
-	var src paymentSource
-	var sourceErr error
 	if out.Metered {
-		src, sourceErr = s.paymentSource(ctx, orgID)
+		src, _ := s.paymentSource(ctx, orgID)
 		if monthly > 0 {
 			out.AfterFirstYearIncreaseMicros = models.StoreMailboxIncreaseMicros
 		}
@@ -422,19 +420,18 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		terms := mailboxRenewalTerms(r)
 		out.MailboxRenewalWithoutAutoReload = &terms
 	}
-	if acct, err := s.Repo.GetAccount(ctx, orgID); err == nil && acct != nil && acct.BillDay > 0 {
-		day := acct.BillDay
-		out.BillingDay = &day
-		if sourceErr == nil {
-			out.NextBundle = s.nextBundle(ctx, acct, src.autoReloadEnabled())
-		}
-	}
-	reg, err := s.savedRegistrant(ctx, orgID)
+	acct, err := s.Repo.GetAccount(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
-	out.Registrant = reg
-	if reg == nil {
+	if acct != nil && acct.BillDay > 0 {
+		day := acct.BillDay
+		out.BillingDay = &day
+		out.NextBundle, err = s.nextBundle(ctx, acct)
+		out.NextBundleUnavailable = err != nil
+	}
+	out.Registrant = accountRegistrant(acct)
+	if out.Registrant == nil {
 		p := s.prefill(ctx, orgID)
 		out.RegistrantPrefill = &p
 	}
@@ -444,10 +441,6 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 type paymentSource struct {
 	BalanceView
 	settings *models.AISpendSettings
-}
-
-func (src paymentSource) autoReloadEnabled() bool {
-	return src.settings != nil && src.settings.AutoReloadEnabled
 }
 
 // A failed balance read must never turn into a charge for the full bill.
@@ -478,14 +471,18 @@ func (s *Service) savedRegistrant(ctx context.Context, orgID uuid.UUID) (*Regist
 	if err != nil {
 		return nil, err
 	}
+	return accountRegistrant(acct), nil
+}
+
+func accountRegistrant(acct *models.StoreAccount) *Registrant {
 	if acct == nil || len(acct.Registrant) == 0 || string(acct.Registrant) == "null" {
-		return nil, nil
+		return nil
 	}
 	var r Registrant
 	if err := json.Unmarshal(acct.Registrant, &r); err != nil {
-		return nil, nil
+		return nil
 	}
-	return &r, nil
+	return &r
 }
 
 // prefill drafts a registrant from Stripe's billing details, the workspace and its owner.

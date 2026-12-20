@@ -184,21 +184,16 @@ func mailboxRenewalTerms(r instancesettings.StoreRetail) MailboxRenewalTerms {
 
 // prepareBundle reloads when enabled and reports whether to collect the mailbox bill early.
 func (s *Service) prepareBundle(ctx context.Context, acct *models.StoreAccount, remaining, lead time.Duration) bool {
-	earlyLead := mailboxRenewalTerms(s.retail(ctx)).lead()
-	if !s.metered() || remaining > max(lead+preBundleReload, earlyLead) {
+	if !s.metered() {
 		return false
 	}
-	if s.Cards == nil {
-		return remaining <= earlyLead
+	if !acct.AutoReloadEnabled {
+		return remaining <= mailboxRenewalTerms(s.retail(ctx)).lead()
 	}
-	cfg := s.reloadSettings(ctx, acct.OrganizationID)
-	if cfg == nil {
+	if s.Cards == nil || remaining > lead+preBundleReload {
 		return false
 	}
-	if !cfg.AutoReloadEnabled {
-		return remaining <= earlyLead
-	}
-	if remaining > lead+preBundleReload || s.nextBundle(ctx, acct, true) == nil {
+	if next, err := s.nextBundle(ctx, acct); err != nil || next == nil {
 		return false
 	}
 	if err := s.Cards.ReloadForBundle(ctx, acct.OrganizationID); err != nil {

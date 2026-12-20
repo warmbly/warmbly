@@ -1030,7 +1030,7 @@ func (r *memRepo) ReserveMailboxCharge(_ context.Context, orgID uuid.UUID, rows 
 	return n, nil
 }
 
-func (r *memRepo) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time) (bool, error) {
+func (r *memRepo) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time, early bool) (bool, error) {
 	r.mu.Lock()
 	if err := r.reserveErr; err != nil {
 		r.reserveErr = nil
@@ -1038,7 +1038,7 @@ func (r *memRepo) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models
 		return false, err
 	}
 	a := r.accounts[orgID]
-	if a == nil || a.NextBillAnchor == nil || !a.NextBillAnchor.Equal(anchor) {
+	if a == nil || a.NextBillAnchor == nil || !a.NextBillAnchor.Equal(anchor) || (early && a.AutoReloadEnabled) {
 		r.mu.Unlock()
 		return false, nil
 	}
@@ -1447,6 +1447,11 @@ func (m *memCards) SetAutoReload(_ context.Context, org uuid.UUID, enabled bool,
 	cfg.AutoReloadForMailboxes = false
 	cfg.AutoReloadEnabled, cfg.AutoReloadThreshold, cfg.AutoReloadAmount, cfg.AutoReloadMonthlyMax = enabled, threshold, amount, limit
 	m.reload[org] = cfg
+	m.repo.mu.Lock()
+	if acct := m.repo.accounts[org]; acct != nil {
+		acct.AutoReloadEnabled = enabled
+	}
+	m.repo.mu.Unlock()
 	return cfg, nil
 }
 

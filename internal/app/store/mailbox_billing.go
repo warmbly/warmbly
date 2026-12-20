@@ -212,7 +212,7 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 		// The run's date moves with its reservation, so a run happens once and leaves no mailbox a month behind.
 		key = models.MailboxRenewalKeyPrefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
 		var ran bool
-		ran, err = s.Repo.ReserveRun(ctx, orgID, rows, key, *acct.NextBillAnchor, next)
+		ran, err = s.Repo.ReserveRun(ctx, orgID, rows, key, *acct.NextBillAnchor, next, remaining > lead)
 		seats := 0
 		if ran && err == nil {
 			seats, err = s.reserveSeats(ctx, orgID, key, seatsDue, retryBefore)
@@ -247,24 +247,27 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 }
 
 // nextBundle is what the workspace's next billing run will charge, from what is known now.
-func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount, autoReload bool) *NextBundle {
+func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount) (*NextBundle, error) {
 	if acct.NextBillAnchor == nil || acct.BillDay == 0 {
-		return nil
+		return nil, nil
 	}
 	lead := s.billLead(ctx)
 	window := anchorAfter(acct.BillDay, *acct.NextBillAnchor).Add(lead)
 	rows, err := s.Repo.MailboxesDue(ctx, acct.OrganizationID, window, s.now())
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var seats SeatBatch
 	if sc := s.socialAddon(); sc != nil {
-		seats, _ = sc.SeatsDue(ctx, acct.OrganizationID, window)
+		seats, err = sc.SeatsDue(ctx, acct.OrganizationID, window)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(rows) == 0 && seats.Count == 0 {
-		return nil
+		return nil, nil
 	}
-	if len(rows) > 0 && s.metered() && !autoReload {
+	if len(rows) > 0 && s.metered() && !acct.AutoReloadEnabled {
 		lead = mailboxRenewalTerms(s.retail(ctx)).lead()
 	}
 	out := &NextBundle{ChargeOn: acct.NextBillAnchor.Add(-lead), Mailboxes: len(rows), SocialSeats: seats.Count, AmountMicros: seats.Micros}
@@ -274,7 +277,7 @@ func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount, aut
 	for i := range rows {
 		out.AmountMicros += int64(rows[i].RenewalMicros())
 	}
-	return out
+	return out, nil
 }
 
 // bundleReason is the ledger and invoice line for a month's mailboxes.
