@@ -387,26 +387,8 @@ func (s *service) ExecuteDuePendingDeletions(ctx context.Context) (int, int, err
 			continue
 		}
 
-		if err := s.runHardDelete(ctx, &d); err != nil {
-			// A refusal waits for the account to change, so it is recorded and rechecked daily, not reported.
-			if errors.Is(err, repository.ErrAccountHoldsSharedWork) || errors.Is(err, repository.ErrOwnedWorkspaceBilled) || errors.Is(err, repository.ErrOwnedAgencyBilled) || errors.Is(err, repository.ErrStorePurchasesActive) {
-				log.Info().Err(err).Str("deletion_id", d.ID.String()).Msg("scheduled account deletion is waiting")
-				if merr := s.repo.MarkWaiting(ctx, d.ID, err.Error(), time.Now().Add(24*time.Hour)); merr != nil {
-					errs.CaptureException(fmt.Errorf("record waiting deletion %s: %w", d.ID, merr))
-				}
-				failed++
-				continue
-			}
-			errs.CaptureException(err)
-			if merr := s.repo.MarkFailed(ctx, d.ID, err.Error()); merr != nil {
-				errs.CaptureException(fmt.Errorf("record failed deletion %s: %w", d.ID, merr))
-			}
-			failed++
-			continue
-		}
-
-		if err := s.repo.MarkCompleted(ctx, d.ID); err != nil {
-			errs.CaptureException(err)
+		deleteErr := s.runHardDelete(ctx, &d)
+		if !s.recordDeletionOutcome(ctx, &d, deleteErr) {
 			failed++
 			continue
 		}
@@ -417,6 +399,28 @@ func (s *service) ExecuteDuePendingDeletions(ctx context.Context) (int, int, err
 	}
 
 	return executed, failed, nil
+}
+
+// A scheduler timeout must not cancel the status update for a claimed deletion.
+func (s *service) recordDeletionOutcome(ctx context.Context, d *models.ScheduledDeletion, deleteErr error) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var err error
+	switch {
+	case deleteErr == nil:
+		err = s.repo.MarkCompleted(ctx, d.ID)
+	case errors.Is(deleteErr, repository.ErrAccountHoldsSharedWork), errors.Is(deleteErr, repository.ErrOwnedWorkspaceBilled),
+		errors.Is(deleteErr, repository.ErrOwnedAgencyBilled), errors.Is(deleteErr, repository.ErrStorePurchasesActive):
+		log.Info().Err(deleteErr).Str("deletion_id", d.ID.String()).Msg("scheduled account deletion is waiting")
+		err = s.repo.MarkWaiting(ctx, d.ID, deleteErr.Error(), time.Now().Add(24*time.Hour))
+	default:
+		errs.CaptureException(deleteErr)
+		err = s.repo.MarkFailed(ctx, d.ID, deleteErr.Error())
+	}
+	if err != nil {
+		errs.CaptureException(fmt.Errorf("record deletion outcome %s: %w", d.ID, err))
+	}
+	return deleteErr == nil && err == nil
 }
 
 // runHardDelete performs the actual destructive DB operation for a single

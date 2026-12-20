@@ -99,6 +99,7 @@ type WarmupContentRepository interface {
 	MarkBatchCancelling(ctx context.Context, id uuid.UUID, reason string) (bool, error)
 	GeneratedCountSince(ctx context.Context, since time.Time) (int, error)
 	ReservedGenerationCountSince(ctx context.Context, since time.Time) (int, error)
+	CheckGenerationQuota(ctx context.Context, cadence time.Duration) error
 	ExpireStaleScheduledJobs(ctx context.Context, before time.Time) (int64, error)
 	WarmupMailboxDemandSince(ctx context.Context, since time.Time) (int, error)
 
@@ -118,6 +119,8 @@ var ErrWarmupConversationDuplicate = errors.New("warmup subject or opening is al
 
 // ErrScheduledGenerationInFlight: the library segment already has a scheduled batch pending or running.
 var ErrScheduledGenerationInFlight = errors.New("a scheduled warmup batch for this library segment is already in flight")
+
+var ErrGenerationQuotaCooldown = errors.New("scheduled generation is waiting for the provider quota to recover")
 
 // scheduledGenerationInFlightIndex is the unique index from migration 000077.
 const scheduledGenerationInFlightIndex = "idx_warmup_generation_jobs_one_scheduled_inflight"
@@ -559,6 +562,12 @@ func (r *warmupContentRepository) CreateGenerationJob(ctx context.Context, j *mo
 	if !settings.GenerationEnabled {
 		return errors.New("warmup content generation is stopped")
 	}
+	if j.Trigger == "schedule" && j.Mode == models.WarmupGenerationModeBatch {
+		// Check under the reservation lock so a restart or another replica cannot spend the next slot early.
+		if err := checkGenerationQuota(ctx, tx, time.Duration(settings.CadenceHours)*time.Hour); err != nil {
+			return err
+		}
+	}
 	if settings.DailyGenerationCap > 0 {
 		var reserved int
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(requested_count), 0) FROM warmup_generation_jobs WHERE created_at >= $1`, time.Now().UTC().Truncate(24*time.Hour)).Scan(&reserved); err != nil {
@@ -767,6 +776,24 @@ func (r *warmupContentRepository) ReservedGenerationCountSince(ctx context.Conte
 
 func (r *warmupContentRepository) GetGenerationSettings(ctx context.Context) (*models.WarmupGenerationSettings, error) {
 	return getGenerationSettings(ctx, r.db)
+}
+
+func (r *warmupContentRepository) CheckGenerationQuota(ctx context.Context, cadence time.Duration) error {
+	return checkGenerationQuota(ctx, r.db, cadence)
+}
+
+func checkGenerationQuota(ctx context.Context, db generationSettingsReader, cadence time.Duration) error {
+	var cooling bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM warmup_generation_jobs
+			WHERE mode = 'batch' AND status = 'failed' AND error = $1 AND finished_at > $2
+		)`, generation.ErrBatchQuota.Error(), time.Now().Add(-cadence)).Scan(&cooling); err != nil {
+		return err
+	}
+	if cooling {
+		return ErrGenerationQuotaCooldown
+	}
+	return nil
 }
 
 type generationSettingsReader interface {

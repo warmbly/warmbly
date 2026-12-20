@@ -309,6 +309,8 @@ An install from before the portal service keeps working when it is updated: only
 
 Upgrade the backend first and confirm its database migrations complete before upgrading consumers. Consumers wait up to two minutes for the clean migration version required by their embedded code before starting database-dependent work. If the backend is still old or a migration failed, the consumer exits with an actionable schema-readiness error and can retry through the container restart policy. It does not run migrations or ignore missing tables.
 
+Migrations `000462` and `000463` build indexes concurrently on `tasks` and `warmup_tasks` for the hourly warmup safety check. Allow extra time and disk space on instances with a long send history. Writes can continue during indexing. The previous release can run with both indexes in place during a rollback.
+
 ### Unibox forwarding upgrade order
 
 Do not use forwarding to suppressed recipients until every backend handling submissions, queued send callbacks and worker/control-plane authorization has been upgraded, old requests have drained and old replicas have retired. During a mixed-backend rollout, pause Unibox submissions and queued send dispatch: an old backend still refuses these forwards. Existing clients can already submit forwards, so frontend ordering alone is insufficient. Verify old-replica retirement explicitly rather than relying on release completion or one healthy backend. No worker schema change or mailbox reconnect is required. See [send safety](./send-safety.mdx#shared-send-time-admission).
