@@ -43,6 +43,7 @@ type Credits interface {
 // the store charge so a retry never charges the card twice.
 type Cards interface {
 	ChargeStore(ctx context.Context, orgID uuid.UUID, amount models.Micro, key, description string, offSession bool) (*balance.TopUpResult, error)
+	StoreChargeStatus(ctx context.Context, orgID uuid.UUID, key string) (string, error)
 	State(ctx context.Context, orgID uuid.UUID) (*balance.State, error)
 	SetMailboxReload(ctx context.Context, orgID uuid.UUID, threshold, amount, monthlyLimit models.Micro) error
 	ReloadForBundle(ctx context.Context, orgID uuid.UUID) error
@@ -123,18 +124,19 @@ type Publisher interface {
 
 // Deps builds a Service. API, WebhookSecrets and Simulate are the connection it starts on; Connect replaces it.
 type Deps struct {
-	API       graphkit.API
-	Repo      repository.StoreRepository
-	Credits   Credits
-	Cards     Cards
-	Retail    Retail
-	Billing   BillingDetailsSource
-	People    People
-	Delegator Delegator
-	Mailboxes Mailboxes
-	Notifier  Notifier
-	Publisher Publisher
-	Plans     PlanGate
+	API            graphkit.API
+	Repo           repository.StoreRepository
+	Credits        Credits
+	Cards          Cards
+	ConnectSession repository.SessionConnector
+	Retail         Retail
+	Billing        BillingDetailsSource
+	People         People
+	Delegator      Delegator
+	Mailboxes      Mailboxes
+	Notifier       Notifier
+	Publisher      Publisher
+	Plans          PlanGate
 	// Subscriptions resolves the plan a mailbox is priced at; nil prices every workspace at the standard rate.
 	Subscriptions Subscriptions
 	Managed       ManagedOrgs
@@ -411,46 +413,59 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 	}
 	out.PlanActive = active
 	out.MinCardChargeMicros = r.MinCardCharge()
-	if acct, err := s.Repo.GetAccount(ctx, orgID); err == nil && acct != nil && acct.BillDay > 0 {
-		day := acct.BillDay
-		out.BillingDay = &day
-		out.NextBundle = s.nextBundle(ctx, acct)
-	}
 	if out.Metered {
+		src, _ := s.paymentSource(ctx, orgID)
 		if monthly > 0 {
 			out.AfterFirstYearIncreaseMicros = models.StoreMailboxIncreaseMicros
 		}
-		bal, card := s.balanceAndCard(ctx, orgID)
-		out.Balance = &BalanceView{BalanceMicros: bal, Card: card}
+		out.Balance = &src.BalanceView
+		terms := mailboxRenewalTerms(r)
+		out.MailboxRenewalWithoutAutoReload = &terms
 	}
-	reg, err := s.savedRegistrant(ctx, orgID)
+	acct, err := s.Repo.GetAccount(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
-	out.Registrant = reg
-	if reg == nil {
+	if acct != nil && acct.BillDay > 0 {
+		day := acct.BillDay
+		out.BillingDay = &day
+		out.NextBundle, err = s.nextBundle(ctx, acct)
+		out.NextBundleUnavailable = err != nil
+	}
+	out.Registrant = accountRegistrant(acct)
+	if out.Registrant == nil {
 		p := s.prefill(ctx, orgID)
 		out.RegistrantPrefill = &p
 	}
 	return out, nil
 }
 
-// balanceAndCard is the money the workspace added (never the plan's AI
-// allowance or an agency's AI funding) and the saved card.
-func (s *Service) balanceAndCard(ctx context.Context, orgID uuid.UUID) (int64, *Card) {
-	var bal int64
-	if s.Credits != nil {
-		if b, xerr := s.Credits.GetPurchasedBalance(ctx, orgID); xerr == nil {
-			bal = int64(b)
-		}
+type paymentSource struct {
+	BalanceView
+	settings *models.AISpendSettings
+}
+
+// A failed balance read must never turn into a charge for the full bill.
+func (s *Service) paymentSource(ctx context.Context, orgID uuid.UUID) (paymentSource, error) {
+	var src paymentSource
+	bal, xerr := s.Credits.GetPurchasedBalance(ctx, orgID)
+	if xerr != nil {
+		return src, xerr
 	}
-	var card *Card
+	src.BalanceMicros = int64(bal)
 	if s.Cards != nil {
-		if st, err := s.Cards.State(ctx, orgID); err == nil && st != nil && st.PaymentMethod != nil {
-			card = &Card{Brand: st.PaymentMethod.Brand, Last4: st.PaymentMethod.Last4}
+		st, err := s.Cards.State(ctx, orgID)
+		if err != nil {
+			return src, err
+		}
+		if st != nil {
+			src.settings = st.Settings
+			if pm := st.PaymentMethod; pm != nil {
+				src.Card = &Card{Brand: pm.Brand, Last4: pm.Last4}
+			}
 		}
 	}
-	return bal, card
+	return src, nil
 }
 
 func (s *Service) savedRegistrant(ctx context.Context, orgID uuid.UUID) (*Registrant, error) {
@@ -458,14 +473,18 @@ func (s *Service) savedRegistrant(ctx context.Context, orgID uuid.UUID) (*Regist
 	if err != nil {
 		return nil, err
 	}
+	return accountRegistrant(acct), nil
+}
+
+func accountRegistrant(acct *models.StoreAccount) *Registrant {
 	if acct == nil || len(acct.Registrant) == 0 || string(acct.Registrant) == "null" {
-		return nil, nil
+		return nil
 	}
 	var r Registrant
 	if err := json.Unmarshal(acct.Registrant, &r); err != nil {
-		return nil, nil
+		return nil
 	}
-	return &r, nil
+	return &r
 }
 
 // prefill drafts a registrant from Stripe's billing details, the workspace and its owner.

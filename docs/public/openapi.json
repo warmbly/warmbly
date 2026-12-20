@@ -25596,7 +25596,7 @@
       "post": {
         "operationId": "mailbox_imports_create",
         "summary": "Create a mailbox import",
-        "description": "Stores the rows and connects them in the background. Repeating it makes a second import, whose rows find the first one's mailboxes already connected. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
+        "description": "Stores the rows and connects them in the background. Repeating it makes a second import, whose rows find the first one's mailboxes already connected. With on_existing=update (the default), a warmup_days mapping or a batch day override also requires WRITE_EMAILS unless batch warmup is false. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25907,7 +25907,7 @@
       "patch": {
         "operationId": "mailbox_imports_fix_row",
         "summary": "Fix a failed import row",
-        "description": "Corrects one failed row and queues it again. Refused for a row that is not failed. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
+        "description": "Corrects one failed row and queues it again. An import authorized to replace existing warmup days also requires WRITE_EMAILS for row fixes. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28491,7 +28491,7 @@
       "post": {
         "operationId": "mailbox_grants_connect",
         "summary": "Connect users through an admin grant",
-        "description": "user_ids or all (every enabled user not yet connected, plus every user marked upgrade), plus import options; runs as a background import. A user whose delegated mailbox is already in the workspace is relinked to this grant, and one on its own sign-in is moved onto the grant in place. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
+        "description": "user_ids or all (every enabled user not yet connected, plus every user marked upgrade), plus import options; runs as a background import. A user whose delegated mailbox is already in the workspace is relinked to this grant, and one on its own sign-in is moved onto the grant in place. Applying batch warmup days to existing mailboxes also requires WRITE_EMAILS. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
         "tags": [
           "mailboxes"
         ],
@@ -68879,7 +68879,7 @@
           },
           "days_to_full_cap": {
             "type": "integer",
-            "description": "Clean days until the ceiling reaches the cap."
+            "description": "Clean days until the ceiling reaches the cap: 0 when it arrives today, -1 when no date is known because the ceiling climbs only with confirmed replies."
           },
           "held": {
             "type": "boolean",
@@ -79499,6 +79499,17 @@
           "warmup_reply_rate": {
             "type": "integer"
           },
+          "warmup_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127,
+            "description": "Initial warmup days for new mailboxes. Monday is bit 0. Use 0 to follow the sending plan, 31 for weekdays or 127 for every day. Does not enable warmup. Ignored when batch warmup is false."
+          },
+          "update_existing_warmup_days": {
+            "type": "boolean",
+            "default": false,
+            "description": "Apply the batch warmup days to existing mailboxes being updated. A mapped warmup_days cell overrides the batch for its row. Batch warmup=false ignores both batch and mapped days even when this option is true. Omitting days preserves the current Cloud schedule. Applying warmup_days=0 to a Cloud-warmed mailbox rejects the warmup settings patch and reports a row warning."
+          },
           "reply_to": {
             "type": "string"
           },
@@ -83679,6 +83690,12 @@
           "imap"
         ],
         "properties": {
+          "warmup_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127,
+            "description": "Initial warmup days for new mailboxes. Monday is bit 0. Use 0 to follow the sending plan, 31 for weekdays or 127 for every day. Does not enable warmup."
+          },
           "email": {
             "type": "string",
             "format": "email"
