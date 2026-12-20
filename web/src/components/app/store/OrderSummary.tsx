@@ -156,8 +156,7 @@ export function SummarySheet(props: Props) {
 
 function RenewalPayment({ checkout, status, compact }: Pick<Props, "checkout" | "status"> & { compact?: boolean }) {
     const terms = status.mailbox_renewal_without_auto_reload;
-    const { view, value } = checkout.autoReload;
-    if (!terms || !checkout.metered || !checkout.canPay || checkout.monthly <= 0 || view?.kind === "on" || (view?.kind === "offer" && value)) return null;
+    if (!terms || !checkout.metered || !checkout.canPay || !checkout.quote || checkout.monthly <= 0 || checkout.autoReload.enabledAfterOrder !== false) return null;
     const minimum = fmtMicrosShort(terms.min_card_charge_micros);
     if (compact) {
         return (
