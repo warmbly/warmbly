@@ -11,6 +11,7 @@
         "lint": "eslint"
     },
     "dependencies": {
+        "@fontsource/inter": "5.2.8",
         "@radix-ui/react-dialog": "^1.1.23",
         "fumadocs-core": "16.4.11",
         "fumadocs-mdx": "14.2.6",
