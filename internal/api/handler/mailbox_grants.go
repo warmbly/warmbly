@@ -305,6 +305,7 @@ func (h *Handler) ConnectMailboxGrantUsers(c *gin.Context) {
 	}
 	imp, xerr := h.MailboxImportService.CreateFromList(c.Request.Context(), mailboximport.ListInput{
 		OrgID: orgID, UserID: userID, Source: "workspace", Vendor: g.Provider, Label: label, Rows: rows, Options: req.Options,
+		CanWriteEmails: canWriteMailboxSettings(c),
 	})
 	if xerr != nil {
 		errx.Handle(c, xerr)

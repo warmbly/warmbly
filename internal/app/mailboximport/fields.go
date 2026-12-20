@@ -77,6 +77,7 @@ var aliases = map[string]models.MailboxImportField{
 	"rampup":          models.ImportFieldWarmupIncrease,
 	"warmupreplyrate": models.ImportFieldWarmupReplyRate, "replyrate": models.ImportFieldWarmupReplyRate,
 	"replyratepercentage": models.ImportFieldWarmupReplyRate,
+	"warmupdays":          models.ImportFieldWarmupDays, "warmupsendingdays": models.ImportFieldWarmupDays,
 
 	"replyto": models.ImportFieldReplyTo, "differentreplytoaddress": models.ImportFieldReplyTo,
 	"replytoaddress": models.ImportFieldReplyTo, "replytoemail": models.ImportFieldReplyTo,
@@ -103,7 +104,7 @@ var allFields = []models.MailboxImportField{
 	models.ImportFieldIMAPHost, models.ImportFieldIMAPPort, models.ImportFieldIMAPSecurity,
 	models.ImportFieldDailyLimit, models.ImportFieldMinWait,
 	models.ImportFieldWarmup, models.ImportFieldWarmupStart, models.ImportFieldWarmupMax,
-	models.ImportFieldWarmupIncrease, models.ImportFieldWarmupReplyRate,
+	models.ImportFieldWarmupIncrease, models.ImportFieldWarmupReplyRate, models.ImportFieldWarmupDays,
 	models.ImportFieldReplyTo, models.ImportFieldSignature, models.ImportFieldTags, models.ImportFieldTimezone,
 }
 
@@ -133,6 +134,7 @@ var fieldDescriptions = map[models.MailboxImportField]string{
 	models.ImportFieldWarmupMax:       "the most warmup emails to send per day",
 	models.ImportFieldWarmupIncrease:  "how many warmup emails to add each day",
 	models.ImportFieldWarmupReplyRate: "the percentage of warmup emails that get a reply",
+	models.ImportFieldWarmupDays:      "which days of the week to send warmup mail",
 	models.ImportFieldReplyTo:         "a reply-to email address different from the mailbox",
 	models.ImportFieldSignature:       "the email signature",
 	models.ImportFieldTags:            "tags or labels to put on the mailbox",

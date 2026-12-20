@@ -88,7 +88,7 @@ export default function useMailboxOAuth(options: MailboxOAuthOptions = {}) {
     const [adminConsentUrl, setAdminConsentUrl] = React.useState<string | null>(null);
     // A direct sign-in whose window closed or was denied without connecting; the panel explains a Workspace block.
     const [unfinished, setUnfinished] = React.useState<MailboxOAuthProvider | null>(null);
-    const pendingState = React.useRef<{ provider: MailboxOAuthProvider; state: string } | null>(null);
+    const pendingState = React.useRef<{ provider: MailboxOAuthProvider; state: string; rememberDays?: () => void } | null>(null);
     // A consent running on Warmbly Cloud's app; redeemed by session, not code.
     const pendingCloud = React.useRef<{ provider: MailboxOAuthProvider; session: string } | null>(null);
     const popupRef = React.useRef<Window | null>(null);
@@ -173,6 +173,7 @@ export default function useMailboxOAuth(options: MailboxOAuthOptions = {}) {
                     onboardOAuthFinish(data.code, data.state).then((inbox) => {
                         qc.invalidateQueries({ queryKey: ["emails", "list"] });
                         capture("mailbox_connected", { provider: expected.provider, method: "oauth" });
+                        expected.rememberDays?.();
                         optionsRef.current.onConnected?.(expected.provider, inbox);
                         return inbox;
                     }),
@@ -240,7 +241,7 @@ export default function useMailboxOAuth(options: MailboxOAuthOptions = {}) {
 
     // Call it straight from the click: Safari blocks a window opened after an await.
     const start = React.useCallback(
-        async (provider: MailboxOAuthProvider, opts: { loginHint?: string } = {}) => {
+        async (provider: MailboxOAuthProvider, opts: { loginHint?: string; warmupDays?: number; rememberDays?: () => void } = {}) => {
             if (busy || (provider === "gmail" && !gmailAvailable)) return;
             const name = `connect-${provider}`;
             const reserved = reservePopup(name);
@@ -267,9 +268,9 @@ export default function useMailboxOAuth(options: MailboxOAuthOptions = {}) {
                 return;
             }
             try {
-                const { url, state, admin_consent_url } = await onboardOAuthStart(provider, opts.loginHint);
+                const { url, state, admin_consent_url } = await onboardOAuthStart(provider, opts.loginHint, opts.warmupDays);
                 if (provider === "outlook") setAdminConsentUrl(admin_consent_url ?? null);
-                pendingState.current = { provider, state };
+                pendingState.current = { provider, state, rememberDays: opts.rememberDays };
                 launch(reserved, url, name);
             } catch (err) {
                 closePopup(reserved);

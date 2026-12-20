@@ -270,7 +270,7 @@ type ColdRampInfo struct {
 	Ceiling    int `json:"ceiling"`
 	MailboxCap int `json:"mailbox_cap"`
 	// DaysToFullCap is how many clean days remain before Ceiling reaches
-	// MailboxCap, 0 when it arrives today.
+	// MailboxCap, 0 when it arrives today, -1 when no date is known.
 	DaysToFullCap int `json:"days_to_full_cap"`
 	// Held is set when a recent spam placement is pausing the climb.
 	Held bool `json:"held"`

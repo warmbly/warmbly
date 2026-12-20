@@ -1,10 +1,13 @@
 import type { Metadata } from 'next';
 import { Redirect } from '@/components/shared/redirect';
+import { getPageImage, source } from '@/lib/source';
 
 const TARGET = '/guides/';
+const startPage = source.getPage(['guides']);
 
 export const metadata: Metadata = {
   title: 'Warmbly Documentation',
+  openGraph: startPage && { url: TARGET, images: getPageImage(startPage).image },
   robots: { index: false },
 };
 

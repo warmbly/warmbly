@@ -184,6 +184,9 @@ func (s *Service) run(ctx context.Context) {
 			stop = cancel
 			go jobrun.Loop(lctx, LoopReconcile, time.Minute, true, s.Reconcile)
 			go jobrun.Loop(lctx, LoopBilling, time.Hour, true, s.Bill)
+			if s.metered() && s.ConnectSession != nil {
+				go s.watchPaidResumes(lctx)
+			}
 		case !on && stop != nil:
 			stop()
 			stop = nil
