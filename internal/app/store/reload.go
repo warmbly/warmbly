@@ -183,7 +183,7 @@ func mailboxRenewalTerms(r instancesettings.StoreRetail) MailboxRenewalTerms {
 }
 
 // prepareBundle reloads when enabled and reports whether to collect the mailbox bill early.
-func (s *Service) prepareBundle(ctx context.Context, acct *models.StoreAccount, remaining, lead time.Duration) bool {
+func (s *Service) prepareBundle(ctx context.Context, acct *models.StoreAccount, remaining, lead time.Duration, window time.Time) bool {
 	if !s.metered() {
 		return false
 	}
@@ -193,8 +193,19 @@ func (s *Service) prepareBundle(ctx context.Context, acct *models.StoreAccount, 
 	if s.Cards == nil || remaining > lead+preBundleReload {
 		return false
 	}
-	if next, err := s.nextBundle(ctx, acct); err != nil || next == nil {
+	// A known mailbox bill needs no seat forecast to trigger the balance check.
+	rows, err := s.Repo.MailboxesDue(ctx, acct.OrganizationID, window, s.now())
+	if err != nil {
 		return false
+	}
+	if len(rows) == 0 {
+		sc := s.socialAddon()
+		if sc == nil {
+			return false
+		}
+		if seats, err := sc.SeatsDue(ctx, acct.OrganizationID, window); err != nil || seats.Count == 0 {
+			return false
+		}
 	}
 	if err := s.Cards.ReloadForBundle(ctx, acct.OrganizationID); err != nil {
 		log.Info().Str("org_id", acct.OrganizationID.String()).Str("reason", reasonOf(err)).Msg("store: reload before the mailbox bundle failed")

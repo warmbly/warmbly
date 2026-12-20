@@ -497,7 +497,9 @@ function MailboxDetail({ seed }: { seed: AdminStoreMailbox }) {
                                         id: "resume",
                                         confirm: {
                                             title: `Resume ${m.email}?`,
-                                            description: `It stays on and the workspace is billed ${usd(m.monthly_micros)} a month again.`,
+                                            description: m.monthly_micros > 0
+                                                ? `The mailbox renews at ${usd(m.monthly_micros)} a month. If the next month is due, we collect it separately now from the workspace balance and charge the saved card for any shortfall. A minimum card charge may apply.`
+                                                : "The mailbox stays active and renews monthly.",
                                             confirmLabel: "Resume",
                                         },
                                         success: "Mailbox resumed",

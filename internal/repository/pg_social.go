@@ -469,13 +469,14 @@ func (r *socialRepository) PendingSeatKeys(ctx context.Context, orgID uuid.UUID,
 	return out, rows.Err()
 }
 
-func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error) {
-	n, err := r.affected(ctx, `UPDATE social_accounts SET pending_charge_key = $2, pending_charge_micros = $3,
+const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $2, pending_charge_micros = $3,
 		monthly_retail_micros = $3, billing_attempted_at = now(), updated_at = now()
-		WHERE organization_id = $1 AND `+socialSeat+` AND pending_charge_key IS NULL
+		WHERE organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL
 		AND ((billing_failures = 0 AND paid_through < $4)
-			OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $5)))`,
-		orgID, key, price, dueBefore, retryBefore)
+			OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $5)))`
+
+func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error) {
+	n, err := r.affected(ctx, reserveSocialSeats, orgID, key, price, dueBefore, retryBefore)
 	return int(n), err
 }
 

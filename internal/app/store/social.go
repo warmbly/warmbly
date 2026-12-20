@@ -27,6 +27,7 @@ type Social interface {
 	OrgsWithSeats(ctx context.Context, limit int) ([]uuid.UUID, error)
 	// PendingSeatKeys are charge keys seats are reserved under and not settled since before.
 	PendingSeatKeys(ctx context.Context, orgID uuid.UUID, before time.Time) ([]string, error)
+	SeatPriceForRun(ctx context.Context, orgID uuid.UUID) (*models.Micro, error)
 	// ReserveSeats reserves under key the seats whose month runs out before dueBefore and the
 	// unpaid ones last tried before retryBefore, at the price in force now; it returns how many.
 	ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, dueBefore, retryBefore time.Time) (int, error)

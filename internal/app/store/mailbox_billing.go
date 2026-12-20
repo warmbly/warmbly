@@ -13,6 +13,7 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // Mailbox months are collected in advance, in one charge per workspace.
@@ -167,7 +168,7 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 	var rows []models.StoreMailbox
 	// Seats due before seatsDue, and unpaid ones last tried before retryBefore, join the charge.
 	seatsDue, retryBefore := next.Add(lead), farFuture
-	if run || s.prepareBundle(ctx, acct, remaining, lead) {
+	if run || s.prepareBundle(ctx, acct, remaining, lead, seatsDue) {
 		rows, err = s.Repo.MailboxesDue(ctx, orgID, seatsDue, now)
 		// Social accounts alone keep their usual billing date.
 		run = run || len(rows) > 0
@@ -209,15 +210,20 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 			err = s.Repo.SetBillAnchor(ctx, orgID, acct.BillDay, next)
 		}
 	case run:
-		// The run's date moves with its reservation, so a run happens once and leaves no mailbox a month behind.
-		key = models.MailboxRenewalKeyPrefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
-		var ran bool
-		ran, err = s.Repo.ReserveRun(ctx, orgID, rows, key, *acct.NextBillAnchor, next, remaining > lead)
-		seats := 0
-		if ran && err == nil {
-			seats, err = s.reserveSeats(ctx, orgID, key, seatsDue, retryBefore)
+		bill := repository.StoreBillingRun{
+			Anchor: *acct.NextBillAnchor, Next: next, Early: remaining > lead,
+			SeatsDueBefore: seatsDue, RetryBefore: retryBefore,
 		}
-		if !ran || (len(rows) == 0 && seats == 0) {
+		if sc := s.socialAddon(); sc != nil {
+			bill.SeatPrice, err = sc.SeatPriceForRun(ctx, orgID)
+			if err != nil {
+				break
+			}
+		}
+		key = models.MailboxRenewalKeyPrefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
+		var reserved bool
+		reserved, err = s.Repo.ReserveRun(ctx, orgID, rows, key, bill)
+		if err != nil || !reserved {
 			key = ""
 		}
 	default:

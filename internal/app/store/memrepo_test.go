@@ -1018,34 +1018,42 @@ func (r *memRepo) ReserveMailboxCharge(_ context.Context, orgID uuid.UUID, rows 
 		r.reserveErr = nil
 		return 0, err
 	}
+	return r.reserveMailboxes(orgID, rows, key, false), nil
+}
+
+func (r *memRepo) reserveMailboxes(orgID uuid.UUID, rows []models.StoreMailbox, key string, requireKept bool) int64 {
 	var n int64
 	for i := range rows {
 		if m := r.mailbox(orgID, rows[i].ID); m != nil && m.PendingChargeKey == nil && m.PaidThrough.Equal(rows[i].PaidThrough) {
+			if requireKept && !kept(m, r.now()) {
+				continue
+			}
 			k := key
 			m.PendingChargeKey, m.PendingChargeMicros = &k, m.RenewalMicros()
 			r.attempted[m.ID] = r.now()
 			n++
 		}
 	}
-	return n, nil
+	return n
 }
 
-func (r *memRepo) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time, early bool) (bool, error) {
+func (r *memRepo) ReserveRun(_ context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run repository.StoreBillingRun) (bool, error) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if err := r.reserveErr; err != nil {
 		r.reserveErr = nil
-		r.mu.Unlock()
 		return false, err
 	}
 	a := r.accounts[orgID]
-	if a == nil || a.NextBillAnchor == nil || !a.NextBillAnchor.Equal(anchor) || (early && a.AutoReloadEnabled) {
-		r.mu.Unlock()
+	if a == nil || a.NextBillAnchor == nil || !a.NextBillAnchor.Equal(run.Anchor) || (run.Early && a.AutoReloadEnabled) {
 		return false, nil
 	}
-	a.NextBillAnchor = &next
-	r.mu.Unlock()
-	_, err := r.ReserveMailboxCharge(ctx, orgID, rows, key)
-	return true, err
+	n := r.reserveMailboxes(orgID, rows, key, true)
+	if run.Early && n == 0 {
+		return false, nil
+	}
+	a.NextBillAnchor = &run.Next
+	return n > 0, nil
 }
 
 func (r *memRepo) MailboxesByChargeKey(_ context.Context, orgID uuid.UUID, key string) ([]models.StoreMailbox, error) {

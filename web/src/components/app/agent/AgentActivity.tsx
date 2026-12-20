@@ -311,6 +311,12 @@ export function ApprovalCard({
                     <ShieldCheckIcon className="size-3.5 shrink-0 text-slate-400" />
                     {toolAction(pending.tool)}
                 </div>
+                {pending.tool === "resume_store_mailbox" && (
+                    <p className="mt-2 text-[12px] leading-relaxed text-slate-700">
+                        Monthly billing resumes. If the next month is due, we collect it separately now using workspace funds first.
+                        We charge the saved card for any shortfall. A minimum card charge may apply.
+                    </p>
+                )}
                 {preview && (
                     <>
                         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
