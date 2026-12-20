@@ -95,6 +95,10 @@ function fromIso(s: string): Date | undefined {
     return s ? new Date(`${s}T00:00:00`) : undefined;
 }
 
+function blankCustomRule(f: SearchContactsFilter, text = f.value) {
+    return !normalizeCustomKey(f.name) && !text.trim();
+}
+
 export default function FilterBar({
     browseName,
     filters,
@@ -133,6 +137,12 @@ export default function FilterBar({
     const [openKey, setOpenKey] = React.useState<string | null>(null);
     const [blockedRule, setBlockedRule] = React.useState<SearchContactsFilter>();
     const addFilterId = React.useId();
+    const customGroup = React.useRef<HTMLDivElement>(null);
+    // Keep each rule's identity across edits and removals without storing UI keys in the search request.
+    const [ruleIds] = React.useState(() => new WeakMap<SearchContactsFilter, string>(
+        filters.custom_field_filters.map((f, i) => [f, `custom:${i}`]),
+    ));
+    const nextRuleId = React.useRef(filters.custom_field_filters.length);
 
     const shown = (k: ExtraKey) => {
         if (extras.includes(k)) return true;
@@ -181,27 +191,37 @@ export default function FilterBar({
     }
 
     function addCustom() {
-        setFilters((s) => ({ ...s, custom_field_filters: [...s.custom_field_filters, { name: "", value: "", type: "contains" }] }));
-        setOpenKey(`custom:${filters.custom_field_filters.length}`);
+        const rule: SearchContactsFilter = { name: "", value: "", type: "contains" };
+        const id = `custom:${nextRuleId.current++}`;
+        ruleIds.set(rule, id);
+        setFilters((s) => ({ ...s, custom_field_filters: [...s.custom_field_filters, rule] }));
+        setOpenKey(id);
     }
     // A delayed edit belongs to this rule, even if another pill has since moved into its slot.
     const setCustom = React.useCallback((source: SearchContactsFilter, next: SearchContactsFilter) => {
+        ruleIds.set(next, ruleIds.get(source)!);
         setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.map((f) => (f === source ? next : f)) }));
-    }, [setFilters]);
-    function removeCustom(source: SearchContactsFilter) {
-        setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.filter((f) => f !== source) }));
-        setOpenKey(null);
+    }, [setFilters, ruleIds]);
+    // Finish the click on a neighboring rule before dropping an empty editor and shifting the row.
+    function changeCustom(next: string | null, remove?: SearchContactsFilter) {
+        const blank = filters.custom_field_filters.find((f) => ruleIds.get(f) === openKey && blankCustomRule(f));
+        if (remove || blank) {
+            setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.filter((f) => f !== remove && f !== blank) }));
+        }
+        setOpenKey(next);
+        if (!remove) return;
         // Let the popover finish restoring focus on Escape before focusing the surviving button.
         queueMicrotask(() => document.getElementById(addFilterId)?.focus({ preventScroll: true }));
     }
 
     function saveAsSegment() {
-        const invalid = filters.custom_field_filters.findIndex((f) => f.value.trim() && !isValidCustomKey(f.name));
-        if (invalid !== -1) {
-            setBlockedRule(filters.custom_field_filters[invalid]);
-            setOpenKey(`custom:${invalid}`);
+        const invalid = filters.custom_field_filters.find((f) => f.value.trim() && !isValidCustomKey(f.name));
+        if (invalid) {
+            setBlockedRule(invalid);
+            changeCustom(ruleIds.get(invalid)!);
             return;
         }
+        changeCustom(null);
         onSaveAsSegment?.();
     }
 
@@ -296,22 +316,25 @@ export default function FilterBar({
                 />
             )}
 
-            {filters.custom_field_filters.map((f, i) => (
-                <CustomPill
-                    key={`custom:${i}`}
-                    id={`custom:${i}`}
-                    openKey={openKey}
-                    setOpenKey={setOpenKey}
-                    value={f}
-                    blocksSegment={blockedRule === f}
-                    keys={customKeys.data ?? []}
-                    loadingKeys={customKeys.isPending}
-                    supported={filterTypes.data}
-                    onChange={setCustom}
-                    onRemove={() => removeCustom(f)}
-                    matches={matches}
-                />
-            ))}
+            <div ref={customGroup} className="contents">
+                {filters.custom_field_filters.map((f) => (
+                    <CustomPill
+                        key={ruleIds.get(f)}
+                        id={ruleIds.get(f)!}
+                        groupRef={customGroup}
+                        openKey={openKey}
+                        setOpenKey={changeCustom}
+                        value={f}
+                        blocksSegment={blockedRule === f}
+                        keys={customKeys.data ?? []}
+                        loadingKeys={customKeys.isPending}
+                        supported={filterTypes.data}
+                        onChange={setCustom}
+                        onRemove={() => changeCustom(null, f)}
+                        matches={matches}
+                    />
+                ))}
+            </div>
             {shown("created") && (
                 <DateRangePill
                     id="created"
@@ -459,6 +482,7 @@ export default function FilterBar({
 // The menu portal follows a wrapping filter bar and keeps the editor inside the viewport.
 function Pill({
     id,
+    groupRef,
     label,
     condition,
     summary,
@@ -471,6 +495,7 @@ function Pill({
     children,
 }: {
     id: string;
+    groupRef?: React.RefObject<HTMLDivElement | null>;
     label: string;
     condition?: string;
     summary?: string;
@@ -483,7 +508,6 @@ function Pill({
     children: React.ReactNode;
 }) {
     const open = openKey === id;
-    const removeRef = React.useRef<HTMLButtonElement>(null);
     return (
         <div
             className={cn(
@@ -511,13 +535,12 @@ function Pill({
                         <ChevronDownIcon className={cn("w-3 h-3 shrink-0 transition-transform", open && "rotate-180", active ? "text-sky-500" : "text-slate-400")} />
                     </button>
                 </PopoverMenuTrigger>
-                <PopoverMenuContent siblingRef={removeRef} role="dialog" aria-label={`${label} filter`} minWidth={0} className={cn("w-[260px] py-0", panelClassName)}>
+                <PopoverMenuContent siblingRef={groupRef} role="dialog" aria-label={`${label} filter`} minWidth={0} className={cn("w-[260px] py-0", panelClassName)}>
                     {children}
                 </PopoverMenuContent>
             </PopoverMenu>
             {onRemove && (
                 <button
-                    ref={removeRef}
                     type="button"
                     onClick={onRemove}
                     aria-label={`Remove ${label} filter`}
@@ -782,6 +805,7 @@ function FieldChoices({
 
 function CustomPill({
     id,
+    groupRef,
     openKey,
     setOpenKey,
     value,
@@ -794,6 +818,7 @@ function CustomPill({
     matches,
 }: {
     id: string;
+    groupRef: React.RefObject<HTMLDivElement | null>;
     openKey: string | null;
     setOpenKey: (k: string | null) => void;
     value: SearchContactsFilter;
@@ -825,7 +850,7 @@ function CustomPill({
     const exact = value.type === "equal" || value.type === "not_equal";
     const negative = NEGATED_TYPES.has(value.type);
     const fieldName = normalizeCustomKey(value.name);
-    const empty = !fieldName && !text.trim();
+    const empty = blankCustomRule(value, text);
     const chooseFirst = !fieldName && (loadingKeys || keys.length > 0);
     const invalidName = !empty && !isValidCustomKey(value.name);
     const valueId = `${uid}-value`;
@@ -850,11 +875,15 @@ function CustomPill({
         if (picking) document.getElementById(valueId)?.focus();
     }
 
+    function commitValue() {
+        if (pending) onChange(value, { ...value, value: text });
+    }
+
     function changeOpen(next: string | null) {
         if (!next) {
             setPicking(false);
             if (empty) return onRemove();
-            if (pending) onChange(value, { ...value, value: text });
+            commitValue();
         }
         setOpenKey(next);
     }
@@ -867,6 +896,7 @@ function CustomPill({
     return (
         <Pill
             id={id}
+            groupRef={groupRef}
             triggerId={triggerId}
             label={fieldName || "Custom field"}
             condition={op}
@@ -940,6 +970,7 @@ function CustomPill({
                                 className="w-full"
                                 value={text}
                                 onChange={(next) => setDraft({ source: value, text: next })}
+                                onBlur={commitValue}
                                 placeholder={negative ? "Enter text to exclude" : "Enter text to match"}
                                 onKeyDown={(e) => {
                                     if (e.key === "Enter" && !e.nativeEvent.isComposing) {

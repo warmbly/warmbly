@@ -156,7 +156,7 @@ export function PopoverMenuContent({
     minWidth?: number;
     /** Pin the panel to the trigger's measured width (for full-width selects). */
     matchTriggerWidth?: boolean;
-    /** A control beside the trigger that handles its own dismissal, such as a filter's remove button. */
+    /** Related controls that handle dismissal on click, after the pointer has been released. */
     siblingRef?: React.RefObject<HTMLElement | null>;
     role?: "menu" | "dialog";
     "aria-label"?: string;
