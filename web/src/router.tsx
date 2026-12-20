@@ -84,6 +84,7 @@ export const dashboardPages = {
     templates: () => import("./app/app/templates/page"),
     apiKeys: () => import("./app/app/api-keys/page"),
     integrations: () => import("./app/app/integrations/page"),
+    twenty: () => import("./app/app/integrations/twenty/page"),
     hubspot: () => import("./app/app/integrations/hubspot/page"),
     pipedrive: () => import("./app/app/integrations/pipedrive/page"),
     salesforce: () => import("./app/app/integrations/salesforce/[id]/page"),
@@ -418,6 +419,7 @@ const integrationsRoute = createRoute({
 });
 const integrationsIndex = createRoute({ getParentRoute: () => integrationsRoute, path: "/" });
 const integrationsSplat = createRoute({ getParentRoute: () => integrationsRoute, path: "$" });
+const twentyRoute = dash(appRoute, "integrations/twenty", dashboardPages.twenty, "Twenty");
 const hubspotRoute = dash(appRoute, "integrations/hubspot", dashboardPages.hubspot, "HubSpot");
 const pipedriveRoute = dash(appRoute, "integrations/pipedrive", dashboardPages.pipedrive, "Pipedrive");
 const salesforceRoute = dash(appRoute, "integrations/salesforce/$id", dashboardPages.salesforce, "Salesforce");
@@ -552,6 +554,7 @@ const routeTree = rootRoute.addChildren([
         apiKeysRoute,
         oauthAppsLegacy,
         integrationsRoute.addChildren([integrationsIndex, integrationsSplat]),
+        twentyRoute,
         hubspotRoute,
         pipedriveRoute,
         salesforceRoute,

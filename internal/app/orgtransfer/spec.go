@@ -765,7 +765,28 @@ var Tables = []Table{
 	{
 		Name: "crm_settings", Group: models.OrgDataGroupAutomations,
 		Scope: scopeOrg,
-		Note:  "Which CRM the workspace runs on and its setup choices. The connection travels with it, so HubSpot or Pipedrive mode resumes on the destination once its OAuth app is configured.",
+		Note:  "Which CRM the workspace runs on and its setup choices. Twenty settings travel dormant until the same target identity is reverified on the destination.",
+	},
+	{
+		Name: "twenty_target_bindings", Group: models.OrgDataGroupAutomations,
+		Scope:         scopeOrg,
+		ResetOnImport: []string{"connection_id", "state", "updated_at"},
+		Note:          "The Twenty target identity travels as evidence, but the destination must reverify the connection before writes resume; the source connection UUID is instance-local.",
+	},
+	{
+		Name: "twenty_field_bindings", Group: models.OrgDataGroupAutomations,
+		Scope: scopeOrg,
+		Note:  "Explicit Twenty schema mappings travel with the CRM settings and are revalidated against the destination workspace schema; provider UUIDs are never trusted without that revalidation.",
+	},
+	{
+		Name: "twenty_field_baselines", Group: models.OrgDataGroupAutomations,
+		Scope: scopeOrg,
+		Note:  "Confirmed Twenty field values travel with their bindings so two-sided edits remain conflict-aware after an organization transfer.",
+	},
+	{
+		Name: "twenty_relation_links", Group: models.OrgDataGroupAutomations,
+		Scope: scopeOrg,
+		Note:  "Durable Twenty task/note relation edge identities travel with their generation so relinks and archives stay accurate after transfer.",
 	},
 	{
 		Name: "crm_owners", Group: models.OrgDataGroupAutomations,
@@ -1270,6 +1291,10 @@ var ExcludedTables = map[string]string{
 	"integration_oauth_states":         "In-flight OAuth handshakes, valid for minutes and bound to the source instance's redirect URL.",
 	"crm_sync_jobs":                    "The outbox of pending CRM writes on this instance; the destination's own events feed its outbox.",
 	"crm_sync_cursors":                 "Pull checkpoints for this instance; the destination starts its own pull.",
+	"twenty_operation_ledger":          "Ambiguous Twenty mutations are instance-local and must be resolved on the source before a workspace moves.",
+	"twenty_pull_checkpoints":          "Twenty pull leases and cursors are instance-local; the destination starts a fresh verified pull.",
+	"twenty_cutover_runs":              "Transient Twenty cutover preview runs are instance-local and never move in an organization archive.",
+	"twenty_cutover_stage_rows":        "Transient Twenty cutover staging rows are instance-local and never move in an organization archive.",
 	"apollo_enrichment_runs":           "The progress of enrichment requests run on this instance. What they found is already on the contacts, which travel.",
 	"lead_enrichment_runs":             "The progress of website reads run on this instance. What they found is already on the leads, which travel.",
 	"salesforce_record_links":          "Which Salesforce record each contact is, with a cached copy of it. The destination links contacts again by address the first time it syncs or shows them, and reads the record fresh.",

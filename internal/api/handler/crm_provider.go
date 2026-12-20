@@ -651,6 +651,43 @@ func (h *Handler) PipedriveWebhook(c *gin.Context) {
 	}
 }
 
+// TwentyWebhook receives an HMAC-SHA256 signed Twenty workspace webhook.
+func (h *Handler) TwentyWebhook(c *gin.Context) {
+	if h.Twenty == nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	connID, err := uuid.Parse(c.Param("connectionId"))
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	if !h.Twenty.VerifyWebhook(
+		connID,
+		c.GetHeader("X-Twenty-Webhook-Timestamp"),
+		c.GetHeader("X-Twenty-Webhook-Signature"),
+		c.GetHeader("X-Twenty-Webhook-Nonce"),
+		body,
+	) {
+		c.Status(http.StatusUnauthorized)
+		return
+	}
+	live, err := h.Twenty.HandleWebhook(c.Request.Context(), connID, body)
+	switch {
+	case !live:
+		c.Status(http.StatusGone)
+	case err != nil:
+		c.Status(http.StatusBadRequest)
+	default:
+		c.Status(http.StatusNoContent)
+	}
+}
+
 // pipedriveAppCall reads and verifies a panel or modal call: the JWT Pipedrive
 // signs with the app's client secret, naming the user and company in the query.
 func (h *Handler) pipedriveAppCall(c *gin.Context) (pipedrive.AppCall, bool) {

@@ -587,6 +587,9 @@ func (s *service) runGraphAction(ctx context.Context, a models.Automation, n mod
 		return string(n.Action), s.execNativeAction(ctx, a, n, data)
 	}
 	if n.ConnectionID == nil {
+		if n.Action == models.IntegrationActionTwentyUpsert {
+			return string(n.Action), ErrTwentyWritesUnavailable
+		}
 		return string(n.Action), nil
 	}
 	// Re-verify the connection belongs to this automation's org at run time
@@ -598,6 +601,9 @@ func (s *service) runGraphAction(ctx context.Context, a models.Automation, n mod
 	}
 	if owned == nil {
 		return string(n.Action), fmt.Errorf("connection not found")
+	}
+	if err := checkConnectionAction(owned.Provider, n.Action); err != nil {
+		return string(n.Action), err
 	}
 	sec, err := s.repo.GetConnectionSecrets(ctx, *n.ConnectionID)
 	if err != nil {

@@ -2,18 +2,35 @@ package main
 
 import (
 	"context"
+<<<<<<< New base: Merge pull request #1577 from warmbly/feat/unibox-campaign-filter-history
 	"github.com/warmbly/warmbly/internal/app/cloudlink"
 	"github.com/warmbly/warmbly/internal/app/consumermetrics"
 	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
 	"github.com/warmbly/warmbly/internal/app/mailpush"
 	"github.com/warmbly/warmbly/internal/app/skills"
 	"github.com/warmbly/warmbly/internal/app/slackapp"
+||||||| Common ancestor
+	"github.com/warmbly/warmbly/internal/app/cloudlink"
+	"github.com/warmbly/warmbly/internal/app/consumermetrics"
+	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
+	"github.com/warmbly/warmbly/internal/app/mailpush"
+	"github.com/warmbly/warmbly/internal/app/slackapp"
+=======
+>>>>>>> Current commit: feat: add full Twenty CRM integration
 	"log"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/warmbly/warmbly/internal/app/cloudlink"
+	"github.com/warmbly/warmbly/internal/app/consumermetrics"
+	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
+	"github.com/warmbly/warmbly/internal/app/mailpush"
+	"github.com/warmbly/warmbly/internal/app/skills"
+	"github.com/warmbly/warmbly/internal/app/slackapp"
+	"github.com/warmbly/warmbly/internal/app/twenty"
 
 	"github.com/warmbly/warmbly/internal/app/correlate"
 	"github.com/warmbly/warmbly/internal/app/orgrisk"
@@ -391,15 +408,37 @@ func main() {
 		PublicURL:    config.BackendPublicURL(),
 		ClientSecret: strings.TrimSpace(os.Getenv("PIPEDRIVE_OAUTH_CLIENT_SECRET")),
 	})
-	crmModes := crmmode.New(repository.NewCRMProviderRepository(primaryDB.Pool), integrationServiceC, hubspotService, pipedriveService)
+	twentyRepo := repository.NewCRMProviderRepository(primaryDB.Pool)
+	twentyCRMMode := twenty.NewCRMMode(twentyRepo, integrationServiceC)
+	twentyCRMMode.SetWebhookConfig(config.BackendPublicURL(), os.Getenv("AUTH_SECRET"))
+	crmModes := crmmode.New(twentyRepo, integrationServiceC, hubspotService, pipedriveService, twentyCRMMode)
+	integrationServiceC.SetTwentyPeoplePusher(twenty.PeoplePusher{Repo: twentyRepo, Connections: integrationServiceC})
 	webhookService.WireRecordSink(hubspotService.OnEvent)
 	webhookService.WireRecordSink(pipedriveService.OnEvent)
+	webhookService.WireRecordSink(twentyCRMMode.OnEvent)
 	advancedService.WireCRMOutbox(crmModes)
 	integrationServiceC.SetCRMModeCheck(crmModes.Mode)
 	go hubspotService.RunDrainer(ctx)
 	go hubspotService.RunPuller(ctx)
 	go pipedriveService.RunDrainer(ctx)
 	go pipedriveService.RunPuller(ctx)
+	twentyPuller := &twenty.Puller{Deps: twenty.PullDeps{
+		CRM:         twentyRepo,
+		Connections: integrationServiceC,
+		Holds:       campaignProgressRepo,
+		Suppress:    advancedRepo,
+		Realtime:    streamingPublisher,
+		Checkpoints: twentyRepo,
+	}}
+	twentyDrainer := &twenty.Drainer{
+		Repo:        twentyRepo,
+		CRM:         crmRepo,
+		Contacts:    contactRepo,
+		Connections: integrationServiceC,
+		Realtime:    streamingPublisher,
+	}
+	go twentyDrainer.RunDrainer(ctx)
+	go twentyPuller.RunPuller(ctx)
 	// Replies, bounces, opens and clicks teach verification what real mail
 	// showed about each address.
 	verificationEvidence := emailverifyapp.NewEvidence(repository.NewVerificationEvidenceRepository(primaryDB))

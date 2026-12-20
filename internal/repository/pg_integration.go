@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/warmbly/warmbly/internal/models"
@@ -56,6 +57,10 @@ type DispatchTarget struct {
 type IntegrationRepository interface {
 	// Connections
 	UpsertConnection(ctx context.Context, w *ConnectionWrite) error
+	// UpsertTwentyConnection commits the credential and its immutable target pin
+	// in one transaction. A rejected target never leaves a usable credential.
+	UpsertTwentyConnection(ctx context.Context, w *ConnectionWrite, workspaceID, origin string) error
+	DetachTwentyConnection(ctx context.Context, orgID, connectionID uuid.UUID) error
 	ListConnections(ctx context.Context, orgID uuid.UUID) ([]models.IntegrationConnection, error)
 	// WorkspacesByProvider counts the workspaces with a live connection to each
 	// provider: an instance-wide aggregate for popularity, carrying no org data.
@@ -174,6 +179,69 @@ const connectionPublicCols = `
 	COALESCE(config_capabilities, '{}'::jsonb), COALESCE(sync_direction, 'push')`
 
 func (r *integrationRepository) UpsertConnection(ctx context.Context, w *ConnectionWrite) error {
+	return r.upsertConnection(ctx, r.db, w)
+}
+
+// DetachTwentyConnection removes only the credential reference. The target
+// identity remains pinned so a later reconnect cannot silently select a new
+// workspace.
+func (r *integrationRepository) DetachTwentyConnection(ctx context.Context, orgID, connectionID uuid.UUID) error {
+	_, err := r.db.Exec(ctx, `UPDATE twenty_target_bindings SET connection_id = NULL, state = 'blocked', updated_at = NOW()
+		WHERE organization_id = $1 AND connection_id = $2`, orgID, connectionID)
+	return err
+}
+
+// UpsertTwentyConnection prevents a committed connection from getting ahead of
+// the target pin when immutable-target validation refuses the reconnect.
+func (r *integrationRepository) UpsertTwentyConnection(ctx context.Context, w *ConnectionWrite, workspaceID, origin string) error {
+	if w == nil || w.Conn == nil || w.Conn.Provider != models.IntegrationTwenty ||
+		w.Conn.OrganizationID == uuid.Nil || workspaceID == "" || origin == "" {
+		return errors.New("incomplete Twenty connection")
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var orgID uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, w.Conn.OrganizationID).Scan(&orgID); err != nil {
+		return err
+	}
+	if err := r.upsertConnection(ctx, tx, w); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(ctx, `SELECT id FROM integration_connections
+		WHERE organization_id = $1 AND provider = $2 AND label = $3`,
+		w.Conn.OrganizationID, string(w.Conn.Provider), w.Conn.Label).Scan(&w.Conn.ID); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO twenty_target_bindings
+			(organization_id, connection_id, origin, workspace_identity, generation, state)
+		VALUES ($1, $2, $3, $4, 1, 'pending_verification')
+		ON CONFLICT (organization_id) DO UPDATE SET
+			connection_id = EXCLUDED.connection_id,
+			generation = twenty_target_bindings.generation + 1,
+			state = 'pending_verification', updated_at = NOW()
+		WHERE twenty_target_bindings.workspace_identity = EXCLUDED.workspace_identity
+		  AND twenty_target_bindings.origin = EXCLUDED.origin
+		  AND (twenty_target_bindings.connection_id IS NULL OR twenty_target_bindings.connection_id = EXCLUDED.connection_id)`,
+		w.Conn.OrganizationID, w.Conn.ID, origin, workspaceID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("Twenty target identity cannot change")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *integrationRepository) upsertConnection(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, w *ConnectionWrite) error {
 	c := w.Conn
 	if c.ID == uuid.Nil {
 		c.ID = uuid.New()
@@ -193,7 +261,7 @@ func (r *integrationRepository) UpsertConnection(ctx context.Context, w *Connect
 		c.Health = string(models.IntegrationHealthUnknown)
 	}
 
-	_, err := r.db.Exec(ctx, `
+	_, err := db.Exec(ctx, `
 		INSERT INTO integration_connections (
 			id, organization_id, provider, label, status, auth_method,
 			inbound_secret, config_encrypted, display_fields,

@@ -42,6 +42,7 @@ export const ACTION_LABELS: Record<string, string> = {
     "discord.notify": "Send a Discord message",
     "hubspot.upsert_contact": "Create / update HubSpot contact",
     "pipedrive.upsert_person": "Create / update Pipedrive person",
+    "twenty.upsert_person": "Create or update Twenty person",
     "salesforce.upsert_contact": "Create / update Salesforce record",
     "close.upsert_lead": "Create / update Close lead",
     "webhook.ping": "Send a webhook",

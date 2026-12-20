@@ -75,9 +75,12 @@ func (s *service) ConnectionConfig(ctx context.Context, orgID, connID uuid.UUID)
 // MergeConnectionConfig overlays keys onto an org-owned connection's sealed
 // config; an empty string value removes the key.
 func (s *service) MergeConnectionConfig(ctx context.Context, orgID, connID uuid.UUID, patch map[string]any) error {
-	cfg, _, err := s.ConnectionConfig(ctx, orgID, connID)
+	cfg, conn, err := s.ConnectionConfig(ctx, orgID, connID)
 	if err != nil {
 		return err
+	}
+	if conn.Provider == models.IntegrationTwenty {
+		return errors.New("reconnect Twenty to change its credentials")
 	}
 	for k, v := range patch {
 		if str, ok := v.(string); ok && strings.TrimSpace(str) == "" {

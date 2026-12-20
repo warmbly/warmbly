@@ -1,8 +1,8 @@
-// A workspace runs one CRM: Warmbly's own, or a connected one (HubSpot or
-// Pipedrive). In provider mode deals, tasks, notes and pipelines are the
-// provider's records, mirrored locally and written through on every change.
+// A workspace runs one CRM: Warmbly's own, or a connected one (HubSpot,
+// Pipedrive, or the diagnostic-only Twenty connection). Twenty is represented
+// on the wire but is not an active write-through CRM in the current dashboard.
 
-export type CRMProviderName = "native" | "hubspot" | "pipedrive";
+export type CRMProviderName = "native" | "hubspot" | "pipedrive" | "twenty";
 
 // Where a record lives outside Warmbly. Set on deals, tasks, notes and
 // pipelines read in provider mode.

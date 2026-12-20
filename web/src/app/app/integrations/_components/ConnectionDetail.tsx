@@ -54,6 +54,7 @@ import { cn } from "@/lib/utils";
 
 import { IntegrationDialog, SectionTitle } from "./IntegrationDialog";
 import FieldMapEditor from "./FieldMapEditor";
+import ProviderGlyph from "./ProviderGlyph";
 import InboundUrlDialog from "./InboundUrlDialog";
 import { SlackStatusBanner, SlackTabBar, SlackTabContent, type SlackTab } from "./SlackPanel";
 import StatusPill, { HealthDot } from "./StatusPill";
@@ -281,7 +282,23 @@ export default function ConnectionDetail({
                         </div>
                     )}
 
-                    {crmObject && !crmHome && conn.provider !== "salesforce" && (
+                    {conn.provider === "twenty" && (
+                        <div className="px-5 py-4">
+                            <Link
+                                to="/app/integrations/twenty"
+                                onClick={onClose}
+                                className={homeLinkClass}
+                            >
+                                <HomeLinkBody
+                                    icon={<ProviderGlyph provider="twenty" name="Twenty" size={7} />}
+                                    title="Twenty People sync"
+                                    body="Review the verified workspace, People sync health, and the objects that remain unavailable."
+                                />
+                            </Link>
+                        </div>
+                    )}
+
+                    {crmObject && !crmHome && conn.provider !== "salesforce" && conn.provider !== "twenty" && (
                         <div className="px-5 py-4 space-y-3">
                             <SectionTitle description={`What each ${crmObject.label?.toLowerCase() || "record"} gets when Warmbly sends it.`}>
                                 Field mapping

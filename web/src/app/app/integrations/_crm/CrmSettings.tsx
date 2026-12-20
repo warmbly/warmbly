@@ -125,6 +125,10 @@ export default function CrmSettings({
     }
 
     async function reconnect() {
+        if (crm.id === "twenty") {
+            toast("Use Integrations → Twenty → Connect to replace your API key.");
+            return;
+        }
         if (settings.connection_id && settings.account) {
             await oauth.reconnect(settings.connection_id);
             return;

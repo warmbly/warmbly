@@ -5,11 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/warmbly/warmbly/internal/app/fleetjoin"
-	"github.com/warmbly/warmbly/internal/app/fleetmetrics"
-	"github.com/warmbly/warmbly/internal/app/fleetscale"
-	"github.com/warmbly/warmbly/internal/app/leadreview"
-	"github.com/warmbly/warmbly/internal/app/mailpush"
 	"log"
 	"net"
 	"net/http"
@@ -20,6 +15,13 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/warmbly/warmbly/internal/app/fleetjoin"
+	"github.com/warmbly/warmbly/internal/app/fleetmetrics"
+	"github.com/warmbly/warmbly/internal/app/fleetscale"
+	"github.com/warmbly/warmbly/internal/app/leadreview"
+	"github.com/warmbly/warmbly/internal/app/mailpush"
+	"github.com/warmbly/warmbly/internal/app/twenty"
 
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -237,6 +239,7 @@ func main() {
 	var toolMigrations toolmigrate.API
 	var hubspotService *hubspot.Service
 	var pipedriveService *pipedrive.Service
+	var twentyCRMMode *twenty.CRMMode
 	var crmModes *crmmode.Registry
 	var delegationService *delegation.Service
 	var vendorConnService *vendorconn.Service
@@ -2004,6 +2007,7 @@ func main() {
 			Importer:     contactService,
 		})
 		integrationServiceForHandler.SetCredentialCheck(models.IntegrationCompanyEnrich, companyEnrichServiceForHandler.CredentialCheck)
+		integrationServiceForHandler.SetCredentialCheck(models.IntegrationTwenty, twenty.VerifyConnection)
 
 		apolloServiceForHandler = apollo.NewService(apollo.Deps{
 			Repo:         repository.NewApolloRepository(primaryDB.Pool),
@@ -2849,13 +2853,20 @@ func main() {
 			PublicURL:    config.BackendPublicURL(),
 			ClientSecret: strings.TrimSpace(os.Getenv("PIPEDRIVE_OAUTH_CLIENT_SECRET")),
 		})
-		crmModes = crmmode.New(repository.NewCRMProviderRepository(primaryDB.Pool), integrationServiceForHandler,
-			hubspotService, pipedriveService)
+		twentyRepo := repository.NewCRMProviderRepository(primaryDB.Pool)
+		twentyCRMMode = twenty.NewCRMMode(twentyRepo, integrationServiceForHandler)
+		twentyCRMMode.SetImportDeps(contactRepostory, twentyImporter(contactImportService), advancedRepository)
+		twentyCRMMode.SetWebhookConfig(config.BackendPublicURL(), os.Getenv("AUTH_SECRET"))
+		crmModes = crmmode.New(twentyRepo, integrationServiceForHandler,
+			hubspotService, pipedriveService, twentyCRMMode)
+		integrationServiceForHandler.SetTwentyPeoplePusher(twenty.PeoplePusher{Repo: twentyRepo, Connections: integrationServiceForHandler})
 		crmService.AddExternal(hubspotService)
 		crmService.AddExternal(pipedriveService)
+		crmService.AddExternal(twenty.NewCRMExternal(twentyRepo, integrationServiceForHandler))
 		integrationServiceForHandler.SetCRMModeCheck(crmModes.Mode)
 		webhookServiceForHandler.WireRecordSink(hubspotService.OnEvent)
 		webhookServiceForHandler.WireRecordSink(pipedriveService.OnEvent)
+		webhookServiceForHandler.WireRecordSink(twentyCRMMode.OnEvent)
 
 		autoReplies := inboxagent.Delivery{
 			Queue: repository.AutomaticReplies{DB: primaryDB.Pool}, Orgs: organizationRepoForHandler,
@@ -3138,6 +3149,7 @@ func main() {
 		CRMService: crmService,
 		HubSpot:    hubspotService,
 		Pipedrive:  pipedriveService,
+		Twenty:     twentyCRMMode,
 		CRMModes:   crmModes,
 
 		// Teams
@@ -3385,6 +3397,13 @@ func main() {
 // hubspotImporter keeps a missing import service a nil interface rather than
 // a typed nil, so HubSpot list import reports itself unavailable.
 func hubspotImporter(s *contactimport.Service) hubspot.Importer {
+	if s == nil {
+		return nil
+	}
+	return s
+}
+
+func twentyImporter(s *contactimport.Service) twenty.Importer {
 	if s == nil {
 		return nil
 	}

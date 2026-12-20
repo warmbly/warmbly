@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import type { CRMExternalRef } from "@/lib/api/models/app/crm/CRMProvider";
 import { HubSpotMark } from "./HubSpot";
 
-export type ExternalCrm = "hubspot" | "pipedrive";
+export type ExternalCrm = "hubspot" | "pipedrive" | "twenty";
 
 export interface CrmInfo {
     id: ExternalCrm;
@@ -103,10 +103,41 @@ export const CRM_INFO: Record<ExternalCrm, CrmInfo> = {
         },
         wonLostAreStages: false,
     },
+    twenty: {
+        id: "twenty",
+        name: "Twenty",
+        settingsPath: "/app/integrations/twenty",
+        tint: "bg-slate-100",
+        tintText: "text-slate-700",
+        hoverText: "hover:text-slate-900",
+        hoverBg: "hover:bg-slate-100",
+        border: "border-slate-300",
+        words: {
+            contact: "person",
+            contacts: "people",
+            company: "company",
+            owner: "workspace member",
+            owners: "workspace members",
+            task: "task",
+            tasks: "tasks",
+            list: "view",
+            lists: "views",
+            property: "field",
+            properties: "fields",
+            lifecycle: "Stage",
+            lifecycles: "stages",
+            leadStatus: null,
+            amount: "Amount",
+            closeDate: "Close date",
+        },
+        wonLostAreStages: false,
+    },
 };
 
 export function crmInfo(provider?: string | null): CrmInfo {
-    return provider === "pipedrive" ? CRM_INFO.pipedrive : CRM_INFO.hubspot;
+    if (provider === "pipedrive") return CRM_INFO.pipedrive;
+    if (provider === "twenty") return CRM_INFO.twenty;
+    return CRM_INFO.hubspot;
 }
 
 // Pipedrive's monogram: the white "P" on its green tile.
@@ -125,10 +156,23 @@ export function PipedriveMark({ className, title = "Pipedrive" }: { className?: 
     );
 }
 
+export function TwentyMark({ className, title = "Twenty" }: { className?: string; title?: string }) {
+    return (
+        <svg viewBox="0 0 24 24" role="img" aria-label={title} className={cn("w-3.5 h-3.5 shrink-0", className)}>
+            <title>{title}</title>
+            <rect width="24" height="24" rx="5" fill="#0f172a" />
+            <text x="12" y="16" textAnchor="middle" fill="#fff" fontSize="11" fontWeight="700" fontFamily="system-ui, sans-serif">
+                20
+            </text>
+        </svg>
+    );
+}
+
 // The connected CRM's logo.
 export function CrmMark({ provider, className, title }: { provider?: string | null; className?: string; title?: string }) {
     const info = crmInfo(provider);
     if (info.id === "pipedrive") return <PipedriveMark className={className} title={title ?? info.name} />;
+    if (info.id === "twenty") return <TwentyMark className={className} title={title ?? info.name} />;
     return <HubSpotMark className={className} title={title ?? info.name} />;
 }
 

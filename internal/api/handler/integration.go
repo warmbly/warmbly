@@ -407,6 +407,10 @@ func automationWriteFailure(c *gin.Context, err error) {
 		errx.JSON(c, errx.NewWithIdentifier(errx.BadRequest, "action_provider_mismatch", err.Error()))
 		return
 	}
+	if errors.Is(err, integration.ErrTwentyWritesUnavailable) {
+		errx.JSON(c, errx.New(errx.BadRequest, err.Error()))
+		return
+	}
 	integrationFailure(c, err)
 }
 

@@ -43,6 +43,19 @@ const DEFAULT_CONFIGS: Record<ExternalCrm, CRMProviderConfig> = {
         field_map: { first_name: "first_name", last_name: "last_name", company: "org_name", phone: "phone" },
         field_direction: {},
     },
+    twenty: {
+        activity: { sent: false, replies: false, bounces: false, unsubscribes: false, meetings: false, opens: false, clicks: false },
+        create_contacts: true,
+        create_companies: false,
+        write_properties: true,
+        positive_reply: { lead_status: "", lifecycle_stage: "", create_deal: false },
+        exit_rules: { deal_created: false, lifecycle_stages: [], opted_out: false },
+        guards: { skip_lifecycle_stages: [], skip_open_deals: false, skip_other_owners: false, skip_opted_out: true },
+        deal_pipelines: [],
+        display_properties: [],
+        field_map: { first_name: "firstName", last_name: "lastName", phone: "primaryPhoneNumber" },
+        field_direction: {},
+    },
 };
 
 export function defaultConfig(provider: ExternalCrm): CRMProviderConfig {

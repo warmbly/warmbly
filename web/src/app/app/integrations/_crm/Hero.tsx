@@ -1,6 +1,6 @@
-// A CRM before it is connected: what HubSpot or Pipedrive mode does, and one button.
+// A CRM before it is connected: what HubSpot, Pipedrive or Twenty mode does, and one button.
 
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import {
     ArrowLeftIcon,
@@ -77,15 +77,52 @@ const HUBSPOT_POINTS = [
     },
 ];
 
+const TWENTY_POINTS = [
+    {
+        icon: MailCheckIcon,
+        title: "Native Twenty email and calendar ownership",
+        body: "Twenty's own integrations keep email and calendar history clean without duplicate synthetic notes.",
+    },
+    {
+        icon: BriefcaseIcon,
+        title: "Opportunities, tasks and notes live in Twenty",
+        body: "Create or edit them in Warmbly and changes write through to Twenty; HMAC webhooks and 5-minute pulls keep both sides in sync.",
+    },
+    {
+        icon: UserRoundIcon,
+        title: "GET-first People reconciliation",
+        body: "Exact primary-email matching, durable operation ledgers, and atomic checkpointed pulls prevent duplicate contacts.",
+    },
+    {
+        icon: OctagonPauseIcon,
+        title: "Campaigns stop when an opportunity opens",
+        body: "Positive replies can open Twenty opportunities, and new deals or opt-outs pause active outreach automatically.",
+    },
+    {
+        icon: ListPlusIcon,
+        title: "Import from Twenty People views",
+        body: "Pull All People or any saved Twenty People view into Warmbly with suppression and open-deal guards.",
+    },
+];
+
 export default function Hero() {
+    const navigate = useNavigate();
     const crm = usePageCrm();
-    const POINTS = crm.id === "pipedrive" ? PIPEDRIVE_POINTS : HUBSPOT_POINTS;
-    const { connect, busy } = useCrmOAuth();
+    const POINTS = crm.id === "pipedrive" ? PIPEDRIVE_POINTS : crm.id === "twenty" ? TWENTY_POINTS : HUBSPOT_POINTS;
+    const { connect: oauthConnect, busy } = useCrmOAuth();
     const catalog = useIntegrationCatalog();
     const entry = catalog.data?.catalog.find((e) => e.provider === crm.id);
     const canManage = usePermission("MANAGE_SETTINGS");
     const notConfigured = !!entry && !entry.configured;
     const blocked = busy || notConfigured || !canManage;
+
+    function connect() {
+        if (crm.id === "twenty") {
+            void navigate({ to: "/app/integrations/$", params: { _splat: "twenty" }, search: { connect: "1" } });
+            return;
+        }
+        void oauthConnect();
+    }
 
     return (
         <motion.div
@@ -138,7 +175,7 @@ export default function Hero() {
             <div className="mt-7 flex flex-wrap items-center gap-3">
                 <button
                     type="button"
-                    onClick={() => void connect()}
+                    onClick={connect}
                     disabled={blocked}
                     className="h-8 px-3.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12.5px] font-medium inline-flex items-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >

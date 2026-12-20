@@ -70,7 +70,7 @@ import {
 } from "./_components/store/model";
 
 // Providers with their own home page instead of the generic drawers.
-const CRM_HOMES = new Set<string>(["hubspot", "pipedrive"]);
+const DEDICATED_HOMES = new Set<string>(["hubspot", "pipedrive", "twenty"]);
 
 type Route =
     | { kind: "home" }
@@ -208,10 +208,10 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
         navigate(hrefTarget(path));
     }
 
-    // HubSpot and Pipedrive have their own home (connect, CRM setup and
-    // settings), so every way into them leads there, not to the generic drawers.
+    // Dedicated provider pages own connection setup and status instead of the
+    // generic drawer. Twenty's page owns its People sync boundary.
     function manage(c: IntegrationConnection) {
-        if (CRM_HOMES.has(c.provider)) go(`${STORE_BASE}/${c.provider}`);
+        if (DEDICATED_HOMES.has(c.provider)) go(`${STORE_BASE}/${c.provider}`);
         else setManageTarget(c);
     }
 
@@ -225,7 +225,7 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
             openItem(item);
             return;
         }
-        if (CRM_HOMES.has(item.entry.provider)) {
+        if (DEDICATED_HOMES.has(item.entry.provider)) {
             go(`${STORE_BASE}/${item.entry.provider}`);
             return;
         }
@@ -540,7 +540,7 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
                                 navigate({ to: "/app/integrations/apollo/$id", params: { id: conn.id } });
                             } else if (conn.inbound_webhook_url) {
                                 setInboundUrl({ provider: conn.provider, url: conn.inbound_webhook_url });
-                            } else if (CRM_HOMES.has(conn.provider)) {
+                            } else if (DEDICATED_HOMES.has(conn.provider)) {
                                 go(`${STORE_BASE}/${conn.provider}`);
                             } else if (conn.provider === "salesforce") {
                                 // Setup continues on the Salesforce page: rules, mapping, imports.

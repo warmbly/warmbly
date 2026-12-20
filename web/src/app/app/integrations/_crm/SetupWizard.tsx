@@ -114,6 +114,12 @@ const CHANGES: Record<ExternalCrm, string[]> = {
         "Campaigns stop for a person when a deal opens or they are labeled a customer in Pipedrive.",
         "People can be imported straight from saved Pipedrive filters.",
     ],
+    twenty: [
+        "People sync uses GET-first reconciliation, exact primary-email matching, and resumable paged pulls.",
+        "Email and calendar activity remain owned by Twenty's native integrations.",
+        "Explicit People pushes and the twenty.upsert_person automation action update only changed mapped fields.",
+        "A blocked or disconnected target refuses writes instead of falling back to Warmbly's native CRM.",
+    ],
 };
 
 const paneVariants = {
@@ -139,8 +145,11 @@ export default function SetupWizard({
     const oauth = useCrmOAuth();
 
     const switched = settings.provider === crm.id;
-    // Another connected CRM the workspace runs on now, which the switch replaces.
-    const replacing = settings.provider !== "native" && settings.provider !== crm.id ? CRM_INFO[settings.provider] : null;
+    // Another supported write-through CRM the workspace runs on now.
+    const replacing =
+        settings.provider !== "native" && settings.provider !== crm.id && (settings.provider === "hubspot" || settings.provider === "pipedrive")
+            ? CRM_INFO[settings.provider]
+            : null;
     const [connectionId, setConnectionId] = React.useState(
         () => settings.connection_id ?? (connections.find((c) => c.status === "connected") ?? connections[0])?.id ?? "",
     );

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
+	"github.com/warmbly/warmbly/internal/app/twenty"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/tmplfuncs"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -24,6 +25,17 @@ var errReauthRequired = errors.New("reauth required")
 
 // ErrActionProviderMismatch means the action does not run on the connection's provider.
 var ErrActionProviderMismatch = errors.New("this action does not run on the selected integration")
+
+// ErrTwentyWritesUnavailable means a Twenty mutation was requested without the
+// typed People writer or for an unsupported object.
+var ErrTwentyWritesUnavailable = errors.New("Twenty contact writes are not available for this connection")
+
+func checkConnectionAction(provider models.IntegrationProvider, action models.IntegrationAction) error {
+	if !models.ProviderSupportsAction(provider, action) {
+		return ErrActionProviderMismatch
+	}
+	return nil
+}
 
 // Dispatch fans a platform event out to every matching event subscription.
 // Targets are resolved synchronously (cheap, indexed) but the provider calls
@@ -188,7 +200,7 @@ func dispatchOutcome(err error) repository.ArchiveOutcome {
 func (s *service) recordActionHealth(ctx context.Context, sub models.IntegrationEventSubscription, err error) {
 	if err != nil {
 		// Don't clobber a reauth_required status the token path already set.
-		if !errors.Is(err, errReauthRequired) {
+		if !errors.Is(err, errReauthRequired) && !errors.Is(err, ErrTwentyWritesUnavailable) {
 			_ = s.repo.SetConnectionStatus(ctx, sub.ConnectionID, models.IntegrationStatusConnected, models.IntegrationHealthDegraded, truncate(err.Error(), 480))
 		}
 		log.Warn().Err(err).Str("action", string(sub.Action)).Str("connection", sub.ConnectionID.String()).Msg("integration action failed")
@@ -203,8 +215,8 @@ func (s *service) recordActionHealth(ctx context.Context, sub models.Integration
 func (s *service) execAction(ctx context.Context, target repository.DispatchTarget, data map[string]any) error {
 	sub := target.Subscription
 	// A connection's credentials only ever reach its own provider.
-	if !models.ProviderSupportsAction(target.Secrets.Conn.Provider, sub.Action) {
-		return ErrActionProviderMismatch
+	if err := checkConnectionAction(target.Secrets.Conn.Provider, sub.Action); err != nil {
+		return err
 	}
 	secretCfg, err := s.openConfig(ctx, &target.Secrets)
 	if err != nil {
@@ -271,6 +283,17 @@ func (s *service) execAction(ctx context.Context, target repository.DispatchTarg
 		}
 		props := s.crmProps(ctx, sub, models.IntegrationHubSpot, data, autoCfg)
 		return hubspotUpsertContact(ctx, token, contactEmail(data), props, msg.plainText())
+
+	case models.IntegrationActionTwentyUpsert:
+		if s.twentyPeople == nil {
+			return ErrTwentyWritesUnavailable
+		}
+		contact, err := twenty.ContactProjectionFromEvent(data)
+		if err != nil {
+			return err
+		}
+		_, err = s.twentyPeople.PushContact(ctx, sub.OrganizationID, sub.ConnectionID, contact)
+		return err
 
 	case models.IntegrationActionPipedriveUpsert:
 		// In Pipedrive mode people are created and kept current by the sync.

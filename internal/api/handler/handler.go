@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"net/http"
+
 	"github.com/warmbly/warmbly/internal/app/admin"
 	"github.com/warmbly/warmbly/internal/app/admindevice"
 	"github.com/warmbly/warmbly/internal/app/adminoutreach"
@@ -100,6 +102,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/token"
 	"github.com/warmbly/warmbly/internal/app/toolmigrate"
 	"github.com/warmbly/warmbly/internal/app/trial"
+	"github.com/warmbly/warmbly/internal/app/twenty"
 	"github.com/warmbly/warmbly/internal/app/twofa"
 	"github.com/warmbly/warmbly/internal/app/tz"
 	"github.com/warmbly/warmbly/internal/app/unibox"
@@ -116,7 +119,6 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/eventbus"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
-	"net/http"
 
 	"github.com/warmbly/warmbly/internal/infrastructure/encryptedkeys"
 	"github.com/warmbly/warmbly/internal/infrastructure/kms"
@@ -377,6 +379,8 @@ type Handler struct {
 	HubSpot *hubspot.Service
 	// Pipedrive runs a workspace's CRM on Pipedrive when it chooses so.
 	Pipedrive *pipedrive.Service
+	// Twenty runs a workspace's CRM on self-hosted Twenty when selected.
+	Twenty *twenty.CRMMode
 	// CRMModes routes the CRM mode endpoints to the CRM a workspace runs on.
 	CRMModes *crmmode.Registry
 

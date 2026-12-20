@@ -18,6 +18,7 @@ const (
 	IntegrationHubSpot    IntegrationProvider = "hubspot"
 	IntegrationSalesforce IntegrationProvider = "salesforce"
 	IntegrationPipedrive  IntegrationProvider = "pipedrive"
+	IntegrationTwenty     IntegrationProvider = "twenty"
 	IntegrationClose      IntegrationProvider = "close"
 
 	// Automation
@@ -63,6 +64,7 @@ var AllIntegrationProviders = []IntegrationProvider{
 	IntegrationHubSpot,
 	IntegrationSalesforce,
 	IntegrationPipedrive,
+	IntegrationTwenty,
 	IntegrationClose,
 	IntegrationZapier,
 	IntegrationMake,
@@ -319,6 +321,7 @@ const (
 	IntegrationActionDiscordNotify      IntegrationAction = "discord.notify"
 	IntegrationActionHubSpotUpsert      IntegrationAction = "hubspot.upsert_contact"
 	IntegrationActionPipedriveUpsert    IntegrationAction = "pipedrive.upsert_person"
+	IntegrationActionTwentyUpsert       IntegrationAction = "twenty.upsert_person"
 	IntegrationActionSalesforceUpsert   IntegrationAction = "salesforce.upsert_contact"
 	IntegrationActionCloseUpsert        IntegrationAction = "close.upsert_lead"
 	IntegrationActionGenericWebhookPing IntegrationAction = "webhook.ping"
