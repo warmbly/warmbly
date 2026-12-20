@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_warmup_tasks_dispatch_started;
