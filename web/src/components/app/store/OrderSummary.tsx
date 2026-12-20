@@ -10,7 +10,7 @@ import RollingNumber from "@/components/ui/RollingNumber";
 import type { QuoteLine, StoreStatus } from "@/lib/api/models/app/store/Store";
 import { domainMailboxes, effectiveProvider, mailboxCount, type Cart, type PriceBook } from "@/lib/buy/cart";
 import { autoReloadLine, shortfallLine, type PayStep } from "@/lib/buy/checkout";
-import { fmtMicros, fmtMonthly, fmtYearly } from "@/lib/buy/money";
+import { fmtMicros, fmtMicrosShort, fmtMonthly, fmtYearly } from "@/lib/buy/money";
 import { fmtUsd, fmtUsdTrim, topUpCharge } from "@/lib/money";
 import { EASE, PRESS_SPRING } from "@/lib/buy/motion";
 import { checkPhone, PHONE_EXAMPLE, REGISTRANT_LABELS, registrantProblems, type RegistrantField } from "@/lib/buy/registrant";
@@ -144,12 +144,35 @@ export function SummarySheet(props: Props) {
                     {!open && checkout.metered && boxes > 0 && !!increase && (
                         <p className="mt-1.5 text-[11.5px] text-slate-600 leading-snug">+{fmtMonthly(increase)} per mailbox after the first year.</p>
                     )}
+                    {!open && !checkout.blocker && <RenewalPayment checkout={checkout} status={props.status} compact />}
                     {!open && checkout.blocker && (
                         <p className="mt-1.5 text-[11px] text-slate-500 leading-snug">{checkout.checklist.find((c) => !c.done)?.label ?? checkout.blocker}</p>
                     )}
                 </div>
             </section>
         </>
+    );
+}
+
+function RenewalPayment({ checkout, status, compact }: Pick<Props, "checkout" | "status"> & { compact?: boolean }) {
+    const terms = status.mailbox_renewal_without_auto_reload;
+    const { view, value } = checkout.autoReload;
+    if (!terms || !checkout.metered || !checkout.canPay || checkout.monthly <= 0 || view?.kind === "on" || (view?.kind === "offer" && value)) return null;
+    const minimum = fmtMicrosShort(terms.min_card_charge_micros);
+    if (compact) {
+        return (
+            <p className="pt-1 text-[11.5px] text-slate-600 leading-snug">
+                Mailboxes billed {terms.lead_days} days ahead. {checkout.card || checkout.short ? "Saved card covers shortfalls" : "Add a card to cover shortfalls"} ({minimum} minimum).
+            </p>
+        );
+    }
+    return (
+        <p className="pt-1 text-[11.5px] text-slate-600 leading-snug">
+            With auto top-up off, we bill mailboxes together {terms.lead_days} days before your billing day.{" "}
+            {checkout.card || checkout.short
+                ? `We charge your saved card for any shortfall (${minimum} minimum). Extra funds stay on your balance.`
+                : `Add a card in Billing to cover any shortfall automatically (${minimum} minimum).`}
+        </p>
     );
 }
 
@@ -248,6 +271,7 @@ function SummaryBody({ cart, status, prices, checkout }: Props) {
                                 ) : checkout.autoReload.view?.kind === "on" ? (
                                     <p className="text-[11px] text-slate-500 leading-snug">{autoReloadLine(checkout.autoReload.view)}</p>
                                 ) : null}
+                                <RenewalPayment checkout={checkout} status={status} />
                             </>
                         ) : (
                             <p className="text-[11.5px] text-slate-500 leading-snug">Nothing is charged to this workspace. This instance&apos;s operator covers purchases.</p>

@@ -58,6 +58,8 @@ type Status struct {
 	StripePublishableKey string `json:"stripe_publishable_key,omitempty"`
 	// MinCardChargeMicros is the least a store charge puts on the card.
 	MinCardChargeMicros int64 `json:"min_card_charge_micros"`
+	// MailboxRenewalWithoutAutoReload applies when the buyer leaves automatic top-ups off.
+	MailboxRenewalWithoutAutoReload *MailboxRenewalTerms `json:"mailbox_renewal_without_auto_reload,omitempty"`
 	// BillingDay is the day of the month mailboxes are billed (1-28); nil before the first mailbox.
 	BillingDay *int `json:"billing_day"`
 	// NextBundle is the next monthly mailbox charge; nil when nothing is due.
@@ -73,6 +75,11 @@ const (
 	ReasonNotConfigured  = "not_configured"
 	ReasonPartnerManaged = "partner_managed"
 )
+
+type MailboxRenewalTerms struct {
+	LeadDays            int   `json:"lead_days"`
+	MinCardChargeMicros int64 `json:"min_card_charge_micros"`
+}
 
 // NextBundle is the next mailbox charge: on charge_on, for mailboxes, of amount_micros.
 type NextBundle struct {

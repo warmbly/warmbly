@@ -102,7 +102,7 @@ func (s *Service) PaymentFor(ctx context.Context, orgID uuid.UUID, due, addMonth
 
 // Collect tops the balance up from the card for what it does not cover, keyed by key, before a debit of due.
 func (s *Service) Collect(ctx context.Context, orgID uuid.UUID, due int64, key, description string, offSession bool) error {
-	return s.collect(ctx, orgID, due, key, description, offSession)
+	return s.collect(ctx, orgID, due, key, description, chargeOptions{offSession: offSession})
 }
 
 // NotifyBilling tells whoever manages billing.

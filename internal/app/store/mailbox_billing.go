@@ -161,15 +161,18 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 		return errors.Join(append(errs, err)...)
 	}
 	s.syncAutoReload(ctx, orgID)
-	s.reloadBeforeBundle(ctx, orgID, acct)
-	run := !acct.NextBillAnchor.Add(-lead).After(now)
+	remaining := acct.NextBillAnchor.Sub(now)
+	run := remaining <= lead
 	next := anchorAfter(acct.BillDay, *acct.NextBillAnchor)
 	var rows []models.StoreMailbox
 	// Seats due before seatsDue, and unpaid ones last tried before retryBefore, join the charge.
 	seatsDue, retryBefore := next.Add(lead), farFuture
-	if run {
-		rows, err = s.Repo.MailboxesDue(ctx, orgID, next.Add(lead), now)
-	} else {
+	if run || s.prepareBundle(ctx, acct, remaining, lead) {
+		rows, err = s.Repo.MailboxesDue(ctx, orgID, seatsDue, now)
+		// Social accounts alone keep their usual billing date.
+		run = run || len(rows) > 0
+	}
+	if !run && err == nil {
 		before := now.Add(-20 * time.Hour)
 		if retryNow {
 			before = now
@@ -244,7 +247,7 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 }
 
 // nextBundle is what the workspace's next billing run will charge, from what is known now.
-func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount) *NextBundle {
+func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount, autoReload bool) *NextBundle {
 	if acct.NextBillAnchor == nil || acct.BillDay == 0 {
 		return nil
 	}
@@ -260,6 +263,9 @@ func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount) *Ne
 	}
 	if len(rows) == 0 && seats.Count == 0 {
 		return nil
+	}
+	if len(rows) > 0 && s.metered() && !autoReload {
+		lead = mailboxRenewalTerms(s.retail(ctx)).lead()
 	}
 	out := &NextBundle{ChargeOn: acct.NextBillAnchor.Add(-lead), Mailboxes: len(rows), SocialSeats: seats.Count, AmountMicros: seats.Micros}
 	if out.ChargeOn.Before(s.now()) {
@@ -322,7 +328,7 @@ func (s *Service) chargeBatch(ctx context.Context, orgID uuid.UUID, key string) 
 				return s.finishBatch(ctx, orgID, key, rows)
 			}
 			reason := batchReason(rows, seats)
-			err := s.collect(ctx, orgID, total, key, reason, true)
+			err := s.collect(ctx, orgID, total, key, reason, chargeOptions{offSession: true, bundle: true, mailboxRenewal: boxes > 0})
 			if err == nil {
 				_, err = s.Credits.ChargeAmount(ctx, orgID, micro(total), reason, key)
 			}

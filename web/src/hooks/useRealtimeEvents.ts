@@ -150,7 +150,7 @@ export function useRealtimeEvents() {
         if (event === 'SOCIAL_CONNECTION_UPDATED') {
           const sessionId = getString('session_id') ?? getString('id')
           invalidate(sessionId ? [['social', 'connections', sessionId]] : [['social', 'connections']])
-          if (getString('status') === 'succeeded') invalidate([['social', 'accounts'], ['social', 'status']])
+          if (getString('status') === 'succeeded') invalidate([['social', 'accounts'], ['social', 'status'], ['store', 'status']])
           return
         }
         if (event === 'SOCIAL_LINK_UPDATED') {
@@ -178,6 +178,7 @@ export function useRealtimeEvents() {
         }
         const accountId = getString('account_id') ?? getString('id')
         invalidate([['social', 'accounts', 'list'], ['social', 'status']])
+        if (event === 'SOCIAL_ACCOUNT_UPDATED') accountRefresh.add([['store', 'status']])
         if (accountId) invalidate([['social', 'accounts', accountId]])
         return
       }
@@ -202,6 +203,7 @@ export function useRealtimeEvents() {
         const domainId = getString('domain_id')
         const accountId = getString('email_account_id')
         invalidate([['store', 'mailboxes'], ['store', 'orders'], ['emails', 'list']])
+        accountRefresh.add([['store', 'status']])
         if (domainId) invalidate([['store', 'domains', domainId]])
         if (accountId) invalidate([['emails', accountId]])
         return
@@ -661,9 +663,9 @@ export function useRealtimeEvents() {
           // Purchased domains and mailboxes: an order placed, auto-renew or forwarding changed, a renewal, a cancellation.
           store_order: [['store', 'orders'], ['store', 'status']],
           store_domain: [['store', 'domains'], ['sending-domains']],
-          store_mailbox: [['store', 'mailboxes'], ['emails']],
+          store_mailbox: [['store', 'mailboxes'], ['store', 'status'], ['emails']],
           // Social accounts connected, changed or removed, the GraphKit link, and saved LinkedIn lead searches.
-          social_account: [['social', 'accounts'], ['social', 'status']],
+          social_account: [['social', 'accounts'], ['social', 'status'], ['store', 'status']],
           social_link: [['social']],
           linkedin_saved_search: [['social', 'saved-searches']],
           api_key: [['api-keys']],

@@ -349,7 +349,10 @@ export function useCancelStoreMailbox() {
     return useMutation({
         mutationFn: (id: string) => cancelStoreMailbox(id),
         onSuccess: (m) => replaceMailbox(qc, m),
-        onSettled: () => void qc.invalidateQueries({ queryKey: [...STORE_KEY, "mailboxes"] }),
+        onSettled: () => {
+            void qc.invalidateQueries({ queryKey: [...STORE_KEY, "mailboxes"] });
+            void qc.invalidateQueries({ queryKey: storeStatusQuery.queryKey });
+        },
     });
 }
 
@@ -410,7 +413,10 @@ export function useResumeStoreMailbox() {
     return useMutation({
         mutationFn: (id: string) => resumeStoreMailbox(id),
         onSuccess: (m) => replaceMailbox(qc, m),
-        onSettled: () => void qc.invalidateQueries({ queryKey: [...STORE_KEY, "mailboxes"] }),
+        onSettled: () => {
+            void qc.invalidateQueries({ queryKey: [...STORE_KEY, "mailboxes"] });
+            void qc.invalidateQueries({ queryKey: storeStatusQuery.queryKey });
+        },
     });
 }
 

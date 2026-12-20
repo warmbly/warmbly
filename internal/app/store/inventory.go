@@ -374,7 +374,7 @@ func (s *Service) payMonth(ctx context.Context, m *models.StoreMailbox) (string,
 	}
 	m.PendingChargeMicros = m.RenewalMicros()
 	reason := fmt.Sprintf("Mailbox · %s · %s · %s", m.Email, usd(int64(m.PendingChargeMicros)), monthLabel(m.PaidThrough))
-	err = s.collect(ctx, m.OrganizationID, int64(m.PendingChargeMicros), key, reason, false)
+	err = s.collect(ctx, m.OrganizationID, int64(m.PendingChargeMicros), key, reason, chargeOptions{})
 	if err == nil {
 		_, err = s.Credits.ChargeAmount(ctx, m.OrganizationID, m.PendingChargeMicros, reason, key)
 	}

@@ -411,17 +411,23 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 	}
 	out.PlanActive = active
 	out.MinCardChargeMicros = r.MinCardCharge()
-	if acct, err := s.Repo.GetAccount(ctx, orgID); err == nil && acct != nil && acct.BillDay > 0 {
-		day := acct.BillDay
-		out.BillingDay = &day
-		out.NextBundle = s.nextBundle(ctx, acct)
-	}
+	var src paymentSource
+	var sourceErr error
 	if out.Metered {
+		src, sourceErr = s.paymentSource(ctx, orgID)
 		if monthly > 0 {
 			out.AfterFirstYearIncreaseMicros = models.StoreMailboxIncreaseMicros
 		}
-		bal, card := s.balanceAndCard(ctx, orgID)
-		out.Balance = &BalanceView{BalanceMicros: bal, Card: card}
+		out.Balance = &src.BalanceView
+		terms := mailboxRenewalTerms(r)
+		out.MailboxRenewalWithoutAutoReload = &terms
+	}
+	if acct, err := s.Repo.GetAccount(ctx, orgID); err == nil && acct != nil && acct.BillDay > 0 {
+		day := acct.BillDay
+		out.BillingDay = &day
+		if sourceErr == nil {
+			out.NextBundle = s.nextBundle(ctx, acct, src.autoReloadEnabled())
+		}
 	}
 	reg, err := s.savedRegistrant(ctx, orgID)
 	if err != nil {
@@ -435,22 +441,36 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 	return out, nil
 }
 
-// balanceAndCard is the money the workspace added (never the plan's AI
-// allowance or an agency's AI funding) and the saved card.
-func (s *Service) balanceAndCard(ctx context.Context, orgID uuid.UUID) (int64, *Card) {
-	var bal int64
-	if s.Credits != nil {
-		if b, xerr := s.Credits.GetPurchasedBalance(ctx, orgID); xerr == nil {
-			bal = int64(b)
-		}
+type paymentSource struct {
+	BalanceView
+	settings *models.AISpendSettings
+}
+
+func (src paymentSource) autoReloadEnabled() bool {
+	return src.settings != nil && src.settings.AutoReloadEnabled
+}
+
+// A failed balance read must never turn into a charge for the full bill.
+func (s *Service) paymentSource(ctx context.Context, orgID uuid.UUID) (paymentSource, error) {
+	var src paymentSource
+	bal, xerr := s.Credits.GetPurchasedBalance(ctx, orgID)
+	if xerr != nil {
+		return src, xerr
 	}
-	var card *Card
+	src.BalanceMicros = int64(bal)
 	if s.Cards != nil {
-		if st, err := s.Cards.State(ctx, orgID); err == nil && st != nil && st.PaymentMethod != nil {
-			card = &Card{Brand: st.PaymentMethod.Brand, Last4: st.PaymentMethod.Last4}
+		st, err := s.Cards.State(ctx, orgID)
+		if err != nil {
+			return src, err
+		}
+		if st != nil {
+			src.settings = st.Settings
+			if pm := st.PaymentMethod; pm != nil {
+				src.Card = &Card{Brand: pm.Brand, Last4: pm.Last4}
+			}
 		}
 	}
-	return bal, card
+	return src, nil
 }
 
 func (s *Service) savedRegistrant(ctx context.Context, orgID uuid.UUID) (*Registrant, error) {

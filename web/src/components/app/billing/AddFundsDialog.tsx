@@ -9,6 +9,7 @@ import CardField, { type CardFieldHandle, type CardFieldState } from "@/componen
 import { NumberInput } from "@/components/ui/field";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AppError } from "@/lib/api/client/normalizeError";
+import { useStoreEnabled } from "@/lib/api/hooks/app/store/useStore";
 import {
     RESUME_AUTO_RELOAD_KEY,
     balanceQuery,
@@ -20,6 +21,7 @@ import {
 import type { Balance } from "@/lib/api/models/app/subscription/Credits";
 import buildError from "@/lib/helper/buildError";
 import { EASE, PRESS_SPRING } from "@/lib/buy/motion";
+import { fmtMicrosShort } from "@/lib/buy/money";
 import { MAX_TOP_UP_USD, TOP_UP_FEE_LABEL, fmtUsd, fmtUsdTrim, roundCents, topUpCharge } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { RELOAD_FAILURE_COPY, expiresSoon, fmtClock, fmtDay, paymentMethodExpiry, paymentMethodLabel } from "./balanceModel";
@@ -419,6 +421,7 @@ function AutoTopUp({
     const ar = b.auto_reload;
     const minUsd = Math.max(policy.minUsd, AUTO_TOP_UP_MIN_USD);
     const bundle = b.burn?.mailboxes_monthly_usd ?? 0;
+    const renewal = useStoreEnabled(policy.store).status?.mailbox_renewal_without_auto_reload;
     // Turned on for the first time: the server's saved defaults, or the store's larger amounts where it is on.
     const fresh = !ar?.enabled && !ar?.failure_code && policy.store;
     const [enabled, setEnabled] = React.useState(ar?.enabled ?? true);
@@ -514,6 +517,12 @@ function AutoTopUp({
             )}
             {bundle > 0 && enabled && (
                 <p className="mt-2 text-[11px] text-slate-500">Next month&apos;s mailboxes cost {fmtUsdTrim(bundle)}. You have {fmtUsd(b.purchased_usd)} in added funds.</p>
+            )}
+            {bundle > 0 && !enabled && renewal && (
+                <p className="mt-2 text-[11.5px] text-slate-600 leading-relaxed">
+                    Mailboxes still renew {renewal.lead_days} days before your billing day. If your added funds fall short, we charge your saved card
+                    {" "}({fmtMicrosShort(renewal.min_card_charge_micros)} minimum). Extra funds stay on your balance.
+                </p>
             )}
             {needsCard && (
                 <div className="mt-4">

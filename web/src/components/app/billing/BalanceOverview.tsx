@@ -5,8 +5,9 @@ import { motion, useReducedMotion } from "framer-motion";
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
 import AnimatedNumber from "@/components/ui/AnimatedNumber";
 import { useStoreEnabled } from "@/lib/api/hooks/app/store/useStore";
+import type { StoreStatus } from "@/lib/api/models/app/store/Store";
 import type { Balance } from "@/lib/api/models/app/subscription/Credits";
-import { fmtMonthly } from "@/lib/buy/money";
+import { fmtMicros, fmtMicrosShort, fmtMonthly } from "@/lib/buy/money";
 import { HOVER_LIFT, PRESS_SPRING } from "@/lib/buy/motion";
 import { fmtUsd, fmtUsdTrim, topUpCharge } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -29,14 +30,7 @@ export default function BalanceOverview({
     return (
         <div className={cn("grid grid-cols-1 gap-3", storeOn && "lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]")}>
             <BalanceCard b={b} canBuy={canBuy} onAddFunds={onAddFunds} onPaymentMethod={onPaymentMethod} />
-            {storeOn && status && (
-                <RatesPanel
-                    monthlyMicros={status.mailbox_monthly_micros}
-                    increase={status.after_first_year_increase_micros}
-                    atCost={status.domain_markup === "at_cost"}
-                    billingDay={b.burn?.billing_day ?? status.billing_day ?? null}
-                />
-            )}
+            {storeOn && status && <RatesPanel status={status} balance={b} />}
         </div>
     );
 }
@@ -196,7 +190,10 @@ function NoticeButton({ onClick, children }: { onClick: () => void; children: Re
     );
 }
 
-function RatesPanel({ monthlyMicros, increase, atCost, billingDay }: { monthlyMicros: number; increase?: number; atCost: boolean; billingDay: number | null }) {
+function RatesPanel({ status, balance }: { status: StoreStatus; balance: Balance }) {
+    const { mailbox_monthly_micros: monthlyMicros, after_first_year_increase_micros: increase, next_bundle: next } = status;
+    const billingDay = balance.burn?.billing_day ?? status.billing_day;
+    const terms = status.mailbox_renewal_without_auto_reload;
     const rows: { icon: React.ReactNode; label: string; value: string }[] = [
         { icon: <ProviderLogo id="google" size="sm" />, label: "Google mailbox", value: fmtMonthly(monthlyMicros) },
         { icon: <ProviderLogo id="microsoft" size="sm" />, label: "Microsoft mailbox", value: fmtMonthly(monthlyMicros) },
@@ -207,7 +204,7 @@ function RatesPanel({ monthlyMicros, increase, atCost, billingDay }: { monthlyMi
                 </span>
             ),
             label: "Domains",
-            value: atCost ? "At cost" : "As priced in search",
+            value: status.domain_markup === "at_cost" ? "At cost" : "As priced in search",
         },
     ];
     return (
@@ -225,9 +222,21 @@ function RatesPanel({ monthlyMicros, increase, atCost, billingDay }: { monthlyMi
             <p className="mt-2 text-[11.5px] text-slate-500 leading-relaxed">
                 {!!increase && `After the first year, each mailbox costs ${fmtMonthly(monthlyMicros + increase)} (+${fmtMonthly(increase)}). `}
                 {billingDay
-                    ? `Paid from your balance on your monthly billing day, the ${ordinal(billingDay)}.`
-                    : "Paid from your balance on your monthly billing day, set by your first mailbox."}
+                    ? `Your monthly billing day is the ${ordinal(billingDay)}. Mailboxes renew together in advance.`
+                    : "Your first mailbox or social account sets your monthly billing day."}
             </p>
+            {terms && next && next.mailboxes > 0 && next.amount_micros > 0 && balance.auto_reload?.enabled === false && (
+                <p className="mt-2 text-[11.5px] text-slate-600 leading-relaxed">
+                    <span className="font-medium text-slate-900">
+                        {fmtMicros(next.amount_micros)} on {fmtDay(next.charge_on)}
+                    </span>{" "}
+                    for {next.mailboxes} {next.mailboxes === 1 ? "mailbox" : "mailboxes"}{next.social_seats ? " and your social accounts" : ""}.
+                    {" "}We use your added funds first.{" "}
+                    {balance.payment_method
+                        ? `With auto top-up off, ${paymentMethodLabel(balance.payment_method)} still covers any shortfall (${fmtMicrosShort(terms.min_card_charge_micros)} minimum). Extra funds stay on your balance.`
+                        : "Add a payment method to cover any shortfall automatically."}
+                </p>
+            )}
         </section>
     );
 }
