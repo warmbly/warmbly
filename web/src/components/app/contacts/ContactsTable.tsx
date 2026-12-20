@@ -254,6 +254,7 @@ export default function ContactsTable({
     const view = useContactView(viewName);
 
     const browseName = contactBrowseName(current_campaign?.id, segment?.id);
+    const filterBarKey = `${view.scope.userId}:${view.scope.orgId}:${browseName}`;
     const category = !segment && !current_campaign ? params.get("category") ?? undefined : undefined;
     const [searchProps, setSearchProps] = useContactBrowseState({
         campaignId: current_campaign?.id, segmentId: segment?.id, category,
@@ -303,17 +304,21 @@ export default function ContactsTable({
         setSearchProps((s) => ({ ...s, sort_by: "created_at", reverse: false }));
     }
 
-    function saveAsSegment(draft: SearchContacts) {
-        const { conditions, dropped } = filtersToSegment(draft, current_campaign?.id);
-        if (dropped.length > 0) toast(`Not carried over: ${dropped.join(", ")}. Add a condition for it in the editor.`);
-        setSegmentPreset({ conditions });
-    }
-    // Half-filled custom-field pills stay in the bar but never reach the server.
+    // The table, bulk actions and segment draft all use the same complete rules.
     const searchOptions = React.useMemo(
         () => ({ ...searchProps, custom_field_filters: searchProps.custom_field_filters.filter(isCompleteCustomFilter) }),
         [searchProps],
     );
     const contactsData = useSearchContacts({ options: searchOptions });
+
+    function saveAsSegment() {
+        const { conditions, dropped } = filtersToSegment(searchOptions, current_campaign?.id);
+        if (searchOptions.custom_field_filters.some((f) => f.type === "equal" || f.type === "not_equal")) {
+            toast("Segment text filters ignore case. Check the match count before saving.");
+        }
+        if (dropped.length > 0) toast(`Not carried over: ${dropped.join(", ")}. Add a condition for it in the editor.`);
+        setSegmentPreset({ conditions });
+    }
 
     // The stat strip's subscription facet is the same filter the bar exposes,
     // so it goes to the server: the total, the pages and "select all matching"
@@ -950,6 +955,7 @@ export default function ContactsTable({
                     reenrolling={reenrolling}
                 />
                 <FilterBar
+                    key={filterBarKey}
                     browseName={browseName}
                     filters={searchProps}
                     setFilters={setSearchProps}
@@ -957,6 +963,7 @@ export default function ContactsTable({
                     resetToken={filterResetToken}
                     total={total}
                     loading={contactsData.isFetching}
+                    error={contactsData.isError}
                     onSaveAsSegment={saveAsSegment}
                 />
                 <LeadProgressStrip
@@ -1213,6 +1220,7 @@ export default function ContactsTable({
             </SectionBar>
 
             <FilterBar
+                key={filterBarKey}
                 browseName={browseName}
                 filters={searchProps}
                 setFilters={setSearchProps}
@@ -1220,6 +1228,7 @@ export default function ContactsTable({
                 resetToken={filterResetToken}
                 total={total}
                 loading={contactsData.isFetching}
+                error={contactsData.isError}
                 onSaveAsSegment={saveAsSegment}
             />
 

@@ -5,22 +5,19 @@
 import React from "react";
 import useBrowseState from "@/hooks/useBrowseState";
 import { contactExtrasSchema, contactGeneralExtrasSchema } from "@/lib/browse-contacts-campaigns";
-import { AnimatePresence, motion } from "framer-motion";
-import { CheckIcon, ChevronDownIcon, LayersIcon, Loader2Icon, PlusIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CornerDownLeftIcon, InfoIcon, LayersIcon, Loader2Icon, PlusIcon, XIcon } from "lucide-react";
 
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
 import { DatePicker } from "@/components/ui/DatePicker";
-import { NumberInput, TextInput } from "@/components/ui/field";
+import { FieldError, Label, NumberInput, SearchInput, TextInput } from "@/components/ui/field";
 import {
     PopoverMenu,
     PopoverMenuContent,
     PopoverMenuItem,
     PopoverMenuLabel,
     PopoverMenuTrigger,
+    SelectButton,
 } from "@/components/ui/popover-menu";
-import { SelectMenu } from "@/components/ui/select-menu";
-import useClickOutside from "@/hooks/useClickOutside";
-import useFlipPlacement from "@/hooks/useFlipPlacement";
 import { useUserProfile } from "@/hooks/context/user";
 import useCampaigns from "@/lib/api/hooks/app/campaigns/useCampaigns";
 import useCustomFieldKeys from "@/lib/api/hooks/app/contacts/useCustomFieldKeys";
@@ -34,6 +31,7 @@ import type { LeadEngagement, LeadStatus, VerificationStatus } from "@/lib/api/m
 import type { MailHost } from "@/lib/api/models/app/emails/MailboxImport";
 import { MAIL_HOST_LABELS } from "@/lib/mailHost";
 import { cn } from "@/lib/utils";
+import { CUSTOM_KEY_RULES, isValidCustomKey } from "../importShared";
 import { countActiveFilters, isCompleteCustomFilter } from "./helpers";
 
 type Setter = React.Dispatch<React.SetStateAction<SearchContacts>>;
@@ -106,6 +104,7 @@ export default function FilterBar({
     resetToken,
     total,
     loading,
+    error,
     onSaveAsSegment,
 }: {
     browseName: string;
@@ -118,7 +117,8 @@ export default function FilterBar({
     resetToken?: number;
     total: number;
     loading?: boolean;
-    onSaveAsSegment?: (draft: SearchContacts) => void;
+    error?: boolean;
+    onSaveAsSegment?: () => void;
 }) {
     const { user } = useUserProfile();
     const segments = useSegments();
@@ -129,6 +129,7 @@ export default function FilterBar({
     // Pills added from the menu stay visible while empty so the user can fill them.
     const [extras, setExtras] = useBrowseState<ExtraKey[]>(`${browseName}:extra-filters`, [], campaignCtx ? contactExtrasSchema : contactGeneralExtrasSchema);
     const [openKey, setOpenKey] = React.useState<string | null>(null);
+    const addFilterId = React.useId();
 
     const shown = (k: ExtraKey) => {
         if (extras.includes(k)) return true;
@@ -180,12 +181,14 @@ export default function FilterBar({
         setFilters((s) => ({ ...s, custom_field_filters: [...s.custom_field_filters, { name: "", value: "", type: "contains" }] }));
         setOpenKey(`custom:${filters.custom_field_filters.length}`);
     }
-    function setCustom(i: number, next: SearchContactsFilter) {
-        setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.map((f, j) => (j === i ? next : f)) }));
-    }
+    // A delayed edit belongs to this rule, even if another pill has since moved into its slot.
+    const setCustom = React.useCallback((source: SearchContactsFilter, next: SearchContactsFilter) => {
+        setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.map((f) => (f === source ? next : f)) }));
+    }, [setFilters]);
     function removeCustom(i: number) {
         setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.filter((_, j) => j !== i) }));
         setOpenKey(null);
+        document.getElementById(addFilterId)?.focus({ preventScroll: true });
     }
 
     const previousReset = React.useRef(resetToken);
@@ -285,9 +288,13 @@ export default function FilterBar({
                     setOpenKey={setOpenKey}
                     value={f}
                     keys={customKeys.data ?? []}
+                    loadingKeys={customKeys.isPending}
                     supported={filterTypes.data}
-                    onChange={(next) => setCustom(i, next)}
+                    onChange={setCustom}
                     onRemove={() => removeCustom(i)}
+                    total={total}
+                    loading={loading}
+                    error={error}
                 />
             ))}
             {shown("created") && (
@@ -383,6 +390,7 @@ export default function FilterBar({
             <PopoverMenu align="start">
                 <PopoverMenuTrigger asChild>
                     <button
+                        id={addFilterId}
                         type="button"
                         className="h-7 px-2 rounded-md border border-dashed border-slate-300 text-slate-500 hover:border-slate-400 hover:text-slate-800 text-[12px] inline-flex items-center gap-1 transition-colors"
                     >
@@ -419,7 +427,7 @@ export default function FilterBar({
                 {onSaveAsSegment && active > 0 && (
                     <button
                         type="button"
-                        onClick={() => onSaveAsSegment(filters)}
+                        onClick={onSaveAsSegment}
                         className="h-7 px-2 rounded-md text-[12px] text-sky-700 hover:text-sky-800 hover:bg-sky-50 inline-flex items-center gap-1 transition-colors"
                     >
                         <LayersIcon className="w-3 h-3" />
@@ -431,101 +439,74 @@ export default function FilterBar({
     );
 }
 
-// Shared pill shell: trigger chip plus a floating panel beneath it. Only one
-// pill is open at a time (openKey lives in the bar).
+// The menu portal follows a wrapping filter bar and keeps the editor inside the viewport.
 function Pill({
     id,
     label,
+    condition,
     summary,
     active,
     openKey,
     setOpenKey,
     onRemove,
-    width = 260,
+    panelClassName,
+    triggerId,
     children,
 }: {
     id: string;
     label: string;
+    condition?: string;
     summary?: string;
     active: boolean;
     openKey: string | null;
     setOpenKey: (k: string | null) => void;
     onRemove?: () => void;
-    width?: number;
+    panelClassName?: string;
+    triggerId?: string;
     children: React.ReactNode;
 }) {
     const open = openKey === id;
-    const ref = React.useRef<HTMLDivElement>(null);
-    const triggerRef = React.useRef<HTMLButtonElement>(null);
-    useClickOutside(open, () => setOpenKey(null), ref);
-    const placement = useFlipPlacement(triggerRef, open, 300);
-
-    React.useEffect(() => {
-        if (!open) return;
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === "Escape") setOpenKey(null);
-        };
-        document.addEventListener("keydown", onKey);
-        return () => document.removeEventListener("keydown", onKey);
-    }, [open, setOpenKey]);
-
     return (
-        <div ref={ref} className="relative">
-            <div
-                className={cn(
-                    "h-7 rounded-md border text-[12px] inline-flex items-center transition-colors",
-                    active ? "border-sky-200 bg-sky-50 text-sky-800" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900",
-                    open && "ring-2 ring-sky-100",
-                )}
-            >
-                <button
-                    ref={triggerRef}
-                    type="button"
-                    onClick={() => setOpenKey(open ? null : id)}
-                    aria-expanded={open}
-                    className="h-full pl-2 pr-1.5 inline-flex items-center gap-1 max-w-[280px]"
-                >
-                    <span className={cn(active ? "text-sky-600" : "text-slate-500")}>{label}</span>
-                    {active && summary && (
-                        <>
-                            <span className="text-sky-400">:</span>
-                            <span className="font-medium truncate">{summary}</span>
-                        </>
-                    )}
-                    <ChevronDownIcon className={cn("w-3 h-3 shrink-0 transition-transform", open && "rotate-180", active ? "text-sky-500" : "text-slate-400")} />
-                </button>
-                {onRemove && (
+        <div
+            className={cn(
+                "h-7 max-w-full rounded-md border text-[12px] inline-flex items-center transition-colors",
+                active ? "border-sky-200 bg-sky-50 text-sky-800" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900",
+                open && "ring-2 ring-sky-100",
+            )}
+        >
+            <PopoverMenu open={open} onOpenChange={(next) => setOpenKey(next ? id : null)} sideOffset={4}>
+                <PopoverMenuTrigger asChild>
                     <button
+                        id={triggerId}
                         type="button"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            onRemove();
-                        }}
-                        aria-label={`Remove ${label} filter`}
-                        className="h-full pr-1.5 pl-0.5 inline-flex items-center text-slate-400 hover:text-slate-900"
+                        title={summary ? `${label}${condition ? ` ${condition}` : ":"} ${summary}` : label}
+                        aria-haspopup="dialog"
+                        className="h-full min-w-0 pl-2 pr-1.5 inline-flex items-center gap-1 max-w-[320px] rounded-md focus-visible:ring-2 focus-visible:ring-sky-400"
                     >
-                        <XIcon className="w-3 h-3" />
-                    </button>
-                )}
-            </div>
-            <AnimatePresence>
-                {open && (
-                    <motion.div
-                        data-floating
-                        initial={{ opacity: 0, y: placement === "top" ? 4 : -4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: placement === "top" ? 4 : -4 }}
-                        transition={{ duration: 0.12 }}
-                        style={{ width }}
-                        className={cn(
-                            "absolute left-0 z-40 rounded-md border border-slate-200 bg-white shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] overflow-hidden max-w-[calc(100vw-2.5rem)]",
-                            placement === "top" ? "bottom-full mb-1" : "top-full mt-1",
+                        <span className={cn("truncate", active ? "text-sky-600" : "text-slate-500", summary && "shrink-0 max-w-[min(120px,25vw)]")}>{label}</span>
+                        {active && summary && (
+                            <>
+                                {condition ? <span className="shrink-0">{condition}</span> : <span className="text-sky-400">:</span>}
+                                <span className="font-medium truncate">{summary}</span>
+                            </>
                         )}
-                    >
-                        {children}
-                    </motion.div>
-                )}
-            </AnimatePresence>
+                        <ChevronDownIcon className={cn("w-3 h-3 shrink-0 transition-transform", open && "rotate-180", active ? "text-sky-500" : "text-slate-400")} />
+                    </button>
+                </PopoverMenuTrigger>
+                <PopoverMenuContent role="dialog" aria-label={`${label} filter`} minWidth={0} className={cn("w-[260px] py-0", panelClassName)}>
+                    {children}
+                </PopoverMenuContent>
+            </PopoverMenu>
+            {onRemove && (
+                <button
+                    type="button"
+                    onClick={onRemove}
+                    aria-label={`Remove ${label} filter`}
+                    className="h-full shrink-0 px-1.5 inline-flex items-center text-slate-400 hover:text-slate-900 rounded focus-visible:ring-2 focus-visible:ring-sky-400"
+                >
+                    <XIcon className="w-3 h-3" />
+                </button>
+            )}
         </div>
     );
 }
@@ -541,6 +522,20 @@ function summarize(ids: string[], options: Option[]): string {
     if (ids.length === 0) return "";
     const first = options.find((o) => o.id === ids[0])?.label ?? "1";
     return ids.length === 1 ? first : `${first} +${ids.length - 1}`;
+}
+
+function FilterSearch(props: React.ComponentProps<typeof SearchInput>) {
+    const ref = React.useRef<HTMLDivElement>(null);
+    // The portal is hidden until it has measured the trigger.
+    React.useEffect(() => {
+        const frame = requestAnimationFrame(() => ref.current?.querySelector("input")?.focus({ preventScroll: true }));
+        return () => cancelAnimationFrame(frame);
+    }, []);
+    return (
+        <div ref={ref} className="p-2 border-b border-slate-100">
+            <SearchInput {...props} />
+        </div>
+    );
 }
 
 function CheckList({
@@ -567,15 +562,7 @@ function CheckList({
     return (
         <>
             {searchable && options.length > 6 && (
-                <div className="px-2 py-1.5 border-b border-slate-200">
-                    <input
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder="Search…"
-                        autoFocus
-                        className="w-full h-5 bg-transparent text-[12px] text-slate-900 placeholder:text-slate-400 outline-none"
-                    />
-                </div>
+                <FilterSearch value={query} onChange={setQuery} />
             )}
             <div className="max-h-60 overflow-y-auto py-1">
                 {filtered.length === 0 && <div className="px-3 py-3 text-[11.5px] text-slate-400 text-center">{options.length === 0 ? empty : "Nothing matches."}</div>}
@@ -692,7 +679,7 @@ function ChoicePill<T extends string | boolean | undefined>({
 }) {
     const current = options.find((o) => o.id === value);
     return (
-        <Pill id={id} label={label} summary={current?.label} active={value !== undefined} openKey={openKey} setOpenKey={setOpenKey} onRemove={onRemove} width={200}>
+        <Pill id={id} label={label} summary={current?.label} active={value !== undefined} openKey={openKey} setOpenKey={setOpenKey} onRemove={onRemove} panelClassName="w-[200px]">
             <div className="py-1">
                 {options.map((o) => {
                     const on = o.id === value;
@@ -730,77 +717,238 @@ function ChoicePill<T extends string | boolean | undefined>({
     );
 }
 
+function FieldChoices({
+    keys,
+    selected,
+    onPick,
+}: {
+    keys: string[];
+    selected?: string;
+    onPick: (name: string) => void;
+}) {
+    const [query, setQuery] = React.useState("");
+    const list = React.useRef<HTMLDivElement>(null);
+    const search = query.trim().toLowerCase();
+    const matches = keys.filter((key) => key.toLowerCase().includes(search));
+    return (
+        <>
+            {keys.length > 6 && (
+                <FilterSearch
+                    value={query}
+                    onChange={setQuery}
+                    placeholder="Search fields…"
+                    onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || !matches.length) return;
+                        if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            list.current?.querySelector("button")?.focus();
+                        } else if (e.key === "Enter") {
+                            e.preventDefault();
+                            onPick(matches.find((key) => key.toLowerCase() === search) ?? matches[0]);
+                        }
+                    }}
+                />
+            )}
+            <div ref={list} className="max-h-60 overflow-y-auto py-1 [&>button]:h-auto [&>button]:min-h-7 [&>button]:py-1" role="menu" aria-label="Custom fields">
+                {matches.map((key) => (
+                    <PopoverMenuItem key={key} selected={key === selected} onSelect={() => onPick(key)} closeOnSelect={false}>
+                        <span className="block whitespace-normal [overflow-wrap:anywhere] leading-4">{key}</span>
+                    </PopoverMenuItem>
+                ))}
+                {!matches.length && <p className="px-3 py-2 text-[12px] text-slate-500">No matching fields.</p>}
+            </div>
+        </>
+    );
+}
+
 function CustomPill({
     id,
     openKey,
     setOpenKey,
     value,
     keys,
+    loadingKeys,
     supported,
     onChange,
     onRemove,
+    total,
+    loading,
+    error,
 }: {
     id: string;
     openKey: string | null;
     setOpenKey: (k: string | null) => void;
     value: SearchContactsFilter;
     keys: string[];
+    loadingKeys: boolean;
     supported?: SearchContactsFilterType[];
-    onChange: (next: SearchContactsFilter) => void;
+    onChange: (source: SearchContactsFilter, next: SearchContactsFilter) => void;
     onRemove: () => void;
+    total: number;
+    loading?: boolean;
+    error?: boolean;
 }) {
-    // Free text goes through a short debounce so the list does not refetch per key.
-    const [text, setText] = React.useState(value.value);
-    React.useEffect(() => setText(value.value), [value.value]);
+    const uid = React.useId();
+    const [picking, setPicking] = React.useState(false);
+    const [draft, setDraft] = React.useState<{ source: SearchContactsFilter; text: string } | null>(null);
+    const text = draft?.source === value ? draft.text : value.value;
+    const pending = text !== value.value;
+    const open = openKey === id;
+
+    // Only typing waits. Changing the field or condition and closing all take the latest text.
     React.useEffect(() => {
-        if (text === value.value) return;
-        const t = setTimeout(() => onChange({ ...value, value: text }), 300);
-        return () => clearTimeout(t);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [text]);
+        if (!pending) return;
+        const timer = window.setTimeout(() => onChange(value, { ...value, value: text }), 300);
+        return () => window.clearTimeout(timer);
+    }, [pending, text, value, onChange]);
 
     const complete = isCompleteCustomFilter(value);
     const op = FILTER_TYPES.find((t) => t.id === value.type)?.label ?? value.type;
-    const keyOptions = React.useMemo(() => {
-        const set = new Set(keys);
-        if (value.name && !set.has(value.name)) set.add(value.name);
-        return [...set].map((k) => ({ value: k, label: k }));
-    }, [keys, value.name]);
+    const conditions = FILTER_TYPES.filter((t) => !NEGATED_TYPES.has(t.id) || supported?.includes(t.id));
+    const exact = value.type === "equal" || value.type === "not_equal";
+    const negative = NEGATED_TYPES.has(value.type);
+    const chooseFirst = !value.name && (loadingKeys || keys.length > 0);
+    const invalidName = !!value.name.trim() && !isValidCustomKey(value.name);
+    const valueId = `${uid}-value`;
+    const triggerId = `${uid}-trigger`;
+    const focusValue = keys.length > 0;
+    let status = `${total.toLocaleString()} ${total === 1 ? "match" : "matches"}`;
+    if (!value.name.trim()) status = "Enter a field name";
+    else if (invalidName) status = "Check the field name";
+    else if (!text.trim()) status = "Enter a value to filter";
+    else if (pending || loading) status = "Updating…";
+    else if (error) status = "Results unavailable";
+
+    React.useEffect(() => {
+        if (!open || chooseFirst) return;
+        const frame = requestAnimationFrame(() => document.getElementById(focusValue ? valueId : `${uid}-field`)?.focus());
+        return () => cancelAnimationFrame(frame);
+    }, [open, chooseFirst, focusValue, valueId, uid]);
+
+    function pick(name: string) {
+        setPicking(false);
+        onChange(value, { ...value, name, value: text });
+        if (picking) document.getElementById(valueId)?.focus();
+    }
+
+    function changeOpen(next: string | null) {
+        if (!next) {
+            setPicking(false);
+            if (!value.name.trim() && !text.trim()) return onRemove();
+            if (pending) onChange(value, { ...value, value: text });
+        }
+        setOpenKey(next);
+    }
+
+    function done() {
+        changeOpen(null);
+        document.getElementById(triggerId)?.focus({ preventScroll: true });
+    }
 
     return (
         <Pill
             id={id}
+            triggerId={triggerId}
             label={value.name.trim() ? value.name : "Custom field"}
-            summary={complete ? `${op} ${value.value}` : undefined}
+            condition={op}
+            summary={complete ? `“${value.value}”` : undefined}
             active={complete}
             openKey={openKey}
-            setOpenKey={setOpenKey}
+            setOpenKey={changeOpen}
             onRemove={onRemove}
-            width={300}
+            panelClassName="w-[336px]"
         >
-            <div className="p-2.5 space-y-2">
-                <div className="space-y-1">
-                    <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Field</span>
-                    {keyOptions.length > 0 ? (
-                        <SelectMenu value={value.name} onChange={(v) => onChange({ ...value, name: v })} options={keyOptions} placeholder="Pick a field" fullWidth />
+            {chooseFirst ? (
+                <>
+                    <PopoverMenuLabel>Choose a custom field</PopoverMenuLabel>
+                    {loadingKeys ? (
+                        <p role="status" className="px-3 py-2 text-[12px] text-slate-500">Loading fields…</p>
                     ) : (
-                        <TextInput value={value.name} onChange={(v) => onChange({ ...value, name: v })} placeholder="Field name" autoFocus />
+                        <FieldChoices keys={keys} onPick={pick} />
                     )}
-                </div>
-                <div className="space-y-1">
-                    <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Condition</span>
-                    <SelectMenu
-                        value={value.type}
-                        onChange={(v) => onChange({ ...value, type: v as SearchContactsFilterType })}
-                        options={FILTER_TYPES.filter((t) => !NEGATED_TYPES.has(t.id) || supported?.includes(t.id)).map((t) => ({ value: t.id, label: t.label }))}
-                        fullWidth
-                    />
-                </div>
-                <div className="space-y-1">
-                    <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Value</span>
-                    <TextInput value={text} onChange={setText} placeholder="Value" autoFocus={keyOptions.length > 0} />
-                </div>
-            </div>
+                </>
+            ) : (
+                <>
+                    <div className="p-3 space-y-3">
+                        <div>
+                            <Label htmlFor={`${uid}-field`}>Field</Label>
+                            {keys.length > 0 ? (
+                                <PopoverMenu open={picking} onOpenChange={setPicking} sideOffset={4}>
+                                    <PopoverMenuTrigger asChild>
+                                        <SelectButton
+                                            id={`${uid}-field`}
+                                            label={value.name}
+                                            title={value.name}
+                                            className="w-full justify-between h-auto min-h-7 py-1 text-left [&>span]:max-w-full [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]"
+                                        />
+                                    </PopoverMenuTrigger>
+                                    <PopoverMenuContent role="dialog" aria-label="Change field" matchTriggerWidth minWidth={0} className="py-0">
+                                        <FieldChoices keys={keys.includes(value.name) ? keys : [value.name, ...keys]} selected={value.name} onPick={pick} />
+                                    </PopoverMenuContent>
+                                </PopoverMenu>
+                            ) : (
+                                <TextInput id={`${uid}-field`} className="w-full" value={value.name} onChange={pick} placeholder="Field name" maxLength={255} invalid={invalidName} />
+                            )}
+                            {invalidName && <FieldError message={CUSTOM_KEY_RULES} />}
+                        </div>
+                        <fieldset>
+                            <legend className="mb-1.5 text-[10px] uppercase tracking-[0.14em] text-slate-500 font-medium">Condition</legend>
+                            <div className="grid grid-cols-2 gap-1.5">
+                                {conditions.map(({ id: type, label }) => (
+                                    <label key={type} className="cursor-pointer">
+                                        <input
+                                            type="radio"
+                                            name={`${uid}-condition`}
+                                            className="sr-only peer"
+                                            checked={value.type === type}
+                                            onChange={() => onChange(value, { ...value, type, value: text })}
+                                        />
+                                        <span className="flex items-center gap-2 min-h-8 md:min-h-7 h-full px-2 py-1 rounded-md border border-slate-200 text-[12px] leading-4 text-slate-700 hover:bg-slate-50 peer-checked:bg-sky-50 peer-checked:border-sky-300 peer-checked:text-sky-800 peer-checked:font-medium peer-focus-visible:ring-2 peer-focus-visible:ring-sky-300">
+                                            <span className={cn("size-3 rounded-full border shrink-0", value.type === type ? "border-[4px] border-sky-600 bg-white" : "border-slate-300")} />
+                                            {label[0].toUpperCase() + label.slice(1)}
+                                        </span>
+                                    </label>
+                                ))}
+                            </div>
+                        </fieldset>
+                        <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                                <Label htmlFor={valueId} className="mb-0">Value</Label>
+                                <span className="text-[11px] text-slate-500">{exact ? "Case sensitive" : "Ignores case"}</span>
+                            </div>
+                            <TextInput
+                                id={valueId}
+                                className="w-full"
+                                value={text}
+                                onChange={(next) => setDraft({ source: value, text: next })}
+                                placeholder={negative ? "Enter text to exclude" : "Enter text to match"}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                        e.preventDefault();
+                                        done();
+                                    }
+                                }}
+                            />
+                            {negative && (
+                                <p className="mt-2 flex items-start gap-1.5 text-[11.5px] leading-4 text-slate-500">
+                                    <InfoIcon className="size-3.5 mt-px shrink-0" />
+                                    Includes contacts with no value for this field.
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                    <div className="border-t border-slate-100 flex items-center justify-between gap-2 px-3 py-2 bg-slate-50/60">
+                        <span role="status" className="text-[12px] text-slate-600 tabular-nums">{status}</span>
+                        <button
+                            type="button"
+                            onClick={done}
+                            className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium focus-visible:ring-2 focus-visible:ring-sky-300"
+                        >
+                            Done <CornerDownLeftIcon className="size-3" />
+                        </button>
+                    </div>
+                </>
+            )}
         </Pill>
     );
 }
@@ -826,7 +974,7 @@ function DateRangePill({
 }) {
     const summary = after && before ? `${toIso(after)} to ${toIso(before)}` : after ? `after ${toIso(after)}` : before ? `before ${toIso(before)}` : undefined;
     return (
-        <Pill id={id} label={label} summary={summary} active={!!summary} openKey={openKey} setOpenKey={setOpenKey} onRemove={onRemove} width={280}>
+        <Pill id={id} label={label} summary={summary} active={!!summary} openKey={openKey} setOpenKey={setOpenKey} onRemove={onRemove} panelClassName="w-[280px]">
             <div className="p-2.5 space-y-2">
                 <div className="space-y-1">
                     <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">After</span>
@@ -858,7 +1006,7 @@ function RangePill({
 }) {
     const summary = min !== undefined && max !== undefined ? `${min} to ${max}` : min !== undefined ? `at least ${min}` : max !== undefined ? `at most ${max}` : undefined;
     return (
-        <Pill id="campaign_count" label="Campaigns count" summary={summary} active={!!summary} openKey={openKey} setOpenKey={setOpenKey} onRemove={onRemove} width={240}>
+        <Pill id="campaign_count" label="Campaigns count" summary={summary} active={!!summary} openKey={openKey} setOpenKey={setOpenKey} onRemove={onRemove} panelClassName="w-[240px]">
             <div className="p-2.5 space-y-2">
                 <Bound label="At least" value={min} onChange={(v) => onChange(v, max)} />
                 <Bound label="At most" value={max} onChange={(v) => onChange(min, v)} />
