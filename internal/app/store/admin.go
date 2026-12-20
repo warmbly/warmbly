@@ -132,6 +132,7 @@ type AdminMailbox struct {
 	Provider         string     `json:"provider"`
 	Status           string     `json:"status"`
 	IsAdmin          bool       `json:"is_admin"`
+	Metered          bool       `json:"metered"`
 	MonthlyMicros    int64      `json:"monthly_micros"`
 	PaidThrough      time.Time  `json:"paid_through"`
 	CancelsAt        *time.Time `json:"cancels_at"`
@@ -197,8 +198,8 @@ func adminDomainView(d *models.StoreDomain, names map[uuid.UUID]string) AdminDom
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 }
 
-func adminMailboxView(m *models.StoreMailbox, names map[uuid.UUID]string) AdminMailbox {
-	return AdminMailbox{ID: m.ID, OrganizationID: m.OrganizationID, OrganizationName: names[m.OrganizationID], DomainID: m.DomainID,
+func (s *Service) adminMailboxView(m *models.StoreMailbox, names map[uuid.UUID]string) AdminMailbox {
+	return AdminMailbox{ID: m.ID, OrganizationID: m.OrganizationID, OrganizationName: names[m.OrganizationID], DomainID: m.DomainID, Metered: s.metered(),
 		Email: m.Email, Provider: m.Provider, Status: m.Status, IsAdmin: m.IsAdmin, MonthlyMicros: int64(m.RenewalMicros()),
 		PaidThrough: m.PaidThrough, CancelsAt: m.CancelsAt, EmailAccountID: m.EmailAccountID, ConnectMethod: m.ConnectMethod,
 		ConnectState: m.ConnectState, ConnectError: m.ConnectError, ConnectAttempts: m.ConnectAttempts,
@@ -313,7 +314,7 @@ func (s *Service) AdminListMailboxes(ctx context.Context, f models.StoreAdminMai
 		if i == limit {
 			break
 		}
-		out.Data = append(out.Data, adminMailboxView(&rows[i], names))
+		out.Data = append(out.Data, s.adminMailboxView(&rows[i], names))
 	}
 	out.Pagination = nextPage(len(rows) > limit, func() models.StorePage {
 		return models.StorePage{CreatedAt: rows[limit-1].CreatedAt, ID: rows[limit-1].ID}
@@ -413,7 +414,7 @@ func (s *Service) adminMailbox(ctx context.Context, a repository.StoreAdminRepos
 	if err != nil {
 		return nil, err
 	}
-	v := adminMailboxView(m, s.names(ctx, a, []uuid.UUID{orgID}))
+	v := s.adminMailboxView(m, s.names(ctx, a, []uuid.UUID{orgID}))
 	return &v, nil
 }
 
@@ -621,12 +622,20 @@ func (s *Service) AdminCancelMailbox(ctx context.Context, id uuid.UUID) (*AdminM
 }
 
 // AdminResumeMailbox undoes a pending cancellation.
-func (s *Service) AdminResumeMailbox(ctx context.Context, id uuid.UUID) (*AdminMailbox, error) {
+func (s *Service) AdminResumeMailbox(ctx context.Context, id uuid.UUID, authorizeBilling func(uuid.UUID) *errx.Error) (*AdminMailbox, error) {
 	a, row, err := s.adminMailboxRow(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.ResumeMailbox(ctx, row.OrganizationID, row.ID); err != nil {
+	if s.metered() && row.MonthlyRetailMicros > 0 {
+		if authorizeBilling == nil {
+			return nil, errx.ErrForbidden
+		}
+		if xerr := authorizeBilling(row.OrganizationID); xerr != nil {
+			return nil, xerr
+		}
+	}
+	if _, err := s.resumeMailbox(ctx, row); err != nil {
 		return nil, err
 	}
 	return s.adminMailbox(ctx, a, row.OrganizationID, row.ID)
@@ -759,7 +768,7 @@ func (s *Service) AdminWorkspace(ctx context.Context, orgID uuid.UUID) (*AdminWo
 		return nil, err
 	}
 	for i := range boxes {
-		out.Mailboxes = append(out.Mailboxes, adminMailboxView(&boxes[i], names))
+		out.Mailboxes = append(out.Mailboxes, s.adminMailboxView(&boxes[i], names))
 	}
 	return out, nil
 }

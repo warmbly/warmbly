@@ -84,8 +84,9 @@ type MailboxRenewalTerms struct {
 
 // NextBundle is the next mailbox charge: on charge_on, for mailboxes, of amount_micros.
 type NextBundle struct {
-	ChargeOn  time.Time `json:"charge_on"`
-	Mailboxes int       `json:"mailboxes"`
+	ChargeOn          time.Time `json:"charge_on"`
+	Mailboxes         int       `json:"mailboxes"`
+	AutoReloadEnabled bool      `json:"auto_reload_enabled"`
 	// SocialSeats are the social accounts collected in the same charge.
 	SocialSeats  int   `json:"social_seats"`
 	AmountMicros int64 `json:"amount_micros"`

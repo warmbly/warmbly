@@ -548,6 +548,15 @@ func (s *Service) ChargeStore(ctx context.Context, orgID uuid.UUID, amount model
 		ChargeKey: key, Description: description}, offSession)
 }
 
+// StoreChargeStatus reads an existing store payment without attempting another charge.
+func (s *Service) StoreChargeStatus(ctx context.Context, orgID uuid.UUID, key string) (string, error) {
+	c, err := s.charges.GetByKey(ctx, orgID, key)
+	if err != nil || c == nil || c.Kind != models.SavedCardStore {
+		return "", err
+	}
+	return c.Status, nil
+}
+
 // chargeCard runs one saved-card charge to the end it reaches now: paid, still
 // processing (the webhook or the sweep finishes it), or refused.
 func (s *Service) chargeCard(ctx context.Context, in *models.SavedCardCharge, offSession bool) (*TopUpResult, error) {

@@ -116,6 +116,7 @@ export interface AdminStoreMailbox {
     provider: string;
     status: string;
     is_admin: boolean;
+    metered?: boolean;
     monthly_micros: number;
     paid_through: string | null;
     cancels_at: string | null;

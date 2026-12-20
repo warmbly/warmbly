@@ -43,6 +43,7 @@ type Credits interface {
 // the store charge so a retry never charges the card twice.
 type Cards interface {
 	ChargeStore(ctx context.Context, orgID uuid.UUID, amount models.Micro, key, description string, offSession bool) (*balance.TopUpResult, error)
+	StoreChargeStatus(ctx context.Context, orgID uuid.UUID, key string) (string, error)
 	State(ctx context.Context, orgID uuid.UUID) (*balance.State, error)
 	SetMailboxReload(ctx context.Context, orgID uuid.UUID, threshold, amount, monthlyLimit models.Micro) error
 	ReloadForBundle(ctx context.Context, orgID uuid.UUID) error

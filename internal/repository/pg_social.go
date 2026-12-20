@@ -469,14 +469,16 @@ func (r *socialRepository) PendingSeatKeys(ctx context.Context, orgID uuid.UUID,
 	return out, rows.Err()
 }
 
-const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $2, pending_charge_micros = $3,
-		monthly_retail_micros = $3, billing_attempted_at = now(), updated_at = now()
-		WHERE organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL
-		AND ((billing_failures = 0 AND paid_through < $4)
-			OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $5)))`
+const reservableSocialSeats = `organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL
+		AND ((billing_failures = 0 AND paid_through < $2)
+			OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $3)))`
+
+const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $4, pending_charge_micros = $5,
+		monthly_retail_micros = $5, billing_attempted_at = now(), updated_at = now()
+		WHERE ` + reservableSocialSeats
 
 func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error) {
-	n, err := r.affected(ctx, reserveSocialSeats, orgID, key, price, dueBefore, retryBefore)
+	n, err := r.affected(ctx, reserveSocialSeats, orgID, dueBefore, retryBefore, key, price)
 	return int(n), err
 }
 
@@ -528,7 +530,7 @@ func (r *socialRepository) ExtendUnmeteredSeats(ctx context.Context, orgID uuid.
 
 func (r *socialRepository) SeatsDue(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) ([]models.SocialAccount, error) {
 	return r.accounts(ctx, `SELECT `+socialAccountColumns+` FROM social_accounts
-		WHERE organization_id = $1 AND `+socialSeat+` AND paid_through < $2 ORDER BY paid_through, id`, orgID, dueBefore)
+		WHERE organization_id = $1 AND `+socialSeat+` AND pending_charge_key IS NULL AND paid_through < $2 ORDER BY paid_through, id`, orgID, dueBefore)
 }
 
 // paidAheadOfRemoval is a removed seat whose last paid month starts after it was removed.

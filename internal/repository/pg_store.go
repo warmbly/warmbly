@@ -22,6 +22,7 @@ type StoreBillingRun struct {
 	Anchor, Next                time.Time
 	Early                       bool
 	SeatPrice                   *models.Micro
+	SeatPriceErr                error
 	SeatsDueBefore, RetryBefore time.Time
 }
 
@@ -1004,8 +1005,18 @@ func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows 
 	if run.Early && reserved == 0 {
 		return false, nil
 	}
-	if run.SeatPrice != nil {
-		tag, err = tx.Exec(ctx, reserveSocialSeats, orgID, key, *run.SeatPrice, run.SeatsDueBefore, run.RetryBefore)
+	if run.SeatPriceErr != nil {
+		// Only seats eligible for this reservation need a current price.
+		var due bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM social_accounts WHERE `+reservableSocialSeats+`)`,
+			orgID, run.SeatsDueBefore, run.RetryBefore).Scan(&due); err != nil {
+			return false, err
+		}
+		if due {
+			return false, run.SeatPriceErr
+		}
+	} else if run.SeatPrice != nil {
+		tag, err = tx.Exec(ctx, reserveSocialSeats, orgID, run.SeatsDueBefore, run.RetryBefore, key, *run.SeatPrice)
 		if err != nil {
 			return false, err
 		}
@@ -1087,7 +1098,8 @@ func (r *storeRepository) OrgsWithLiveMailboxes(ctx context.Context, limit int) 
 const storeUnsettledCancel = `(unpaid_cancel AND billing_failures = 0 AND ` + storeEndedMailbox + `)`
 
 func (r *storeRepository) OrgsWithUnsettledCancels(ctx context.Context, limit int) ([]uuid.UUID, error) {
-	return r.uuids(ctx, `SELECT DISTINCT organization_id FROM store_mailboxes WHERE `+storeUnsettledCancel+` LIMIT $1`, limit)
+	return r.uuids(ctx, `SELECT DISTINCT organization_id FROM store_mailboxes WHERE `+storeUnsettledCancel+`
+		OR (pending_charge_key IS NOT NULL AND `+storeEndedMailbox+`) LIMIT $1`, limit)
 }
 
 func (r *storeRepository) OpenMailboxes(ctx context.Context, orgID uuid.UUID) ([]models.StoreMailbox, error) {

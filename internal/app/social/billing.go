@@ -38,10 +38,6 @@ func (s *Service) PendingSeatKeys(ctx context.Context, orgID uuid.UUID, before t
 func (s *Service) SeatPriceForRun(ctx context.Context, orgID uuid.UUID) (*models.Micro, error) {
 	price, err := s.seatPrice(ctx, orgID)
 	if err != nil {
-		// A pricing outage need not delay a workspace with no social seats.
-		if first, lookupErr := s.FirstSeatAt(ctx, orgID); lookupErr == nil && first == nil {
-			return nil, nil
-		}
 		return nil, err
 	}
 	micros := models.Micro(price.MonthlyMicros)
@@ -69,7 +65,7 @@ func (s *Service) SeatBatch(ctx context.Context, orgID uuid.UUID, key string) (s
 // SeatsDue implements store.Social.
 func (s *Service) SeatsDue(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) (store.SeatBatch, error) {
 	rows, err := s.Repo.SeatsDue(ctx, orgID, dueBefore)
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return store.SeatBatch{}, err
 	}
 	price, err := s.seatPrice(ctx, orgID)

@@ -175,7 +175,13 @@ func (s *Service) payment(ctx context.Context, orgID uuid.UUID, due, addMonthly 
 
 func (s *Service) chargePlan(ctx context.Context, orgID uuid.UUID, src paymentSource, due int64, opts chargeOptions) Payment {
 	cfg, card := src.settings, src.Card
-	p := plan(due, src.BalanceMicros, card != nil, s.cardFloor(ctx, cfg, opts.mailboxRenewal))
+	floor := opts.reservedCardFloor
+	if floor > 0 {
+		cfg = nil
+	} else {
+		floor = s.cardFloor(ctx, cfg, opts.mailboxRenewal)
+	}
+	p := plan(due, src.BalanceMicros, card != nil, floor)
 	// A managed renewal pays the current bill without collecting next month's funds.
 	if p.CardChargeMicros > 0 && card != nil && cfg != nil && !(opts.bundle && cfg.AutoReloadForMailboxes) {
 		extra := s.reloadHeadroom(ctx, orgID, cfg, p.CardChargeMicros-due)
@@ -475,9 +481,10 @@ func (s *Service) abandonCharge(ctx context.Context, row *models.StoreOrder, sna
 }
 
 type chargeOptions struct {
-	offSession     bool
-	bundle         bool
-	mailboxRenewal bool
+	offSession        bool
+	bundle            bool
+	mailboxRenewal    bool
+	reservedCardFloor int64
 }
 
 // collect is the one path every store charge takes before its debit: what

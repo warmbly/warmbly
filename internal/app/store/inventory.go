@@ -289,6 +289,9 @@ func (s *Service) CancelMailbox(ctx context.Context, orgID, id uuid.UUID) (*Mail
 	if err != nil {
 		return nil, err
 	}
+	if m.PendingChargeKey != nil && strings.HasPrefix(*m.PendingChargeKey, resumeChargePrefix) {
+		return nil, chargeInProgress()
+	}
 	if m.Status != graphkit.MailboxActive && m.Status != graphkit.MailboxSuspended && m.Status != graphkit.MailboxCancelling {
 		return nil, errx.NewWithIdentifier(errx.Conflict, CodeMailboxNotCancellable, "This mailbox can't be cancelled now.")
 	}
@@ -318,6 +321,11 @@ func (s *Service) ResumeMailbox(ctx context.Context, orgID, id uuid.UUID) (*Mail
 	if err != nil {
 		return nil, err
 	}
+	return s.resumeMailbox(ctx, m)
+}
+
+func (s *Service) resumeMailbox(ctx context.Context, m *models.StoreMailbox) (*Mailbox, error) {
+	orgID, id := m.OrganizationID, m.ID
 	if m.CancelsAt == nil {
 		return s.reloadMailbox(ctx, orgID, id)
 	}
@@ -332,7 +340,16 @@ func (s *Service) ResumeMailbox(ctx context.Context, orgID, id uuid.UUID) (*Mail
 	if err != nil {
 		return nil, err
 	}
-	got, gerr := s.api().ResumeMailbox(ctx, m.GraphKitMailboxID, opKey("resume", m.ID))
+	return s.completeResume(ctx, m, key)
+}
+
+func (s *Service) completeResume(ctx context.Context, m *models.StoreMailbox, key string) (*Mailbox, error) {
+	orgID, id := m.OrganizationID, m.ID
+	providerKey := key
+	if providerKey == "" {
+		providerKey = opKey("resume", id)
+	}
+	got, gerr := s.api().ResumeMailbox(ctx, m.GraphKitMailboxID, providerKey)
 	if gerr != nil {
 		if key != "" && graphkit.Definitive(gerr) {
 			// Refused: the month will not start, so its share goes back and the mailbox leaves the charge.
@@ -356,6 +373,12 @@ func (s *Service) ResumeMailbox(ctx context.Context, orgID, id uuid.UUID) (*Mail
 	return s.reloadMailbox(ctx, orgID, id)
 }
 
+const resumeChargePrefix = "store:month:resume:"
+
+func resumeReason(m *models.StoreMailbox) string {
+	return fmt.Sprintf("Mailbox · %s · %s · %s", m.Email, usd(int64(m.PendingChargeMicros)), monthLabel(m.PaidThrough))
+}
+
 // payMonth collects a resumed mailbox's next month on its own when no charge
 // covered it, under a key reserved on the mailbox first: the month is credited
 // only by settling that key, so a retry, a second resume or a lost answer can
@@ -364,7 +387,7 @@ func (s *Service) payMonth(ctx context.Context, m *models.StoreMailbox) (string,
 	if !s.metered() || m.MonthlyRetailMicros <= 0 || !m.PaidThrough.Before(s.paidHorizon(ctx, m.OrganizationID)) {
 		return "", nil
 	}
-	key := "store:month:" + m.ID.String() + ":" + uuid.NewString()[:8]
+	key := resumeChargePrefix + m.ID.String() + ":" + uuid.NewString()
 	n, err := s.Repo.ReserveMailboxCharge(ctx, m.OrganizationID, []models.StoreMailbox{*m}, key)
 	if err != nil {
 		return "", err
@@ -373,7 +396,7 @@ func (s *Service) payMonth(ctx context.Context, m *models.StoreMailbox) (string,
 		return "", chargeInProgress()
 	}
 	m.PendingChargeMicros = m.RenewalMicros()
-	reason := fmt.Sprintf("Mailbox · %s · %s · %s", m.Email, usd(int64(m.PendingChargeMicros)), monthLabel(m.PaidThrough))
+	reason := resumeReason(m)
 	err = s.collect(ctx, m.OrganizationID, int64(m.PendingChargeMicros), key, reason, chargeOptions{})
 	if err == nil {
 		_, err = s.Credits.ChargeAmount(ctx, m.OrganizationID, m.PendingChargeMicros, reason, key)
@@ -381,10 +404,19 @@ func (s *Service) payMonth(ctx context.Context, m *models.StoreMailbox) (string,
 	if err == nil {
 		return key, nil
 	}
+	if errCode(err) == CodePaymentProcessing {
+		return "", errx.NewWithIdentifier(errx.Conflict, CodePaymentProcessing, "Payment is processing. Warmbly will retry the mailbox resume after it clears.")
+	}
 	bg := context.WithoutCancel(ctx)
 	if prior, perr := s.Credits.ChargeOf(bg, m.OrganizationID, key); perr != nil || prior != nil {
 		// Taken after all, or unknown: the billing pass finishes the reservation.
 		return "", err
+	}
+	if !paymentFailed(err) && errCode(err) != CodeChargeInProgress && s.Cards != nil {
+		status, lookupErr := s.Cards.StoreChargeStatus(bg, m.OrganizationID, "store:card:"+key)
+		if lookupErr != nil || status == "pending" || status == "succeeded" {
+			return "", err
+		}
 	}
 	// Nothing was taken: the reservation goes, and the next resume starts on a fresh key.
 	_ = s.Repo.DetachMailboxCharge(bg, m.OrganizationID, key, m.ID)
@@ -392,6 +424,62 @@ func (s *Service) payMonth(ctx context.Context, m *models.StoreMailbox) (string,
 		return "", errx.NewWithIdentifier(errx.PaymentRequired, CodeInsufficientBalance, "Your balance can't cover this mailbox's month. Add money and try again.")
 	}
 	return "", err
+}
+
+// replayResume completes an approved resume using the original payment only.
+func (s *Service) replayResume(ctx context.Context, m *models.StoreMailbox, key string) error {
+	orgID := m.OrganizationID
+	prior, err := s.Credits.ChargeOf(ctx, orgID, key)
+	if err != nil {
+		return err
+	}
+	if prior != nil {
+		if prior.Refunded > 0 {
+			return s.Repo.DetachMailboxCharge(ctx, orgID, key, m.ID)
+		}
+		// A provider response may have been lost before we recorded the resume.
+		rows := []models.StoreMailbox{*m}
+		if err := s.refreshCancelled(ctx, rows); err != nil {
+			return err
+		}
+		m = &rows[0]
+		if m.PendingChargeKey == nil || *m.PendingChargeKey != key {
+			return nil
+		}
+		if m.CancelsAt == nil && s.anyStarting(rows) {
+			if _, err := s.Repo.SettleMailboxCharge(ctx, orgID, key, s.now()); err != nil {
+				return err
+			}
+			return s.finishBatch(ctx, orgID, key, rows)
+		}
+	}
+	if endedStatus(m.Status) || (m.CancelsAt != nil && !s.now().Before(*m.CancelsAt)) {
+		return s.finishBatch(ctx, orgID, key, []models.StoreMailbox{*m})
+	}
+	if prior == nil {
+		if s.Cards == nil {
+			return errDisabled
+		}
+		status, err := s.Cards.StoreChargeStatus(ctx, orgID, "store:card:"+key)
+		if err != nil || status == "pending" {
+			return err
+		}
+		if status == "succeeded" {
+			_, err = s.Credits.ChargeAmount(ctx, orgID, m.PendingChargeMicros, resumeReason(m), key)
+			if err != nil && !errors.Is(err, credits.ErrInsufficientCredits) {
+				return err
+			}
+		}
+		if status != "succeeded" || err != nil {
+			if err := s.Repo.DetachMailboxCharge(ctx, orgID, key, m.ID); err != nil {
+				return err
+			}
+			s.notify(ctx, orgID, "Mailbox resume needs attention", "Check your balance and try keeping "+m.Email+" again before its cancellation date.", payLink, "store_resume_"+key)
+			return nil
+		}
+	}
+	_, err = s.completeResume(ctx, m, key)
+	return err
 }
 
 func chargeInProgress() error {

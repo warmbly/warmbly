@@ -497,9 +497,9 @@ function MailboxDetail({ seed }: { seed: AdminStoreMailbox }) {
                                         id: "resume",
                                         confirm: {
                                             title: `Resume ${m.email}?`,
-                                            description: m.monthly_micros > 0
-                                                ? `The mailbox renews at ${usd(m.monthly_micros)} a month. If the next month is due, we collect it separately now from the workspace balance and charge the saved card for any shortfall. A minimum card charge may apply.`
-                                                : "The mailbox stays active and renews monthly.",
+                                            description: m.metered === false || m.monthly_micros <= 0
+                                                ? "The mailbox stays active at no charge."
+                                                : `Paid mailboxes require Manage emails and Manage billing in this workspace. The monthly rate is ${usd(m.monthly_micros)}. If payment is due, we use workspace funds now and charge the saved card for any shortfall. A minimum card charge may apply.`,
                                             confirmLabel: "Resume",
                                         },
                                         success: "Mailbox resumed",
@@ -515,7 +515,7 @@ function MailboxDetail({ seed }: { seed: AdminStoreMailbox }) {
                 </Actions>
 
                 <PropertyList title="Billing">
-                    <Property label="Monthly">{usd(m.monthly_micros)}</Property>
+                    <Property label="Monthly">{m.metered === false ? "Unmetered" : usd(m.monthly_micros)}</Property>
                     <Property label="Paid through">{m.paid_through ? new Date(m.paid_through).toLocaleDateString() : <span className="text-subtle-foreground">—</span>}</Property>
                     <Property label="Cancels">{m.cancels_at ? new Date(m.cancels_at).toLocaleDateString() : <span className="text-subtle-foreground">No</span>}</Property>
                     <Property label="Charge pending">{m.pending_charge ? "Yes" : "No"}</Property>

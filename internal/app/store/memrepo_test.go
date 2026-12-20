@@ -706,7 +706,7 @@ func (r *memRepo) OrgsWithUnsettledCancels(context.Context, int) ([]uuid.UUID, e
 	seen := map[uuid.UUID]bool{}
 	out := []uuid.UUID{}
 	for _, m := range r.mailboxes {
-		if unsettledCancel(m) && !seen[m.OrganizationID] {
+		if (unsettledCancel(m) || (m.PendingChargeKey != nil && endedStatus(m.Status))) && !seen[m.OrganizationID] {
 			seen[m.OrganizationID] = true
 			out = append(out, m.OrganizationID)
 		}
@@ -1422,6 +1422,17 @@ func (m *memCards) ChargeStore(_ context.Context, org uuid.UUID, amount models.M
 	m.credits.balance[org] += amount
 	m.credits.mu.Unlock()
 	return &balance.TopUpResult{Status: "paid", Amount: amount}, nil
+}
+
+func (m *memCards) StoreChargeStatus(_ context.Context, _ uuid.UUID, key string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err, ok := m.seen[key]; !ok {
+		return "", nil
+	} else if err != nil {
+		return "failed", nil
+	}
+	return "succeeded", nil
 }
 
 func (m *memCards) State(_ context.Context, org uuid.UUID) (*balance.State, error) {

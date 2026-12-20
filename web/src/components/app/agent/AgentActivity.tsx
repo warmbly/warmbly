@@ -313,8 +313,8 @@ export function ApprovalCard({
                 </div>
                 {pending.tool === "resume_store_mailbox" && (
                     <p className="mt-2 text-[12px] leading-relaxed text-slate-700">
-                        Monthly billing resumes. If the next month is due, we collect it separately now using workspace funds first.
-                        We charge the saved card for any shortfall. A minimum card charge may apply.
+                        Free mailboxes and unmetered workspaces resume at no charge. For paid mailboxes, the next month may be due now.
+                        We use workspace funds first and charge the saved card for any shortfall. A minimum card charge may apply.
                     </p>
                 )}
                 {preview && (

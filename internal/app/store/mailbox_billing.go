@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +30,7 @@ import (
 // cancellation takes effect resumes them.
 
 const (
+	earlyBundlePrefix = models.MailboxRenewalKeyPrefix + "early:"
 	// unpaidStopLead is how long before an unpaid period starts its mailboxes are cancelled at GraphKit.
 	unpaidStopLead = 24 * time.Hour
 	// resumeMargin keeps a late payment clear of the moment a cancellation becomes final.
@@ -132,6 +134,11 @@ func (s *Service) billMailboxes(ctx context.Context) error {
 	}
 	for _, orgID := range unsettled {
 		if !billed[orgID] {
+			keys, err := s.Repo.PendingChargeKeys(ctx, orgID, s.now().Add(-replayAfter))
+			errs = append(errs, err)
+			for _, key := range keys {
+				errs = append(errs, s.chargeBatch(ctx, orgID, key))
+			}
 			errs = append(errs, s.settleCancels(ctx, orgID))
 		}
 	}
@@ -215,12 +222,14 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 			SeatsDueBefore: seatsDue, RetryBefore: retryBefore,
 		}
 		if sc := s.socialAddon(); sc != nil {
-			bill.SeatPrice, err = sc.SeatPriceForRun(ctx, orgID)
-			if err != nil {
-				break
-			}
+			bill.SeatPrice, bill.SeatPriceErr = sc.SeatPriceForRun(ctx, orgID)
 		}
-		key = models.MailboxRenewalKeyPrefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
+		prefix := models.MailboxRenewalKeyPrefix
+		if bill.Early {
+			// The durable key keeps the original card minimum through replay and later settings edits.
+			prefix = earlyBundlePrefix + strconv.FormatInt(mailboxRenewalTerms(s.retail(ctx)).MinCardChargeMicros, 10) + ":"
+		}
+		key = prefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
 		var reserved bool
 		reserved, err = s.Repo.ReserveRun(ctx, orgID, rows, key, bill)
 		if err != nil || !reserved {
@@ -276,7 +285,8 @@ func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount) (*N
 	if len(rows) > 0 && s.metered() && !acct.AutoReloadEnabled {
 		lead = mailboxRenewalTerms(s.retail(ctx)).lead()
 	}
-	out := &NextBundle{ChargeOn: acct.NextBillAnchor.Add(-lead), Mailboxes: len(rows), SocialSeats: seats.Count, AmountMicros: seats.Micros}
+	out := &NextBundle{ChargeOn: acct.NextBillAnchor.Add(-lead), Mailboxes: len(rows), SocialSeats: seats.Count,
+		AmountMicros: seats.Micros, AutoReloadEnabled: acct.AutoReloadEnabled}
 	if out.ChargeOn.Before(s.now()) {
 		out.ChargeOn = s.now()
 	}
@@ -313,6 +323,9 @@ func (s *Service) chargeBatch(ctx context.Context, orgID uuid.UUID, key string) 
 	if err != nil {
 		return err
 	}
+	if len(rows) == 1 && strings.HasPrefix(key, resumeChargePrefix) && s.metered() {
+		return s.replayResume(ctx, &rows[0], key)
+	}
 	seats, err := s.seatBatch(ctx, orgID, key)
 	if err != nil || (len(rows) == 0 && seats.Count == 0) {
 		return err
@@ -337,7 +350,16 @@ func (s *Service) chargeBatch(ctx context.Context, orgID uuid.UUID, key string) 
 				return s.finishBatch(ctx, orgID, key, rows)
 			}
 			reason := batchReason(rows, seats)
-			err := s.collect(ctx, orgID, total, key, reason, chargeOptions{offSession: true, bundle: true, mailboxRenewal: boxes > 0})
+			opts := chargeOptions{offSession: true, bundle: true, mailboxRenewal: boxes > 0}
+			if suffix, early := strings.CutPrefix(key, earlyBundlePrefix); early {
+				minimum, _, _ := strings.Cut(suffix, ":")
+				floor, parseErr := strconv.ParseInt(minimum, 10, 64)
+				if parseErr != nil || floor <= 0 {
+					return errors.New("invalid early mailbox renewal minimum")
+				}
+				opts.reservedCardFloor = floor
+			}
+			err := s.collect(ctx, orgID, total, key, reason, opts)
 			if err == nil {
 				_, err = s.Credits.ChargeAmount(ctx, orgID, micro(total), reason, key)
 			}
@@ -438,7 +460,12 @@ func (s *Service) finishBatch(ctx context.Context, orgID uuid.UUID, key string, 
 			continue
 		}
 		if s.metered() && reserved(&rows[i]) > 0 {
-			if _, err := s.Credits.RefundStore(context.WithoutCancel(ctx), orgID, key, "", key+":refund:"+m.ID.String(), models.Micro(reserved(&rows[i])),
+			refundKey := key + ":refund:" + m.ID.String()
+			if strings.HasPrefix(key, resumeChargePrefix) {
+				// A resume is a single debit, so ChargeOf can recognize its full refund.
+				refundKey = key + ":refund"
+			}
+			if _, err := s.Credits.RefundStore(context.WithoutCancel(ctx), orgID, key, "", refundKey, models.Micro(reserved(&rows[i])),
 				"Refund · Mailbox · "+m.Email+" · "+monthLabel(rows[i].PaidThrough)); err != nil {
 				errs = append(errs, err)
 				continue

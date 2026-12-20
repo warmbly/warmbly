@@ -10,7 +10,7 @@ import { useResumeStoreMailbox, useSetStoreMailboxPhoto, useStoreStatus } from "
 import type { StoreMailbox } from "@/lib/api/models/app/store/Store";
 import { PROVIDER_NAMES } from "@/lib/buy/cart";
 import { fmtMonthly } from "@/lib/buy/money";
-import { storeErrorMessage } from "@/lib/buy/errors";
+import { storeErrorCode, storeErrorMessage } from "@/lib/buy/errors";
 import { shortDate as day, storeMailboxEnded } from "@/lib/buy/purchased";
 import PhotoPicker from "./PhotoPicker";
 import { MailboxRateNote } from "./MailboxRenewals";
@@ -45,7 +45,7 @@ function Card({ m }: { m: StoreMailbox }) {
 
     const askResume = () =>
         confirm.show(
-            m.monthly_micros > 0 && status?.metered !== false
+            m.monthly_micros > 0 && (status?.metered ?? !!m.after_first_year_monthly_micros)
                 ? `Keep ${m.email} at ${fmtMonthly(m.monthly_micros)}? If the next month is due, we’ll collect it separately now. We use your added funds first and charge your saved card for any shortfall. A minimum card charge may apply.`
                 : `Keep ${m.email}? It will continue to renew monthly.`,
             async () => {
@@ -53,6 +53,10 @@ function Card({ m }: { m: StoreMailbox }) {
                     await resume.mutateAsync(m.id);
                     toast.success(`${m.email} will keep renewing`);
                 } catch (e) {
+                    if (storeErrorCode(e) === "payment_processing") {
+                        toast("Payment is processing. We’ll retry the mailbox resume after it clears.");
+                        return;
+                    }
                     toast.error(storeErrorMessage(e));
                 }
             },

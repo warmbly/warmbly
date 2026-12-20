@@ -228,7 +228,7 @@ function RatesPanel({ status, balance }: { status: StoreStatus; balance: Balance
             {status.metered && status.next_bundle_unavailable && (
                 <p className="mt-2 text-[11.5px] text-slate-600 leading-relaxed">The next bill amount and date are temporarily unavailable. Renewals still run as scheduled.</p>
             )}
-            {terms && next && next.mailboxes > 0 && next.amount_micros > 0 && balance.auto_reload?.enabled === false && (
+            {terms && next && next.mailboxes > 0 && next.amount_micros > 0 && next.auto_reload_enabled === false && balance.auto_reload?.enabled === false && (
                 <p className="mt-2 text-[11.5px] text-slate-600 leading-relaxed">
                     <span className="font-medium text-slate-900">
                         {fmtMicros(next.amount_micros)} on {fmtDay(next.charge_on)}
