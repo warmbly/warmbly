@@ -99,6 +99,8 @@ type StoreRepository interface {
 	GetMailboxByEmail(ctx context.Context, orgID uuid.UUID, email string) (*models.StoreMailbox, error)
 	ListMailboxes(ctx context.Context, orgID uuid.UUID, after *models.StorePage, limit int) ([]models.StoreMailbox, error)
 	ListMailboxesByOrder(ctx context.Context, orgID, orderID uuid.UUID) ([]models.StoreMailbox, error)
+	// SetOrderMailboxesFailure records why the order's failed mailboxes on domain failed.
+	SetOrderMailboxesFailure(ctx context.Context, orgID, orderID uuid.UUID, domain, reason string) error
 	SetMailboxNames(ctx context.Context, orgID, id uuid.UUID, first, last string) error
 	SetMailboxCancel(ctx context.Context, orgID, id uuid.UUID, status string, cancelsAt *time.Time) error
 	// GetMailboxByAccount is the purchase behind one of the workspace's connected mailboxes, nil for any other.
@@ -721,14 +723,14 @@ func (r *storeRepository) SetDomainNotice(ctx context.Context, id uuid.UUID, not
 const storeMailboxColumns = `id, organization_id, domain_id, order_id, graphkit_mailbox_id, email, provider, status, first_name,
 	last_name, is_admin, monthly_retail_micros, paid_through, period_end, unpaid_cancel, cancels_at, cancelled_at, email_account_id, connect_method, connect_state, connect_error,
 	connect_attempts, billing_failures, pending_charge_key, pending_charge_micros, paid_key, paid_micros, last_notice, photo_id, photo_applied_id, signature_html, signature_plain,
-	signature_set_at, signature_provider_at, created_at, updated_at, action_required, action_reason`
+	signature_set_at, signature_provider_at, created_at, updated_at, action_required, action_reason, failure_reason`
 
 func scanStoreMailbox(row pgx.Row) (*models.StoreMailbox, error) {
 	var m models.StoreMailbox
 	err := row.Scan(&m.ID, &m.OrganizationID, &m.DomainID, &m.OrderID, &m.GraphKitMailboxID, &m.Email, &m.Provider, &m.Status,
 		&m.FirstName, &m.LastName, &m.IsAdmin, &m.MonthlyRetailMicros, &m.PaidThrough, &m.PeriodEnd, &m.UnpaidCancel, &m.CancelsAt, &m.CancelledAt, &m.EmailAccountID, &m.ConnectMethod,
 		&m.ConnectState, &m.ConnectError, &m.ConnectAttempts, &m.BillingFailures, &m.PendingChargeKey, &m.PendingChargeMicros, &m.PaidKey, &m.PaidMicros, &m.LastNotice,
-		&m.PhotoID, &m.PhotoAppliedID, &m.SignatureHTML, &m.SignaturePlain, &m.SignatureSetAt, &m.SignatureProviderAt, &m.CreatedAt, &m.UpdatedAt, &m.ActionRequired, &m.ActionReason)
+		&m.PhotoID, &m.PhotoAppliedID, &m.SignatureHTML, &m.SignaturePlain, &m.SignatureSetAt, &m.SignatureProviderAt, &m.CreatedAt, &m.UpdatedAt, &m.ActionRequired, &m.ActionReason, &m.FailureReason)
 	return noRows(&m, err)
 }
 
@@ -754,11 +756,11 @@ func (r *storeRepository) UpsertMailbox(ctx context.Context, m *models.StoreMail
 	return scanStoreMailbox(r.db.QueryRow(ctx, `
 		INSERT INTO store_mailboxes (id, organization_id, domain_id, order_id, graphkit_mailbox_id, email, provider, status,
 		                             first_name, last_name, monthly_retail_micros, paid_through, cancels_at, connect_method, is_admin,
-		                             period_end, paid_aligned)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($16::timestamptz, $12::timestamptz), $13, $14, $15, $16::timestamptz, $16::timestamptz IS NOT NULL)
+		                             period_end, paid_aligned, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($16::timestamptz, $12::timestamptz), $13, $14, $15, $16::timestamptz, $16::timestamptz IS NOT NULL, $17)
 		ON CONFLICT (graphkit_mailbox_id) DO UPDATE
 		SET email = EXCLUDED.email, status = EXCLUDED.status, first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name,
-		    is_admin = EXCLUDED.is_admin,
+		    is_admin = EXCLUDED.is_admin, created_at = LEAST(store_mailboxes.created_at, EXCLUDED.created_at),
 		    -- The checkout paid GraphKit's first period, whenever provisioning started it: align to it once known.
 		    paid_through = CASE WHEN NOT store_mailboxes.paid_aligned AND EXCLUDED.period_end IS NOT NULL
 		                        THEN EXCLUDED.period_end ELSE store_mailboxes.paid_through END,
@@ -769,7 +771,13 @@ func (r *storeRepository) UpsertMailbox(ctx context.Context, m *models.StoreMail
 		WHERE store_mailboxes.organization_id = EXCLUDED.organization_id
 		RETURNING `+storeMailboxColumns,
 		m.ID, m.OrganizationID, m.DomainID, m.OrderID, m.GraphKitMailboxID, m.Email, m.Provider, m.Status,
-		m.FirstName, m.LastName, m.MonthlyRetailMicros, m.PaidThrough, m.CancelsAt, m.ConnectMethod, m.IsAdmin, m.PeriodEnd))
+		m.FirstName, m.LastName, m.MonthlyRetailMicros, m.PaidThrough, m.CancelsAt, m.ConnectMethod, m.IsAdmin, m.PeriodEnd, m.CreatedAt))
+}
+
+func (r *storeRepository) SetOrderMailboxesFailure(ctx context.Context, orgID, orderID uuid.UUID, domain, reason string) error {
+	return r.exec(ctx, `UPDATE store_mailboxes SET failure_reason = $4, updated_at = now()
+		WHERE organization_id = $1 AND order_id = $2 AND split_part(email, '@', 2) = lower($3) AND status = 'failed'
+		AND failure_reason IS DISTINCT FROM $4`, orgID, orderID, domain, reason)
 }
 
 func (r *storeRepository) GetMailbox(ctx context.Context, orgID, id uuid.UUID) (*models.StoreMailbox, error) {
@@ -936,23 +944,25 @@ func (r *storeRepository) UncollectedMailboxes(ctx context.Context, limit int) (
 }
 
 // reserveMailboxes stamps key on the rows still paid through what was read and in no batch.
-const reserveMailboxes = `UPDATE store_mailboxes m SET pending_charge_key = $4, pending_charge_micros = m.monthly_retail_micros,
+const reserveMailboxes = `UPDATE store_mailboxes m SET pending_charge_key = $4, pending_charge_micros = v.price,
 	billing_attempted_at = now(), updated_at = now()
-	FROM unnest($2::uuid[], $3::timestamptz[]) AS v(id, paid_through)
+	FROM unnest($2::uuid[], $3::timestamptz[], $5::bigint[]) AS v(id, paid_through, price)
 	WHERE m.organization_id = $1 AND m.id = v.id AND m.paid_through = v.paid_through AND m.pending_charge_key IS NULL`
 
-func reservation(rows []models.StoreMailbox) ([]uuid.UUID, []time.Time) {
+func reservation(rows []models.StoreMailbox) ([]uuid.UUID, []time.Time, []int64) {
 	ids := make([]uuid.UUID, 0, len(rows))
 	paid := make([]time.Time, 0, len(rows))
+	prices := make([]int64, 0, len(rows))
 	for i := range rows {
 		ids, paid = append(ids, rows[i].ID), append(paid, rows[i].PaidThrough)
+		prices = append(prices, int64(rows[i].RenewalMicros()))
 	}
-	return ids, paid
+	return ids, paid, prices
 }
 
 func (r *storeRepository) ReserveMailboxCharge(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string) (int64, error) {
-	ids, paid := reservation(rows)
-	return r.affected(ctx, reserveMailboxes, orgID, ids, paid, key)
+	ids, paid, prices := reservation(rows)
+	return r.affected(ctx, reserveMailboxes, orgID, ids, paid, key, prices)
 }
 
 func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time) (bool, error) {
@@ -970,8 +980,8 @@ func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows 
 		return false, nil
 	}
 	if len(rows) > 0 {
-		ids, paid := reservation(rows)
-		if _, err := tx.Exec(ctx, reserveMailboxes, orgID, ids, paid, key); err != nil {
+		ids, paid, prices := reservation(rows)
+		if _, err := tx.Exec(ctx, reserveMailboxes, orgID, ids, paid, key, prices); err != nil {
 			return false, err
 		}
 	}

@@ -4080,7 +4080,7 @@ func (r *contactRepository) ListSentEmails(ctx context.Context, orgID, contactID
 			ea.id, ea.email, ea.name,
 			cam.id, cam.name,
 			seq.id, seq.name,
-			COALESCE(et.subject, seq.subject, '') AS subject,
+			COALESCE(ct.subject, et.subject, seq.subject, '') AS subject,
 			CASE WHEN ccp.opened_machine THEN NULL ELSE ccp.opened_at END AS opened_at,
 			CASE WHEN ccp.opened_machine THEN ccp.opened_at END AS machine_opened_at,
 			ccp.clicked_at, ccp.replied_at, ccp.bounced_at
@@ -4226,8 +4226,9 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 		SELECT
 			ev.source, ev.at, ccp.sequence_id, ccp.opened_machine,
 			cam.id, cam.name,
-			seq.id, seq.name, seq.subject,
-			ea.id, ea.email, ea.name
+			seq.id, seq.name,
+			CASE WHEN ev.source = %[1]d THEN ea.subject ELSE COALESCE(ea.subject, seq.subject) END,
+			ea.id, ea.email, ea.name, ea.task_id
 		FROM campaign_contact_progress ccp
 		JOIN campaigns cam ON cam.id = ccp.campaign_id
 		JOIN sequences seq ON seq.id = ccp.sequence_id
@@ -4239,20 +4240,19 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 			(%[5]d, ccp.bounced_at)
 		) AS ev(source, at)
 		LEFT JOIN LATERAL (
-			SELECT ea.id, ea.email, ea.name
+			SELECT ea.id, ea.email, ea.name, t.id AS task_id, ct.subject, count(*) OVER () AS matches
 			FROM   tasks t
 			JOIN   campaign_tasks ct ON ct.task_id = t.id
-			JOIN   email_accounts ea ON ea.id = t.email_account_id
+			JOIN   email_accounts ea ON ea.id = t.email_account_id AND ea.organization_id = cam.organization_id
 			WHERE  ct.campaign_id = ccp.campaign_id
 			  AND  ct.contact_id  = ccp.contact_id
 			  AND  ct.sequence_id = ccp.sequence_id
-			-- The task holding the step's reservation is the one that put the
-			-- email on the wire; a step can carry several task rows (a retry, a
-			-- tick that skipped as a duplicate) and only that one names the
-			-- mailbox the recipient saw.
-			ORDER  BY COALESCE(t.id = ccp.dispatch_task_id, false) DESC, t.created_at DESC
+			  AND  t.task_type = 'campaign'
+			-- Before dispatch reservations, only a single confirmed send identifies the step.
+			  AND (t.id = ccp.dispatch_task_id OR
+			       (ccp.dispatch_task_id IS NULL AND t.message_id <> '' AND `+completedSendTaskSQL("t")+`))
 			LIMIT  1
-		) ea ON TRUE
+		) ea ON ea.matches = 1
 		WHERE `+timelineCampaignScope("ccp")+`
 		  AND ev.at IS NOT NULL
 		  AND (ev.at, ev.source, ccp.sequence_id) < ($3::timestamptz, $4::int, $5::uuid)
@@ -4285,13 +4285,13 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 		var at time.Time
 		var seqKey uuid.UUID
 		var openedMachine bool
-		var campID, seqID, eaID *uuid.UUID
+		var campID, seqID, eaID, taskID *uuid.UUID
 		var campName, seqName, seqSubject, eaEmail, eaName *string
 		if err := prows.Scan(
 			&source, &at, &seqKey, &openedMachine,
 			&campID, &campName,
 			&seqID, &seqName, &seqSubject,
-			&eaID, &eaEmail, &eaName,
+			&eaID, &eaEmail, &eaName, &taskID,
 		); err != nil {
 			prows.Close()
 			db.CaptureError(err, "", nil, "ListTimeline progress scan")
@@ -4314,6 +4314,7 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 		switch ev.Key.Source {
 		case models.TimelineSourceProgressSent:
 			ev.Type = models.TimelineEmailSent
+			ev.TaskID = taskID
 		case models.TimelineSourceProgressOpened:
 			ev.Type = models.TimelineEmailOpened
 			machine := openedMachine

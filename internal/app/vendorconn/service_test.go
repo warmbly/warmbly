@@ -91,6 +91,21 @@ func (m *memVendors) Create(_ context.Context, c *models.VendorConnection, _ uui
 	m.conns[c.ID] = &cp
 	return nil
 }
+func (m *memVendors) SaveGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, _ *repository.GraphKitWorkspace, label string) (uuid.UUID, error) {
+	for _, c := range m.conns {
+		if c.OrganizationID == orgID && c.Vendor == mailvendor.VendorGraphKit && (accountID == uuid.Nil && !c.GraphKitAccount || accountID == c.ID) {
+			c.Label, c.Status, c.LastError = label, "active", ""
+			return c.ID, nil
+		}
+	}
+	dedicated := accountID != uuid.Nil
+	if !dedicated {
+		accountID = uuid.New()
+	}
+	c := &models.VendorConnection{ID: accountID, GraphKitAccount: dedicated, OrganizationID: orgID, Vendor: mailvendor.VendorGraphKit, Label: label, AutoAdd: true}
+	return c.ID, m.Create(ctx, c, userID)
+}
+
 func (m *memVendors) List(_ context.Context, org uuid.UUID) ([]models.VendorConnection, error) {
 	var out []models.VendorConnection
 	for _, c := range m.conns {
@@ -109,9 +124,9 @@ func (m *memVendors) Get(_ context.Context, org, id uuid.UUID) (*models.VendorCo
 	}
 	return nil, nil
 }
-func (m *memVendors) Delete(_ context.Context, org, id uuid.UUID) (bool, error) {
-	if c, ok := m.conns[id]; ok && c.OrganizationID == org {
-		delete(m.conns, id)
+func (m *memVendors) Delete(_ context.Context, conn *models.VendorConnection) (bool, error) {
+	if c, ok := m.conns[conn.ID]; ok && c.OrganizationID == conn.OrganizationID && (!c.GraphKitAccount || c.UpdatedAt.Equal(conn.UpdatedAt)) {
+		delete(m.conns, conn.ID)
 		return true, nil
 	}
 	return false, nil
@@ -127,11 +142,12 @@ func (m *memVendors) Update(_ context.Context, org, id uuid.UUID, label, sealed 
 	}
 	return true, nil
 }
-func (m *memVendors) SetStatus(_ context.Context, id uuid.UUID, status, last string) error {
-	if c, ok := m.conns[id]; ok {
+func (m *memVendors) SetStatus(_ context.Context, link *models.VendorConnection, status, last string) (bool, error) {
+	if c, ok := m.conns[link.ID]; ok && c.OrganizationID == link.OrganizationID {
 		c.Status, c.LastError = status, last
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 func (m *memVendors) SetAutoAdd(_ context.Context, _, id uuid.UUID, on bool) (bool, error) {
 	c, ok := m.conns[id]
@@ -140,6 +156,14 @@ func (m *memVendors) SetAutoAdd(_ context.Context, _, id uuid.UUID, on bool) (bo
 	}
 	return ok, nil
 }
+func (m *memVendors) PendingGraphKitImports(context.Context, uuid.UUID) (map[string]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (m *memVendors) GraphKitAutoAddExclusions(context.Context, uuid.UUID, uuid.UUID) (map[string]bool, error) {
+	return nil, nil
+}
+
 func (m *memVendors) AutoAddConnections(context.Context, string, int) ([]models.VendorConnection, error) {
 	return nil, nil
 }

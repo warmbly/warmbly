@@ -19,10 +19,10 @@ import type {
 } from "@/lib/api/models/app/placement/Placement";
 import Request from "../../Request";
 
-export async function getPlacementOverview(): Promise<PlacementOverview> {
+export async function getPlacementOverview(senderId?: string): Promise<PlacementOverview> {
     const res = await Request<{ data: PlacementOverview }>({
         method: "GET",
-        url: "/placement/overview",
+        url: senderId ? `/placement/overview?sender_account_id=${encodeURIComponent(senderId)}` : "/placement/overview",
         authorization: true,
     });
     return res.data;

@@ -735,6 +735,8 @@ type NewDelegatedAccount struct {
 	Email          string
 	MailHost       string
 	GrantID        uuid.UUID
+	SkipExisting   bool
+	GraphKit       *GraphKitImportRow
 	// Subject is who tokens are minted for: the address (Google) or the Graph user id (Microsoft).
 	Subject string
 	// Purchased: see NewSMTPIMAPAccount.
@@ -743,21 +745,23 @@ type NewDelegatedAccount struct {
 
 // DelegatedMailbox is what minting a token for a delegated mailbox needs.
 type DelegatedMailbox struct {
-	AccountID      uuid.UUID
-	OrganizationID uuid.UUID
-	Provider       InboxProvider
-	Email          string
-	GrantID        uuid.UUID
-	Subject        string
-	Status         string
+	GraphKitConnectionID uuid.UUID
+	AccountID            uuid.UUID
+	OrganizationID       uuid.UUID
+	Provider             InboxProvider
+	Email                string
+	GrantID              uuid.UUID
+	Subject              string
+	Status               string
 }
 
 // EmailRef is the little of a mailbox a duplicate check needs.
 type EmailRef struct {
-	ID         uuid.UUID `json:"id"`
-	Provider   string    `json:"provider"`
-	Status     string    `json:"status"`
-	AuthMethod string    `json:"auth_method"`
+	ID                 uuid.UUID  `json:"id"`
+	VendorConnectionID *uuid.UUID `json:"-"`
+	Provider           string     `json:"provider"`
+	Status             string     `json:"status"`
+	AuthMethod         string     `json:"auth_method"`
 	// Managed is a mailbox whose tokens Warmbly Cloud holds.
 	Managed bool `json:"managed"`
 }

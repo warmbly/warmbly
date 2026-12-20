@@ -84,6 +84,10 @@ func (s *service) ImportFrom(
 		return nil, err
 	}
 	result.SecretsApplied = archiveKey != nil
+	groups := NormalizeGroups(opts.Groups)
+	if err := manifest.checkMailboxBodyImport(groups, archiveKey != nil); err != nil {
+		return nil, err
+	}
 	switch {
 	case manifest.Secrets != nil && archiveKey == nil:
 		result.Warnings = append(result.Warnings,
@@ -113,7 +117,6 @@ func (s *service) ImportFrom(
 			"%s has no account on this instance; their rows were reassigned to you.", u.Email))
 	}
 
-	groups := NormalizeGroups(opts.Groups)
 	selected := map[models.OrgDataGroup]bool{}
 	for _, g := range groups {
 		selected[g] = true
@@ -157,8 +160,15 @@ func (s *service) ImportFrom(
 		if !ok || mt.Rows == 0 {
 			continue
 		}
+		if t.Name == mailboxBodiesTable && archiveKey == nil {
+			result.Warnings = append(result.Warnings, "The original mailbox bodies require the export passphrase. Inbox previews and searchable text still travel.")
+			continue
+		}
 		entry, ok := entries[dataPath(t.Name)]
 		if !ok {
+			if t.Name == mailboxBodiesTable {
+				return nil, errors.New("the archive is missing its original inbox messages")
+			}
 			continue
 		}
 
@@ -253,8 +263,31 @@ func (s *service) importTable(
 		return 0, nil, fmt.Errorf("inspect %s: %w", t.Name, err)
 	}
 	if len(destCols) == 0 {
+		if t.Name == mailboxBodiesTable {
+			return 0, nil, errors.New("upgrade the destination database before importing original inbox messages")
+		}
 		return 0, []string{fmt.Sprintf(
 			"This instance has no %s table, so those %d rows were skipped.", t.Name, mt.Rows)}, nil
+	}
+	if t.Name == "mailbox_vendor_connections" && ic.rules != nil {
+		rows, err := tx.Query(ctx, `SELECT id::text, vendor FROM mailbox_vendor_connections
+			WHERE organization_id=$1 AND mailbox_vendor_name(vendor)='graphkit' AND status='active'`, orgID)
+		if err != nil {
+			return 0, nil, fmt.Errorf("check destination GraphKit links: %w", err)
+		}
+		ic.rules.graphKitLinks = make(map[string]string)
+		for rows.Next() {
+			var id, vendor string
+			if err = rows.Scan(&id, &vendor); err != nil {
+				rows.Close()
+				return 0, nil, err
+			}
+			ic.rules.graphKitLinks[id] = vendor
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return 0, nil, err
+		}
 	}
 
 	// Only columns that exist on both sides and can actually be written. This
@@ -336,6 +369,13 @@ func (s *service) importTable(
 			}
 		}
 	}
+	if t.Name == mailboxBodiesTable {
+		for _, required := range []string{"organization_id", "email_id", "id", "payload"} {
+			if !slices.Contains(insertCols, required) {
+				return 0, nil, fmt.Errorf("original inbox messages require column %s", required)
+			}
+		}
+	}
 	if len(insertCols) == 0 {
 		return 0, []string{fmt.Sprintf("No column of %s matched this instance, so it was skipped.", t.Name)}, nil
 	}
@@ -380,7 +420,7 @@ func (s *service) importTable(
 	reader := bufio.NewReaderSize(rc, 256*1024)
 	batch := make([]json.RawMessage, 0, importBatchRows)
 	batchBytes := 0
-	var total int64
+	var total, rowsRead int64
 
 	flush := func() error {
 		if len(batch) == 0 {
@@ -429,6 +469,7 @@ func (s *service) importTable(
 	for {
 		line, err := readLine(reader)
 		if len(line) > 0 {
+			rowsRead++
 			row, terr := s.importRow(ctx, orgID, t, line, refs, ic)
 			if terr != nil {
 				return 0, nil, terr
@@ -448,11 +489,17 @@ func (s *service) importTable(
 			return 0, nil, fmt.Errorf("read %s from archive: %w", t.Name, err)
 		}
 	}
+	if t.Name == mailboxBodiesTable && rowsRead != mt.Rows {
+		return 0, nil, errors.New("original inbox message count does not match the archive manifest")
+	}
 	if err := flush(); err != nil {
 		return 0, nil, err
 	}
 
-	if skipped := mt.Rows - total; skipped > 0 && ic.conflict == models.OrgImportConflictSkip {
+	if skipped := mt.Rows - total; skipped > 0 && t.Name == mailboxBodiesTable {
+		warnings = append(warnings, fmt.Sprintf(
+			"Skipped %d original message bodies that already existed or had no matching inbox message.", skipped))
+	} else if skipped > 0 && ic.conflict == models.OrgImportConflictSkip {
 		warnings = append(warnings, fmt.Sprintf(
 			"%s: %d row(s) already existed here and were kept as they are.", t.Name, skipped))
 	}
@@ -530,6 +577,9 @@ func (s *service) importRow(
 		rule(ic.rules, obj)
 	}
 
+	if t.Name == mailboxBodiesTable {
+		return importMailboxBody(obj, ic.orgCipher, ic.archiveKey)
+	}
 	for _, sc := range t.Secrets {
 		raw, ok := obj[sc.Column]
 		if sc.Plaintext != "" && !IsSealed(jsonString(raw)) {

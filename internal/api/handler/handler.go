@@ -47,6 +47,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/fleetnode"
 	"github.com/warmbly/warmbly/internal/app/fleetscale"
 	"github.com/warmbly/warmbly/internal/app/form"
+	"github.com/warmbly/warmbly/internal/app/graphkitworkspace"
 	"github.com/warmbly/warmbly/internal/app/group"
 	"github.com/warmbly/warmbly/internal/app/hubspot"
 	"github.com/warmbly/warmbly/internal/app/instancecheck"
@@ -72,6 +73,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/orgrisk"
 	"github.com/warmbly/warmbly/internal/app/orgtransfer"
 	"github.com/warmbly/warmbly/internal/app/partner"
+	"github.com/warmbly/warmbly/internal/app/partners"
 	"github.com/warmbly/warmbly/internal/app/passkey"
 	"github.com/warmbly/warmbly/internal/app/pipedrive"
 	"github.com/warmbly/warmbly/internal/app/placement"
@@ -128,6 +130,7 @@ import (
 
 type Handler struct {
 	AuthService         auth.AuthService
+	PartnerProgram      *partners.Service
 	TokenService        token.TokenService
 	AttachmentDownloads *attachmentdownload.Signer
 	PasskeyService      passkey.Service
@@ -143,7 +146,10 @@ type Handler struct {
 	// actually holds the configured flows.
 	MailDelivers   bool
 	PasskeysUsable bool
-	MailTransport  string
+	// PostHogProxyEnabled registers the /ingest reverse proxy. Off unless
+	// PostHogProxyConfigured says this instance uses PostHog.
+	PostHogProxyEnabled bool
+	MailTransport       string
 	// MailTransportRef backs the admin mail diagnostics, which need Preflight
 	// and so cannot go through the EmailNotificationService interface.
 	MailTransportRef *notify.Transport
@@ -292,10 +298,10 @@ type Handler struct {
 	CreditService  credits.CreditService
 	BalanceService *balance.Service
 	// StoreService sells domains and mailboxes; nil or disabled when GraphKit is not configured.
-	StoreService *store.Service
-	// SocialService is the social add-on on the store's GraphKit connection; nil when not wired.
-	SocialService    *social.Service
-	WritingGenerator generation.WritingGenerator
+	StoreService             *store.Service
+	GraphKitWorkspaceService *graphkitworkspace.Service
+	SocialService            *social.Service
+	WritingGenerator         generation.WritingGenerator
 
 	// AI provider layer (RunAgent tool-loop backend) + pluggable web search,
 	// shared by the dashboard agent, research, automation AI nodes, and the

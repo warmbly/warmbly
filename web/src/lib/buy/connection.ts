@@ -29,6 +29,25 @@ export function ownedFromDomain(d: StoreDomain): OwnedDomain {
     return { domain: d.name, provider: d.mailbox_count > 0 ? d.provider : null, hasAdmin: d.mailbox_count > 0 };
 }
 
+/** A subdomain's parent, whose DNS holds its records, or null for any other domain. */
+export function parentOf(d: Pick<StoreDomain, "parent_domain" | "connection">): string | null {
+    return d.connection?.method === "subdomain" ? (d.parent_domain ?? null) : null;
+}
+
+/** Its records are typed in by hand at a DNS provider: a manual connection, or a subdomain under one (only those are checked). */
+export function recordsByHand(d: Pick<StoreDomain, "source" | "connection" | "parent_domain">): boolean {
+    const c = d.connection;
+    return d.source === "connected" && (c?.method === "manual" || (c?.method === "subdomain" && !!c.records_check));
+}
+
+/** A record name as the zone it is typed into has it: a subdomain's records sit under its label in its parent's zone. */
+export function zoneRecordName(name: string, d: Pick<StoreDomain, "name" | "parent_domain" | "connection">): string {
+    const parent = parentOf(d);
+    if (!parent || !d.name.endsWith(`.${parent}`)) return name;
+    const label = d.name.slice(0, -parent.length - 1);
+    return !name || name === "@" ? label : `${name}.${label}`;
+}
+
 /** Records to add at the DNS provider, the ownership record first. */
 export function manualRecords(dns: DnsRecord[] | undefined): DnsRecord[] {
     const rank = (r: DnsRecord) => (r.purpose === "ownership" ? 0 : r.purpose === "verification" ? 1 : 2);

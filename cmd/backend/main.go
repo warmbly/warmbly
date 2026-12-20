@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/leadreview"
 	"github.com/warmbly/warmbly/internal/app/mailpush"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -83,6 +84,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/fleet"
 	"github.com/warmbly/warmbly/internal/app/fleetnode"
 	"github.com/warmbly/warmbly/internal/app/form"
+	"github.com/warmbly/warmbly/internal/app/graphkitworkspace"
 	"github.com/warmbly/warmbly/internal/app/group"
 	"github.com/warmbly/warmbly/internal/app/guardrail"
 	"github.com/warmbly/warmbly/internal/app/hubspot"
@@ -225,6 +227,7 @@ func main() {
 
 	var tokenService token.TokenService
 	var authService auth.AuthService
+	var partnerProgram *partners.Service
 	var externalAuthProviders models.ExternalAuthProviders
 	var userService user.UserService
 	var emailService email.EmailService
@@ -442,10 +445,13 @@ func main() {
 	var leadFinderServiceForHandler *leadfinder.Service
 	var companyEnrichServiceForHandler *companyenrich.Service
 	var socialServiceForHandler *social.Service
+	var graphKitWorkspaceService *graphkitworkspace.Service
 	var clayServiceForHandler *clay.Service
+	var postHogProxyEnabled bool
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	serving := make(chan struct{})
 
 	{
 
@@ -857,6 +863,11 @@ func main() {
 			log.Printf("AI provider misconfigured, AI features disabled: %v", rerr)
 		} else if provider, perr := generation.NewProvider(cfgAI); perr == nil {
 			aiProvider = provider
+			if wg, ok := provider.(generation.WritingGenerator); ok {
+				writingGenerator = wg
+			} else if cfgAI.AnthropicAPIKey != "" {
+				writingGenerator = generation.NewAnthropicClient(cfgAI)
+			}
 		}
 
 		// Warmup content bank + offline AI generator. The generator rides OpenAI's
@@ -873,14 +884,6 @@ func main() {
 			warmupContentService.WireJudge(typeSafeClient)
 		}
 
-		// Writing assistant generator: the OpenAI-compatible provider implements
-		// WritingGenerator directly; the Anthropic connector delegates writing to
-		// the dedicated Anthropic writing client. Neither configured => nil => 503.
-		if wg, ok := aiProvider.(generation.WritingGenerator); ok {
-			writingGenerator = wg
-		} else if aiProviderName == "anthropic" && aiKey != "" {
-			writingGenerator = generation.NewAnthropicClient(aiKey)
-		}
 		creditRepository = repository.NewCreditRepository(primaryDB)
 		savedCardChargeRepository := repository.NewSavedCardChargeRepository(primaryDB)
 		aiSettingsRepository = repository.NewAISettingsRepository(primaryDB)
@@ -1191,25 +1194,36 @@ func main() {
 		// Where a signup came from, written onto the new org once it exists.
 		authService.WireAcquisition(organizationRepository)
 
-		// Partner program on Dub: hosted-only, off unless DUB_API_KEY is set.
-		if partnerProgram := partners.New(cfg.GetSecretOptional(ctx, "DUB_API_KEY", "dub/api_key", ""), repository.NewPartnerReferralRepository(primaryDB.Pool)); partnerProgram != nil {
-			authService.WirePartners(partnerProgram)
+		partnerStore := repository.NewPartnerReferralRepository(primaryDB.Pool)
+		partnerProgram = partners.New(cfg.GetSecretOptional(ctx, "TOLT_API_KEY", "tolt/api_key", ""), partnerStore)
+		signups := &partners.Signups{Tolt: partnerProgram, Store: partnerStore, DubKey: cfg.GetSecretOptional(ctx, "DUB_API_KEY", "dub/api_key", "")}
+		if signups.DubKey != "" {
+			go signups.DrainLegacy(ctx)
+		}
+		if partnerProgram != nil || signups.DubKey != "" {
+			authService.WirePartners(signups)
+		}
+		if partnerProgram != nil {
 			if w, ok := stripeService.(interface {
 				WirePartners(stripe.PartnerAttribution)
 			}); ok {
 				w.WirePartners(partnerProgram)
 			}
-			go partnerProgram.Start(ctx, 10*time.Minute)
-			log.Printf("Partner program: Dub attribution on")
+			go partnerProgram.Start(ctx, time.Minute)
+			log.Printf("Partner program: Tolt attribution on")
 		}
 
 		// Server-side product analytics. Nil (and therefore off) unless the
 		// operator set POSTHOG_KEY, which no self-host does: the events are
 		// only useful to whoever runs the hosted service. The client is
 		// cookieless and never sends a user id, an org id or an email.
-		productAnalytics := productanalytics.New(cfg.LoadPostHogKey(ctx), config.PostHogHost())
+		postHogKey := cfg.LoadPostHogKey(ctx)
+		productAnalytics := productanalytics.New(postHogKey, config.PostHogHost())
 		authService.WireAnalytics(productAnalytics, analyticsHostFrom(os.Getenv("APP_URL")))
 		stripeService.WireAnalytics(productAnalytics)
+		// The /ingest reverse proxy follows the same switch, so an instance
+		// that never configured PostHog does not relay to it either.
+		postHogProxyEnabled = handler.PostHogProxyConfigured(postHogKey)
 
 		// Generic OIDC. Discovery runs at boot: an unreachable issuer is a
 		// configuration error worth surfacing now rather than as a login button
@@ -1333,10 +1347,12 @@ func main() {
 		// Idle unless a staged rollout was started; every replica may run it.
 		go fleetNodeService.RunRolloutLoop(ctx, 30*time.Second)
 		settingsRegistrar := settings.NewRegistrar(storageBackendRepo)
+		bodyReader := settings.PrepareMessageBodies(ctx, primaryDB, s3.Name())
+		settings.StartMessageBodies(ctx, primaryDB)
 		if err := settingsRegistrar.RegisterAll(ctx, []settings.Backend{
 			{Kind: "kms", Provider: kms.Name(), Display: kms.Name(), ReadOnly: true},
 			{Kind: "encrypted_keys", Provider: encryptedKeys.Name(), Display: encryptedKeys.Name(), ReadOnly: true},
-			{Kind: "blob", Provider: s3.Name(), Display: s3.Name(), ReadOnly: true},
+			{Kind: "blob", Provider: s3.Name(), Display: s3.Name(), Config: bodyReader, ReadOnly: true},
 			{Kind: "eventbus", Provider: "kafka", Display: "kafka", ReadOnly: true},
 		}); err != nil {
 			errs.CaptureException(err)
@@ -1404,7 +1420,8 @@ func main() {
 			}()
 		}
 
-		eventsPublisher := events.NewPublisher(bus, s3, codecImpl, cipherService)
+		messageBodies := repository.NewMessageBodyRepository(primaryDB, cipherService)
+		eventsPublisher := events.NewPublisher(bus, s3, codecImpl, cipherService, messageBodies)
 
 		// apiCfg.Hostname is the bind address, not a reachable base. Building
 		// the mailbox-connect redirect_uri from it sends the provider
@@ -1786,7 +1803,7 @@ func main() {
 		// needs the Cloud Tasks client for best-effort DeleteTask, and
 		// tasksClient isn't initialised until the Cloud Tasks config
 		// block runs.
-		uniboxService = unibox.NewService(cache, s3, uniboxRepository, taskRepository, tasksClient)
+		uniboxService = unibox.NewService(cache, s3, uniboxRepository, taskRepository, tasksClient, messageBodies)
 		// Read and unread in the unibox are carried out to the mailbox itself,
 		// so a thread read here is read in Gmail too.
 		uniboxService.WireProviderRelay(eventsPublisher)
@@ -1946,7 +1963,7 @@ func main() {
 		// AI automation nodes (ai_step / ai_switch) run over the same provider +
 		// credit ledger as the rest of the AI layer. Nil provider (no AI_PROVIDER)
 		// leaves the nodes returning a clean "not available".
-		integrationServiceForHandler.SetAI(aiProvider, creditService)
+		integrationServiceForHandler.SetAI(aiProvider, creditService, organizationRepository)
 		// The AI switch's optional web search shares the same pluggable backend as
 		// the campaign switch and dashboard agent.
 		integrationServiceForHandler.SetAISearch(aiSearch)
@@ -2044,9 +2061,7 @@ func main() {
 			organizationRepository, uniboxRepository, skillsService,
 			contactRepostory, aiDraftRepo, streamingPublisher,
 		)
-		if typeSafeClient != nil {
-			inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
-		}
+		inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
 		advancedService.WireInboxAgent(inboxAgentService)
 		// A reply queued on a thread resolves its pending agent draft, whichever path sent it.
 		if aware, ok := emailSendService.(emailsend.ThreadDraftsAware); ok {
@@ -2123,7 +2138,6 @@ func main() {
 		tasksService.SetUnsubscribeLinks(unsubSigner, unsubscribeLinkRepository)
 		mailboxConnectService = mailboxconnect.New(repository.NewMailboxConnectLinkRepository(primaryDB.Pool), emailService, tasksService,
 			organizationService, connectDescriber{orgs: organizationService, apps: mailboxOAuthAppService}, cache, oauthPublicBaseURL(apiCfg.Hostname))
-		mailboxConnectService.WirePartnerTools(featureGateService)
 		// Sequence action nodes that pin a contact into or out of a segment,
 		// both on the scheduled path (tasks) and the instant reply path (advanced).
 		if aware, ok := tasksService.(tasks.SegmentAware); ok {
@@ -2139,7 +2153,7 @@ func main() {
 		// Campaign "ai" sequence steps run over the same provider + credit
 		// ledger as the automation AI nodes. Nil provider leaves them
 		// returning a clean "not available".
-		tasksService.SetAI(aiProvider, creditService)
+		tasksService.SetAI(aiProvider, creditService, organizationRepository)
 
 		// The Review tab, and the per-lead copies the send path reads.
 		campaignReviewRepository := repository.NewCampaignReviewRepository(primaryDB.Pool)
@@ -2264,13 +2278,18 @@ func main() {
 			storeService.WireSignIns(connectLinkService, repository.NewStoreSignInLinkRepository(primaryDB.Pool))
 			connectLinkService.WirePartnerLinks(storeService.SignInLinks())
 		}
-		// Social accounts ride the store's GraphKit connection; its seats are billed in the store's run.
+		graphKitWorkspaceService = &graphkitworkspace.Service{Publisher: streamingPublisher, Repo: repository.GraphKitWorkspaces{Pool: primaryDB.Pool}, Cipher: cipherService, Cache: cache}
+		if oauthService != nil {
+			oauthService.WireGraphKitRevocation(graphKitWorkspaceService.Revoke)
+		}
 		socialServiceForHandler = social.New(social.Deps{
-			Store: storeService, Repo: repository.NewSocialRepository(primaryDB), Credits: creditService,
+			Workspace: graphKitWorkspaceService,
+			Store:     storeService, Repo: repository.NewSocialRepository(primaryDB), Credits: creditService,
 			Subscriptions: subscriptionRepository, Publisher: streamingPublisher, Contacts: contactService, Cipher: cipherService,
 			Replies: advancedService, Campaigns: campaignService, CampaignLogs: campaignLogRepository,
 		})
 		storeService.WireSocial(socialServiceForHandler)
+		aitools.RegisterGraphKitWorkspaceTools(aiToolRegistry, graphKitWorkspaceService)
 		// Social steps in campaigns: queued by the task handler, scheduled without a mailbox when a campaign has none.
 		if aware, ok := tasksService.(tasks.SocialAware); ok {
 			aware.WireSocial(socialServiceForHandler)
@@ -2330,10 +2349,10 @@ func main() {
 			Cache:     cache,
 			NewClient: sandboxVendors,
 		})
-		// A linked GraphKit workspace is a vendor that runs on the store's GraphKit connection.
 		vendorConnService.WireGraphKit(storeService)
+		vendorConnService.Workspace = graphKitWorkspaceService
 		storeService.WireLinkedMailboxes(vendorConnService)
-		delegationService.WirePurchasedTokens(partner.TokenRouter{Linked: vendorConnService, Fallback: storeService})
+		delegationService.WireLinkedTokens(vendorConnService)
 		// A client names its own vendor account on a connect link.
 		if connectLinkService != nil {
 			connectLinkService.WireVendors(vendorConnService)
@@ -2410,6 +2429,7 @@ func main() {
 		}
 		go vendorConnService.StartReconnect(ctx)
 		go vendorConnService.StartGraphKitAutoAdd(ctx)
+		go graphKitWorkspaceService.Start(ctx, socialServiceForHandler, vendorConnService)
 		go mailboxImportService.Start(ctx)
 		tasksService.SetAISearch(aiSearch)
 		// Research-mode AI variables run a bounded web-research agent over the
@@ -2553,6 +2573,12 @@ func main() {
 		// before bodies were indexed, so search covers the whole archive and not
 		// just new mail. Walks the table once, then returns.
 		elector.Go("unibox_body_backfill", uniboxService.StartBodyTextBackfill)
+		elector.Go("message_body_reader", func(ctx context.Context) {
+			settings.RecordMessageBodyReader(ctx, primaryDB, serving)
+		})
+		if config.SupportsPostgresMessageBodies() {
+			elector.Go("mailbox_body_backfill", uniboxService.StartMailboxBodyBackfill)
+		}
 
 		// Writes every active campaign's first-email AI copy ahead of its send, like a generated column.
 		if leadReviewService != nil {
@@ -2624,7 +2650,7 @@ func main() {
 		partnerService.WireMailboxes(partnerMailboxes)
 		if delegationService != nil {
 			// One token source for purchased Google mailboxes: a partner's callback for what it attached, else the store.
-			tokens := partner.TokenRouter{Partners: partnerService, Linked: vendorConnService}
+			tokens := partner.TokenRouter{Partners: partnerService}
 			if storeService != nil {
 				tokens.Fallback = storeService
 			}
@@ -2813,6 +2839,14 @@ func main() {
 		integrationServiceForHandler.SetCRMModeCheck(crmModes.Mode)
 		webhookServiceForHandler.WireRecordSink(hubspotService.OnEvent)
 		webhookServiceForHandler.WireRecordSink(pipedriveService.OnEvent)
+
+		archiveQueue := repository.NewArchiveQueue(primaryDB.Pool)
+		go jobrun.Loop(ctx, "unibox_thread_updates", 2*time.Second, true, func(ctx context.Context) error {
+			return uniboxRepository.DrainThreadUpdates(ctx, streamingPublisher.PublishThreadUpdate)
+		})
+		go jobrun.Loop(ctx, "unibox_archives", 2*time.Second, true, func(ctx context.Context) error {
+			return archiveQueue.Drain(ctx, webhookServiceForHandler.AdmitArchive, integrationServiceForHandler.RunArchiveAction)
+		})
 		if advancedService != nil {
 			advancedService.WireCRMOutbox(crmModes)
 		}
@@ -2851,6 +2885,7 @@ func main() {
 		placementRepository = repository.NewPlacementRepository(primaryDB)
 		placementDeps := placement.Deps{
 			Repo:      placementRepository,
+			Warmup:    warmupRepository,
 			Emails:    emailRepostory,
 			Campaigns: campaignRepostory,
 			Contacts:  contactRepostory,
@@ -2993,6 +3028,7 @@ func main() {
 
 	h := &handler.Handler{
 		AuthService:           authService,
+		PartnerProgram:        partnerProgram,
 		ExternalAuthProviders: externalAuthProviders,
 
 		MailDelivers:     mailTransport != nil && mailTransport.Delivers,
@@ -3000,6 +3036,8 @@ func main() {
 		MailTransportRef: mailTransport,
 		BootstrapService: bootstrapService,
 		PasskeysUsable:   passkeysUsable,
+
+		PostHogProxyEnabled: postHogProxyEnabled,
 
 		InstanceRuntime:  instanceRuntime,
 		InstanceChecks:   instanceChecks,
@@ -3113,24 +3151,25 @@ func main() {
 		WarmupContentService: warmupContentService,
 
 		// AI writing assistant + credit ledger
-		CreditService:    creditService,
-		BalanceService:   balanceService,
-		StoreService:     storeService,
-		SocialService:    socialServiceForHandler,
-		WritingGenerator: writingGenerator,
-		AIProvider:       aiProvider,
-		TypeSafe:         typeSafeAsker(typeSafeClient),
-		AISearch:         aiSearch,
-		AITools:          aiToolRegistry,
-		AIAgentService:   aiAgentService,
-		SlackService:     slackService,
-		MailPush:         mailPushSettings,
-		MailPushWaker:    mailPushWaker,
-		GmailPush:        mailpush.NewGmailPush(),
-		ResearchService:  researchService,
-		SkillsService:    skillsService,
-		MCPService:       mcpService,
-		AIDraftRepo:      aiDraftRepo,
+		CreditService:            creditService,
+		BalanceService:           balanceService,
+		StoreService:             storeService,
+		SocialService:            socialServiceForHandler,
+		GraphKitWorkspaceService: graphKitWorkspaceService,
+		WritingGenerator:         writingGenerator,
+		AIProvider:               aiProvider,
+		TypeSafe:                 typeSafeAsker(typeSafeClient),
+		AISearch:                 aiSearch,
+		AITools:                  aiToolRegistry,
+		AIAgentService:           aiAgentService,
+		SlackService:             slackService,
+		MailPush:                 mailPushSettings,
+		MailPushWaker:            mailPushWaker,
+		GmailPush:                mailpush.NewGmailPush(),
+		ResearchService:          researchService,
+		SkillsService:            skillsService,
+		MCPService:               mcpService,
+		AIDraftRepo:              aiDraftRepo,
 
 		// Pre-send email verification
 		EmailVerifyService: emailVerifyService,
@@ -3261,6 +3300,10 @@ func main() {
 		log.Fatalf("TLS listener: %v", err)
 	}
 	servers := []*http.Server{srv}
+	srv.BaseContext = func(net.Listener) context.Context {
+		close(serving)
+		return context.Background()
+	}
 	if tlsSrv != nil {
 		servers = append(servers, tlsSrv)
 		if exp := servetls.Expiry(tlsSrv.TLSConfig); time.Until(exp) < 30*24*time.Hour {

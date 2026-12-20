@@ -8,23 +8,38 @@ import (
 	"github.com/google/uuid"
 )
 
-// PartnerReferral is the partner-program click a workspace signed up through.
 type PartnerReferral struct {
 	OrganizationID uuid.UUID
-	DubClickID     string
-	// LeadReportedAt is nil until Dub has accepted the signup.
-	LeadReportedAt *time.Time
+	ClickID        string
+	OwnerEmail     string
+	OwnerName      string
+	CustomerID     string
 	CreatedAt      time.Time
 }
 
-// dubClickIDPattern is the shape of a Dub click id (a short nanoid); anything
-// else arrived on a query string a stranger wrote and is dropped.
-var dubClickIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+type PartnerErasure struct {
+	ExternalID    uuid.UUID
+	CustomerID    string
+	ClickID       string
+	NeedsCustomer bool
+}
 
-// NormalizeDubClickID returns the id when it looks like one Dub issued, else "".
-func NormalizeDubClickID(v string) string {
+type PartnerPayment struct {
+	OrganizationID uuid.UUID
+	InvoiceID      string
+	AmountCents    int64
+	Interval       Duration
+	PaidAt         time.Time
+	CustomerID     string
+	TransactionID  string
+	Refunded       bool
+}
+
+var partnerClickIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func NormalizePartnerClickID(v string) string {
 	v = strings.TrimSpace(v)
-	if !dubClickIDPattern.MatchString(v) {
+	if !partnerClickIDPattern.MatchString(v) || v == "clk_" {
 		return ""
 	}
 	return v

@@ -12,11 +12,11 @@ import CloudPoolScene from '../components/scenes/pricing/CloudPoolScene.astro';
 import MailboxLimitScene from '../components/scenes/pricing/MailboxLimitScene.astro';
 import PlacementScene from '../components/scenes/pricing/PlacementScene.astro';
 import SuppressionScene from '../components/scenes/pricing/SuppressionScene.astro';
-import { plans, agencyPlans, matrix, pricingFaq as faq, Y, N, premiumPoolSizes, premiumPoolBlock, premiumPoolYearlyMonths, premiumPoolFacts, usd, count } from '../lib/plans';
+import { plans, agencyPlans, matrix, pricingFaq as faq, Y, N, premiumPoolSizes, premiumPoolYearlyMonths, premiumPoolBusinessRate, premiumPoolFacts, premiumPoolNote, usd } from '../lib/plans';
 import { softwareApplicationJsonLd } from '../lib/product';
 import ProviderMarks from '../components/ProviderMarks.astro';
 import SocialMarks from '../components/SocialMarks.astro';
-import { MAILBOXES_PER_DOMAIN, channelList, mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialPrice } from '../lib/addons';
+import { MAILBOXES_PER_DOMAIN, MAILBOX_INCREASE, channelList, mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialPrice } from '../lib/addons';
 import { calc, CLIENTS_DEFAULT, CLIENTS_MAX, CLIENTS_MIN, DAYS_A_MONTH, type CalcPlan, type RegularPlan } from '../lib/agencyCalc';
 
 
@@ -77,7 +77,7 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
         <p class="mt-6 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
           Start with a 14-day free trial, no card needed. Every paid plan has unlimited mailboxes and unlimited warmup, and plans differ in how much cold email you can send a day and in what your team needs around it.
         </p>
-        <p class="mt-5 text-[13.5px] text-slate-500"><ProviderMarks size={12} class="mr-1" /><a href="#add-ons" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month</a></p>
+        <p class="mt-5 text-[13.5px] text-slate-500"><ProviderMarks size={12} class="mr-1" /><a href="#add-ons" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month in year one</a></p>
       </div>
       <div class="inline-flex items-center gap-3" data-billing-toggle>
         <div class="relative inline-flex rounded-full bg-slate-100 p-1 text-[14px] ring-1 ring-slate-200/70">
@@ -324,12 +324,12 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
     </div>
   </section>
 
-  <!-- PREMIUM POOL: the warmup add-on, its bar and its size ladder. -->
+  <!-- PREMIUM POOL -->
   <Rule />
   <section id="premium-pool" class="container-page py-20 md:py-28 scroll-mt-24">
     <div class="grid gap-6 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:gap-16">
-      <h2 class={h2}><span class="text-slate-400">Premium pool add-on.</span> A second pool, for proven mailboxes.</h2>
-      <p class={lead}>A separate warmup pool of established Google and Microsoft mailboxes that meet a placement bar. Pick how many of your mailboxes may hold a slot, and the ones that qualify warm there with each other.</p>
+      <h2 class={h2}><span class="text-slate-400">Premium pool add-on.</span> 250 slots or unlimited mailboxes.</h2>
+      <p class={lead}>Established Google and Microsoft mailboxes can warm up together in a separate pool. Choose your size in Settings &gt; Billing. Other mailboxes keep warming in the Regular pool.</p>
     </div>
     <div class="mt-12 md:mt-16 grid gap-10 lg:grid-cols-[1fr_1.1fr] lg:gap-16">
       <dl class="divide-y divide-slate-200 border-y border-slate-200 self-start">
@@ -340,33 +340,29 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
           </div>
         ))}
       </dl>
-      <div>
+      <div class="order-first min-w-0 lg:order-last">
         <div class="overflow-x-auto rounded-[6px] bg-white ring-1 ring-slate-200">
-          <table class="w-full min-w-[320px] border-collapse text-left">
+          <table class="w-full border-collapse text-left tabular-nums" aria-label="Premium pool pricing">
             <thead>
-              <tr class="text-[13px] text-slate-400">
-                <th class="px-4 md:px-6 py-3.5 font-normal">Mailbox slots</th>
-                <th class="px-4 md:px-6 py-3.5 font-normal">Monthly</th>
-                <th class="px-4 md:px-6 py-3.5 font-normal">Yearly</th>
+              <tr class="text-[13px] text-slate-500">
+                <th scope="col" class="px-3 md:px-6 py-3.5 font-normal">Mailbox slots</th>
+                <th scope="col" class="px-3 md:px-6 py-3.5 text-right font-normal">Monthly</th>
+                <th scope="col" class="px-3 md:px-6 py-3.5 text-right font-normal">Yearly</th>
               </tr>
             </thead>
             <tbody>
               {premiumPoolSizes.map((s) => (
-                <tr class="transition-colors hover:bg-slate-50/60">
-                  <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">{count(s.mailboxes)}</td>
-                  <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">{usd(s.monthly)}<span class="text-slate-400"> / month</span></td>
-                  <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">{usd(s.monthly * premiumPoolYearlyMonths)}<span class="text-slate-400"> / year</span></td>
+                <tr class="border-t border-slate-100 text-[15px] text-slate-900">
+                  <th scope="row" class="px-3 md:px-6 py-4 font-medium">{s.mailboxes}</th>
+                  <td class="px-3 md:px-6 py-4 text-right">{usd(s.monthly)}</td>
+                  <td class="px-3 md:px-6 py-4 text-right">{usd(s.monthly * premiumPoolYearlyMonths)}</td>
                 </tr>
               ))}
-              <tr>
-                <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-700">Each {count(premiumPoolBlock.mailboxes)} more</td>
-                <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">+{usd(premiumPoolBlock.monthly)}<span class="text-slate-400"> / month</span></td>
-                <td class="border-t border-slate-100 px-4 md:px-6 py-3 text-[14.5px] text-slate-900">+{usd(premiumPoolBlock.monthly * premiumPoolYearlyMonths)}<span class="text-slate-400"> / year</span></td>
-              </tr>
             </tbody>
           </table>
         </div>
-        <p class="mt-4 text-[13.5px] leading-[1.55] text-slate-400">Every size is self-serve from Settings > Billing on a paid plan. So no one customer dominates the pool, a workspace fills at most 250 slots at a time, or 15% of the slots every workspace together can fill when that is more. Like any warmup, the Premium pool does not guarantee where your mail lands.</p>
+        <p class="mt-4 rounded-md bg-amber-50 px-4 py-3 text-[14px] leading-[1.55] text-amber-900">{premiumPoolBusinessRate}</p>
+        <p class="mt-4 text-[13.5px] leading-[1.55] text-slate-500">{premiumPoolNote}</p>
       </div>
     </div>
   </section>
@@ -383,9 +379,9 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
         <div class="flex items-center gap-2 text-[15px] font-medium text-slate-900">Mailboxes and domains<ProviderMarks size={15} /></div>
         <div class="mt-4 flex items-baseline gap-2">
           <span class="text-[44px] font-medium tracking-[-0.04em] leading-none text-slate-900">{money(mailboxPrice.standard)}</span>
-          <span class="text-[15px] text-slate-500">a mailbox a month</span>
+          <span class="text-[15px] text-slate-500">per mailbox a month in year one</span>
         </div>
-        <p class="mt-4 text-[15px] leading-[1.6] text-slate-500">Google Workspace or Microsoft 365, the same price: {money(mailboxPrice.agency)} on Agency and {money(mailboxPrice.agencyPro)} on Agency Pro. Domains are sold at the registry price, up to {MAILBOXES_PER_DOMAIN} mailboxes on each, and a domain you already own costs nothing to use.</p>
+        <p class="mt-4 text-[15px] leading-[1.6] text-slate-500">Google Workspace and Microsoft 365 cost the same. The first-year rate is {money(mailboxPrice.agency)} on Agency and {money(mailboxPrice.agencyPro)} on Agency Pro. After the first year, add {money(MAILBOX_INCREASE)} per mailbox per month on every plan. Domains are sold at the registry price, up to {MAILBOXES_PER_DOMAIN} mailboxes on each, and a domain you already own costs nothing to use.</p>
         <a href="/mailboxes/" class="group mt-5 inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-900 hover:text-slate-600">How buying mailboxes works <Icon name="arrowRight" size={13} class="transition-transform group-hover:translate-x-0.5" /></a>
       </div>
       <div class="rounded-[6px] bg-white p-6 md:p-8 ring-1 ring-slate-200">

@@ -1,5 +1,5 @@
 import updateCategory from "@/lib/api/client/app/categories/updateCategory";
-import type Tag from "@/lib/api/models/app/Tag";
+import type Category from "@/lib/api/models/app/Category";
 import type User from "@/lib/api/models/auth/User";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { patchQueries, restoreQueries } from "@/lib/api/hooks/optimistic";
@@ -9,7 +9,7 @@ export default function useUpdateCategory(id: string) {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: (tag: Partial<Tag>) => updateCategory(id, tag),
+        mutationFn: (tag: Partial<Category>) => updateCategory(id, tag),
         onMutate: (tag) =>
             patchQueries(queryClient, [["auth", "me"]], (data) => {
                 const user = data as User | undefined;

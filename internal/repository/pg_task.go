@@ -138,6 +138,8 @@ type TaskRepository interface {
 	// Scheduling queries (CRITICAL for "next best time" calculation)
 	CountEmailsSentToday(ctx context.Context, accountID uuid.UUID) (int, error)
 	GetLastEmailTime(ctx context.Context, accountID uuid.UUID) (*time.Time, error)
+	// LastOtherDispatchAt excludes the current task and its own mailbox claim when checking spacing.
+	LastOtherDispatchAt(ctx context.Context, accountID, taskID uuid.UUID) (*time.Time, error)
 	// GetLastEmailTimes is GetLastEmailTime for a pool in one read (every
 	// dispatched task type, as the min-gap clock counts them).
 	GetLastEmailTimes(ctx context.Context, accountIDs []uuid.UUID) (map[uuid.UUID]time.Time, error)
@@ -780,6 +782,20 @@ func (r *taskRepository) GetLastEmailTime(ctx context.Context, accountID uuid.UU
 	return lastTime, err
 }
 
+// All outbound mail shares the spacing clock, including sends before local midnight.
+const lastOtherDispatchSQL = `
+	SELECT COALESCE(completed_at, updated_at) FROM tasks
+	WHERE email_account_id = $1 AND id <> $2 AND status IN ('active', 'completed')
+	  AND task_type IN ('warmup', 'campaign', 'email', 'placement') AND message_id <> ''
+	  AND COALESCE(completed_at, updated_at) IS NOT NULL
+	ORDER BY COALESCE(completed_at, updated_at) DESC NULLS LAST LIMIT 1`
+
+func (r *taskRepository) LastOtherDispatchAt(ctx context.Context, accountID, taskID uuid.UUID) (*time.Time, error) {
+	var last *time.Time
+	err := r.db.QueryRow(ctx, `SELECT (`+lastOtherDispatchSQL+`)`, accountID, taskID).Scan(&last)
+	return last, err
+}
+
 const lastSendTimesSQL = `
 	SELECT m.id, t.completed_at
 	FROM unnest($1::uuid[]) AS m(id)
@@ -991,7 +1007,9 @@ func (r *taskRepository) RecordTaskFailure(ctx context.Context, taskID uuid.UUID
 	// Then insert failure record
 	query := `
 		INSERT INTO task_failures (task_id, title, message)
-		VALUES ($1, $2, $3)
+		VALUES ($1, $2, CASE WHEN EXISTS (
+		  SELECT 1 FROM placement_results pr JOIN placement_tests pt ON pt.id=pr.test_id
+		  WHERE pr.task_id=$1 AND pt.panel='managed') THEN 'Managed placement send failed' ELSE $3 END)
 		ON CONFLICT (task_id) DO UPDATE
 		SET title = EXCLUDED.title,
 		    message = EXCLUDED.message

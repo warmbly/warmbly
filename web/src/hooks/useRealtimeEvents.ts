@@ -15,6 +15,8 @@ import {
   type QueryMatch,
 } from '@/lib/realtime/refreshCoalescer'
 import { createListHeadRefresh } from '@/lib/api/hooks/app/unibox/refreshListHead'
+import type { AppError } from '@/lib/api/client/normalizeError'
+import type { SentCopy } from '@/lib/api/client/app/contacts/getContactEmail'
 
 // What an inbox event moves besides its own thread; refreshed through the coalescer, never per event.
 const INBOX_AGGREGATES: QueryKey[] = [
@@ -86,7 +88,7 @@ export function useRealtimeEvents() {
   }, [])
 
   // One aggregate refresh per quiet interval; per-thread work once per delivery, not per channel.
-  // A conversation list with several pages loaded refetches only its first.
+  // A newest-first conversation list with several pages loaded refetches only its first.
   const [inboxRefresh] = useState(() =>
     createRefreshCoalescer(queryClient, { invalidate: createListHeadRefresh(queryClient, gate.invalidate) }),
   )
@@ -152,7 +154,7 @@ export function useRealtimeEvents() {
           return
         }
         if (event === 'SOCIAL_LINK_UPDATED') {
-          invalidate([['social']])
+          invalidate([['social'], ['graphkit-connection'], ['mailbox-vendors']])
           return
         }
         if (event === 'SOCIAL_MESSAGE') {
@@ -278,6 +280,18 @@ export function useRealtimeEvents() {
       const eventOrg = getString('org_id')
       if (inboxEvent && eventOrg && currentOrg?.id && eventOrg !== currentOrg.id) return
 
+      // The timeline can show a send before its mailbox syncs the Sent copy.
+      const mailboxId = getString('email_account_id')
+      const sentFolder = getString('folder') === 'sent'
+      if (inboxEvent && mailboxId && (sentFolder || includes('EMAIL_UPDATED', 'EMAIL_DELETED'))) {
+        inboxRefresh.add([['unibox', 'sent-copy', mailboxId]], (query) => {
+          if (sentFolder && (query.state.status === 'pending' || (query.state.error as AppError | null)?.status === 404)) return true
+          const copy = query.state.data as SentCopy | undefined
+          // A folder deletion has no individual message id.
+          return !!copy && (copy.id === emailId || (!emailId && includes('EMAIL_DELETED')))
+        })
+      }
+
       // The named thread and message refresh now; without a thread id the message may sit in any open thread, refreshed later.
       const refreshInbox = (aggregates: QueryKey[]) => {
         overviewRefresh.add([OVERVIEW_KEY])
@@ -307,6 +321,8 @@ export function useRealtimeEvents() {
       // A message read or removed takes its reply notification with it
       // (server side), so the bell refreshes along with the inbox.
       if (includes('EMAIL_UPDATED', 'EMAIL_DELETED', 'INBOX_UPDATE')) {
+        // A late classification can dismiss a pending suggestion on the open thread.
+        if (threadId) inboxRefresh.add([['unibox', 'agent-drafts', threadId]])
         refreshInbox([...INBOX_AGGREGATES, ['inbox-tagging'], ['notifications', 'feed']])
         return
       }
@@ -699,7 +715,7 @@ export function useRealtimeEvents() {
           // A teammate created, edited, deleted or rotated a secret of one of the workspace's apps.
           oauth_application: [['oauth-apps']],
           // A member's app authorization ended, by them or by a workspace admin.
-          oauth_authorization: [['oauth-authorized-apps']],
+          oauth_authorization: [['oauth-authorized-apps'], ['webhooks']],
           // Advisor: a background evaluation that opened or resolved findings,
           // or a teammate applying/snoozing/dismissing one. Refreshes every
           // strip and every nav badge at once.

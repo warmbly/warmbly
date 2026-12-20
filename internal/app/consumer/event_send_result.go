@@ -79,6 +79,19 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 	}
 	switch task.TaskType {
 	case "email":
+		if s.UniboxRepository != nil {
+			if err := s.UniboxRepository.QueueReplyCleanup(ctx, task.ID, result.SentAt); err != nil {
+				return err
+			}
+			// Try immediately for the open conversation. The backend retries unfinished work.
+			repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if err := s.UniboxRepository.ApplyThreadUpdate(ctx, task.ID, s.StreamingPublisher.PublishThreadUpdate); err != nil {
+					log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("conversation update pending after reply")
+				}
+			})
+		}
 		return s.fileSentForward(ctx, task.ID)
 	case "campaign":
 		s.repairCampaignSendStamp(ctx, task)
@@ -93,9 +106,9 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 		}
 	case "placement":
 		// The seed is searched for the Message-ID the provider actually sent.
-		if s.PlacementRepo != nil && result.MessageID != "" {
+		if s.PlacementRepo != nil {
 			if err := s.PlacementRepo.SetProbeMessageIDByTask(ctx, task.ID, result.MessageID); err != nil {
-				log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("could not record a placement probe's message id")
+				return err
 			}
 		}
 	case "warmup":

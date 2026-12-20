@@ -37,6 +37,7 @@ Anything flagged on [Instance health](./instance-health.mdx) links back to the s
 |---|---|---|---|
 | `APP_ENV` | `dev` or `prod`. `dev` tolerates the published default secrets and turns on Gin debug logging. Set `prod` for anything other people can reach | `dev` | yes |
 | `DEPLOYMENT_MODE` | `self_hosted` or `cloud`. Picks the auth defaults in [authentication](#authentication); every one stays individually overridable. A joining node receives the mode its control plane resolved | `self_hosted` under compose | yes |
+| `MANAGED_PLACEMENT_ENABLED` | Hosted control planes only. Set to `false` to stop new managed placement tests and prevent unsent managed copies from starting. Existing observations can still settle. Automatic first-conversation reporting is independent. See [rolling deployment](./data-control.mdx#managed-placement-and-first-conversations) | Enabled on hosted deployments, always disabled on self-hosts | yes |
 | `ALLOW_INSECURE_DEFAULTS` | `true` lets the backend boot even when a secret still holds its published default. Only for a throwaway instance | unset | yes |
 | `GIN_MODE` | `debug` or `release` | `release` | yes |
 | `LOG_LEVEL` | Lowest level of the structured log lines the Go services (backend, consumer, worker, forms) write: `debug`, `info`, `warn` or `error`. Startup messages and the HTTP access log are not filtered by it. `debug` adds a line for every event a service reads or publishes, so leave it off unless you are tracing something | `debug` when `APP_ENV=dev`, `info` otherwise | yes |
@@ -242,7 +243,7 @@ The forms and tracking services verify the backend's certificate whenever `BACKE
 | `CLI_AUTH_IP_RATE_LIMIT` | CLI sign-in handshake requests allowed per source IP per 15 minutes. Its own budget, because one `warmbly auth login` polls around 200 times and must not exhaust the allowance above | `500` | yes |
 | `PASSKEY_IP_RATE_LIMIT` | Passkey login challenges allowed per source IP per 15 minutes. Its own budget, because the sign-in page asks for a challenge on load rather than when someone acts, so opening that page must not spend the allowance above. Finishing the ceremony is an authentication attempt and counts against `AUTH_IP_RATE_LIMIT` | `300` | yes |
 | `APP_ATTEST_IP_RATE_LIMIT` | Native app App Attest challenges and key registrations allowed per source IP per 15 minutes. Its own budget, because the app asks for a challenge before every protected call; the call the challenge is spent on counts against `AUTH_IP_RATE_LIMIT` | `300` | yes |
-| `PUBLIC_IP_RATE_LIMIT` | Requests allowed per source IP per 15 minutes on the remaining public routes: unsubscribe, invitation preview, fleet enrolment and the analytics proxy. Each carries its authorization in a high-entropy token, so this bounds unmetered writes and relayed bandwidth rather than guessing. Counts reads as well as writes, unlike the auth limiter | `600` | yes |
+| `PUBLIC_IP_RATE_LIMIT` | Requests allowed per source IP per 15 minutes on the remaining public routes: unsubscribe, invitation preview, fleet enrolment and the analytics proxy. Partner clicks have a separate counter with the same limit. Each of the other routes carries its authorization in a high-entropy token, so this bounds unmetered writes and relayed bandwidth rather than guessing. Counts reads as well as writes, unlike the auth limiter | `600` | yes |
 | `WARMBLY_BOOTSTRAP_EMAIL` | First owner's address, read only while the users table is empty | unset | yes |
 | `WARMBLY_BOOTSTRAP_PASSWORD_HASH` | Argon2id PHC string for that owner, as `warmblyctl hash-password` prints it. Preferred over the plaintext form. A malformed hash, or one whose cost parameters are below `m=65536,t=3,p=2` with a 16-byte salt and 32-byte key, is refused and no owner is created | unset | yes |
 | `WARMBLY_BOOTSTRAP_PASSWORD` | Plaintext convenience form. Held to the same rules as any password (length, breached list); one that fails them is refused and no owner is created. Warns at boot, and leaves a password in your process environment | unset | yes |
@@ -282,6 +283,8 @@ Content blockers drop requests to `posthog.com`, so analytics and error reportin
 | marketing site | `PUBLIC_POSTHOG_HOST` | `https://api.example.com/ingest` |
 
 Nothing else changes: the key stays the same, and the proxy forwards the payload untouched. It is on the backend rather than in each frontend because there are three of them, and a proxy copied three times drifts three ways.
+
+A self-hosted backend serves `/ingest` only when PostHog is on: when it has `POSTHOG_KEY` or `WARMBLY_POSTHOG_KEY`, or when `POSTHOG_PROXY_INGEST` or `POSTHOG_PROXY_ASSETS` is set. Otherwise the route does not exist and answers 404, so an instance that never turned PostHog on does not relay anything to it. The checkout's Compose file passes all four to the backend. If you run the backend some other way and set only the browser key on the web and admin containers, give the backend `WARMBLY_POSTHOG_KEY` or `POSTHOG_PROXY_INGEST` too.
 
 The proxy forwards only what PostHog needs to read the request. Cookies and `Authorization` stay on this side, so a session for your instance is never handed to a third party, and the caller's address goes in `X-Forwarded-For` so visitors are geolocated rather than your server.
 
@@ -390,7 +393,8 @@ An empty `CREDENTIALS_ENCRYPTION_KEY` does not fail at boot. It disables sealing
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
 | `BLOB_PROVIDER` | `filesystem`, `s3`, or `brokered` (hold no bucket credential and ask the control plane to sign each operation; the bytes still travel directly). A joining node is given `brokered` automatically wherever the instance runs `s3` | `filesystem` under compose, `s3` for a bare binary | yes |
-| `BLOB_FS_ROOT` | Directory for stored bodies, attachments, avatars and email body images. The backend, the consumer and every worker on the host must share it | `/data/blobs` | yes |
+| `MESSAGE_BODY_STORE` | `auto` copies inbox history and switches new text and HTML writes to Postgres when rollback supports it. `blob` pauses copying and keeps new writes in file storage. `postgres` overrides the compatibility check. See [the upgrade sequence](#switch-message-bodies-to-postgres) | `auto` | Only for a manual override |
+| `BLOB_FS_ROOT` | Directory for file-backed bodies, attachments, avatars and email body images. The backend, the consumer and every worker on the host must share it | `/data/blobs` | yes |
 | `BLOB_BUCKET` | Bucket name when `BLOB_PROVIDER=s3` | unset | yes |
 | `BLOB_PUBLIC_BASE_URL` | Public base for the backend's `/public` route. Images placed in an email body are served from here, so it has to be an address a recipient's mail client can reach | derived | yes |
 | `CAMPAIGN_ATTACHMENT_DOWNLOAD_PROXY` | `true` serves private campaign downloads through the API with `nosniff`, attachment disposition and a 15-minute file-scoped capability. Upgrade every backend before enabling it. Hosted operators can use the [scoped backend configuration workflow](./aws-fargate.mdx#configure-private-attachment-downloads) | `false` | yes |
@@ -401,6 +405,24 @@ An empty `CREDENTIALS_ENCRYPTION_KEY` does not fail at boot. It disables sealing
 On `filesystem`, a remote worker writes blobs to its own disk rather than a volume the backend can read. Use `s3` with a bucket both sides reach when workers run off-host.
 
 The attachment download proxy works with filesystem and S3-compatible stores and requires no cloud account. Keep it disabled during a rolling upgrade from v0.6.72 until every backend supports the download route. Before rolling back to v0.6.72, disable it and allow the 15-minute download-link lifetime to elapse. Attachment rows, stored bytes and worker messages retain their existing format in both versions.
+
+### Switch message bodies to Postgres
+
+Leave `MESSAGE_BODY_STORE` unset or use `auto`. The hosted migration job or the default self-host startup applies migration `000435`. The migration creates the schema. The elected backend [copies existing inbox originals](./data-control.mdx#copy-existing-inbox-messages) separately, without removing source files. Allow space for both copies, database write-ahead logs and backups.
+
+- **New installation.** When Warmbly initializes a database with no migration history, it uses Postgres immediately.
+- **First upgrade from blob storage.** Upgrade the backend, consumers, workers and any separate `warmblyctl`. New mail still has a file copy that the preceding release can read. The elected backend records its release once it is listening. Restarting it, adding replicas or rerunning the migration does not switch writes.
+- **Next stable upgrade.** Once a newer stable backend confirms that the last registered backend also ran as the elected reader, it switches new writes automatically. Processes already running pick up the decision within a minute. Workers learn it on their next heartbeat. No environment refresh or mailbox reconnect is needed.
+
+If Warmbly cannot identify a previous compatible release, including after a rollback to a blob-only backend or on unstamped builds, it keeps writing blobs and copying inbox history. The automatic path assumes a rolling deployment with one previous release available for rollback. For longer rollback windows or mixed custom builds, keep `blob` until every reader and rollback image supports both stores.
+
+Workers only use the internal API. The backend records send protocol 3 when both ends can use Postgres. Protocol 2 workers still receive blob references. The inbox can read either store. Wait for Postgres writes before importing protected originals from a workspace archive.
+
+An upgraded worker that finds the Postgres arrival endpoint unavailable (HTTP 404 or 405) can store the body as a blob and request a durable receipt through the previous endpoint. A timeout, server error or missing receipt leaves the arrival unacknowledged.
+
+**Rolling back before activation.** If the database is clean at `000435` and you need to run v0.9.26 or v0.9.27, keep the upgraded Compose definition and set `DB_MIGRATIONS_ON_START=false` on that backend. Their startup migrators know versions through `000432` and `000433` respectively. With startup migrations disabled, both check that the database is ready and accept the newer schema. If you use an older Compose file, pass the variable explicitly in the backend's `environment`. Restore the self-host default of `true` for the next upgrade unless you run a separate migration job. Never force a migration version or downgrade the schema.
+
+**After activation**, keep a release that reads both formats, the schema, organization keys and blob store. Releases through v0.9.27 cannot read Postgres-only originals. To pause copying and write new bodies to files, set `MESSAGE_BODY_STORE=blob` across backend, consumer and workers and restart those services. The checkpoint, pending work, stored bodies and queued references survive. Returning to `auto` resumes copying. Use `postgres` only if you have verified every running and rollback image can read both formats. See [message storage and backups](./data-control.mdx#message-bodies).
 
 ## Event bus
 
@@ -489,7 +511,7 @@ Upgrade the backend, realtime and dashboard images together to the same release;
 
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
-| `REDIS` | Redis connection string. Carries inline credentials, so it is never returned by any API | the compose redis | yes |
+| `REDIS` | Redis connection string. Give each independent Warmbly installation its own cache, including during workspace moves and restore rehearsals. Carries inline credentials, so it is never returned by any API | the compose redis | yes |
 | `REDIS_URL` | The realtime service's own name for the same instance | the compose redis | yes |
 
 Redis holds rate limit counters, the organization key cache, the realtime bridge and the first-run setup token. Flushing it on an unclaimed instance destroys the claim link along with every pending auth session.
@@ -860,7 +882,7 @@ Salesforce reads `SALESFORCE_OAUTH_CLIENT_ID` and `SALESFORCE_OAUTH_CLIENT_SECRE
 |---|---|---|
 | `AI_PROVIDER` | `openai`, `openrouter`, `groq`, `ollama`, `anthropic` or `custom`. Omit every AI variable to run with AI off, in which case AI endpoints return a clean `503` and warmup uses only its built-in conversation library. Warmup batch generation requires `openai` or an unset provider with an OpenAI key | unset |
 | `AI_API_KEY` | Provider key. Not needed for `ollama` | unset |
-| `AI_MODEL`, `AI_MODEL_TRIAL`, `AI_MODEL_PAID` | Model selection, optionally split by plan | provider preset |
+| `AI_MODEL`, `AI_MODEL_TRIAL`, `AI_MODEL_PAID` | Select a model for all providers, including native Anthropic. The matching trial or paid override wins, then `AI_MODEL`, then the provider preset | provider preset |
 | `AI_BASE_URL` | Required for `custom`. Any OpenAI compatible endpoint | unset |
 | `AI_FREE` | Treats AI usage as uncharged | derived |
 | `SEARCH_PROVIDER` | Web search for the assistant, contact research, AI variables and the lead finder: `serper`, `searxng`, `ddgs`, `jina`, `brave`, `tavily` or `keenable`. A comma-separated list (`ddgs,jina`) is tried in order, and a provider that errors or finds nothing hands the query to the next | unset |
@@ -926,7 +948,8 @@ Per-mailbox `test_mode`, `test_send_enabled` and `test_receive_enabled` separate
 | `SEND_PLAN_SNAPSHOT_MAX_AGE` | How old a stored send plan may be before it counts as out of date. An out-of-date plan is still served, with `stale: true`, while a fresh one is computed in the background | three times `SEND_PLAN_SNAPSHOT_INTERVAL` (`3m`) |
 | `BILLING_PROVIDER` | `none` (every feature unlocked, no trial expiry; the dashboard reports the workspace as self-hosted rather than on a free tier and hides billing) or `stripe` | `none` |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PUBLISHABLE_KEY` | Required together when `BILLING_PROVIDER=stripe`. The backend exits at boot if any is missing | unset |
-| `DUB_API_KEY` | Read by the backend. Turns on the backend half of partner-program attribution through [Dub](https://dub.co), for the hosted service. Unset, the backend stores no referral and reports nothing to Dub, and a signup carrying a partner click is handled like any other. Whether the marketing site sends clicks to Dub is decided separately, by `PUBLIC_PARTNER_LINK_DOMAIN`. See [partner program](#partner-program), which also covers the site's `PUBLIC_PARTNER_LINK_DOMAIN` | unset |
+| `DUB_API_KEY` | Optional legacy key for [pending Dub signups](#switching-from-dub) during cutover. | unset |
+| `TOLT_API_KEY` | Optional backend secret for the hosted [partner program](#partner-program). Leave unset on self-hosts. | unset |
 
 The local task dispatcher runs at most eight handlers at once, lowered to one third of the backend's effective Postgres pool ceiling with a minimum of one. This leaves room for API requests and reconciliation. Work beyond that limit stays pending in Postgres without a dispatch attempt or failure stamp. The ceiling applies across polling rounds, not separately to each batch, and does not change sending authority or unknown-outcome protections.
 
@@ -944,33 +967,64 @@ Delayed sends run through the local poller, so the backend must be running for s
 
 ### Partner program
 
-Warmbly Cloud runs its affiliate program on Dub Partners. A self-host needs none of this and should leave both settings unset.
+Warmbly Cloud uses [Tolt's server-side API](https://docs.tolt.com/tracking/server-side) for partner referrals. Self-hosts need no account or configuration. Without the Tolt key, the click endpoint is absent and no signup or payment data goes to Tolt.
 
-| Variable | Read by | What it does | Default |
+| Variable | Read by | Purpose | Default |
 |---|---|---|---|
-| `DUB_API_KEY` | backend | Reports partner-referred signups to Dub and tags their subscription checkouts | unset |
-| `PUBLIC_PARTNER_LINK_DOMAIN` | `site/` build | The Dub link domain partner links belong to, such as `go.warmbly.com`. Set, `?via=<partner>` on any page of the site records a click; build-time, so unset produces a site with no partner-click code and a CSP that allows no Dub host | unset |
+| `TOLT_API_KEY` | Backend | Secret from Settings > Integrations > Tolt API. The secret store path is `tolt/api_key`. | unset |
+| `PUBLIC_TOLT_TRACKING` | Marketing site build | Set to `true` to record partner clicks through `https://api.warmbly.com/partner-click`. | unset |
 
-A partner shares `https://warmbly.com/?via=<partner>`. The site posts the link key to Dub's `/track/click` from the visitor's browser (the only request that goes to Dub), then replaces `via` with the returned click id as `wb_click` in the address bar and carries it in its links to signup. Nothing is stored in the browser: a signup on a later visit that did not come through the partner's link is not credited, unless that visit opens an address still carrying `wb_click` (a bookmark or a copied link). A Dub short link on the same domain also works: Dub appends `dub_id`, which the site renames to `wb_click` the same way.
+Set the Tolt program currency to USD and its tracking parameter to `ref`. Configure commissions on transactions in Tolt. **Keep Tolt's native Stripe integration disconnected.** Warmbly sends only the eligible portion of each payment. Automatic Stripe imports would also pick up other purchases and could double-count payments.
 
-With `DUB_API_KEY` set, the backend does two things, and Dub does the rest:
+A partner shares `https://warmbly.com/?ref=<partner>`. An old `?via=` link works if its key matches a Tolt link. The site sends just the link key to Warmbly, which records a click in Tolt. The site replaces the partner key with `wb_click` and carries the click ID through signup without cookies. Password, Google, Apple and OIDC signups use the same flow. Warmbly verifies the click with Tolt and creates a customer with the workspace ID and the owner's name and email. Signup continues if Tolt is unavailable. The backend retries pending signups for seven days. An outstanding eligible payment keeps a signup eligible for retries even after that window.
 
-- When a signup carries a click id, the new workspace is stored in `organization_partner_referrals` and reported to Dub's `POST /track/lead` as event `Sign up`. The customer's external id is the organization id, and the owner's email and name are sent with it so Dub's risk checks can catch self-referrals. This applies to password signups and to signups through Google, Apple or OIDC.
-- A subscription Checkout Session for that workspace carries `dubCustomerExternalId` in its metadata. A report that failed at signup is retried first.
+Keep `invoice.paid` and `charge.refunded` enabled on Warmbly's Stripe webhook. Only paid USD workspace base plan lines matching a monthly or annual Stripe price in the plans table count. This includes renewals and net positive plan changes after discounts, credits and tax removal, capped at the amount paid. A pre-payment credit note reduces the lines it covers. Warmbly applies credits without a matching invoice line to the base plan first. Premium pool upgrades, mailboxes, domains, social accounts, top-ups, agency billing and other items are excluded. The backend queues payments until Tolt accepts the customer and uses the invoice ID to deduplicate retries. Full charge refunds reverse the corresponding transaction. Review partial refunds and disputes manually in Tolt.
 
-Dub's Stripe app then reads the payments from the Stripe account: each paid invoice becomes a sale, a refund voids its commission, a dispute holds it, and a cancelled subscription stops producing invoices. Commission rates, durations, payout holds and partner terms live in Dub, not in Warmbly.
+After permanent account or workspace deletion, the backend clears the original name and replaces the email on the Tolt customer with a unique non-deliverable address. Billing references and payment records remain available to settle commissions and refunds. The cleanup runs asynchronously and retries if Tolt is unavailable.
 
-The key is a Dub workspace API key with conversion tracking write access. Rotate it in Dub and restart the backend; nothing stored depends on it. The referral table never travels with a [workspace export](../guides/workspace-export-import.mdx), because the click and the customer belong to this instance's Dub workspace.
+#### Switching from Dub
+
+Keep marketing tracking off and pause partner payouts during the transition. Reconcile existing Dub commissions and stop automatic Dub payment imports. The two providers have separate IDs, and historical Dub referrals are not converted automatically.
+
+1. Stop older partner workers before updating the schema. Version 0.9.33 runs Tolt only. Earlier Dub releases and builds of `main` between the legacy retry change and migration `000461` can run a Dub worker. Stop those replicas or restart them without `DUB_API_KEY` before routing any legacy signups to the new backend. Drain older Tolt workers as well. Keep both keys available to the updated replicas.
+2. Apply migrations through `000461`. The migration populates the workspace link on existing Tolt referrals and builds indexes before taking the workspace lock. It limits lock waits to three seconds and individual statements to ten seconds. Check the migration job succeeded before rolling the application.
+3. Configure `TOLT_API_KEY` and the transitional `DUB_API_KEY` on the updated backend. Route Stripe's `POST /webhook/stripe`, registrations and sign-in callbacks to this version. Finish updating every backend replica and the dashboard before replacing `PUBLIC_PARTNER_LINK_DOMAIN` with `PUBLIC_TOLT_TRACKING=true` at site build time. Issue the new Tolt links.
+
+Warmbly retries reports queued by the original Dub integration for seven days. With the legacy key configured, new signups from old links save clicks locally in `organization_dub_clicks`. Review those clicks and any rows in `organization_partner_referrals` where `lead_reported_at IS NULL` against Dub before crediting eligible base plan sales. Remove the key only after the old links, registration sessions, pending reports and rollback window have cleared.
+
+#### Rolling back partner tracking
+
+Version 0.9.33 can run against the expanded schema. Disable marketing tracking and pause payouts before rolling back. Leave the schema in place. Keep an updated backend handling Stripe webhooks, erasure and partner processing, with both keys restricted to updated replicas. Route outstanding legacy signup sessions to it until they finish or expire. If no compatible webhook handler is available, return a temporary failure so Stripe retries. Resume delivery within Stripe's retry window.
+
+Review full refunds delivered during the transition against Tolt. Resend `charge.refunded` events handled by older replicas to the updated endpoint. For an already processed event, Warmbly checks only existing invoices from deleted workspaces and skips invite rewards. Reconcile any events outside Stripe's resend window manually.
+
+Check Stripe invoices handled by older replicas against `organization_tolt_payments` before resuming payouts. The updated worker holds positive amounts with `credits_checked = false` and no transaction ID. Match these invoices against Tolt first, including any previous attempts with an unknown outcome. For unsubmitted payments, confirm the net eligible amount and set `credits_checked` to true only after reconciliation. Correct already submitted transactions in Tolt. Full refunds of known transactions continue to run. Neither provider's records travel in a [workspace export](../guides/workspace-export-import.mdx).
 
 ## Domain and mailbox store
 
-The [Buy mailboxes](../guides/buy-mailboxes.mdx) store lets workspaces buy domains and Google Workspace or Microsoft 365 mailboxes in the dashboard, and the same connection runs [social accounts](../guides/social.mdx) and [linked GraphKit workspaces](../guides/mailbox-import.mdx#link-a-graphkit-workspace). It is fulfilled through the GraphKit infrastructure API: GraphKit registers the domains, publishes their mail records and provisions the mailboxes. The one thing the instance needs is a connection to a GraphKit organization. Connect it from the admin panel (below), or set `GRAPHKIT_API_KEY`; with neither, the store is off and nothing is ever called. An existing self-host is unaffected by upgrading.
+The [Buy mailboxes](../guides/buy-mailboxes.mdx) store uses the GraphKit infrastructure API for domains and mailboxes. The same instance connection supports managed social accounts and individual [mailbox links](../guides/mailbox-import.mdx#link-a-graphkit-workspace). Connect the instance from the admin panel or set `GRAPHKIT_API_KEY`. Without either, the store stays off. Workspaces can still connect their own GraphKit accounts below. No GraphKit setup is needed to install, upgrade or run Warmbly.
 
 You do not need to contact GraphKit for a key. A GraphKit account and organization are free to create, and the key is self-serve.
 
 **What it costs.** GraphKit charges your organization's prepaid balance, which you top up by card in GraphKit under **Billing > Balance**: domains at cost, and mailboxes and social accounts at GraphKit's prices (see [graphkit.com/pricing](https://graphkit.com/pricing)). Nothing is charged until someone on the instance buys something. A sandbox key (`gk_test_...`) comes with free test credit, so you can try the whole flow without buying anything real. What your own users pay is separate, and decided by `BILLING_PROVIDER` (see the end of this section).
 
 While nothing is connected, `GET /store/status` answers `enabled: false` with `reason: not_configured`, every other store route answers `404` `store_disabled`, and the dashboard shows buying as locked: **Add account** lists **Buy new mailboxes** with a lock, and the buy page says the instance is not connected to GraphKit yet. An instance admin holding `manage_settings` sees a button to the admin panel there (when [`ADMIN_URL`](#addresses) is known); everyone else is asked to send their operator a note. A workspace a partner manages never shows it. This locked state is self-host only: with `DEPLOYMENT_MODE=cloud` the status carries `locked: false` and the dashboard shows no store until a key is added.
+
+### Allow GraphKit to connect to Warmbly
+
+For [two-way access](../guides/integrations.mdx#connect-warmbly-to-graphkit), members choose **Integrations → GraphKit** and connect their own workspaces. This needs no operator key, OAuth secret, Infrastructure account or Warmbly Cloud link. The **GraphKit Workspace** grant enables personal tools, campaigns and the available mailbox and social links. Existing separate links and managed accounts keep their providers. The narrower **GraphKit** and **GraphKit Mailboxes** clients remain available. Administrators can suspend individual clients under **Developer apps**.
+
+Use public HTTPS origins on port 443 for `API_PUBLIC_URL` (for example `https://api.example.com`) and `APP_URL` (for example `https://app.example.com`). Set the dashboard's API origin to the same API address. Serve `/.well-known/oauth-authorization-server` and `/v1` on that API host without redirects, and allow outbound HTTPS to `api.graphkit.com` for webhook verification and events. The discovery document advertises `graphkit_workspace_supported` for the two-way client.
+
+For [social accounts alone](../guides/social.mdx#use-your-own-graphkit-workspace), a private dashboard works too. Set `APP_URL` to the dashboard's HTTPS origin or a loopback address such as `http://localhost:3000`. Use **Settings > Social accounts > Link social accounts** in the same browser and workspace. The backend needs outbound HTTPS to `api.graphkit.com`. It exchanges a short-lived code using PKCE, stores the encrypted social credential and reads that connection's events every minute. No inbound callback to your API or public webhook is needed. This link grants no access to mailboxes or personal agent tools.
+
+Finish upgrading all API servers and the dashboard before connecting GraphKit or using a client metadata URL. Existing API keys and tokens for previously registered apps keep working. The updated dashboard requires the server to confirm the reviewed workspace and issuer. If an approval overlaps an upgrade, reload the dashboard and start a new authorization after the rollout. A client expecting an issuer must reject a response without one.
+
+When upgrading from v0.9.31, apply migrations 000441 through 000454 and keep the existing encryption keys. Allow time for eight concurrent index builds. Let in-flight automatic imports drain and finish rolling out the backend before creating two-way or social-only links. When a GraphKit link has mailbox exclusions, older workers see automatic imports as off. Updated workers use the saved preference and skip excluded addresses. The previous release can run against the expanded schema with startup migrations disabled. Before rolling back, turn off automatic imports and let queued GraphKit imports finish or cancel them. Older workers can read the queued data but do not check the saved link revision. Keep the schema and data, set `DB_MIGRATIONS_ON_START=false` on v0.9.31 and roll back the dashboard with the API. Separate campaign, mailbox and store configurations still work. Pause linked campaign dispatch before rollback and keep the updated service running until outstanding social actions have finished or been cancelled. New workspace features and event polling resume on upgrade. To reconcile a step after a full disconnect, reconnect the same workspaces through the original server and link type. Recovery needs a GraphKit release that supports campaign receipts. Restore your normal startup migration setting then.
+
+For an application rollback to v0.9.28, first confirm the database finished migrating and `schema_migrations.dirty` is false. A failed migration blocks startup on both versions. Keep the upgraded database and set `DB_MIGRATIONS_ON_START=false` on the older backend. Roll the dashboard back with the API to approve existing registered apps. GraphKit and metadata URL clients pause on that version. GraphKit deliveries stay queued until an upgraded backend can check the grant. Restore the normal migration setting on upgrade. An operator suspension removes GraphKit callbacks. Once the operator restores access, choose **Verify webhook** for each connection in GraphKit.
+
+The following infrastructure connection is separate. It lets Warmbly use GraphKit to supply domains and mailboxes.
 
 ### Connecting GraphKit
 
@@ -1068,7 +1122,7 @@ With `BILLING_PROVIDER=stripe`, buying also needs a paid plan (`402` `plan_requi
 What workspaces pay is decided by `BILLING_PROVIDER`:
 
 - **`stripe` (Warmbly Cloud, or a self-host that bills its users).** Each purchase, renewal and monthly mailbox charge is taken from the workspace balance, with the saved card covering a shortfall at checkout. Retail prices are the three `store.*` [settings stored in the database](#settings-stored-in-the-database). The partner balance at GraphKit pays GraphKit.
-- **`none` (the self-host default).** Workspaces are charged nothing. The connected GraphKit organization's prepaid balance pays for every domain, mailbox and social account anyone on the instance buys, so connect GraphKit only where you are willing to pay for what members order.
+- **`none` (the self-host default).** Workspaces are charged nothing. The connected GraphKit organization's prepaid balance pays for every domain, mailbox and managed social account anyone on the instance buys, so connect GraphKit only where you are willing to pay for what members order.
 
 Purchased domains and mailbox subscriptions belong to this instance's partner account and do not travel in a [workspace export](../guides/workspace-export-import.mdx). See [data control](./data-control.mdx#purchased-domains-and-mailboxes) for what is stored.
 
@@ -1089,7 +1143,7 @@ Set both and every error goes to both. Each variable is read by one process, so 
 |---|---|---|---|
 | `POSTHOG_KEY` | backend, consumer, worker | Server-side error tracking, and the server-side product events below | unset |
 | `WARMBLY_POSTHOG_UI_HOST` / `PUBLIC_POSTHOG_UI_HOST` | Where PostHog's own app is, used for toolbar and session-replay links. Only differs from the host above when you proxy, and it must when you do | `https://us.posthog.com` | yes (build or container start) |
-| `POSTHOG_PROXY_INGEST` | Upstream the `/ingest` reverse proxy forwards capture traffic to. The frontends are pointed at `https://<api host>/ingest` so content blockers, which drop requests to posthog.com, do not silently remove your analytics and error reporting | `https://us.i.posthog.com` | yes |
+| `POSTHOG_PROXY_INGEST` | Upstream the `/ingest` reverse proxy forwards capture traffic to. The frontends are pointed at `https://<api host>/ingest` so content blockers, which drop requests to posthog.com, do not silently remove your analytics and error reporting. On a self-host, setting it also turns the proxy on when the backend has no PostHog key; with no key and no upstream, `/ingest` is not served | `https://us.i.posthog.com` | yes |
 | `POSTHOG_PROXY_ASSETS` | Upstream for `/ingest/static/*`. PostHog serves its browser bundle from a different host than it ingests on, and sending one to the other 404s | `https://us-assets.i.posthog.com` | yes |
 | `POSTHOG_KEY` | forms service | The forms service's own errors. It reads its own environment, like tracking | unset |
 | `POSTHOG_KEY` | tracking service | Rust errors and panics, posted to the capture endpoint directly | unset |

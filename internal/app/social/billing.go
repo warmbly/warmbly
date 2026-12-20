@@ -13,6 +13,7 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/displayname"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // unpaidRemoveAfter is how long past its paid month an unpaid seat stays paused before it is removed.
@@ -129,7 +130,7 @@ func (s *Service) SettleSeats(ctx context.Context, orgID uuid.UUID, key string) 
 
 // resumeUnpaid resumes at GraphKit a seat unpaid had paused, now that it is paid.
 func (s *Service) resumeUnpaid(ctx context.Context, a *models.SocialAccount) {
-	sa, err := s.api().ResumeSocialAccount(ctx, ext(a.OrganizationID), a.GraphKitID,
+	sa, err := s.api(ctx, a.OrganizationID).ResumeSocialAccount(ctx, ext(a.OrganizationID), a.GraphKitID,
 		"social:unpaid-resume:"+a.ID.String()+":"+strconv.FormatInt(a.PaidThrough.Unix(), 10))
 	if err != nil {
 		log.Warn().Err(err).Str("account_id", a.ID.String()).Msg("social: resuming a paid seat failed; retried on the next pass")
@@ -139,7 +140,7 @@ func (s *Service) resumeUnpaid(ctx context.Context, a *models.SocialAccount) {
 		return
 	}
 	a.UnpaidPaused = false
-	if got, err := s.record(ctx, a.OrganizationID, sa, nil); err == nil && got != nil {
+	if got, err := s.record(ctx, a.OrganizationID, repository.SocialSource{}, sa, nil, false); err == nil && got != nil {
 		*a = *got
 	}
 }
@@ -196,7 +197,7 @@ func (s *Service) EnforceUnpaidSeats(ctx context.Context, orgID uuid.UUID) error
 		}
 		stamp := strconv.FormatInt(a.PaidThrough.Unix(), 10)
 		if !now.Before(a.PaidThrough.Add(unpaidRemoveAfter)) {
-			sa, err := s.api().RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-remove:"+a.ID.String()+":"+stamp)
+			sa, err := s.api(ctx, orgID).RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-remove:"+a.ID.String()+":"+stamp)
 			if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
 				err = nil
 			}
@@ -205,7 +206,7 @@ func (s *Service) EnforceUnpaidSeats(ctx context.Context, orgID uuid.UUID) error
 				continue
 			}
 			if sa != nil {
-				_, _ = s.record(ctx, orgID, sa, nil)
+				_, _ = s.record(ctx, orgID, repository.SocialSource{}, sa, nil, false)
 			}
 			if err := s.Repo.MarkRemoved(ctx, orgID, a.ID, now); err != nil {
 				return err
@@ -221,7 +222,7 @@ func (s *Service) EnforceUnpaidSeats(ctx context.Context, orgID uuid.UUID) error
 		if a.UnpaidPaused {
 			continue
 		}
-		sa, err := s.api().PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-pause:"+a.ID.String()+":"+stamp)
+		sa, err := s.api(ctx, orgID).PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-pause:"+a.ID.String()+":"+stamp)
 		if err != nil {
 			log.Warn().Err(err).Str("account_id", a.ID.String()).Msg("social: pausing an unpaid seat failed; retried on the next pass")
 			continue
@@ -229,7 +230,7 @@ func (s *Service) EnforceUnpaidSeats(ctx context.Context, orgID uuid.UUID) error
 		if err := s.Repo.SetUnpaidPaused(ctx, orgID, a.ID, true); err != nil {
 			return err
 		}
-		_, _ = s.record(ctx, orgID, sa, nil)
+		_, _ = s.record(ctx, orgID, repository.SocialSource{}, sa, nil, false)
 		if won, _ := s.Repo.SetSeatNotice(ctx, a.ID, "paused:"+stamp); won {
 			s.Store.NotifyBilling(ctx, orgID, models.SocialChannelLabel(channelOr(a.Channel))+" account "+accountName(a)+" is paused",
 				fmt.Sprintf("Its seat's month could not be charged, so it paused on %s. Update your card before %s and we charge it and resume the account; after that it is removed.",

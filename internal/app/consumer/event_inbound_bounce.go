@@ -28,6 +28,13 @@ func (s *JobsService) HandleInboundBounce(ctx context.Context, e *models.JobEven
 	if s.AdvancedService == nil {
 		return nil
 	}
+	// A managed recipient never becomes a contact or suppression in the sender's workspace.
+	if s.PlacementRepo != nil && e.OriginalMessageID != "" {
+		managed, err := s.PlacementRepo.IsManagedReport(ctx, e.EmailID, e.OriginalMessageID)
+		if err != nil || managed {
+			return err
+		}
+	}
 	if xerr := s.AdvancedService.RecordInboundBounce(ctx, e.EmailID, e.OriginalMessageID, e.FailedRecipient, e.Reason); xerr != nil {
 		log.Warn().
 			Str("email_id", e.EmailID.String()).

@@ -1,6 +1,6 @@
 ---
 title: Permissions reference
-description: Complete reference for the 29 workspace and 5 agency API permissions available in Warmbly.
+description: Complete reference for the 34 workspace and 5 agency API permissions available in Warmbly.
 ---
 
 Warmbly uses a bitmask system for API permissions. Each permission is one bit in a `uint64`, so a single integer can express any combination of the permissions below.
@@ -16,12 +16,12 @@ These same permissions are the [OAuth](./oauth.mdx) scopes, lowercased: `READ_EM
 | `READ_CONTACTS` | 2 | 4 | read | View contact lists, segments, notes, and activities |
 | `READ_UNIBOX` | 3 | 8 | read | Access unified inbox |
 | `READ_ANALYTICS` | 4 | 16 | read | View analytics and statistics |
-| `WRITE_EMAILS` | 5 | 32 | write | Modify email account settings, and import mailboxes from a saved inbox vendor connection |
+| `WRITE_EMAILS` | 5 | 32 | write | Modify mailbox settings, link GraphKit for mailbox access and import from saved inbox vendors |
 | `WRITE_CAMPAIGNS` | 6 | 64 | write | Create and modify campaigns and sequences |
 | `WRITE_CONTACTS` | 7 | 128 | write | Create and modify contacts, segments, notes, activities |
 | `WRITE_UNIBOX` | 8 | 256 | write | Mark emails as read/unread and send replies |
 | `BULK_CONTACTS` | 9 | 512 | bulk | Bulk import/export/delete contacts |
-| `BULK_CAMPAIGNS` | 10 | 1024 | bulk | Bulk campaign operations |
+| `BULK_CAMPAIGNS` | 10 | 1024 | bulk | Start, stop and delete many campaigns, and pause or resume many leads, in one call |
 | `REALTIME_SUBSCRIBE` | 11 | 2048 | special | Subscribe to realtime events |
 | `WEBHOOKS` | 12 | 4096 | special | Manage webhook endpoints |
 | `API_KEYS` | 13 | 8192 | special | Create and manage API keys |
@@ -35,7 +35,7 @@ These same permissions are the [OAuth](./oauth.mdx) scopes, lowercased: `READ_EM
 | `WARMUP_ROUTING` | 21 | 2097152 | special | Manage warmup routing rules |
 | `AI_AGENT` | 22 | 4194304 | special | Run the AI assistant and MCP tools |
 | `AI_RESEARCH` | 23 | 8388608 | special | Run AI contact research |
-| `CONNECT_EMAILS` | 24 | 16777216 | special | Connect mailboxes and create sign-in links (Partnership plan) |
+| `CONNECT_EMAILS` | 24 | 16777216 | special | Connect mailboxes with their credentials, import them in bulk, create sign-in links and Microsoft 365 consent links |
 | `MANAGE_REPORTS` | 25 | 33554432 | write | Create, share and schedule client reports |
 | `AGENCY_READ` | 26 | 67108864 | agency | View the agency, its staff, clients, overview, inbox and brand |
 | `AGENCY_MANAGE_CLIENTS` | 27 | 134217728 | agency | Create, attach, cap and detach client workspaces |
@@ -47,12 +47,21 @@ These same permissions are the [OAuth](./oauth.mdx) scopes, lowercased: `READ_EM
 | `MANAGE_STORE` | 33 | 8589934592 | write | Buy, renew and cancel domains and mailboxes, and edit their DNS |
 | `READ_SOCIAL` | 34 | 17179869184 | read | View social accounts and conversations, and search LinkedIn for leads |
 | `MANAGE_SOCIAL` | 35 | 34359738368 | write | Connect, configure and remove social accounts, upload voice notes, import leads and reply to conversations |
+| `READ_TEAM` | 36 | 68719476736 | read | View members and roles |
+| `MANAGE_TEAM` | 37 | 137438953472 | write | Invite and remove members, change their roles and access, manage invitations and custom roles |
+| `GRAPHKIT` | 38 | 274877906944 | special | Check a GraphKit connection and, with `AI_AGENT`, run the connecting member's GraphKit tools |
 
 Bits 26 to 29 and bit 31 exist only on [agency API keys](./authentication.mdx#agency-api-keys). A workspace key or OAuth app never holds them, and `POST /api-keys` refuses them as unknown bits.
 
+`GRAPHKIT` lets a member's credential check [GraphKit access](./endpoints.mdx#graphkit-connections). With `AI_AGENT`, it can also [find and run GraphKit tools](./mcp.mdx#work-across-both-apps), including changes, sends and purchases within that member's GraphKit permissions. Only the member who connected the workspaces can use those personal tools. Grant this permission only to a trusted agent. Existing credentials keep their original scopes.
+
 `AI_AGENT` gates the web and playbook tools (`search_web`, `fetch_url`, `load_skill`) on [`/v1/mcp`](./mcp.mdx) and [`/ai/tools`](./agent-tools.mdx); every other tool there checks its own scope. It also gates the [AI skills](./endpoints.mdx#ai-skills) endpoints for keys; creating, editing or deleting a playbook with a key further needs the member who created the key to hold `manage_settings`.
 
-`CONNECT_EMAILS` is the only scope that lets a key hand Warmbly a mailbox password: it gates the [mailbox connect](./endpoints.mdx#mailbox-connect-partnership) routes, which take SMTP/IMAP credentials, mint Google and Microsoft sign-in links and save the workspace's own OAuth apps. Those routes also refuse a workspace that is not on the [Partnership plan](../guides/partnership.mdx) with `403` `partnership_plan_required`. It is left out of the Full access preset, and an OAuth app can never be granted it.
+`CONNECT_EMAILS` is the only scope that lets a key hand Warmbly a mailbox password or another mailbox credential. It gates the [mailbox connect](./endpoints.mdx#mailbox-connect) routes, which take SMTP/IMAP credentials and mint Google and Microsoft sign-in links, on every plan. It also gates uploading and fixing a [mailbox import](./endpoints.mdx#mailbox-imports), saving an [inbox vendor](./endpoints.mdx#inbox-vendors) key, sending a credential in a vendor import, proving a Google Workspace domain, minting a Microsoft 365 consent link and connecting a grant's users ([administrator grants](./endpoints.mdx#administrator-grants)), and saving the workspace's own OAuth apps, which are part of the [Partnership plan](../guides/partnership.mdx). It is in the Full access preset. An OAuth app can request it, and the consent screen tells the member it adds mailboxes with their passwords; an app never reads a password back. An agency key can never hold it.
+
+`BULK_CAMPAIGNS` gates the bulk campaign routes, alongside the scope the single route takes: `POST /campaigns/bulk/start` and `/bulk/stop` with `SEND_CAMPAIGNS`, and `POST /campaigns/bulk/delete` and `/campaigns/:id/leads/bulk/pause` and `/resume` with `WRITE_CAMPAIGNS`. See [campaigns](./endpoints.mdx#campaigns-and-sequences).
+
+`READ_TEAM` and `MANAGE_TEAM` cover the [team routes](./endpoints.mdx#team): members, custom roles and invitations. `READ_TEAM` lists members and roles, and any member may delegate it. `MANAGE_TEAM` invites and removes members, changes their roles and access scope, manages invitations and writes custom roles. A key holding it works only while the member who created it still holds `manage_team`, checked on every request. An OAuth app and an agency key can never hold `MANAGE_TEAM`. Ownership transfer, workspace deletion, export and import, billing and workspace settings have no scope and stay with a signed-in session.
 
 `MANAGE_REPORTS` covers creating and editing [client reports](../guides/client-reports.mdx), minting and revoking their public links and setting their email schedules. A report link shows analytics to anyone who holds it, so this is separate from `READ_ANALYTICS`, which is all that listing, reading and previewing a report takes.
 
@@ -80,7 +89,7 @@ High-volume operations. These can touch large numbers of rows in a single reques
 
 ### Special
 
-Realtime subscriptions, webhooks, integrations, warmup routing, AI assistant / MCP access, AI contact research, mailbox connect, and self-service key management. Grant individually.
+Realtime subscriptions, webhooks, integrations, warmup routing, AI assistant / MCP access, AI contact research, mailbox credentials, and self-service key management. Grant individually.
 
 ### Agency
 
@@ -94,7 +103,7 @@ The agency's own endpoints under `/v1/agency/:agencyId`. Only an agency API key 
 | `AGENCY_TRANSFER_AI` | `POST /agency/:agencyId/clients/:orgId/ai-balance` |
 | `AGENCY_MIGRATE` | The `/agency/:agencyId/migrations` routes, which [migrate](../guides/migrate-from-another-tool.mdx#agencies) a source account into client workspaces. Mapping a source workspace to a new client also needs `AGENCY_MANAGE_CLIENTS` |
 
-An agency key never holds `API_KEYS`, `REALTIME_SUBSCRIBE` or `CONNECT_EMAILS`: it manages no workspace keys, opens no realtime socket and takes no mailbox credentials.
+An agency key never holds `API_KEYS`, `REALTIME_SUBSCRIBE`, `CONNECT_EMAILS`, `MANAGE_TEAM` or `GRAPHKIT`. It cannot use personal GraphKit tools.
 
 ## What a role can delegate
 
@@ -114,9 +123,11 @@ An API key or an OAuth grant acts for a member of the workspace, so it never hol
 | `API_KEYS` | `manage_api_keys` |
 | `INTEGRATIONS` | `use_integrations` |
 | `AI_AGENT` | `use_ai` |
+| `GRAPHKIT` | `use_ai` and `use_integrations` |
 | `AI_RESEARCH` | `view_contacts` and `use_ai` |
 | `MANAGE_REPORTS` | `view_analytics` and `manage_campaigns` |
-| `REALTIME_SUBSCRIBE` | any member |
+| `MANAGE_TEAM` | `manage_team` |
+| `REALTIME_SUBSCRIBE`, `READ_TEAM` | any member |
 
 An agency key acts for the agency owner or admin who created it, through the membership the agency gives them in each client workspace (Admin), so the same table bounds it there. The agency bits need that person to still be an owner or admin of the agency.
 
@@ -124,38 +135,40 @@ Where it applies:
 
 - **Creating or editing an API key** from the dashboard refuses a permission outside the member's role with `403` `api_key_permissions_exceed_caller`.
 - **Creating or editing an API key with an API key** keeps the result inside the calling key: no permission it lacks, and when the calling key is limited to some mailboxes or IP addresses, the new or edited key must be limited to a subset of them. The same `403` `api_key_permissions_exceed_caller` answers otherwise.
-- **An OAuth grant** carries the requested scopes the approving member's role covers (plus `SEND_CAMPAIGNS` when the member ticks the launch option, which a self-registered client can receive without requesting it), re-checked against the member's current role on every request. See [OAuth scopes](./oauth.mdx#scopes). `API_KEYS` and `CONNECT_EMAILS` are never granted to an OAuth app, `SEND_CAMPAIGNS` only when the member ticks the [launch option](./oauth.mdx#launching-campaigns) on the consent screen, and OAuth tokens cannot create, edit, revoke or delete API keys (`403` `oauth_token_not_allowed`).
+- **An OAuth grant** carries the requested scopes the approving member's role covers (plus `SEND_CAMPAIGNS` when the member ticks the launch option, which a self-registered client can receive without requesting it), re-checked against the member's current role on every request. See [OAuth scopes](./oauth.mdx#scopes). `API_KEYS` and `MANAGE_TEAM` are never granted to an OAuth app, because a key it minted or a member it invited would outlast revoking it; `SEND_CAMPAIGNS` only when the member ticks the [launch option](./oauth.mdx#launching-campaigns) on the consent screen, and OAuth tokens cannot create, edit, revoke or delete API keys (`403` `oauth_token_not_allowed`).
 - **A member restricted to [selected resources](../guides/team-roles.mdx#access-scope)** holds `view_campaigns`, `view_analytics` and `access_unibox` from any role, and `manage_campaigns` and `send_campaigns` only from a role that [lets clients act](../guides/team-roles.mdx#client-roles). A key or grant acting for them is limited to the API permissions those cover, to the routes their scope allows, and to their grants ([which routes](./endpoints.mdx)); `access_unibox` covers inbox writes only through a role that lets clients act. A key's own mailbox allowlist still applies on top. Restricted members cannot create keys.
 
 ## Preset combinations
 
 Both presets are returned by `GET /api-keys/permissions` for convenience. The same response carries `grantable`, the mask the caller may put on a key (its role's reach, or the calling key's own permissions), and `app_scopes`, the mask an OAuth app may request.
 
-### Read only (21475524639)
+### Read only (90195001375)
 
 All read permissions combined:
 
 ```
 READ_EMAILS | READ_CAMPAIGNS | READ_CONTACTS | READ_UNIBOX | READ_ANALYTICS
-  | READ_TEMPLATES | READ_CRM | READ_AUDIT_LOGS | READ_STORE | READ_SOCIAL
-= 1 | 2 | 4 | 8 | 16 | 32768 | 131072 | 524288 | 4294967296 | 17179869184
-= 21475524639
+  | READ_TEMPLATES | READ_CRM | READ_AUDIT_LOGS | READ_STORE | READ_SOCIAL | READ_TEAM
+= 1 | 2 | 4 | 8 | 16 | 32768 | 131072 | 524288 | 4294967296 | 17179869184 | 68719476736
+= 90195001375
 ```
 
-### Full access (65548582911)
+### Full access (546601697279)
 
-Every workspace permission except `CONNECT_EMAILS`, which is granted by hand:
+Every workspace permission, `CONNECT_EMAILS`, `MANAGE_TEAM` and `GRAPHKIT` included.
 
 ```
-(((1 << 26) - 1) & ~16777216) | (1 << 30) | (1 << 32) | (1 << 33) | (1 << 34) | (1 << 35) = 65548582911
+((1 << 26) - 1) | (1 << 30) | (1 << 32) | (1 << 33) | (1 << 34) | (1 << 35) | (1 << 36) | (1 << 37) | (1 << 38) = 546601697279
 ```
+
+A full access key can hand Warmbly mailbox passwords, change workspace membership and use the key creator's linked GraphKit tools. Pick individual scopes when the integration needs less access.
 
 ### Agency key presets
 
 `GET /agency/:agencyId/api-keys/permissions` returns the bits an agency key may hold, grouped as `workspace` and `agency`, with two presets:
 
-- **Read only (21811068959)**: the workspace read set plus `AGENCY_READ` and `AGENCY_READ_USAGE`, `21475524639 | 67108864 | 268435456`.
-- **Full access (68702689279)**: every bit an agency key may hold, which is every workspace bit except `API_KEYS`, `REALTIME_SUBSCRIBE` and `CONNECT_EMAILS` (65548572671) plus the five agency bits (3154116608).
+- **Read only (90530545695)**: the workspace read set plus `AGENCY_READ` and `AGENCY_READ_USAGE`, `90195001375 | 67108864 | 268435456`.
+- **Full access (137422166015)**: every bit an agency key may hold, which is every workspace bit except `API_KEYS`, `REALTIME_SUBSCRIBE`, `CONNECT_EMAILS`, `MANAGE_TEAM` and `GRAPHKIT` (134268049407) plus the five agency bits (3154116608).
 
 ## Working with bitmasks
 
@@ -183,7 +196,7 @@ hasPermission(16387, 64);    // false: WRITE_CAMPAIGNS missing
 
 ### Values above 2^31
 
-JavaScript's bitwise operators (`&`, `|`, `~`, `<<`) work on 32-bit integers, so they give wrong answers for `AGENCY_MIGRATE` (bit 31), `READ_STORE` (bit 32), `MANAGE_STORE` (bit 33), `READ_SOCIAL` (bit 34), `MANAGE_SOCIAL` (bit 35) and any mask that contains them, such as the presets. Use `BigInt` for masks in JavaScript and TypeScript:
+JavaScript's bitwise operators (`&`, `|`, `~`, `<<`) work on 32-bit integers, so they give wrong answers for `AGENCY_MIGRATE` (bit 31), `READ_STORE` (bit 32), `MANAGE_STORE` (bit 33), `READ_SOCIAL` (bit 34), `MANAGE_SOCIAL` (bit 35), `READ_TEAM` (bit 36), `MANAGE_TEAM` (bit 37) and any mask that contains them, such as the presets. Use `BigInt` for masks in JavaScript and TypeScript:
 
 ```javascript
 const READ_STORE = 1n << 32n;    // 4294967296n
@@ -195,14 +208,14 @@ function hasPermission(permissions, required) {
   return (p & r) === r;
 }
 
-hasPermission(65548582911, MANAGE_STORE); // true: full access holds it
+hasPermission(546601697279, MANAGE_STORE); // true: full access holds it
 ```
 
 Every value fits in a JSON number exactly (all are below 2^53), so only the arithmetic needs `BigInt`. Python and Go integers have no such limit.
 
 ### Rejecting unknown bits
 
-`POST /api-keys` rejects any request whose `permissions` field has bits outside the known set, so a stale client can't accidentally request a future permission. The current mask of valid bits is `65565360127`. `POST /agency/:agencyId/api-keys` does the same against `68702689279` and answers `400` `invalid_agency_key_permissions`.
+`POST /api-keys` rejects any request whose `permissions` field has bits outside the known set, so a stale client can't accidentally request a future permission. The current mask of valid bits is `546601697279`. `POST /agency/:agencyId/api-keys` does the same against `137422166015` and answers `400` `invalid_agency_key_permissions`.
 
 ## Common permission sets
 
@@ -301,6 +314,10 @@ export const Permissions = {
   // Social accounts (workspace permissions)
   READ_SOCIAL: 17179869184,
   MANAGE_SOCIAL: 34359738368,
+  // Team (workspace permissions)
+  READ_TEAM: 68719476736,
+  MANAGE_TEAM: 137438953472,
+  GRAPHKIT: 274877906944,
 } as const;
 ```
 
@@ -351,6 +368,10 @@ class Permissions:
     # Social accounts (workspace permissions)
     READ_SOCIAL = 17179869184
     MANAGE_SOCIAL = 34359738368
+    # Team (workspace permissions)
+    READ_TEAM = 68719476736
+    MANAGE_TEAM = 137438953472
+    GRAPHKIT = 274877906944
 ```
 
 </Tab>
@@ -400,6 +421,10 @@ const (
     // Social accounts (workspace permissions)
     APIPermReadSocial                           // 17179869184
     APIPermManageSocial                         // 34359738368
+    // Team (workspace permissions)
+    APIPermReadTeam                             // 68719476736
+    APIPermManageTeam                           // 137438953472
+    APIPermGraphKit                             // 274877906944
 )
 ```
 

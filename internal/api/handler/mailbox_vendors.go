@@ -134,6 +134,22 @@ func (h *Handler) ListMailboxVendorMailboxes(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if q := c.Request.URL.Query(); q.Has("limit") || q.Has("offset") || q.Has("status") {
+		offset, offsetErr := strconv.Atoi(c.DefaultQuery("offset", "0"))
+		limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		status := c.Query("status")
+		if offsetErr != nil || limitErr != nil || offset < 0 || limit < 1 || limit > 500 || (status != "" && status != "active") {
+			errx.Handle(c, errx.New(errx.BadRequest, "Use a nonnegative offset, a limit from 1 to 500 and optionally status=active."))
+			return
+		}
+		page, xerr := h.VendorConnService.MailboxPage(c.Request.Context(), orgID, id, offset, limit, status == "active")
+		if xerr != nil {
+			errx.Handle(c, xerr)
+			return
+		}
+		c.JSON(http.StatusOK, page)
+		return
+	}
 	boxes, xerr := h.VendorConnService.Mailboxes(c.Request.Context(), orgID, id)
 	if xerr != nil {
 		errx.Handle(c, xerr)
@@ -157,9 +173,9 @@ func (h *Handler) RefuseMailboxLimitedKey() gin.HandlerFunc {
 	}
 }
 
-// errVendorImportCredential refuses a credential-shaped field in a vendor import from anything but a dashboard session.
+// errVendorImportCredential refuses a credential-shaped field in a vendor import from a key without CONNECT_EMAILS.
 var errVendorImportCredential = errx.NewWithIdentifier(errx.Forbidden, "mailbox_vendor_import_credential_requires_session",
-	"an API key or OAuth token imports vendor mailboxes without shared_password or any other credential; each password is read from the vendor")
+	"sending shared_password or any other credential in a vendor import needs the CONNECT_EMAILS scope; without it each password is read from the vendor")
 
 // ImportMailboxVendorMailboxes is POST /emails/vendors/:id/import: a background
 // import of the picked mailboxes. Repeating it updates what the first connected.
@@ -179,7 +195,8 @@ func (h *Handler) ImportMailboxVendorMailboxes(c *gin.Context) {
 		return
 	}
 	// The decoded field is checked as well as every raw key, so no spelling or repeated key binds a password unseen.
-	if middleware.GetAuthType(c) != middleware.AuthTypeJWT && (req.Options.SharedPassword != "" || apicatalog.NamesSecret(raw)) {
+	if middleware.GetAuthType(c) != middleware.AuthTypeJWT && !models.HasAPIPermission(middleware.GetAPIKeyPermissions(c), models.APIPermConnectEmails) &&
+		(req.Options.SharedPassword != "" || apicatalog.NamesSecret(raw)) {
 		errx.Handle(c, errVendorImportCredential)
 		return
 	}

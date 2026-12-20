@@ -189,7 +189,7 @@ function MeterPanel({
                                 empty ? "bg-red-500" : low ? "bg-amber-500" : "bg-emerald-500",
                             )}
                         />
-                        {empty ? "Used up" : low ? "Running low" : "Reload on"}
+                        {empty ? "Used up" : low ? (ar?.store_managed ? "Low mailbox funds" : "Running low") : "Reload on"}
                     </div>
                 )}
             </div>
@@ -242,7 +242,7 @@ function MeterPanel({
             <div className="text-[10.5px] text-slate-400">
                 {ar?.enabled
                     ? covered
-                        ? `Adds ${fmtUsdTrim(ar.amount_usd)} automatically below ${fmtUsd(ar.threshold_usd)}.`
+                        ? `Adds ${ar.store_managed || ar.amount_usd < ar.threshold_usd ? "at least " : ""}${fmtUsdTrim(ar.amount_usd)} below ${fmtUsd(ar.threshold_usd)}${ar.store_managed ? " in added funds" : ""}.`
                         : "Automatic reload reached its monthly limit."
                     : "Automatic reload is off."}
             </div>

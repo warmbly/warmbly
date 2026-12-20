@@ -83,15 +83,16 @@ If a month cannot be collected, the people who manage billing are told how to fi
 
 If you already run social accounts in GraphKit, link that workspace instead. Its accounts appear in Warmbly, your GraphKit plan bills them, and Warmbly charges nothing for them. Linking works on every Warmbly plan, free included.
 
-1. In **Settings > Social accounts**, choose to link a GraphKit workspace.
-2. Sign in to GraphKit, pick a workspace you administer and approve Warmbly.
-3. Back in Warmbly, the accounts in that workspace are listed and you can connect more.
+1. In **Settings > Social accounts**, choose **Link social accounts** to use just your GraphKit social accounts. Choose **Connect GraphKit** for [two-way access](./integrations.mdx#connect-warmbly-to-graphkit), including campaigns, mailboxes and personal agent tools.
+2. Sign in to GraphKit with a verified email. Select a workspace where you can manage integrations and connect accounts. Check the Warmbly server and continue only if you trust its operator. Members with access in Warmbly can use your accounts, read and send messages and add accounts on your plan.
+3. Return to Warmbly. Existing accounts appear automatically. You can connect more here or in GraphKit.
 
 Good to know:
 
 - A workspace with Warmbly-billed accounts has to remove them before it can link one.
 - Connecting another account may need a seat on your GraphKit plan. Warmbly shows what GraphKit will charge before you accept, and sends you to GraphKit's billing page when the plan has no room.
-- Unlinking, here or from GraphKit's connected apps, removes the accounts from Warmbly and leaves them running in GraphKit.
+- If social accounts become unavailable, check that the instance administrator has enabled GraphKit Workspace and that the person who linked it still has access in both apps. Choose **Check access again** in **Settings > Social accounts** for either a two-way or a separate social connection. If the check fails, try again. When Warmbly shows saved information, choose **Refresh** to check GraphKit again. A member with **Manage mailboxes** and **Manage billing** can also unlink a separate social connection while access is paused.
+- **Unlink social accounts** removes the accounts from Warmbly and leaves them running in GraphKit. Your mailboxes and personal tools keep working. You can also end a social link from GraphKit's connected apps. GraphKit cancels queued steps for that link. A step already running can finish. If the link ends before Warmbly receives the result, the step shows an unconfirmed outcome. Warmbly checks for the result while the original two-way connection still has access. After a full disconnect or a separate social unlink, connect the same workspaces again using the same server and type of link. Warmbly checks each unconfirmed step without resending it. If the original sender is back on the campaign, Warmbly can also restore invitation and message timing for the same contact. If GraphKit has no matching record, the result stays unconfirmed. Check GraphKit before repeating the step.
 
 ## Account settings
 
@@ -130,6 +131,8 @@ Set handles through the API with the contact's `social` map, or map CSV columns 
 
 A campaign can run social steps next to its emails: invite, message, InMail, voice note, visit, follow, like or comment on a post, endorse and withdraw an invite, on the channels that offer each one. It can branch on whether a contact replied on social, accepted a LinkedIn invite, still has an invite pending or has an Open Profile. Pick which accounts run a campaign's social steps in its settings, grouped by channel; each step runs from an account on its own channel, and each contact stays on one account per channel. See [social steps](./sequences.mdx#social-steps).
 
+If a step is interrupted, Warmbly checks whether GraphKit already received it before trying again. If the contact loses their handle or consent while waiting and GraphKit has no matching action, the step follows your **If missing** choice of **Skip** or **Stop**. When a replacement account sends the step, the result belongs to that sender and the contact's original enrollment.
+
 A voice note is either a recording you upload, up to the channel's longest voice note, or a written script read in the account's own voice. A written script needs every account the campaign uses on that channel to have a voice set up in GraphKit; otherwise only recordings are offered.
 
 A queued step that has not run yet is cancelled when the contact replies (with **Stop on reply** on), unsubscribes, is suppressed or leaves the campaign, or when the campaign is paused or deleted; one that has not run within 3 days expires unsent. A step GraphKit passes over is written to the campaign's activity and the contact's **Social** tab with the reason: no post recent enough, not a connection yet, no skills to endorse, a person who cannot be reached, no consent basis, or a post already commented on.
@@ -152,7 +155,7 @@ Lead search runs on LinkedIn only. In the [lead finder](./lead-finder.mdx), choo
 
 Select results and add them to segments, categories and campaigns. A person already in your contacts, matched by their LinkedIn handle, is updated with what LinkedIn shows (or kept as it is with **Skip people who are already contacts**) and joins the segments, categories and campaigns you chose.
 
-A contact needs an email address, and LinkedIn search gives none, so a person who is not yet a contact is counted as skipped. Turn on **Find work emails** to look one up for each of them through the [lead finder](./lead-finder.mdx#find-people-and-emails), at the lead finder's person email price. Only an address that verifies is charged and used; a lookup that finds none, or a contact that cannot be written, is refunded. The import then runs in the background and its progress updates live; people still without an address are counted under no email. Without it, add their address in your contacts, or import them from a list that has it, and the next search matches them.
+A contact needs an email address, and LinkedIn search gives none, so a person who is not yet a contact is counted as skipped. Turn on **Find work emails** to look one up for each of them through the [lead finder](./lead-finder.mdx#find-people-and-emails), at the lead finder's person email price. Only an address that verifies is charged and used; a lookup that finds none, or a contact that cannot be written, is refunded. The import runs in the background and resumes after temporary loss of workspace access. Progress updates live; people still without an address are counted under no email. Without it, add their address in your contacts, or import them from a list that has it, and the next search matches them.
 
 Results already reached from LinkedIn show it: an invitation pending, connected, messaged or replied.
 
@@ -186,9 +189,9 @@ Contacts' handles and consent bases, and saved LinkedIn searches, travel in a [w
 
 ## Self-hosted instances
 
-Social accounts are available when the instance is connected to GraphKit, the same connection the [store](./buy-mailboxes.mdx#self-hosted-instances) uses. Without one, **Settings > Social accounts** says it is not set up.
+Each workspace can [use its own GraphKit plan](#use-your-own-graphkit-workspace). You need neither a store key nor an instance-wide GraphKit account. **Link social accounts** works on a private HTTPS dashboard or on localhost. Use the same browser and workspace to finish. The dashboard must be able to return to its configured address, and the backend needs outbound HTTPS to GraphKit. No public webhook is required.
 
-You do not need to contact GraphKit for an API key. The operator connects the instance once:
+An operator who wants to offer managed social accounts billed through the [store](./buy-mailboxes.mdx#self-hosted-instances) can also connect the instance once.
 
 1. In the admin panel, open **Setup and health > Integrations** and select **Connect GraphKit** on the **Domains and mailboxes (GraphKit)** card. Tick **Sandbox (test key)** first to try it with a test key.
 2. Sign in to GraphKit, or create a free account.
@@ -196,7 +199,7 @@ You do not need to contact GraphKit for an API key. The operator connects the in
 
 The API key is set up for you, and so is the webhook when the backend has a public `https` address. To paste a key instead, choose **Paste an API key instead** on the card and create the key in GraphKit under **Organization > Developers > Infrastructure API**, or set `GRAPHKIT_API_KEY`. See [connecting GraphKit](../development/configuration.mdx#connecting-graphkit).
 
-GraphKit charges each connected social account to the organization's prepaid balance at GraphKit's price (see [graphkit.com/pricing](https://graphkit.com/pricing)); the balance is topped up by card in GraphKit under **Billing > Balance**, and a sandbox (`gk_test_...`) key comes with free test credit. The prices this instance charges its own workspaces are separate and set in the admin panel. An instance that charges nothing for the store charges nothing for social accounts either, and the settings page, the connect window and each account say that the account is not charged.
+For managed accounts, GraphKit charges each connected social account to the organization's prepaid balance at GraphKit's price (see [graphkit.com/pricing](https://graphkit.com/pricing)); the balance is topped up by card in GraphKit under **Billing > Balance**, and a sandbox (`gk_test_...`) key comes with free test credit. The prices this instance charges its own workspaces are separate and set in the admin panel. An instance that charges nothing for the store charges nothing for social accounts either, and the settings page, the connect window and each account say that the account is not charged.
 
 ## Related guides
 

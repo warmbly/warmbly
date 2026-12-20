@@ -23,9 +23,11 @@ export default interface Organization {
     product_description?: string
     icp_notes?: string
     voice_profile?: string
+    ai_language?: string
     // Inbox agent opt-in (manage_settings, paid). When on, an inbound human
     // reply gets an AI-drafted suggested reply awaiting review in the unibox.
     inbox_agent_enabled?: boolean
+    inbox_agent_all_replies?: boolean
     // Workspace-shared assistant history (manage_settings). When on, every
     // member with the Use AI permission sees and can continue every
     // assistant conversation in the workspace.
@@ -34,8 +36,7 @@ export default interface Organization {
     // New campaigns start their schedule in it; a mailbox with no timezone of
     // its own keeps its warmup hours and working hours in it.
     timezone?: string
-    // The agency this workspace is a client of, when it is one. can_leave is
-    // false when the workspace's owner also owns the agency.
+    // The agency this workspace is a client of, when it is one; its owner can always leave.
     agency?: { id: string; name: string; can_leave?: boolean }
     // The reseller that manages and bills this workspace, when one does (GET /organization/current only).
     partner?: PartnerManaged

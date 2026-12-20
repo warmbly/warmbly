@@ -618,7 +618,11 @@ struct MailboxConnectFlow: View {
             return picked.isEmpty ? "Pick mailboxes" : "Connect \(mailboxes(picked.count))"
         case .vendorKey: return vendorConnection == nil ? "Connect \(vendorEntry?.label ?? "vendor")" : "Save the new key"
         case .fileSource: return "Review"
-        case .fileReview: return importCount == 0 ? "Nothing to import" : "Import \(mailboxes(importCount))"
+        case .fileReview:
+            guard let summary = preview?.summary, importCount > 0 else { return "Nothing to import" }
+            if summary.existing == 0 { return "Import \(mailboxes(importCount))" }
+            if summary.existing == importCount { return "Update \(mailboxes(importCount))" }
+            return "Import \(importCount - summary.existing), update \(summary.existing)"
         case .running: return "Done"
         case .done:
             switch warmupOffer {
@@ -1645,6 +1649,9 @@ struct MailboxConnectFlow: View {
 
     private var previewSubtitle: String {
         guard let preview else { return "Nothing connects until you start." }
+        if importCount > 0 && preview.summary.existing == importCount {
+            return "This will only update existing mailboxes. Check the addresses in your list if you expected to add new ones."
+        }
         let rows = "\(preview.summary.total) \(preview.summary.total == 1 ? "row" : "rows")"
         if let vendor = preview.vendor { return "A \(vendor.label) export, \(rows). Nothing connects until you start." }
         return "\(rows) read. Nothing connects until you start."
@@ -1912,6 +1919,17 @@ struct MailboxConnectFlow: View {
         }
     }
 
+    private var importSubtitle: String {
+        guard let job, !job.isRunning else { return "The import keeps going if you close it." }
+        if job.count("failed") > 0 || job.count("needs_signin") > 0 {
+            return "Some mailboxes need your attention. Check the details below."
+        }
+        if job.count("updated") > 0 && job.count("connected") == 0 {
+            return "Existing mailboxes were updated. No new mailboxes were added."
+        }
+        return job.count("connected") > 0 ? "You can find the connected mailboxes in your mailbox list." : "No new mailboxes were added."
+    }
+
     private var runningPage: some View {
         let current = job
         let total = current?.total ?? picked.count
@@ -1920,10 +1938,8 @@ struct MailboxConnectFlow: View {
         return VStack(alignment: .leading, spacing: 0) {
             header(
                 running ? runningMark : "done",
-                running ? "Connecting \(mailboxes(total))" : "All done",
-                running
-                    ? (route == .grant ? "Each one signs in through the grant." : "Each one signs in with its own login.") + " This keeps going if you close it."
-                    : "They're in your mailbox list now."
+                running ? "Importing \(mailboxes(total))" : (current?.status == "cancelled" ? "Import stopped" : "Import complete"),
+                importSubtitle
             )
 
             VStack(alignment: .leading, spacing: 14) {
@@ -1957,10 +1973,12 @@ struct MailboxConnectFlow: View {
 
                 if let current {
                     VStack(spacing: 8) {
-                        outcomeRow("Connected", current.count("connected") + current.count("updated"), .emerald)
+                        outcomeRow("Connected", current.count("connected"), .emerald)
+                        outcomeRow("Updated", current.count("updated"), .emerald)
                         outcomeRow("Waiting for a sign-in", current.count("needs_signin"), .sky)
                         outcomeRow("Failed", current.count("failed"), .rose)
-                        outcomeRow("Skipped", current.count("skipped") + current.count("cancelled"), .slate)
+                        outcomeRow("Skipped", current.count("skipped"), .slate)
+                        outcomeRow("Cancelled", current.count("cancelled"), .slate)
                     }
                 }
             }

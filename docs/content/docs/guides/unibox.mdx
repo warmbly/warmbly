@@ -53,6 +53,8 @@ Browsing filters, searches and view choices are [remembered in your browser tab]
 
 One inbox for every connected mailbox. Read, sort, and reply from a single screen instead of logging into each account. Three columns: a **scope rail** for picking what to look at, a **conversation list**, and a **thread view** where you read and reply.
 
+In **Inbox** or an individual mailbox, tick **Hide threads where we sent the last message** to see conversations waiting on you. The list checks the newest message in Inbox and Sent, including messages from any of your workspace addresses. A contact's next reply brings the conversation back. Searches and other folders keep their usual results.
+
 Verified [warmup mail](./warmup.mdx) stays out of Unibox, including your mailbox's Sent copies and warmup run by [Warmbly Cloud](./warmbly-cloud.mdx). It does not create inbox notifications, raise the unread count or trigger reply classification. The consumer also checks existing messages in batches (once a day and after every restart) and removes confirmed warmup from Unibox, and any reply notification it had raised goes with it. This leaves the messages in your email provider and keeps ordinary conversations intact.
 
 ### Warmup from other services
@@ -180,7 +182,11 @@ Participant substring matching starts once the query contains at least three con
 
 It searches the scope you are in. When that finds nothing, the empty state offers **Search all mail**, which widens to every folder and keeps what you typed. Changing view yourself clears the box, so a query typed for one scope never silently filters the next.
 
-The filter button next to the title opens a small panel that narrows the list on the spot: read state, a date range (today, the last 7 or 30 days, or two dates), sender, labels, mailboxes (or a whole tag of them), and sort order. Anything you add shows as a chip under the search box, and each chip removes itself with one click. A view that already fixes one of these, such as Unread or a single mailbox, does not offer that control again.
+Open **Filters** next to the title to narrow the list by read state, date, sender, labels, mailboxes or a mailbox tag. **Unread** includes a conversation if any matching message is unread. **Read** shows conversations where every matching message has been read. A view that already fixes one of these, such as Unread or a single mailbox, hides that control.
+
+Choose **Today**, **7d**, **30d** or **Custom**. In a custom range, pick **From**, **Until** or both. The range includes both days in your local time zone. Once you set one end, the calendar disables dates that would put the end before the start.
+
+**Newest first** is the default. **Oldest first** puts conversations with the oldest last activity at the top, including as more pages load. Each row still shows its latest matching message. Remove the **Oldest first** chip to restore the default order, or choose **Clear all** to reset the filters and sort together.
 
 </Fold>
 
@@ -220,7 +226,11 @@ What you see is the message as it was sent: paragraphs, line breaks, lists, tabl
 
 HTML mail renders in an isolated frame, so a sender's styling cannot leak into the dashboard and nothing in the message can run code. Links open in a new tab and carry no referrer. If the stored copy of a message cannot be read, Warmbly shows the preview it has and says so instead of failing to open the conversation.
 
-The conversation has one reading scrollbar. Message bodies resize as you change the pane width, load images or expand quoted history. Wide newsletters fit the pane instead of clipping the right edge; layouts that cannot wrap scale down to stay complete. The subject and actions stay above the reading area, with Reply and Forward below it. Narrow panes put filing actions behind **More thread actions**, even on a wide screen.
+The conversation scrolls vertically as one page. Message bodies resize as you change the pane width, load images or expand quoted history. Long lines, including diagnostic headers in delivery failures, wrap inside the message.
+
+If a table or newsletter still needs more room, choose **Actual size** above the message to enlarge it and scroll sideways. Choose **Fit to width** to see the whole layout again. Messages that would shrink below half size open at actual size automatically.
+
+The subject and actions stay above the reading area, with Reply and Forward below it. Narrow panes put filing actions behind **More thread actions**, even on a wide screen.
 
 Warmbly removes its open-tracking pixels from the displayed copy, including quoted messages. Reading mail here, whether in Inbox, Sent or another view, does not record a campaign open. The delivered email keeps its tracking pixel for recipient opens.
 
@@ -240,7 +250,13 @@ Every open message has a details toggle on its recipient line, the `to` under th
 
 Labels are one workspace list, used on [contacts](./contacts-crm.mdx#labels), on conversations here and by [forms](./forms.mdx), so `Interested` means the same thing on a contact as it does on a conversation. The list is shared with the rest of the team too: a label anyone creates is available to everyone, and a conversation one member labels shows that label to the next. Label with the tag button in the conversation header or `c`: search existing labels, tick what applies, or type a name and **Create**. A conversation can carry several.
 
-Labeled conversations show colored chips on the row and in the header, and each label appears in the rail with its own count for one-click filtering. Labels you apply are never touched by the system. [Automatic inbox tagging](./inbox-tagging.mdx) adds its own labels alongside them, additively, and never removes one a person applied.
+Labeled conversations show colored chips on the row and in the header, and each label appears in the rail with its own count for one-click filtering. [Automatic inbox tagging](./inbox-tagging.mdx) can add labels to the same conversation.
+
+Under **Settings, Workspace, Clear labels on reply and archive**, choose which labels represent tasks. By default these are **Needs reply**, **Needs review**, **Question**, **Interested**, **Action required**, **Follow up** and **Gone quiet**. A successful reply or archiving the conversation clears the selected labels, including ones you applied by hand. Other labels, such as **Unsubscribe**, stay in place. Contact labels are unaffected. You need **Manage contacts** to change the selection.
+
+For conversations shared across mailboxes, reply or archive in Unibox with access to all of them to clear shared labels. A reply sent from a provider's app still updates **Waiting on me** for people who can see it. Syncing one mailbox cannot clear shared labels or trigger an archive for the whole conversation.
+
+If label cleanup has to retry, the sent message stays saved. A label added by a person or an automation after the send stays in place.
 
 <Callout type="info" title="Labels vs mailbox tags">
 Labels mark conversations and contacts. Mailbox tags mark the mailboxes themselves (grouping accounts by client or domain). Both filter from the rail, but they describe different things.
@@ -344,7 +360,11 @@ These reply drafts are personal to your signed-in user and workspace in this bro
 
 ### AI drafts
 
-AI lives at your cursor, not in the toolbar. With the cursor in the body, click the sparkle (or press **⌘J**) for three options: write something inline, **Draft a reply from this thread**, or **Continue writing**.
+Click the sparkle or press **Ctrl+J** (**⌘J** on Mac) in the message body to open the AI menu. You can write something inline, choose **Draft a reply from this thread**, or **Continue writing**.
+
+To skip the menu on an empty reply, turn on **Draft an empty reply** under **Settings, Profile**. The shortcut then starts a draft immediately, with the usual AI usage charge on metered workspaces. When you have already written something, the menu still opens. This preference only affects replies.
+
+The reply editor and the AI suggestion grow as text appears, including text added by AI. They leave room to read the conversation. While you are replying, the editor gets more space and a long suggestion scrolls.
 
 A thread draft is grounded in the whole conversation, the contact's record and campaign membership, and your workspace **voice profile**. Grounding reads the messages themselves, not their preview lines, with quoted history stripped and the most recent messages given the most room, so the draft answers what was actually asked rather than the opening sentence. While it writes, a review bar offers **Keep**, **Retry**, **Adjust** (steer with an instruction like "shorter"), or **Discard**. Nothing sends until you press Send. Each draft is charged to the [workspace balance](./ai-credits.mdx) for what it uses, typically $0.02 to $0.03.
 
@@ -352,9 +372,9 @@ Select any text for a floating **Edit with AI** pill: quick actions (improve, sh
 
 An edit applies your instruction and leaves everything else alone: it does not rewrite the passage into a fresh email, and "fix the grammar" changes the grammar and nothing more. Personalization tokens, conditions, spintax, AI blocks, form links and links (their destinations included) are carried through unchanged, so rewriting copy never drops a `{{.FirstName}}` or an opt-out link. Bold, italic and headings inside the rewritten selection are not preserved, so select around them when the styling matters. When the model decides the passage already satisfies the instruction, the review row says **No change** rather than claiming a rewrite you cannot see.
 
-Set your voice profile under **Settings, Workspace**: what you sell, who to, and how you want to sound. It grounds every AI writing surface.
+Under **Settings, Workspace**, set your voice profile and **AI writing language**. Choose a language for new AI writing throughout the workspace, including Remie, campaigns and reply drafts. **Automatic** lets replies follow the conversation. Changing the setting leaves existing drafts alone.
 
-For drafts written automatically on every inbound reply and held for approval, turn on the [inbox agent](./inbox-agent.mdx). It never sends on its own.
+For suggested replies held for approval on eligible conversations, turn on the [inbox agent](./inbox-agent.mdx). It never sends on its own.
 
 </Fold>
 
@@ -440,6 +460,8 @@ A send that was interrupted before it was handed to a worker, for example by a r
 <Fold>
 
 ## Realtime
+
+With the **Read** filter selected, a conversation that receives an unread reply leaves the results even if you have scrolled several pages down.
 
 Nothing needs refreshing. New mail appears in the list, updates the open thread, and raises the unread count on its own. The open conversation updates as soon as its mail changes; rail counts, lists and analytics catch up within a couple of seconds, so a burst of incoming mail refreshes them once instead of once per message. The count on **Unibox** in the navigation (and in the browser tab) is the number of unread conversations in **Inbox**, the view it opens, so it never points at mail that view does not list: sent mail, drafts, archived, snoozed and automated conversations are left out. Read-state changes, replies, scheduled sends, snoozes, and label changes all refresh the affected views, keeping rail counts, the list, and the open thread consistent.
 

@@ -3,7 +3,7 @@
   "info": {
     "title": "Warmbly API",
     "version": "1.0.0",
-    "description": "The Warmbly API lets you drive mailboxes, campaigns, contacts, the unibox, CRM, and more programmatically. Authenticate with an API key as a Bearer token. All paths are relative to the versioned base URL.",
+    "description": "The Warmbly API lets you drive mailboxes, campaigns, contacts, the unibox, CRM, and more programmatically. Send an API key or an OAuth access token as a Bearer token. All paths are relative to the versioned base URL.",
     "contact": {
       "name": "Warmbly",
       "url": "https://docs.warmbly.com"
@@ -10011,6 +10011,105 @@
         }
       }
     },
+    "/contacts/{id}/emails/{task_id}": {
+      "get": {
+        "operationId": "contacts_emails_get",
+        "summary": "Read a sent email",
+        "description": "Read a contact's campaign email from the sending mailbox's synced Sent copy without marking it read. Requires both READ_CONTACTS and READ_UNIBOX and access to the sending mailbox.",
+        "tags": [
+          "contacts"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Contact ID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "description": "Task ID of the campaign send.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniboxEmail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid contact or task ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Contacts and Inbox access required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No matching Sent copy is available.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/contacts/{id}/timeline": {
       "get": {
         "tags": [
@@ -10841,10 +10940,37 @@
             }
           },
           {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Order conversations by their latest matching message. Keep the order and filters unchanged while paging.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "newest",
+                "oldest"
+              ],
+              "default": "newest"
+            }
+          },
+          {
+            "name": "read_state",
+            "in": "query",
+            "required": false,
+            "description": "Unread conversations have an unread matching message. Read conversations have none. Omit for both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "read",
+                "unread"
+              ]
+            }
+          },
+          {
             "name": "unseen",
             "in": "query",
             "required": false,
-            "description": "`true` returns only threads with unread messages.",
+            "description": "Legacy unread filter. True selects unread threads and false leaves the list unfiltered. An explicit read_state takes precedence.",
             "schema": {
               "type": "boolean"
             }
@@ -10955,7 +11081,7 @@
             }
           },
           "400": {
-            "description": "Invalid cursor, limit, folder, date, `campaign_id` or `contact_id`, or no organization selected.",
+            "description": "Invalid cursor, limit, folder, date, sort, read_state, campaign_id or contact_id, or no organization selected.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15757,7 +15883,7 @@
           "webhooks"
         ],
         "summary": "Create a webhook endpoint",
-        "description": "Creates a new event subscription. The `url` must be HTTPS and resolve to a publicly routable host (loopback, private, and link-local targets are rejected unless the server runs with unsafe webhook URLs enabled for local or self-hosted development). The response is the only time the signing `secret` (prefixed `whsec_`) is returned, so capture it immediately. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
+        "description": "Creates a new event subscription. The `url` must be HTTPS and resolve to a publicly routable host (loopback, private, and link-local targets are rejected unless the server runs with unsafe webhook URLs enabled for local or self-hosted development). Save the signing `secret` (prefixed `whsec_`) from this response. The built-in GraphKit client can register one callback per grant for replies, bounces and unsubscribes. It requests verification after saving the secret. Retrying the same unverified callback replaces its secret. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
         "security": [
           {
             "bearerAuth": []
@@ -15839,7 +15965,7 @@
           "webhooks"
         ],
         "summary": "Update a webhook endpoint",
-        "description": "Replaces the endpoint's url, description, event filter, and enabled state with the values sent (send the complete desired state; `event_types` is overwritten, not merged). The signing secret is not changed here; use the rotate-secret endpoint. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
+        "description": "Replaces the endpoint's url, description, event filter, and enabled state. Send the complete desired state, including all `event_types`. Use the rotate-secret endpoint to change the signing secret. Endpoints managed by GraphKit cannot be edited directly. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
         "security": [
           {
             "bearerAuth": []
@@ -15939,7 +16065,7 @@
           "webhooks"
         ],
         "summary": "Delete a webhook endpoint",
-        "description": "Deletes a subscription and cascades to its delivery history. Requires the `WEBHOOKS` scope and the `manage_settings` org permission.",
+        "description": "Deletes a subscription and its delivery history. Requires the `WEBHOOKS` scope and the `manage_settings` org permission. For a GraphKit-managed endpoint, use the OAuth access token for the connection that registered it.",
         "security": [
           {
             "bearerAuth": []
@@ -16024,7 +16150,7 @@
           "webhooks"
         ],
         "summary": "Rotate the signing secret",
-        "description": "Issues a new HMAC signing secret and returns it once. In-flight deliveries already signed continue to verify against the old secret until they settle; new deliveries use the new secret. Update your `X-Warmbly-Signature` verifier promptly. Requires the `WEBHOOKS` scope and the `manage_settings` org permission. For a user session it also needs a recent confirmation (`POST /auth/reauth`); without one it answers 403 with code `reauth_required`.",
+        "description": "Issues a new HMAC signing secret and returns it once. In-flight deliveries already signed continue to verify against the old secret until they settle. New deliveries use the new secret. Update your `X-Warmbly-Signature` verifier promptly. For endpoints managed by GraphKit, register the webhook again in GraphKit. Requires the `WEBHOOKS` scope and the `manage_settings` org permission. A user session also needs recent confirmation (`POST /auth/reauth`). Without it the response is 403 with code `reauth_required`.",
         "security": [
           {
             "bearerAuth": []
@@ -25408,7 +25534,7 @@
       "post": {
         "operationId": "mailbox_imports_preview",
         "summary": "Preview a mailbox import",
-        "description": "What an import of this input would do, row by row and domain by domain, without doing any of it. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "What an import of this input would do, row by row and domain by domain, without doing any of it. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25594,7 +25720,7 @@
       "post": {
         "operationId": "mailbox_imports_create",
         "summary": "Create a mailbox import",
-        "description": "Stores the rows and connects them in the background. Repeating it makes a second import, whose rows find the first one's mailboxes already connected. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Stores the rows and connects them in the background. Repeating it makes a second import, whose rows find the first one's mailboxes already connected. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25671,7 +25797,7 @@
       "get": {
         "operationId": "mailbox_imports_get",
         "summary": "Get a mailbox import",
-        "description": "One import with its counts and its failures grouped by cause. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "One import with its counts and its failures grouped by cause. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25905,7 +26031,7 @@
       "patch": {
         "operationId": "mailbox_imports_fix_row",
         "summary": "Fix a failed import row",
-        "description": "Corrects one failed row and queues it again. Refused for a row that is not failed. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Corrects one failed row and queues it again. Refused for a row that is not failed. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26012,7 +26138,7 @@
       "post": {
         "operationId": "mailbox_imports_retry",
         "summary": "Retry failed import rows",
-        "description": "Requeues failed rows. Only failed rows are requeued, so repeating it connects nothing twice. Possible for 7 days after the import finishes. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Requeues failed rows. Only failed rows are requeued, so repeating it connects nothing twice. Possible for 7 days after the import finishes. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26111,7 +26237,7 @@
       "post": {
         "operationId": "mailbox_imports_cancel",
         "summary": "Cancel a mailbox import",
-        "description": "Stops the rows not yet started; rows already connecting finish. Cancelling twice is a no-op. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Stops the rows not yet started; rows already connecting finish. Cancelling twice is a no-op. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26289,7 +26415,7 @@
       "get": {
         "operationId": "mailbox_vendors_catalog",
         "summary": "List supported inbox vendors",
-        "description": "The supported vendors, with the fields each one asks for. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The supported vendors, with the fields each one asks for. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26453,8 +26579,8 @@
     "/emails/vendors/graphkit/link/complete": {
       "post": {
         "operationId": "mailbox_vendors_graphkit_link_complete",
-        "summary": "Complete a GraphKit workspace link",
-        "description": "Creates the GraphKit vendor connection with auto_add on, or updates the workspace's existing one. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "summary": "Complete a GraphKit mailbox link",
+        "description": "Record the active link that GraphKit confirmed for this workspace. Safe to repeat. A new connection enables automatic import of future non-admin mailboxes. Existing connections keep their auto_add setting. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
         "tags": [
           "mailboxes"
         ],
@@ -26475,7 +26601,7 @@
                 "properties": {
                   "session_id": {
                     "type": "string",
-                    "description": "The mailbox_link_session the browser returned with."
+                    "description": "The mailbox link session returned by GraphKit for this workspace."
                   }
                 }
               }
@@ -26484,7 +26610,7 @@
         },
         "responses": {
           "200": {
-            "description": "The connection.",
+            "description": "Active GraphKit vendor connection.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26494,7 +26620,7 @@
             }
           },
           "400": {
-            "description": "mailbox_vendor_graphkit_not_linked, or validation error.",
+            "description": "Invalid request or link state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26504,7 +26630,7 @@
             }
           },
           "401": {
-            "description": "Unauthorized.",
+            "description": "Missing or invalid credential.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26514,7 +26640,27 @@
             }
           },
           "403": {
-            "description": "Forbidden.",
+            "description": "Workspace-wide mailbox management access required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection or session not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The link changed or another GraphKit workspace is active. Check the current connection before retrying.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26534,7 +26680,7 @@
             }
           },
           "503": {
-            "description": "mailbox_vendor_graphkit_unavailable.",
+            "description": "GraphKit linking is unavailable on this instance.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26550,7 +26696,7 @@
       "get": {
         "operationId": "mailbox_vendors_list",
         "summary": "List inbox vendor connections",
-        "description": "The workspace's vendor connections with status, last error and mailbox count. Scope WRITE_EMAILS, org permission manage_emails.",
+        "description": "The workspace's vendor connections with status, last error, automatic import setting and mailbox count. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
         "tags": [
           "mailboxes"
         ],
@@ -26626,7 +26772,7 @@
       "post": {
         "operationId": "mailbox_vendors_create",
         "summary": "Connect an inbox vendor",
-        "description": "Checks the key with the vendor, then stores it sealed with the workspace's key. Repeating it makes a second connection. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Checks the key with the vendor, then stores it sealed with the workspace's key. Repeating it makes a second connection. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26699,11 +26845,215 @@
         }
       }
     },
+    "/emails/vendors/graphkit/link/prepare": {
+      "post": {
+        "operationId": "mailbox_vendors_graphkit_link_prepare",
+        "summary": "Prepare a GraphKit mailbox link",
+        "description": "Use the GraphKit workspace ID from workspace_context. Pass session_id and organization_id to GraphKit link_warmbly_mailboxes as sessionId and warmblyOrganizationId, then complete in this Warmbly workspace. No browser token is issued. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "workspace_id"
+                ],
+                "properties": {
+                  "workspace_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "GraphKit workspace ID."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A pending request for the named workspace pair.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "session_id",
+                    "organization_id",
+                    "workspace_id",
+                    "expires_at"
+                  ],
+                  "properties": {
+                    "session_id": {
+                      "type": "string",
+                      "description": "The mailbox link session returned by GraphKit for this workspace."
+                    },
+                    "organization_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "workspace_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Workspace-wide mailbox management access required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection or session not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Choose the GraphKit workspace paired with this Warmbly workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GraphKit linking is unavailable on this instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/emails/vendors/graphkit/link/proof/{digest}": {
+      "get": {
+        "operationId": "mailbox_vendors_graphkit_link_proof",
+        "summary": "Check a pending GraphKit mailbox link request",
+        "description": "GraphKit uses this short-lived proof to verify the issuing server. This check grants no access and returns no workspace details.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The issuer recognizes this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "prepared"
+                  ],
+                  "properties": {
+                    "prepared": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No current proof.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/emails/vendors/{id}": {
       "patch": {
         "operationId": "mailbox_vendors_update",
         "summary": "Update an inbox vendor connection",
-        "description": "Renames it, or replaces its fields after checking the new key with the vendor. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Renames it, or replaces its fields after checking the new key with the vendor. Safe to repeat. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26810,7 +27160,7 @@
       "delete": {
         "operationId": "mailbox_vendors_delete",
         "summary": "Delete an inbox vendor connection",
-        "description": "Forgets the key; the mailboxes it brought in stay connected. A repeat is a 404. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Removes the connection. For GraphKit, this also ends the workspace link and mailboxes using it lose access. A repeat is a 404. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
         "tags": [
           "mailboxes"
         ],
@@ -26890,9 +27240,9 @@
     },
     "/emails/vendors/{id}/auto-add": {
       "put": {
-        "operationId": "mailbox_vendors_set_auto_add",
-        "summary": "Turn automatic import on or off",
-        "description": "For a GraphKit connection, whether new mailboxes in the linked workspace are imported on their own. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "operationId": "mailbox_vendors_auto_add",
+        "summary": "Set automatic GraphKit mailbox import",
+        "description": "Enable or disable adding future non-admin mailboxes from the linked GraphKit workspace. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
         "tags": [
           "mailboxes"
         ],
@@ -26909,7 +27259,8 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "description": "Connection id."
           }
         ],
         "requestBody": {
@@ -26932,7 +27283,7 @@
         },
         "responses": {
           "200": {
-            "description": "The connection.",
+            "description": "The updated GraphKit connection.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26942,7 +27293,7 @@
             }
           },
           "400": {
-            "description": "Validation error.",
+            "description": "Invalid request or link state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26952,7 +27303,7 @@
             }
           },
           "401": {
-            "description": "Unauthorized.",
+            "description": "Missing or invalid credential.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26962,7 +27313,7 @@
             }
           },
           "403": {
-            "description": "Forbidden.",
+            "description": "Workspace-wide mailbox management access required.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26972,7 +27323,7 @@
             }
           },
           "404": {
-            "description": "Not found.",
+            "description": "Connection or session not found.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26990,6 +27341,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "GraphKit linking is unavailable on this instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -26998,7 +27359,7 @@
       "get": {
         "operationId": "mailbox_vendors_mailboxes",
         "summary": "List a vendor account's mailboxes",
-        "description": "Each mailbox is marked connected when already in the workspace. Scope WRITE_EMAILS, org permission manage_emails.",
+        "description": "Connected addresses carry connected. Check admin, authorizing and import_id before selecting GraphKit mailboxes. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access. Supply a paging parameter to return one page and availability counts across all pages. Omit all three to return the full list.",
         "tags": [
           "mailboxes"
         ],
@@ -27017,6 +27378,37 @@
               "format": "uuid"
             },
             "description": "Connection id."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "Use next_offset from the previous page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "description": "Page size. Defaults to 50 for paged requests."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active"
+              ]
+            },
+            "description": "Limit the selection to active mailboxes."
           }
         ],
         "responses": {
@@ -27035,6 +27427,21 @@
                       "items": {
                         "$ref": "#/components/schemas/VendorMailbox"
                       }
+                    },
+                    "next_offset": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Offset of the next page, omitted on the last page."
+                    },
+                    "available_non_admin": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Active non-admin mailboxes with no connection or pending import."
+                    },
+                    "available_admin": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Active admin mailboxes with no connection or pending import."
                     }
                   }
                 }
@@ -27081,6 +27488,16 @@
               }
             }
           },
+          "409": {
+            "description": "The GraphKit connection changed while the list was loading. Refresh it before choosing mailboxes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited.",
             "content": {
@@ -27098,7 +27515,7 @@
       "post": {
         "operationId": "mailbox_vendors_import",
         "summary": "Import a vendor account's mailboxes",
-        "description": "mailbox_ids or all, plus import options. A repeat with the same Idempotency-Key returns the first import for 24 hours. Without one, a repeat naming mailbox_ids creates a new import that finds the first run's mailboxes connected and updates (or skips) them; all selects only mailboxes not yet connected, so once every one is connected a repeat answers 400 `mailbox_import_empty`. Each mailbox's password is read from the vendor, so the body carries none: an API key or OAuth token that sends `options.shared_password`, or any other credential-named field (such as `password`, `api_key` or a name ending in `_password`, `_token` or `_secret`), is refused with `mailbox_vendor_import_credential_requires_session`. Scope WRITE_EMAILS, org permission manage_emails.",
+        "description": "Choose mailbox_ids or all, plus import options. The same Idempotency-Key returns the original job for 24 hours. An explicit selection with on_existing set to skip returns 409 mailbox_import_in_progress if a GraphKit address has an active import. Follow its import_id. The all option excludes connected addresses and pending GraphKit imports. For GraphKit, all_non_admin requires 1 to 500 eligible non-admin mailboxes. If more are available, the request returns 400 without starting an import. Use explicit mailbox_ids in batches of up to 500. Use new_only with explicit IDs for strict selection. Both strict modes set on_existing to skip. If another import claims an address or it connects before the job starts, refresh the list after the 409 response. Scope WRITE_EMAILS and organization permission manage_emails. Any credential, including options.shared_password, also requires CONNECT_EMAILS.",
         "tags": [
           "mailboxes"
         ],
@@ -27175,6 +27592,16 @@
           },
           "404": {
             "description": "Connection not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The GraphKit connection changed, a selected GraphKit mailbox is already being imported (mailbox_import_in_progress), or the Idempotency-Key conflicts with another request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27329,7 +27756,7 @@
       "get": {
         "operationId": "mailbox_grants_config",
         "summary": "Get admin grant settings",
-        "description": "Whether this instance takes Google and Microsoft grants, what a Google administrator authorizes, and the settings still unset. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Whether this instance takes Google and Microsoft grants, what a Google administrator authorizes, and the settings still unset. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27396,7 +27823,7 @@
       "get": {
         "operationId": "mailbox_grants_list",
         "summary": "List admin grants",
-        "description": "The workspace's Google Workspace and Microsoft 365 grants. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The workspace's Google Workspace and Microsoft 365 grants. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27474,7 +27901,7 @@
       "get": {
         "operationId": "mailbox_grants_signin_migration",
         "summary": "List mailboxes on per-mailbox Google sign-in",
-        "description": "The workspace's mailboxes still connected with per-mailbox Google sign-in, which is being retired, grouped by domain with where each moves: an admin grant (workspace) or an app password (personal). Mailboxes whose sign-in Warmbly Cloud holds are not listed. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The workspace's mailboxes still connected with per-mailbox Google sign-in, which is being retired, grouped by domain with where each moves: an admin grant (workspace) or an app password (personal). Mailboxes whose sign-in Warmbly Cloud holds are not listed. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27547,7 +27974,7 @@
       "post": {
         "operationId": "mailbox_grants_google_start",
         "summary": "Start a Google Workspace grant",
-        "description": "Takes domain and admin_email (on that domain) and answers how this workspace proves it controls the domain: a Google sign-in as that administrator, or a TXT record at _warmbly.<domain>. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Takes domain and admin_email (on that domain) and answers how this workspace proves it controls the domain: a Google sign-in as that administrator, or a TXT record at _warmbly.<domain>. Safe to repeat. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27636,7 +28063,7 @@
       "post": {
         "operationId": "mailbox_grants_google_finish",
         "summary": "Finish a Google Workspace grant",
-        "description": "Records the grant once the domain is proved (the sign-in was admin_email on that domain, or the TXT record holds this workspace's value) and the directory lists admin_email as a super administrator. A state is single-use; repeating a DNS finish re-verifies and updates the same grant. Requires a user session token (not an API key) and the manage_emails organization permission. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
+        "description": "Records the grant once the domain is proved (the sign-in was admin_email on that domain, or the TXT record holds this workspace's value) and the directory lists admin_email as a super administrator. A state is single-use; repeating a DNS finish re-verifies and updates the same grant. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
         "tags": [
           "mailboxes"
         ],
@@ -27897,7 +28324,7 @@
       "get": {
         "operationId": "mailbox_grants_get",
         "summary": "Get an admin grant",
-        "description": "One grant with its covered domains, status and mailbox count. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "One grant with its covered domains, status and mailbox count. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -27984,7 +28411,7 @@
       "delete": {
         "operationId": "mailbox_grants_delete",
         "summary": "Delete an admin grant",
-        "description": "Removes the grant; every mailbox it connected stops. A repeat is a 404. Requires a user session token (not an API key) and the manage_emails organization permission. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
+        "description": "Removes the grant; every mailbox it connected stops. A repeat is a 404. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
         "tags": [
           "mailboxes"
         ],
@@ -28066,7 +28493,7 @@
       "post": {
         "operationId": "mailbox_grants_check",
         "summary": "Check an admin grant",
-        "description": "Verifies the grant now, and restarts its stopped mailboxes when it passes. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Verifies the grant now, and restarts its stopped mailboxes when it passes. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28165,7 +28592,7 @@
       "get": {
         "operationId": "mailbox_grants_users",
         "summary": "List a grant's directory",
-        "description": "The granted directory, each user marked enabled and connected; upgrade marks a mailbox here on its own sign-in that connecting moves onto the grant. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The granted directory, each user marked enabled and connected; upgrade marks a mailbox here on its own sign-in that connecting moves onto the grant. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28275,7 +28702,7 @@
       "post": {
         "operationId": "mailbox_grants_connect",
         "summary": "Connect users through an admin grant",
-        "description": "user_ids or all (every enabled user not yet connected, plus every user marked upgrade), plus import options; runs as a background import. A user whose delegated mailbox is already in the workspace is relinked to this grant, and one on its own sign-in is moved onto the grant in place. Requires a user session token (not an API key) and the manage_emails organization permission. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
+        "description": "user_ids or all (every enabled user not yet connected, plus every user marked upgrade), plus import options; runs as a background import. A user whose delegated mailbox is already in the workspace is relinked to this grant, and one on its own sign-in is moved onto the grant in place. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
         "tags": [
           "mailboxes"
         ],
@@ -28374,7 +28801,7 @@
       "get": {
         "operationId": "sending_domains_list",
         "summary": "List sending domains",
-        "description": "Every domain the workspace sends from, with authentication, tracking hosts, the redirect, and vendor_domain when a connected inbox vendor account holds the domain. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Every domain the workspace sends from, with authentication, tracking hosts, the redirect, and vendor_domain when a connected inbox vendor account holds the domain. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28452,7 +28879,7 @@
       "post": {
         "operationId": "sending_domains_bulk_setup",
         "summary": "Set up many sending domains at once",
-        "description": "Sets link-style tracking hosts (<tracking_label>.<domain>) and a root redirect to one website on up to 100 domains. Each domain takes the easiest path: its inbox vendor writes the CNAME or forwards the root when its API can, otherwise the host or redirect is saved and waits for DNS. Every row reports its own outcome. Safe to retry: each setting is set, not added. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Sets link-style tracking hosts (<tracking_label>.<domain>) and a root redirect to one website on up to 100 domains. Each domain takes the easiest path: its inbox vendor writes the CNAME or forwards the root when its API can, otherwise the host or redirect is saved and waits for DNS. Every row reports its own outcome. Safe to retry: each setting is set, not added. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28580,7 +29007,7 @@
       "get": {
         "operationId": "sending_domains_tracking_suggestion",
         "summary": "Suggest a tracking host",
-        "description": "The tracking host to offer the domain and the CNAME target. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The tracking host to offer the domain and the CNAME target. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28668,7 +29095,7 @@
       "put": {
         "operationId": "sending_domains_set_tracking",
         "summary": "Set a domain's tracking host",
-        "description": "One tracking host for every mailbox on the domain; an empty host clears it. Idempotent. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "One tracking host for every mailbox on the domain; an empty host clears it. Idempotent. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28771,7 +29198,7 @@
       "put": {
         "operationId": "sending_domains_set_redirect",
         "summary": "Set a root redirect",
-        "description": "Records the redirect and checks it once: DNS, then a visit to the domain once DNS verifies, or Warmbly Cloud's verdict when Cloud serves it. Idempotent: a repeat keeps the same ownership value. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Records the redirect and checks it once: DNS, then a visit to the domain once DNS verifies, or Warmbly Cloud's verdict when Cloud serves it. Idempotent: a repeat keeps the same ownership value. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28897,7 +29324,7 @@
       "delete": {
         "operationId": "sending_domains_delete_redirect",
         "summary": "Delete a root redirect",
-        "description": "Stops serving the redirect. A repeat is a 404. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Stops serving the redirect. A repeat is a 404. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -28978,7 +29405,7 @@
       "post": {
         "operationId": "sending_domains_verify_redirect",
         "summary": "Check a root redirect",
-        "description": "Checks DNS now. Safe to repeat. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "Checks DNS now. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -29076,7 +29503,7 @@
       "put": {
         "operationId": "sending_domains_vendor_forwarding",
         "summary": "Forward a domain through its inbox vendor",
-        "description": "The inbox vendor account holding the domain forwards its root to url. An empty url removes the forwarding where can_unforward. Idempotent. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The inbox vendor account holding the domain forwards its root to url. An empty url removes the forwarding where can_unforward. Idempotent. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -29179,7 +29606,7 @@
       "post": {
         "operationId": "sending_domains_vendor_tracking",
         "summary": "Write a tracking record through the inbox vendor",
-        "description": "The inbox vendor holding the domain writes host's CNAME to this instance's tracking host, then every mailbox on the domain uses host. Safe to retry: the record is replaced, not added. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The inbox vendor holding the domain writes host's CNAME to this instance's tracking host, then every mailbox on the domain uses host. Safe to retry: the record is replaced, not added. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -46205,7 +46632,7 @@
       "post": {
         "operationId": "mailboxes_connect_smtp_imap",
         "summary": "Connect an SMTP/IMAP mailbox",
-        "description": "Connects one SMTP/IMAP mailbox with its server credentials, checks them against the servers through a worker, and starts its warmup when `warmup.enabled` is true. A warmup step that did not apply is reported in `warmup_note`; the mailbox stays connected. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Connects one SMTP/IMAP mailbox with its server credentials, checks them against the servers through a worker, and starts its warmup when `warmup.enabled` is true. A warmup step that did not apply is reported in `warmup_note`; the mailbox stays connected. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -46307,7 +46734,7 @@
       "post": {
         "operationId": "mailboxes_connect_smtp_imap_bulk",
         "summary": "Connect SMTP/IMAP mailboxes in bulk",
-        "description": "Connects 1 to 50 SMTP/IMAP mailboxes with one warmup setting. Always answers `200` with a status per row (`connected`, `skipped` or `failed`), so a repeated batch skips what already connected; a warmup step that did not apply on a connected row is in that row's `message`. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Connects 1 to 50 SMTP/IMAP mailboxes with one warmup setting. Always answers `200` with a status per row (`connected`, `skipped` or `failed`), so a repeated batch skips what already connected; a warmup step that did not apply on a connected row is in that row's `message`. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -46399,7 +46826,7 @@
       "post": {
         "operationId": "mailboxes_connect_oauth_grant",
         "summary": "Connect a mailbox from an OAuth sign-in",
-        "description": "Hands over a sign-in the workspace's own OAuth app already completed: either a `refresh_token`, or a `code` with the `redirect_uri` it was issued for (and `code_verifier` when PKCE was used). Answers `201` for a new mailbox, whose warmup starts when asked, and `200` with `renewed: true` when it replaced the token of a mailbox the workspace already had, whose warmup it leaves alone. No token is returned. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Hands over a sign-in the workspace's own OAuth app already completed: either a `refresh_token`, or a `code` with the `redirect_uri` it was issued for (and `code_verifier` when PKCE was used). Answers `201` for a new mailbox, whose warmup starts when asked, and `200` with `renewed: true` when it replaced the token of a mailbox the workspace already had, whose warmup it leaves alone. No token is returned. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -46521,7 +46948,7 @@
       "post": {
         "operationId": "mailboxes_connect_oauth_grant_bulk",
         "summary": "Connect mailboxes from OAuth sign-ins in bulk",
-        "description": "Hands over 1 to 50 sign-ins with one warmup setting. Always answers `200` with a status per sign-in (`connected`, `renewed` or `failed`, with the refusal's `code` and `message`). No token is returned. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Hands over 1 to 50 sign-ins with one warmup setting. Always answers `200` with a status per sign-in (`connected`, `renewed` or `failed`, with the refusal's `code` and `message`). No token is returned. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -46613,7 +47040,7 @@
       "post": {
         "operationId": "mailboxes_create_connect_link",
         "summary": "Create a sign-in link",
-        "description": "Creates a single-use link a mailbox owner opens to sign in one Google or Microsoft mailbox into the workspace. The `url` is returned in this response only (sent with `Cache-Control: no-store`); send an Idempotency-Key so a retry replays it instead of minting a second link. The sign-in client is checked before the link is issued. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Creates a single-use link a mailbox owner opens to sign in one Google or Microsoft mailbox into the workspace. The `url` is returned in this response only (sent with `Cache-Control: no-store`); send an Idempotency-Key so a retry replays it instead of minting a second link. The sign-in client is checked before the link is issued. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -46703,7 +47130,7 @@
       "get": {
         "operationId": "mailboxes_list_connect_links",
         "summary": "List sign-in links",
-        "description": "Lists the workspace's sign-in links newest first. A pending link past its expiry reads `expired`. The `url` is never included. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Lists the workspace's sign-in links newest first. A pending link past its expiry reads `expired`. The `url` is never included. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "name": "cursor",
@@ -46803,7 +47230,7 @@
       "get": {
         "operationId": "mailboxes_get_connect_link",
         "summary": "Get a sign-in link",
-        "description": "Returns one of the workspace's sign-in links, without its `url`. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Returns one of the workspace's sign-in links, without its `url`. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "name": "id",
@@ -46900,7 +47327,7 @@
       "delete": {
         "operationId": "mailboxes_revoke_connect_link",
         "summary": "Revoke a sign-in link",
-        "description": "Ends a link that has not connected its mailbox and answers with the link; a link that already connected is left as it is. Repeating it is safe. Part of the Partnership plan; any other workspace gets `403 partnership_plan_required`. Scope CONNECT_EMAILS, org permission manage_emails.",
+        "description": "Ends a link that has not connected its mailbox and answers with the link; a link that already connected is left as it is. Repeating it is safe. Scope CONNECT_EMAILS, org permission manage_emails.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -50500,7 +50927,7 @@
       "post": {
         "operationId": "webhooks_redeliver_webhook_delivery",
         "summary": "Redeliver webhook delivery",
-        "description": "Redeliver webhook delivery. Scope WEBHOOKS, org permission manage_settings.",
+        "description": "Requeue a delivery with its original event ID. Scope WEBHOOKS, org permission manage_settings. GraphKit verification challenges return 404. Request a new challenge from the owning connection in GraphKit.",
         "tags": [
           "webhooks"
         ],
@@ -50590,7 +51017,7 @@
       "post": {
         "operationId": "webhooks_verify_webhook_endpoint",
         "summary": "Verify webhook endpoint",
-        "description": "Verify webhook endpoint. Scope WEBHOOKS, org permission manage_settings.",
+        "description": "Request a signed verification challenge. Scope WEBHOOKS, org permission manage_settings. A GraphKit-managed endpoint requires the OAuth access token for the connection that registered it. Echoing the current challenge resumes delivery automatically only for GraphKit-managed endpoints. Re-enable other auto-disabled endpoints separately.",
         "tags": [
           "webhooks"
         ],
@@ -57999,7 +58426,7 @@
       "post": {
         "operationId": "store_connect_domain",
         "summary": "Connect a domain",
-        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. cloudflare has Warmbly write the records in the workspace's Cloudflare account (cloudflare_account_id) and is active at once; nameservers copies the records the domain serves today; manual has the customer add the records in dns at the current DNS provider, starting with the ownership one; a domain whose DNS is in Cloudflare cannot use it (422 cloudflare_connect_required). Scope MANAGE_STORE, org permission manage_emails.",
+        "description": "Adds a domain registered elsewhere and answers with it, dns included. Nothing is charged. cloudflare has Warmbly write the records in the workspace's Cloudflare account (cloudflare_account_id) and is active at once; nameservers copies the records the domain serves today. manual (records added by hand) is no longer offered from 2026-12-17, for every client version with no transition window: 422 cloudflare_connect_required when the DNS is in Cloudflare, otherwise 422 connect_method_unavailable. Send nameservers or cloudflare instead. Domains connected that way before keep working. Scope MANAGE_STORE, org permission manage_emails.",
         "tags": [
           "store"
         ],
@@ -58027,8 +58454,7 @@
                     "type": "string",
                     "enum": [
                       "nameservers",
-                      "cloudflare",
-                      "manual"
+                      "cloudflare"
                     ]
                   },
                   "cloudflare_account_id": {
@@ -58117,7 +58543,7 @@
             }
           },
           "422": {
-            "description": "cloudflare_zone_missing: the Cloudflare account does not hold the domain or its token cannot edit it; cloudflare_connect_required: the domain's DNS is in Cloudflare, so connect it with the cloudflare method.",
+            "description": "cloudflare_zone_missing: the Cloudflare account does not hold the domain or its token cannot edit it; cloudflare_connect_required: the domain's DNS is in Cloudflare, so connect it with the cloudflare method; connect_method_unavailable: manual (records added by hand) is no longer offered, so send nameservers or cloudflare.",
             "content": {
               "application/json": {
                 "schema": {
@@ -59621,11 +60047,544 @@
         }
       }
     },
+    "/graphkit/connection": {
+      "get": {
+        "operationId": "graphkit_get_connection",
+        "summary": "Check GraphKit workspace access",
+        "description": "Shows the current member’s two-way connection, available services and sign-in URL. Scope GRAPHKIT. Requires workspace-wide access.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "connected": {
+                      "type": "boolean"
+                    },
+                    "tools": {
+                      "type": "boolean"
+                    },
+                    "social": {
+                      "type": "boolean"
+                    },
+                    "mailboxes": {
+                      "type": "boolean"
+                    },
+                    "can_link_social": {
+                      "type": "boolean"
+                    },
+                    "can_link_mailboxes": {
+                      "type": "boolean"
+                    },
+                    "can_connect": {
+                      "type": "boolean"
+                    },
+                    "can_link_social_only": {
+                      "type": "boolean"
+                    },
+                    "social_paused": {
+                      "type": "boolean",
+                      "description": "True when Warmbly has paused social access on a stored two-way or separate link."
+                    },
+                    "social_only": {
+                      "type": "boolean",
+                      "description": "Warmbly currently permits access through a separate social connection. Check GET /social/status for availability and whether the result is stale."
+                    },
+                    "connected_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workspace_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "workspace_name": {
+                      "type": "string"
+                    },
+                    "social_workspace_name": {
+                      "type": "string",
+                      "description": "Name of the separately linked GraphKit workspace, including when its social access is paused."
+                    },
+                    "social_settings_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "connect_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "unavailable",
+                        "disconnecting",
+                        "other_member",
+                        "role",
+                        "public_https_required"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "connected",
+                    "tools",
+                    "social",
+                    "mailboxes",
+                    "can_link_social",
+                    "can_link_mailboxes",
+                    "can_connect",
+                    "can_link_social_only",
+                    "social_only"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphkit/workspace": {
+      "get": {
+        "operationId": "graphkit_get_workspace",
+        "summary": "Check which services can be linked",
+        "description": "GraphKit Workspace OAuth client only. Returns the organization and current GraphKit workspace when paired. The current grant sees the services still connected. A fresh grant sees the services available to connect.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "organization_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "workspace_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "social": {
+                      "type": "boolean"
+                    },
+                    "mailboxes": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "organization_id",
+                    "social",
+                    "mailboxes"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "graphkit_bind_workspace",
+        "summary": "Connect the selected GraphKit workspace",
+        "description": "Server exchange for the GraphKit Workspace OAuth client only. Keep both credentials on the servers. A retry with the same grant must match the connected services. If the selection changed, the server returns 409. Reconnect for a fresh grant.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "organization_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "workspace_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "social": {
+                    "type": "boolean"
+                  },
+                  "mailboxes": {
+                    "type": "boolean"
+                  },
+                  "connection_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "workspace_name": {
+                    "type": "string"
+                  },
+                  "account_token": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "agent_token": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "organization_id",
+                  "workspace_id",
+                  "social",
+                  "mailboxes",
+                  "connection_id",
+                  "workspace_name",
+                  "account_token",
+                  "agent_token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "connection_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "workspace_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "connection_id",
+                    "workspace_id"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check the existing workspace or social connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphkit/social-link": {
+      "post": {
+        "operationId": "graphkit_start_social_link",
+        "summary": "Start a social-only GraphKit link",
+        "description": "Dashboard session only. Requires manage_emails and manage_billing. Open the returned address in the same browser.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialLinkStart"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check the existing workspace or social connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphkit/social-link/complete": {
+      "post": {
+        "operationId": "graphkit_complete_social_link",
+        "summary": "Complete a social-only GraphKit link",
+        "description": "Dashboard session only. Return the code and challenge in the initiating workspace. Requires manage_emails and manage_billing.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "string",
+                    "minLength": 43,
+                    "maxLength": 43
+                  },
+                  "code": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "challenge",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check the existing workspace or social connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/social/status": {
       "get": {
         "operationId": "social_get_status",
         "summary": "Get the social add-on status",
-        "description": "Whether social accounts are available, the workspace's mode (managed seats or a linked GraphKit workspace), whether it can buy, the price and the connected account count. Answers available false when the instance has no GraphKit connection. Scope READ_SOCIAL, org permission manage_emails.",
+        "description": "Whether social accounts are available, the workspace's mode (managed seats or a linked GraphKit workspace), whether it can buy, the price and the connected account count. Answers available false when neither the workspace nor the instance has a GraphKit connection. A temporary refresh failure sets stale to true and returns saved information. If GraphKit returns 401, 403 or social_unavailable, Warmbly returns available false without the saved workspace or a stale flag. Scope READ_SOCIAL, org permission manage_emails.",
         "tags": [
           "social"
         ],
@@ -64702,7 +65661,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A Warmbly API key (wmbly_...) sent as a Bearer token."
+        "description": "Send a Warmbly API key (wmbly_...) or OAuth access token (wmat_...) in the Authorization header using the Bearer scheme. Verifying or removing a GraphKit-managed webhook requires the owning connection's OAuth access token."
       }
     },
     "parameters": {
@@ -64848,6 +65807,10 @@
           "request_id": {
             "type": "string",
             "description": "Correlates the response with server logs. Also returned as the X-Request-Id header."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional detail for the error code. For example, idempotency_in_progress on a 409 means to retry the same request and key after Retry-After."
           }
         }
       },
@@ -70849,7 +71812,8 @@
           },
           "task_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "For email_sent, identifies the campaign send when known. Use it to read the saved Sent copy."
           },
           "subject": {
             "type": "string"
@@ -73548,7 +74512,7 @@
           "app_scopes": {
             "type": "integer",
             "format": "int64",
-            "description": "Bitmask an OAuth app may request. API_KEYS and CONNECT_EMAILS are never part of it."
+            "description": "Bitmask an OAuth app may request. API_KEYS and MANAGE_TEAM are never part of it."
           }
         }
       },
@@ -73840,7 +74804,12 @@
           "url": {
             "type": "string",
             "format": "uri",
-            "description": "HTTPS URL that receives POST callbacks."
+            "description": "HTTPS URL that receives POST callbacks. A managed connection omits its private query string."
+          },
+          "managed_by": {
+            "type": "string",
+            "description": "Present for connection-managed endpoints. GraphKit manages its own signing secret and callback.",
+            "example": "graphkit"
           },
           "description": {
             "type": "string",
@@ -79311,6 +80280,13 @@
                 }
               }
             }
+          },
+          "authorizing": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Counts by provider of mailboxes awaiting automatic authorization, included in counts.needs_signin."
           }
         }
       },
@@ -79517,7 +80493,7 @@
           },
           "auto_add": {
             "type": "boolean",
-            "description": "Whether new mailboxes in a linked GraphKit workspace are imported as they appear. Only a GraphKit connection offers it."
+            "description": "Add new non-admin mailboxes automatically from a linked GraphKit workspace."
           }
         }
       },
@@ -79567,18 +80543,27 @@
           },
           "admin": {
             "type": "boolean",
-            "description": "The domain's administrator mailbox, where the vendor says. Omitted when false."
+            "description": "A domain administrator mailbox. Absent when false."
           },
           "authorizing": {
             "type": "boolean",
-            "description": "The vendor is still authorizing Warmbly on this mailbox; it can be imported once that finishes. Omitted when false."
+            "description": "An import can wait for GraphKit to finish authorizing this address. Absent when false."
           },
           "connected": {
             "type": "boolean"
           },
+          "via_connection": {
+            "type": "boolean",
+            "description": "True when this Warmbly mailbox was imported through this vendor connection."
+          },
           "email_account_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "import_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Existing GraphKit job for this pending address. Follow the import instead of queuing it again."
           }
         }
       },
@@ -79606,6 +80591,14 @@
           },
           "options": {
             "$ref": "#/components/schemas/MailboxImportOptions"
+          },
+          "new_only": {
+            "type": "boolean",
+            "description": "GraphKit only. All 1 to 500 explicit mailbox_ids must be unique, active, unconnected and without pending imports. Always uses on_existing skip."
+          },
+          "all_non_admin": {
+            "type": "boolean",
+            "description": "GraphKit only. Requires 1 to 500 eligible non-admin addresses. Always uses on_existing skip. Omit all and mailbox_ids. Larger selections return 400 without starting an import. Use separate batches of up to 500 explicit mailbox_ids instead."
           }
         }
       },
@@ -88983,6 +89976,17 @@
             ],
             "description": "With action_required, why the background approval stopped: mfa_required, wrong_password, not_admin, wrong_tenant, sign_in_blocked, no_admin_sign_in or failed. Treat an unknown value as failed."
           },
+          "failure_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "domain_in_use",
+              null
+            ],
+            "description": "On a failed mailbox, why it failed when the provider said: domain_in_use when Google refused the domain because it already has an active Google Workspace subscription. Otherwise null. Treat an unknown value as an unexplained failure."
+          },
           "photo": {
             "type": "string",
             "enum": [
@@ -89014,6 +90018,7 @@
           "connect_state",
           "action_required",
           "action_reason",
+          "failure_reason",
           "photo",
           "created_at"
         ]
@@ -89307,7 +90312,11 @@
         "properties": {
           "available": {
             "type": "boolean",
-            "description": "False when the instance has no GraphKit connection."
+            "description": "False when social access is unavailable through the workspace and instance."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True only when a temporary refresh failure leaves Warmbly using saved information. Omitted on a 401, 403 or social_unavailable response from GraphKit."
           },
           "mode": {
             "type": "string",

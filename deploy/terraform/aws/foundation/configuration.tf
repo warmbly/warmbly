@@ -16,10 +16,11 @@ variable "service_configuration" {
             "NATS_URL", "NATS_STREAM_NAME", "NATS_SUBJECT_PREFIX", "NATS_MAX_BYTES",
             "NATS_REPLICAS", "NATS_DISCARD_NEW", "NATS_TLS_CA_B64",
             "KMS_PROVIDER", "KMS_AWS_KEY_ID",
-            "ENCRYPTED_KEYS_PROVIDER", "BLOB_PROVIDER", "BLOB_BUCKET",
+            "ENCRYPTED_KEYS_PROVIDER", "MESSAGE_BODY_STORE", "BLOB_PROVIDER", "BLOB_BUCKET",
             "BLOB_PUBLIC_BASE_URL", "AWS_REGION", "MAIL_TRANSPORT", "EMAIL_NAME",
             "EMAIL_ADDRESS", "BILLING_PROVIDER", "DEPLOYMENT_MODE", "WEBAUTHN_RP_ID",
             "WEBAUTHN_RP_ORIGINS", "INBOX_TAGGING_ENABLED", "RELEASES_ENABLED",
+            "MANAGED_PLACEMENT_ENABLED",
             "GEODB_PATH", "DATABASE_POOL_SIZE", "DATABASE_SSL_CA_FILE",
             "SEARCH_PROVIDER", "AI_PROVIDER", "AI_MODEL"
           ], key) && !can(regex("://[^/@]+@", value)) && !can(regex("(?i)(password|secret|token|api_key)=", value))

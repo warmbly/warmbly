@@ -40,14 +40,15 @@ type Status struct {
 	// ConfigureURL is the admin panel page that takes the key, when the panel's address is known.
 	ConfigureURL string `json:"configure_url,omitempty"`
 	// Disconnected counts this workspace's live purchases while GraphKit is not configured.
-	Disconnected         *Disconnected   `json:"disconnected,omitempty"`
-	Metered              bool            `json:"metered"`
-	Currency             string          `json:"currency"`
-	MailboxMonthlyMicros int64           `json:"mailbox_monthly_micros"`
-	DomainMarkup         string          `json:"domain_markup"`
-	Limits               graphkit.Limits `json:"limits"`
-	Providers            []string        `json:"providers"`
-	Balance              *BalanceView    `json:"balance"`
+	Disconnected                 *Disconnected   `json:"disconnected,omitempty"`
+	Metered                      bool            `json:"metered"`
+	Currency                     string          `json:"currency"`
+	MailboxMonthlyMicros         int64           `json:"mailbox_monthly_micros"`
+	AfterFirstYearIncreaseMicros int64           `json:"after_first_year_increase_micros,omitempty"`
+	DomainMarkup                 string          `json:"domain_markup"`
+	Limits                       graphkit.Limits `json:"limits"`
+	Providers                    []string        `json:"providers"`
+	Balance                      *BalanceView    `json:"balance"`
 	// PlanActive is false when the workspace has no paid plan, which buying needs.
 	PlanActive bool        `json:"plan_active"`
 	Registrant *Registrant `json:"registrant"`
@@ -142,26 +143,28 @@ type AutoReload struct {
 
 // Quote is POST /v1/store/quotes.
 type Quote struct {
-	ID                        uuid.UUID   `json:"id"`
-	ExpiresAt                 time.Time   `json:"expires_at"`
-	Lines                     []QuoteLine `json:"lines"`
-	DueNowMicros              int64       `json:"due_now_micros"`
-	RecurringMonthlyMicros    int64       `json:"recurring_monthly_micros"`
-	YearlyDomainRenewalMicros int64       `json:"yearly_domain_renewal_micros"`
-	Payment                   Payment     `json:"payment"`
+	ID                           uuid.UUID   `json:"id"`
+	ExpiresAt                    time.Time   `json:"expires_at"`
+	Lines                        []QuoteLine `json:"lines"`
+	DueNowMicros                 int64       `json:"due_now_micros"`
+	RecurringMonthlyMicros       int64       `json:"recurring_monthly_micros"`
+	AfterFirstYearIncreaseMicros int64       `json:"after_first_year_increase_micros,omitempty"`
+	YearlyDomainRenewalMicros    int64       `json:"yearly_domain_renewal_micros"`
+	Payment                      Payment     `json:"payment"`
 }
 
 // quoteSnapshot is what store_quotes and store_orders keep of a quote.
 type quoteSnapshot struct {
-	GraphKitQuoteID string               `json:"graphkit_quote_id"`
-	Items           []graphkit.QuoteItem `json:"items"`
-	Lines           []QuoteLine          `json:"lines"`
-	Wholesale       []graphkit.QuoteLine `json:"wholesale"`
-	DueNowMicros    int64                `json:"due_now_micros"`
-	RecurringMicros int64                `json:"recurring_monthly_micros"`
-	RenewalMicros   int64                `json:"yearly_domain_renewal_micros"`
-	MailboxMonthly  int64                `json:"mailbox_monthly_micros"`
-	ExpiresAt       time.Time            `json:"expires_at"`
+	GraphKitQuoteID              string               `json:"graphkit_quote_id"`
+	Items                        []graphkit.QuoteItem `json:"items"`
+	Lines                        []QuoteLine          `json:"lines"`
+	Wholesale                    []graphkit.QuoteLine `json:"wholesale"`
+	DueNowMicros                 int64                `json:"due_now_micros"`
+	RecurringMicros              int64                `json:"recurring_monthly_micros"`
+	RenewalMicros                int64                `json:"yearly_domain_renewal_micros"`
+	MailboxMonthly               int64                `json:"mailbox_monthly_micros"`
+	AfterFirstYearIncreaseMicros int64                `json:"after_first_year_increase_micros,omitempty"`
+	ExpiresAt                    time.Time            `json:"expires_at"`
 	// Photos is the uploaded photo a domain's mailboxes take, by domain, or one mailbox's, by its address.
 	Photos map[string]uuid.UUID `json:"photos,omitempty"`
 	// Signatures is each mailbox's finished signature, by its address.
@@ -223,6 +226,7 @@ type DNSRecordPatch struct {
 
 // DomainConnection is how far a domain registered elsewhere is connected.
 type DomainConnection struct {
+	// Method is nameservers, cloudflare, manual, or subdomain (its records live in its parent's DNS).
 	Method             string     `json:"method"`
 	Status             string     `json:"status"`
 	ExpiresAt          *time.Time `json:"expires_at"`
@@ -265,16 +269,18 @@ type Domain struct {
 	Source   string `json:"source"`
 	Provider string `json:"provider"`
 	// Renewable is a purchased domain that renewal, auto-renew and transfer-out apply to.
-	Renewable         bool               `json:"renewable"`
-	ExpiresAt         *time.Time         `json:"expires_at"`
-	AutoRenew         bool               `json:"auto_renew"`
-	RenewMicros       int64              `json:"renew_micros"`
-	ForwardingURL     string             `json:"forwarding_url"`
-	ForwardingStatus  string             `json:"forwarding_status"`
-	MailAuth          MailAuth           `json:"mail_auth"`
-	MailboxCount      int                `json:"mailbox_count"`
-	Nameservers       []string           `json:"nameservers"`
-	Connection        *DomainConnection  `json:"connection"`
+	Renewable        bool              `json:"renewable"`
+	ExpiresAt        *time.Time        `json:"expires_at"`
+	AutoRenew        bool              `json:"auto_renew"`
+	RenewMicros      int64             `json:"renew_micros"`
+	ForwardingURL    string            `json:"forwarding_url"`
+	ForwardingStatus string            `json:"forwarding_status"`
+	MailAuth         MailAuth          `json:"mail_auth"`
+	MailboxCount     int               `json:"mailbox_count"`
+	Nameservers      []string          `json:"nameservers"`
+	Connection       *DomainConnection `json:"connection"`
+	// ParentDomain is a subdomain's parent, whose DNS holds its records; null for any other domain.
+	ParentDomain      *string            `json:"parent_domain"`
 	DNSConflicts      []DNSConflict      `json:"dns_conflicts"`
 	OwnerVerification *OwnerVerification `json:"owner_verification"`
 	Transfer          *TransferRequest   `json:"transfer"`
@@ -286,8 +292,8 @@ type Domain struct {
 // ConnectRequest is the body of POST /v1/store/domains/connect.
 type ConnectRequest struct {
 	Domain string `json:"domain"`
-	// Method is nameservers (move the domain's DNS here), cloudflare (Warmbly writes the records in the
-	// workspace's Cloudflare account) or manual (add records at its DNS provider).
+	// Method is nameservers (move the domain's DNS here) or cloudflare (Warmbly writes the records in
+	// the workspace's Cloudflare account). manual, records added by hand, is refused.
 	Method string `json:"method"`
 	// CloudflareAccountID is required for cloudflare.
 	CloudflareAccountID *uuid.UUID `json:"cloudflare_account_id"`
@@ -304,10 +310,11 @@ type Mailbox struct {
 	LastName  string    `json:"last_name"`
 	IsAdmin   bool      `json:"is_admin"`
 	// Paused is campaign sending and warmup stopped because the workspace has no plan; the mailbox still bills.
-	Paused        bool       `json:"paused"`
-	MonthlyMicros int64      `json:"monthly_micros"`
-	PaidThrough   time.Time  `json:"paid_through"`
-	CancelsAt     *time.Time `json:"cancels_at"`
+	Paused                      bool       `json:"paused"`
+	MonthlyMicros               int64      `json:"monthly_micros"`
+	AfterFirstYearMonthlyMicros int64      `json:"after_first_year_monthly_micros,omitempty"`
+	PaidThrough                 time.Time  `json:"paid_through"`
+	CancelsAt                   *time.Time `json:"cancels_at"`
 	// CancelledAt is when the ended mailbox was switched off in Warmbly; its history stays until disconnected.
 	CancelledAt    *time.Time `json:"cancelled_at"`
 	EmailAccountID *uuid.UUID `json:"email_account_id"`
@@ -316,6 +323,9 @@ type Mailbox struct {
 	ActionRequired *string `json:"action_required"`
 	// ActionReason is why the automatic approval left it to the administrator, set only with ActionRequired.
 	ActionReason *string `json:"action_reason"`
+	// FailureReason is domain_in_use on a failed Google mailbox whose domain already has an active Google Workspace
+	// subscription, else null.
+	FailureReason *string `json:"failure_reason"`
 	// Photo is the profile photo at the provider: none, pending (sent, not taken yet) or set.
 	Photo     string    `json:"photo"`
 	CreatedAt time.Time `json:"created_at"`
@@ -323,16 +333,19 @@ type Mailbox struct {
 
 // Order is one checkout and its live progress.
 type Order struct {
-	ID             uuid.UUID  `json:"id"`
-	Status         string     `json:"status"`
-	CreatedAt      time.Time  `json:"created_at"`
-	CompletedAt    *time.Time `json:"completed_at"`
-	DueNowMicros   int64      `json:"due_now_micros"`
-	ChargedMicros  int64      `json:"charged_micros"`
-	RefundedMicros int64      `json:"refunded_micros"`
-	Steps          []Step     `json:"steps"`
-	Domains        []Domain   `json:"domains"`
-	Mailboxes      []Mailbox  `json:"mailboxes"`
+	ID                           uuid.UUID  `json:"id"`
+	Status                       string     `json:"status"`
+	CreatedAt                    time.Time  `json:"created_at"`
+	CompletedAt                  *time.Time `json:"completed_at"`
+	DueNowMicros                 int64      `json:"due_now_micros"`
+	ChargedMicros                int64      `json:"charged_micros"`
+	RefundedMicros               int64      `json:"refunded_micros"`
+	MailboxCount                 int        `json:"mailbox_count,omitempty"`
+	RecurringMonthlyMicros       int64      `json:"recurring_monthly_micros,omitempty"`
+	AfterFirstYearIncreaseMicros int64      `json:"after_first_year_increase_micros,omitempty"`
+	Steps                        []Step     `json:"steps"`
+	Domains                      []Domain   `json:"domains"`
+	Mailboxes                    []Mailbox  `json:"mailboxes"`
 }
 
 // Page is a list page with an opaque cursor.

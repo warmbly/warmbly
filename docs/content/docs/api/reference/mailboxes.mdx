@@ -732,9 +732,9 @@ Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 
 ## Act on many mailboxes
 
-`POST /emails/bulk/delete` · `POST /emails/bulk/warmup` · `POST /emails/bulk/status`
+`POST /emails/bulk/delete` · `POST /emails/bulk/warmup` · `POST /emails/bulk/status` · `POST /emails/bulk/update`
 
-Applies one action to up to 500 mailboxes in a single call: remove them, change their warmup, or switch them on or off. Each mailbox goes through the same path as its single-mailbox route (`DELETE /emails/:id`, `POST /emails/:id/warmup/:action`, `PATCH /emails/:id` with `status`), so every side effect and refusal is the same, and one mailbox failing does not stop the others. An id outside the API key's mailbox allowlist refuses the whole call before anything is changed.
+Applies one action to up to 500 mailboxes in a single call: remove them, change their warmup, switch them on or off, or apply the same settings to all of them. Each mailbox goes through the same path as its single-mailbox route (`DELETE /emails/:id`, `POST /emails/:id/warmup/:action`, `PATCH /emails/:id` with `status`, `PATCH /emails/:id` with `changes`), so every side effect and refusal is the same, and one mailbox failing does not stop the others. An id outside the API key's mailbox allowlist refuses the whole call before anything is changed.
 
 Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 
@@ -743,8 +743,16 @@ Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 | `email_ids` | string[] | yes | Mailbox ids, 1 to 500. Duplicates are applied once. |
 | `action` | string | `/bulk/warmup` | `start`, `pause`, `resume` or `stop`. |
 | `status` | string | `/bulk/status` | `active` or `inactive`. |
+| `changes` | object | `/bulk/update` | The body of [`PATCH /emails/:id`](#update-a-mailbox), applied to every mailbox. Only the fields you send change. |
 
-Warmup and status calls set a state, so retrying one converges on the same result. A retried delete answers `not_found` for the mailboxes the first attempt removed. Send an `Idempotency-Key` to replay the first response instead.
+```json
+{
+  "email_ids": ["2a1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d", "3b2c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d7e"],
+  "changes": { "campaign_limit": 30, "min_wait_time": 900 }
+}
+```
+
+Warmup, status and update calls set a state (update sends values, not deltas), so retrying one converges on the same result. A retried delete answers `not_found` for the mailboxes the first attempt removed. Send an `Idempotency-Key` to replay the first response instead.
 
 ### Response
 
@@ -937,15 +945,19 @@ Response: `200 OK` with the mailbox object. `409` `mailbox_not_google_signin` wh
 
 ## Connect many mailboxes
 
-Four more route families connect and set up mailboxes in bulk. Like onboarding they are **session only (not available to API keys)**, because they carry passwords or reach a whole domain's mail, and each needs the `manage_emails` organization permission:
+Four more route families connect and set up mailboxes in bulk. Each accepts a session, an API key or an OAuth token, needs the `manage_emails` organization permission for a session, and refuses a key limited to some mailboxes with `403` `api_key_mailbox_limited`, because each reaches the whole workspace. A route that carries a password or a vendor key, or connects mailboxes from a grant, takes `CONNECT_EMAILS`, which an API key or an OAuth app can hold and an agency key cannot. Reads take `READ_EMAILS` and other changes `WRITE_EMAILS`.
 
 | Routes | What they do |
 |--------|--------------|
 | `/emails/imports` | [Import mailboxes](../../guides/mailbox-import.mdx) from a file or a pasted list, in the background |
 | `/emails/vendors` | Connect an [inbox vendor](../../guides/mailbox-import.mdx#import-from-an-inbox-vendor) account and import its mailboxes |
-| `/emails/grants` | Connect a whole [Google Workspace domain](../../guides/mailbox-import.mdx#connect-a-whole-google-workspace-domain) or [Microsoft 365 organization](../../guides/mailbox-import.mdx#connect-a-whole-microsoft-365-organization) through an administrator's grant, and move mailboxes on per-mailbox sign-in onto one (`GET /emails/grants/migration` lists those still on Google sign-in). Recording, using and removing a grant also need a [recent confirmation](../endpoints.mdx#actions-that-need-a-recent-confirmation) |
+| `/emails/grants` | Connect a whole [Google Workspace domain](../../guides/mailbox-import.mdx#connect-a-whole-google-workspace-domain) or [Microsoft 365 organization](../../guides/mailbox-import.mdx#connect-a-whole-microsoft-365-organization) through an administrator's grant, and move mailboxes on per-mailbox sign-in onto one (`GET /emails/grants/migration` lists those still on Google sign-in). From a session, recording, using and removing a grant also need a [recent confirmation](../endpoints.mdx#actions-that-need-a-recent-confirmation) |
 | `/emails/domains` | Set a tracking host and a root redirect per [sending domain](../../guides/sending-domains.mdx), directly or through the inbox vendor that holds the domain |
 
-Every route, with its body and retry behavior, is listed under [JWT only](../endpoints.mdx#jwt-only).
+See [mailbox sources](../endpoints.mdx#mailbox-sources) for route scopes, bodies and retry behavior. The failed rows file and interactive Microsoft consent and GraphKit pickers stay in the dashboard. Agents can link GraphKit through `/emails/vendors/graphkit/link/prepare` and `/emails/vendors/graphkit/link/complete` with workspace-wide `WRITE_EMAILS` and [GraphKit access](../../guides/mailbox-import.mdx#link-a-graphkit-workspace).
 
-Importing from an inbox vendor connection the workspace already holds takes no credential, so an API key or OAuth token with `WRITE_EMAILS` can do it: `GET /emails/vendors`, `GET /emails/vendors/:id/mailboxes`, `POST /emails/vendors/:id/import`, then `GET /emails/imports` and `GET /emails/imports/:id/rows` to follow it. The import body names `mailbox_ids` or `all` and `options` such as `settings`; each mailbox's password is read from the vendor. A body from a key or token that carries `options.shared_password`, or any other credential, is refused with `403` `mailbox_vendor_import_credential_requires_session`. Making the connection itself stays in the dashboard. See [inbox vendor imports](../endpoints.mdx#inbox-vendor-imports).
+To import a whole Microsoft 365 organization from a script, ask for a consent link with `POST /emails/grants/microsoft/consent-links` and `{"domain": "example.com"}`, and send its `url` to a Global Administrator of that organization. They approve Warmbly with no Warmbly account. The grant then appears in `GET /emails/grants`, and `POST /emails/grants/:id/connect` with `{"all": true}` imports every enabled user in the background. See [from the API](../../guides/mailbox-import.mdx#from-the-api).
+
+Importing from an inbox vendor connection the workspace already holds takes no credential, so an API key or OAuth token with `WRITE_EMAILS` can do it: `GET /emails/vendors`, `GET /emails/vendors/:id/mailboxes`, `POST /emails/vendors/:id/import`, then `GET /emails/imports` and `GET /emails/imports/:id/rows` to follow it. The import body names `mailbox_ids` or `all` and `options` such as `settings`. GraphKit uses the active workspace link. Other vendors supply mailbox credentials directly. A body that carries `options.shared_password`, or any other credential, also needs `CONNECT_EMAILS`; without it the request is refused with `403` `mailbox_vendor_import_credential_requires_session`.
+
+For GraphKit, check each address for `import_id` before submitting it. Track that job with `GET /emails/imports/:id`. The REST response includes vendor authorization in `counts.needs_signin`. Subtract the sum of `authorizing` by provider to count only mailboxes needing sign-in. Rows with `cause` set to `vendor_authorizing` connect automatically once access is granted.

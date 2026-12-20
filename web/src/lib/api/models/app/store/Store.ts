@@ -53,6 +53,7 @@ export interface StoreStatus {
     metered: boolean;
     currency: string;
     mailbox_monthly_micros: number;
+    after_first_year_increase_micros?: number;
     domain_markup: "at_cost" | "markup" | string;
     limits: { mailboxes_per_domain_max: number; mailboxes_per_domain_recommended: number };
     providers: StoreProvider[];
@@ -163,6 +164,7 @@ export interface Quote {
     lines: QuoteLine[];
     due_now_micros: number;
     recurring_monthly_micros: number;
+    after_first_year_increase_micros?: number;
     yearly_domain_renewal_micros: number;
     payment: QuotePayment;
 }
@@ -180,7 +182,7 @@ export interface OrderStep {
 export type MailAuthState = "ok" | "pending" | "failed" | string;
 
 export type StoreDomainSource = "purchased" | "connected";
-export type ConnectMethod = "nameservers" | "cloudflare" | "manual";
+export type ConnectMethod = "nameservers" | "cloudflare";
 export type ConnectionStatus = "pending" | "active" | "moved" | "expired";
 
 /** A DNS host recognised from a domain's nameservers. */
@@ -201,7 +203,8 @@ export interface RecordsCheck {
 }
 
 export interface DomainConnection {
-    method: ConnectMethod;
+    /** How it was connected; "subdomain" when its records live in its parent's DNS. */
+    method: ConnectMethod | "manual" | "subdomain";
     status: ConnectionStatus | string;
     /** A pending connection expires 48 hours after it was made. */
     expires_at: Date | string | null;
@@ -263,6 +266,8 @@ export interface StoreDomain {
     /** The pair the domain should be delegated to. */
     nameservers: string[];
     connection: DomainConnection | null;
+    /** A subdomain's parent, whose DNS holds its records; null or absent for any other domain. */
+    parent_domain?: string | null;
     dns_conflicts: DnsConflict[];
     owner_verification: { status: "pending" | "verified" | string; email: string; deadline: Date | string | null } | null;
     transfer: { status: "requested" | string; requested_at: Date | string; auto_approve_at: Date | string | null } | null;
@@ -317,7 +322,9 @@ export interface StoreMailbox {
     status: string;
     first_name: string;
     last_name: string;
+    /** Next renewal, including the first-anniversary increase when due. */
     monthly_micros: number;
+    after_first_year_monthly_micros?: number;
     paid_through: Date | string | null;
     cancels_at: Date | string | null;
     /** When the ended mailbox was switched off in Warmbly; its history stays until it is disconnected. */
@@ -328,6 +335,8 @@ export interface StoreMailbox {
     action_required?: "microsoft_consent" | null;
     /** Why the automatic approval with the domain's admin mailbox left that step to a person. */
     action_reason?: ConsentReason | null;
+    /** On a failed mailbox, why it failed: domain_in_use when Google refused a domain that already has an active Google Workspace subscription. */
+    failure_reason?: "domain_in_use" | null;
     created_at: Date | string;
     /** The domain's Google Workspace / Microsoft 365 admin. */
     is_admin: boolean;
@@ -378,6 +387,9 @@ export interface Order {
     due_now_micros: number;
     charged_micros: number;
     refunded_micros: number;
+    mailbox_count?: number;
+    recurring_monthly_micros?: number;
+    after_first_year_increase_micros?: number;
     steps: OrderStep[];
     domains: StoreDomain[];
     mailboxes: StoreMailbox[];

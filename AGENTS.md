@@ -24,6 +24,17 @@ store lives, what is kept and for how long, how it is backed up. The script is
 
 ## Working In This Repo
 
+### Required UI review before opening or merging a PR
+
+Run [warmbly-ui-review](.agents/skills/warmbly-ui-review/SKILL.md) before
+opening **any** PR (including a draft) and again before merging or enabling
+auto-merge. Read the file directly if your agent does not discover skills.
+Review the full diff against the target branch, including backend changes that
+affect a screen. Record the reviewed revision, outcomes, checks and limitations
+in the PR description and the pre-merge report. If no UI can be affected, say
+why. A changed head or base requires a fresh review. Fix blocking findings
+and recheck before proceeding.
+
 ### Warmup content and deliverability
 
 - Warmup mail reads as ordinary correspondence and never describes itself. The one exception is the opt-in per-mailbox filter tag (`email_accounts.warmup_filter_tag`, off by default), appended after linting to warmup a mailbox receives so its owner can filter it elsewhere; never turn it on by default or extend it to other mail. `generation.ValidateWarmupWording` refuses any outgoing turn that calls itself simulated, diagnostic, hypothetical, fictional, automated, generated, a test message or a warmup; generation, review and the hand-written library all have to pass it. No fixed phrases, shared subject prefixes or repeated footers.

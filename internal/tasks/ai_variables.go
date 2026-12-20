@@ -271,12 +271,9 @@ func (s *tasksService) generateAIVariable(ctx context.Context, orgID uuid.UUID, 
 		}
 	}
 
-	// The humanizer grounding shared by both paths: tone from the block config,
-	// plus the merge variables available for this contact. Org grounding
-	// (product/ICP/voice) is intentionally not loaded here — tasksService has no
-	// org loader, so the send path leaves it empty (a known preview/send
-	// asymmetry). The humanizer bans + merge-variable list still apply.
-	vc := generation.VoiceContext{Tone: cfg.Tone, AvailableVars: aiVarAvailableVars(contact)}
+	vc := generation.WorkspaceVoice(ctx, s.aiOrgs, orgID)
+	vc.Tone = cfg.Tone
+	vc.AvailableVars = aiVarAvailableVars(contact)
 
 	var (
 		text  string

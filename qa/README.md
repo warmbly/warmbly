@@ -142,12 +142,36 @@ Recording against a stack the harness did not start is possible but explicit:
 whatever happens to answer on the default ports, which is usually another
 session's stack.
 
+## Agent setup and GraphKit consent
+
+Run `pnpm proof agent-setup` on `lite` with no agents connected. It copies
+the instance URL from the header and settings, signs in a local public
+client with PKCE and revokes that grant from Security. The GraphKit
+walkthrough stops on the local consent screen before the browser leaves
+the instance. If the account also belongs to a read-only workspace,
+set `QA_VIEWER_WORKSPACE` to its name to record the role check and switch back.
+
+## Inbox filters, message size and a lead's sent email
+
+Run `pnpm proof unibox-filters` on the rich seed (`lite`). It uses the seeded
+conversations' order and read states, so record before changing their flags.
+
+Run `pnpm proof unibox-message-size` on `lite` after the filter walkthrough.
+The flow adds synthetic long headers and a wide quoted table to the short
+seeded bounce in the browser response. It leaves the stored body untouched.
+
+Run `pnpm proof contact-sent-email` on `sandbox` after the worker sends
+“Closing the loop” to Diana Fox and syncs the sending mailbox's Sent folder.
+The first full sync can follow the send by several minutes. This flow reads
+the actual sandbox message, so a send event alone is too early.
+
 ## Unibox Drafts proof fixtures
 
 Apply `fixtures/unibox-drafts.sql` to this worktree's isolated rich-seed database,
 then run `QA_UNIBOX_DRAFTS_FIXTURES=1 pnpm proof unibox-drafts`. The fixture adds
 one inert pending agent reply and places one synthetic mailbox message in Drafts.
 The walkthrough opens the agent reply for review without sending it.
+Run `QA_UNIBOX_DRAFTS_FIXTURES=1 pnpm proof unibox-replies` with the same fixture for workspace preferences, the unanswered filter and Ctrl+J. This walkthrough saves preferences in the local seed and simulates the model response.
 
 ## Fleet admin proof fixtures
 
@@ -178,6 +202,12 @@ the flow looks for reads "Set up an agency" only then. Run `QA_BILLING=1 pnpm pr
 
 `flows/plans-popup.flow.ts` records the plan chooser popup, opened from **Settings > Billing**, and the Plans
 tab's cards, on the same stack: `QA_BILLING=1 pnpm proof plans-popup`.
+
+For `QA_PREMIUM_POOL=1 pnpm proof premium-pool`, use the Stripe-enabled lite stack above. Leave the seeded
+Grow owner on Grow and set the dev workspace to monthly Business in this stack's isolated database.
+Use the `enterprise` option from the root Makefile's `seed-plan` recipe with the database from
+`.artifacts/stack/env.json`. Both offers come from the local API. The flow supplies a sample Stripe
+proration and dismisses the confirmation without submitting a purchase.
 
 ## Admin agency proof fixtures
 

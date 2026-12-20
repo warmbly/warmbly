@@ -37,6 +37,20 @@ type Client struct {
 	Debug io.Writer
 }
 
+// TypedCommandPath selects routes that old servers cannot mistake for an unfiltered
+// list or a detached step. The raw API command keeps the exact URL its caller gave.
+func TypedCommandPath(path string, query url.Values) string {
+	switch {
+	case path == "/unibox" && query.Get("waiting_on_me") == "true":
+		query.Del("waiting_on_me")
+		return path + "/waiting-on-me"
+	case strings.HasPrefix(path, "/campaigns/") && strings.HasSuffix(path, "/steps") && query.Get("link") == "true":
+		query.Del("link")
+		return path + "/append"
+	}
+	return path
+}
+
 func New(baseURL, token, userAgent string) *Client {
 	return &Client{
 		BaseURL:   strings.TrimRight(baseURL, "/"),

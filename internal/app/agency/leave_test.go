@@ -94,26 +94,15 @@ func TestLeaveAgencyRefusals(t *testing.T) {
 	if _, xerr := s.LeaveAgency(context.Background(), org, uuid.New()); xerr == nil || xerr.Identifier != "agency_leave_not_owner" {
 		t.Fatalf("only the workspace owner may leave, got %v", xerr)
 	}
-
-	both := uuid.New()
-	s2, repo2, _, org2 := leaveFixture(t, both, both)
-	if _, xerr := s2.LeaveAgency(context.Background(), org2, both); xerr == nil || xerr.Identifier != "agency_leave_agency_owner" {
-		t.Fatalf("the agency owner detaches from the agency side, got %v", xerr)
-	}
-	if len(repo.removed)+len(repo2.removed) != 0 {
+	if len(repo.removed) != 0 {
 		t.Fatal("a refused leave must not detach")
 	}
 }
 
 func TestAgencyOfReportsWhetherTheWorkspaceCanLeave(t *testing.T) {
 	agencyOwner := uuid.New()
-	s, repo, _, org := leaveFixture(t, agencyOwner, uuid.New())
-	repo.client.OwnerUserID = uuid.New()
+	s, _, _, org := leaveFixture(t, agencyOwner, agencyOwner)
 	if ref := s.AgencyOf(context.Background(), org); ref == nil || !ref.CanLeave {
-		t.Fatal("a workspace someone else owns can leave")
-	}
-	repo.client.OwnerUserID = agencyOwner
-	if ref := s.AgencyOf(context.Background(), org); ref == nil || ref.CanLeave {
-		t.Fatal("a workspace the agency owner owns cannot leave from its side")
+		t.Fatal("every client workspace can leave from its own side")
 	}
 }

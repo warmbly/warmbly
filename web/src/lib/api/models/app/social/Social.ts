@@ -10,8 +10,10 @@ export type SocialTier = "standard" | "agency" | "agency_pro";
 export type SocialBuyBlocked = "plan_required" | "partner_managed";
 
 export interface SocialStatus {
-    /** False when the instance has no GraphKit connection. */
+    /** False when no provider is available or the workspace has lost social access. */
     available: boolean;
+    /** True when a refresh failed and Warmbly is showing saved information. */
+    stale?: boolean;
     mode: SocialMode;
     linked_workspace: { name: string } | null;
     linked_at: Date | string | null;

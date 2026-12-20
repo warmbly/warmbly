@@ -693,7 +693,7 @@ AI_BASE_URL=             # required for custom (any OpenAI-compatible endpoint)
 | `anthropic` | api.anthropic.com | Anthropic connector |
 | `custom` | your `AI_BASE_URL` | vLLM, LocalAI, LM Studio |
 
-`AI_MODEL_TRIAL` and `AI_MODEL_PAID` optionally split models by plan. Web search for the assistant and the lead finder is `SEARCH_PROVIDER=serper`, `brave`, `tavily` or `jina` (plus `SEARCH_API_KEY`), `=keenable` (the key is optional), or `=searxng` or `=ddgs` (plus `SEARCH_API_URL`); list several, comma-separated, to fall back in order. `WEB_READER` adds reader services for sites that turn the lead finder away. See [configuration](./configuration.mdx#ai-and-search).
+Each provider, including `anthropic`, accepts `AI_MODEL`. Set `AI_MODEL_TRIAL` or `AI_MODEL_PAID` to override it for one tier. The provider preset applies when both the tier override and `AI_MODEL` are empty. Web search for the assistant and the lead finder is `SEARCH_PROVIDER=serper`, `brave`, `tavily` or `jina` (plus `SEARCH_API_KEY`), `=keenable` (the key is optional), or `=searxng` or `=ddgs` (plus `SEARCH_API_URL`); list several, comma-separated, to fall back in order. `WEB_READER` adds reader services for sites that turn the lead finder away. See [configuration](./configuration.mdx#ai-and-search).
 
 ## Workers
 
@@ -765,7 +765,7 @@ Nothing else in the config needs a credential either. An instance running `KMS_P
 
 `/etc/warmbly/node.local.env`, next to the generated file, is created once and never rewritten, and the container reads it second. Anything you add there survives a re-join and wins over the generated value.
 
-`BLOB_PROVIDER=filesystem` does not survive a fleet. A worker reads the message body the backend wrote, so the two need the same storage with permissions that let both reach it, and a node on another machine has neither. The join script creates and mounts `BLOB_FS_ROOT` so the node starts, and warns you, but sends will fail when the worker cannot read the body. Use `BLOB_PROVIDER=s3` with a bucket both sides can reach before running nodes off-host.
+Before running workers off-host, set `BLOB_PROVIDER=s3` with a bucket the control plane can reach. Workers need shared access to attachments, file-backed messages and sends still in flight, even when new bodies use Postgres. The join script warns if you use `filesystem` and mounts `BLOB_FS_ROOT` locally. That directory only works if it points to the same files with the right permissions on every machine.
 
 <Mermaid
   chart={`
@@ -844,7 +844,30 @@ By hand it is the same two steps:
 make upgrade                 # git pull --ff-only, then make up; migrations apply on backend boot
 ```
 
-Upgrading is safe with data in place: migrations are forward-only and apply on backend boot.
+Migrations are forward-only and apply on backend boot.
+
+For the Unibox reply workflow upgrade, update scripts and saved tool calls first. Clearing labels requires an explicit `"category_ids":[]` on `PUT /unibox/thread/labels`. The previous release also accepts that form. Missing or null arrays now return `400`.
+
+Apply the additive migration and roll out the API and consumer before updating the dashboard and CLI. While any previous API instances are serving traffic, send the complete `settings` object to `PATCH /outreach/settings`. The new clients use dedicated paths for partial settings edits, linked campaign steps and the **Waiting on me** filter. If an older instance refuses a path, retry after the rollout. Keep the expanded schema in place if you roll back to the previous release. It preserves saved preferences and draft decisions until the upgrade resumes.
+
+Only upgraded API and consumer instances queue new `thread.archived` events, reply label cleanup and draft refreshes. The updated backend processes these queues in Postgres. Unstarted work survives a rollback and resumes when an updated backend is running again. Wait until older servers have drained before relying on archive triggers and the new protection for labels applied by automations. Older writers leave no record distinguishing those labels from automatic classifications.
+
+An archive action that started before shutdown may already have reached its destination. Warmbly saves a known outcome without repeating the action. If the outcome is unknown, the run shows an interruption error. Check run history and the destination before retrying.
+
+Label changes commit before the backend publishes the live refresh. Pending refreshes retry until the event bus accepts them. A browser that missed the update while disconnected can reload the conversation to see the saved state.
+
+On a self-host, first confirm that the upgrade migration finished and `schema_migrations.dirty` is false. To roll back the application, leave the schema and queues intact and set `DB_MIGRATIONS_ON_START=false` on the previous backend before starting it. Its embedded migrator predates the new schema. Restore the normal startup migration setting when upgrading again.
+
+### Premium pool billing across versions
+
+On Stripe installations, roll out the backend before the dashboard. The new dashboard requests `catalog=2` and hides the picker if the backend only offers fixed sizes. The updated backend hides the picker for older dashboards that do not request this catalog. Existing fixed sizes keep their rates. No migration or new Stripe price ID is needed. Self-hosts with billing disabled have no extra steps.
+
+Before accepting Unlimited purchases, drain all older admission jobs. Keep both of these operations on the updated backend throughout the rollback window, including during a rollback of other services.
+
+- Run every Premium pool admission sweep on the updated backend, including scheduled sweeps and those triggered by size changes. Versions that predate Unlimited apply the fixed-size share cap and release mailboxes above it.
+- Route plan and add-on changes to a backend that can reprice Unlimited when a workspace changes plans. Pausing billing changes alone still leaves scheduled sweeps running.
+
+If you cannot keep both operations on the updated backend, defer Unlimited sales until the rollback window closes. Preserve the numeric sizes on subscriptions and in Stripe item metadata, the Stripe items and the mailbox admission timestamps. Leave the Premium pool enabled. Disabling it releases every admitted mailbox.
 
 ### Warmup day selection across versions
 
@@ -881,7 +904,7 @@ docker compose -p warmbly exec -T postgres pg_dump -U warmbly warmbly_dev > back
 ```
 
 1. **Postgres**, with the command above
-2. **The `blobs` volume**, which holds uploads and stored message bodies on the filesystem provider
+2. **The `blobs` volume**, which holds uploads and file-backed originals on the filesystem provider
 3. **Your `.env`**, above all the two encryption keys
 
 <Callout type="warn" title="A database backup without the keys is unreadable">

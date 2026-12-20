@@ -46,7 +46,7 @@ On **Review**, check the counts and choose **Leave as is** or **Update details**
 ## Good to know
 
 - Duplicates match on lowercased email across the workspace, so one address is one contact.
-- The contact limit belongs to the workspace: it comes from the workspace's plan (or an approved limit increase) and counts every member's contacts, so it is the same whoever imports. Updating a contact the workspace already has never counts against it.
+- The contact limit belongs to the workspace: `100` on the free trial, and on a paid plan a fair-use ceiling of `1,000,000` (higher with an approved limit increase). It counts every member's contacts, so it is the same whoever imports. Updating a contact the workspace already has never counts against it.
 - A blank cell never erases a value you already have, so re-importing a partial export is safe.
 - Custom fields feed personalization, such as `{{.industry}}` in an email.
 - Unsubscribed contacts are skipped by every campaign automatically.
@@ -294,11 +294,15 @@ A new contact is also an event. `contact.created` goes to your [webhooks](./webh
 
 ## Activity timeline
 
+To see what you sent a lead, open **Activity** and select **View email** on an **Email sent** row. With Inbox access, you can read the subject, sender, recipients and body from the sending mailbox's saved Sent copy. Editing a campaign later leaves that copy unchanged. Opening it preserves the mailbox's read state, and links and remote images stay disabled.
+
+If the copy is still syncing, keep the row open. It updates when the message arrives. You can also choose **Try again**. When only a preview is available, the drawer labels it. If Warmbly can't identify the original send or the mailbox no longer holds a synced copy, the activity still shows the recorded details.
+
 The **Activity** tab of a contact is one workspace-wide feed, newest first, of everything Warmbly knows about them. Every member with permission to view contacts sees the same timeline, regardless of who created the contact or its campaigns. It includes every campaign email sent, opened, clicked, replied to or bounced (with the campaign, step, subject and sending mailbox), replies with their classified intent, deliverability and suppression events, notes, meetings, and the contact's lifecycle: when it was created and how, and each time it joined or left a campaign or gained or lost a label.
 
 Opens appear once per event, not once per email: a second open from another device is its own row. Opens show the device and mail client they were read on, such as **iPhone · Apple Mail app** or **Gmail · device hidden**, and clicks the device and browser the link opened in, with the city and country when known (see [How an open was read](./analytics.mdx#how-an-open-was-read)); expanded, the operating system, browser and full location, and why a device is hidden when a mail provider's image proxy fetched the email. The Overview tab sums this up under **How they read**: each client and device the contact's opens came from, with the count and the latest. A click names the link: the row reads **Clicked Pricing** and, expanded, shows the link's text, its full URL, the UTM source, medium, campaign and content it carried, and the browser. Every link in an email is tracked on its own, so two links clicked are two rows. Opens and clicks that came from a machine rather than the person (a mail privacy proxy, a security gateway that follows every link at delivery) carry an **auto** badge, and the expanded row says which rule caught them; see [Link tracking and UTM parameters](./campaigns.mdx#link-tracking-and-utm-parameters).
 
-Filter chips narrow the feed (**Emails**, **Replies**, **Deliv.**, **Notes**, **Meetings**, **Campaigns**, **Lifecycle**), the search box matches subjects, campaigns, steps, mailboxes, labels, reasons and, for clicks, the link's text, URL and UTM values, and the date picker bounds it. Each row stays to one line until you click it; expanded, it shows every detail the event carries. The feed updates live as teammates and the schedulers write to it.
+Filter chips narrow the feed by event type. Search matches subjects, campaigns, steps, mailboxes, labels, reasons and, for clicks, the link's text, URL and UTM values. **Any date** lets you set an inclusive range in your local time zone. The 7, 30 and 90 day presets include today. Expand a row to see its details. The feed updates live as teammates and the schedulers write to it.
 
 At the top of the tab sits the campaign panel: for each campaign the contact is in, its flow with this contact's progress, the lead status, and what the scheduler will do next. See [Campaigns](./campaigns.mdx) for how the next action is worked out and what its states mean.
 

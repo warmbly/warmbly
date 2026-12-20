@@ -10,6 +10,7 @@
 // only its own search box and focused row.
 
 import React from "react";
+import { startOfDay, subDays } from "date-fns";
 import { AnimatePresence, motion } from "framer-motion";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { CheckIcon, PanelLeftIcon, SearchIcon, XIcon } from "lucide-react";
@@ -20,6 +21,8 @@ import { useConversationActions } from "@/hooks/useConversationActions";
 import useUniboxSearch from "@/lib/api/hooks/app/unibox/useUniboxSearch";
 import { useShortcutActions } from "@/hooks/useShortcutActions";
 import { useScopeReadOnly } from "@/hooks/usePermission";
+import useBrowseState from "@/hooks/useBrowseState";
+import { inboxBooleanSchema } from "@/lib/browse-inbox";
 import useInboxDebouncedValue from "@/hooks/useBrowseDebouncedValue";
 import { useScrollMemory } from "@/hooks/useScrollMemory";
 import { useAppStore } from "@/stores";
@@ -81,22 +84,6 @@ const NO_ROWS: ReturnType<typeof useUniboxSearch>["emails"] = [];
 // ever landed there.
 const CAUGHT_UP_SCOPES = new Set(["folder:inbox", "unread", "awaiting", "all"]);
 
-function bucketFor(d: Date): Bucket {
-  const now = new Date();
-  const today = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime();
-  const yesterday = today - 24 * 60 * 60 * 1000;
-  const weekStart = today - 6 * 24 * 60 * 60 * 1000;
-  const t = d.getTime();
-  if (t >= today) return "today";
-  if (t >= yesterday) return "yesterday";
-  if (t >= weekStart) return "week";
-  return "earlier";
-}
-
 interface ConversationListProps {
   /** Identity of the current scope. */
   scopeKey: string;
@@ -148,11 +135,16 @@ export function ConversationList({
   // keystroke.
   const debouncedSearch = useInboxDebouncedValue(search, scopeKey);
   const debouncedFrom = useInboxDebouncedValue(params.from, scopeKey);
+  const canWaitOnMe = scopeKey === "folder:inbox" || scopeKey.startsWith("mailbox:");
+  const [waitingOnMe, setWaitingOnMe] = useBrowseState(
+    `unibox.list.waiting.${canWaitOnMe ? scopeKey : "off"}`, false, inboxBooleanSchema,
+  );
   const merged: UniboxSearchParams = React.useMemo(() => {
     const next: UniboxSearchParams = { ...params, from: debouncedFrom?.trim() || undefined };
     if (debouncedSearch.trim()) next.query = debouncedSearch.trim();
+    if (canWaitOnMe && waitingOnMe && !next.query && !next.from) next.waitingOnMe = true;
     return next;
-  }, [params, debouncedSearch, debouncedFrom]);
+  }, [params, debouncedSearch, debouncedFrom, canWaitOnMe, waitingOnMe]);
 
   const emptyScope = params.accountIds?.length === 0 || params.categoryIds?.length === 0;
   const result = useUniboxSearch(merged, scopeKey, !emptyScope);
@@ -317,9 +309,17 @@ export function ConversationList({
     fetchNextPage,
   ]);
 
-  // Rows and their time-bucket headers as one flat sequence. The server orders
-  // newest first, so one pass keeps both the order and the grouping.
+  // Group in server order so both sort directions keep the same local-day boundaries.
   const items = React.useMemo(() => {
+    const today = startOfDay(new Date());
+    const yesterday = subDays(today, 1);
+    const weekStart = subDays(today, 6);
+    function bucketFor(d: Date): Bucket {
+      if (d >= today) return "today";
+      if (d >= yesterday) return "yesterday";
+      if (d >= weekStart) return "week";
+      return "earlier";
+    }
     const out: ListItem[] = [];
     let last: Bucket | null = null;
     for (const e of emails) {
@@ -652,6 +652,12 @@ export function ConversationList({
             </kbd>
           )}
         </div>
+        {canWaitOnMe && !search.trim() && !params.from?.trim() && (
+          <label className="mt-2 flex w-fit cursor-pointer items-center gap-1.5 text-[11.5px] text-slate-600 hover:text-slate-900">
+            <Checkbox checked={waitingOnMe} onChange={(e) => setWaitingOnMe(e.target.checked)} />
+            Hide threads where we sent the last message
+          </label>
+        )}
         <UniboxFilterChips
           params={params}
           base={baseParams}

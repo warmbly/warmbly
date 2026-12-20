@@ -5,7 +5,7 @@ description: Authentication, sessions, your profile and security settings, organ
 
 This group covers everything tied to a human account and the workspace it belongs to: signing in, managing sessions, editing your profile and security settings (notification preferences, two-factor authentication, passkeys), running an organization (members, invitations, custom roles), grouping members into teams, and billing.
 
-Almost every endpoint here is session only. They depend on a human-bound JWT and are never reachable with an API key. The two exceptions are the team endpoints, which accept either a JWT or an API key, and the public auth endpoints (login, register, refresh, password reset, passkey login, 2FA verify), which carry no session at all because they exist to create one. Each endpoint below states its auth explicitly.
+Almost every endpoint here is session only. They depend on a human-bound JWT and are never reachable with an API key. The exceptions are members, custom roles and invitations (under `READ_TEAM` and `MANAGE_TEAM`), the CRM team endpoints, which accept either a JWT or an API key, and the public auth endpoints (login, register, refresh, password reset, passkey login, 2FA verify), which carry no session at all because they exist to create one. Each endpoint below states its auth explicitly.
 
 All error responses use the shared envelope (`error`, `message`, `code`, `request_id`). See [Error codes](../error-codes.mdx).
 
@@ -540,6 +540,12 @@ Auth: Session only (not available to API keys).
   "last_name": "Rivera"
 }
 ```
+
+### Update send preferences
+
+`PUT /auth/me/send-preferences`
+
+This session-only endpoint returns the updated preferences. Send `undo_send_seconds` (an integer from 5 to 120) and optionally `draft_on_empty_reply` (boolean, initially `false`). Omit the latter to keep the current shortcut behaviour. When enabled, **Ctrl+J** or **⌘J** in an empty reply starts an AI draft for review.
 
 ### Complete onboarding
 
@@ -1159,7 +1165,7 @@ Auth: Session only (not available to API keys).
 
 ## Organizations
 
-The organization is the workspace tenant. These endpoints handle creating and switching workspaces, the current workspace and its limits, members, custom roles, invitations, ownership transfer, avatar, and the workspace danger zone. All of `/organization/*` is session only. Mutations are gated by the caller's organization role, noted per endpoint.
+The organization is the workspace tenant. These endpoints handle creating and switching workspaces, the current workspace and its limits, members, custom roles, invitations, ownership transfer, avatar, and the workspace danger zone. Members, custom roles and invitations also accept an API key: listing members and roles takes `READ_TEAM`, and changing them takes `MANAGE_TEAM`, which works only while the member who created the key holds `manage_team`. No OAuth app and no agency key can hold `MANAGE_TEAM`. Every other `/organization/*` route is session only. Mutations are gated by the caller's organization role, noted per endpoint. See [team](../endpoints.mdx#team).
 
 ### Get the workspace sending posture
 
@@ -1316,7 +1322,7 @@ Auth: Session only (not available to API keys).
 
 `PATCH /organization/current`
 
-Updates the current organization (name, slug, timezone, presence privacy toggles). A presence privacy change re-gates connected sockets live.
+Updates workspace identity, timezone, AI preferences and presence privacy. A presence privacy change re-gates connected sockets live.
 
 Auth: Session only (not available to API keys). **Org permission** `manage_settings`.
 
@@ -1328,6 +1334,9 @@ Auth: Session only (not available to API keys). **Org permission** `manage_setti
 | `slug` | string | no | New workspace slug. |
 | `presence_show_online` | boolean | no | When false the realtime service tracks no member (nobody appears online). |
 | `presence_show_activity` | boolean | no | When false online is still shown but viewing/editing detail is stripped. |
+| `ai_language` | string | no | Default language for AI writing. Use a supported mail language code such as `fr`. An empty string restores automatic selection. |
+| `inbox_agent_enabled` | boolean | no | Turn on suggested replies for human review. Defaults to `false`. |
+| `inbox_agent_all_replies` | boolean | no | Include replies in other conversations a workspace mailbox started. Requires the agent to be enabled to draft. Defaults to `false`. |
 | `timezone` | string | no | Workspace timezone, an IANA name. New campaigns default to it and mailboxes with no timezone of their own read their hours in it. Send an empty string to clear it, after which those fall back to UTC. |
 
 ```json
@@ -1358,7 +1367,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
     "max_campaigns": 50,
     "max_team_members": 10,
     "max_email_accounts": 25,
-    "max_contacts": 25000,
+    "max_contacts": 1000000,
     "daily_campaign_limit": 500
   },
   "counts": {
@@ -1378,7 +1387,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
 
 Returns the current organization's members, each hydrated with the user's email, display name, role, and effective permission bitmask.
 
-Auth: Session only (not available to API keys). Requires a selected organization.
+Auth: Session or API key. **Scope** `READ_TEAM`. Requires a selected organization.
 
 #### Response
 
@@ -1407,7 +1416,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
 
 Invites an email to the organization and emails an accept link. The invitee lands in the given role set. Returns `201 Created`.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 #### Request body
 
@@ -1448,7 +1457,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Replaces a member's assigned role set. Returns the updated member.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1475,7 +1484,7 @@ The updated member object (same shape as a list-members entry).
 
 Removes a member from the organization. The member's sessions stop selecting it at once, so their next request that needs a workspace answers `400` until they switch to another one. Every OAuth app authorization the member granted in the workspace is revoked. API keys stay, because they belong to the workspace rather than to the member who created them.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1493,7 +1502,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Returns the organization's custom roles (named permission sets). Listing is open to every member so role chips render on the roster.
 
-Auth: Session only (not available to API keys). Requires a selected organization.
+Auth: Session or API key. **Scope** `READ_TEAM`. Requires a selected organization.
 
 #### Response
 
@@ -1522,7 +1531,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
 
 Creates a custom role. Returns `201 Created` with the role.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 #### Request body
 
@@ -1549,7 +1558,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Edits a custom role. Edits propagate to every member assigned to it (permission readers stay JOIN-free).
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1573,7 +1582,7 @@ All fields optional; nil fields are left untouched.
 
 Removes a custom role. Returns `204 No Content`.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`. A session also needs a recent confirmation (`POST /auth/reauth`); an API key passes that check.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1585,7 +1594,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Returns the organization's outstanding invitations.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`.
 
 #### Response
 
@@ -1612,7 +1621,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Cancels a pending invitation.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1630,7 +1639,7 @@ Auth: Session only (not available to API keys). **Org permission** `manage_team`
 
 Mints a shareable accept token for a pending invitation so a team manager can copy a real accept link. Invitation tokens are stored only as digests, so each call issues a new link token and the previously copied link stops working; the emailed link keeps working alongside it.
 
-Auth: Session only (not available to API keys). **Org permission** `manage_team`.
+Auth: Session or API key. **Scope** `MANAGE_TEAM` · **Org permission** `manage_team`.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|
@@ -1894,7 +1903,7 @@ Exactly one of `token` or `invitation_id` is required.
 
 ## Teams
 
-Teams group existing organization members under a named, color-tagged label (used for CRM ownership and routing). Unlike the rest of this group, the team endpoints accept either a JWT or an API key, and all require a selected organization. Reads map to the CRM read scope and writes to the CRM write scope.
+Teams group existing organization members under a named, color-tagged label (used for CRM ownership and routing). The team endpoints accept either a JWT or an API key, and all require a selected organization. Reads map to the CRM read scope and writes to the CRM write scope.
 
 ### List teams
 
@@ -2402,6 +2411,8 @@ The workspace balance in US dollars: the plan's monthly allowance plus money the
   "charge_in_progress": false,
   "auto_reload": {
     "enabled": true,
+    "store_managed": false,
+    "minimum_usd": 10,
     "threshold_usd": 5,
     "amount_usd": 25,
     "monthly_limit_usd": 250,
@@ -2427,7 +2438,9 @@ The workspace balance in US dollars: the plan's monthly allowance plus money the
 
 `burn` is what the balance pays for a day, for a "lasts about N days" estimate: a month of [bought mailboxes](../../guides/buy-mailboxes.mdx) over 30 days, each auto-renewing domain charged in the next 60 days over the days until its charge, and the average daily AI spend over the last 30 days. `billing_day` is the day of the month the mailboxes are billed, `null` before the first one.
 
-`payment_method` is `null` with no saved card. `retry_at` and `retry_reason` are set while a declined automatic reload waits for its next try (1, 6 and 18 hours after the attempts before it). `failure_code` and `failed_at` record why automatic reload last turned itself off: `card_declined`, `authentication_required`, `no_payment_method`, `payment_failed`, or `unavailable` when Stripe could not be reached after 8 tries. A reload waiting for its next try is canceled when automatic reload is turned off or the balance is back above `threshold_usd`.
+`auto_reload.store_managed` means the trigger follows mailbox renewals and compares `purchased_usd` with `threshold_usd`. Manual settings compare `balance_usd` instead. `auto_reload.minimum_usd` is the smallest automatic top-up allowed when the monthly budget runs low. Existing manual amounts below $10 keep the old $5 floor until edited.
+
+`payment_method` is `null` with no saved card. `retry_at` and `retry_reason` are set while a declined automatic reload waits for its next try (1, 6 and 18 hours after the attempts before it). `failure_code` and `failed_at` record why automatic reload last turned itself off: `card_declined`, `authentication_required`, `no_payment_method`, `payment_failed`, or `unavailable` when Stripe could not be reached after 8 tries. A retry is canceled if automatic reload is turned off, the applicable balance reaches `threshold_usd` or the charge would exceed the monthly limit.
 
 #### Add money on the saved card
 
@@ -2477,10 +2490,10 @@ No body. Returns `{"client_secret": "seti_..._secret_...", "publishable_key": "p
 |-------|------|----------|-------------|
 | `enabled` | boolean | yes | Turns automatic reload on or off. Turning it on needs a saved card and an active paid plan. |
 | `threshold_usd` | number | yes | Reload when the balance falls below this, `0.01` to `1000`. |
-| `amount_usd` | number | yes | What each reload adds, `5` to `5000`, more than `threshold_usd`. Each reload charges it plus the 3% processing fee. |
+| `amount_usd` | number | yes | Minimum to add, `10` to `5000`. It can equal or be below `threshold_usd`. A larger shortfall is covered in whole cents, within the monthly limit. The card pays a separate 3% processing fee. |
 | `monthly_limit_usd` | number | yes | The most reloaded in a calendar month (added to the balance, the fee not counted), at least `amount_usd` and at most `50000`. |
 
-Answers with the body of `GET /subscription/balance`. Refusals: `422` `recharge_too_small` (the amount is not above the threshold), `422` `monthly_limit_too_small` (the limit is below one reload or above the maximum), `409` `payment_method_required`.
+Answers with the body of `GET /subscription/balance`. Saving takes over from the store. A $15 trigger and $10 minimum leave $15 unchanged and bring $14 to $24. Refusals include `422` `recharge_too_small` (below $10), `422` `monthly_limit_too_small` (the limit is below one reload or above the maximum) and `409` `payment_method_required`.
 
 #### List invoices
 

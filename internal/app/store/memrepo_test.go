@@ -594,6 +594,9 @@ func (r *memRepo) UpsertMailbox(_ context.Context, m *models.StoreMailbox) (*mod
 			}
 			ex.Email, ex.Status, ex.FirstName, ex.LastName, ex.CancelsAt, ex.ConnectMethod = m.Email, m.Status, m.FirstName, m.LastName, m.CancelsAt, m.ConnectMethod
 			ex.IsAdmin = m.IsAdmin
+			if !m.CreatedAt.IsZero() && m.CreatedAt.Before(ex.CreatedAt) {
+				ex.CreatedAt = m.CreatedAt
+			}
 			if m.PeriodEnd != nil {
 				if !r.aligned[ex.ID] {
 					ex.PaidThrough = *m.PeriodEnd
@@ -609,7 +612,10 @@ func (r *memRepo) UpsertMailbox(_ context.Context, m *models.StoreMailbox) (*mod
 		}
 	}
 	n := cp(m)
-	n.ConnectState, n.CreatedAt = models.StoreConnectWaiting, r.now()
+	n.ConnectState = models.StoreConnectWaiting
+	if n.CreatedAt.IsZero() {
+		n.CreatedAt = r.now()
+	}
 	if m.PeriodEnd != nil {
 		n.PaidThrough = *m.PeriodEnd
 		r.aligned[n.ID] = true
@@ -718,6 +724,18 @@ func (r *memRepo) ListMailboxesByOrder(_ context.Context, orgID, orderID uuid.UU
 		}
 	}
 	return out, nil
+}
+
+func (r *memRepo) SetOrderMailboxesFailure(_ context.Context, orgID, orderID uuid.UUID, domain, reason string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, m := range r.mailboxes {
+		_, host, _ := strings.Cut(m.Email, "@")
+		if m.OrganizationID == orgID && m.OrderID != nil && *m.OrderID == orderID && host == strings.ToLower(domain) && m.Status == "failed" {
+			m.FailureReason = &reason
+		}
+	}
+	return nil
 }
 
 func (r *memRepo) SetMailboxNames(_ context.Context, orgID, id uuid.UUID, first, last string) error {
@@ -1004,7 +1022,7 @@ func (r *memRepo) ReserveMailboxCharge(_ context.Context, orgID uuid.UUID, rows 
 	for i := range rows {
 		if m := r.mailbox(orgID, rows[i].ID); m != nil && m.PendingChargeKey == nil && m.PaidThrough.Equal(rows[i].PaidThrough) {
 			k := key
-			m.PendingChargeKey, m.PendingChargeMicros = &k, m.MonthlyRetailMicros
+			m.PendingChargeKey, m.PendingChargeMicros = &k, m.RenewalMicros()
 			r.attempted[m.ID] = r.now()
 			n++
 		}
@@ -1349,6 +1367,7 @@ func (c *memCredits) net(org uuid.UUID) models.Micro {
 // key seen before replays its outcome and never reaches the card again.
 type memCards struct {
 	mu      sync.Mutex
+	repo    *memRepo
 	credits *memCredits
 	card    bool
 	// decline refuses new charges with this code until the card is replaced.
@@ -1425,7 +1444,42 @@ func (m *memCards) SetAutoReload(_ context.Context, org uuid.UUID, enabled bool,
 		return nil, balance.ErrNoPaymentMethod
 	}
 	cfg := m.settings(org)
+	cfg.AutoReloadForMailboxes = false
 	cfg.AutoReloadEnabled, cfg.AutoReloadThreshold, cfg.AutoReloadAmount, cfg.AutoReloadMonthlyMax = enabled, threshold, amount, limit
 	m.reload[org] = cfg
 	return cfg, nil
+}
+
+func (m *memCards) SetMailboxReload(ctx context.Context, org uuid.UUID, threshold, amount, limit models.Micro) error {
+	if _, err := m.SetAutoReload(ctx, org, true, threshold, amount, limit); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.reload[org].AutoReloadForMailboxes = true
+	m.mu.Unlock()
+	return m.repo.SetReloadState(ctx, org, true, threshold, amount)
+}
+
+func (m *memCards) ReloadForBundle(_ context.Context, org uuid.UUID) error {
+	return m.reloadBalance(org, true)
+}
+
+func (m *memCards) reloadBalance(org uuid.UUID, beforeBundle bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cfg := m.settings(org)
+	m.credits.mu.Lock()
+	defer m.credits.mu.Unlock()
+	available := m.credits.balance[org]
+	if !cfg.AutoReloadForMailboxes {
+		available += m.credits.monthly[org]
+	} else if !beforeBundle && len(m.credits.order) > 0 && strings.HasPrefix(m.credits.order[len(m.credits.order)-1], models.MailboxRenewalKeyPrefix) {
+		return nil
+	}
+	if amount := balance.ReloadAmount(cfg, available, 0); amount > 0 {
+		m.keys = append(m.keys, "auto_reload")
+		m.topUps = append(m.topUps, amount)
+		m.credits.balance[org] += amount
+	}
+	return nil
 }

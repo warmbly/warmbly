@@ -10,9 +10,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/warmbly/warmbly/internal/app/cipher"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/infrastructure/db"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/arrivaldiag"
+	"github.com/warmbly/warmbly/internal/pkg/emsg"
 )
 
 func NewDurableEmailMessageMapRepository(d *db.DB, c cipher.CipherService) *pgEmailMessageMapRepository {
@@ -34,6 +36,9 @@ func validateArrival(data EmailMessageData, pending *PendingArrival) (uuid.UUID,
 	if pending.Bounce != nil && (pending.Bounce.UserID != user || pending.Bounce.EmailID != email) ||
 		pending.Complaint != nil && (pending.Complaint.UserID != user || pending.Complaint.EmailID != email) {
 		return user, email, id, errors.New("arrival report does not match mailbox")
+	}
+	if b := pending.Body; b != nil && (b.Plain == nil || b.HTML == nil || len(b.Plain) > config.MaxEmailBodySize || len(b.HTML) > config.MaxEmailBodySize) {
+		return user, email, id, errors.New("arrival body parts missing or too large")
 	}
 	return user, email, id, nil
 }
@@ -63,20 +68,36 @@ func (r *pgEmailMessageMapRepository) AdmitArrival(ctx context.Context, data Ema
 	if err != nil {
 		return arrivalFailure("payload_encryption", err)
 	}
-	// Recheck and lock ownership after crypto, and write the map and the outbox row as one statement.
-	// A retry after an ambiguous response adopts the first canonical identity.
+	var body, sentDigest []byte
+	if b := pending.Body; b != nil {
+		data, err := (&emsg.EmailBlob{PlainText: b.Plain, HTMLBody: b.HTML}).EncodeBinary()
+		if err != nil {
+			return arrivalFailure("payload_encoding", err)
+		}
+		body, err = sealed.SealBytes(data, emsg.MailboxScope(email, id))
+		if err != nil {
+			return arrivalFailure("payload_encryption", err)
+		}
+		if m := pending.Arrival.Message; models.NormalizeFolder(m.Folder, m.Flags) == models.FolderSent {
+			sentDigest = sentMessageDigest(m.MessageID)
+		}
+	}
+	// Only the winning map insert owns a body and delivery event.
 	var owned, queued bool
 	err = r.db.QueryRow(ctx, `WITH owner AS (
 			SELECT id FROM email_accounts WHERE id=$2 AND user_id=$1 AND organization_id=$3 FOR SHARE
 		), mapped AS (
 			INSERT INTO email_message_map(user_id,email_id,message_id,id,thread_id)
 			SELECT $1::uuid,$2::uuid,$4::text,$5::uuid,$6::text FROM owner ON CONFLICT DO NOTHING RETURNING 1
+		), stored AS (
+			INSERT INTO mailbox_message_bodies(email_id,id,organization_id,payload,sent_digest,unfiled_since)
+			SELECT $2,$5,$3,$8::bytea,$9::bytea,now() FROM mapped WHERE $8::bytea IS NOT NULL RETURNING 1
 		), queued AS (
 			INSERT INTO sync_arrival_outbox(user_id,email_id,organization_id,message_id,id,payload)
 			SELECT $1::uuid,$2::uuid,$3::uuid,$4::text,$5::uuid,$7::text FROM mapped RETURNING 1
 		)
 		SELECT EXISTS(SELECT 1 FROM owner), EXISTS(SELECT 1 FROM queued)`,
-		user, email, org, data.MessageID, id, data.ThreadID, payload).Scan(&owned, &queued)
+		user, email, org, data.MessageID, id, data.ThreadID, payload, body, sentDigest).Scan(&owned, &queued)
 	if err != nil {
 		return arrivalFailure("mapping_write", err)
 	}
@@ -89,7 +110,10 @@ func (r *pgEmailMessageMapRepository) AdmitArrival(ctx context.Context, data Ema
 	var durable bool
 	err = r.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM email_message_map m
 		JOIN sync_arrival_outbox o USING(user_id,email_id,message_id,id)
-		WHERE m.user_id=$1 AND m.email_id=$2 AND m.message_id=$3 AND o.organization_id=$4)`, user, email, data.MessageID, org).Scan(&durable)
+		WHERE m.user_id=$1 AND m.email_id=$2 AND m.message_id=$3 AND o.organization_id=$4
+		AND (NOT $5 OR EXISTS (SELECT 1 FROM mailbox_message_bodies b
+			WHERE b.organization_id=o.organization_id AND b.email_id=m.email_id AND b.id=m.id)))`,
+		user, email, data.MessageID, org, pending.Body != nil).Scan(&durable)
 	if err != nil {
 		return arrivalFailure("durability_check", err)
 	}

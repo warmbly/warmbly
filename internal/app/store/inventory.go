@@ -110,7 +110,7 @@ func (s *Service) upsertMailbox(ctx context.Context, orgID uuid.UUID, orderID *u
 	}
 	row, err := s.Repo.UpsertMailbox(ctx, &models.StoreMailbox{ID: uuid.New(), OrganizationID: orgID, DomainID: dom.ID, OrderID: orderID,
 		GraphKitMailboxID: m.ID, Email: strings.ToLower(m.Email), Provider: m.Provider, Status: m.Status, FirstName: m.FirstName, LastName: m.LastName, IsAdmin: m.IsAdmin,
-		MonthlyRetailMicros: models.Micro(monthly), PaidThrough: addMonth(created.UTC()), PeriodEnd: m.CurrentPeriodEnd,
+		MonthlyRetailMicros: models.Micro(monthly), CreatedAt: created.UTC(), PaidThrough: addMonth(created.UTC()), PeriodEnd: m.CurrentPeriodEnd,
 		CancelsAt: m.CancelsAt, ConnectMethod: m.Connection.Method})
 	if err != nil || row == nil {
 		return row, err
@@ -136,11 +136,25 @@ func (s *Service) publishMailbox(ctx context.Context, m *models.StoreMailbox) {
 // ---- views --------------------------------------------------------------
 
 // mailboxView is a purchased mailbox; unplanned marks a workspace without a plan, which pauses a live one.
-func mailboxView(m *models.StoreMailbox, unplanned bool) Mailbox {
-	return Mailbox{ID: m.ID, Email: m.Email, DomainID: m.DomainID, Provider: m.Provider, Status: m.Status, FirstName: m.FirstName,
+func (s *Service) mailboxView(m *models.StoreMailbox, unplanned bool) Mailbox {
+	out := Mailbox{ID: m.ID, Email: m.Email, DomainID: m.DomainID, Provider: m.Provider, Status: m.Status, FirstName: m.FirstName,
 		LastName: m.LastName, IsAdmin: m.IsAdmin, Paused: unplanned && liveStatus(m.Status), MonthlyMicros: int64(m.MonthlyRetailMicros),
 		PaidThrough: m.PaidThrough, CancelsAt: m.CancelsAt, CancelledAt: m.CancelledAt, EmailAccountID: m.EmailAccountID, ConnectState: m.ConnectState,
-		ActionRequired: actionRequired(m), ActionReason: actionReason(m), Photo: photoState(m), CreatedAt: m.CreatedAt}
+		ActionRequired: actionRequired(m), ActionReason: actionReason(m), FailureReason: failureReason(m), Photo: photoState(m), CreatedAt: m.CreatedAt}
+	if s.metered() && m.MonthlyRetailMicros > 0 {
+		out.MonthlyMicros = int64(m.RenewalMicros())
+		out.AfterFirstYearMonthlyMicros = int64(m.MonthlyRetailMicros) + models.StoreMailboxIncreaseMicros
+	}
+	return out
+}
+
+// failureReason is why a failed mailbox failed, when known.
+func failureReason(m *models.StoreMailbox) *string {
+	if m.FailureReason == nil || m.Status != graphkit.MailboxFailed {
+		return nil
+	}
+	r := *m.FailureReason
+	return &r
 }
 
 // photoState is none, pending (chosen, not taken by the provider yet) or set.
@@ -194,7 +208,7 @@ func (s *Service) ListMailboxes(ctx context.Context, orgID uuid.UUID, cursor str
 		if i == limit {
 			break
 		}
-		out.Data = append(out.Data, mailboxView(&rows[i], unplanned))
+		out.Data = append(out.Data, s.mailboxView(&rows[i], unplanned))
 	}
 	out.Pagination = nextPage(len(rows) > limit, func() models.StorePage {
 		return models.StorePage{CreatedAt: rows[limit-1].CreatedAt, ID: rows[limit-1].ID}
@@ -222,7 +236,7 @@ func (s *Service) GetMailbox(ctx context.Context, orgID, id uuid.UUID) (*Mailbox
 	if err != nil {
 		return nil, err
 	}
-	out := mailboxView(m, s.unplanned(ctx, orgID))
+	out := s.mailboxView(m, s.unplanned(ctx, orgID))
 	return &out, nil
 }
 
@@ -265,7 +279,7 @@ func (s *Service) reloadMailbox(ctx context.Context, orgID, id uuid.UUID) (*Mail
 	// A mailbox still being set up is cancelled at once.
 	m = s.retire(ctx, m)
 	s.publishMailbox(ctx, m)
-	out := mailboxView(m, s.unplanned(ctx, orgID))
+	out := s.mailboxView(m, s.unplanned(ctx, orgID))
 	return &out, nil
 }
 
@@ -358,11 +372,11 @@ func (s *Service) payMonth(ctx context.Context, m *models.StoreMailbox) (string,
 	if n == 0 {
 		return "", chargeInProgress()
 	}
-	m.PendingChargeMicros = m.MonthlyRetailMicros
-	reason := fmt.Sprintf("Mailbox · %s · %s · %s", m.Email, usd(int64(m.MonthlyRetailMicros)), monthLabel(m.PaidThrough))
-	err = s.collect(ctx, m.OrganizationID, int64(m.MonthlyRetailMicros), key, reason, false)
+	m.PendingChargeMicros = m.RenewalMicros()
+	reason := fmt.Sprintf("Mailbox · %s · %s · %s", m.Email, usd(int64(m.PendingChargeMicros)), monthLabel(m.PaidThrough))
+	err = s.collect(ctx, m.OrganizationID, int64(m.PendingChargeMicros), key, reason, false)
 	if err == nil {
-		_, err = s.Credits.ChargeAmount(ctx, m.OrganizationID, m.MonthlyRetailMicros, reason, key)
+		_, err = s.Credits.ChargeAmount(ctx, m.OrganizationID, m.PendingChargeMicros, reason, key)
 	}
 	if err == nil {
 		return key, nil

@@ -40,7 +40,7 @@ func RegisterPlacementTools(r *Registry, svc PlacementTests, auditSvc audit.Audi
 
 	r.Register(Tool{
 		Name:        "list_placement_tests",
-		Description: "List the workspace's inbox placement tests, newest first, with where each test's copies landed (primary inbox, Gmail tabs, spam, never arrived). Use this to answer whether copy is landing in the inbox before or during a campaign.",
+		Description: "List the workspace's inbox placement tests, newest first, with primary inbox, tabs, spam and unobserved counts. Managed tests report provider totals only after a full sample finishes.",
 		InputSchema: objectSchema(map[string]any{
 			"campaign_id": strProp("Only this campaign's tests (UUID)."),
 			"limit":       intProp("Maximum tests to return (default 10, max 50)."),
@@ -53,7 +53,7 @@ func RegisterPlacementTools(r *Registry, svc PlacementTests, auditSvc audit.Audi
 
 	r.Register(Tool{
 		Name:        "get_placement_test",
-		Description: "Read one inbox placement test in full: where every copy landed per mail provider, the content check of the tested copy, and for a tracking comparison the untracked and tracked halves side by side.",
+		Description: "Read provider results, the content check and any tracking comparison for one placement test. Managed tests withhold individual copies and incomplete results.",
 		InputSchema: objectSchema(map[string]any{
 			"test_id": strProp("The placement test's UUID."),
 		}, "test_id"),
@@ -205,7 +205,7 @@ func (p placementTools) getBatch(ctx context.Context, inv Invocation, args json.
 func (p placementTools) runBatch(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	// An API key may be limited to some mailboxes, which this path cannot
 	// see; the REST endpoint applies that limit.
-	if inv.IsAPIKey {
+	if inv.IsAPIKey && !inv.GraphKitWorkspace {
 		return "", errors.New("start a placement batch with POST /placement/batches, which applies this key's mailbox limits")
 	}
 	in, err := decodeArgs[struct {
@@ -287,6 +287,9 @@ func placementSummary(v placement.TestView) map[string]any {
 		"summary":       v.Summary,
 		"by_provider":   v.Families,
 	}
+	if v.ManagedIncomplete {
+		out["managed_incomplete"] = true
+	}
 	if v.CampaignID != nil {
 		out["campaign_id"] = v.CampaignID.String()
 	}
@@ -365,7 +368,7 @@ func (p placementTools) get(ctx context.Context, inv Invocation, args json.RawMe
 
 func (p placementTools) run(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	// Same reason as runBatch: the key's mailbox limits are applied by the REST endpoint.
-	if inv.IsAPIKey {
+	if inv.IsAPIKey && !inv.GraphKitWorkspace {
 		return "", errors.New("start a placement test with POST /placement/tests, which applies this key's mailbox limits")
 	}
 	in, err := decodeArgs[struct {
@@ -381,6 +384,9 @@ func (p placementTools) run(ctx context.Context, inv Invocation, args json.RawMe
 	}](args)
 	if err != nil {
 		return "", err
+	}
+	if in.Panel == models.PlacementPanelManaged {
+		return "", errors.New("review the plain text and start a managed test in Placement tests or with POST /placement/tests")
 	}
 	sender, err := parseUUIDArg(in.SenderAccountID)
 	if err != nil {

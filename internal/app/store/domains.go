@@ -26,6 +26,8 @@ type domainDetails struct {
 	Conflicts         []graphkit.DNSConflict `json:"conflicts"`
 	OwnerVerification *OwnerVerification     `json:"owner_verification"`
 	Transfer          *TransferRequest       `json:"transfer"`
+	// Parent is a subdomain's parent domain; "" for any other domain.
+	Parent string `json:"parent,omitempty"`
 }
 
 func detailsOf(d *graphkit.Domain) domainDetails {
@@ -33,9 +35,12 @@ func detailsOf(d *graphkit.Domain) domainDetails {
 	if out.ForwardingStatus == "" {
 		out.ForwardingStatus = "none"
 	}
+	if d.ParentDomain != nil {
+		out.Parent = *d.ParentDomain
+	}
 	if !d.Registered() {
 		method := d.Connection
-		if method != graphkit.ConnectionNameservers && method != graphkit.ConnectionCloudflare {
+		if method != graphkit.ConnectionNameservers && method != graphkit.ConnectionCloudflare && method != graphkit.ConnectionSubdomain {
 			method = graphkit.ConnectionManual
 		}
 		out.Connection = &DomainConnection{Method: method, Status: d.ConnectionStatus, ExpiresAt: d.ConnectionExpiresAt,
@@ -122,6 +127,10 @@ func domainView(d *models.StoreDomain) Domain {
 			out.ForwardingStatus = det.ForwardingStatus
 		}
 		out.Connection, out.OwnerVerification, out.Transfer = det.Connection, det.OwnerVerification, det.Transfer
+		if det.Parent != "" {
+			parent := det.Parent
+			out.ParentDomain = &parent
+		}
 		for _, c := range det.Conflicts {
 			v := DNSConflict{Type: c.Type, Name: c.Name, Content: c.Content}
 			if c.RecordID != nil && *c.RecordID != "" {
@@ -301,8 +310,10 @@ func (s *Service) TransferOut(ctx context.Context, orgID, id uuid.UUID) (string,
 // ---- existing domains ---------------------------------------------------
 
 // ConnectDomain adds a domain the workspace registered elsewhere: by moving
-// its nameservers here, or by records added at its DNS provider. It is free,
-// but its only use is buying mailboxes on it, so it needs a buyer.
+// its nameservers here, or through the workspace's Cloudflare account. Records
+// added by hand at another DNS provider are no longer offered: they left
+// mailbox orders waiting days on the customer. It is free, but its only use is
+// buying mailboxes on it, so it needs a buyer.
 func (s *Service) ConnectDomain(ctx context.Context, orgID uuid.UUID, in ConnectRequest) (*Domain, error) {
 	if err := s.requireBuyer(ctx, orgID); err != nil {
 		return nil, err
@@ -316,7 +327,7 @@ func (s *Service) ConnectDomain(ctx context.Context, orgID uuid.UUID, in Connect
 		method = graphkit.ConnectionNameservers
 	}
 	if method != graphkit.ConnectionNameservers && method != graphkit.ConnectionManual && method != graphkit.ConnectionCloudflare {
-		return nil, itemsErr("Connect through Cloudflare, by changing nameservers, or by adding records.")
+		return nil, itemsErr("Connect through Cloudflare or by changing nameservers.")
 	}
 	if method == graphkit.ConnectionCloudflare && in.CloudflareAccountID == nil {
 		return nil, itemsErr("Pick the Cloudflare account that holds this domain.")
@@ -325,11 +336,13 @@ func (s *Service) ConnectDomain(ctx context.Context, orgID uuid.UUID, in Connect
 		return nil, err
 	}
 	if method == graphkit.ConnectionManual {
-		// Only a lookup that names Cloudflare refuses; an unknown host keeps the manual way open.
+		// A lookup that names Cloudflare keeps its own answer, so a client can offer the account.
 		if l, lerr := s.api().LookupDomain(ctx, externalID(orgID), name); lerr == nil && l.DNSProvider.CanConnectCloudflare() {
 			return nil, errx.NewWithIdentifier(errx.Unprocessable, CodeCloudflareConnectRequired,
 				"The DNS for "+name+" is in Cloudflare. Connect your Cloudflare account and Warmbly adds the records there for you.")
 		}
+		return nil, errx.NewWithIdentifier(errx.Unprocessable, CodeConnectMethodUnavailable,
+			"Adding records by hand is no longer offered. Change the domain's nameservers, or connect the Cloudflare account that holds its DNS.")
 	}
 	gid := ""
 	if method == graphkit.ConnectionCloudflare {

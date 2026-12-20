@@ -45,6 +45,8 @@ type ConsentState struct {
 	// Tenant and ReturnURL belong to a purchased mailbox's tenant consent: who must consent, and where its owner goes back to.
 	Tenant    string `json:"tenant,omitempty"`
 	ReturnURL string `json:"return_url,omitempty"`
+	// Owned marks a tenant consent the workspace started for its own tenant, recorded as not purchased.
+	Owned bool `json:"owned,omitempty"`
 }
 
 func (s *Service) OAuthReturnOrigin(ctx context.Context, state string) string {

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -348,7 +347,7 @@ func contactProblems(c *Contact) []string {
 		return []string{"registrant"}
 	}
 	var bad []string
-	req := map[string]string{"first_name": c.FirstName, "last_name": c.LastName, "email": c.Email, "address1": c.Address1, "city": c.City, "postal_code": c.PostalCode}
+	req := map[string]string{"first_name": c.FirstName, "last_name": c.LastName, "address1": c.Address1, "city": c.City, "postal_code": c.PostalCode}
 	for k, v := range req {
 		if strings.TrimSpace(v) == "" {
 			bad = append(bad, k)
@@ -360,7 +359,7 @@ func contactProblems(c *Contact) []string {
 	if !fakeCountry.MatchString(c.Country) {
 		bad = append(bad, "country")
 	}
-	if !strings.Contains(c.Email, "@") && !slices.Contains(bad, "email") {
+	if c.Email != "" && !strings.Contains(c.Email, "@") {
 		bad = append(bad, "email")
 	}
 	sort.Strings(bad)
@@ -543,6 +542,9 @@ func (f *Fake) Search(_ context.Context, query string, tlds []string, limit int,
 	}
 	var keyword string
 	if strings.Contains(q, ".") && !strings.Contains(q, " ") {
+		if strings.Count(q, ".") > 1 {
+			return nil, fakeErr(http.StatusBadRequest, CodeInvalidRequest, "q must be a registrable name such as example.com")
+		}
 		add(q, true)
 		keyword, _ = splitDomain(q)
 	} else {

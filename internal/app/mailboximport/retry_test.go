@@ -76,8 +76,8 @@ func (g grantsByDomain) GrantFor(_ context.Context, _ uuid.UUID, provider, domai
 	}
 	return nil, nil
 }
-func (g grantsByDomain) Connect(context.Context, uuid.UUID, string, uuid.UUID, string, string) (*models.Email, *errx.Error) {
-	return nil, nil
+func (g grantsByDomain) Connect(context.Context, uuid.UUID, string, models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
+	return nil, false, nil
 }
 
 func TestGrantForHostMatchesTheRowsProviderAndDomain(t *testing.T) {

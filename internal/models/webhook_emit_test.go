@@ -14,11 +14,12 @@ import (
 // emitCalls are the functions that hand an event to webhook delivery. A new
 // emit helper has to be added here for its call sites to count.
 var emitCalls = map[string]bool{
-	"Dispatch":          true,
-	"emit":              true,
-	"EmitCampaignEvent": true,
-	"emitMailboxEvent":  true,
-	"announce":          true,
+	"Dispatch":                 true,
+	"emit":                     true,
+	"EmitCampaignEvent":        true,
+	"emitMailboxEvent":         true,
+	"enqueueArchiveDeliveries": true,
+	"announce":                 true,
 }
 
 // TestCatalogEventsAreEmitted holds the catalog to the code: every event a

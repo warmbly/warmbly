@@ -9,6 +9,7 @@ import type { IntegrationConnection } from "@/lib/api/models/app/integrations/In
 import { cn } from "@/lib/utils";
 
 import CommunityLogo from "../CommunityLogo";
+import { DashboardImage } from "@/components/ui/dashboard-image";
 import ProviderGlyph from "../ProviderGlyph";
 import { categoryLabel, developerLabel, highlightParts, isUsable, type StoreItem } from "./model";
 
@@ -31,6 +32,7 @@ export function Highlight({ text, q }: { text: string; q?: string }) {
 }
 
 export function ItemLogo({ item, size }: { item: StoreItem; size: 9 | 10 | 12 }) {
+    if (item.kind === "graphkit") return <DashboardImage src="/logos/vendors/graphkit.svg" alt="" className={cn("shrink-0", size === 12 ? "size-12" : size === 10 ? "size-10" : "size-9")} />;
     return item.kind === "builtin" ? (
         <ProviderGlyph provider={item.entry.provider} name={item.name} size={size} />
     ) : (
@@ -42,7 +44,7 @@ export function MakerLine({ item, className }: { item: StoreItem; className?: st
     return (
         <span className={cn("inline-flex items-center gap-1 min-w-0 text-[11.5px] text-slate-400", className)}>
             <span className="truncate">{developerLabel(item)}</span>
-            {item.kind === "builtin" && <BadgeCheckIcon className="w-3 h-3 text-sky-600 shrink-0" aria-label="Official" />}
+            {item.kind !== "community" && <BadgeCheckIcon className="w-3 h-3 text-sky-600 shrink-0" aria-label="Official" />}
         </span>
     );
 }
@@ -72,7 +74,9 @@ export function ActionButton({
 }) {
     let label: React.ReactNode;
     let disabled = false;
-    if (item.kind === "builtin") {
+    if (item.kind === "graphkit") {
+        label = item.connected === undefined ? "View" : item.connected ? "Manage" : "Connect";
+    } else if (item.kind === "builtin") {
         if (connection) {
             label = (
                 <>

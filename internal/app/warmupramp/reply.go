@@ -10,8 +10,8 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
-// ReplyShareWindowDays is how many UTC days of warmup sends a mailbox's reply share is read over.
-const ReplyShareWindowDays = 7
+// ReplyShareWindowDays is how many UTC days of warmup sends a mailbox's reply share is read over; one day carries no shortfall or surplus past midnight to echo back later as a burst or a drought.
+const ReplyShareWindowDays = 1
 
 // ReplyShareFloor is the least share of warmup sends that answer received mail
 // while replies are on: providers junk a reply about half as often as a new thread.

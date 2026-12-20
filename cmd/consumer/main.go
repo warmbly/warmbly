@@ -41,6 +41,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/pipedrive"
 	"github.com/warmbly/warmbly/internal/app/replyclassify"
 	"github.com/warmbly/warmbly/internal/app/salesforce"
+	"github.com/warmbly/warmbly/internal/app/settings"
 	warmupapp "github.com/warmbly/warmbly/internal/app/warmup"
 	"github.com/warmbly/warmbly/internal/app/webhook"
 	workerapp "github.com/warmbly/warmbly/internal/app/worker"
@@ -111,6 +112,7 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Println("Database schema ready")
+	settings.StartMessageBodies(ctx, primaryDB)
 
 	// Redis
 	primaryRedis, err := cfg.LoadPrimaryRedisEndpoint(ctx)
@@ -311,7 +313,7 @@ func main() {
 	} else if p, perr := generation.NewProvider(cfgAI); perr == nil {
 		aiProviderC = p
 	}
-	integrationServiceC.SetAI(aiProviderC, creditServiceC)
+	integrationServiceC.SetAI(aiProviderC, creditServiceC, orgRepoConsumer)
 	integrationServiceC.SetAISearch(aiSearchC)
 	// One TypeSafe client for every typed judgment in this process. Nil when
 	// no key is configured, and every feature that reads it stays off.
@@ -510,7 +512,7 @@ func main() {
 		advancedService.WireBounceJudge(typeSafeClient)
 	}
 
-	eventsPublisher := events.NewPublisher(consumerBus, s3Client, consumerCodec, cipherService)
+	eventsPublisher := events.NewPublisher(consumerBus, s3Client, consumerCodec, cipherService, repository.NewMessageBodyRepository(primaryDB, cipherService))
 
 	// Every consumer loop records to scheduled_job_runs, so the admin panel
 	// lists it next to the backend's and can ask it to run now.
@@ -542,8 +544,8 @@ func main() {
 		// read the verdict the tagger stored moments earlier, so a reply is
 		// paid for once. Without tagging the classifier asks one question.
 		replyclassify.SetTypedClassifier(inboxtag.ReplyClassifier(typeSafeClient, inboxTagRepo))
-		inboxAgentServiceC.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepo))
 	}
+	inboxAgentServiceC.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepo))
 	advancedService.WireInboxTags(inboxTagRepo)
 
 	cloudLinkC := cloudlink.NewService(repository.NewCloudLinkRepository(primaryDB.Pool, credEncrypter, primaryDB.ConnectSession), emailRepo, nil)

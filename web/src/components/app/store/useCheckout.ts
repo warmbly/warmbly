@@ -19,7 +19,7 @@ import { payBlocker, payChecklist, payLabel, paymentPlan, shortfall, withTopUp, 
 import { isPlanRequired, refusedRegistrantFields, repricedQuote, storeErrorCode, storeErrorMessage } from "@/lib/buy/errors";
 import { blankRegistrant, registrantComplete, registrantForForm, registrantForSave, registrantGaps, type RegistrantField } from "@/lib/buy/registrant";
 import { resumeKey, saveResume, settleResume, takeResume } from "@/lib/buy/resume";
-import { minFundUsd, nextPresetAbove } from "@/components/app/billing/funds";
+import { AUTO_TOP_UP_MIN_USD, nextPresetAbove } from "@/components/app/billing/funds";
 
 // Answers that end a request without running it free its idempotency key; anything else is final for that key.
 const KEY_FREED = new Set([401, 403, 429]);
@@ -72,14 +72,11 @@ export function useCheckout({
     const [nudge, setNudge] = React.useState(0);
 
     // ---- registrant: saved quietly from billing details and the account; asked for only where it has gaps ----
-    const seed = React.useCallback(
-        (): Registrant =>
-            registrantForForm(
-                status.registrant ??
-                    blankRegistrant({ first_name: user?.first_name ?? "", last_name: user?.last_name ?? "", email: user?.email ?? "", ...nonBlank(status.registrant_prefill) }),
-            ),
-        [status.registrant, status.registrant_prefill, user?.first_name, user?.last_name, user?.email],
-    );
+    const seed = React.useCallback((): Registrant => {
+        const r = status.registrant ?? blankRegistrant({ first_name: user?.first_name ?? "", last_name: user?.last_name ?? "", ...nonBlank(status.registrant_prefill) });
+        // Not shown or asked for; carried so a backend from before the email became optional still accepts the save.
+        return registrantForForm({ ...r, email: r.email || (user?.email ?? "") });
+    }, [status.registrant, status.registrant_prefill, user?.first_name, user?.last_name, user?.email]);
     const [registrant, setRegistrant] = React.useState<Registrant>(seed);
     const [registrantTouched, setRegistrantTouched] = React.useState(false);
     // Until typed into here, the draft follows what the server holds (a teammate may fill it in).
@@ -174,15 +171,15 @@ export function useCheckout({
     const wantsCard = metered && canPay && !planNeeded && !savedCard && cart.domains.length > 0 && !plan?.balanceCovers;
 
     // The first purchase turns the automatic top-up on unless switched off here; one already on is shown, not offered.
-    const reloadNow = useBalance(metered && canPay).data?.auto_reload?.enabled ?? false;
+    const reloadNow = useBalance(metered && canPay).data?.auto_reload?.enabled;
     const [autoReload, setAutoReload] = React.useState(true);
     const ar = plan?.autoReload ?? null;
-    const minCharge = Math.max(status.min_card_charge_micros ?? 0, minFundUsd(status.min_card_charge_micros) * 1_000_000);
+    const minCharge = Math.max(status.min_card_charge_micros ?? 0, AUTO_TOP_UP_MIN_USD * 1_000_000);
     let reload: ReloadView = null;
-    if (metered && q && (savedCard || wantsCard)) {
-        if (reloadNow && ar) reload = { kind: "on", amount: ar.amount, threshold: ar.threshold };
-        else if (!reloadNow && ar?.enabled && ar.storeManaged) reload = { kind: "offer", amount: ar.amount };
-        else if (!reloadNow && !savedCard) reload = { kind: "offer", amount: Math.max(minCharge, q.recurring_monthly_micros + (status.next_bundle?.amount_micros ?? 0)) };
+    if (metered && q && reloadNow !== undefined && (savedCard || wantsCard)) {
+        if (reloadNow && ar?.enabled) reload = { kind: "on", amount: ar.amount, threshold: ar.threshold, storeManaged: ar.storeManaged };
+        else if (!reloadNow && ar?.enabled && ar.storeManaged) reload = { kind: "offer", amount: ar.amount, threshold: ar.threshold };
+        else if (!reloadNow && !savedCard && q.recurring_monthly_micros > 0) reload = { kind: "offer", amount: minCharge };
     }
     const offerAutoReload = reload?.kind === "offer";
 
@@ -311,7 +308,7 @@ export function useCheckout({
                 quote_id: fresh.id,
                 expected_due_now_micros: fresh.due_now_micros,
                 forwarding_url: orderForwarding(cart),
-                ...(offerAutoReload ? { enable_auto_reload: autoReload } : {}),
+                ...(offerAutoReload ? { enable_auto_reload: autoReload } : reloadNow === undefined && metered ? { enable_auto_reload: false } : {}),
             };
             const freshPlan = paymentPlan(fresh.payment, fresh.payment.balance_micros, fresh.due_now_micros);
             if (topUp !== null && !freshPlan.balanceCovers && fresh.payment.card) {

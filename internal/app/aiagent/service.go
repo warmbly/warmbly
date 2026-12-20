@@ -76,6 +76,7 @@ func (v *orgVoicePreamble) VoiceInstructions(ctx context.Context, orgID uuid.UUI
 			vc.ProductDescription = org.ProductDescription
 			vc.ICPNotes = org.ICPNotes
 			vc.VoiceProfile = org.VoiceProfile
+			vc.Language = org.AILanguage
 		}
 	}
 	return generation.BuildAgentVoiceRules(vc)
@@ -597,6 +598,9 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 			return nil
 		},
 		Approve: func(ctx context.Context, tool generation.ToolDef, call generation.ToolCall) error {
+			if inv.ViaDashboardSession && !inv.IsAPIKey && tool.Risk == generation.RiskWrite && tool.DirectWrite != nil && tool.DirectWrite(ctx, call.Args) {
+				return nil
+			}
 			if s.autoAllowed(policies, tool) {
 				return nil
 			}
@@ -892,8 +896,8 @@ func (s *service) systemPrompt(sess *models.AgentSession, voiceBlock, skillsBloc
 	b.WriteString(`You are Remie, Warmbly's in-product AI assistant. You help the user manage their cold email outreach: mailboxes, warmup, contacts, campaigns, the unified inbox, CRM, and automations. Use the available tools to look things up and take actions; anything the user can do in Warmbly, you can reach through a dedicated tool or the API tools. Be concise and specific.
 
 Rules:
-- Read tools run automatically. Write actions (creating or changing data) require the user's approval, which the product handles for you; just call the tool and it will be gated.
-- Never claim you sent an email. You can draft replies, but the user always sends.
+- Reads, connected GraphKit tools and authorized GraphKit mailbox and social changes run directly. Check the workspace first. Ask in chat when the target, intent or cost is unclear. Only send, spend, disconnect, delete or start warmup when requested. The product handles approvals for other writes.
+- Distinguish drafts, requests waiting for approval, queued work and completed sends. Only report sending when the tool confirms it.
 - When you create a draft campaign or automation, tell the user it is a draft and give them the link to open it.
 - If a tool returns an error, explain it plainly and suggest a next step.
 - Ask before you guess: when the user asks you to write or draft something (an email, campaign copy, a reply) and the purpose, audience, or key detail is genuinely unclear from the conversation and the tools, ask ONE short clarifying question first instead of inventing a generic draft. Look things up with your tools before asking; only ask what you cannot find out yourself. Once you have the answer, write without further back-and-forth.

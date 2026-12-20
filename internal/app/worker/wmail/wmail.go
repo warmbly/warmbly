@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/client/msgraph"
 	"github.com/warmbly/warmbly/internal/client/smtpimap/imap"
 	"github.com/warmbly/warmbly/internal/client/smtpimap/smtp"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/infrastructure/storage"
@@ -35,6 +36,8 @@ type GoogleData struct {
 	LastHistoryID uint64
 	// IMAP carries warmup engagement; nil runs it through the Gmail API.
 	IMAP *GmailIMAP
+	// SMTP submits warmup with full mail access; nil sends everything through the Gmail API.
+	SMTP *GmailSMTP
 }
 
 type GraphData struct {
@@ -97,6 +100,7 @@ type WMail struct {
 
 	Cache                     *cache.Cache
 	Storage                   storage.Store
+	usePostgresBodies         func() bool
 	EmailMessageMapRepository repository.EmailMessageMapRepository
 	SyncContext               repository.SyncContextRepository
 	CipherService             cipher.CipherService
@@ -192,6 +196,7 @@ func NewWMail(
 
 		Cache:                     cache,
 		Storage:                   storage,
+		usePostgresBodies:         config.PostgresMessageBodies,
 		EmailMessageMapRepository: emailMessageMapRepository,
 		SyncContext:               syncContext,
 		CipherService:             cipherService,
@@ -276,6 +281,7 @@ func NewWMail(
 			imapTokens = data.IMAPTokenSource
 		}
 		mail.GoogleData.IMAP = NewGmailIMAP(mailCtx, data.Email, imapTokens)
+		mail.GoogleData.SMTP = NewGmailSMTP(data.Email, data.FirstName, data.LastName, imapTokens)
 		// The control plane knows the stored consent lacks full mail access, so IMAP is not even tried.
 		if f := data.Google.FullMailAccess; f != nil && !*f {
 			mail.GoogleData.IMAP.RefuseStanding(ErrGmailIMAPScope.Error())
