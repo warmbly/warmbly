@@ -67,6 +67,7 @@ type Allowance interface {
 // WarmupScheduler seeds a mailbox's warmup chain right away.
 type WarmupScheduler interface {
 	EnsureWarmupScheduled(ctx context.Context, accountID uuid.UUID) error
+	ReplaceWarmupSchedule(ctx context.Context, accountID uuid.UUID) error
 }
 
 // Auditor records what the import did, on the audit spine that keeps every dashboard live.
@@ -441,12 +442,19 @@ func (s *Service) domainSummary(ctx context.Context, orgID uuid.UUID, detections
 
 // CreateInput carries everything an import is created from.
 type CreateInput struct {
-	OrgID   uuid.UUID
-	UserID  uuid.UUID
-	Input   Input
-	Mapping models.MailboxImportMapping
-	Options models.MailboxImportOptions
+	CanWriteEmails bool
+	OrgID          uuid.UUID
+	UserID         uuid.UUID
+	Input          Input
+	Mapping        models.MailboxImportMapping
+	Options        models.MailboxImportOptions
 }
+
+func writesExistingDays(onExisting string, st models.MailboxImportSettings, mapped bool) bool {
+	return onExisting == "update" && !batchWarmupOff(st) && (mapped || st.UpdateExistingWarmupDays && st.WarmupDays != nil)
+}
+
+var errWriteDays = errx.New(errx.Forbidden, "Changing existing mailbox schedules requires WRITE_EMAILS.")
 
 // Create stores the import and its rows, sealed, and wakes the runner.
 func (s *Service) Create(ctx context.Context, c CreateInput) (*models.MailboxImport, *errx.Error) {
@@ -467,7 +475,12 @@ func (s *Service) Create(ctx context.Context, c CreateInput) (*models.MailboxImp
 	if xerr != nil {
 		return nil, xerr
 	}
-	if _, ok := columnFor(p.suggestion.mapping)[models.ImportFieldEmail]; !ok {
+	cols := columnFor(p.suggestion.mapping)
+	dayColumn, mappedDays := cols[models.ImportFieldWarmupDays]
+	if !c.CanWriteEmails && writesExistingDays(onExisting, c.Options.Settings, mappedDays) {
+		return nil, errWriteDays
+	}
+	if _, ok := cols[models.ImportFieldEmail]; !ok {
 		return nil, errx.NewWithIdentifier(errx.BadRequest, "mailbox_import_no_email_column", "Choose which column holds the email addresses.")
 	}
 
@@ -505,7 +518,15 @@ func (s *Service) Create(ctx context.Context, c CreateInput) (*models.MailboxImp
 		inserts = append(inserts, ins)
 	}
 
-	settings, _ := json.Marshal(c.Options.Settings)
+	// Older runners discard the sealed payload on completion. Keep the mapping with the retained cells.
+	var daysHeader string
+	if mappedDays && !batchWarmupOff(c.Options.Settings) {
+		daysHeader = p.suggestion.headers[dayColumn]
+	}
+	settings, _ := json.Marshal(struct {
+		models.MailboxImportSettings
+		DaysHeader string `json:"warmup_days_header,omitempty"`
+	}{c.Options.Settings, daysHeader})
 	columns, _ := json.Marshal(p.suggestion.headers)
 	source := "file"
 	if len(c.Input.File) == 0 {
@@ -599,6 +620,7 @@ func validateSettings(st models.MailboxImportSettings) *errx.Error {
 		check(st.WarmupMax, 100, "warmup_max"),
 		check(st.WarmupIncrease, 100, "warmup_increase"),
 		check(st.WarmupReplyRate, 100, "warmup_reply_rate"),
+		check(st.WarmupDays, models.WarmupEveryDay, "warmup_days"),
 	} {
 		if e != nil {
 			return e
@@ -707,7 +729,7 @@ func (s *Service) Rows(ctx context.Context, orgID, id uuid.UUID, statuses []stri
 }
 
 // FixRow corrects one failed row's credentials or servers and queues it again.
-func (s *Service) FixRow(ctx context.Context, orgID, userID, id uuid.UUID, line int, fix models.MailboxImportRowFix) (*models.MailboxImportRow, *errx.Error) {
+func (s *Service) FixRow(ctx context.Context, orgID, userID, id uuid.UUID, line int, fix models.MailboxImportRowFix, canWriteEmails bool) (*models.MailboxImportRow, *errx.Error) {
 	row, sealed, err := s.repo.GetRow(ctx, orgID, id, line)
 	if err != nil {
 		return nil, errx.InternalError()
@@ -717,6 +739,9 @@ func (s *Service) FixRow(ctx context.Context, orgID, userID, id uuid.UUID, line 
 	}
 	if !fixable(row) {
 		return nil, errNotFixable
+	}
+	if !canWriteEmails && row.WritesExistingDays {
+		return nil, errWriteDays
 	}
 	if sealed == "" {
 		return nil, errx.NewWithIdentifier(errx.Conflict, "mailbox_import_credentials_expired",
@@ -1078,6 +1103,7 @@ type ListRow struct {
 
 // ListInput is an import of picked mailboxes rather than a file.
 type ListInput struct {
+	CanWriteEmails  bool
 	OrgID           uuid.UUID
 	UserID          uuid.UUID
 	Source          string // "vendor" or "workspace"
@@ -1100,6 +1126,9 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 	}
 	if xerr := validateSettings(in.Options.Settings); xerr != nil {
 		return nil, xerr
+	}
+	if !in.CanWriteEmails && writesExistingDays(onExisting, in.Options.Settings, false) {
+		return nil, errWriteDays
 	}
 	if xerr := validateDomainChoices(in.Options); xerr != nil {
 		return nil, xerr

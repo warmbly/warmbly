@@ -16,7 +16,7 @@ import (
 // ImportSigninResolver closes the import rows that were waiting for someone
 // to sign in as a mailbox, once that sign-in has connected it.
 type ImportSigninResolver interface {
-	ResolveSignin(ctx context.Context, orgID uuid.UUID, email string, accountID uuid.UUID) error
+	ResolveSignin(ctx context.Context, orgID uuid.UUID, email string, accountID uuid.UUID) (bool, error)
 }
 
 // WireImportSignin attaches the mailbox import's sign-in resolver.
@@ -40,13 +40,21 @@ func (s *emailService) findExisting(ctx context.Context, userID string, orgID *u
 }
 
 // resolveImportSignin is best effort: the mailbox is connected either way.
-func (s *emailService) resolveImportSignin(ctx context.Context, orgID uuid.UUID, acc *models.Email) {
+func (s *emailService) resolveImportSignin(ctx context.Context, orgID uuid.UUID, acc *models.Email) *models.Email {
 	if s.importSignin == nil || acc == nil {
-		return
+		return acc
 	}
-	if err := s.importSignin.ResolveSignin(ctx, orgID, acc.Email, acc.ID); err != nil {
+	changed, err := s.importSignin.ResolveSignin(ctx, orgID, acc.Email, acc.ID)
+	if err != nil {
 		log.Warn().Err(err).Str("email_account_id", acc.ID.String()).Msg("mailbox import: resolving sign-in rows failed")
 	}
+	if changed {
+		if current, xerr := s.emailRepository.Get(ctx, orgID.String(), acc.ID.String()); xerr == nil && current != nil {
+			current.UserID, current.WorkerID, current.TransportGeneration = acc.UserID, acc.WorkerID, acc.TransportGeneration
+			return current
+		}
+	}
+	return acc
 }
 
 // oauthMailHost names who hosts an OAuth mailbox from its provider and domain.
@@ -107,7 +115,7 @@ func (s *emailService) ConnectDelegated(ctx context.Context, userID string, orgI
 	s.syncWarmupPoolMembership(ctx, acc)
 	s.publishAccountEvent(ctx, pubsub.EventAccountConnected, acc)
 	s.dispatchAccountConnected(ctx, orgID, acc)
-	s.resolveImportSignin(ctx, *orgID, acc)
+	acc = s.resolveImportSignin(ctx, *orgID, acc)
 	s.loadAccountBestEffort(ctx, acc.ID)
 	return acc, false, nil
 }

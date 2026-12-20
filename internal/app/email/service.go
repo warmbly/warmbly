@@ -88,7 +88,7 @@ type EmailService interface {
 	// trip renewed an existing mailbox (OAuthReauth) rather than connecting
 	// a new one, so the handler can audit and answer accordingly.
 	// loginHint preselects an address in the provider's picker; "" for none.
-	OAuthStart(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, loginHint string, web bool, returnOrigin string) (*models.EmailOnboardingStartResponse, *errx.Error)
+	OAuthStart(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, loginHint string, web bool, returnOrigin string, warmupDays int) (*models.EmailOnboardingStartResponse, *errx.Error)
 	OAuthReturnOrigin(ctx context.Context, state string) string
 	// authorize runs before the code is exchanged, against the organization the
 	// state names, so a caller removed mid-flow cannot finish it.

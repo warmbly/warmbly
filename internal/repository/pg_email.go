@@ -443,26 +443,41 @@ func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string
 		db.CaptureError(err, query, nil, "exec")
 		return nil, errx.InternalError()
 	}
-	if row := data.GraphKit; row != nil {
-		// Commit the exact mailbox and its recovery checkpoint together, including for aliases.
-		tag, err := tx.Exec(ctx, `UPDATE mailbox_import_rows r SET email_account_id=$5,account_updated=false
-			FROM mailbox_imports i WHERE i.organization_id=$1 AND i.id=$2 AND i.source='vendor' AND i.vendor='graphkit'
-			AND i.status='running' AND r.import_id=i.id AND r.line=$3 AND r.attempts=$4
-			AND r.status='running' AND r.email_account_id IS NULL AND r.lease_until>clock_timestamp()`,
-			data.OrganizationID, row.ImportID, row.Line, row.Attempt, id)
-		if err != nil {
-			db.CaptureError(err, "", nil, "exec")
-			return nil, errx.InternalError()
-		}
-		if tag.RowsAffected() != 1 {
-			return nil, ErrGraphKitImportChanged
-		}
+	if xerr := checkpointMailboxTx(ctx, tx, data.OrganizationID, data.ImportClaim, id, data.GraphKit != nil); xerr != nil {
+		return nil, xerr
 	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
 		return nil, errx.InternalError()
 	}
 	return r.GetByID(ctx, id)
+}
+
+// Commit a new mailbox and its import checkpoint together, including for grant aliases.
+func checkpointMailboxTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, claim *models.MailboxImportClaim, id uuid.UUID, graphKit bool) *errx.Error {
+	if claim == nil {
+		if graphKit {
+			return ErrGraphKitImportChanged
+		}
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `UPDATE mailbox_import_rows r SET email_account_id=$5, account_updated=false
+		FROM mailbox_imports i WHERE i.organization_id=$1 AND i.id=$2
+		AND (NOT $6::boolean OR (i.source='vendor' AND i.vendor='graphkit'))
+		AND i.status='running' AND r.import_id=i.id AND r.line=$3 AND r.attempts=$4
+		AND r.status='running' AND r.email_account_id IS NULL AND r.lease_until>clock_timestamp()`,
+		orgID, claim.ImportID, claim.Line, claim.Attempt, id, graphKit)
+	if err != nil {
+		db.CaptureError(err, "", nil, "exec")
+		return errx.InternalError()
+	}
+	if tag.RowsAffected() != 1 {
+		if graphKit {
+			return ErrGraphKitImportChanged
+		}
+		return errx.New(errx.Conflict, "The mailbox import is no longer active.")
+	}
+	return nil
 }
 
 // managedExpr is whether the mailbox aliased ea holds a token another instance
@@ -1064,8 +1079,8 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 	// be seeded with a random RID, which silently broke segment-aware content
 	// selection because a random tag never matches a real segment.
 	query := withNewMailboxBehavior(`
-		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13)
+		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, warmup_days)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13, $14)
 	`, !data.DisableSendingBehavior)
 
 	params := []any{
@@ -1082,6 +1097,7 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		"",
 		data.MailHost,
 		models.MailAuthOAuth,
+		data.WarmupDays,
 	}
 
 	_, err = tx.Exec(
@@ -1156,7 +1172,7 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		WarmupIncrease:  config.WarmupIncreaseDefault,
 		WarmupStartTime: "08:00",
 		WarmupEndTime:   "20:00",
-		WarmupDays:      0,
+		WarmupDays:      data.WarmupDays,
 
 		CreatedAt: t,
 		UpdatedAt: t,
@@ -1229,8 +1245,8 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 	t := time.Now()
 
 	query := withNewMailboxBehavior(`
-		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, updated_at, created_at, warmup_tag, mail_host, auth_method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13)
+		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, updated_at, created_at, warmup_tag, mail_host, auth_method, warmup_days)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13, $14)
 	`, !data.DisableSendingBehavior)
 	params := []any{
 		id,
@@ -1246,6 +1262,7 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		"",
 		data.MailHost,
 		data.AuthMethod,
+		data.WarmupDays,
 	}
 
 	_, err = tx.Exec(
@@ -1291,6 +1308,9 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		return nil, errx.InternalError()
 	}
 
+	if xerr := checkpointMailboxTx(ctx, tx, data.OrganizationID, data.ImportClaim, id, false); xerr != nil {
+		return nil, xerr
+	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
 		return nil, errx.InternalError()
@@ -1325,7 +1345,7 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		WarmupIncrease:  config.WarmupIncreaseDefault,
 		WarmupStartTime: "08:00",
 		WarmupEndTime:   "20:00",
-		WarmupDays:      0,
+		WarmupDays:      data.WarmupDays,
 
 		CreatedAt: t,
 		UpdatedAt: t,

@@ -70,7 +70,7 @@ export default function MailboxImportWizard({
     const [autoMapped, setAutoMapped] = React.useState(false);
 
     const [onExisting, setOnExisting] = React.useState<OnExisting>("update");
-    const batch = useImportSettings();
+    const batch = useImportSettings({ updateExisting: onExisting === "update" && !!preview?.summary.existing });
     const { settings } = batch;
     const [domainPicks, setDomainPicks] = React.useState<DomainPicks>(emptyPicks);
     const [dnsLeft, setDnsLeft] = React.useState(0);
