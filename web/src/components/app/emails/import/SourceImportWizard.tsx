@@ -124,8 +124,6 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
     const [nudged, setNudged] = React.useState(false);
     const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
     const [onExisting, setOnExisting] = React.useState<OnExisting>("update");
-    const batch = useImportSettings();
-    const { settings } = batch;
     const [domainPicks, setDomainPicks] = React.useState<DomainPicks>(emptyPicks);
     const [dnsLeft, setDnsLeft] = React.useState(0);
     const [importId, setImportId] = React.useState<string | null>(null);
@@ -136,18 +134,20 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
         setSelected(new Set());
     }, [sourceKey]);
 
-    const dirty =
-        !importId && (selected.size > 0 || batch.edited || picksTouched(domainPicks) || !!sourceDirty);
-    React.useEffect(() => {
-        onDirtyChange?.(dirty);
-    }, [dirty, onDirtyChange]);
-
     // Only what is still listed counts; a refetch can drop a picked row.
     const picked = React.useMemo(() => (items ?? []).filter((i) => selected.has(i.id)), [items, selected]);
     const pickedNew = picked.filter((i) => !i.connected).length;
     const pickedUpgrade = picked.filter((i) => i.connected && i.upgrade).length;
     const pickedExisting = picked.length - pickedNew;
     const updateCount = onExisting === "update" ? pickedExisting : 0;
+    const batch = useImportSettings({ updateExisting: updateCount > 0 });
+    const { settings } = batch;
+
+    const dirty =
+        !importId && (selected.size > 0 || batch.edited || picksTouched(domainPicks) || !!sourceDirty);
+    React.useEffect(() => {
+        onDirtyChange?.(dirty);
+    }, [dirty, onDirtyChange]);
 
     // The picked mailboxes' domains, each with its tracking suggestion and any redirect it has.
     const pickedDomains = React.useMemo(

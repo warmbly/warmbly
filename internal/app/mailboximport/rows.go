@@ -403,6 +403,22 @@ func rowSettings(get func(models.MailboxImportField) string) (models.MailboxImpo
 			return s, nil, p
 		}
 	}
+	if raw := get(models.ImportFieldWarmupDays); raw != "" {
+		days, err := strconv.Atoi(raw)
+		switch strings.ToLower(raw) {
+		case "follow sending plan":
+			days = 0
+		case "every day", "everyday":
+			days = models.WarmupEveryDay
+		case "weekdays":
+			days = 31
+		default:
+			if err != nil || days < 0 || days > models.WarmupEveryDay {
+				return s, nil, "Warmup sending days must be Every day, Weekdays, Follow sending plan or a number from 0 to 127."
+			}
+		}
+		s.WarmupDays = &days
+	}
 	if raw := get(models.ImportFieldWarmup); raw != "" {
 		switch strings.ToLower(raw) {
 		case "true", "yes", "y", "1", "on", "enabled":
@@ -442,6 +458,7 @@ func rowSettings(get func(models.MailboxImportField) string) (models.MailboxImpo
 // into the row, since the previous release's runner lets a row's value win.
 func storedRowSettings(batch, row models.MailboxImportSettings) models.MailboxImportSettings {
 	if batchWarmupOff(batch) {
+		row.WarmupDays = nil
 		row.Warmup = batch.Warmup
 		row.WarmupStart, row.WarmupMax, row.WarmupIncrease, row.WarmupReplyRate = nil, nil, nil, nil
 	}
@@ -457,6 +474,7 @@ func batchWarmupOff(batch models.MailboxImportSettings) bool {
 func mergeSettings(batch, row models.MailboxImportSettings) models.MailboxImportSettings {
 	out := batch
 	if batchWarmupOff(batch) {
+		row.WarmupDays, out.WarmupDays = nil, nil
 		row.Warmup, row.WarmupStart, row.WarmupMax, row.WarmupIncrease, row.WarmupReplyRate = nil, nil, nil, nil, nil
 	}
 	if row.DailyLimit != nil {
@@ -479,6 +497,9 @@ func mergeSettings(batch, row models.MailboxImportSettings) models.MailboxImport
 	}
 	if row.WarmupReplyRate != nil {
 		out.WarmupReplyRate = row.WarmupReplyRate
+	}
+	if row.WarmupDays != nil {
+		out.WarmupDays = row.WarmupDays
 	}
 	if row.ReplyTo != nil {
 		out.ReplyTo = row.ReplyTo

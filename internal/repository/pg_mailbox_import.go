@@ -734,7 +734,7 @@ func (r *mailboxImportRepository) ResolveSignin(ctx context.Context, orgID uuid.
 	// GraphKit creates its own mailboxes through a grant. A separate sign-in counts as an existing mailbox.
 	query := `
 		WITH hit AS (
-			SELECT r.import_id, r.line, r.payload,
+			SELECT r.import_id, r.line, r.payload, ea.created_at < i.created_at AS existing,
 			       i.source='vendor' AND i.vendor='graphkit' AND i.on_existing='skip' AS skip_existing
 			FROM mailbox_import_rows r
 			JOIN mailbox_imports i ON i.id = r.import_id
@@ -750,7 +750,7 @@ func (r *mailboxImportRepository) ResolveSignin(ctx context.Context, orgID uuid.
 		FROM hit, mailbox_imports i
 		WHERE r.import_id = hit.import_id AND r.line = hit.line AND i.id = r.import_id
 		RETURNING r.import_id, i.organization_id, i.created_by, i.on_existing, i.settings, r.line, r.email, r.mail_host,
-		          CASE WHEN hit.skip_existing THEN '' ELSE hit.payload END`
+		          CASE WHEN hit.skip_existing THEN '' ELSE hit.payload END, hit.existing`
 	rows, err := r.DB.Query(ctx, query, orgID, email, accountID)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
@@ -760,7 +760,7 @@ func (r *mailboxImportRepository) ResolveSignin(ctx context.Context, orgID uuid.
 	var out []ImportWorkRow
 	for rows.Next() {
 		var w ImportWorkRow
-		if err := rows.Scan(&w.ImportID, &w.OrgID, &w.CreatedBy, &w.OnExisting, &w.Settings, &w.Line, &w.Email, &w.MailHost, &w.Payload); err != nil {
+		if err := rows.Scan(&w.ImportID, &w.OrgID, &w.CreatedBy, &w.OnExisting, &w.Settings, &w.Line, &w.Email, &w.MailHost, &w.Payload, &w.AccountUpdated); err != nil {
 			db.CaptureError(err, query, nil, "scan")
 			return nil, err
 		}

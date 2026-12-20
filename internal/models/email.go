@@ -692,6 +692,7 @@ type Oauth2SmtpImap struct {
 }
 
 type NewOauthAccount struct {
+	WarmupDays             int       `json:"-"`
 	ID                     uuid.UUID `json:"-"`
 	OrganizationID         *uuid.UUID
 	DisableSendingBehavior bool `json:"-"`
@@ -781,6 +782,7 @@ func (r EmailRef) Movable(provider InboxProvider) bool {
 }
 
 type NewSMTPIMAPAccount struct {
+	WarmupDays             int `json:"-"`
 	OrganizationID         *uuid.UUID
 	DisableSendingBehavior bool `json:"-"`
 	// Purchased is a mailbox bought in the store: it is billed per mailbox, so the plan's mailbox allowance does not bound it.
@@ -798,6 +800,7 @@ type NewSMTPIMAPAccount struct {
 
 // EmailOnboardingState is stored in Redis for the lifetime of an OAuth round trip.
 type EmailOnboardingState struct {
+	WarmupDays     int        `json:"warmup_days,omitempty"`
 	UserID         string     `json:"user_id"`
 	OrganizationID *uuid.UUID `json:"organization_id,omitempty"`
 	Provider       string     `json:"provider"`

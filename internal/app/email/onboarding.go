@@ -45,7 +45,10 @@ func newState(web bool) (string, error) {
 
 // OAuthStart issues a fresh state nonce and returns the provider-specific authorization URL.
 // The caller is expected to redirect the user to the URL and post back to OAuthFinish on return.
-func (s *emailService) OAuthStart(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, loginHint string, web bool, returnOrigin string) (*models.EmailOnboardingStartResponse, *errx.Error) {
+func (s *emailService) OAuthStart(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, loginHint string, web bool, returnOrigin string, warmupDays int) (*models.EmailOnboardingStartResponse, *errx.Error) {
+	if warmupDays < 0 || warmupDays > models.WarmupEveryDay {
+		return nil, errx.ErrInvalid
+	}
 	if returnOrigin != "" && (!web || config.TrustedOrigin(returnOrigin) == "") {
 		return nil, errx.ErrEmailOnboardReturnOrigin
 	}
@@ -86,6 +89,7 @@ func (s *emailService) OAuthStart(ctx context.Context, userID string, orgID *uui
 		Nonce:          state,
 		CodeVerifier:   verifier,
 		ReturnOrigin:   returnOrigin,
+		WarmupDays:     warmupDays,
 		OAuthAppID:     appID,
 	}); xerr != nil {
 		return nil, xerr
@@ -229,12 +233,12 @@ func (s *emailService) OAuthFinish(ctx context.Context, userID, code, state stri
 		return nil, false, errx.ErrEmailOnboardGooglePersonal
 	}
 
-	acc, xerr := s.createOAuthMailbox(ctx, userID, sess.OrganizationID, allowance, provider, tok, owner, sess.OAuthAppID)
+	acc, xerr := s.createOAuthMailbox(ctx, userID, sess.OrganizationID, allowance, provider, tok, owner, sess.OAuthAppID, sess.WarmupDays)
 	return acc, false, xerr
 }
 
 // createOAuthMailbox stores a first-connect OAuth mailbox and puts it to work.
-func (s *emailService) createOAuthMailbox(ctx context.Context, userID string, orgID *uuid.UUID, allowance *models.MailboxAllowance, provider models.InboxProvider, tok *oauth2.Token, owner *inboxOwner, appID *uuid.UUID) (*models.Email, *errx.Error) {
+func (s *emailService) createOAuthMailbox(ctx context.Context, userID string, orgID *uuid.UUID, allowance *models.MailboxAllowance, provider models.InboxProvider, tok *oauth2.Token, owner *inboxOwner, appID *uuid.UUID, warmupDays int) (*models.Email, *errx.Error) {
 	// A first connect with no refresh token is a mailbox with about an hour to
 	// live: the access token expires and nothing can renew it. reauth.go
 	// deliberately tolerates an absent one because it keeps the stored value,
@@ -257,6 +261,7 @@ func (s *emailService) createOAuthMailbox(ctx context.Context, userID string, or
 	}
 
 	acc, xerr := s.emailRepository.NewOauthAccount(ctx, userID, models.NewOauthAccount{
+		WarmupDays:     warmupDays,
 		OrganizationID: orgID,
 		Allowance:      allowance,
 		Provider:       provider,
@@ -392,6 +397,9 @@ func (s *emailService) oauthConfigFor(provider models.InboxProvider) (*oauth2.Co
 func validateSMTPIMAPInput(data *models.NewSMTPIMAPAccount) *errx.Error {
 	if data == nil || data.SMTP == nil || data.IMAP == nil {
 		return errx.ErrEmailCredentialsRequired
+	}
+	if data.WarmupDays < 0 || data.WarmupDays > models.WarmupEveryDay {
+		return errx.ErrInvalid
 	}
 	data.Email = strings.TrimSpace(data.Email)
 	if _, err := mail.ParseAddress(data.Email); err != nil {

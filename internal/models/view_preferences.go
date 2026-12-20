@@ -39,6 +39,7 @@ type MailboxImportPreferences struct {
 	WarmupMax       *int  `json:"warmup_max,omitempty"`
 	WarmupIncrease  *int  `json:"warmup_increase,omitempty"`
 	WarmupReplyRate *int  `json:"warmup_reply_rate,omitempty"`
+	WarmupDays      *int  `json:"warmup_days,omitempty"`
 }
 
 // ViewBuiltinColumns lists the built-in column ids each view can render, in

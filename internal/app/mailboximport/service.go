@@ -599,6 +599,7 @@ func validateSettings(st models.MailboxImportSettings) *errx.Error {
 		check(st.WarmupMax, 100, "warmup_max"),
 		check(st.WarmupIncrease, 100, "warmup_increase"),
 		check(st.WarmupReplyRate, 100, "warmup_reply_rate"),
+		check(st.WarmupDays, models.WarmupEveryDay, "warmup_days"),
 	} {
 		if e != nil {
 			return e

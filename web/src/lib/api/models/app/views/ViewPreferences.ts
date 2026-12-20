@@ -5,7 +5,7 @@ export type ColumnViewName = "contacts" | "campaign_leads";
 export type ViewName = ColumnViewName | "unibox_rail" | "mailbox_import";
 
 export type MailboxImportPreferences = Pick<MailboxImportSettings,
-    "warmup" | "warmup_start" | "warmup_max" | "warmup_increase" | "warmup_reply_rate">;
+    "warmup" | "warmup_start" | "warmup_max" | "warmup_increase" | "warmup_reply_rate" | "warmup_days">;
 
 type ViewLayout<V extends ViewName> = V extends "mailbox_import" ? MailboxImportPreferences :
     V extends "unibox_rail" ? UniboxRailLayout : never;

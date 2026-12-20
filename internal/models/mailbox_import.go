@@ -35,6 +35,7 @@ const (
 	ImportFieldWarmupMax       MailboxImportField = "warmup_max"
 	ImportFieldWarmupIncrease  MailboxImportField = "warmup_increase"
 	ImportFieldWarmupReplyRate MailboxImportField = "warmup_reply_rate"
+	ImportFieldWarmupDays      MailboxImportField = "warmup_days"
 	ImportFieldReplyTo         MailboxImportField = "reply_to"
 	ImportFieldSignature       MailboxImportField = "signature"
 	ImportFieldTags            MailboxImportField = "tags"
@@ -72,17 +73,19 @@ const (
 // MailboxImportSettings are applied to every mailbox an import connects or
 // updates; a mapped column overrides them per row. Nil means "leave as is".
 type MailboxImportSettings struct {
-	TagIDs          []string `json:"tag_ids,omitempty"`
-	DailyLimit      *int     `json:"daily_limit,omitempty"`
-	MinWait         *int     `json:"min_wait,omitempty"`
-	Warmup          *bool    `json:"warmup,omitempty"`
-	WarmupStart     *int     `json:"warmup_start,omitempty"`
-	WarmupMax       *int     `json:"warmup_max,omitempty"`
-	WarmupIncrease  *int     `json:"warmup_increase,omitempty"`
-	WarmupReplyRate *int     `json:"warmup_reply_rate,omitempty"`
-	ReplyTo         *string  `json:"reply_to,omitempty"`
-	Signature       *string  `json:"signature,omitempty"`
-	Timezone        *string  `json:"timezone,omitempty"`
+	TagIDs                   []string `json:"tag_ids,omitempty"`
+	DailyLimit               *int     `json:"daily_limit,omitempty"`
+	MinWait                  *int     `json:"min_wait,omitempty"`
+	Warmup                   *bool    `json:"warmup,omitempty"`
+	WarmupStart              *int     `json:"warmup_start,omitempty"`
+	WarmupMax                *int     `json:"warmup_max,omitempty"`
+	WarmupIncrease           *int     `json:"warmup_increase,omitempty"`
+	WarmupReplyRate          *int     `json:"warmup_reply_rate,omitempty"`
+	WarmupDays               *int     `json:"warmup_days,omitempty"`
+	UpdateExistingWarmupDays bool     `json:"update_existing_warmup_days,omitempty"`
+	ReplyTo                  *string  `json:"reply_to,omitempty"`
+	Signature                *string  `json:"signature,omitempty"`
+	Timezone                 *string  `json:"timezone,omitempty"`
 }
 
 // MailboxImportOptions are the non-file inputs of a preview or an import.

@@ -240,7 +240,7 @@ export default function useMailboxOAuth(options: MailboxOAuthOptions = {}) {
 
     // Call it straight from the click: Safari blocks a window opened after an await.
     const start = React.useCallback(
-        async (provider: MailboxOAuthProvider, opts: { loginHint?: string } = {}) => {
+        async (provider: MailboxOAuthProvider, opts: { loginHint?: string; warmupDays?: number } = {}) => {
             if (busy || (provider === "gmail" && !gmailAvailable)) return;
             const name = `connect-${provider}`;
             const reserved = reservePopup(name);
@@ -267,7 +267,7 @@ export default function useMailboxOAuth(options: MailboxOAuthOptions = {}) {
                 return;
             }
             try {
-                const { url, state, admin_consent_url } = await onboardOAuthStart(provider, opts.loginHint);
+                const { url, state, admin_consent_url } = await onboardOAuthStart(provider, opts.loginHint, opts.warmupDays);
                 if (provider === "outlook") setAdminConsentUrl(admin_consent_url ?? null);
                 pendingState.current = { provider, state };
                 launch(reserved, url, name);

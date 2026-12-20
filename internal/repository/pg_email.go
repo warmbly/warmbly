@@ -1064,8 +1064,8 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 	// be seeded with a random RID, which silently broke segment-aware content
 	// selection because a random tag never matches a real segment.
 	query := withNewMailboxBehavior(`
-		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13)
+		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, warmup_days)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13, $14)
 	`, !data.DisableSendingBehavior)
 
 	params := []any{
@@ -1082,6 +1082,7 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		"",
 		data.MailHost,
 		models.MailAuthOAuth,
+		data.WarmupDays,
 	}
 
 	_, err = tx.Exec(
@@ -1156,7 +1157,7 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		WarmupIncrease:  config.WarmupIncreaseDefault,
 		WarmupStartTime: "08:00",
 		WarmupEndTime:   "20:00",
-		WarmupDays:      0,
+		WarmupDays:      data.WarmupDays,
 
 		CreatedAt: t,
 		UpdatedAt: t,
@@ -1229,8 +1230,8 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 	t := time.Now()
 
 	query := withNewMailboxBehavior(`
-		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, updated_at, created_at, warmup_tag, mail_host, auth_method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13)
+		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, updated_at, created_at, warmup_tag, mail_host, auth_method, warmup_days)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13, $14)
 	`, !data.DisableSendingBehavior)
 	params := []any{
 		id,
@@ -1246,6 +1247,7 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		"",
 		data.MailHost,
 		data.AuthMethod,
+		data.WarmupDays,
 	}
 
 	_, err = tx.Exec(
@@ -1325,7 +1327,7 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		WarmupIncrease:  config.WarmupIncreaseDefault,
 		WarmupStartTime: "08:00",
 		WarmupEndTime:   "20:00",
-		WarmupDays:      0,
+		WarmupDays:      data.WarmupDays,
 
 		CreatedAt: t,
 		UpdatedAt: t,

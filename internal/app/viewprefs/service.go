@@ -156,7 +156,7 @@ func validateLayout(view string, upd *models.ViewPreferencesUpdate) *errx.Error 
 		}
 		if xerr := inputvalidate.MailboxUpdate(&models.UpdateEmail{
 			WarmupBase: prefs.WarmupStart, WarmupMax: prefs.WarmupMax,
-			WarmupIncrease: prefs.WarmupIncrease, WarmupReplyRate: prefs.WarmupReplyRate,
+			WarmupIncrease: prefs.WarmupIncrease, WarmupReplyRate: prefs.WarmupReplyRate, WarmupDays: prefs.WarmupDays,
 		}); xerr != nil {
 			return invalid(xerr.Message)
 		}
