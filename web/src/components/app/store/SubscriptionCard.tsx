@@ -29,7 +29,7 @@ export default function SubscriptionCard({ emailAccountId }: { emailAccountId: s
 function Card({ m }: { m: StoreMailbox }) {
     const confirm = useConfirm();
     // Every mailbox is charged together, a few days before the workspace's billing day.
-    const status = useStoreStatus().data;
+    const status = useStoreStatus(true, { showForecast: true }).data;
     const nextCharge = day(status?.next_bundle?.charge_on ?? null);
     const canBill = usePermission("MANAGE_BILLING");
     const cancel = useCancelAtPeriodEnd();

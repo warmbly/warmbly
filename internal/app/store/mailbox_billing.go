@@ -30,7 +30,7 @@ import (
 // cancellation takes effect resumes them.
 
 const (
-	earlyBundlePrefix = models.MailboxRenewalKeyPrefix + "early:"
+	earlyBundlePrefix = models.EarlyMailboxRenewalPrefix
 	// unpaidStopLead is how long before an unpaid period starts its mailboxes are cancelled at GraphKit.
 	unpaidStopLead = 24 * time.Hour
 	// resumeMargin keeps a late payment clear of the moment a cancellation becomes final.
@@ -323,8 +323,11 @@ func (s *Service) chargeBatch(ctx context.Context, orgID uuid.UUID, key string) 
 	if err != nil {
 		return err
 	}
-	if len(rows) == 1 && strings.HasPrefix(key, resumeChargePrefix) && s.metered() {
-		return s.replayResume(ctx, &rows[0], key)
+	if strings.HasPrefix(key, resumeChargePrefix) {
+		if len(rows) == 0 || !s.metered() {
+			return nil
+		}
+		return s.resumePending(ctx, orgID, rows[0].ID, key)
 	}
 	seats, err := s.seatBatch(ctx, orgID, key)
 	if err != nil || (len(rows) == 0 && seats.Count == 0) {

@@ -3,7 +3,7 @@
 // (?top_up=, ?payment_method=) and is confirmed when the balance moves.
 
 import React from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { Loader2Icon } from "lucide-react";
 import toast from "react-hot-toast/headless";
@@ -14,7 +14,7 @@ import { fundsPolicy } from "@/components/app/billing/funds";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import { adoptCardSetup, updateAutoReload } from "@/lib/api/client/app/subscription/balance";
 import { useStoreEnabled } from "@/lib/api/hooks/app/store/useStore";
-import { RESUME_AUTO_RELOAD_KEY, balanceInvoicesQuery, balanceQuery, useBalance, useBalanceBurn } from "@/lib/api/hooks/app/subscription/useBalance";
+import { RESUME_AUTO_RELOAD_KEY, balanceInvoicesQuery, balanceQuery, useBalanceBurn } from "@/lib/api/hooks/app/subscription/useBalance";
 import type { AutoReloadPatch, Balance } from "@/lib/api/models/app/subscription/Credits";
 import buildError from "@/lib/helper/buildError";
 import { fmtUsd } from "@/lib/money";
@@ -24,13 +24,13 @@ import BalanceActivity from "./BalanceActivity";
 import InvoicesSection from "./InvoicesSection";
 
 export default function BalanceTab({ isPaid }: { isPaid: boolean }) {
-    const balance = useBalance();
+    const balance = useQuery({ ...balanceQuery, refetchOnWindowFocus: "always", refetchInterval: 60_000 });
     const confirming = useCheckoutReturn(balance.data);
     const ready = !!balance.data && !balance.data.unlimited;
     const burn = useBalanceBurn(ready);
     // The daily draw is its own read, so the balance every page shows stays cheap.
     const b = React.useMemo(() => (balance.data && burn.data ? { ...balance.data, burn: burn.data } : balance.data), [balance.data, burn.data]);
-    const store = useStoreEnabled(ready);
+    const store = useStoreEnabled(ready, { showForecast: true });
     const [dialog, setDialog] = React.useState<{ mode: FundsMode; tab: FundsTab } | null>(null);
     const openFunds = (tab: FundsTab) => setDialog({ mode: "funds", tab });
 
@@ -206,6 +206,7 @@ function resumeAutoReload(saved: boolean, qc: QueryClient) {
         updateAutoReload(body)
             .then((next) => {
                 qc.setQueryData(balanceQuery.queryKey, next);
+                void qc.invalidateQueries({ queryKey: ["store", "status"] });
                 toast.success("Automatic reload is on");
             })
             .catch((e: AppError) => {

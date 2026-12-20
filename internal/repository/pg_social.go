@@ -453,7 +453,7 @@ func (r *socialRepository) OrgsWithSeats(ctx context.Context, limit int) ([]uuid
 
 func (r *socialRepository) PendingSeatKeys(ctx context.Context, orgID uuid.UUID, reservedBefore time.Time) ([]string, error) {
 	rows, err := r.db.Query(ctx, `SELECT DISTINCT pending_charge_key FROM social_accounts WHERE organization_id = $1
-		AND pending_charge_key IS NOT NULL AND (billing_attempted_at IS NULL OR billing_attempted_at < $2)`, orgID, reservedBefore)
+		AND pending_charge_key IS NOT NULL AND `+pendingBillingDue, orgID, reservedBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -470,15 +470,15 @@ func (r *socialRepository) PendingSeatKeys(ctx context.Context, orgID uuid.UUID,
 }
 
 const reservableSocialSeats = `organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL
-		AND ((billing_failures = 0 AND paid_through < $2)
+		AND (deferred_paid_through = paid_through OR (billing_failures = 0 AND paid_through < $2)
 			OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $3)))`
 
 const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $4, pending_charge_micros = $5,
-		monthly_retail_micros = $5, billing_attempted_at = now(), updated_at = now()
+		monthly_retail_micros = $5, deferred_paid_through = NULL, ` + reserveBillingTime + `, updated_at = now()
 		WHERE ` + reservableSocialSeats
 
 func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error) {
-	n, err := r.affected(ctx, reserveSocialSeats, orgID, dueBefore, retryBefore, key, price)
+	n, err := r.affected(ctx, reserveSocialSeats, orgID, dueBefore, retryBefore, key, price, false)
 	return int(n), err
 }
 
@@ -488,19 +488,19 @@ func (r *socialRepository) SeatsByChargeKey(ctx context.Context, orgID uuid.UUID
 }
 
 func (r *socialRepository) SettleSeats(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error) {
-	return r.accounts(ctx, `UPDATE social_accounts SET paid_through = paid_through + interval '1 month', pending_charge_key = NULL,
+	return r.accounts(ctx, `UPDATE social_accounts SET paid_through = paid_through + interval '1 month', `+clearBillingReservation+`,
 		paid_key = $2, paid_micros = pending_charge_micros, billing_failures = 0, unpaid_since = NULL, last_notice = '', updated_at = now()
 		WHERE organization_id = $1 AND pending_charge_key = $2 AND removed_at IS NULL
 		RETURNING `+socialAccountColumns, orgID, key)
 }
 
 func (r *socialRepository) DetachSeat(ctx context.Context, orgID uuid.UUID, key string, id uuid.UUID) error {
-	return r.exec(ctx, `UPDATE social_accounts SET pending_charge_key = NULL, updated_at = now()
+	return r.exec(ctx, `UPDATE social_accounts SET `+clearBillingReservation+`, updated_at = now()
 		WHERE organization_id = $1 AND id = $2 AND pending_charge_key = $3`, orgID, id, key)
 }
 
 func (r *socialRepository) ReleaseSeats(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error) {
-	return r.accounts(ctx, `UPDATE social_accounts SET pending_charge_key = NULL, billing_failures = billing_failures + 1,
+	return r.accounts(ctx, `UPDATE social_accounts SET `+clearBillingReservation+`, billing_failures = billing_failures + 1,
 		unpaid_since = COALESCE(unpaid_since, now()), updated_at = now()
 		WHERE organization_id = $1 AND pending_charge_key = $2 RETURNING `+socialAccountColumns, orgID, key)
 }

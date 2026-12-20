@@ -613,10 +613,8 @@ func (s *Service) AdminCancelMailbox(ctx context.Context, id uuid.UUID) (*AdminM
 	if err != nil {
 		return nil, err
 	}
-	if row.CancelsAt == nil {
-		if _, err := s.CancelMailbox(ctx, row.OrganizationID, row.ID); err != nil {
-			return nil, err
-		}
+	if _, err := s.cancelMailbox(ctx, row.OrganizationID, row.ID, true); err != nil {
+		return nil, err
 	}
 	return s.adminMailbox(ctx, a, row.OrganizationID, row.ID)
 }
@@ -624,6 +622,15 @@ func (s *Service) AdminCancelMailbox(ctx context.Context, id uuid.UUID) (*AdminM
 // AdminResumeMailbox undoes a pending cancellation.
 func (s *Service) AdminResumeMailbox(ctx context.Context, id uuid.UUID, authorizeBilling func(uuid.UUID) *errx.Error) (*AdminMailbox, error) {
 	a, row, err := s.adminMailboxRow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := s.lockMailboxAction(ctx, row.OrganizationID, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	row, err = s.mailbox(ctx, row.OrganizationID, row.ID)
 	if err != nil {
 		return nil, err
 	}

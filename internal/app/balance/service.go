@@ -69,15 +69,16 @@ type AuditLogger interface {
 }
 
 type Service struct {
-	credits   credits.CreditService
-	settings  repository.AISettingsRepository
-	charges   repository.SavedCardChargeRepository
-	subs      repository.SubscriptionRepository
-	card      Card
-	cache     *cache.Cache
-	publisher *pubsub.StreamingPublisher
-	notifier  Notifier
-	audit     AuditLogger
+	credits         credits.CreditService
+	settings        repository.AISettingsRepository
+	charges         repository.SavedCardChargeRepository
+	subs            repository.SubscriptionRepository
+	card            Card
+	cache           *cache.Cache
+	publisher       *pubsub.StreamingPublisher
+	notifier        Notifier
+	audit           AuditLogger
+	storeChargePaid func(context.Context, uuid.UUID, string)
 }
 
 // New builds the service. card nil (a process without Stripe, or billing
@@ -89,6 +90,11 @@ func New(cr credits.CreditService, settings repository.AISettingsRepository, cha
 
 // WireNotifier attaches the notifier once it exists (post-construction).
 func (s *Service) WireNotifier(n Notifier) { s.notifier = n }
+
+// WireStoreChargePaid attaches the store before the payment sweep or webhook server starts.
+func (s *Service) WireStoreChargePaid(fn func(context.Context, uuid.UUID, string)) {
+	s.storeChargePaid = fn
+}
 
 func monthStart(now time.Time) time.Time {
 	now = now.UTC()
@@ -488,6 +494,9 @@ func (s *Service) settle(ctx context.Context, c *models.SavedCardCharge, invoice
 	}
 	if !won {
 		return nil
+	}
+	if c.Kind == models.SavedCardStore && s.storeChargePaid != nil {
+		s.storeChargePaid(ctx, c.OrgID, c.ChargeKey)
 	}
 	_ = s.settings.RearmNotices(ctx, c.OrgID)
 	if c.Kind == models.SavedCardStore && s.notifier != nil {

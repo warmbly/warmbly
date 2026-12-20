@@ -328,6 +328,8 @@ WHERE i.organization_id = '<workspace-uuid>'
 ORDER BY i.created_at, r.line;
 ```
 
+Migration `000464` adds nullable billing fields without a backfill. The current and previous backend releases can run together. An older worker leaves early bills and paid mailbox resumes reserved for an upgraded worker. Allow those operations and any deferred social charges to finish before a planned rollback. Keep the migration in place. If every upgraded backend stops, the outstanding work waits until one returns. A mailbox that reaches its cancellation deadline during that time can end even if a card payment cleared. Check pending resumes before rolling back and restore an upgraded backend promptly if any remain.
+
 Migrations `000462` and `000463` build indexes concurrently on `tasks` and `warmup_tasks` for the hourly warmup safety check. Allow extra time and disk space on instances with a long send history. Writes can continue during indexing. The previous release can run with both indexes in place during a rollback.
 
 An interrupted concurrent build can leave an invalid index with the expected name. Before upgrading consumers, confirm that this query returns two rows with `indisvalid` set to true. If either index is missing or invalid, stop the rollout and investigate the migration logs. Do not force the migration version.

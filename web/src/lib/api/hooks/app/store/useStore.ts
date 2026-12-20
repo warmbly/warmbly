@@ -69,14 +69,20 @@ export const storeStatusQuery = queryOptions({
 });
 
 /** The store's switch, prices and the buyer's balance. A failed read leaves the store hidden. */
-export function useStoreStatus(enabled = true) {
-    return useQuery({ ...storeStatusQuery, enabled, retry: 1 });
+export function useStoreStatus(enabled = true, { showForecast = false } = {}) {
+    return useQuery({
+        ...storeStatusQuery,
+        enabled,
+        retry: 1,
+        refetchOnWindowFocus: showForecast ? "always" : undefined,
+        refetchInterval: (q) => showForecast && q.state.data?.metered && (q.state.data.next_bundle || q.state.data.next_bundle_unavailable) ? 60_000 : false,
+    });
 }
 
 /** True only once the instance has said the store is on, and never in a workspace a reseller manages (its customers buy there). */
-export function useStoreEnabled(enabled = true): { enabled: boolean; selling: boolean; status: StoreStatus | undefined } {
+export function useStoreEnabled(enabled = true, { showForecast = false } = {}): { enabled: boolean; selling: boolean; status: StoreStatus | undefined } {
     const managed = usePartnerManaged() !== null;
-    const q = useStoreStatus(enabled && !managed);
+    const q = useStoreStatus(enabled && !managed, { showForecast });
     const on = !managed && q.data?.enabled === true;
     return { enabled: on, selling: on && !storeSalesPaused(q.data), status: managed ? undefined : q.data };
 }

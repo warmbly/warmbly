@@ -9,6 +9,8 @@ import (
 
 // MailboxRenewalKeyPrefix identifies a monthly bundle debit in the credit ledger.
 const MailboxRenewalKeyPrefix = "store:mailboxes:"
+const EarlyMailboxRenewalPrefix = MailboxRenewalKeyPrefix + "early:"
+const MailboxResumePrefix = "store:month:resume:"
 
 // Store order statuses. "charging" is before GraphKit accepted the order.
 const (

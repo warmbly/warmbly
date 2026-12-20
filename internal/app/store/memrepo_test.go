@@ -23,6 +23,7 @@ import (
 // memRepo is an in-memory StoreRepository with the same organization scoping as the SQL.
 type memRepo struct {
 	mu        sync.Mutex
+	actions   sync.Map
 	accounts  map[uuid.UUID]*models.StoreAccount
 	quotes    map[uuid.UUID]*models.StoreQuote
 	orders    map[uuid.UUID]*models.StoreOrder
@@ -745,6 +746,32 @@ func (r *memRepo) SetMailboxNames(_ context.Context, orgID, id uuid.UUID, first,
 		m.FirstName, m.LastName = first, last
 	}
 	return nil
+}
+
+func (r *memRepo) LockMailboxAction(_ context.Context, orgID, id uuid.UUID, wait bool) (func(), error) {
+	v, _ := r.actions.LoadOrStore([2]uuid.UUID{orgID, id}, &sync.Mutex{})
+	lock := v.(*sync.Mutex)
+	if wait {
+		lock.Lock()
+	} else if !lock.TryLock() {
+		return nil, nil
+	}
+	return lock.Unlock, nil
+}
+
+func (r *memRepo) ReadyMailboxResumes(context.Context, int) ([]models.StoreMailbox, error) {
+	return nil, nil
+}
+
+func (r *memRepo) RecordPaidResume(_ context.Context, orgID, id uuid.UUID, key, status string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := r.mailbox(orgID, id)
+	if m == nil || m.PendingChargeKey == nil || *m.PendingChargeKey != key {
+		return false, nil
+	}
+	m.Status, m.CancelsAt, m.UnpaidCancel = status, nil, false
+	return true, nil
 }
 
 func (r *memRepo) SetMailboxCancel(_ context.Context, orgID, id uuid.UUID, status string, at *time.Time) error {
