@@ -214,6 +214,9 @@ Some things belong to an instance rather than to a workspace, so they are not ap
 | Plan offers | They are granted by one platform's operators. The destination's operators decide their own, and the archive does not carry them at all |
 | Worker assignment | The destination places mailboxes on its own workers |
 | Mailbox sync checkpoints | Replaying a checkpoint would make the destination skip everything that arrived between export and import, so it re-syncs from scratch |
+| Advisor limits | Temporary mailbox pauses and reductions reset on import. The destination evaluates its own delivery evidence. |
+| Agent permissions | Workspace policy, per-agent restrictions, budget reservations and operation receipts stay on the source. Review access on the destination before connecting agents. |
+| Inbox agent | Reply rules and authorization remain on the source. Drafts that travel lose any automatic send instruction and require review. |
 | Reply processing checkpoints | Claims that prevent a synchronized inbox message from being handled twice belong to the source process. They reset so the destination can safely classify its imported inbox state |
 | Pending warmup verification | Mail waiting for this instance's local or cloud warmup check is not exported. The destination re-syncs it from the provider and applies its own verification |
 | Raw warmup receipt provenance | `warmup_received` observations, first-folder/auth header provenance and provider thread handles are source-instance evidence and are explicitly excluded. Aggregated warmup placement history travels, but raw receipt provenance does not |

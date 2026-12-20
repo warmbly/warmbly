@@ -112,12 +112,12 @@ func NewAIDraftRepository(db *pgxpool.Pool) AIDraftRepository {
 
 const aiDraftCols = `id, organization_id, email_account_id, owner_user_id, thread_id, source_message_id,
 	contact_id, campaign_id, to_addr, subject, in_reply_to, body, intent_class, confidence, model, status,
-	created_at, updated_at`
+	created_at, updated_at, automatic_reply`
 
 func scanAIDraft(row pgx.Row, d *models.AIThreadDraft) error {
 	return row.Scan(&d.ID, &d.OrganizationID, &d.EmailAccountID, &d.OwnerUserID, &d.ThreadID, &d.SourceMessageID,
 		&d.ContactID, &d.CampaignID, &d.ToAddr, &d.Subject, &d.InReplyTo, &d.Body, &d.IntentClass, &d.Confidence,
-		&d.Model, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+		&d.Model, &d.Status, &d.CreatedAt, &d.UpdatedAt, &d.AutomaticReply)
 }
 
 // Recheck at insertion because someone may have replied while the model was running.
@@ -251,8 +251,8 @@ func (r *aiDraftRepository) CreateDraft(ctx context.Context, d *models.AIThreadD
 		INSERT INTO ai_thread_drafts
 			(id, organization_id, email_account_id, owner_user_id, thread_id, source_message_id,
 			 contact_id, campaign_id, to_addr, subject, in_reply_to, body, intent_class, confidence, model, status,
-			 created_at, updated_at)
-		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17
+			 created_at, updated_at, automatic_reply)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18
 		WHERE `+currentDraftSource("$2", "$5", "$6")+`
 		  AND NOT EXISTS (
 			SELECT 1 FROM inbox_tag_results t JOIN unibox_emails m ON m.message_id = t.message_id
@@ -261,7 +261,7 @@ func (r *aiDraftRepository) CreateDraft(ctx context.Context, d *models.AIThreadD
 		  )`,
 		d.ID, d.OrganizationID, d.EmailAccountID, d.OwnerUserID, d.ThreadID, d.SourceMessageID,
 		d.ContactID, d.CampaignID, d.ToAddr, d.Subject, d.InReplyTo, d.Body, d.IntentClass, d.Confidence, d.Model, d.Status,
-		now)
+		now, d.AutomaticReply)
 	if isUniqueViolation(err) {
 		return ErrDraftExists
 	}
@@ -330,7 +330,7 @@ func (r *aiDraftRepository) CountPendingDrafts(ctx context.Context, orgID uuid.U
 
 func (r *aiDraftRepository) SetDraftStatus(ctx context.Context, orgID, id uuid.UUID, status string) (bool, error) {
 	tag, err := r.db.Exec(ctx, `
-		UPDATE ai_thread_drafts SET status = $3, updated_at = NOW()
+		UPDATE ai_thread_drafts SET status = $3, automatic_reply = '', updated_at = NOW()
 		WHERE id = $1 AND organization_id = $2 AND status = 'pending'`, id, orgID, status)
 	if err != nil {
 		return false, err
@@ -346,7 +346,7 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 	var d models.AIThreadDraft
 	// One statement: it waits on an upsert holding the row and returns the version it claimed.
 	err := scanAIDraft(r.db.QueryRow(ctx, `
-		UPDATE ai_thread_drafts d SET status = 'approved', updated_at = NOW()
+		UPDATE ai_thread_drafts d SET status = 'approved', automatic_reply = '', updated_at = NOW()
 		WHERE d.id = $1 AND d.organization_id = $2 AND d.status = 'pending'
 		  AND (NOT $3::boolean OR (d.email_account_id = ANY($4::uuid[]) AND d.thread_id <> '' AND (
 			SELECT bool_and(m.email_id = ANY($4)) FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
@@ -387,7 +387,7 @@ func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, org
 	}
 	var d models.AIThreadDraft
 	if err := scanAIDraft(tx.QueryRow(ctx, `
-		UPDATE ai_thread_drafts SET status = $3, updated_at = NOW()
+		UPDATE ai_thread_drafts SET status = $3, automatic_reply = '', updated_at = NOW()
 		WHERE id = $1 AND organization_id = $2 AND status = 'pending'
 		RETURNING `+aiDraftCols, cur.ID, orgID, status), &d); err != nil {
 		return nil, err
@@ -432,7 +432,7 @@ func (r *aiDraftRepository) RecoverFailedApproval(ctx context.Context, orgID, id
 				AND t.message_id <> '' AND t.status = 'complete'
 			WHERE d.organization_id = $1 AND d.id = $2
 		), recovered AS (
-			UPDATE ai_thread_drafts d SET updated_at = NOW(),
+			UPDATE ai_thread_drafts d SET automatic_reply = '', updated_at = NOW(),
 				status = CASE WHEN x.draft_skip_reason IS NULL AND NOT x.superseded THEN 'pending' ELSE 'discarded' END
 			FROM decision x
 			WHERE d.id = x.id AND d.organization_id = $1 AND d.status = 'approved'
@@ -541,7 +541,7 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		if !retarget {
 			if err := scanAIDraft(tx.QueryRow(ctx, `
 				UPDATE ai_thread_drafts
-				SET body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, updated_at = NOW()
+				SET automatic_reply = '', body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, updated_at = NOW()
 				WHERE id = $1 AND organization_id = $6 AND status = 'pending'
 				RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence, orgID, subject), &d); err != nil {
 				return nil, false, err
@@ -557,7 +557,7 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		}
 		if err := scanAIDraft(tx.QueryRow(ctx, `
 			UPDATE ai_thread_drafts
-			SET id = gen_random_uuid(), body = $2, model = $3, intent_class = $4, confidence = $5,
+			SET automatic_reply = '', id = gen_random_uuid(), body = $2, model = $3, intent_class = $4, confidence = $5,
 			    source_message_id = $6, to_addr = $7, subject = $8, in_reply_to = $9,
 			    contact_id = $10, campaign_id = $11, email_account_id = $12, owner_user_id = $13, updated_at = NOW()
 			WHERE id = $1 AND organization_id = $14 AND status = 'pending'

@@ -198,6 +198,8 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 | `description` | string | no | Free-text description. |
 | `stop_on_reply` | boolean | no | Stop sending to a contact once they reply. |
 | `stop_on_meeting` | boolean | no | Stop sending to a contact once they book a meeting linked to them, whether or not they replied. Default `true`. See [stop on meeting booked](../../guides/sequences.mdx#stop-on-meeting-booked). |
+| `exclude_contacted` | boolean | no | Skip contacts reached or reserved in another campaign in this workspace. Defaults to `false`. |
+| `max_per_company` | integer (0-10000) | no | Cap distinct people reached per company across this workspace's campaign email and social history. Defaults to `0` (off). Set `1` for one person per company. See [matching rules](../../guides/campaigns.mdx#avoid-duplicate-outreach). |
 | `stop_on_company_reply` | boolean | no | Also stop a lead when someone else on its email domain sends a new email to a mailbox that wrote to the lead. Personal mail domains such as gmail.com never count, and automatic replies never stop anyone. Default `false`. See [stop when anyone at the company replies](../../guides/sequences.mdx#stop-when-anyone-at-the-company-replies). |
 | `open_tracking` | boolean | no | Insert the open pixel. |
 | `link_tracking` | boolean | no | Rewrite links through the tracking ticket service. Each link gets its own ticket, so clicks are attributed per link. |
@@ -237,7 +239,8 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 | `continuous` | boolean | no | Keep running for new leads: out of leads, the campaign stays `active` and waits instead of finishing. Linking a segment, a form or an automation that enrols leads turns it on, and so does starting a campaign whose every lead has finished. Default `false`. |
 | `tracking_domain` | string | no | Campaign-scoped tracking domain (honored only once verified). |
 | `steps` | object[] | no | Initial sequence steps in order (see create sequence input below). They are connected in order: each step routes unconditionally to the next, waiting that step's `wait_after` days. The first step's `wait_after` defaults to `0`, follow-ups to `3`. A step given no `subject`, or the same one as the conversation so far, defaults to `thread_reply: true` and is sent as a reply carrying that conversation's subject; a step with a subject of its own defaults to `false` and opens a new conversation. Set `thread_reply` explicitly to override either. |
-| `variants` | object[] | no | A/B variants for the first step (same shape as create A/B variant). A step or variant whose copy would not render as written refuses the whole request with `invalid_template`, naming it, and creates nothing. |
+| `variants` | object[] | no | Legacy campaign-wide variants. For a split on one email, use the nested field below. A step or variant whose copy would not render as written refuses the whole request with `invalid_template`, naming it, and creates nothing. |
+| `steps[].variants` | object[] | no | Step-level A/B variants, stored with that step. Supply a unique name per step and a relative weight from 1 to 100. Use the create A/B variant fields without `step_id`. One optional `is_control` row sets the original’s weight (default 100). A plain-text replacement without HTML gets matching HTML. |
 | `advanced_overrides` | object | no | Advanced outreach overrides, see [advanced settings](#get-advanced-settings). |
 
 `schedule_windows` may also be supplied as a 7-element array (indexed by `time.Weekday`, Sunday = 0) of `{start, end}` minute intervals. When non-empty it supersedes `days`/`start_time`/`end_time`.
@@ -246,6 +249,9 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 {
   "name": "Q3 outbound",
   "description": "Founders in fintech",
+  "max_per_company": 1,
+  "exclude_contacted": true,
+  "timezone_mode": "recipient",
   "stop_on_reply": true,
   "open_tracking": true,
   "link_tracking": true,
@@ -296,7 +302,7 @@ Patch any subset of campaign fields. Omitted fields are left unchanged. The expl
 
 ### Request body
 
-Every field is optional. Scalar fields use nullable pointers, so any field you send is applied. `timezone` accepts `""` to make the campaign follow the workspace timezone. `start_date` and `end_date` additionally accept an explicit `null` to clear the stored date: a null `start_date` means "start now" and a null `end_date` means "run open-ended". Changing any schedule field (`start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `entry_delay_minutes`) on an active campaign reschedules its next send immediately, so clearing a future start date or shortening the entry delay takes effect right away. Notable fields: `name`, `description`, `status`, `stop_on_reply`, `stop_on_meeting`, `stop_on_company_reply`, `open_tracking`, `link_tracking`, `text_only`, `daily_limit`, `unsubscribe_header`, `risky_emails`, `cc`, `bcc`, `start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `email_tags`, `folders`, `contact_order_by`, `contact_order_dir`, `contact_order_field`, `sender_strategy`, `rotation_mode`, `follow_up_sender`, `ramp_enabled`, `ramp_start`, `ramp_increment`, `ramp_ceiling`, `warmup_graduation`, `esp_match_mode`, `max_new_leads_per_day`, `prioritize_new_leads`, `entry_delay_minutes`, `continuous`, `tracking_domain`, `utm_tracking`, `utm_source`, `utm_medium`, `utm_campaign`.
+Every field is optional. Scalar fields use nullable pointers, so any field you send is applied. `timezone` accepts `""` to make the campaign follow the workspace timezone. `start_date` and `end_date` additionally accept an explicit `null` to clear the stored date: a null `start_date` means "start now" and a null `end_date` means "run open-ended". Changing any schedule field (`start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `entry_delay_minutes`) on an active campaign reschedules its next send immediately, so clearing a future start date or shortening the entry delay takes effect right away. Notable fields: `name`, `description`, `status`, `stop_on_reply`, `stop_on_meeting`, `stop_on_company_reply`, `exclude_contacted`, `max_per_company`, `open_tracking`, `link_tracking`, `text_only`, `daily_limit`, `unsubscribe_header`, `risky_emails`, `cc`, `bcc`, `start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `email_tags`, `folders`, `contact_order_by`, `contact_order_dir`, `contact_order_field`, `sender_strategy`, `rotation_mode`, `follow_up_sender`, `ramp_enabled`, `ramp_start`, `ramp_increment`, `ramp_ceiling`, `warmup_graduation`, `esp_match_mode`, `max_new_leads_per_day`, `prioritize_new_leads`, `entry_delay_minutes`, `continuous`, `tracking_domain`, `utm_tracking`, `utm_source`, `utm_medium`, `utm_campaign`.
 
 `entry_delay_minutes` is anchored on when each contact entered the campaign, not on when the campaign started, so a contact enrolled by a linked segment next week waits the same amount from their own arrival. Leads that were in the campaign before the field existed count from the campaign's `created_at`, so turning a delay on never re-delays leads that have been enrolled for weeks.
 
@@ -1884,6 +1890,7 @@ Render subject and body templates for a contact exactly as the send path would, 
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `saved_copy` | boolean | no | Use the saved email step with the contact’s override or deterministic A/B arm. Requires `campaign_id`, `step_id` and `contact_id`, without sample overrides. The response includes `saved_copy`, applicable `variant_id` and any `missing` standard fields. Unassigned legacy campaign-level variants keep the base copy until assignment. |
 | `subject` | string | no | Subject template. |
 | `body_html` | string | no | HTML body template. |
 | `body_plain` | string | no | Plain-text body template. |
@@ -1907,7 +1914,7 @@ Render subject and body templates for a contact exactly as the send path would, 
 
 A `TemplatePreview` object. `errors` lists template parse errors that would block sending, `unresolved` lists literal tokens left after render. `from` is present when `account_id` was given, `attachments` when `campaign_id` was given and there are files on the send (the campaign-wide ones plus `step_id`'s own). All four are omitted when empty.
 
-The body's [AI blocks](../../guides/ai-variables.mdx) are never generated here. Each is replaced by a `<span data-ai-pending="ID" data-ai-name="Name">` marker, or, when `contact_id` is a lead of `campaign_id` and `step_id` is given, by the copy already written for that lead in `<span data-ai-block="ID">`; in `subject` and `body_plain` the written text or `[AI: Name]` stands in. `ai_blocks` lists each block as `{ "id", "name", "written" }`. `lead` is `true` when `step_id` is given and the contact is a lead of `campaign_id` (without `step_id` it is omitted even for a lead), and `personalized` is `true` when that lead has their own copy of the step, which they get instead of the copy previewed. The three are omitted when empty or false.
+The body's [AI blocks](../../guides/ai-variables.mdx) are never generated here. Each is replaced by a `<span data-ai-pending="ID" data-ai-name="Name">` marker, or, when `contact_id` is a lead of `campaign_id` and `step_id` is given, by the copy already written for that lead in `<span data-ai-block="ID">`; in `subject` and `body_plain` the written text or `[AI: Name]` stands in. `ai_blocks` lists each block as `{ "id", "name", "written" }`. `lead` is `true` when `step_id` is given and the contact is a lead of `campaign_id` (without `step_id` it is omitted even for a lead), and `personalized` is `true` when that lead has their own copy of the step, which they receive instead of the supplied templates. With `saved_copy: true`, the preview already includes this edit and reuses a recorded conversation subject for a threaded reply. The three are omitted when empty or false.
 
 ```json
 {

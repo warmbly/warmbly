@@ -1,17 +1,36 @@
 ---
 title: AI skills
-description: Teach your AI features how your team works by writing reusable playbooks Remie, research, and reply drafts follow.
+description: Customize the playbooks Remie and connected agents use for outreach, inbox replies, deliverability and more.
 ---
 
-AI skills are short playbooks you write once and your AI features reuse everywhere. A skill captures how your team actually works: how you qualify a lead, handle a common objection, or run a first call. Remie, contact research, and reply drafts all read your enabled skills, so their output follows your process instead of a generic default.
+Open **Settings → AI skills** to see what your agents know about your team's process. You need **Manage settings** to edit these shared playbooks.
 
-Skills live under **Settings, AI skills** and require the **Manage settings** permission.
+## Built-in playbooks
 
-## How skills are used
+Every workspace starts with eight enabled skills. Search by name or description to find the one you need.
 
-Every skill has a short **name**, a one-line **description**, and a **playbook** (the full instructions, written in plain markdown).
+| Skill | When to use it |
+| --- | --- |
+| `warmbly-outreach` | Select an audience, check senders, preview copy and launch a campaign. |
+| `warmbly-copywriting` | Personalize a message with [contact fields, functions and spintax](./expressions.mdx). |
+| `warmbly-deliverability` | Investigate bounces, complaints and placement. |
+| `warmbly-warmup` | Prepare mailboxes and check their sending capacity. |
+| `warmbly-inbox` | Handle replies, opt-outs, follow-ups and booking requests. |
+| `warmbly-infrastructure` | Check inventory, DNS, quotes and recurring costs. |
+| `warmbly-optimization` | Compare campaign results and adjust sending. |
+| `warmbly-graphkit` | Coordinate email and LinkedIn activity with a connected GraphKit workspace. |
 
-When an AI feature runs, it is shown the name and description of each enabled skill. When one is relevant to what it is doing, it loads the full playbook and follows it. This keeps prompts short while still giving the AI access to everything you have written down. A skill you switch off is hidden from the AI entirely.
+Open a built-in skill, edit its description or instructions and choose **Save**. Warmbly saves a copy for your workspace under the same name. To compare it with the original, open **View original instructions**. **Restore default** deletes your copy and enables the current built-in version.
+
+Switch a skill off to hide it from new agent lookups. A disabled workspace copy also hides the built-in version. Keep in mind that an agent may already have read the instructions in an open conversation.
+
+Choose **New skill** for a separate playbook. Names are case-insensitive. Each playbook can contain up to 32,768 bytes of Markdown. Workspace copies and custom skills travel with your [workspace export](./workspace-export-import.mdx).
+
+## How agents use skills
+
+Remie and connected agents can discover enabled skills by name and description. The agent loads the full instructions when a skill applies. A playbook cannot grant a permission, raise a budget or bypass a review requirement.
+
+With an authorized [MCP connection](../api/mcp.mdx), call `load_skill` with `{}` to list the enabled playbooks, then pass `{"name":"warmbly-outreach"}` to read the workspace's current outreach instructions. An unknown or disabled name returns the enabled list with an error message.
 
 ## Writing a good skill
 
@@ -52,8 +71,6 @@ Description: How to ask for and frame a first call.
 
 ## Where skills apply
 
-- **Remie**: follows relevant skills when it drafts, plans, or answers.
-- **Contact research**: uses skills to judge what is worth surfacing about a contact.
-- **Reply drafts**: writes replies that follow your playbooks.
-
-Because skills are shared across your workspace, one person can capture how the team works and everyone's AI output improves at once.
+- **Remie and connected agents** can load the relevant instructions before planning or acting.
+- **Contact research** uses skills to decide what to surface about a contact.
+- **Reply drafts** use your team's instructions for tone, objections and next steps.

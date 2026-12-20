@@ -12,7 +12,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { BracesIcon, GitBranchIcon, FunctionSquareIcon, ClipboardListIcon, LinkIcon } from "lucide-react";
 import useCustomFieldKeys from "@/lib/api/hooks/app/contacts/useCustomFieldKeys";
 import { useForms } from "@/lib/api/hooks/app/forms";
-import { STANDARD_VARS, SENDER_VARS, VARIABLES, LINK_VARS, buildToken, cleanFieldName, isStandardKey } from "@/lib/templateVars";
+import { STANDARD_VARS, SENDER_VARS, VARIABLES, LINK_VARS, campaignField, buildToken, cleanFieldName, isStandardKey } from "@/lib/templateVars";
 import { useAnchoredFloating, caretReference } from "@/hooks/useAnchoredFloating";
 
 type Group = "Fields" | "Sender" | "Links" | "Forms" | "Logic" | "Functions";
@@ -45,6 +45,41 @@ const GROUP_ICON: Record<Group, typeof BracesIcon> = {
 // The fixed Logic + Functions helpers. Function snippets carry a representative
 // field the user can edit; `default` stays a chip because the variable chip
 // already models a fallback.
+const CAMPAIGN_HELPERS: Item[] = [
+    {
+        id: "spin",
+        group: "Functions",
+        label: "Choose a greeting",
+        hint: "{{spin:…}}",
+        search: "spin spintax alternatives variation choose greeting",
+        insert: { type: "text", text: "{{spin:Hi|Hey|Hello}}" },
+    },
+    {
+        id: "weighted",
+        group: "Functions",
+        label: "Weighted options",
+        hint: "[3] / [1]",
+        search: "spin weighted choice options",
+        insert: { type: "text", text: "{{spin:[3]Hi|[1]Hello}}" },
+    },
+    {
+        id: "expression",
+        group: "Logic",
+        label: "CEL expression",
+        hint: "{{= … }}",
+        search: "cel expression formula condition",
+        insert: { type: "text", text: "{{= first(contact.fullName) }}" },
+    },
+    {
+        id: "snippet",
+        group: "Functions",
+        label: "Reusable snippet",
+        hint: "{{use:…}}",
+        search: "snippet reusable copy use",
+        insert: { type: "text", text: "{{snippet:hello}}Hello {{contact.firstName|there}}{{/snippet}}{{use:hello}}" },
+    },
+];
+
 const HELPERS: Item[] = [
     {
         id: "if",
@@ -118,14 +153,17 @@ export default function EditorSuggest({
     const [active, setActive] = React.useState(0);
 
     const candidates = React.useMemo<Item[]>(() => {
+        const campaign = variables.includes(SENDER_VARS[0].token);
+        const fieldToken = (v: { key: string; token: string }) => campaign && v.key !== "UnsubscribeLink" ? buildToken(campaignField(v.key)) : v.token;
+        const customToken = (key: string) => buildToken(campaign && /^[a-zA-Z0-9_]+$/.test(key) ? "contact.custom." + key : key);
         const fields: Item[] = [
             ...STANDARD_VARS.map((v) => ({
                 id: `f:${v.key}`,
                 group: "Fields" as const,
                 label: v.label,
-                hint: v.token,
-                search: `${v.key} ${v.label}`.toLowerCase(),
-                insert: { type: "chip" as const, token: v.token },
+                hint: fieldToken(v),
+                search: `${v.key} ${v.label} ${fieldToken(v)}`.toLowerCase(),
+                insert: { type: "chip" as const, token: fieldToken(v) },
             })),
             ...customKeys
                 .filter((k) => !isStandardKey(k))
@@ -133,18 +171,18 @@ export default function EditorSuggest({
                     id: `f:${k}`,
                     group: "Fields" as const,
                     label: k,
-                    hint: buildToken(k),
-                    search: `${cleanFieldName(k)} ${k}`.toLowerCase(),
-                    insert: { type: "chip" as const, token: buildToken(k) },
+                    hint: customToken(k),
+                    search: `${cleanFieldName(k)} ${k} ${customToken(k)}`.toLowerCase(),
+                    insert: { type: "chip" as const, token: customToken(k) },
                 })),
         ];
         const senderFields: Item[] = SENDER_VARS.filter((v) => variables.includes(v.token)).map((v) => ({
             id: `s:${v.key}`,
             group: "Sender",
             label: v.label,
-            hint: v.token,
-            search: `${v.key} ${v.label}`.toLowerCase(),
-            insert: { type: "chip", token: v.token },
+            hint: fieldToken(v),
+            search: `${v.key} ${v.label} ${fieldToken(v)}`.toLowerCase(),
+            insert: { type: "chip", token: fieldToken(v) },
         }));
         // Published forms only: an unpublished form's link resolves to nothing
         // at send time, so it is never offered. No forms, no group.
@@ -162,11 +200,11 @@ export default function EditorSuggest({
             id: `l:${v.key}`,
             group: "Links" as const,
             label: v.label,
-            hint: v.token,
+            hint: fieldToken(v),
             search: `${v.key} ${v.label} unsubscribe opt out`.toLowerCase(),
-            insert: { type: "chip" as const, token: v.token },
+            insert: { type: "chip" as const, token: fieldToken(v) },
         }));
-        return [...fields, ...senderFields, ...linkItems, ...formLinks, ...HELPERS];
+        return [...fields, ...senderFields, ...linkItems, ...formLinks, ...(campaign ? CAMPAIGN_HELPERS : []), ...HELPERS];
     }, [customKeys, forms, links, variables]);
 
     const items = React.useMemo<Item[]>(() => {

@@ -2149,6 +2149,8 @@ func Run(
 				ai.POST("/sessions/:id/approve", useAI, h.AgentApprove)
 
 				// Workspace "always allow" tool policies, listed and revoked by settings managers.
+				ai.GET("/autonomy", m.RequirePermission(models.PermManageSettings), h.AgentAutonomy)
+				ai.PUT("/autonomy", m.RequirePermission(models.PermManageSettings), h.SaveAgentAutonomy)
 				ai.GET("/tool-policies", m.RequirePermission(models.PermManageSettings), h.ListAIToolPolicies)
 				ai.DELETE("/tool-policies/:tool", m.RequirePermission(models.PermManageSettings), h.RevokeAIToolPolicy)
 

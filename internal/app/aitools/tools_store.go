@@ -154,7 +154,7 @@ func RegisterStoreTools(r *Registry, s StoreTools, auditSvc audit.AuditService) 
 	write(Tool{
 		Name: "place_store_order",
 		Description: "Buy what a quote holds, charged to the workspace balance (the saved card tops up any shortfall). " +
-			"expected_due_now_micros must be the total the person agreed to; if the price moved, nothing is charged and the new total comes back to confirm again. Requires user approval.",
+			"expected_due_now_micros must be the total the person agreed to; if the price moved, nothing is charged and the new total comes back to confirm again. Check agent permissions and spending headroom before ordering.",
 		InputSchema: objectSchema(map[string]any{
 			"quote_id":                strProp("The id from create_store_quote."),
 			"expected_due_now_micros": intProp("The quote's due_now_micros the person agreed to."),

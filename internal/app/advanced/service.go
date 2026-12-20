@@ -101,6 +101,7 @@ type Service interface {
 
 	ProcessIncomingReply(ctx context.Context, emailAccountID uuid.UUID, msg *models.EmailMessageStoreData) *errx.Error
 	GetABWinnerAnalysis(ctx context.Context, organizationID, campaignID uuid.UUID) (*models.ABWinnerAnalysis, *errx.Error)
+	OptimizeCampaign(ctx context.Context, orgID, campaignID uuid.UUID, stepID *uuid.UUID, apply bool) ([]models.ABStepDecision, *errx.Error)
 	// PromoteStepWinners applies auto_promote_winner to every running step split; returns how many it promoted.
 	PromoteStepWinners(ctx context.Context) (int, *errx.Error)
 

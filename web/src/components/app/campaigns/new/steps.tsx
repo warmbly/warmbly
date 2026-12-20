@@ -47,6 +47,7 @@ import {
     type StepKey,
 } from "./draft";
 import { ChoiceCard, SectionLabel, SendingWindowFields, StepIntro, SwitchRow, TimezoneField, type Patch } from "./fields";
+import OutreachLimits from "../OutreachLimits";
 import EstimateTimeline from "./EstimateTimeline";
 import { BottleneckNote, FinishSooner, MailboxMix, SenderList, WarmupNote } from "./EstimateInsights";
 import { estimateHeadline, paceLabel, rampStart } from "./estimateText";
@@ -220,6 +221,12 @@ export function LeadsStep({
                     )}
                 </p>
             )}
+            <div className="mt-5 border-t border-slate-200 pt-5">
+                <OutreachLimits maxPerCompany={draft.maxPerCompany} excludeContacted={draft.excludeContacted} onChange={patch} />
+                {(draft.maxPerCompany > 0 || draft.excludeContacted) && (
+                    <p className="mt-3 text-xs text-slate-500">The plan counts all selected leads. Warmbly checks these limits again before each send.</p>
+                )}
+            </div>
         </div>
     );
 }
@@ -708,6 +715,10 @@ export function ReviewStep({
     const totalDays = written.slice(1).reduce((n, x) => n + Math.max(0, x.wait_after), 0);
     const start = e ? rampStart(e) : null;
 
+    const leadRules = [
+        draft.excludeContacted && "Skip leads contacted by other campaigns",
+        draft.maxPerCompany > 0 && `Up to ${draft.maxPerCompany} per company`,
+    ].filter(Boolean).join(" · ");
     const rows: { key: StepKey; icon: typeof UsersIcon; title: string; value: string; warn?: boolean }[] = [
         {
             key: "leads",
@@ -734,7 +745,7 @@ export function ReviewStep({
             key: "schedule",
             icon: CalendarClockIcon,
             title: "Schedule",
-            value: `${at ? `Starts ${fmtDateTime(at)}` : "Starts at launch"} · ${customWindows ? "Its own window each day" : `${daysLabel(draft.days)}, ${fmt12(draft.startTime)} to ${fmt12(draft.endTime)}`} · ${tzLabel}`,
+            value: `${at ? `Starts ${fmtDateTime(at)}` : "Starts at launch"} · ${customWindows ? "Its own window each day" : `${daysLabel(draft.days)}, ${fmt12(draft.startTime)} to ${fmt12(draft.endTime)}`} · ${draft.recipientTime ? `Lead local time, fallback ${tzLabel}` : tzLabel}`,
         },
         {
             key: "schedule",
@@ -748,6 +759,8 @@ export function ReviewStep({
             warn: !!e && (e.mailboxes === 0 || e.held > 0),
         },
     ];
+
+    if (leadRules) rows[0].value += ` · ${leadRules}`;
 
     return (
         <div className="max-w-[720px]">

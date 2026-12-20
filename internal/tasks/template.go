@@ -30,8 +30,18 @@ type Conversation struct {
 
 // TemplateContext holds typed per-send values, separate from contact fields.
 type TemplateContext struct {
-	Sender          TemplateSender
-	UnsubscribeLink string
+	Sender             TemplateSender
+	UnsubscribeLink    string
+	campaignID, stepID uuid.UUID
+	part               string
+	problems           *[]string
+}
+
+func (c TemplateContext) issue(reason string) string {
+	if c.problems != nil {
+		*c.problems = append(*c.problems, c.part+": "+reason)
+	}
+	return ""
 }
 
 // templateAction matches a single {{ ... }} action (no nested braces).
@@ -108,6 +118,9 @@ func RenderTemplateWith(tmpl string, contact models.Contact, context TemplateCon
 	}
 
 	data := buildTemplateData(contact, context)
+	if plan, err := tmplvars.CompileCopy(tmpl); err != nil || plan != nil {
+		return context.renderCopy(tmpl, contact, data, plan, err, false)
+	}
 	t := compiledTemplate(tmpl)
 	if t == nil {
 		return fallbackRenderTemplate(tmpl, data)
@@ -128,12 +141,38 @@ func RenderHTMLTemplateWith(tmpl string, contact models.Contact, context Templat
 		return tmpl
 	}
 	data := buildTemplateData(contact, context)
+	if plan, err := tmplvars.CompileCopy(tmpl); err != nil || plan != nil {
+		return context.renderCopy(tmpl, contact, data, plan, err, true)
+	}
 	if body := compiledHTMLTemplate(tmpl); body != nil {
 		if out, err := tmplfuncs.Execute(body.t, data); err == nil {
 			return body.restore(out)
 		}
 	}
 	return fallbackRenderHTML(tmpl, data)
+}
+
+// Never fall back to printing individual actions after a failed expression.
+func (c TemplateContext) renderCopy(src string, contact models.Contact, data map[string]any, plan *tmplvars.Copy, err error, html bool) string {
+	if err != nil {
+		return c.issue(err.Error())
+	}
+	rng := spintaxRand(c.campaignID, contact.ID, c.stepID, c.part)
+	if err := plan.Bind(data, contact.CustomFields, contact.ID.String(), c.campaignID.String(), c.stepID.String(), rng.Intn); err != nil {
+		return c.issue(err.Error())
+	}
+	if html {
+		if t := compiledHTMLTemplate(src); t != nil {
+			if rendered, err := tmplfuncs.Execute(t.t, data); err == nil {
+				return t.restore(rendered)
+			}
+		}
+	} else if t := compiledTemplate(src); t != nil {
+		if rendered, err := tmplfuncs.Execute(t, data); err == nil {
+			return strings.ReplaceAll(rendered, "<no value>", "")
+		}
+	}
+	return c.issue("Could not render this template for the selected contact.")
 }
 
 // Recover standalone actions with the same engine, leaving broken control
@@ -220,11 +259,9 @@ func PreviewTemplates(subject, bodyHTML, bodyPlain string, contact models.Contac
 
 // previewTemplatesWith renders with the same sender context as a real send.
 func previewTemplatesWith(subject, bodyHTML, bodyPlain string, contact models.Contact, context TemplateContext) TemplatePreview {
-	p := TemplatePreview{
-		Subject:   expandSpintax(RenderTemplateWith(subject, contact, context)),
-		BodyHTML:  expandSpintax(RenderHTMLTemplateWith(bodyHTML, contact, context)),
-		BodyPlain: expandSpintax(RenderTemplateWith(bodyPlain, contact, context)),
-	}
+	var p TemplatePreview
+	context.problems = &p.Errors
+	p.Subject, p.BodyHTML, p.BodyPlain = renderLeadCopy(context.campaignID, context.stepID, contact, context, subject, bodyHTML, bodyPlain)
 	for _, f := range []struct{ name, raw string }{{"subject", subject}, {"body", bodyHTML}, {"plain text", bodyPlain}} {
 		if err := TemplateError(f.raw); err != nil {
 			p.Errors = append(p.Errors, f.name+": "+err.Error())
