@@ -147,6 +147,7 @@ export function PopoverMenuContent({
     className,
     minWidth = 200,
     matchTriggerWidth = false,
+    siblingRef,
     role = "menu",
     "aria-label": ariaLabel,
 }: {
@@ -155,6 +156,8 @@ export function PopoverMenuContent({
     minWidth?: number;
     /** Pin the panel to the trigger's measured width (for full-width selects). */
     matchTriggerWidth?: boolean;
+    /** A control beside the trigger that handles its own dismissal, such as a filter's remove button. */
+    siblingRef?: React.RefObject<HTMLElement | null>;
     role?: "menu" | "dialog";
     "aria-label"?: string;
 }) {
@@ -226,7 +229,7 @@ export function PopoverMenuContent({
     }, [open, side, align, sideOffset, triggerRef, anchorPoint, setOpen]);
 
     // A press outside, Escape (innermost first), or another menu opening closes it.
-    useClickOutside(open, () => setOpen(false), [triggerRef, ref]);
+    useClickOutside(open, () => setOpen(false), siblingRef ? [triggerRef, ref, siblingRef] : [triggerRef, ref]);
 
     // Keyboard: focus lands on the panel (never over an autofocused input), and
     // closing hands it back to whatever held it before, if it is still there.

@@ -83,7 +83,7 @@ test("exclude custom field values while filtering contacts", async ({ page, proo
   }
 });
 
-test("correct a custom field before saving a segment", async ({ page, proof }) => {
+test("correct a custom field before saving a segment", async ({ page, context, proof }) => {
   // Hide suggestions to show free entry. Search and segment previews use the seeded contacts.
   await page.route("**/v1/contacts/custom-fields", async (route) => {
     const response = await route.fetch();
@@ -118,7 +118,16 @@ test("correct a custom field before saving a segment", async ({ page, proof }) =
   await expect(page.getByText("Correct the field name or remove this filter to save the segment.")).toBeVisible();
   await proof.shot("segment-field-error", { caption: "Save as segment returns to the invalid field and keeps the condition and value." });
 
-  await field.fill("title");
+  try {
+    await context.setOffline(true);
+    await field.fill("title");
+    const filter = page.getByRole("dialog", { name: "title filter" });
+    await expect(filter.getByText("Waiting for connection…", { exact: true })).toBeVisible();
+    await expect(page.getByText("0 contacts", { exact: true })).toHaveCount(0);
+    await proof.shot("segment-field-waiting", { caption: "While offline, the corrected rule waits for a connection before reporting a count." });
+  } finally {
+    await context.setOffline(false);
+  }
   await expect(page.getByText("22 matches", { exact: true })).toBeVisible();
   await button("Done").click();
   await expect(field).toBeHidden();

@@ -31,7 +31,7 @@ import type { LeadEngagement, LeadStatus, VerificationStatus } from "@/lib/api/m
 import type { MailHost } from "@/lib/api/models/app/emails/MailboxImport";
 import { MAIL_HOST_LABELS } from "@/lib/mailHost";
 import { cn } from "@/lib/utils";
-import { CUSTOM_KEY_RULES, isValidCustomKey } from "../importShared";
+import { CUSTOM_KEY_RULES, isValidCustomKey, normalizeCustomKey } from "../importShared";
 import { countActiveFilters, isCompleteCustomFilter } from "./helpers";
 
 type Setter = React.Dispatch<React.SetStateAction<SearchContacts>>;
@@ -103,6 +103,7 @@ export default function FilterBar({
     hideSegments,
     resetToken,
     total,
+    waiting,
     loading,
     error,
     onSaveAsSegment,
@@ -115,7 +116,8 @@ export default function FilterBar({
     hideSegments?: boolean;
     // Bumped when the parent clears the filters, so blank extra pills go too.
     resetToken?: number;
-    total: number;
+    total?: number;
+    waiting?: boolean;
     loading?: boolean;
     error?: boolean;
     onSaveAsSegment?: () => void;
@@ -186,8 +188,8 @@ export default function FilterBar({
     const setCustom = React.useCallback((source: SearchContactsFilter, next: SearchContactsFilter) => {
         setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.map((f) => (f === source ? next : f)) }));
     }, [setFilters]);
-    function removeCustom(i: number) {
-        setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.filter((_, j) => j !== i) }));
+    function removeCustom(source: SearchContactsFilter) {
+        setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.filter((f) => f !== source) }));
         setOpenKey(null);
         // Let the popover finish restoring focus on Escape before focusing the surviving button.
         queueMicrotask(() => document.getElementById(addFilterId)?.focus({ preventScroll: true }));
@@ -212,6 +214,8 @@ export default function FilterBar({
     }, [resetToken, setExtras]);
 
     const active = countActiveFilters(filters, campaignCtx);
+    const resultStatus = waiting ? "Waiting for connection…" : loading ? "Updating…" : error ? "Results unavailable" : undefined;
+    const matches = resultStatus ?? (total === undefined ? "Count unavailable" : `${total.toLocaleString()} ${total === 1 ? "match" : "matches"}`);
     function clearAll() {
         setExtras([]);
         setOpenKey(null);
@@ -304,10 +308,8 @@ export default function FilterBar({
                     loadingKeys={customKeys.isPending}
                     supported={filterTypes.data}
                     onChange={setCustom}
-                    onRemove={() => removeCustom(i)}
-                    total={total}
-                    loading={loading}
-                    error={error}
+                    onRemove={() => removeCustom(f)}
+                    matches={matches}
                 />
             ))}
             {shown("created") && (
@@ -426,7 +428,9 @@ export default function FilterBar({
             <div className="ml-auto flex items-center gap-1.5">
                 <span className="text-[11.5px] text-slate-500 tabular-nums inline-flex items-center gap-1.5">
                     {loading && <Loader2Icon className="w-3 h-3 animate-spin text-slate-400" />}
-                    {total.toLocaleString()} {activeCampaign ? (total === 1 ? "lead" : "leads") : total === 1 ? "contact" : "contacts"}
+                    {total === undefined || waiting
+                        ? matches
+                        : `${total.toLocaleString()} ${activeCampaign ? (total === 1 ? "lead" : "leads") : total === 1 ? "contact" : "contacts"}`}
                 </span>
                 {active > 0 && (
                     <button
@@ -479,6 +483,7 @@ function Pill({
     children: React.ReactNode;
 }) {
     const open = openKey === id;
+    const removeRef = React.useRef<HTMLButtonElement>(null);
     return (
         <div
             className={cn(
@@ -506,12 +511,13 @@ function Pill({
                         <ChevronDownIcon className={cn("w-3 h-3 shrink-0 transition-transform", open && "rotate-180", active ? "text-sky-500" : "text-slate-400")} />
                     </button>
                 </PopoverMenuTrigger>
-                <PopoverMenuContent role="dialog" aria-label={`${label} filter`} minWidth={0} className={cn("w-[260px] py-0", panelClassName)}>
+                <PopoverMenuContent siblingRef={removeRef} role="dialog" aria-label={`${label} filter`} minWidth={0} className={cn("w-[260px] py-0", panelClassName)}>
                     {children}
                 </PopoverMenuContent>
             </PopoverMenu>
             {onRemove && (
                 <button
+                    ref={removeRef}
                     type="button"
                     onClick={onRemove}
                     aria-label={`Remove ${label} filter`}
@@ -785,9 +791,7 @@ function CustomPill({
     supported,
     onChange,
     onRemove,
-    total,
-    loading,
-    error,
+    matches,
 }: {
     id: string;
     openKey: string | null;
@@ -799,9 +803,7 @@ function CustomPill({
     supported?: SearchContactsFilterType[];
     onChange: (source: SearchContactsFilter, next: SearchContactsFilter) => void;
     onRemove: () => void;
-    total: number;
-    loading?: boolean;
-    error?: boolean;
+    matches: string;
 }) {
     const uid = React.useId();
     const [picking, setPicking] = React.useState(false);
@@ -822,19 +824,19 @@ function CustomPill({
     const conditions = FILTER_TYPES.filter((t) => !NEGATED_TYPES.has(t.id) || supported?.includes(t.id));
     const exact = value.type === "equal" || value.type === "not_equal";
     const negative = NEGATED_TYPES.has(value.type);
-    const empty = !value.name.trim() && !text.trim();
-    const chooseFirst = !value.name && (loadingKeys || keys.length > 0);
+    const fieldName = normalizeCustomKey(value.name);
+    const empty = !fieldName && !text.trim();
+    const chooseFirst = !fieldName && (loadingKeys || keys.length > 0);
     const invalidName = !empty && !isValidCustomKey(value.name);
     const valueId = `${uid}-value`;
     const triggerId = `${uid}-trigger`;
     const focusValue = keys.length > 0 && !invalidName;
-    let status = `${total.toLocaleString()} ${total === 1 ? "match" : "matches"}`;
+    let status = matches;
     if (blocksSegment) status = "Correct the field name or remove this filter to save the segment.";
-    else if (!value.name.trim()) status = "Enter a field name";
+    else if (!fieldName) status = "Enter a field name";
     else if (invalidName) status = "Check the field name";
     else if (!text.trim()) status = "Enter a value to filter";
-    else if (pending || loading) status = "Updating…";
-    else if (error) status = "Results unavailable";
+    else if (pending) status = "Updating…";
 
     React.useEffect(() => {
         if (!open || chooseFirst) return;
@@ -866,7 +868,7 @@ function CustomPill({
         <Pill
             id={id}
             triggerId={triggerId}
-            label={value.name.trim() ? value.name : "Custom field"}
+            label={fieldName || "Custom field"}
             condition={op}
             summary={complete ? `“${value.value}”` : undefined}
             active={complete}
@@ -894,19 +896,19 @@ function CustomPill({
                                     <PopoverMenuTrigger asChild>
                                         <SelectButton
                                             id={`${uid}-field`}
-                                            label={value.name}
-                                            title={value.name}
+                                            label={fieldName}
+                                            title={fieldName}
                                             className="w-full justify-between h-auto min-h-7 py-1 text-left [&>span]:max-w-full [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]"
                                         />
                                     </PopoverMenuTrigger>
                                     <PopoverMenuContent role="dialog" aria-label="Change field" matchTriggerWidth minWidth={0} className="py-0">
-                                        <FieldChoices keys={keys.includes(value.name) ? keys : [value.name, ...keys]} selected={value.name} onPick={pick} />
+                                        <FieldChoices keys={keys.includes(fieldName) ? keys : [fieldName, ...keys]} selected={fieldName} onPick={pick} />
                                     </PopoverMenuContent>
                                 </PopoverMenu>
                             ) : (
                                 <TextInput id={`${uid}-field`} className="w-full" value={value.name} onChange={pick} placeholder="Field name" maxLength={255} invalid={invalidName} />
                             )}
-                            {invalidName && value.name.trim() && <FieldError message={CUSTOM_KEY_RULES} />}
+                            {invalidName && fieldName && <FieldError message={CUSTOM_KEY_RULES} />}
                         </div>
                         <fieldset>
                             <legend className="mb-1.5 text-[10px] uppercase tracking-[0.14em] text-slate-500 font-medium">Condition</legend>
