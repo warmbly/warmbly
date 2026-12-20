@@ -124,18 +124,19 @@ type Publisher interface {
 
 // Deps builds a Service. API, WebhookSecrets and Simulate are the connection it starts on; Connect replaces it.
 type Deps struct {
-	API       graphkit.API
-	Repo      repository.StoreRepository
-	Credits   Credits
-	Cards     Cards
-	Retail    Retail
-	Billing   BillingDetailsSource
-	People    People
-	Delegator Delegator
-	Mailboxes Mailboxes
-	Notifier  Notifier
-	Publisher Publisher
-	Plans     PlanGate
+	API            graphkit.API
+	Repo           repository.StoreRepository
+	Credits        Credits
+	Cards          Cards
+	ConnectSession repository.SessionConnector
+	Retail         Retail
+	Billing        BillingDetailsSource
+	People         People
+	Delegator      Delegator
+	Mailboxes      Mailboxes
+	Notifier       Notifier
+	Publisher      Publisher
+	Plans          PlanGate
 	// Subscriptions resolves the plan a mailbox is priced at; nil prices every workspace at the standard rate.
 	Subscriptions Subscriptions
 	Managed       ManagedOrgs

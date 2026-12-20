@@ -24,7 +24,7 @@ import BalanceActivity from "./BalanceActivity";
 import InvoicesSection from "./InvoicesSection";
 
 export default function BalanceTab({ isPaid }: { isPaid: boolean }) {
-    const balance = useQuery({ ...balanceQuery, refetchOnWindowFocus: "always", refetchInterval: 60_000 });
+    const balance = useQuery({ ...balanceQuery, refetchOnWindowFocus: "always" });
     const confirming = useCheckoutReturn(balance.data);
     const ready = !!balance.data && !balance.data.unlimited;
     const burn = useBalanceBurn(ready);

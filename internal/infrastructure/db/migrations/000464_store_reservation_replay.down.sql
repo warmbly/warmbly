@@ -6,5 +6,10 @@ BEGIN
     END IF;
 END $$;
 
+DROP TRIGGER store_apply_resume_payment ON credit_ledger_transactions;
+DROP FUNCTION store_apply_resume_payment();
+DROP TRIGGER store_guard_pending_resume ON store_mailboxes;
+DROP FUNCTION store_guard_pending_resume();
+
 ALTER TABLE social_accounts DROP COLUMN deferred_paid_through, DROP COLUMN pending_reserved_at;
 ALTER TABLE store_mailboxes DROP COLUMN pending_reserved_at;

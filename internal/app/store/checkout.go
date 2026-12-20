@@ -510,6 +510,12 @@ func (s *Service) collect(ctx context.Context, orgID uuid.UUID, due int64, key, 
 	if s.Cards == nil || pay.NeedsPaymentMethod {
 		return &PaymentMethodError{ShortMicros: pay.CardChargeMicros}
 	}
+	if strings.HasPrefix(key, resumeChargePrefix) && due > pay.CardChargeMicros {
+		// Hold only the part the invoice cannot cover while the bank processes the charge.
+		if _, err := s.Credits.ChargeAmount(ctx, orgID, micro(due-pay.CardChargeMicros), description, key+":funds"); err != nil {
+			return err
+		}
+	}
 	res, err := s.Cards.ChargeStore(ctx, orgID, micro(pay.CardChargeMicros), "store:card:"+key, description, opts.offSession)
 	var declined *balance.DeclinedError
 	switch {

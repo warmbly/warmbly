@@ -465,7 +465,7 @@ func (s *Service) finishBatch(ctx context.Context, orgID uuid.UUID, key string, 
 		if s.metered() && reserved(&rows[i]) > 0 {
 			refundKey := key + ":refund:" + m.ID.String()
 			if strings.HasPrefix(key, resumeChargePrefix) {
-				// A resume is a single debit, so ChargeOf can recognize its full refund.
+				// One refund covers both the workspace and card portions of the resume.
 				refundKey = key + ":refund"
 			}
 			if _, err := s.Credits.RefundStore(context.WithoutCancel(ctx), orgID, key, "", refundKey, models.Micro(reserved(&rows[i])),

@@ -2267,14 +2267,12 @@ func main() {
 		}
 		if balanceService != nil {
 			storeDeps.Cards = balanceService
+			storeDeps.ConnectSession = primaryDB.ConnectSession
 		}
 		if notificationService != nil {
 			storeDeps.Notifier = notificationService
 		}
 		storeService = store.New(storeDeps)
-		if balanceService != nil {
-			balanceService.WireStoreChargePaid(storeService.StoreChargePaid)
-		}
 		storeService.WireConnectionSettings(repository.NewStoreConnectionRepository(primaryDB.Pool, credEncrypter), storeCfg)
 		if connectLinkService != nil {
 			// Purchased Google mailboxes connect by the mail vendor's sign-in through single-mailbox connect links.

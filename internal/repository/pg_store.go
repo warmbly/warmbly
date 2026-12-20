@@ -825,23 +825,43 @@ func (r *storeRepository) SetMailboxNames(ctx context.Context, orgID, id uuid.UU
 		WHERE organization_id = $1 AND id = $2`, orgID, id, first, last)
 }
 
+// Limit direct sessions across all store repositories in the backend process.
+var mailboxActionSlots = make(chan struct{}, 4)
+
 // LockMailboxAction serializes provider requests across replicas without holding a pooled transaction.
 func (r *storeRepository) LockMailboxAction(ctx context.Context, orgID, id uuid.UUID, wait bool) (func(), error) {
-	conn, err := r.db.ConnectSession(ctx)
+	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if wait {
+		select {
+		case mailboxActionSlots <- struct{}{}:
+		case <-lockCtx.Done():
+			return nil, lockCtx.Err()
+		}
+	} else {
+		select {
+		case mailboxActionSlots <- struct{}{}:
+		default:
+			return nil, nil
+		}
+	}
+	conn, err := r.db.ConnectSession(lockCtx)
 	if err != nil {
+		<-mailboxActionSlots
 		return nil, err
 	}
 	closeConn := func() {
+		defer func() { <-mailboxActionSlots }()
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = conn.Close(closeCtx)
 	}
 	scope := "store:mailbox:" + orgID.String() + ":" + id.String()
 	if wait {
-		_, err = conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, scope)
+		_, err = conn.Exec(lockCtx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, scope)
 	} else {
 		var locked bool
-		err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, scope).Scan(&locked)
+		err = conn.QueryRow(lockCtx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, scope).Scan(&locked)
 		if !locked {
 			closeConn()
 			return nil, err
@@ -857,9 +877,11 @@ func (r *storeRepository) LockMailboxAction(ctx context.Context, orgID, id uuid.
 // ReadyMailboxResumes catches settlements delivered to an older replica or interrupted after crediting.
 func (r *storeRepository) ReadyMailboxResumes(ctx context.Context, limit int) ([]models.StoreMailbox, error) {
 	return r.mailboxes(ctx, `SELECT `+storeMailboxColumns+` FROM store_mailboxes m
-		WHERE pending_charge_key LIKE $1 AND EXISTS (SELECT 1 FROM credit_auto_topup_attempts c
-			WHERE c.organization_id = m.organization_id AND c.charge_key = 'store:card:' || m.pending_charge_key
-			AND c.status IN ('succeeded', 'failed'))
+		WHERE pending_charge_key LIKE $1 AND (
+			EXISTS (SELECT 1 FROM credit_ledger_transactions t WHERE t.org_id = m.organization_id
+				AND t.idempotency_key = m.organization_id::text || ':' || m.pending_charge_key AND t.amount_micro < 0)
+			OR EXISTS (SELECT 1 FROM credit_auto_topup_attempts c WHERE c.organization_id = m.organization_id
+				AND c.charge_key = 'store:card:' || m.pending_charge_key AND c.status IN ('succeeded', 'failed')))
 		ORDER BY cancels_at, id LIMIT $2`, models.MailboxResumePrefix+"%", limit)
 }
 
