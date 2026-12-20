@@ -294,8 +294,9 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 		s.recheckSendingDomainAuth(ctx, task.EmailAccountID)
 	}
 
+	certificateHold := errx.MailErrorCode(code).RequiresCertificateConfirmation()
 	// Only permanent recipient refusals are bounce evidence; deferrals may use the same wording.
-	if s.Evidence != nil && ct.ContactID != nil && ct.SequenceID != nil && !copyRefused && !domainAuth &&
+	if s.Evidence != nil && ct.ContactID != nil && ct.SequenceID != nil && !copyRefused && !domainAuth && !certificateHold &&
 		code != string(errx.MailErrorCodeServerUnreachable) && code != models.ServerPacingCode && code != models.SenderPausedCode && emailverify.NamesRecipient(reason) {
 		s.Evidence.RecordEvidence(ctx, *ct.ContactID, models.Step(&campaignID, ct.SequenceID), "bounced_recipient", "send:"+ct.SequenceID.String(), reason)
 	}
@@ -312,7 +313,7 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 
 	attempts, exhausted, rolledBack := 0, false, false
 	if ct.ContactID != nil && ct.SequenceID != nil && s.CampaignProgressRepo != nil {
-		if copyExcluded || domainAuth || code == models.MailboxLoadingCode || code == models.ServerPacingCode || code == models.SenderPausedCode {
+		if copyExcluded || domainAuth || certificateHold || code == models.MailboxLoadingCode || code == models.ServerPacingCode || code == models.SenderPausedCode {
 			attempts, exhausted, rolledBack, err = s.CampaignProgressRepo.WalkBackSend(ctx, campaignID, *ct.ContactID, *ct.SequenceID, reason, false)
 		} else {
 			attempts, exhausted, rolledBack, err = s.CampaignProgressRepo.RecordSendFailure(ctx, campaignID, *ct.ContactID, *ct.SequenceID, reason)
@@ -496,6 +497,8 @@ func (s *JobsService) logCampaignSendFailure(ctx context.Context, campaignID uui
 		msg = fmt.Sprintf("The receiving server refused the message because your sending domain failed its authentication checks, not because of %s. Fix the domain's SPF, DKIM and DMARC records: %s", who, reason)
 	case exhausted:
 		msg = fmt.Sprintf("Gave up on %s after %d failed attempts: %s", who, attempts, reason)
+	case rolledBack && errx.MailErrorCode(code).RequiresCertificateConfirmation():
+		msg = fmt.Sprintf("The email to %s was held before sending. No attempt was counted. %s", who, reason)
 	case rolledBack:
 		msg = fmt.Sprintf("Could not send to %s (attempt %d of %d), will retry: %s", who, attempts, config.CampaignSendMaxAttempts, reason)
 	default:

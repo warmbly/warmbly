@@ -30,6 +30,11 @@ const (
 
 type MailErrorCode string
 
+// RequiresCertificateConfirmation identifies a connection stopped before any message could be offered.
+func (code MailErrorCode) RequiresCertificateConfirmation() bool {
+	return code == MailErrorCodeTLSCertificateChanged || code == MailErrorCodeTLSCertificateUnconfirmed
+}
+
 const (
 	MailErrorCodeFolderLimit     MailErrorCode = "MAX_FOLDERS_REACHED"
 	MailErrorCodeUpdateLimit     MailErrorCode = "MAX_FOLDERS_REACHED"

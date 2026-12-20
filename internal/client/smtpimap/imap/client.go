@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/textproto"
 	"slices"
@@ -817,11 +818,13 @@ func (c *Client) FetchFlags(ctx context.Context, uidFrom uint32) (map[uint32]Fla
 	if err := c.resumeSyncLocked(); err != nil {
 		return nil, c.handleError(err)
 	}
+	// A numeric end avoids "*" on an empty view and still captures arrivals since EXAMINE.
+	var end imap.UID
 	if sel := c.selection.Load(); sel != nil && sel.count == 0 {
-		return map[uint32]FlagState{}, nil
+		end = math.MaxUint32
 	}
 	var set imap.UIDSet
-	set.AddRange(imap.UID(uidFrom), 0)
+	set.AddRange(imap.UID(uidFrom), end)
 	cmd := c.client.Fetch(set, &imap.FetchOptions{UID: true, Flags: true, Envelope: true})
 	out := map[uint32]FlagState{}
 	for em := cmd.Next(); em != nil; em = cmd.Next() {
