@@ -102,6 +102,11 @@ func (w *WorkerService) HandleSendEmail(ctx context.Context, sendEmail models.Se
 	mail, exists := w.loadedMailbox(ctx, sendEmail.EmailID)
 
 	if !exists {
+		// Redelivery cannot approve a changed certificate. The mailbox stays disconnected until confirmed.
+		if refusal, ok := w.loadTLSFailures.Load(sendEmail.EmailID); ok {
+			mailErr := refusal.(*errx.MailError)
+			return w.sendEmailFailure(sendEmail.TaskID, mailErr.Code, mailErr.Message)
+		}
 		if w.OnMailboxMissing != nil {
 			w.OnMailboxMissing(sendEmail.EmailID)
 		}
@@ -405,7 +410,7 @@ func (w *WorkerService) failSend(ctx context.Context, sendEmail models.SendEmail
 	if d := deliveryOf(ctx); retryable && d.redelivers && d.attempt < sendNotLoadedRedeliveries {
 		return errors.New(reason)
 	}
-	return w.sendEmailFailure(sendEmail.TaskID, sendEmail.EmailID, nil, reason)
+	return w.sendEmailFailure(sendEmail.TaskID, errx.MailErrorCodeServerUnreachable, reason)
 }
 
 // Fixed reasons for a send the worker could not open; they never carry the underlying error.
@@ -483,15 +488,15 @@ func (w *WorkerService) sendMailboxError(taskID uuid.UUID, emailID uuid.UUID, ma
 	}
 }
 
-// sendEmailFailure sends a generic failure result (for non-MailError cases)
-func (w *WorkerService) sendEmailFailure(taskID uuid.UUID, emailID uuid.UUID, mail *wmail.WMail, errorMsg string) error {
+// sendEmailFailure reports a retryable mailbox failure before dispatch.
+func (w *WorkerService) sendEmailFailure(taskID uuid.UUID, code errx.MailErrorCode, errorMsg string) error {
 	now := time.Now().UTC()
 	result := models.SendEmailResult{
 		TaskID:         taskID,
 		Success:        false,
 		LegacyErrorMsg: errorMsg,
 		SentAt:         now,
-		Error: &models.EmailSendError{Code: string(errx.MailErrorCodeServerUnreachable), Message: errorMsg, Failure: &errx.SendFailure{
+		Error: &models.EmailSendError{Code: string(code), Message: errorMsg, Failure: &errx.SendFailure{
 			Protocol: "internal", Stage: "prepare", Disposition: errx.SendRetry, Scope: "mailbox", ObservedAt: now,
 		}},
 	}

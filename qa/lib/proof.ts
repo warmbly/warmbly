@@ -100,6 +100,7 @@ export const test = base.extend<{ proof: Proof; signedIn: boolean; seed: Seed; a
   seed: ["rich", { option: true }],
   storageState: async ({ signedIn, account, storageState }, use) => {
     if (!signedIn) return use({ cookies: [], origins: [] });
+    if (process.env.QA_SITE === "1") throw new Error("Marketing site recordings must use signedIn: false.");
     await use(account ? await ensureSession(account) : storageState);
   },
   proof: [
