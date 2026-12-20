@@ -5,7 +5,7 @@ import { ensureSession } from "./auth.ts";
 import { ARTIFACTS, assertLocal, env, QA_DIR, RUN_DIR, touchStack } from "./env.ts";
 import { acquireRecordingLock, releaseRecordingLock } from "./lock.ts";
 
-export type RunInfo = { sha: string; branch: string; dirty: boolean; webURL: string; startedAt: string };
+export type RunInfo = { sha: string; branch: string; dirty: boolean; webURL: string; site?: boolean; startedAt: string };
 
 async function reachable(url: string): Promise<boolean> {
   try {
@@ -44,7 +44,7 @@ export default async function globalSetup(): Promise<void> {
     throw new Error("this worktree has no stack running. Start one with `pnpm stack up` (in qa/), or set QA_WEB_URL and QA_API_URL to a local stack you started yourself.");
   }
   assertLocal(env.webURL);
-  assertLocal(env.apiURL);
+  if (!site) assertLocal(env.apiURL);
 
   const down = [];
   if (!(await reachable(env.webURL))) {
@@ -74,6 +74,7 @@ export default async function globalSetup(): Promise<void> {
     branch: git("rev-parse", "--abbrev-ref", "HEAD"),
     dirty: git("status", "--porcelain").length > 0,
     webURL: env.webURL,
+    site,
     startedAt: new Date().toISOString(),
   };
   writeFileSync(join(RUN_DIR, "run.json"), JSON.stringify(run, null, 2));
