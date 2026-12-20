@@ -7548,7 +7548,7 @@
               ],
               "default": "false"
             },
-            "description": "true connects the new step after the current last step, as POST /campaigns/{id}/steps/append does; false, the default, creates it unconnected. Any other value returns 400."
+            "description": "true connects the new step after the current last step, as POST /campaigns/{id}/steps/append does; false, the default, adds no connection into it. Conditions in the body still apply, so the new step can branch to existing steps, and a sequence with branches refuses PATCH /campaigns/{id}/steps/reorder with step_order_branched. Any other value returns 400."
           },
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -66502,7 +66502,7 @@
       "patch": {
         "operationId": "deliverability-ops_merge_settings",
         "summary": "Merge outreach settings",
-        "description": "Merges the supplied fields into the organization's advanced outreach settings and returns no body. Nested objects, including a `custom` object, merge key by key; a field the object omits keeps its current value. An array, or a `custom` value that is not an object, replaces what was there. Names must match those returned by GET /outreach/settings exactly, and a scalar setting cannot be null. The merged result is validated as a whole and refused with 400 `invalid_setting` when it is not valid. Scope WRITE_CAMPAIGNS, org permission manage_settings.",
+        "description": "Merges the supplied fields into the organization's advanced outreach settings and returns no body. Nested objects, including `custom`, merge key by key; a field the object omits keeps its current value, and an array setting replaces its list. `custom` takes an object or null (which clears it); any other value returns 400. Names must match those returned by GET /outreach/settings exactly, and a scalar setting cannot be null. The merged result is validated as a whole and refused with 400 `invalid_setting` when it is not valid. Scope WRITE_CAMPAIGNS, org permission manage_settings.",
         "tags": [
           "deliverability-ops"
         ],
