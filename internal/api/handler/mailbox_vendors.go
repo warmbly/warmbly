@@ -200,6 +200,7 @@ func (h *Handler) ImportMailboxVendorMailboxes(c *gin.Context) {
 		errx.Handle(c, errVendorImportCredential)
 		return
 	}
+	req.CanWriteEmails = canWriteMailboxSettings(c)
 	imp, xerr := h.VendorConnService.Import(c.Request.Context(), orgID, userID, id, req)
 	if xerr != nil {
 		errx.Handle(c, xerr)

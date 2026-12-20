@@ -692,6 +692,7 @@ type Oauth2SmtpImap struct {
 }
 
 type NewOauthAccount struct {
+	WarmupDays             int       `json:"-"`
 	ID                     uuid.UUID `json:"-"`
 	OrganizationID         *uuid.UUID
 	DisableSendingBehavior bool `json:"-"`
@@ -736,6 +737,7 @@ type NewDelegatedAccount struct {
 	MailHost       string
 	GrantID        uuid.UUID
 	SkipExisting   bool
+	ImportClaim    *MailboxImportClaim `json:"-"`
 	GraphKit       *GraphKitImportRow
 	// Subject is who tokens are minted for: the address (Google) or the Graph user id (Microsoft).
 	Subject string
@@ -781,6 +783,8 @@ func (r EmailRef) Movable(provider InboxProvider) bool {
 }
 
 type NewSMTPIMAPAccount struct {
+	ImportClaim            *MailboxImportClaim `json:"-"`
+	WarmupDays             int                 `json:"-"`
 	OrganizationID         *uuid.UUID
 	DisableSendingBehavior bool `json:"-"`
 	// Purchased is a mailbox bought in the store: it is billed per mailbox, so the plan's mailbox allowance does not bound it.
@@ -798,6 +802,7 @@ type NewSMTPIMAPAccount struct {
 
 // EmailOnboardingState is stored in Redis for the lifetime of an OAuth round trip.
 type EmailOnboardingState struct {
+	WarmupDays     int        `json:"warmup_days,omitempty"`
 	UserID         string     `json:"user_id"`
 	OrganizationID *uuid.UUID `json:"organization_id,omitempty"`
 	Provider       string     `json:"provider"`
@@ -930,6 +935,10 @@ type UpdateEmail struct {
 	WarmupStartTime *string `json:"warmup_start_time"`
 	WarmupEndTime   *string `json:"warmup_end_time"`
 	WarmupDays      *int    `json:"warmup_days"`
+
+	// Imports must leave a Cloud schedule intact when the local plan cannot apply.
+	RequireLocalSendingPlan bool `json:"-"`
+
 	// WarmupVolumeMode "auto" writes the recommended ramp; "manual" keeps the numbers sent.
 	WarmupVolumeMode *WarmupVolumeMode `json:"warmup_volume_mode"`
 

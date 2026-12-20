@@ -295,7 +295,7 @@ func TestAdminActionsActInTheRowsOwnWorkspace(t *testing.T) {
 	if again, err := h.s.AdminCancelMailbox(ctx, mailboxID); err != nil || again.CancelsAt == nil {
 		t.Fatalf("repeated cancel = %+v, %v", again, err)
 	}
-	if m, err := h.s.AdminResumeMailbox(ctx, mailboxID); err != nil || m.CancelsAt != nil {
+	if m, err := h.s.AdminResumeMailbox(ctx, mailboxID, func(uuid.UUID) *errx.Error { return nil }); err != nil || m.CancelsAt != nil {
 		t.Fatalf("resume = %+v, %v", m, err)
 	}
 	ws, err := h.s.AdminWorkspace(ctx, h.org)

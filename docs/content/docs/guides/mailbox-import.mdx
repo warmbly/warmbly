@@ -109,6 +109,7 @@ Every column can be reassigned by hand, or set to be ignored. Password columns a
 | `min_wait` | Seconds between sends |
 | `warmup` | Warmup on or off (`yes`/`no`, `true`/`false`, `on`/`off`) |
 | `warmup_start`, `warmup_max`, `warmup_increase`, `warmup_reply_rate` | Warmup's first-day volume, daily ceiling, daily increase, and reply percentage |
+| `warmup_days` | Warmup sending days. Use `Every day`, `Weekdays`, `Follow sending plan` or a number from `0` to `127` as described [below](#settings-for-every-mailbox). |
 | `reply_to` | A reply-to address |
 | `signature` | The signature, as plain text |
 | `tags` | Tag names, separated by commas, semicolons or vertical bars, up to 20 per row |
@@ -368,14 +369,22 @@ The dialog sets these for every mailbox the import connects or updates. A mapped
 - tags
 - daily limit
 - time between sends (in minutes in the dialog; the `min_wait` column is in seconds)
-- warmup, with its start, maximum, daily increase and reply rate
+- warmup, with its start, maximum, daily increase, reply rate and sending days for new mailboxes
 - reply-to, signature and time zone
+
+Under **Warmup**, choose **Sending days for new mailboxes**. **Follow sending plan** is the default. Choose **Every day** to include Saturday and Sunday, **Weekdays** for Monday to Friday, or pick individual days. This sets the schedule without starting warmup or changing campaign days.
+
+Existing mailboxes keep their warmup days even when you choose **Update**. To replace them for this batch, check **Also apply these days to existing mailboxes in this import**. Warmbly never remembers that checkbox. A mapped `warmup_days` value explicitly sets the days for its row, including an existing mailbox you update. Leave the cell blank to use the batch rules.
+
+For a mailbox warmed by Warmbly Cloud, choose specific days. Cloud cannot follow a local sending plan. If an update asks it to do so, the import keeps the current warmup settings and explains why on that row.
+
+For custom days in a file, add the numbers for the days you want. Monday is `1`, Tuesday `2`, Wednesday `4`, Thursday `8`, Friday `16`, Saturday `32` and Sunday `64`. For example, `21` means Monday, Wednesday and Friday. Use `0` to follow the sending plan and `127` for every day.
 
 The first time you edit **Start**, **Max**, **Daily increase** or **Reply rate** in the dialog, Warmbly selects **On**. It saves your values and starts warmup as each mailbox connects, including mailboxes that need a later sign-in. Choose **Skip** for already connected mailboxes if you only want to warm up new ones.
 
 Warmbly shows your saved warmup choice and any custom values under **Settings for every mailbox** before you import. These preferences follow your account across devices in this workspace and apply to files, pasted lists, inbox vendors and administrator grants. A teammate's imports, individual rows and drafts you close do not change them.
 
-When you change warmup settings, Warmbly remembers them once the import starts. For a one-time change, uncheck **Remember these warmup settings**. To clear your preference, choose **Reset warmup** and leave the checkbox checked when you start the import. This keeps your other batch settings intact.
+When you change warmup settings, Warmbly remembers them once the import starts. The saved days also apply to new direct connections. Choosing **Off** for a batch leaves the saved days available for later connections. For a one-time change, uncheck **Remember these warmup settings**. To clear your preference, choose **Reset warmup** and leave the checkbox checked when you start the import. This keeps your other batch settings intact.
 
 - **On** starts or resumes warmup on each mailbox the import connects or updates, except rows whose warmup column says no.
 - **As each row says** (the file default) follows the warmup column, such as Instantly's `Warmup Enabled`. Without a value, new mailboxes start with warmup off and existing ones keep their current state. Vendor and administrator grant imports call this **Leave as it is**. You can switch back to this choice after editing the numbers to save them without starting warmup across the batch.
