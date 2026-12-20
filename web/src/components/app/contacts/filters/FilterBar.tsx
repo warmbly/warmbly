@@ -129,6 +129,7 @@ export default function FilterBar({
     // Pills added from the menu stay visible while empty so the user can fill them.
     const [extras, setExtras] = useBrowseState<ExtraKey[]>(`${browseName}:extra-filters`, [], campaignCtx ? contactExtrasSchema : contactGeneralExtrasSchema);
     const [openKey, setOpenKey] = React.useState<string | null>(null);
+    const [blockedRule, setBlockedRule] = React.useState<SearchContactsFilter>();
     const addFilterId = React.useId();
 
     const shown = (k: ExtraKey) => {
@@ -188,7 +189,18 @@ export default function FilterBar({
     function removeCustom(i: number) {
         setFilters((s) => ({ ...s, custom_field_filters: s.custom_field_filters.filter((_, j) => j !== i) }));
         setOpenKey(null);
-        document.getElementById(addFilterId)?.focus({ preventScroll: true });
+        // Let the popover finish restoring focus on Escape before focusing the surviving button.
+        queueMicrotask(() => document.getElementById(addFilterId)?.focus({ preventScroll: true }));
+    }
+
+    function saveAsSegment() {
+        const invalid = filters.custom_field_filters.findIndex((f) => f.value.trim() && !isValidCustomKey(f.name));
+        if (invalid !== -1) {
+            setBlockedRule(filters.custom_field_filters[invalid]);
+            setOpenKey(`custom:${invalid}`);
+            return;
+        }
+        onSaveAsSegment?.();
     }
 
     const previousReset = React.useRef(resetToken);
@@ -287,6 +299,7 @@ export default function FilterBar({
                     openKey={openKey}
                     setOpenKey={setOpenKey}
                     value={f}
+                    blocksSegment={blockedRule === f}
                     keys={customKeys.data ?? []}
                     loadingKeys={customKeys.isPending}
                     supported={filterTypes.data}
@@ -427,7 +440,7 @@ export default function FilterBar({
                 {onSaveAsSegment && active > 0 && (
                     <button
                         type="button"
-                        onClick={onSaveAsSegment}
+                        onClick={saveAsSegment}
                         className="h-7 px-2 rounded-md text-[12px] text-sky-700 hover:text-sky-800 hover:bg-sky-50 inline-flex items-center gap-1 transition-colors"
                     >
                         <LayersIcon className="w-3 h-3" />
@@ -766,6 +779,7 @@ function CustomPill({
     openKey,
     setOpenKey,
     value,
+    blocksSegment,
     keys,
     loadingKeys,
     supported,
@@ -779,6 +793,7 @@ function CustomPill({
     openKey: string | null;
     setOpenKey: (k: string | null) => void;
     value: SearchContactsFilter;
+    blocksSegment: boolean;
     keys: string[];
     loadingKeys: boolean;
     supported?: SearchContactsFilterType[];
@@ -807,13 +822,15 @@ function CustomPill({
     const conditions = FILTER_TYPES.filter((t) => !NEGATED_TYPES.has(t.id) || supported?.includes(t.id));
     const exact = value.type === "equal" || value.type === "not_equal";
     const negative = NEGATED_TYPES.has(value.type);
+    const empty = !value.name.trim() && !text.trim();
     const chooseFirst = !value.name && (loadingKeys || keys.length > 0);
-    const invalidName = !!value.name.trim() && !isValidCustomKey(value.name);
+    const invalidName = !empty && !isValidCustomKey(value.name);
     const valueId = `${uid}-value`;
     const triggerId = `${uid}-trigger`;
-    const focusValue = keys.length > 0;
+    const focusValue = keys.length > 0 && !invalidName;
     let status = `${total.toLocaleString()} ${total === 1 ? "match" : "matches"}`;
-    if (!value.name.trim()) status = "Enter a field name";
+    if (blocksSegment) status = "Correct the field name or remove this filter to save the segment.";
+    else if (!value.name.trim()) status = "Enter a field name";
     else if (invalidName) status = "Check the field name";
     else if (!text.trim()) status = "Enter a value to filter";
     else if (pending || loading) status = "Updating…";
@@ -834,7 +851,7 @@ function CustomPill({
     function changeOpen(next: string | null) {
         if (!next) {
             setPicking(false);
-            if (!value.name.trim() && !text.trim()) return onRemove();
+            if (empty) return onRemove();
             if (pending) onChange(value, { ...value, value: text });
         }
         setOpenKey(next);
@@ -842,7 +859,7 @@ function CustomPill({
 
     function done() {
         changeOpen(null);
-        document.getElementById(triggerId)?.focus({ preventScroll: true });
+        if (!empty) document.getElementById(triggerId)?.focus({ preventScroll: true });
     }
 
     return (
@@ -860,7 +877,7 @@ function CustomPill({
         >
             {chooseFirst ? (
                 <>
-                    <PopoverMenuLabel>Choose a custom field</PopoverMenuLabel>
+                    <PopoverMenuLabel>{blocksSegment ? "Choose a field to save the segment" : "Choose a custom field"}</PopoverMenuLabel>
                     {loadingKeys ? (
                         <p role="status" className="px-3 py-2 text-[12px] text-slate-500">Loading fields…</p>
                     ) : (
@@ -889,7 +906,7 @@ function CustomPill({
                             ) : (
                                 <TextInput id={`${uid}-field`} className="w-full" value={value.name} onChange={pick} placeholder="Field name" maxLength={255} invalid={invalidName} />
                             )}
-                            {invalidName && <FieldError message={CUSTOM_KEY_RULES} />}
+                            {invalidName && value.name.trim() && <FieldError message={CUSTOM_KEY_RULES} />}
                         </div>
                         <fieldset>
                             <legend className="mb-1.5 text-[10px] uppercase tracking-[0.14em] text-slate-500 font-medium">Condition</legend>
@@ -942,7 +959,7 @@ function CustomPill({
                         <button
                             type="button"
                             onClick={done}
-                            className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium focus-visible:ring-2 focus-visible:ring-sky-300"
+                            className="h-7 shrink-0 px-2.5 inline-flex items-center gap-1.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium focus-visible:ring-2 focus-visible:ring-sky-300"
                         >
                             Done <CornerDownLeftIcon className="size-3" />
                         </button>
