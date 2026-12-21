@@ -297,9 +297,8 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
         if (!autoFocus) return;
         const field = bodyRef.current ?? bodyBoxRef.current?.querySelector<HTMLElement>("textarea, [contenteditable='true']");
         field?.focus({ preventScroll: true });
-        // Mount only: the composer remounts for each message and mode.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+        // Also when Reply is pressed on a draft that was restored without focus.
+    }, [autoFocus]);
     useFitTextarea(bodyRef, html === null ? body : undefined);
     const generateDraft = React.useCallback(
         (instruction?: string) =>
@@ -413,8 +412,11 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     // A forward's note is optional: the forwarded message is the content.
     const hasBody = React.useMemo(() => bodyHasContent(bodyState.value), [bodyState.value]);
     const hasContent = hasBody || mode === "forward";
+    // Recipients come from the full envelope (Reply-To, Cc); a restored draft keeps its own.
+    const awaitingEnvelope = isReply && !restored && replyDetail.isPending;
     const canSend =
         hasContent &&
+        !awaitingEnvelope &&
         !htmlTooLong &&
         to.length > 0 &&
         to.every(looksLikeEmail) &&
@@ -424,6 +426,10 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
 
     const send = async (scheduledAt?: Date) => {
         if (!canSend && !isSending) {
+            if (awaitingEnvelope) {
+                toast.error("Still loading who the message went to");
+                return;
+            }
             if (!hasContent) {
                 toast.error("Body is empty");
                 return;
@@ -961,9 +967,10 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                     type="button"
                     onClick={handleInstant}
                     disabled={!canSend}
+                    title={awaitingEnvelope ? "Loading who the message went to" : undefined}
                     className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                    {isSending ? (
+                    {isSending || awaitingEnvelope ? (
                         <Loader2Icon className="w-3 h-3 animate-spin" />
                     ) : (
                         <SendIcon className="w-3 h-3" />

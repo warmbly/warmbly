@@ -51,9 +51,12 @@ export function replyRecipients(
     if (fromSelf) {
         // A follow-up to your own message: back to whoever it went to.
         to = uniqueExcept(originalTo, skip);
-        if (to.length === 0) to = uniqueExcept(originalTo.length ? originalTo : from, new Set());
+        // Reply all moves anyone else copied into To; only a note to yourself goes back to you.
+        const copied = mode === "reply_all" ? uniqueExcept(originalCc, skip) : [];
+        if (to.length === 0) to = copied.length ? copied : uniqueExcept(originalTo.length ? originalTo : from, new Set());
     } else {
-        const sender = replyTo.length ? replyTo : from;
+        const answerTo = uniqueExcept(replyTo, skip);
+        const sender = answerTo.length ? answerTo : from;
         to = uniqueExcept(mode === "reply_all" ? [...sender, ...originalTo] : sender, mode === "reply_all" ? skip : new Set());
     }
     if (mode !== "reply_all") return { to, cc: [] };
@@ -66,5 +69,6 @@ export function replyRecipients(
 export function canReplyAll(email: UniboxEmail, detail: UniboxEmailDetail | undefined, own: ReadonlySet<string>): boolean {
     const one = replyRecipients(email, detail, "reply", own);
     const all = replyRecipients(email, detail, "reply_all", own);
-    return all.to.length + all.cc.length > one.to.length;
+    const reached = new Set(one.to.map((a) => a.toLowerCase()));
+    return [...all.to, ...all.cc].some((a) => !reached.has(a.toLowerCase()));
 }

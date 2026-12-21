@@ -104,8 +104,8 @@ func (d Deps) replyQuote(ctx context.Context, orgID, messageID uuid.UUID) *model
 	if d.Unibox == nil || messageID == uuid.Nil {
 		return nil
 	}
-	src, xerr := d.Unibox.ForwardSource(ctx, orgID, messageID)
-	if xerr != nil {
+	src, complete, xerr := d.Unibox.ReplyQuoteSource(ctx, orgID, messageID)
+	if xerr != nil || !complete {
 		return nil
 	}
 	return src

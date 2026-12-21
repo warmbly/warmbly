@@ -287,16 +287,16 @@ func (s *tasksService) trackedSignature(ctx context.Context, taskID uuid.UUID, e
 func userEmailBodies(emailTask *repository.EmailTask, account *models.Email) (bodyHTML, bodyPlain string) {
 	bodyHTML = emailTask.BodyHTML
 	bodyPlain = emailTask.BodyPlain
-	forwarding := emailTask.ForwardedHTML != "" || emailTask.ForwardedPlain != ""
+	carries := emailTask.ForwardedHTML != "" || emailTask.ForwardedPlain != "" || emailTask.QuotedHTML != "" || emailTask.QuotedPlain != ""
 
 	if account.SignatureSync {
-		// A forward is signed even with no note, above the message it carries.
-		if bodyHTML != "" || forwarding {
+		// A forward or quoted reply is signed even with no note, above the message it carries.
+		if bodyHTML != "" || carries {
 			bodyHTML = AddSignature(bodyHTML, account.SignatureHTML, true)
 		}
 		if bodyPlain != "" {
 			bodyPlain = AddSignature(bodyPlain, account.SignaturePlain, false)
-		} else if forwarding {
+		} else if carries {
 			bodyPlain = strings.TrimLeft(AddSignature("", account.SignaturePlain, false), "\n")
 		}
 	}

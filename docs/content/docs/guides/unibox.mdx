@@ -344,9 +344,9 @@ Recipients are filled in the way mail clients fill them:
 - **Reply** goes to the address the message asks replies to go to (its Reply-To), or to its sender when it names none
 - **Reply all** also puts the message's other To recipients in To and keeps its Cc recipients in Cc. It appears on a message, and in the bar under the conversation, only when there is someone besides the sender to include
 - answering a message one of your own mailboxes sent (to follow up on it, say) goes back to the people it was sent to, not to yourself
-- none of the workspace's own mailboxes are ever added as recipients
+- none of the workspace's own mailboxes are ever added as recipients. The one exception is a note you sent only to yourself, which a reply answers back to you
 
-You can change any of it before you send.
+The recipients come from the message's full envelope, so **Send** waits a moment while that loads. You can change any of it before you send.
 
 ### Choosing the sending mailbox
 
