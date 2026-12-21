@@ -145,9 +145,12 @@ func (d Deps) previewSendReply(ctx context.Context, inv Invocation, args json.Ra
 	}
 	in.AccountID, in.ExpectTo, in.ExpectMessage, in.QuoteMessage, in.QuoteDigest = acct.ID.String(), to, message, "", ""
 	var quotedHTML, quoted string
-	if src := d.replyQuote(ctx, inv, target.MessageID); src != nil {
-		quotedHTML, quoted = renderReplyQuote(src, acct)
-		in.QuoteMessage, in.QuoteDigest = target.MessageID.String(), quoteDigest(quotedHTML, quoted)
+	// Only the dashboard card can show the quote, so only a reply prepared there carries one.
+	if inv.ViaDashboardSession && !inv.IsAPIKey {
+		if src := d.replyQuote(ctx, inv, target.MessageID); src != nil {
+			quotedHTML, quoted = renderReplyQuote(src, acct)
+			in.QuoteMessage, in.QuoteDigest = target.MessageID.String(), quoteDigest(quotedHTML, quoted)
+		}
 	}
 	pinned, err := json.Marshal(in)
 	if err != nil {
