@@ -52,6 +52,7 @@ type Opportunity struct {
 }
 
 type OpportunityCreate struct {
+	ID             *uuid.UUID      `json:"id,omitempty"`
 	Name           string          `json:"name"`
 	Stage          string          `json:"stage,omitempty"`
 	Amount         *CurrencyAmount `json:"amount,omitempty"`
@@ -86,6 +87,7 @@ type Task struct {
 }
 
 type TaskCreate struct {
+	ID         *uuid.UUID  `json:"id,omitempty"`
 	Title      string      `json:"title"`
 	Body       *RichTextV2 `json:"bodyV2,omitempty"`
 	DueAt      string      `json:"dueAt,omitempty"`
@@ -113,6 +115,7 @@ type Note struct {
 }
 
 type NoteCreate struct {
+	ID    *uuid.UUID  `json:"id,omitempty"`
 	Title string      `json:"title"`
 	Body  *RichTextV2 `json:"bodyV2,omitempty"`
 }

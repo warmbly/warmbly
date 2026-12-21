@@ -97,6 +97,15 @@ func (d *Drainer) replyOutcome(ctx context.Context, orgID uuid.UUID, target *mod
 		}
 		for _, dl := range deals {
 			if dl.Status == models.DealStatusOpen {
+				if link, lerr := d.Repo.GetLinkByLocal(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, dl.ID); lerr == nil && link != nil && link.ExternalID != "" {
+					return nil
+				}
+				// Retained unlinked open deal: resume its Twenty push before skipping.
+				if ext := NewCRMExternal(d.Repo, d.Connections); ext != nil {
+					if xerr := ext.PushDealCreate(ctx, orgID, &dl); xerr != nil {
+						return xerr
+					}
+				}
 				return nil
 			}
 		}

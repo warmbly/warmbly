@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/warmbly/warmbly/internal/models"
+	twentyrest "github.com/warmbly/warmbly/internal/pkg/twentyrest"
 )
 
 var (
@@ -80,9 +81,35 @@ func (e *OperationEngine) DispatchUnknown(ctx context.Context, op *models.Twenty
 	op.Phase = "dispatch"
 	remoteID, err := provider.Create(ctx, op.ObjectKind, payload)
 	if err != nil {
+		if isDefiniteNonCreate(err) {
+			code := "provider_" + safeErrorCode(err)
+			_, _ = e.Store.AdvanceTwentyOperation(ctx, op.OrganizationID, op.ID, op.Generation, op.ConfigurationRev,
+				op.State, models.TwentyOperationPrepared, nil, "prepared", code)
+			op.State = models.TwentyOperationPrepared
+			op.Phase = "prepared"
+			op.LastErrorCode = code
+			return operationResult(op), err
+		}
 		return e.markUnknown(ctx, op, err)
 	}
 	return e.Identify(ctx, op, remoteID)
+}
+
+func isDefiniteNonCreate(err error) bool {
+	var providerErr *twentyrest.Error
+	if !errors.As(err, &providerErr) {
+		return false
+	}
+	switch providerErr.Category {
+	case twentyrest.CategoryRateLimited,
+		twentyrest.CategoryValidation,
+		twentyrest.CategoryUnauthorized,
+		twentyrest.CategoryForbidden,
+		twentyrest.CategoryInvalid:
+		return true
+	default:
+		return false
+	}
 }
 
 func (e *OperationEngine) markUnknown(ctx context.Context, op *models.TwentyOperation, cause error) (*OperationResult, error) {

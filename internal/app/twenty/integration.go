@@ -56,7 +56,7 @@ func ContactProjectionFromEvent(data map[string]any) (ContactProjection, error) 
 	if err != nil || localID == uuid.Nil {
 		return ContactProjection{}, errors.New("contact id is required")
 	}
-	primary := strings.TrimSpace(stringValue(data, "email", "primary_email"))
+	primary := strings.TrimSpace(stringValue(data, "email", "primary_email", "contact_email", "invitee_email"))
 	if primary == "" {
 		return ContactProjection{}, ErrTwentyContactEmail
 	}

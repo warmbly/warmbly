@@ -19,16 +19,17 @@ var (
 // ContactProjection is the only local data shape accepted by the standalone
 // People service. Omitted fields are not sent to Twenty.
 type ContactProjection struct {
-	LocalID          uuid.UUID
-	PrimaryEmail     string
-	AdditionalEmails []string
-	FirstName        *string
-	LastName         *string
-	Phone            *string
-	JobTitle         *string
-	CompanyID        *uuid.UUID
-	LinkedInURL      *string
-	CustomFields     map[string]any
+	LocalID             uuid.UUID
+	PrimaryEmail        string
+	AdditionalEmails    []string
+	AdditionalEmailsSet bool
+	FirstName           *string
+	LastName            *string
+	Phone               *string
+	JobTitle            *string
+	CompanyID           *uuid.UUID
+	LinkedInURL         *string
+	CustomFields        map[string]any
 }
 
 // PeopleMutationResult reports a verified no-op, update, or create.
@@ -81,7 +82,11 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 	// 1. Check existing link before scanning or creating.
 	var remote *Person
 	if s.Links != nil {
-		if link, lerr := s.Links.GetLinkByLocal(ctx, orgID, models.CRMProviderTwenty, "contact", contact.LocalID); lerr == nil && link != nil && link.ExternalID != "" {
+		link, lerr := s.Links.GetLinkByLocal(ctx, orgID, models.CRMProviderTwenty, "contact", contact.LocalID)
+		if lerr != nil {
+			return PeopleMutationResult{}, lerr
+		}
+		if link != nil && link.ExternalID != "" {
 			linkedID, perr := uuid.Parse(link.ExternalID)
 			if perr != nil || linkedID == uuid.Nil {
 				return PeopleMutationResult{}, ErrOperationNeedsReview
@@ -117,14 +122,18 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 	if remote != nil {
 		patch := personPatch(contact, *remote)
 		if patch == nil {
-			s.saveLink(ctx, orgID, contact.LocalID, remote.ID)
+			if err := s.saveLink(ctx, orgID, contact.LocalID, remote.ID); err != nil {
+				return PeopleMutationResult{}, err
+			}
 			return PeopleMutationResult{LocalID: contact.LocalID, RemoteID: remote.ID, Action: "confirmed", Changed: false}, nil
 		}
 		updated, err := client.UpdatePerson(ctx, remote.ID, *patch)
 		if err != nil {
 			return PeopleMutationResult{}, err
 		}
-		s.saveLink(ctx, orgID, contact.LocalID, updated.ID)
+		if err := s.saveLink(ctx, orgID, contact.LocalID, updated.ID); err != nil {
+			return PeopleMutationResult{}, err
+		}
 		return PeopleMutationResult{LocalID: contact.LocalID, RemoteID: updated.ID, Action: "updated", Changed: true}, nil
 	}
 
@@ -135,7 +144,9 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 		return PeopleMutationResult{}, err
 	}
 	if op.State == models.TwentyOperationCompleted && op.ExternalID != nil && *op.ExternalID != uuid.Nil {
-		s.saveLink(ctx, orgID, contact.LocalID, *op.ExternalID)
+		if err := s.saveLink(ctx, orgID, contact.LocalID, *op.ExternalID); err != nil {
+			return PeopleMutationResult{}, err
+		}
 		return PeopleMutationResult{LocalID: contact.LocalID, RemoteID: *op.ExternalID, Action: "confirmed", Changed: false}, nil
 	}
 	if op.State == models.TwentyOperationDispatchedUnknown {
@@ -144,7 +155,9 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 			return PeopleMutationResult{}, rerr
 		}
 		if res.RemoteID != nil && *res.RemoteID != uuid.Nil {
-			s.saveLink(ctx, orgID, contact.LocalID, *res.RemoteID)
+			if err := s.saveLink(ctx, orgID, contact.LocalID, *res.RemoteID); err != nil {
+				return PeopleMutationResult{}, err
+			}
 			return PeopleMutationResult{LocalID: contact.LocalID, RemoteID: *res.RemoteID, Action: "confirmed", Changed: false}, nil
 		}
 		return PeopleMutationResult{}, ErrOperationNeedsReview
@@ -154,7 +167,9 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 		if ierr != nil {
 			return PeopleMutationResult{}, ierr
 		}
-		s.saveLink(ctx, orgID, contact.LocalID, *res.RemoteID)
+		if err := s.saveLink(ctx, orgID, contact.LocalID, *res.RemoteID); err != nil {
+			return PeopleMutationResult{}, err
+		}
 		return PeopleMutationResult{LocalID: contact.LocalID, RemoteID: *res.RemoteID, Action: "confirmed", Changed: false}, nil
 	}
 	if op.State != models.TwentyOperationPrepared {
@@ -182,15 +197,17 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 	if result.RemoteID == nil || *result.RemoteID == uuid.Nil {
 		return PeopleMutationResult{}, errors.New("Twenty create was not confirmed")
 	}
-	s.saveLink(ctx, orgID, contact.LocalID, *result.RemoteID)
+	if err := s.saveLink(ctx, orgID, contact.LocalID, *result.RemoteID); err != nil {
+		return PeopleMutationResult{}, err
+	}
 	return PeopleMutationResult{LocalID: contact.LocalID, RemoteID: *result.RemoteID, Action: "created", Changed: true}, nil
 }
 
-func (s *PeopleService) saveLink(ctx context.Context, orgID, localID, remoteID uuid.UUID) {
+func (s *PeopleService) saveLink(ctx context.Context, orgID, localID, remoteID uuid.UUID) error {
 	if s.Links == nil || localID == uuid.Nil || remoteID == uuid.Nil {
-		return
+		return nil
 	}
-	_ = s.Links.UpsertLink(ctx, &models.CRMExternalLink{
+	return s.Links.UpsertLink(ctx, &models.CRMExternalLink{
 		OrganizationID: orgID,
 		Provider:       models.CRMProviderTwenty,
 		ObjectType:     "contact",
@@ -259,10 +276,49 @@ func personPatch(contact ContactProjection, remote Person) *PersonUpdate {
 		patch.JobTitle = &job
 		changed = true
 	}
+	if contact.AdditionalEmailsSet || len(contact.AdditionalEmails) > 0 {
+		wantAdd := normalizeEmailList(contact.AdditionalEmails)
+		haveAdd := normalizeEmailList(remote.Emails.AdditionalEmails)
+		if !stringSlicesEqual(wantAdd, haveAdd) {
+			emails := remote.Emails
+			emails.AdditionalEmails = wantAdd
+			patch.Emails = &emails
+			changed = true
+		}
+	}
 	if !changed {
 		return nil
 	}
 	return patch
+}
+
+func normalizeEmailList(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, raw := range in {
+		e := NormalizeEmail(raw)
+		if e == "" {
+			continue
+		}
+		if _, ok := seen[e]; ok {
+			continue
+		}
+		seen[e] = struct{}{}
+		out = append(out, e)
+	}
+	return out
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func valueOrEmpty(value *string) string {
