@@ -41,7 +41,11 @@ func (s *tasksService) quoteThreadParent(ctx context.Context, orgID, contactID u
 	}
 	attribution := mailquote.Attribution(strings.Join(src.From, ", "), src.Date, zoneOf(account.ClockTimezone()))
 	quotedHTML, quotedPlain := mailquote.Reply(attribution, src.BodyHTML, src.BodyPlain)
-	quotedHTML, quotedPlain = mailquote.Untrack(ctx, quotedHTML, quotedPlain, s.ticketDestination)
+	quotedHTML, quotedPlain, complete := mailquote.Untrack(ctx, quotedHTML, quotedPlain, repository.QuotedTicketResolver(s.trackedLinkRepo, orgID))
+	// A ticket left in the quote would credit a click to the original send.
+	if !complete {
+		return bodyHTML, bodyPlain
+	}
 	// Each part quotes only under a reply written in it, so a text-only send stays text-only.
 	if strings.TrimSpace(bodyHTML) == "" {
 		quotedHTML = ""
@@ -50,18 +54,6 @@ func (s *tasksService) quoteThreadParent(ctx context.Context, orgID, contactID u
 		quotedPlain = ""
 	}
 	return AppendForwarded(bodyHTML, bodyPlain, quotedHTML, quotedPlain)
-}
-
-// ticketDestination is where a click ticket leads, "" when unknown.
-func (s *tasksService) ticketDestination(ctx context.Context, id uuid.UUID) string {
-	if s.trackedLinkRepo == nil {
-		return ""
-	}
-	link, err := s.trackedLinkRepo.GetByID(ctx, id)
-	if err != nil || link == nil {
-		return ""
-	}
-	return link.Destination
 }
 
 // warmupQuote is the history a warmup reply carries quoted underneath, rebuilt turn by turn from

@@ -79,32 +79,41 @@ func Reply(attribution, bodyHTML, bodyPlain string) (htmlBody, plain string) {
 	return h.String(), Plain(attribution, bodyPlain)
 }
 
-// clickTicket matches a Warmbly click ticket on any tracking host.
-var clickTicket = regexp.MustCompile(`https?://[^\s"'<>/]+/c/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`)
+// clickTicket matches a click ticket on any host; the destination callback decides whether the host is Warmbly's.
+var clickTicket = regexp.MustCompile(`https?://([^\s"'<>/]+)/c/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`)
 
 // maxTickets bounds the ticket lookups one quote can cost.
 const maxTickets = 64
 
 // Untrack swaps click tickets in quoted mail back to their destinations, so a click
-// on the quote is not credited to the send it came from. Unknown tickets stay.
-func Untrack(ctx context.Context, htmlBody, plain string, destination func(context.Context, uuid.UUID) string) (string, string) {
+// on the quote is not credited to the send it came from. Tickets it cannot resolve
+// stay, and complete reports whether every ticket-shaped link was resolved.
+func Untrack(ctx context.Context, htmlBody, plain string, destination func(ctx context.Context, host string, id uuid.UUID) string) (outHTML, outPlain string, complete bool) {
+	matches := clickTicket.FindAllStringSubmatch(htmlBody+"\n"+plain, -1)
 	if destination == nil {
-		return htmlBody, plain
+		return htmlBody, plain, len(matches) == 0
 	}
+	complete = true
 	dest := map[string]string{}
-	for _, m := range clickTicket.FindAllStringSubmatch(htmlBody+"\n"+plain, -1) {
-		if _, seen := dest[m[0]]; seen || len(dest) >= maxTickets {
+	for _, m := range matches {
+		if _, seen := dest[m[0]]; seen {
 			continue
+		}
+		if len(dest) >= maxTickets {
+			complete = false
+			break
 		}
 		dest[m[0]] = ""
-		id, err := uuid.Parse(m[1])
+		id, err := uuid.Parse(m[2])
 		if err != nil {
+			complete = false
 			continue
 		}
-		if to := destination(ctx, id); to != "" {
-			if u, err := url.Parse(to); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-				dest[m[0]] = to
-			}
+		to := destination(ctx, m[1], id)
+		if u, err := url.Parse(to); to != "" && err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			dest[m[0]] = to
+		} else {
+			complete = false
 		}
 	}
 	for ticket, to := range dest {
@@ -114,5 +123,5 @@ func Untrack(ctx context.Context, htmlBody, plain string, destination func(conte
 		htmlBody = strings.ReplaceAll(htmlBody, ticket, html.EscapeString(to))
 		plain = strings.ReplaceAll(plain, ticket, to)
 	}
-	return htmlBody, plain
+	return htmlBody, plain, complete
 }

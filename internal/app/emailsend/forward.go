@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhtml"
 	"github.com/warmbly/warmbly/internal/pkg/mailquote"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 const forwardSeparator = "---------- Forwarded message ---------"
@@ -80,18 +81,10 @@ func mailboxLocation(account *models.Email) *time.Location {
 	return time.UTC
 }
 
-// untrackForwarded swaps click tickets in a forwarded or quoted Warmbly send back
-// to their destinations, so the new recipient's clicks are not credited to the
-// original send. Unknown or expired tickets stay as they are.
-func (s *emailSendService) untrackForwarded(ctx context.Context, htmlBody, plain string) (string, string) {
-	if s.trackedLinkRepo == nil {
-		return htmlBody, plain
-	}
-	return mailquote.Untrack(ctx, htmlBody, plain, func(ctx context.Context, id uuid.UUID) string {
-		link, err := s.trackedLinkRepo.GetByID(ctx, id)
-		if err != nil || link == nil {
-			return ""
-		}
-		return link.Destination
-	})
+// untrackForwarded swaps the organization's click tickets in a forwarded or quoted
+// Warmbly send back to their destinations, so the new recipient's clicks are not
+// credited to the original send. Tickets it cannot resolve stay as they are.
+func (s *emailSendService) untrackForwarded(ctx context.Context, orgID uuid.UUID, htmlBody, plain string) (string, string) {
+	htmlBody, plain, _ = mailquote.Untrack(ctx, htmlBody, plain, repository.QuotedTicketResolver(s.trackedLinkRepo, orgID))
+	return htmlBody, plain
 }

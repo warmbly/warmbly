@@ -354,13 +354,13 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 	var forwardedHTML, forwardedPlain string
 	if req.Forward != nil {
 		forwardedHTML, forwardedPlain = renderForwarded(req.Forward, mailboxLocation(account))
-		forwardedHTML, forwardedPlain = s.untrackForwarded(ctx, forwardedHTML, forwardedPlain)
+		forwardedHTML, forwardedPlain = s.untrackForwarded(ctx, orgID, forwardedHTML, forwardedPlain)
 		bodyHTML, bodyPlain = forwardNote(bodyHTML, bodyPlain)
 	}
 	var quotedHTML, quotedPlain string
 	if req.Quote != nil && req.Forward == nil {
 		quotedHTML, quotedPlain = renderQuoted(req.Quote, mailboxLocation(account))
-		quotedHTML, quotedPlain = s.untrackForwarded(ctx, quotedHTML, quotedPlain)
+		quotedHTML, quotedPlain = s.untrackForwarded(ctx, orgID, quotedHTML, quotedPlain)
 		bodyHTML, bodyPlain = forwardNote(bodyHTML, bodyPlain)
 	}
 

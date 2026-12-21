@@ -436,7 +436,9 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
         !isSending;
 
     const send = async (scheduledAt?: Date) => {
-        if (!canSend && !isSending) {
+        // One reply at a time: the fields stay editable, but another submission waits for this one.
+        if (isSending) return;
+        if (!canSend) {
             if (awaitingEnvelope) {
                 toast.error("Still loading who the message went to");
                 return;
