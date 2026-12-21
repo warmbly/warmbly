@@ -183,6 +183,8 @@ Then pick the groups to apply, decide what happens to rows that already exist, a
 
 **Replace with the archive** overwrites matching rows in the destination workspace with the archive's versions. Use it when you are re-running an import to pick up changes made on the source since the last one. It cannot be undone.
 
+If the archive predates external replies, a lead already paused by a reply keeps that pause and its saved history. Use **Resume** in the campaign or **Undo reply** on the badge to lift it.
+
 When two instances recorded the same contact verification event, Warmbly matches the contact, event type and reference. The destination keeps its local event ID. Replacing the event updates its details and timestamps without adding a duplicate.
 
 Suppressions match by address or domain within the destination workspace. **Replace with the archive** keeps the destination ID and suppression type. The later expiry wins, and a permanent suppression on either side stays permanent.

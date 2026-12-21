@@ -3011,7 +3011,8 @@ func (r *campaignProgressRepository) ResumeLead(ctx context.Context, campaignID,
 			SET paused_at = CASE WHEN pause_source = 'review' THEN paused_at WHEN review_pending_at IS NOT NULL THEN NOW() END,
 			    paused_until = CASE WHEN pause_source = 'review' THEN paused_until END,
 			    pause_reason = CASE WHEN pause_source = 'review' THEN pause_reason END,
-			    pause_source = CASE WHEN pause_source = 'review' OR review_pending_at IS NOT NULL THEN 'review' END
+			    pause_source = CASE WHEN pause_source = 'review' OR review_pending_at IS NOT NULL THEN 'review' END,
+			    external_reply_stops = NULL, prior_reply_hold = NULL
 			WHERE campaign_id = $1 AND contact_id = $2
 			RETURNING 1
 		)
@@ -3096,7 +3097,8 @@ func (r leadIDRow) Scan(dest ...any) error {
 func (r *campaignProgressRepository) ResumeLeadIfHeld(ctx context.Context, campaignID, contactID uuid.UUID, expected models.LeadHold) (bool, error) {
 	tag, err := resultDB(ctx, r.db).Exec(ctx, `
 		UPDATE campaign_leads
-		SET paused_at = NULL, paused_until = NULL, pause_reason = NULL, pause_source = NULL
+		SET paused_at = NULL, paused_until = NULL, pause_reason = NULL, pause_source = NULL,
+		    external_reply_stops = NULL, prior_reply_hold = NULL
 		WHERE campaign_id = $1 AND contact_id = $2`+expectedOrdinaryHold(),
 		campaignID, contactID, expected.Since, expected.Until, expected.Reason, expected.Source)
 	if err != nil {
