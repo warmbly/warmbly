@@ -78,6 +78,10 @@ struct MailboxDetailView: View {
     private var canManage: Bool { env.session.canAct(.manageEmails) }
 
     var body: some View {
+        withDisconnectAndTags
+    }
+
+    private var scaffold: some View {
         AirDetailScaffold(
             tabs: MailboxDetailTab.allCases.map { AirTabItem(id: $0.rawValue, title: $0.title, icon: $0.icon) },
             selection: Binding(
@@ -89,127 +93,143 @@ struct MailboxDetailView: View {
         } content: {
             content
         }
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        .presenceResource(store.presenceKey)
-        .task {
-            seedFieldsIfNeeded()
-            if openedInOrg == nil { openedInOrg = env.session.currentOrgID }
-            await bindAccess()
-            await store.loadAll(env.api, canManage: canManage)
-        }
-        .onChange(of: env.realtime.pulse(for: .emailAccounts)) {
-            Task {
-                await store.loadAccount(env.api)
-                await store.loadAnalytics(env.api)
-                await store.loadSync(env.api)
-                await store.loadBanStatus(env.api)
-                await store.loadCloud(env.api)
-            }
-        }
-        .onChange(of: env.realtime.pulse(for: .analytics)) {
-            Task {
-                await store.loadAnalytics(env.api)
-                await store.loadHistory(env.api)
-            }
-        }
-        // A role change while it is open: reads follow what the member may see now.
-        .onChange(of: accessKey) { _, _ in
-            Task {
+    }
+
+    private var withLoadEffects: some View {
+        scaffold
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .presenceResource(store.presenceKey)
+            .task {
+                seedFieldsIfNeeded()
+                if openedInOrg == nil { openedInOrg = env.session.currentOrgID }
                 await bindAccess()
                 await store.loadAll(env.api, canManage: canManage)
             }
-        }
-        .onDisappear { store.flushPendingEdits(env.api) }
-        // A mailbox belongs to one workspace; after a switch it is not this screen's to show.
-        .onChange(of: env.session.currentOrgID) { _, current in
-            if let openedInOrg, current != openedInOrg { leave() }
-        }
-        .onChange(of: store.isGone) { _, gone in
-            if gone { leave() }
-        }
-        .onChange(of: account.name) { _, name in
-            if focusedField != .name { displayName = name ?? "" }
-        }
-        .onChange(of: account.replyTo) { _, value in
-            if focusedField != .replyTo { replyTo = value ?? "" }
-        }
-        .workspaceAction(action)
-        .sheet(isPresented: $showReconnect) {
-            MailboxReconnectSheet(account: account) { reconnected in
-                store.apply(reconnected)
-                Task { await store.loadAll(env.api, canManage: canManage) }
+            .onChange(of: env.realtime.pulse(for: .emailAccounts)) {
+                Task {
+                    await store.loadAccount(env.api)
+                    await store.loadAnalytics(env.api)
+                    await store.loadSync(env.api)
+                    await store.loadBanStatus(env.api)
+                    await store.loadCloud(env.api)
+                }
             }
-        }
-        .confirmationDialog(
-            MailboxWarmupCopy.stopTitle,
-            isPresented: Binding(get: { stopReview != nil }, set: { if !$0 { stopReview = nil } }),
-            titleVisibility: .visible,
-            presenting: stopReview
-        ) { reviewed in
-            Button("Stop warmup", role: .destructive) {
-                lifecycle("stop", reviewed: reviewed)
+            .onChange(of: env.realtime.pulse(for: .analytics)) {
+                Task {
+                    await store.loadAnalytics(env.api)
+                    await store.loadHistory(env.api)
+                }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text(MailboxWarmupCopy.stopConsent)
-        }
-        .confirmationDialog(
-            pendingStart?.verb == "start" ? "Start warmup?" : "Resume warmup?",
-            isPresented: Binding(get: { pendingStart != nil }, set: { if !$0 { pendingStart = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingStart
-        ) { pending in
-            Button(pending.verb == "start" ? "Start warmup" : "Resume warmup") {
-                lifecycle(pending.verb, reviewed: pending.review)
+            // A role change while it is open: reads follow what the member may see now.
+            .onChange(of: accessKey) { _, _ in
+                Task {
+                    await bindAccess()
+                    await store.loadAll(env.api, canManage: canManage)
+                }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text(MailboxWarmupCopy.startConsent(fromOff: pending.fromOff))
-        }
-        .onChange(of: focusedField) { previous, current in
-            // Text rows save on focus loss, like the profile settings rows.
-            if previous == .name, current != .name { saveDisplayName() }
-            if previous == .replyTo, current != .replyTo { saveReplyTo() }
-        }
-        .confirmationDialog(
-            "Disconnect \(account.email)?",
-            isPresented: $confirmDisconnect,
-            titleVisibility: .visible
-        ) {
-            Button("Disconnect", role: .destructive) {
-                guard let reviewed = disconnectReviewed else { return }
-                action.run({
-                    // Checked again, also after a fresh sign-in, so the effect is the one approved.
-                    try await requireDisconnect(reviewed)
-                    try await store.deleteAccount(env.api)
-                    leave()
-                }, in: env.session.currentOrgID)
+            .onDisappear { store.flushPendingEdits(env.api) }
+    }
+
+    private var withScopeEffects: some View {
+        withLoadEffects
+            // A mailbox belongs to one workspace; after a switch it is not this screen's to show.
+            .onChange(of: env.session.currentOrgID) { _, current in
+                if let openedInOrg, current != openedInOrg { leave() }
             }
-            Button("Cancel", role: .cancel) { disconnectReviewed = nil }
-        } message: {
-            Text(disconnectMessage)
-        }
-        .sheet(isPresented: $showTagPicker) {
-            MailboxTagPickerSheet(
-                title: "Mailbox tags",
-                confirmLabel: "Save",
-                initialSelection: account.tags ?? []
-            ) { tagIDs in
-                await store.update(env.api, body: MailboxUpdateBody(tags: tagIDs)) { $0.tags = tagIDs }
+            .onChange(of: store.isGone) { _, gone in
+                if gone { leave() }
             }
-        }
-        .alert(
-            "Something went wrong",
-            isPresented: Binding(
-                get: { store.actionError != nil },
-                set: { if !$0 { store.actionError = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(store.actionError ?? "")
-        }
+            .onChange(of: account.name) { _, name in
+                if focusedField != .name { displayName = name ?? "" }
+            }
+            .onChange(of: account.replyTo) { _, value in
+                if focusedField != .replyTo { replyTo = value ?? "" }
+            }
+            .workspaceAction(action)
+    }
+
+    private var withWarmupDialogs: some View {
+        withScopeEffects
+            .sheet(isPresented: $showReconnect) {
+                MailboxReconnectSheet(account: account) { reconnected in
+                    store.apply(reconnected)
+                    Task { await store.loadAll(env.api, canManage: canManage) }
+                }
+            }
+            .confirmationDialog(
+                MailboxWarmupCopy.stopTitle,
+                isPresented: Binding(get: { stopReview != nil }, set: { if !$0 { stopReview = nil } }),
+                titleVisibility: .visible,
+                presenting: stopReview
+            ) { reviewed in
+                Button("Stop warmup", role: .destructive) {
+                    lifecycle("stop", reviewed: reviewed)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(MailboxWarmupCopy.stopConsent)
+            }
+            .confirmationDialog(
+                pendingStart?.verb == "start" ? "Start warmup?" : "Resume warmup?",
+                isPresented: Binding(get: { pendingStart != nil }, set: { if !$0 { pendingStart = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingStart
+            ) { pending in
+                Button(pending.verb == "start" ? "Start warmup" : "Resume warmup") {
+                    lifecycle(pending.verb, reviewed: pending.review)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { pending in
+                Text(MailboxWarmupCopy.startConsent(fromOff: pending.fromOff))
+            }
+            .onChange(of: focusedField) { previous, current in
+                // Text rows save on focus loss, like the profile settings rows.
+                if previous == .name, current != .name { saveDisplayName() }
+                if previous == .replyTo, current != .replyTo { saveReplyTo() }
+            }
+    }
+
+    private var withDisconnectAndTags: some View {
+        withWarmupDialogs
+            .confirmationDialog(
+                "Disconnect \(account.email)?",
+                isPresented: $confirmDisconnect,
+                titleVisibility: .visible
+            ) {
+                Button("Disconnect", role: .destructive) {
+                    guard let reviewed = disconnectReviewed else { return }
+                    action.run({
+                        // Checked again, also after a fresh sign-in, so the effect is the one approved.
+                        try await requireDisconnect(reviewed)
+                        try await store.deleteAccount(env.api)
+                        leave()
+                    }, in: env.session.currentOrgID)
+                }
+                Button("Cancel", role: .cancel) { disconnectReviewed = nil }
+            } message: {
+                Text(disconnectMessage)
+            }
+            .sheet(isPresented: $showTagPicker) {
+                MailboxTagPickerSheet(
+                    title: "Mailbox tags",
+                    confirmLabel: "Save",
+                    initialSelection: account.tags ?? []
+                ) { tagIDs in
+                    await store.update(env.api, body: MailboxUpdateBody(tags: tagIDs)) { $0.tags = tagIDs }
+                }
+            }
+            .alert(
+                "Something went wrong",
+                isPresented: Binding(
+                    get: { store.actionError != nil },
+                    set: { if !$0 { store.actionError = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(store.actionError ?? "")
+            }
     }
 
     private var disconnectMessage: String {

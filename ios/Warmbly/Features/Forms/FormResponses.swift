@@ -616,6 +616,30 @@ struct FormSubmissionsView: View {
         let tally = counts(all)
         let shownIDs = Set(shown.compactMap(\.submissionID))
         let file = export.file
+        withActions(all: all, shown: shown, tally: tally)
+            .fileExporter(isPresented: Binding(get: { file != nil }, set: { if !$0 { export.done(file?.id) } }), document: file,
+                          contentType: .commaSeparatedText,
+                          defaultFilename: FormCSV.safeFileName(store.server.text("name", "form")) + "-submissions.csv") { result in
+                // A late answer for an earlier file neither removes nor reports over a newer one.
+                let newer = export.file != nil && export.file?.id != file?.id
+                export.done(file?.id)
+                if !newer, case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                    action.error = error.localizedDescription
+                }
+            }
+            .onChange(of: export.issue) { if let issue = export.issue { action.error = issue; export.issue = nil } }
+            .onChange(of: env.session.workspaceOwner) { reset() }
+            // Rows read for another form, member, workspace or sign-in, or access lost: nothing from before carries over.
+            .onChange(of: loader.scope) { reset() }
+            .onChange(of: currentScope) { reset() }
+            .onChange(of: canDelete) { if !canDelete { confirmDelete = nil } }
+            .onChange(of: canRead) { if !canRead { reset() } }
+            .onChange(of: shownIDs) { if !selection.isSubset(of: shownIDs) { selection.formIntersection(shownIDs) } }
+            .onDisappear { if export.running { export.cancel() } }
+            .workspaceAction(action)
+    }
+
+    private func submissionList(all: [Row], shown: [Row], tally: [Filter: Int]) -> some View {
         List(selection: $selection) {
             Section {
                 Picker("Status", selection: $filter) {
@@ -694,56 +718,40 @@ struct FormSubmissionsView: View {
             if missedPulse { livePulse() }
         }
         .onDisappear { visible = false }
-        .toolbar {
-            ToolbarItemGroup(placement: .secondaryAction) {
-                if canRead {
-                    Button("Export all as CSV", systemImage: "square.and.arrow.down") { startExport(nil) }
-                        .disabled(!loader.loaded || loader.rows.isEmpty || export.running)
-                    if editMode.isEditing, !selection.isEmpty {
-                        Button("Export \(selection.count) selected", systemImage: "square.and.arrow.down.on.square") { exportSelected() }
-                            .disabled(export.running)
-                    }
-                    if editMode.isEditing || !loader.rows.isEmpty {
-                        Button(editMode.isEditing ? "Done selecting" : "Select", systemImage: "checkmark.circle") {
-                            editMode = editMode.isEditing ? .inactive : .active
-                            selection = []
+    }
+
+    private func withActions(all: [Row], shown: [Row], tally: [Filter: Int]) -> some View {
+        submissionList(all: all, shown: shown, tally: tally)
+            .toolbar {
+                ToolbarItemGroup(placement: .secondaryAction) {
+                    if canRead {
+                        Button("Export all as CSV", systemImage: "square.and.arrow.down") { startExport(nil) }
+                            .disabled(!loader.loaded || loader.rows.isEmpty || export.running)
+                        if editMode.isEditing, !selection.isEmpty {
+                            Button("Export \(selection.count) selected", systemImage: "square.and.arrow.down.on.square") { exportSelected() }
+                                .disabled(export.running)
+                        }
+                        if editMode.isEditing || !loader.rows.isEmpty {
+                            Button(editMode.isEditing ? "Done selecting" : "Select", systemImage: "checkmark.circle") {
+                                editMode = editMode.isEditing ? .inactive : .active
+                                selection = []
+                            }
                         }
                     }
                 }
-            }
-            if editMode.isEditing && !selection.isEmpty && canDelete {
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Delete \(selection.count)", systemImage: "trash", role: .destructive) { askDelete(selection) }
-                        .disabled(action.busy)
+                if editMode.isEditing && !selection.isEmpty && canDelete {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("Delete \(selection.count)", systemImage: "trash", role: .destructive) { askDelete(selection) }
+                            .disabled(action.busy)
+                    }
                 }
             }
-        }
-        .confirmationDialog(deleteTitle, isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
-                            titleVisibility: .visible, presenting: confirmDelete) { pending in
-            Button(pending.ids.count == 1 ? "Delete" : "Delete \(pending.ids.count)", role: .destructive) { delete(pending) }
-        } message: { _ in
-            Text("The contacts they created are kept. This can't be undone.")
-        }
-        .fileExporter(isPresented: Binding(get: { file != nil }, set: { if !$0 { export.done(file?.id) } }), document: file,
-                      contentType: .commaSeparatedText,
-                      defaultFilename: FormCSV.safeFileName(store.server.text("name", "form")) + "-submissions.csv") { result in
-            // A late answer for an earlier file neither removes nor reports over a newer one.
-            let newer = export.file != nil && export.file?.id != file?.id
-            export.done(file?.id)
-            if !newer, case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
-                action.error = error.localizedDescription
+            .confirmationDialog(deleteTitle, isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                                titleVisibility: .visible, presenting: confirmDelete) { pending in
+                Button(pending.ids.count == 1 ? "Delete" : "Delete \(pending.ids.count)", role: .destructive) { delete(pending) }
+            } message: { _ in
+                Text("The contacts they created are kept. This can't be undone.")
             }
-        }
-        .onChange(of: export.issue) { if let issue = export.issue { action.error = issue; export.issue = nil } }
-        .onChange(of: env.session.workspaceOwner) { reset() }
-        // Rows read for another form, member, workspace or sign-in, or access lost: nothing from before carries over.
-        .onChange(of: loader.scope) { reset() }
-        .onChange(of: currentScope) { reset() }
-        .onChange(of: canDelete) { if !canDelete { confirmDelete = nil } }
-        .onChange(of: canRead) { if !canRead { reset() } }
-        .onChange(of: shownIDs) { if !selection.isSubset(of: shownIDs) { selection.formIntersection(shownIDs) } }
-        .onDisappear { if export.running { export.cancel() } }
-        .workspaceAction(action)
     }
 
     private func status(shown: Int, all: Int) -> String {

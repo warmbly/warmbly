@@ -124,6 +124,10 @@ struct AgentDraftQueueView: View {
     }
 
     var body: some View {
+        withScopeEffects
+    }
+
+    private var draftList: some View {
         List {
             if let issue {
                 Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(WTheme.negative)
@@ -181,67 +185,79 @@ struct AgentDraftQueueView: View {
                 .onTapGesture { if canAct { editing = draft } else { openThread = draft } }
             }
         }
-        .listStyle(.insetGrouped)
-        .overlay {
-            if !loaded, issue == nil { ProgressView() }
-            else if loaded, drafts.isEmpty, issue == nil {
-                ContentUnavailableView("No drafts waiting", systemImage: "sparkles",
-                                       description: Text("When the inbox agent drafts a reply, it waits here for review."))
+    }
+
+    private var withListEffects: some View {
+        draftList
+            .listStyle(.insetGrouped)
+            .overlay {
+                if !loaded, issue == nil { ProgressView() }
+                else if loaded, drafts.isEmpty, issue == nil {
+                    ContentUnavailableView("No drafts waiting", systemImage: "sparkles",
+                                           description: Text("When the inbox agent drafts a reply, it waits here for review."))
+                }
             }
-        }
-        .navigationTitle("Agent drafts")
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: env.session.currentOrgID) { await load() }
-        .refreshable { await load() }
-        .onChange(of: env.realtime.pulse(for: .unibox)) { Task { await load() } }
-        .confirmationDialog("Send this reply?", isPresented: Binding(get: { sending != nil }, set: { if !$0 { sending = nil } }),
-                            titleVisibility: .visible, presenting: sending) { draft in
-            Button("Send to \(draft.toAddr)") { approve(draft, text: draft.body) }
-            Button("Cancel", role: .cancel) {}
-        } message: { draft in
-            Text("Subject: \(draft.subject.isEmpty ? "(no subject)" : draft.subject)\n\n\(draft.body)\n\nIt goes out exactly as shown, from the mailbox that received the reply.")
-        }
-        .confirmationDialog("Send this reply again?", isPresented: Binding(get: { approveAgain != nil }, set: { if !$0 { approveAgain = nil } }),
-                            titleVisibility: .visible, presenting: approveAgain) { pending in
-            Button("Send as a new reply") {
-                approvers[pending.draft.id]?.sendAgainAnyway()
-                approve(pending.draft, text: pending.text)
+            .navigationTitle("Agent drafts")
+            .navigationBarTitleDisplayMode(.inline)
+            .task(id: env.session.currentOrgID) { await load() }
+            .refreshable { await load() }
+            .onChange(of: env.realtime.pulse(for: .unibox)) { Task { await load() } }
+    }
+
+    private var withConfirmations: some View {
+        withListEffects
+            .confirmationDialog("Send this reply?", isPresented: Binding(get: { sending != nil }, set: { if !$0 { sending = nil } }),
+                                titleVisibility: .visible, presenting: sending) { draft in
+                Button("Send to \(draft.toAddr)") { approve(draft, text: draft.body) }
+                Button("Cancel", role: .cancel) {}
+            } message: { draft in
+                Text("Subject: \(draft.subject.isEmpty ? "(no subject)" : draft.subject)\n\n\(draft.body)\n\nIt goes out exactly as shown, from the mailbox that received the reply.")
             }
-            Button("Open conversation") { openThread = pending.draft }
-            Button("Don't send", role: .cancel) {}
-        } message: { pending in
-            Text(approvers[pending.draft.id]?.attempt.outcomeUnknown != false
-                 ? "Warmbly couldn't confirm whether the last attempt went out. Open the conversation first: if it did, the recipient gets this twice."
-                 : "The last attempt may already have gone out, and the text changed since. Sending now is a new reply: if the first went out, the recipient gets both. To check instead, send the earlier text unchanged.")
-        }
-        .confirmationDialog("Discard this drafted reply?", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
-                            titleVisibility: .visible, presenting: discarding) { draft in
-            Button("Discard", role: .destructive) { discard(draft) }
-        } message: { draft in
-            Text(edits[draft.id] != nil ? "Your edits are discarded too. Nothing was sent." : "Nothing was sent. The conversation stays as it is.")
-        }
-        .sheet(item: $editing) { draft in
-            AgentDraftEditor(draft: draft, initialText: edits[draft.id], onOpenThread: { openThread = draft }, onKeep: { text in
-                edits[draft.id] = text == draft.body ? nil : text
-            }) { text in
-                edits[draft.id] = text == draft.body ? nil : text
-                approve(draft, text: text)
+            .confirmationDialog("Send this reply again?", isPresented: Binding(get: { approveAgain != nil }, set: { if !$0 { approveAgain = nil } }),
+                                titleVisibility: .visible, presenting: approveAgain) { pending in
+                Button("Send as a new reply") {
+                    approvers[pending.draft.id]?.sendAgainAnyway()
+                    approve(pending.draft, text: pending.text)
+                }
+                Button("Open conversation") { openThread = pending.draft }
+                Button("Don't send", role: .cancel) {}
+            } message: { pending in
+                Text(approvers[pending.draft.id]?.attempt.outcomeUnknown != false
+                     ? "Warmbly couldn't confirm whether the last attempt went out. Open the conversation first: if it did, the recipient gets this twice."
+                     : "The last attempt may already have gone out, and the text changed since. Sending now is a new reply: if the first went out, the recipient gets both. To check instead, send the earlier text unchanged.")
             }
-        }
-        .onChange(of: env.session.currentOrgID) { resetForScope() }
-        .onChange(of: env.session.user?.id) { resetForScope() }
-        .task(id: env.session.shellIdentity) {
-            // A sign-in or server change keeps the org id but is another scope: nothing typed under the old one stays.
-            let current = await UniboxActionScope.current(env)
-            if scope != nil, current != scope { resetForScope() }
-            scope = current
-        }
-        .navigationDestination(isPresented: Binding(get: { openThread != nil }, set: { if !$0 { openThread = nil } })) {
-            if let draft = openThread {
-                UniboxThreadView(threadID: draft.threadID, subject: draft.subject)
+            .confirmationDialog("Discard this drafted reply?", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+                                titleVisibility: .visible, presenting: discarding) { draft in
+                Button("Discard", role: .destructive) { discard(draft) }
+            } message: { draft in
+                Text(edits[draft.id] != nil ? "Your edits are discarded too. Nothing was sent." : "Nothing was sent. The conversation stays as it is.")
             }
-        }
-        .workspaceAction(action)
+    }
+
+    private var withScopeEffects: some View {
+        withConfirmations
+            .sheet(item: $editing) { draft in
+                AgentDraftEditor(draft: draft, initialText: edits[draft.id], onOpenThread: { openThread = draft }, onKeep: { text in
+                    edits[draft.id] = text == draft.body ? nil : text
+                }) { text in
+                    edits[draft.id] = text == draft.body ? nil : text
+                    approve(draft, text: text)
+                }
+            }
+            .onChange(of: env.session.currentOrgID) { resetForScope() }
+            .onChange(of: env.session.user?.id) { resetForScope() }
+            .task(id: env.session.shellIdentity) {
+                // A sign-in or server change keeps the org id but is another scope: nothing typed under the old one stays.
+                let current = await UniboxActionScope.current(env)
+                if scope != nil, current != scope { resetForScope() }
+                scope = current
+            }
+            .navigationDestination(isPresented: Binding(get: { openThread != nil }, set: { if !$0 { openThread = nil } })) {
+                if let draft = openThread {
+                    UniboxThreadView(threadID: draft.threadID, subject: draft.subject)
+                }
+            }
+            .workspaceAction(action)
     }
 
     private func load() async {
