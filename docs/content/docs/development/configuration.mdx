@@ -151,6 +151,8 @@ Set it on the backend and the consumer, and only after every backend, consumer a
 
 Every emailed link (password reset, invitation, the first-run claim link) is built from `APP_URL`. Leave it unset and a self-hosted instance guesses the origin from `CORS_ALLOW_ORIGINS` or `PUBLIC_HOST` instead, and never falls back to the hosted service: a link nobody can open is a support ticket, while a working link to somebody else's dashboard carries a live reset token out of your deployment. Set it.
 
+The same origin lets the native app finish mailbox reauthorization, administrator grants, integration sign-in and the Slack account check on this server. `GET /v1/auth/config` reports `native_oauth_return: true` once one is set or inferred, and `false` while there is none.
+
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
 | `APP_URL` | The dashboard origin. The source of every emailed link | guessed from `CORS_ALLOW_ORIGINS`, then `PUBLIC_HOST` | no (read per request) |

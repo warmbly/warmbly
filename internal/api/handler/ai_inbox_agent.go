@@ -2,8 +2,11 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"regexp"
@@ -92,18 +95,28 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 	}
 
 	// Optional edited body (the Edit-then-send path). Empty keeps the draft body.
+	// Optional expected_subject: claim only while the draft still carries the subject the caller reviewed.
 	var req struct {
-		Body string `json:"body"`
+		Body            string          `json:"body"`
+		ExpectedSubject json.RawMessage `json:"expected_subject"`
 	}
-	_ = c.ShouldBindJSON(&req)
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		errx.Handle(c, errx.New(errx.BadRequest, "invalid request body"))
+		return
+	}
+	expectedSubject, verr := approveExpectedSubject(req.ExpectedSubject, req.Body)
+	if verr != nil {
+		errx.Handle(c, verr)
+		return
+	}
 
-	draft, cerr := h.AIDraftRepo.ClaimDraftForApproval(c.Request.Context(), *orgID, draftID, restrictedMailboxes(c))
+	draft, cerr := h.AIDraftRepo.ClaimDraftForApproval(c.Request.Context(), *orgID, draftID, restrictedMailboxes(c), expectedSubject)
 	if cerr != nil {
 		errx.Handle(c, errx.InternalError())
 		return
 	}
 	if draft == nil {
-		errx.Handle(c, h.unclaimedDraftError(c, *orgID, draftID))
+		errx.Handle(c, h.unclaimedDraftError(c, *orgID, draftID, expectedSubject))
 		return
 	}
 
@@ -166,8 +179,29 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// unclaimedDraftError explains a refused claim: missing, outside the caller's mailboxes, or already handled.
-func (h *Handler) unclaimedDraftError(c *gin.Context, orgID, draftID uuid.UUID) *errx.Error {
+// maxApproveSubject bounds expected_subject to one header line.
+const maxApproveSubject = 998
+
+// approveExpectedSubject reads the optional expected_subject (nil when absent, non-strings refused); it needs the reviewed body.
+func approveExpectedSubject(raw json.RawMessage, body string) (*string, *errx.Error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var subject string
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &subject) != nil {
+		return nil, errx.NewWithIdentifier(errx.BadRequest, "invalid_draft", "expected_subject must be a string; send \"\" for a draft with no subject.")
+	}
+	if strings.ContainsRune(subject, 0) || utf8.RuneCountInString(subject) > maxApproveSubject {
+		return nil, errx.NewWithIdentifier(errx.BadRequest, "invalid_draft", "expected_subject is at most 998 characters.")
+	}
+	if strings.TrimSpace(body) == "" {
+		return nil, errx.NewWithIdentifier(errx.BadRequest, "invalid_draft", "expected_subject needs the reviewed body.")
+	}
+	return &subject, nil
+}
+
+// unclaimedDraftError explains a refused claim: missing, outside the caller's mailboxes, changed since review, or handled.
+func (h *Handler) unclaimedDraftError(c *gin.Context, orgID, draftID uuid.UUID, expectedSubject *string) *errx.Error {
 	draft, err := h.AIDraftRepo.GetDraft(c.Request.Context(), orgID, draftID)
 	switch {
 	case err != nil:
@@ -177,6 +211,9 @@ func (h *Handler) unclaimedDraftError(c *gin.Context, orgID, draftID uuid.UUID) 
 	}
 	if xerr := mailboxAllowed(c, draft.EmailAccountID); xerr != nil {
 		return xerr
+	}
+	if expectedSubject != nil && draft.Status == models.AIDraftPending && draft.Subject != *expectedSubject {
+		return errx.NewWithIdentifier(errx.Conflict, "draft_changed", "This draft changed since it was reviewed, so nothing was sent. Review the current version and approve it again.")
 	}
 	if draft.Status == models.AIDraftPending && restrictedMailboxes(c) != nil {
 		return errx.New(errx.Forbidden, "Approving a draft requires access to every mailbox in the conversation.")

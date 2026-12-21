@@ -43,6 +43,8 @@ type SegmentRepository interface {
 	// enrolment leaves no half-applied link set. Returns how many leads were
 	// new, what the detachment took back, and the campaign's status.
 	ReplaceForCampaign(ctx context.Context, orgID, campaignID uuid.UUID, segmentIDs []uuid.UUID) (int, models.CampaignAudienceChange, string, *errx.Error)
+	// LinkInitialForCampaign is ReplaceForCampaign held to a draft with no links, else 409 with no effect.
+	LinkInitialForCampaign(ctx context.Context, orgID, campaignID uuid.UUID, segmentIDs []uuid.UUID) (int, models.CampaignAudienceChange, string, *errx.Error)
 	// SyncCampaignSegments enrols every current member of the campaign's
 	// linked segments that is not yet a lead; returns how many were added.
 	SyncCampaignSegments(ctx context.Context, orgID, campaignID uuid.UUID) (int, *errx.Error)
@@ -592,7 +594,7 @@ func (r *segmentRepository) SetForCampaign(ctx context.Context, orgID, campaignI
 		return errx.InternalError()
 	}
 	defer tx.Rollback(ctx)
-	if _, _, xerr := setForCampaignTx(ctx, tx, orgID, campaignID, segmentIDs); xerr != nil {
+	if _, _, xerr := setForCampaignTx(ctx, tx, orgID, campaignID, segmentIDs, false); xerr != nil {
 		return xerr
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -603,13 +605,21 @@ func (r *segmentRepository) SetForCampaign(ctx context.Context, orgID, campaignI
 }
 
 func (r *segmentRepository) ReplaceForCampaign(ctx context.Context, orgID, campaignID uuid.UUID, segmentIDs []uuid.UUID) (int, models.CampaignAudienceChange, string, *errx.Error) {
+	return r.replaceForCampaign(ctx, orgID, campaignID, segmentIDs, false)
+}
+
+func (r *segmentRepository) LinkInitialForCampaign(ctx context.Context, orgID, campaignID uuid.UUID, segmentIDs []uuid.UUID) (int, models.CampaignAudienceChange, string, *errx.Error) {
+	return r.replaceForCampaign(ctx, orgID, campaignID, segmentIDs, true)
+}
+
+func (r *segmentRepository) replaceForCampaign(ctx context.Context, orgID, campaignID uuid.UUID, segmentIDs []uuid.UUID, initial bool) (int, models.CampaignAudienceChange, string, *errx.Error) {
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
 		db.CaptureError(err, "", nil, "begin")
 		return 0, models.CampaignAudienceChange{}, "", errx.InternalError()
 	}
 	defer tx.Rollback(ctx)
-	status, change, xerr := setForCampaignTx(ctx, tx, orgID, campaignID, segmentIDs)
+	status, change, xerr := setForCampaignTx(ctx, tx, orgID, campaignID, segmentIDs, initial)
 	if xerr != nil {
 		return 0, models.CampaignAudienceChange{}, "", xerr
 	}
@@ -628,7 +638,8 @@ func (r *segmentRepository) ReplaceForCampaign(ctx context.Context, orgID, campa
 // concurrent replacements cannot commit the union of their sets; the status
 // read under that lock is what the caller reacts to. Detaching a link also
 // withdraws the audience it brought (withdrawDetachedLeads).
-func setForCampaignTx(ctx context.Context, tx pgx.Tx, orgID, campaignID uuid.UUID, segmentIDs []uuid.UUID) (string, models.CampaignAudienceChange, *errx.Error) {
+// initial refuses, under that same lock, anything but a draft with no links.
+func setForCampaignTx(ctx context.Context, tx pgx.Tx, orgID, campaignID uuid.UUID, segmentIDs []uuid.UUID, initial bool) (string, models.CampaignAudienceChange, *errx.Error) {
 	var change models.CampaignAudienceChange
 	// A nil slice would reach Postgres as ANY(NULL) and skip the delete.
 	if segmentIDs == nil {
@@ -641,6 +652,11 @@ func setForCampaignTx(ctx context.Context, tx pgx.Tx, orgID, campaignID uuid.UUI
 		}
 		db.CaptureError(err, "campaign lock", nil, "queryrow")
 		return "", change, errx.InternalError()
+	}
+	if initial {
+		if xerr := requireInitialLink(ctx, tx, campaignID, status); xerr != nil {
+			return "", change, xerr
+		}
 	}
 	if len(segmentIDs) > 0 {
 		var n int
@@ -693,6 +709,25 @@ func setForCampaignTx(ctx context.Context, tx pgx.Tx, orgID, campaignID uuid.UUI
 		}
 	}
 	return status, change, nil
+}
+
+// requireInitialLink runs under the campaign row lock every link write takes first.
+func requireInitialLink(ctx context.Context, tx pgx.Tx, campaignID uuid.UUID, status string) *errx.Error {
+	conflict := func(msg string) *errx.Error {
+		return errx.NewWithIdentifier(errx.Conflict, models.ErrCampaignSegmentsNotInitial, msg)
+	}
+	if status != "draft" {
+		return conflict("This campaign is no longer a draft, so its lists were not changed. Open the campaign to review its lists and leads.")
+	}
+	var linked bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM campaign_segments WHERE campaign_id = $1)`, campaignID).Scan(&linked); err != nil {
+		db.CaptureError(err, "campaign segments initial", nil, "queryrow")
+		return errx.InternalError()
+	}
+	if linked {
+		return conflict("This draft already has lists, so they were not replaced. Open the campaign to review its lists.")
+	}
+	return nil
 }
 
 // detachedSegmentIDs returns the campaign's linked segments that are NOT in

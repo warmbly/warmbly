@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -32,13 +33,19 @@ func testContact(recipient string) models.Contact {
 // is the real contact the copy is rendered for; nil uses a placeholder. The
 // message carries the campaign's attachments, the mailbox signature and the
 // opt-out footer, so what lands in the tester's inbox is what a lead gets.
-func (s *tasksService) SendTestEmail(ctx context.Context, orgID uuid.UUID, accountID uuid.UUID, recipient string, campaign *models.Campaign, sequence *models.Sequence, contact *models.Contact) *errx.Error {
+// expectedAttachments, when non-nil, must equal the step's current file ids or nothing is sent.
+func (s *tasksService) SendTestEmail(ctx context.Context, orgID uuid.UUID, accountID uuid.UUID, recipient string, campaign *models.Campaign, sequence *models.Sequence, contact *models.Contact, expectedAttachments *[]uuid.UUID) *errx.Error {
 	// Any member allowed to send may test from any of the organization's
 	// mailboxes, not only the ones they connected. GetByID is the full row
 	// (the org-scoped Get omits worker_id, which the send needs).
 	account, err := s.emailRepo.GetByID(ctx, accountID)
 	if err != nil || account == nil || account.OrganizationID == nil || *account.OrganizationID != orgID {
 		return errx.New(errx.NotFound, "email account not found")
+	}
+
+	attachments, xerr := s.testAttachmentRefs(ctx, campaign.ID, sequence.ID, expectedAttachments)
+	if xerr != nil {
+		return xerr
 	}
 
 	renderFor := testContact(recipient)
@@ -79,7 +86,7 @@ func (s *tasksService) SendTestEmail(ctx context.Context, orgID uuid.UUID, accou
 		MessageID:      generateMessageID(account.SendFrom()),
 		IsWarmup:       false,
 		UnsubscribeURL: headerURL,
-		Attachments:    s.campaignAttachmentRefs(ctx, campaign.ID, sequence.ID),
+		Attachments:    attachments,
 	}
 
 	taskID := uuid.New()
@@ -95,4 +102,39 @@ func (s *tasksService) SendTestEmail(ctx context.Context, orgID uuid.UUID, accou
 	}
 
 	return nil
+}
+
+// ErrTestAttachmentsChanged refuses a test whose reviewed file list no longer matches the step's.
+var ErrTestAttachmentsChanged = errx.NewWithIdentifier(errx.Conflict, "test_attachments_changed",
+	"The files this step attaches changed since you reviewed the test. Nothing was sent. Review the test again.")
+
+// testAttachmentRefs reads the step's files once, checking them against expected when it is non-nil.
+func (s *tasksService) testAttachmentRefs(ctx context.Context, campaignID, sequenceID uuid.UUID, expected *[]uuid.UUID) ([]models.AttachmentRef, *errx.Error) {
+	if expected == nil {
+		return s.campaignAttachmentRefs(ctx, campaignID, sequenceID), nil
+	}
+	unavailable := errx.New(errx.ServiceUnavailable, "The step's attachments couldn't be checked, so nothing was sent. Try again.")
+	if s.attachmentRepo == nil {
+		return nil, unavailable
+	}
+	atts, err := s.attachmentRepo.ListForStep(ctx, campaignID, sequenceID)
+	if err != nil {
+		log.Warn().Err(err).Str("campaign_id", campaignID.String()).Msg("Failed to load campaign attachments for a checked test send")
+		return nil, unavailable
+	}
+	want := make(map[uuid.UUID]struct{}, len(*expected))
+	for _, id := range *expected {
+		want[id] = struct{}{}
+	}
+	if len(want) != len(*expected) || len(atts) != len(want) {
+		return nil, ErrTestAttachmentsChanged
+	}
+	refs := make([]models.AttachmentRef, 0, len(atts))
+	for _, a := range atts {
+		if _, ok := want[a.ID]; !ok {
+			return nil, ErrTestAttachmentsChanged
+		}
+		refs = append(refs, models.AttachmentRef{S3Key: a.S3Key, Filename: a.Filename, MimeType: a.MimeType})
+	}
+	return refs, nil
 }

@@ -176,6 +176,16 @@ The suppression list is available over the API as `GET /suppressions`, `POST /su
 
 <Fold>
 
+## On iPhone and iPad
+
+Open **Workspace tools > Sending rules > Opt-out line** and choose **Reply to opt out**, **Unsubscribe link** or **Nothing**. You can change the wording, and **Preview** shows exactly what is added after the signature. Under **Bounces and suppression**, choose which unsubscribes, complaints and invalid addresses are suppressed. Editing needs permission to manage settings.
+
+These are the workspace's rules. A campaign follows them unless it has its own, set from its **Advanced settings** with **Edit this campaign's rules**.
+
+</Fold>
+
+<Fold>
+
 ## Self-hosting
 
 Unsubscribe links are served by the API process on the origin in `API_PUBLIC_URL`, so that variable must be set to an address recipients can reach. Leaving it unset does not disable the link: the backend falls back to its own listen address, `API_HOST`, whose default wildcard bind resolves to `http://localhost:8080`. Every opt-out in every campaign email then points at an address only the backend's own machine can open.

@@ -143,7 +143,7 @@ func (h *Handler) ReauthEmailOAuth(c *gin.Context) {
 	if h.refuseLockedMailbox(c, id.String()) {
 		return
 	}
-	resp, xerr := h.EmailService.OAuthReauth(c.Request.Context(), userID, orgID, id, c.GetHeader("Origin"))
+	resp, xerr := h.EmailService.OAuthReauth(nativeReturnContext(c), userID, orgID, id, c.GetHeader("Origin"))
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

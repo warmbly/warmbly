@@ -162,6 +162,12 @@ type ContactImportCommit struct {
 	SourceDetail string        `json:"-"`
 }
 
+// ContactImportDraftWrite is a draft save or start body: the options plus an optional required revision (updated_at), never stored.
+type ContactImportDraftWrite struct {
+	ContactImportCommit
+	ExpectedUpdatedAt *string `json:"expected_updated_at"`
+}
+
 // ContactImportRowError is a row that couldn't be imported. The line
 // number is the 1-based index into the source file (after the header
 // if HasHeader was true) so the user can find it in Excel.

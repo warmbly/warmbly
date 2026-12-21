@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -89,18 +90,24 @@ func (h *Handler) GetContactImport(c *gin.Context) {
 }
 
 // SaveContactImportDraft is PATCH /contacts/imports/:id: autosaves a draft's
-// mapping and options so a reload resumes it. Idempotent by nature.
+// mapping and options so a reload resumes it. Idempotent by nature. An optional
+// expected_updated_at writes only a draft still at that revision.
 func (h *Handler) SaveContactImportDraft(c *gin.Context) {
 	orgID, id, ok := importID(c)
 	if !ok {
 		return
 	}
-	var opts models.ContactImportCommit
-	if err := c.ShouldBindJSON(&opts); err != nil {
+	var body models.ContactImportDraftWrite
+	if err := c.ShouldBindJSON(&body); err != nil {
 		errx.Handle(c, errx.InvalidBody(err))
 		return
 	}
-	imp, xerr := h.ContactImportService.SaveDraft(c.Request.Context(), orgID, id, &opts)
+	expected, ok := expectedDraftRevision(c, body.ExpectedUpdatedAt)
+	if !ok {
+		return
+	}
+	opts := body.ContactImportCommit
+	imp, xerr := h.ContactImportService.SaveDraft(c.Request.Context(), orgID, id, &opts, expected)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
@@ -145,12 +152,17 @@ func (h *Handler) StartContactImport(c *gin.Context) {
 		errx.Handle(c, errx.ErrUser)
 		return
 	}
-	var opts models.ContactImportCommit
-	if err := c.ShouldBindJSON(&opts); err != nil {
+	var body models.ContactImportDraftWrite
+	if err := c.ShouldBindJSON(&body); err != nil {
 		errx.Handle(c, errx.InvalidBody(err))
 		return
 	}
-	imp, started, xerr := h.ContactImportService.Start(c.Request.Context(), orgID, userID, id, &opts)
+	expected, ok := expectedDraftRevision(c, body.ExpectedUpdatedAt)
+	if !ok {
+		return
+	}
+	opts := body.ContactImportCommit
+	imp, started, xerr := h.ContactImportService.Start(c.Request.Context(), orgID, userID, id, &opts, expected)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
@@ -194,4 +206,17 @@ func (h *Handler) DownloadContactImportFailures(c *gin.Context) {
 	}
 	c.Header("Content-Disposition", `attachment; filename="`+strings.ReplaceAll(name, `"`, "")+`"`)
 	c.Data(http.StatusOK, "text/csv; charset=utf-8", data)
+}
+
+// expectedDraftRevision reads an optional expected_updated_at; absent or null means unguarded.
+func expectedDraftRevision(c *gin.Context, raw *string) (*time.Time, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	t, err := time.Parse(time.RFC3339Nano, *raw)
+	if err != nil {
+		errx.Handle(c, errx.New(errx.BadRequest, "expected_updated_at must be an RFC 3339 timestamp"))
+		return nil, false
+	}
+	return &t, true
 }

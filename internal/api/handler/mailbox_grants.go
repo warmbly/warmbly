@@ -80,7 +80,7 @@ func (h *Handler) StartGoogleMailboxGrant(c *gin.Context) {
 		errx.Handle(c, errx.ErrInvalid)
 		return
 	}
-	start, xerr := h.DelegationService.StartGoogle(c.Request.Context(), orgID, userID, req.Domain, req.AdminEmail)
+	start, xerr := h.DelegationService.StartGoogle(nativeReturnContext(c), orgID, userID, req.Domain, req.AdminEmail)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
@@ -115,7 +115,7 @@ func (h *Handler) StartMicrosoftMailboxGrant(c *gin.Context) {
 	if !ok {
 		return
 	}
-	u, state, xerr := h.DelegationService.StartMicrosoft(c.Request.Context(), orgID, userID)
+	u, state, xerr := h.DelegationService.StartMicrosoft(nativeReturnContext(c), orgID, userID)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

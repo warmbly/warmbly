@@ -1,5 +1,7 @@
 import AuthenticationServices
 import CryptoKit
+import Foundation
+import Security
 import SwiftUI
 
 /// Native Sign in with Apple plus Google via an in-app web ceremony: the iOS
@@ -17,6 +19,9 @@ struct SocialSignInRow: View {
     let onError: (String) -> Void
     /// A sign-in that ends in a 2FA or link challenge rather than a session.
     var onChallenge: (SocialOutcome) -> Void = { _ in }
+    /// Browser-only providers such as single sign-on, shown when the server's dashboard hands back to this app.
+    var browserProviders: [SessionStore.BrowserProvider] = []
+    var browserHost: String?
 
     @State private var googleFlow = GoogleSignInFlow()
 
@@ -57,6 +62,53 @@ struct SocialSignInRow: View {
                 .buttonStyle(PressableButtonStyle())
                 .disabled(busy)
             }
+
+            if let browserHost {
+                ForEach(browserProviders) { provider in
+                    Button {
+                        signInInBrowser(provider, host: browserHost)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "building.columns.fill")
+                                .font(.system(size: 16, weight: .medium))
+                            Text("Continue with \(provider.label)")
+                                .font(.system(size: 16.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .background(WTheme.raised, in: Capsule())
+                        .overlay(Capsule().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .disabled(busy)
+                }
+            }
+        }
+    }
+
+    /// Single sign-on through the server's own page, handed back on the dashboard's `/auth/sso`.
+    private func signInInBrowser(_ provider: SessionStore.BrowserProvider, host: String) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                // Every step goes to the server this sign-in began on, or stops.
+                let tag = await env.session.flowStart()
+                let outcome = try await env.session.onServer(tag) {
+                    let begun = try await env.session.beginBrowserSignIn(provider.id)
+                    let code = try await googleFlow.handoffCode(from: begun.url, callbackHost: host)
+                    return try await env.session.finishBrowserSignIn(code: code, binding: begun.binding)
+                }
+                if case .loggedIn = outcome { return }
+                onChallenge(outcome)
+            } catch GoogleSignInFlow.Failure.cancelled {
+                // User closed the sheet; stay quiet.
+            } catch GoogleSignInFlow.Failure.malformedResponse {
+                onError("\(provider.label) didn't finish signing you in. Please try again.")
+            } catch {
+                onError((error as? APIError)?.errorDescription ?? error.localizedDescription)
+            }
         }
     }
 
@@ -77,7 +129,10 @@ struct SocialSignInRow: View {
             Task {
                 defer { busy = false }
                 do {
-                    let outcome = try await env.session.signInWithApple(identityToken: identityToken, firstName: first, lastName: last)
+                    let tag = await env.session.flowStart()
+                    let outcome = try await env.session.onServer(tag) {
+                        try await env.session.signInWithApple(identityToken: identityToken, firstName: first, lastName: last)
+                    }
                     if case .loggedIn = outcome { return }
                     onChallenge(outcome)
                 } catch {
@@ -100,17 +155,20 @@ struct SocialSignInRow: View {
         Task {
             defer { busy = false }
             do {
-                let outcome: SocialOutcome
-                if let clientID = providers.googleClientID {
-                    let idToken = try await googleFlow.signIn(clientID: clientID)
-                    outcome = try await env.session.signInWithGoogle(idToken: idToken)
-                } else if let host = providers.googleBrowserHost {
-                    let begun = try await env.session.beginBrowserSignIn("google")
-                    let code = try await googleFlow.handoffCode(from: begun.url, callbackHost: host)
-                    outcome = try await env.session.finishBrowserSignIn(code: code, binding: begun.binding)
-                } else {
-                    return
+                // Taken before the Google sheet opens: the token it returns is sent only to the server that advertised the client.
+                let tag = await env.session.flowStart()
+                let result: SocialOutcome? = try await env.session.onServer(tag) {
+                    if let clientID = providers.googleClientID {
+                        let idToken = try await googleFlow.signIn(clientID: clientID)
+                        return try await env.session.signInWithGoogle(idToken: idToken)
+                    } else if let host = providers.googleBrowserHost {
+                        let begun = try await env.session.beginBrowserSignIn("google")
+                        let code = try await googleFlow.handoffCode(from: begun.url, callbackHost: host)
+                        return try await env.session.finishBrowserSignIn(code: code, binding: begun.binding)
+                    }
+                    return nil
                 }
+                guard let outcome = result else { return }
                 if case .loggedIn = outcome { return }
                 onChallenge(outcome)
             } catch GoogleSignInFlow.Failure.cancelled {
@@ -161,24 +219,19 @@ struct GoogleGlyph: View {
 /// OAuth clients are public (no secret), so the code exchange happens on
 /// device and only the resulting ID token is sent to our backend.
 @MainActor
-final class GoogleSignInFlow: NSObject, ASWebAuthenticationPresentationContextProviding {
+final class GoogleSignInFlow {
     enum Failure: Error {
         case cancelled
         case malformedResponse
     }
 
-    private var activeSession: ASWebAuthenticationSession?
-    private var presentationWindow: UIWindow?
-
     /// `nonce`, when set, is echoed in the ID token's `nonce` claim.
     func signIn(clientID: String, nonce: String? = nil) async throws -> String {
-        // Captured up front (we're on the main actor) so the presentation
-        // callback never has to conjure a window of its own.
-        guard let window = Self.keyWindow else { throw Failure.malformedResponse }
-        presentationWindow = window
-        defer { presentationWindow = nil }
-
-        let verifier = Self.randomURLSafe(bytes: 32)
+        // Only Google's own iOS client shape: the redirect scheme is derived from it.
+        guard Self.isGoogleIOSClientID(clientID) else { throw Failure.malformedResponse }
+        guard let verifier = Self.randomURLSafe(bytes: 32), let state = Self.randomURLSafe(bytes: 16) else {
+            throw Failure.malformedResponse
+        }
         let challenge = Self.base64URL(SHA256.hash(data: Data(verifier.utf8)))
         // Google's iOS redirect scheme is the reversed client ID.
         let scheme = Self.reversedClientScheme(clientID)
@@ -192,15 +245,20 @@ final class GoogleSignInFlow: NSObject, ASWebAuthenticationPresentationContextPr
             URLQueryItem(name: "scope", value: "openid email profile"),
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "state", value: state),
         ]
         if let nonce {
             authorize.queryItems?.append(URLQueryItem(name: "nonce", value: nonce))
         }
 
-        let callback = try await runWebAuth(url: authorize.url!, callback: .customScheme(scheme))
+        guard let authorizeURL = authorize.url else { throw Failure.malformedResponse }
+        let callback = try await runWebAuth(url: authorizeURL, callback: .customScheme(scheme))
+        // Only this ceremony's own redirect, carrying its state and exactly one code.
         guard
-            let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems,
-            let code = items.first(where: { $0.name == "code" })?.value
+            let parts = URLComponents(url: callback, resolvingAgainstBaseURL: false),
+            parts.scheme?.lowercased() == scheme.lowercased(), parts.path == "/oauth2redirect",
+            Self.single("state", in: parts) == state,
+            let code = Self.single("code", in: parts)
         else {
             throw Failure.malformedResponse
         }
@@ -214,44 +272,35 @@ final class GoogleSignInFlow: NSObject, ASWebAuthenticationPresentationContextPr
     /// session shares Safari's cookies, so a Google account already signed in
     /// there is one tap.
     func handoffCode(from url: URL, callbackHost: String) async throws -> String {
-        guard let window = Self.keyWindow else { throw Failure.malformedResponse }
-        presentationWindow = window
-        defer { presentationWindow = nil }
-
-        let callback = try await runWebAuth(url: url, callback: .https(host: callbackHost, path: "/auth/sso"))
+        let callback = try await browserCallback(from: url, callbackHost: callbackHost, path: "/auth/sso")
         guard
-            let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems,
-            let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty
+            let parts = URLComponents(url: callback, resolvingAgainstBaseURL: false),
+            parts.scheme?.lowercased() == "https", parts.host?.lowercased() == callbackHost.lowercased(),
+            parts.path == "/auth/sso",
+            let code = Self.single("code", in: parts)
         else {
             throw Failure.malformedResponse
         }
         return code
     }
 
+    /// Any browser ceremony that ends on `https://<callbackHost><path>`; the caller reads the query.
+    func browserCallback(from url: URL, callbackHost: String, path: String) async throws -> URL {
+        try await runWebAuth(url: url, callback: .https(host: callbackHost, path: path))
+    }
+
+    /// The shared system sheet; a second tap while one is open is refused rather than stacked.
     private func runWebAuth(url: URL, callback: ASWebAuthenticationSession.Callback) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
-            let session = ASWebAuthenticationSession(url: url, callback: callback) { [weak self] callbackURL, error in
-                Task { @MainActor in self?.activeSession = nil }
-                if let error {
-                    if let webError = error as? ASWebAuthenticationSessionError, webError.code == .canceledLogin {
-                        continuation.resume(throwing: Failure.cancelled)
-                    } else {
-                        continuation.resume(throwing: error)
-                    }
-                    return
-                }
-                guard let callbackURL else {
-                    continuation.resume(throwing: Failure.malformedResponse)
-                    return
-                }
-                continuation.resume(returning: callbackURL)
-            }
-            session.presentationContextProvider = self
-            activeSession = session
-            if !session.start() {
-                activeSession = nil
-                continuation.resume(throwing: Failure.malformedResponse)
-            }
+        let ending: SystemAuthSheet.Ending
+        do {
+            ending = try await SystemAuthSheet.shared.present(url, callback: callback)
+        } catch is CancellationError {
+            throw Failure.cancelled
+        }
+        switch ending {
+        case let .returned(url): return url
+        case .closed, .expired: throw Failure.cancelled
+        case .empty: throw Failure.malformedResponse
         }
     }
 
@@ -281,20 +330,6 @@ final class GoogleSignInFlow: NSObject, ASWebAuthenticationPresentationContextPr
         return try JSONDecoder().decode(TokenResponse.self, from: data).idToken
     }
 
-    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        MainActor.assumeIsolated {
-            // signIn guards that a window exists before the session starts.
-            presentationWindow ?? Self.keyWindow!
-        }
-    }
-
-    private static var keyWindow: UIWindow? {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-        return windows.first(where: \.isKeyWindow) ?? windows.first
-    }
-
     // MARK: - Helpers
 
     /// "1234-abc.apps.googleusercontent.com" -> "com.googleusercontent.apps.1234-abc"
@@ -302,10 +337,26 @@ final class GoogleSignInFlow: NSObject, ASWebAuthenticationPresentationContextPr
         clientID.split(separator: ".").reversed().joined(separator: ".")
     }
 
-    static func randomURLSafe(bytes count: Int) -> String {
+    /// Nil when the system cannot supply secure random bytes; never a placeholder.
+    static func randomURLSafe(bytes count: Int) -> String? {
         var bytes = [UInt8](repeating: 0, count: count)
-        _ = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
+        guard count > 0, SecRandomCopyBytes(kSecRandomDefault, count, &bytes) == errSecSuccess else { return nil }
         return base64URL(bytes)
+    }
+
+    /// The one non-empty value of `name` in the callback's query; nil when absent, empty or repeated.
+    static func single(_ name: String, in parts: URLComponents) -> String? {
+        let values = (parts.queryItems ?? []).filter { $0.name == name }
+        guard values.count == 1, let value = values[0].value, !value.isEmpty, value.count <= 4096 else { return nil }
+        return value
+    }
+
+    /// "<digits>-<id>.apps.googleusercontent.com", the only form Google issues for iOS clients.
+    static func isGoogleIOSClientID(_ clientID: String) -> Bool {
+        let suffix = ".apps.googleusercontent.com"
+        guard clientID.count <= 256, clientID.hasSuffix(suffix) else { return false }
+        let prefix = clientID.dropLast(suffix.count)
+        return !prefix.isEmpty && prefix.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-") }
     }
 
     static func base64URL(_ bytes: some Sequence<UInt8>) -> String {

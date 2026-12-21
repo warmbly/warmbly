@@ -52,6 +52,25 @@ struct MailboxTagPickerSheet: View {
         return options.contains { ($0.name ?? "").lowercased() == q }
     }
 
+    /// Creating a tag takes Manage mailboxes as an action, outside a restricted scope.
+    private var canCreate: Bool { GroupRegistry.canWrite("tags", session: env.session) }
+
+    /// Ids still in the registry, or nil while it is unread, when nothing is pruned on a guess.
+    private var liveIDs: Set<String>? {
+        env.session.workspaceGroupsLoaded ? Set(options.map(\.id)) : nil
+    }
+
+    /// Why the create row cannot run, from the same limits the server holds.
+    private var createLimit: String? {
+        if !GroupRegistry.validTitle(trimmedQuery) {
+            return "Tag names are limited to \(GroupRegistry.maxTitleBytes) characters (emoji and accents count more)."
+        }
+        if options.count >= GroupRegistry.maxEntries {
+            return "This workspace has \(GroupRegistry.maxEntries) tags, the most it can hold. Delete one to add another."
+        }
+        return nil
+    }
+
     var body: some View {
         NavigationStack {
             content
@@ -68,9 +87,16 @@ struct MailboxTagPickerSheet: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button {
+                            // A tag removed while the sheet was open is never sent, so nothing is retargeted.
+                            let picked = liveIDs.map { selected.intersection($0) } ?? selected
+                            guard !(requiresSelection && picked.isEmpty) else {
+                                selected = picked
+                                errorMessage = "The tags you picked were removed by someone else. Pick another."
+                                return
+                            }
                             Task {
                                 applying = true
-                                await onApply(Array(selected))
+                                await onApply(Array(picked))
                                 applying = false
                                 dismiss()
                             }
@@ -96,6 +122,18 @@ struct MailboxTagPickerSheet: View {
             seeded = true
             selected = Set(initialSelection)
         }
+        // A teammate deleted a picked tag: it comes off the selection, and the sheet says why.
+        .onChange(of: liveIDs) { _, live in
+            guard let live, !applying else { return }
+            let kept = selected.intersection(live)
+            guard kept.count != selected.count else { return }
+            selected = kept
+            errorMessage = "A tag you picked was removed by someone else."
+        }
+        // Another member or workspace: nothing chosen here applies there.
+        .onChange(of: env.session.workspaceOwner) { _, _ in
+            if !applying { dismiss() }
+        }
     }
 
     // MARK: Rows
@@ -105,12 +143,20 @@ struct MailboxTagPickerSheet: View {
         if options.isEmpty, trimmedQuery.isEmpty {
             EmptyStateView(
                 title: "No tags yet",
-                message: "Search for a name above to create your first tag."
+                message: canCreate
+                    ? "Search for a name above to create your first tag."
+                    : "Someone who manages mailboxes can create tags for this workspace."
             )
         } else {
             List {
-                if !queryMatchesExisting {
+                if !queryMatchesExisting, canCreate {
                     createRow
+                }
+                if filtered.isEmpty, !trimmedQuery.isEmpty, !canCreate {
+                    Text("No tags match.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(WTheme.inkSecondary)
+                        .listRowBackground(WTheme.canvas)
                 }
                 ForEach(filtered) { tag in
                     row(tag)
@@ -182,14 +228,23 @@ struct MailboxTagPickerSheet: View {
                         .frame(width: 20, height: 20)
                         .background(WTheme.ink, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                Text("Create \"\(trimmedQuery)\"")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(WTheme.ink)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Create \"\(trimmedQuery)\"")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(createLimit == nil ? WTheme.ink : WTheme.inkTertiary)
+                        .lineLimit(1)
+                    if let createLimit {
+                        Text(createLimit)
+                            .font(.system(size: 12))
+                            .foregroundStyle(WTheme.inkSecondary)
+                    }
+                }
             }
             .padding(.vertical, 5)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .disabled(creating)
+        .disabled(creating || createLimit != nil)
         .listRowBackground(WTheme.canvas)
     }
 
@@ -198,13 +253,18 @@ struct MailboxTagPickerSheet: View {
     /// unibox label picker's create flow).
     private func createAndSelect() async {
         let title = trimmedQuery
-        guard !title.isEmpty, !creating else { return }
+        guard !title.isEmpty, !creating, canCreate, createLimit == nil,
+              let owner = env.session.workspaceOwner else { return }
         creating = true
         defer { creating = false }
         do {
             let color = Self.palette[(env.session.user?.tags?.count ?? 0) % Self.palette.count]
-            let created: UserGroup = try await env.api.post("tags", body: ["title": title, "color": color])
+            // Bound to the member and workspace it was asked in; a switch meanwhile refuses it before it is sent.
+            let created: UserGroup = try await WorkspaceContext.$owner.withValue(owner) {
+                try await env.api.post("tags", body: ["title": title, "color": color])
+            }
             await env.session.refreshUser()
+            guard env.session.workspaceOwner == owner else { return }
             togglePulse += 1
             withAnimation(.snappy) {
                 query = ""

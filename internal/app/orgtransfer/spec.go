@@ -641,6 +641,10 @@ var Tables = []Table{
 		Scope: `campaign_id IN ` + orgCampaigns,
 	},
 	{
+		Name: "campaign_external_replies", Group: models.OrgDataGroupCampaigns,
+		Scope: scopeOrg,
+	},
+	{
 		// A campaign's scheduled placement test. Its run history names this
 		// instance's tests, which import later in the list.
 		Name: "placement_monitors", Group: models.OrgDataGroupCampaigns,
