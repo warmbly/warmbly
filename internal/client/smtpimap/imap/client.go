@@ -118,6 +118,9 @@ type Client struct {
 	// because a session the server's reply just closed reports no caps.
 	eSearch atomic.Bool
 
+	// capsUnreadable is set once the server's answer to CAPABILITY after login could not be read; later connects read go-imap's list. It outlives a reconnect.
+	capsUnreadable atomic.Bool
+
 	// folderOverflow is what the last Folders call had to leave out for the
 	// cap, folderConflicts what it left out for a duplicate UIDVALIDITY.
 	folderOverflow  atomic.Int32
@@ -284,7 +287,10 @@ func (c *Client) connectLocked() *errx.MailError {
 		return errx.ErrMailServerUnreachable
 	}
 	c.transport = raw
-	c.lifetimeStop = context.AfterFunc(lifetime, func() { _ = raw.Close() })
+	c.lifetimeStop = context.AfterFunc(lifetime, func() {
+		c.logout()
+		_ = raw.Close()
+	})
 	c.setupMu.Unlock()
 	conn := &idleConn{Conn: raw, timeout: timeout}
 	// Library greeting/STARTTLS waits precede client installation; close the pending socket too.
@@ -345,8 +351,23 @@ func (c *Client) connectLocked() *errx.MailError {
 	// Dovecot, ...) typically advertise it only after authentication, so the
 	// check must run post-auth. Without it (Outlook.com, Microsoft 365 over
 	// IMAP, Yahoo, many hosted servers) the sync loop keys on UIDNEXT instead.
-	c.condStore.Store(c.client.Caps().Has(imap.CapCondStore) && changedSinceMode(c.changedSince.Load()) != changedSinceNone)
-	c.eSearch.Store(c.client.Caps().Has(imap.CapESearch))
+	// Asked for, not read: go-imap wakes the login's waiter before it drops the pre-login list.
+	var caps imap.CapSet
+	if !c.capsUnreadable.Load() {
+		var capErr error
+		if caps, capErr = client.Capability().Wait(); unreadableReply(capErr) {
+			// The unreadable answer took the session with it; from the next connect on, the list go-imap holds is read instead.
+			c.capsUnreadable.Store(true)
+			c.logUnreadable(capErr)
+			_ = client.Close()
+			return errx.ErrMailServerUnreachable
+		}
+	}
+	if caps == nil {
+		caps = client.Caps()
+	}
+	c.condStore.Store(caps.Has(imap.CapCondStore) && changedSinceMode(c.changedSince.Load()) != changedSinceNone)
+	c.eSearch.Store(caps.Has(imap.CapESearch))
 	if !stopSetup() || setupCtx.Err() != nil {
 		_ = client.Close()
 		return errx.ErrMailServerUnreachable
@@ -364,17 +385,48 @@ func (c *Client) Close() error {
 	if c.setupCancel != nil {
 		c.setupCancel()
 	}
-	if c.lifetimeStop != nil {
-		c.lifetimeStop()
+	if c.lifetimeStop != nil && !c.lifetimeStop() && c.transport != nil {
+		// The lifetime's end already started the LOGOUT, which closes the socket itself.
+		return nil
 	}
 	if c.transport == nil {
 		return nil
 	}
+	c.logout()
 	err := c.transport.Close()
 	if errors.Is(err, net.ErrClosed) {
 		return nil
 	}
 	return err
+}
+
+// logoutTimeout bounds the LOGOUT a closing session sends, so a dead socket cannot hold up the close.
+const logoutTimeout = time.Second
+
+// logout ends a signed-in session with LOGOUT, waiting at most logoutTimeout; it is skipped while a call holds or waits for the reconnect gate.
+func (c *Client) logout() {
+	if !c.lifecycle.TryRLock() {
+		return
+	}
+	defer c.lifecycle.RUnlock()
+	client := c.client
+	if client == nil {
+		return
+	}
+	if state := client.State(); state != imap.ConnStateAuthenticated && state != imap.ConnStateSelected {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = client.Logout().Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(logoutTimeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 // plainAuth signs in with LOGIN, which only ever runs on a TLS session or the

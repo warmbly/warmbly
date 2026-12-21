@@ -243,7 +243,10 @@ func (c *Client) MarkNotJunk(ctx context.Context, mailboxName string, uid uint32
 		return fmt.Errorf("select %q: %w", name, err)
 	}
 
-	set := imap.UIDSetNum(imap.UID(uid))
+	return c.markNotJunkSelected(imap.UIDSetNum(imap.UID(uid)))
+}
+
+func (c *Client) markNotJunkSelected(set imap.UIDSet) error {
 	if err := c.client.Store(set, &imap.StoreFlags{Op: imap.StoreFlagsDel, Silent: true, Flags: junkKeywords}, nil).Close(); err != nil {
 		return fmt.Errorf("clear junk keywords: %w", err)
 	}
@@ -253,14 +256,83 @@ func (c *Client) MarkNotJunk(ctx context.Context, mailboxName string, uid uint32
 	return nil
 }
 
-// RemoveFromSpam moves the UID from sourceMailbox into inboxName.
-// inboxName is usually "INBOX" but is provided so callers can supply
-// the value resolved from the worker's mailbox list.
-func (c *Client) RemoveFromSpam(ctx context.Context, sourceMailbox, inboxName string, uid uint32) error {
-	if !IsSpamMailboxName(sourceMailbox) {
-		return nil
+// RemoveFromSpam checks the live folder generation before changing keywords or moving a warmup message.
+func (c *Client) RemoveFromSpam(ctx context.Context, sourceMailbox, inboxName string, uid, uidValidity uint32) error {
+	if uid == 0 || uidValidity == 0 {
+		return errors.New("imap: incomplete rescue message identity")
 	}
-	return c.moveUID(ctx, sourceMailbox, inboxName, uid)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if merr := c.ensureConnected(); merr != nil {
+		return merr
+	}
+	c.lifecycle.RLock()
+	defer c.lifecycle.RUnlock()
+	defer c.begin()()
+	src, dst := c.qualifyMailboxLocked(sourceMailbox), c.qualifyMailboxLocked(inboxName)
+	if sameMailbox(src, dst) {
+		return ErrNotAJunkFolder
+	}
+	junk, err := c.isJunkFolderLocked(src)
+	if err != nil {
+		return err
+	}
+	if !junk {
+		return ErrNotAJunkFolder
+	}
+	selected, err := c.selectMailbox(src, nil)
+	if err != nil {
+		return fmt.Errorf("select %q: %w", src, err)
+	}
+	if selected.UIDValidity != uidValidity {
+		return errors.New("imap: junk folder generation changed")
+	}
+	// IMAP can acknowledge a command for a UID that has already disappeared.
+	set := imap.UIDSetNum(imap.UID(uid))
+	rows, err := c.client.Fetch(set, &imap.FetchOptions{UID: true}).Collect()
+	if err != nil {
+		return fmt.Errorf("check rescue uid %d: %w", uid, err)
+	}
+	if len(rows) != 1 || rows[0].UID != imap.UID(uid) {
+		return errors.New("imap: rescue message no longer in junk folder")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Keyword support is optional. Keep the same selection through the move.
+	_ = c.markNotJunkSelected(set)
+	return c.moveSelectedUIDLocked(src, dst, uid)
+}
+
+// ErrNotAJunkFolder is RemoveFromSpam refusing a source that neither the server's \Junk attribute nor the name list calls junk.
+var ErrNotAJunkFolder = errors.New("imap: not a junk folder; nothing was moved")
+
+// isJunkFolderLocked asks the server's listing as well as the name list, so a \Junk folder under any name counts. mu must be held.
+func (c *Client) isJunkFolderLocked(name string) (bool, error) {
+	if IsSpamMailboxName(name) {
+		return true, nil
+	}
+	// Asked as the folder list asks: some servers name \Junk only when SPECIAL-USE is requested.
+	opts, _ := listOptionsFor(c.client.Caps(), nil)
+	list := c.client.List("", name, opts)
+	junk := false
+	for f := list.Next(); f != nil; f = list.Next() {
+		if f.Mailbox != name {
+			continue
+		}
+		attrs := make([]string, 0, len(f.Attrs))
+		for _, a := range f.Attrs {
+			attrs = append(attrs, string(a))
+		}
+		junk = junk || IsSpamMailbox(f.Mailbox, attrs)
+	}
+	if err := list.Close(); err != nil {
+		return false, fmt.Errorf("list mailbox %q: %w", name, err)
+	}
+	return junk, nil
 }
 
 // MoveToFolder moves the UID from sourceMailbox into dstFolder, creating
@@ -351,18 +423,6 @@ func sameMailbox(a, b string) bool {
 	return trim(a) == trim(b)
 }
 
-func (c *Client) moveUID(ctx context.Context, src, dst string, uid uint32) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if merr := c.ensureConnected(); merr != nil {
-		return merr
-	}
-	c.lifecycle.RLock()
-	defer c.lifecycle.RUnlock()
-	defer c.begin()()
-	return c.moveUIDLocked(src, dst, uid)
-}
-
 func (c *Client) moveUIDLocked(src, dst string, uid uint32) error {
 	// Both ends qualified here rather than by each caller, so a source the
 	// worker names bare (the folder a previous leg filed into) and an inbox
@@ -371,7 +431,10 @@ func (c *Client) moveUIDLocked(src, dst string, uid uint32) error {
 	if _, err := c.selectMailbox(src, nil); err != nil {
 		return fmt.Errorf("select %q: %w", src, err)
 	}
+	return c.moveSelectedUIDLocked(src, dst, uid)
+}
 
+func (c *Client) moveSelectedUIDLocked(src, dst string, uid uint32) error {
 	set := imap.UIDSetNum(imap.UID(uid))
 	caps := c.client.Caps()
 	if !caps.Has(imap.CapMove) && !caps.Has(imap.CapUIDPlus) {

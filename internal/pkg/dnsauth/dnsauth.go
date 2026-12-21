@@ -196,8 +196,10 @@ func (l lookups) record(name string, want func(string) bool) (txts []string, tra
 	return zoneTxts, false, slices.ContainsFunc(zoneTxts, want)
 }
 
+// isSPF takes a record as SPF only when its first whitespace-separated term is exactly v=spf1 (RFC 7208 section 4.5).
 func isSPF(txt string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(txt)), "v=spf1")
+	fields := strings.Fields(txt)
+	return len(fields) > 0 && strings.EqualFold(fields[0], "v=spf1")
 }
 
 func isDMARC(txt string) bool {
