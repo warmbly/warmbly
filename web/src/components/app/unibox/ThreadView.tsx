@@ -116,6 +116,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   const restricted = useAccessRestricted();
   const readOnly = useScopeReadOnly("ACCESS_UNIBOX");
   const q = useThread(threadId, emailId);
+  const incomplete = !!q.data?.pagination?.has_more || q.isError;
   const scheduledQ = useThreadScheduled(threadId);
   const accounts = useAppStore((s) => s.emails);
   const userId = useAppStore((s) => s.user?.id);
@@ -203,17 +204,19 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     if (!msgs.length || !userId || !orgId) return;
     const identity = JSON.stringify([userId, orgId, threadId]);
     if (reopenedFor.current === identity) return;
-    reopenedFor.current = identity;
+    if (!incomplete || replyState) reopenedFor.current = identity;
+    if (replyState) return;
     for (const message of [...msgs].reverse()) {
       for (const mode of ["reply", "reply_all", "forward"] as const) {
         if (mode !== "forward" && message.exclude_from_reply) continue;
         if (loadReplyDraft(replyDraftKey(userId, orgId, threadId, message.id, mode))) {
+          reopenedFor.current = identity;
           openReply(message.id, mode, null, false);
           return;
         }
       }
     }
-  }, [threadId, q.data, userId, orgId, openReply]);
+  }, [threadId, q.data, userId, orgId, incomplete, replyState, openReply]);
 
   // A cancelled undo-send reply for this thread reopens the composer with
   // the exact content that was about to go out.
@@ -241,11 +244,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     replyState ? "replying" : "viewing",
   );
 
-  // Opening a thread marks its unseen messages as read. The hook writes the
-  // flip straight into the cached list and thread and refetches only the
-  // counters, so the conversation list the user came from does not re-order
-  // under them. Passing threadId is what lets it find the row. Once everything
-  // is seen the id list is empty and this no-ops, so it self-terminates.
+  // Only an explicit Mark as read action should touch mail outside the loaded messages.
   const markSeen = useMarkSeen();
   const markSeenMutate = markSeen.mutate;
   // The reader outlives a close by a render (the URL follows the store in an
@@ -257,8 +256,8 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
       .filter((m) => !m.seen)
       .map((m) => m.id);
     if (unseenIds.length === 0) return;
-    markSeenMutate({ ids: unseenIds, threadIds: [threadId] });
-  }, [selected, readOnly, threadId, q.data, markSeenMutate]);
+    markSeenMutate({ ids: unseenIds, loadedThread: { id: threadId, complete: !incomplete && !emailId } });
+  }, [selected, readOnly, threadId, emailId, q.data, incomplete, markSeenMutate]);
 
   // Header actions. Each one closes the thread: the effect above would
   // otherwise re-mark an "unread" thread as seen on the next refetch, and a
@@ -313,8 +312,9 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
 
   // The workspace's own mailboxes: never a reply's recipient, never the thread's contact.
   const ownAddresses = React.useMemo(() => mailboxAddresses(accounts), [accounts]);
-  const lastMessage = messages.filter((m) => !m.exclude_from_reply).at(-1);
-  const forwardTarget = messages.at(-1);
+  // A page boundary is not the newest message. Explicit per-message actions still work.
+  const lastMessage = incomplete ? undefined : messages.filter((m) => !m.exclude_from_reply).at(-1);
+  const forwardTarget = incomplete ? undefined : messages.at(-1);
   // Observe the envelope an expanded bubble loaded, without opening a collapsed message.
   const lastDetail = useUniboxEmail(lastMessage?.id ?? "", false);
   const lastCanReplyAll = !!lastMessage && canReplyAll(lastMessage, lastDetail.data, ownAddresses);
@@ -338,7 +338,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     return <ThreadSkeleton />;
   }
 
-  if (q.isError) {
+  if (q.isError && !q.data) {
     return (
       <div className="flex-1 flex items-center justify-center px-6">
         <div className="text-center max-w-sm">
@@ -442,7 +442,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
           </h1>
           <div className="flex flex-wrap items-center gap-1.5 min-w-0 text-[11px] text-slate-400 leading-4">
             <span className="shrink-0">
-              {messages.length} {messages.length === 1 ? "message" : "messages"}
+              {messages.length} {messages.length === 1 ? "message" : "messages"}{incomplete ? " loaded" : ""}
             </span>
             {mailbox && (
               <>
@@ -682,6 +682,24 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
         )}
       </div>
 
+      {incomplete && (
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 sm:px-5 py-2 border-b border-slate-200 bg-slate-50 text-[12px] text-slate-600">
+          <span role="status">
+            {q.isFetching ? "Loading messages…" : q.isError || !q.hasNextPage
+              ? "Couldn’t load the rest of the conversation."
+              : "This conversation has newer messages."}
+          </span>
+          <button
+            type="button"
+            disabled={q.isFetching}
+            onClick={() => void (q.hasNextPage ? q.fetchNextPage() : q.refetch())}
+            className="min-h-7 font-medium text-sky-700 hover:text-sky-900 focus-visible:outline-2 focus-visible:outline-sky-500 rounded disabled:opacity-50"
+          >
+            {q.isError || !q.hasNextPage ? "Try again" : "Load newer messages"}
+          </button>
+        </div>
+      )}
+
       <motion.div
         // The thread is keyed on its id, so this runs once per conversation
         // opened: a short fade in place of the messages popping into an
@@ -701,7 +719,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
             // Open what the reader came for: the newest message, plus anything
             // still unread. Older read messages stay collapsed so a long
             // thread does not fetch every body at once.
-            defaultExpanded={i === messages.length - 1 || !email.is_seen}
+            defaultExpanded={(!incomplete && i === messages.length - 1) || !email.is_seen}
             outbound={
               !!mailboxEmail && bareEmail(email.from).toLowerCase() === mailboxEmail
             }
@@ -726,7 +744,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
         ))}
       </motion.div>
 
-      {!restricted && (
+      {!restricted && !incomplete && (
         <AgentDraftCard
           threadId={threadId}
           replying={!!replyState && !!replyTarget}
@@ -749,7 +767,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
               setReplySeed(null);
             }}
           />
-        ) : (
+        ) : forwardTarget ? (
           <motion.div
             key="reply-rail"
             initial={{ opacity: 0, y: 6 }}
@@ -782,14 +800,14 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
             )}
             <button
               type="button"
-              onClick={() => forwardTarget && openReply(forwardTarget.id, "forward")}
+              onClick={() => openReply(forwardTarget.id, "forward")}
               className="h-7 px-2 rounded-md border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-900 text-[12px] inline-flex items-center gap-1.5 transition-colors"
             >
               <ForwardIcon className="w-3 h-3" />
               Forward
             </button>
           </motion.div>
-        )}
+        ) : null}
       </AnimatePresence>
       )}
       </div>

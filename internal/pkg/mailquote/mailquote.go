@@ -82,20 +82,22 @@ func HistoryText(plain, bodyHTML string) (string, bool) {
 func appendMissingHistory(plain string, quotes []string) string {
 	// Some providers flatten quoted text without a prefix in the plain alternative.
 	flat := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
-	original := flat(plain)
+	remaining := flat(plain)
 	lines := "\n" + strings.ReplaceAll(plain, "\r\n", "\n")
-	seen := make(map[string]bool)
 	var missing strings.Builder
 	for _, block := range quotes {
 		key := flat(block)
-		if seen[key] || strings.Contains(original, key) {
+		// Match each occurrence once, in order, even when two people wrote the same thing.
+		if at := strings.Index(remaining, key); at >= 0 {
+			remaining = remaining[at+len(key)-1:]
 			continue
 		}
-		seen[key] = true
 		first, _, _ := strings.Cut(block, "\n")
 		if at := strings.LastIndex(lines, "\n"+first); at >= 0 {
-			if rest, ok := strings.CutPrefix(block, lines[at+1:]+"\n"); ok {
+			suffix := lines[at+1:]
+			if rest, ok := strings.CutPrefix(block, suffix+"\n"); ok && strings.HasSuffix(remaining, flat(suffix)) {
 				block = strings.TrimSpace(rest)
+				remaining = ""
 			}
 		}
 		missing.WriteString("\n\n")

@@ -686,7 +686,7 @@ type UniboxReplyRequest struct {
 	// QuoteMessageID quotes that stored message under the body and signature,
 	// the way mail clients do. Ignored on a forward.
 	QuoteMessageID string `json:"quote_message_id"`
-	// The ordered parent ids the sender reviewed, excluding QuoteMessageID.
+	// Ordered parent IDs from the preview, excluding QuoteMessageID.
 	QuoteHistoryIDs []uuid.UUID `json:"quote_history_ids"`
 }
 

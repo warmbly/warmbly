@@ -392,7 +392,7 @@ The date is written in the sending mailbox's time zone (its own, else the worksp
 
 To add earlier mail missing from the selected message, first [preview its reply history](#preview-reply-history). Review the text and pass the returned message IDs in order as `quote_history_ids`. Warmbly checks the chain again before queuing the send. If the IDs differ, the request returns `400`. Refresh the preview and review it again. Omit the list to quote only the selected message.
 
-The plain-text quote keeps the original text. When only the HTML version contains recognizable quoted history, Warmbly adds that history to the text version of the reply.
+The plain-text quote keeps the original text. Warmbly adds recognizable history from the HTML version when it is missing from the plain text. Separate quoted replies keep their attributions even when two people wrote the same words.
 
 Quoting discloses the message, so it is checked like a forward: it takes `READ_UNIBOX` as well as `WRITE_UNIBOX`, an API key restricted to certain mailboxes must be allowed the mailbox the message belongs to, and a `quote_message_id` that names no message in the organization answers `404`. Unlike a forward, a quoted reply is still checked against the [suppression list](../../guides/unsubscribe.mdx#the-suppression-list).
 

@@ -53,17 +53,63 @@ test("filter email conversations by campaign", async ({ page, proof }) => {
   // The sandbox worker syncs the campaign's sent copy and the reply separately.
   const match = data.find((m) => m.message_count === 2 && !m.from_addr[0].includes("@sunrise.test"));
   if (!match) throw new Error("Wait for a two-message Agency partnerships conversation to sync in All mail.");
-  const thread = page.waitForResponse((response) => new URL(response.url()).pathname === "/v1/unibox/thread");
-  await rows.filter({ hasText: match.subject }).first().click();
-  const { data: [original, answer] } = await (await thread).json() as {
-    data: { id: string; message_id: string; reply_parent_id?: string; from_addr: string[]; to_addr: string[] }[];
+  // Use real cursor pages with one message each and interrupt the first continuation.
+  let interrupt = true;
+  const reads: { email_ids: string[]; thread_ids: string[] }[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && new URL(request.url()).pathname === "/v1/unibox/seen") {
+      reads.push(request.postDataJSON());
+    }
+  });
+  await page.route("**/v1/unibox/thread?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (interrupt && url.searchParams.has("cursor")) {
+      await route.fulfill({ status: 503, json: { message: "Temporarily unavailable" } });
+      return;
+    }
+    url.searchParams.set("limit", "1");
+    const response = await route.fetch({ url: url.href });
+    await route.fulfill({ response });
+  });
+  const threadPage = async (continuation: boolean) => {
+    const response = await page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return response.ok() && url.pathname === "/v1/unibox/thread" && url.searchParams.has("cursor") === continuation;
+    });
+    const { data } = await response.json() as {
+      data: { id: string; message_id: string; from_addr: string[]; to_addr: string[]; seen: boolean }[];
+    };
+    expect(data).toHaveLength(1);
+    return data[0];
   };
-  expect(answer.reply_parent_id).toBe(original.id);
+  const first = threadPage(false);
+  await rows.filter({ hasText: match.subject }).first().click();
+  const original = await first;
+  const articles = page.getByRole("region", { name: "Conversation messages" }).getByRole("article");
+  const footerReply = page.getByRole("button", { name: "Reply", exact: true });
+  await expect(articles).toHaveCount(1);
+  await expect(footerReply).toBeHidden();
+  await page.getByRole("button", { name: "Load newer messages" }).click();
+  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  await expect(retry).toBeVisible({ timeout: 20_000 });
+  await expect(articles.first()).toBeVisible();
+  await expect(footerReply).toBeHidden();
+  expect(reads.every((r) => !r.thread_ids.length && r.email_ids.every((id) => id === original.id))).toBe(true);
+  await proof.shot("campaign-retry", { caption: "Keep reading the first page while the next page is unavailable" });
+  interrupt = false;
+  const second = threadPage(true);
+  await retry.click();
+  const answer = await second;
+  await expect(articles).toHaveCount(2);
+  await expect(retry).toBeHidden();
+  if (!answer.seen) await expect.poll(() => reads.flatMap((r) => r.email_ids)).toContain(answer.id);
+  expect(reads.every((r) => !r.thread_ids.length)).toBe(true);
   const reply = page.getByRole("article").getByRole("button", { name: "Reply to this message", exact: true });
   const preview = page.getByRole("region", { name: "Quoted history" });
   const close = page.getByRole("button", { name: "Close composer, keeping the draft" });
-  await reply.last().click();
+  await footerReply.click();
   const expand = page.getByRole("button", { name: "Show trimmed content" });
+  await expect(expand).toHaveAccessibleDescription("All recipients will see 2 quoted messages");
   await expand.click();
   await expect(preview).toContainText(answer.from_addr[0]);
   await expect(preview).toContainText(original.from_addr[0]);
@@ -85,6 +131,7 @@ test("filter email conversations by campaign", async ({ page, proof }) => {
   await cc.press("Enter");
   const note = "I’ve copied Claire so she can follow our partnership conversation.";
   await page.getByRole("textbox", { name: "Reply", exact: true }).fill(note);
+  await expect(expand).toHaveText("All recipients will see 2 quoted messages");
   await expand.click();
   await expect(preview).toContainText(original.from_addr[0]);
   await proof.shot("campaign-cc", { caption: "Claire receives the earlier campaign email along with this reply" });

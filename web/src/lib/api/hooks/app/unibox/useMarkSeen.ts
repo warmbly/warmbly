@@ -10,6 +10,8 @@ interface SearchPage {
 
 interface MarkSeenInput {
     ids?: string[];
+    /** Cache metadata only. Opening a conversation marks just the loaded message IDs. */
+    loadedThread?: { id: string; complete: boolean };
     folder?: string;
     seen?: boolean;
     /**
@@ -31,8 +33,27 @@ export default function useMarkSeen() {
         // rows around whatever arrived since, so the read/unread flip is
         // written straight into the cache instead; only the counters, which no
         // pointer is aimed at, are refetched.
-        onMutate: async ({ ids, threadIds, seen = true, folder }) => {
+        onMutate: async ({ ids, threadIds, loadedThread, seen = true, folder }) => {
             if (folder || (!threadIds?.length && !ids?.length)) return;
+            const idSet = new Set(ids ?? []);
+            const affected = loadedThread ? [loadedThread.id] : threadIds ?? [];
+            // Which message turns unread is the server's call; onSuccess re-reads.
+            for (const threadId of seen ? affected : []) {
+                queryClient.setQueriesData<InfiniteData<UniboxThread>>(
+                    { queryKey: ["unibox", "thread", threadId] },
+                    (old) => !old?.pages ? old : ({
+                        ...old,
+                        pages: old.pages.map((page) => ({
+                            ...page,
+                            data: page.data.map((m) =>
+                                m.seen || (loadedThread && !idSet.has(m.id)) ? m : { ...m, seen },
+                            ),
+                        })),
+                    }),
+                );
+            }
+            // Only a complete page set can tell us the row no longer has unread mail.
+            if (loadedThread && !loadedThread.complete) return;
             // A refetch already in flight would land on top of the patch below
             // and put the row back to unread. Only refetches: cancelling a
             // first load would leave that list with no data and nothing queued
@@ -41,10 +62,9 @@ export default function useMarkSeen() {
                 queryKey: ["unibox", "search"],
                 predicate: (query) => query.state.data !== undefined,
             });
-            const idSet = new Set(ids ?? []);
             // Rows with no thread id of their own are keyed by message id, the
             // same fallback the list and the server collapse on.
-            const threadSet = new Set(threadIds ?? []);
+            const threadSet = new Set(affected);
             const matches = (row: { id: string; thread_id?: string }) =>
                 threadSet.has(row.thread_id || row.id) || idSet.has(row.id);
 
@@ -65,29 +85,13 @@ export default function useMarkSeen() {
                               })),
                           },
             );
-
-            // Which message turns unread is the server's call; onSuccess re-reads.
-            for (const threadId of seen ? threadIds ?? [] : []) {
-                queryClient.setQueriesData<UniboxThread>(
-                    { queryKey: ["unibox", "thread", threadId] },
-                    (old) =>
-                        !old
-                            ? old
-                            : {
-                                  ...old,
-                                  data: (old.data ?? []).map((m) =>
-                                      m.seen === seen ? m : { ...m, seen },
-                                  ),
-                              },
-                );
-            }
         },
         // A patch the server rejected has to come back off; re-reading the
         // lists is both the rollback and the resync.
         onError: () => {
             queryClient.invalidateQueries({ queryKey: ["unibox"] });
         },
-        onSuccess: (_data, { folder, seen = true }) => {
+        onSuccess: (_data, { folder, loadedThread, seen = true }) => {
             // Reading a message reads its reply notification server side.
             if (seen) queryClient.invalidateQueries({ queryKey: ["notifications", "feed"] });
             // A folder sweep touches rows we have no ids for, and unread skips
@@ -101,6 +105,9 @@ export default function useMarkSeen() {
                 });
             } else {
                 // Refresh Read now, but keep the open Unread list still until the next visit.
+                if (loadedThread && !loadedThread.complete) {
+                    queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: undefined }] });
+                }
                 queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: false }] });
                 queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: true }], refetchType: "none" });
                 queryClient.invalidateQueries({ queryKey: ["unibox", "overview"] });

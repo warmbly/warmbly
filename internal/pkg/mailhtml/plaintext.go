@@ -79,9 +79,10 @@ func renderPlainText(body string, trackQuote bool) (text string, quotes []string
 }
 
 type quotedText struct {
-	blocks []string
-	start  int
-	tail   bool
+	blocks    []string
+	start     int
+	tail      bool
+	prefixEnd int
 }
 
 func (q *quotedText) append(body string) {
@@ -90,17 +91,19 @@ func (q *quotedText) append(body string) {
 	}
 }
 
-func isQuoteBlock(n *html.Node) bool {
+func quoteBlock(n *html.Node) (quoted, prefix bool) {
 	if n.DataAtom == atom.Blockquote && strings.EqualFold(attrOf(n, "type"), "cite") {
-		return true
+		return true, false
 	}
 	for class := range strings.FieldsSeq(strings.ToLower(attrOf(n, "class"))) {
 		switch class {
-		case "gmail_quote", "gmail_quote_container", "yahoo_quoted", "moz-cite-prefix":
-			return true
+		case "gmail_quote", "gmail_quote_container", "yahoo_quoted":
+			return true, false
+		case "moz-cite-prefix":
+			return true, true
 		}
 	}
-	return false
+	return false, false
 }
 
 type textWriter struct {
@@ -173,13 +176,23 @@ func (w *textWriter) walk(n *html.Node, pre bool) {
 		if strings.EqualFold(id, "divRplyFwdMsg") || strings.EqualFold(id, "appendonsend") {
 			history.tail, history.start = true, w.b.Len()
 			w.history = nil
-		} else if isQuoteBlock(n) {
+		} else if quoted, prefix := quoteBlock(n); quoted {
 			// Capture each outer block once, leaving inline replies and signatures outside it.
 			start := w.b.Len()
 			w.history = nil
 			w.walk(n, pre)
 			w.history = history
-			history.append(w.b.String()[start:])
+			text := w.b.String()
+			// Thunderbird puts the sender in a separate element immediately before the quote.
+			if !prefix && history.prefixEnd > 0 && strings.TrimSpace(text[history.prefixEnd:start]) == "" {
+				start = history.start
+				history.blocks = history.blocks[:len(history.blocks)-1]
+			}
+			history.prefixEnd = 0
+			history.append(text[start:])
+			if prefix && strings.TrimSpace(text[start:]) != "" {
+				history.start, history.prefixEnd = start, len(text)
+			}
 			return
 		}
 	}

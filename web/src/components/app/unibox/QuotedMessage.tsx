@@ -49,6 +49,7 @@ export default function QuotedMessage({
     timeZone: string;
 }) {
     const [open, setOpen] = React.useState(false);
+    const audienceId = React.useId();
     const data = detail.data;
 
     if (!included) {
@@ -87,13 +88,16 @@ export default function QuotedMessage({
                 onClick={() => setOpen((v) => !v)}
                 aria-expanded={open}
                 aria-label={open ? "Hide trimmed content" : "Show trimmed content"}
+                aria-describedby={parents.length && !loadingHistory ? audienceId : undefined}
                 title={open ? "Hide trimmed content" : "Show trimmed content"}
-                className="group min-h-7 inline-flex items-center gap-1.5 text-[11.5px] text-slate-500 hover:text-sky-700"
+                className="group min-h-7 inline-flex items-center gap-1.5 text-left text-[11.5px] text-slate-500 hover:text-sky-700"
             >
                 <span className="h-4 px-1.5 rounded bg-slate-100 group-hover:bg-slate-200 text-slate-500 group-hover:text-slate-700 inline-flex items-center transition-colors">
                     <MoreHorizontalIcon className="w-3.5 h-3.5" />
                 </span>
-                {loadingHistory ? "Loading quoted history…" : data?.body_truncated ? "Quote unavailable" : parents.length ? `${parents.length + 1} quoted messages` : "Quoted message"}
+                {loadingHistory ? "Loading quoted history…" : data?.body_truncated ? "Quote unavailable" : parents.length ? (
+                    <span id={audienceId}>All recipients will see {parents.length + 1} quoted messages</span>
+                ) : "Quoted message"}
             </button>
             <div aria-live="polite">
                 {notice && !loadingHistory && (

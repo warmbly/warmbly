@@ -112,7 +112,7 @@ The conversation list takes the keyboard, so a triage pass never needs the mouse
 | `Escape` | Clear the ticked rows, then the open conversation. Inside the search box it gives the keyboard back to the list. |
 | `/` | Put the caret in the list's search box. |
 | `c` | Label the open conversation. |
-| `r` / `a` / `f` | Reply, reply all or forward the open conversation's newest message. `a` works only when the message has someone besides its sender to include. |
+| `r` / `a` / `f` | After the last page loads, reply or reply all to the latest eligible message, or forward the newest message. `a` works only when there is someone else to include. |
 
 The shortcuts modal only lists what the screen you are on can actually do, so these rows appear while the inbox is open and not elsewhere.
 
@@ -207,7 +207,9 @@ With [social accounts](./social.mdx) connected, the rail gains a **Social** scop
 
 ## Threading
 
-Each row is a conversation, not a message, with a count next to the sender when more than one message is inside. Opening it shows every message in order, with the message count and the owning mailbox under the subject. Replies and new inbound mail land in the same thread. Rows group under `Today`, `Yesterday`, `This week`, and `Earlier` headers.
+Each row represents a conversation. A count next to the sender shows when it contains more than one message. Open it to see the messages in order, with the message count and the owning mailbox under the subject. Replies and new inbound mail land in the same thread. Rows group under `Today`, `Yesterday`, `This week`, and `Earlier` headers.
+
+The reader loads up to 500 messages at a time, oldest first. Choose **Load newer messages** to continue. If a page fails to load, you can still read and answer the messages on screen. Choose **Try again** to continue loading.
 
 The list loads more conversations as you reach the end of it, and it keeps its place: opening a conversation, or leaving the inbox and coming back, returns you to the row you were on rather than the top of the list.
 
@@ -225,7 +227,7 @@ Threading applies on both sides. A reply carries an `In-Reply-To` header naming 
 
 ## Reading a message
 
-The newest message in a conversation opens expanded, along with anything still unread. Older messages collapse to their preview line; click the header (or the preview) to open one. Bodies load per message, so a long thread does not pull down every message at once.
+Unread messages open expanded as they load. The newest message also opens expanded once you reach the last page. Click the header or preview of an older message to open it. Bodies load per message, so a long thread does not pull down every message at once.
 
 What you see is the message as it was sent: paragraphs, line breaks, lists, tables, and inline images are all preserved, and special characters and emoji render as themselves rather than as entity codes. The conversation list still shows a one-line preview, which is a summary of the message and not the message itself.
 
@@ -273,7 +275,7 @@ Labels mark conversations and contacts. Mailbox tags mark the mailboxes themselv
 
 ## Read state
 
-A conversation is unread when any message inside is unseen, marked by a blue dot in the margin, bolder text, and a blue timestamp. Opening it marks its messages seen and updates the counts, and so does **Mark as read** on the row or on a selection, without opening anything.
+A conversation is unread when any message inside is unseen, marked by a blue dot in the margin, bolder text, and a blue timestamp. Opening it marks only the loaded messages as read for the workspace. Unread messages on later pages stay unread until you load them. **Mark as read** on the row or on a selection marks the whole conversation as read.
 
 **Mark as unread** marks only the newest message you received in the conversation unread, preferring one outside Spam and Trash. If the conversation has no received message, its newest sent copy turns unread instead. Otherwise your own sent copies stay read. Drafts are never marked unread, and marking individual message ids or sweeping a folder never marks sent or draft copies unread. Marking it unread from the open conversation closes it, because the reader marks whatever it shows as read.
 
@@ -335,13 +337,13 @@ To keep filing inside Warmbly for one mailbox, turn off **Mirror Archive and Del
 
 ## Replying
 
-At the bottom of the conversation, **Reply** and **Reply all** answer the latest message that isn’t a draft or a forward filed in the conversation. **Forward** uses the newest message. To answer a specific email, use the controls on that message.
+At the bottom of the conversation, **Reply** and **Reply all** answer the latest message that isn’t a draft or a forward filed in the conversation. **Forward** uses the newest message. These buttons and their keyboard shortcuts become available once the last page loads. To answer a specific email on any page, use the controls on that message.
 
 The composer appears when you ask for it or return to a conversation with a saved reply or forward. You can apply a saved **template** or **Insert booking link**. A template with an HTML body keeps its formatting. See [templates and HTML](#templates-and-html).
 
 ### Quoting the message you answer
 
-Everyone on your reply, including someone you just added to Cc, receives your note, your sending mailbox’s signature if enabled, and a quote of the message you chose. Open **•••** below the editor to review the quote. The **×** beside the sender removes the whole quote. **Include the original message** puts it back. Drafts and Undo remember that choice.
+Everyone on your reply, including someone you just added to Cc, receives your note, your sending mailbox’s signature if enabled, and the quoted conversation by default. When Warmbly adds earlier messages, the editor shows how many quoted messages all recipients will see. Open **•••** below the editor to review them before sending. The **×** beside the sender removes the whole quote. **Include the original message** puts it back. Drafts and Undo remember that choice.
 
 If the message already quotes the exchange, Warmbly keeps it. Otherwise Warmbly follows direct replies back through the same mailbox and conversation. It can add up to 11 earlier messages and 48 KB of text. Later messages, other branches, drafts and forwards filed in the conversation stay out. Each added message includes its sender, date and text. Attachments and Bcc headers stay out.
 

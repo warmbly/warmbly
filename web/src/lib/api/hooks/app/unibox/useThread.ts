@@ -1,25 +1,27 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
 import getThread from "@/lib/api/client/app/unibox/getThread";
+import type UniboxThread from "@/lib/api/models/app/unibox/UniboxThread";
+
+function loadedThread({ pages }: InfiniteData<UniboxThread>): UniboxThread {
+    const last = pages[pages.length - 1];
+    if (pages.length === 1) return last;
+    const messages = new Map(pages.flatMap((page) => page.data.map((message) => [message.id, message] as const)));
+    // A vanished cursor row can return an empty continuation. Retry from the beginning.
+    const pagination = last.data.length ? last.pagination : { has_more: true, next_cursor: null };
+    return { data: [...messages.values()], pagination };
+}
 
 export default function useThread(threadId: string | null, emailId?: string) {
-    return useQuery({
+    return useInfiniteQuery({
         queryKey: ["unibox", "thread", threadId, emailId ?? null],
-        queryFn: async ({ signal }) => {
-            // Pages are oldest first. Resolve the newest target before offering Reply or Forward.
-            let page = await getThread(threadId!, { emailId, signal });
-            if (!page.pagination?.has_more) return page;
-            const messages = new Map(page.data.map((message) => [message.id, message]));
-            const cursors = new Set<string>();
-            while (page.pagination.has_more) {
-                const cursor = page.pagination.next_cursor;
-                if (!cursor || cursors.has(cursor)) throw new Error("Couldn’t load the rest of the conversation.");
-                cursors.add(cursor);
-                page = await getThread(threadId!, { emailId, cursor, signal });
-                for (const message of page.data) messages.set(message.id, message);
-            }
-            return { data: [...messages.values()], pagination: page.pagination };
+        initialPageParam: null as string | null,
+        queryFn: ({ pageParam, signal }) => getThread(threadId!, { emailId, cursor: pageParam ?? undefined, signal }),
+        getNextPageParam: (last, _pages, _param, cursors) => {
+            const cursor = last.pagination?.next_cursor;
+            return last.pagination?.has_more && cursor && !cursors.includes(cursor) ? cursor : undefined;
         },
+        select: loadedThread,
         enabled: !!threadId,
         staleTime: 30_000,
-    })
+    });
 }
