@@ -23,6 +23,7 @@ import (
 // memRepo is an in-memory StoreRepository with the same organization scoping as the SQL.
 type memRepo struct {
 	mu        sync.Mutex
+	actions   sync.Map
 	accounts  map[uuid.UUID]*models.StoreAccount
 	quotes    map[uuid.UUID]*models.StoreQuote
 	orders    map[uuid.UUID]*models.StoreOrder
@@ -706,7 +707,7 @@ func (r *memRepo) OrgsWithUnsettledCancels(context.Context, int) ([]uuid.UUID, e
 	seen := map[uuid.UUID]bool{}
 	out := []uuid.UUID{}
 	for _, m := range r.mailboxes {
-		if unsettledCancel(m) && !seen[m.OrganizationID] {
+		if (unsettledCancel(m) || (m.PendingChargeKey != nil && endedStatus(m.Status))) && !seen[m.OrganizationID] {
 			seen[m.OrganizationID] = true
 			out = append(out, m.OrganizationID)
 		}
@@ -745,6 +746,32 @@ func (r *memRepo) SetMailboxNames(_ context.Context, orgID, id uuid.UUID, first,
 		m.FirstName, m.LastName = first, last
 	}
 	return nil
+}
+
+func (r *memRepo) LockMailboxAction(_ context.Context, orgID, id uuid.UUID, wait bool) (func(), error) {
+	v, _ := r.actions.LoadOrStore([2]uuid.UUID{orgID, id}, &sync.Mutex{})
+	lock := v.(*sync.Mutex)
+	if wait {
+		lock.Lock()
+	} else if !lock.TryLock() {
+		return nil, nil
+	}
+	return lock.Unlock, nil
+}
+
+func (r *memRepo) ReadyMailboxResumes(context.Context, int) ([]models.StoreMailbox, error) {
+	return nil, nil
+}
+
+func (r *memRepo) RecordPaidResume(_ context.Context, orgID, id uuid.UUID, key, status string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := r.mailbox(orgID, id)
+	if m == nil || m.PendingChargeKey == nil || *m.PendingChargeKey != key {
+		return false, nil
+	}
+	m.Status, m.CancelsAt, m.UnpaidCancel = status, nil, false
+	return true, nil
 }
 
 func (r *memRepo) SetMailboxCancel(_ context.Context, orgID, id uuid.UUID, status string, at *time.Time) error {
@@ -1018,34 +1045,42 @@ func (r *memRepo) ReserveMailboxCharge(_ context.Context, orgID uuid.UUID, rows 
 		r.reserveErr = nil
 		return 0, err
 	}
+	return r.reserveMailboxes(orgID, rows, key, false), nil
+}
+
+func (r *memRepo) reserveMailboxes(orgID uuid.UUID, rows []models.StoreMailbox, key string, requireKept bool) int64 {
 	var n int64
 	for i := range rows {
 		if m := r.mailbox(orgID, rows[i].ID); m != nil && m.PendingChargeKey == nil && m.PaidThrough.Equal(rows[i].PaidThrough) {
+			if requireKept && !kept(m, r.now()) {
+				continue
+			}
 			k := key
 			m.PendingChargeKey, m.PendingChargeMicros = &k, m.RenewalMicros()
 			r.attempted[m.ID] = r.now()
 			n++
 		}
 	}
-	return n, nil
+	return n
 }
 
-func (r *memRepo) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time) (bool, error) {
+func (r *memRepo) ReserveRun(_ context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run repository.StoreBillingRun) (bool, error) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if err := r.reserveErr; err != nil {
 		r.reserveErr = nil
-		r.mu.Unlock()
 		return false, err
 	}
 	a := r.accounts[orgID]
-	if a == nil || a.NextBillAnchor == nil || !a.NextBillAnchor.Equal(anchor) {
-		r.mu.Unlock()
+	if a == nil || a.NextBillAnchor == nil || !a.NextBillAnchor.Equal(run.Anchor) || (run.Early && a.AutoReloadEnabled) {
 		return false, nil
 	}
-	a.NextBillAnchor = &next
-	r.mu.Unlock()
-	_, err := r.ReserveMailboxCharge(ctx, orgID, rows, key)
-	return true, err
+	n := r.reserveMailboxes(orgID, rows, key, true)
+	if run.Early && n == 0 {
+		return false, nil
+	}
+	a.NextBillAnchor = &run.Next
+	return n > 0, nil
 }
 
 func (r *memRepo) MailboxesByChargeKey(_ context.Context, orgID uuid.UUID, key string) ([]models.StoreMailbox, error) {
@@ -1416,6 +1451,17 @@ func (m *memCards) ChargeStore(_ context.Context, org uuid.UUID, amount models.M
 	return &balance.TopUpResult{Status: "paid", Amount: amount}, nil
 }
 
+func (m *memCards) StoreChargeStatus(_ context.Context, _ uuid.UUID, key string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err, ok := m.seen[key]; !ok {
+		return "", nil
+	} else if err != nil {
+		return "failed", nil
+	}
+	return "succeeded", nil
+}
+
 func (m *memCards) State(_ context.Context, org uuid.UUID) (*balance.State, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1447,6 +1493,11 @@ func (m *memCards) SetAutoReload(_ context.Context, org uuid.UUID, enabled bool,
 	cfg.AutoReloadForMailboxes = false
 	cfg.AutoReloadEnabled, cfg.AutoReloadThreshold, cfg.AutoReloadAmount, cfg.AutoReloadMonthlyMax = enabled, threshold, amount, limit
 	m.reload[org] = cfg
+	m.repo.mu.Lock()
+	if acct := m.repo.accounts[org]; acct != nil {
+		acct.AutoReloadEnabled = enabled
+	}
+	m.repo.mu.Unlock()
 	return cfg, nil
 }
 

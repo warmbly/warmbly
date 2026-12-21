@@ -2269,6 +2269,7 @@ func main() {
 		}
 		if balanceService != nil {
 			storeDeps.Cards = balanceService
+			storeDeps.ConnectSession = primaryDB.ConnectSession
 		}
 		if notificationService != nil {
 			storeDeps.Notifier = notificationService

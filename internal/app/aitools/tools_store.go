@@ -248,7 +248,7 @@ func RegisterStoreTools(r *Registry, s StoreTools, auditSvc audit.AuditService) 
 	})
 	write(Tool{
 		Name:            "resume_store_mailbox",
-		Description:     "Undo a purchased mailbox's pending cancellation; it bills monthly again. Requires user approval.",
+		Description:     "Undo a purchased mailbox's pending cancellation and resume monthly billing. Before requesting approval, explain that the next month may be collected separately now using workspace funds first and the saved card for any shortfall. A minimum card charge may apply. Requires user approval.",
 		InputSchema:     idArg("mailbox_id", "The purchased mailbox's id."),
 		RequiredOrgPerm: storeCharges, FreshAuth: true, AlwaysAsk: true,
 		Handler: func(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {

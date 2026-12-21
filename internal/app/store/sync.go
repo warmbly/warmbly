@@ -167,7 +167,7 @@ func (s *Service) domainNoticeFor(ctx context.Context, typ string, row *models.S
 	switch typ {
 	case graphkit.EventDomainVerificationRequired:
 		v := d.RegistrantVerification
-		if v == nil || v.Status != "pending" {
+		if v == nil || v.Status != "pending" || v.Automatic {
 			return
 		}
 		by := ""
@@ -210,7 +210,7 @@ func (s *Service) domainNoticeFor(ctx context.Context, typ string, row *models.S
 // Reconcile is one reconciler pass.
 func (s *Service) Reconcile(ctx context.Context) error {
 	var errs []error
-	errs = append(errs, s.drainEvents(ctx), s.refreshOpenOrders(ctx), s.recoverOrders(ctx), s.retryConnects(ctx), s.retireEnded(ctx), s.setupTrackingDue(ctx),
+	errs = append(errs, s.reconcileResumes(ctx), s.drainEvents(ctx), s.refreshOpenOrders(ctx), s.recoverOrders(ctx), s.retryConnects(ctx), s.retireEnded(ctx), s.setupTrackingDue(ctx),
 		s.retryPhotos(ctx), s.sweepPhotos(ctx), s.retrySignatures(ctx), s.reconcileSocial(ctx))
 	return errors.Join(errs...)
 }

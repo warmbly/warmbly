@@ -198,6 +198,8 @@ Any workspace name opens that workspace's store page: whether it has a store acc
 
 Every action is written to the **Audit log** (`store_order_refresh`, `store_order_place`, `store_order_refund`, `store_mailbox_refresh`, `store_mailbox_connect`, `store_mailbox_cancel`, `store_mailbox_resume`, `store_domain_refresh`, `store_domain_renew` and `store_domain_auto_renew`), and every action is safe to repeat: a second **Retry placing** on a placed order answers `409` `store_state_conflict`, and a line refunded once refunds nothing more. A refund by amount needs an `Idempotency-Key` (`400` `idempotency_key_required` without one, and the panel sends one), is capped at what was charged less what was already refunded (`422` `refund_exceeds_charge`), and is refused with `409` `store_unmetered` on an instance that charges workspaces nothing. Errors use Warmbly codes; GraphKit's wording never appears.
 
+Resuming a mailbox requires a recent sign-in. On a metered instance, resuming a paid mailbox also requires unrestricted membership with `manage_emails` and `manage_billing` in the mailbox’s workspace. The next month may be [collected immediately](../guides/buy-mailboxes.mdx#cancelling-and-resuming). Free mailboxes and unmetered instances resume without a charge.
+
 Reading the Store pages needs `view_organizations`; every action needs `manage_organizations`. Like every admin route, both need a session that verified a second factor. The API behind them is `/admin/store/*` (`health`, `economics`, `orders`, `domains`, `mailboxes` and `workspaces/:orgId`), with lists in the usual `data` and `pagination` shape, `limit` 1 to 100 (50 by default).
 
 ## Activity

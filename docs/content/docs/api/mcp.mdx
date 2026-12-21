@@ -323,7 +323,7 @@ The new agent modes block generic `api_write` calls over MCP. `api_read` and `ap
 | `add_store_dns_record` / `delete_store_dns_record` | Add or delete a DNS record on a store domain | `MANAGE_STORE` |
 | `place_store_order` | Pay for a quote from the workspace balance. Needs `expected_due_now_micros`, the total that was shown | `MANAGE_STORE` |
 | `renew_store_domain` / `set_store_domain_auto_renew` | Renew a domain now, or turn its auto-renew on or off | `MANAGE_STORE` |
-| `cancel_store_mailbox` / `resume_store_mailbox` | Cancel a purchased mailbox at the end of its paid month, or undo that | `MANAGE_STORE` |
+| `cancel_store_mailbox` / `resume_store_mailbox` | Cancel a purchased mailbox at the end of its paid month, or [resume monthly billing](../guides/buy-mailboxes.mdx#cancelling-and-resuming). Resuming can collect the next month immediately from added funds and charge the saved card for any shortfall | `MANAGE_STORE` |
 | `search_web` / `fetch_url` | Search and read public pages | `AI_AGENT` |
 | `load_skill` | Read one of your playbooks, or with no name list them | `AI_AGENT` |
 | `get_instance_info` | Whether the instance is self-hosted, and its version and commit when it is | none beyond MCP access |
