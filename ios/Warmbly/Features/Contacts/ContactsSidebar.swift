@@ -14,8 +14,35 @@ struct ContactsSidebar: View {
     let topInset: CGFloat
     let revealed: Bool
     let onSelect: (ContactBrowseScope) -> Void
+    /// Drills into one verdict; nil hides the verification rows.
+    var onVerification: ((ContactVerification) -> Void)? = nil
 
     @Namespace private var activeNS
+
+    /// A verdict row is the selection while it is the only thing narrowing the list.
+    private func verificationSelected(_ status: ContactVerification) -> Bool {
+        selection == .all && store.filters.verification == status && store.filters.activeCount == 1
+    }
+
+    /// Workspace totals by verdict, as the search's counts block sends them; hidden when it sends none.
+    @ViewBuilder
+    private var verificationRows: some View {
+        if let onVerification, store.counts?.verification != nil {
+            sectionLabel("Verification")
+            ForEach(Array(ContactVerification.allCases.enumerated()), id: \.element) { offset, status in
+                row(
+                    index: 5 + categories.count + offset,
+                    icon: status.symbol,
+                    title: status.filterLabel,
+                    count: store.verificationCount(status) ?? 0,
+                    selected: verificationSelected(status),
+                    countColor: status == .unknown ? nil : status.tone.color
+                ) {
+                    onVerification(status)
+                }
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -27,6 +54,7 @@ struct ContactsSidebar: View {
                         sectionLabel("Categories")
                         categoryRows
                     }
+                    verificationRows
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 12)

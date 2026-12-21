@@ -1,0 +1,188 @@
+---
+title: Warmbly on iPhone and iPad
+description: Sign in, find workspace tools, follow teammates, review approvals and check billing in the Warmbly iOS app.
+---
+
+The Warmbly app runs on iOS and iPadOS 26 or later. Sign in with your usual account and choose a workspace. For a self-hosted instance, tap the gear on the sign-in screen, choose **Self-hosted**, and enter the API server address without `/v1`. The address has to use `https://`. Plain `http://` works only for a local network address.
+
+Each guide covers its feature in full. This page shows where things are in the app and what works differently on a phone or tablet. What you can open depends on your [role and access scope](./team-roles.mdx#access-scope), your workspace's plan and the server you use. A self-hosted server running an older release may not offer every screen.
+
+## Sign in and join a workspace
+
+The sign-in options depend on the server. On Warmbly Cloud, choose **Sign in with a passkey** if you already saved one. If you use an authenticator and lose access to it, choose **Use a recovery code** when asked for a code. When the server sends an emailed code only to new devices, you can turn on **Remember this device for 30 days** at that step. It skips only the emailed code. See [Security](./security.mdx#how-signing-in-works).
+
+If you were invited before creating an account, tap **Have an invitation link?** and paste the link. The app looks up the invitation, shows the workspace and fills in the invited address. When you choose to continue, sign in or create the account with that address, and the app joins the workspace once you're signed in. If you're already signed in, open **Invitations** under **More** or **Settings**, tap **Join** and confirm.
+
+To reset a password, choose **Forgot password?**. Once the email arrives, tap **I have the link** and paste the reset link. Setting a new password this way signs out your other devices.
+
+## Manage your account
+
+On iPhone, open **More**. On iPad, open **Settings** in the sidebar.
+
+- In **Profile**, change your name or photo, set the time available to undo a send, change your password or sign out another device. **Time zones** shows the device, workspace, campaign and mailbox clocks. See [Time zones on iPhone and iPad](./regions-and-timezones.mdx#time-zones-on-iphone-and-ipad).
+- In **[Security](./security.mdx)**, review linked sign-ins and passkeys and set up two-factor authentication. Save the recovery codes somewhere private. Each works once.
+- On Warmbly Cloud, choose **Create a passkey** to register one with your device or a security key. The App Store app can only use passkeys for its associated domain. On a self-hosted server, you can still review, rename and remove existing passkeys.
+- In **[Notifications](./notifications.mdx#on-iphone-and-ipad)**, read your alerts and choose how they reach you.
+
+When Warmbly asks you to confirm a sensitive change, use one of the methods offered for your account. Check the workspace and action before confirming.
+
+Deleting your account (**Profile > Delete account**) or a workspace (**Workspace settings > Danger zone**, owner only) is scheduled, not immediate. The page shows when it runs. Until it starts, choose **Cancel deletion** for your account or **Keep this workspace** for a workspace. Scheduling a workspace deletion doesn't cancel its billing. A workspace managed by a reseller is ended or restored by the reseller, so ask them.
+
+## Find a tool
+
+On iPhone, tap **More > Workspace tools**. In a wide iPad window, select **Workspace tools** in the sidebar. Type into the search field to find a tool, page or setting. The search button in **More** or **Settings** opens the same search, and with a hardware keyboard, Command-K opens it from anywhere. Search for **Keyboard shortcuts** to see the ones that work in the app. Results include only what your role allows.
+
+| To do this | Open |
+| --- | --- |
+| Read or answer a conversation | [Inbox](./unibox.mdx) |
+| Review suggested replies, snoozes or scheduled mail | **Inbox tools** |
+| Write a follow-up, review leads or check a send plan | [Campaigns](./campaigns.mdx) |
+| Import, export or enrich contacts | [Contacts and CRM](./contacts-crm.mdx) |
+| Find businesses on a map | [Lead finder](./lead-finder.mdx) |
+| Group contacts by live rules | [Segments](./segments.mdx) |
+| Work on a pipeline, task or meeting | [CRM](./contacts-crm.mdx) |
+| Connect a sender or manage a domain grant | [Mailbox setup](./mailboxes.mdx) |
+| Check a sending domain or run a placement test | [Sending domains](./sending-domains.mdx) or [Placement tests](./placement-tests.mdx) |
+| Compare campaigns or share an image of the numbers | [Analytics](./analytics.mdx) |
+| Prepare a report for a client | [Reports](./client-reports.mdx#reports-in-the-ios-app) |
+| See what needs attention in the workspace | [Advisor](./advisor.mdx) |
+| Connect a service or open a community app | [Integrations](./integrations.mdx#integrations-in-the-ios-app) |
+| Set up API access or check a delivery | **API keys**, **OAuth apps** or [Webhooks](./webhooks.mdx) |
+| Review [Remie’s](./ai-assistant.mdx) tools or edit a playbook | [AI skills](./ai-skills.mdx) |
+| Change the workspace name, brand, time zone or [website tracking](./website-tracking.mdx) | **Workspace** |
+| Invite someone or limit access to shared resources | [Teams and roles](./team-roles.mdx) |
+| Work across client workspaces | [Agency](./agencies.mdx) |
+| Move a workspace between servers | [Workspace data](./workspace-export-import.mdx) |
+| Import from a different outreach service | [Migrate](./migrate-from-another-tool.mdx) |
+
+Use **Workspace standing** to check sending restrictions and usage against your limits. **Limits** shows usage against each limit and your earlier requests. Members who can request an increase choose **Request an increase**, and a pending request can be withdrawn. A request asks for review. It doesn't buy or change a plan, and the current limit stays until it is approved. To see the introduction again, choose **Product tour** at the bottom of **Workspace tools**.
+
+Changes you save apply to the selected workspace. Switching workspaces reloads its folders, labels and access. Before enrolling contacts or enabling an automation, check which people it can reach and when it can run.
+
+## Open links in the app
+
+Some Warmbly links open in the app instead of the browser: invitations, password resets, CLI sign-in and app authorization reviews, Slack account links, Remie conversations opened from Slack and shared community apps. Other dashboard links open in the browser. Notifications can also open the record they are about, such as a conversation, order or placement batch. An order opens as a read-only record.
+
+A link never runs an action by itself. You review what it asks and confirm. If a link arrives while you're editing, it waits in a banner for five minutes so you can open it or dismiss it.
+
+## Approve a CLI or app sign-in
+
+In **OAuth apps**, choose **Approve a CLI sign-in** and enter the eight-character code your terminal shows, or open the link it prints. Choose the workspace the key belongs to. The workspace needs your role to allow managing API keys, with full access. Check the computer name, the access it gets and the warning when the key can send mail, then choose **Approve** and confirm it's you. Choose **Deny** for a code you didn't start.
+
+For an app asking to connect, choose **Review an authorization link** or open the link. If the app targets another workspace, Warmbly asks before switching and shows the request again there. Only permissions your role allows are granted.
+
+If the app loses the answer, it says so and offers **Look up the code again**. Check before approving again. Members viewing as a client or with limited access can't approve.
+
+## Connect a mailbox
+
+Open **Mailbox setup > Add a mailbox**. Choose the provider and follow the sign-in instructions. When a provider asks you to approve access, check the account in the system sign-in sheet. The available methods depend on the provider and the server.
+
+For a whole Google Workspace domain or Microsoft 365 organization, open the grant settings in **Mailbox setup**. You may need a domain administrator to complete the approval. Open **Vendors, links and imports** to connect a vendor account, import a file or check an import. A file of failed rows can contain mailbox passwords. Save it only to a protected location and remove it when you finish. See [Mailboxes](./mailboxes.mdx) and [Mailbox import](./mailbox-import.mdx).
+
+Choose **Sign-in links** for one mailbox owner or **Client connect links** for a client connecting several mailboxes. Share the address only with the intended person.
+
+## Change mailbox settings
+
+Open **Mailboxes** and choose a sender. **Overview** shows its current status and any action needed before it can send again. **Warmup**, **Sending** and **Settings** hold the rest. To update several mailboxes, press and hold a row, select the others and choose **Edit settings**. Only turn on the fields you want to apply to every selected mailbox. Switching a mailbox off stops its sending, warmup and sync.
+
+## Manage domains and mailboxes
+
+Choose **Mailbox setup > Store and cloud**. Open **Domains** to review DNS checks, edit records or change website forwarding, or **Connect a domain** for one you registered elsewhere. Open **Mailboxes** to change a purchased sender's name or photo where the provider allows it, and **Orders** to check provisioning. Purchases, prices and renewals are read-only in the app.
+
+If a self-hosted server already uses [Warmbly Cloud](./warmbly-cloud.mdx), choose **Warmbly Cloud** to review its connection and enrolled mailboxes. In the hosted workspace, **Linked instances** lists those servers.
+
+## Share access with a client
+
+Open **Teams and roles**, then invite someone or choose a member. Pick a role and limit access to the intended campaigns, folders and mailboxes. The role decides what the person can do inside that selection. See [Teams and roles](./team-roles.mdx).
+
+## Review a suggested reply
+
+Open **Inbox tools > Agent drafts**. Check the recipient and the proposed reply, then choose **Edit and send** or **Discard**. **Snoozed** shows when conversations return, and **Scheduled sends** lists messages waiting to go out. See [Unibox](./unibox.mdx).
+
+## Edit a sequence
+
+Open **Campaigns**, choose a campaign and tap **Sequence**. Tap a step to edit it or **Add step** to add one. For a new follow-up, check **Connect after**. If the step saves but its connection isn't confirmed, check that earlier step's routes before changing them. When reordering stops because the sequence changed, reopen it so you don't overwrite a teammate's change. **Review leads** lets you read personalized messages before approving them. See [Sequences and steps](./sequences.mdx).
+
+## Work on campaigns and contacts
+
+A campaign's actions menu has **Share image** and **Share client report**. See [Campaigns](./campaigns.mdx) for scheduling, sending and lead review.
+
+Several places export contacts. In **Contacts**, choose **Export this list** or select contacts and export them. A campaign's **Leads** page and a segment's members each have their own export. **Contact data** handles large file imports and full exports. Adding one contact, acting on a selection and excluding contacts from a campaign are separate actions in those lists. See [Contacts and CRM](./contacts-crm.mdx).
+
+Mail you receive holds back remote images until you choose **Load images** for that message.
+
+## Arrange an automation
+
+1. In **Automations**, open a flow and choose **Open the builder**. To start a new flow, tap **New automation** and select a template or **Start from scratch**.
+2. Check the trigger, then select a step. Use the add button on the path you want to extend, or select **Go to an existing step** to connect two steps.
+3. Drag the canvas to pan and pinch to zoom. Press and hold a card to move it. **Tidy up layout** arranges the steps for you.
+4. Save changes to the steps and settings. Leave the flow off while you check it.
+5. Choose **Test run** on the saved [automation](./automations.mdx#testing-and-history). Review the sample event, the steps to include and any AI steps that would run. Inspect the path, then **Turn on** the flow.
+
+Use **Step list** to work without dragging. VoiceOver chooses this view automatically. To investigate a live run, choose **Run history**.
+
+## Design a form
+
+In **Forms**, create a form or choose one you already have.
+
+1. Open **Build** and add a field. Tap a block to change the label, options, required status and contact mapping.
+2. Drag blocks into order or choose **List view** to move them with the list controls.
+3. In **Design**, choose a theme and adjust the layout, colors, type and images. Images save right away, separately from **Save**.
+4. Check **Settings** for what happens after submission.
+5. Use **Preview** to try the questions. **Save** the draft, then tap **Publish**. Saving changes to a published form changes what visitors see.
+
+On iPad, use Command-Z to undo, Shift-Command-Z to redo and Command-S to save. See [Forms in the iOS app](./forms.mdx#forms-in-the-ios-app) for list actions, drafts and exports.
+
+## Share results with a client
+
+Open **Reports > New report**. Choose **Selected** to limit the report to the client's campaigns, folders or mailboxes, check the sections and create it. Open **Preview** to check what the client will see.
+
+Use **Create share link**, then copy or share the link while it is on screen. **Rotate link**, **Turn off all links** and **Stop scheduled email** each do something different. See [Reports in the iOS app](./client-reports.mdx#reports-in-the-ios-app). To send a still picture instead of a live page, use **Share image** in [Analytics](./analytics.mdx).
+
+## Connect a service
+
+Open **Integrations** and search for the provider. Check the requested access and choose the account to connect. Some providers use a system sign-in sheet. Others ask for an API key. If you see a one-time URL or secret, save it in the receiving service before closing the sheet. See [Integrations in the iOS app](./integrations.mdx#integrations-in-the-ios-app) and [Slack in the iOS app](./slack.mdx#slack-in-the-ios-app).
+
+On a self-hosted server, returning to the app after a provider or app approval needs a server that knows its dashboard address. If a screen says the server can't do this, ask the operator to set `APP_URL`, then open the screen again.
+
+Use **OAuth apps > Apps you’ve authorized** to check which apps can act for you in this workspace. You can withdraw permission to launch campaigns or revoke access entirely.
+
+## Review a Remie action
+
+When Remie asks to act, check the proposed changes before approving. For an email, review the sender, recipients, subject and message. The formatted preview blocks links and remote images.
+
+Choose **Skip** to decline. If you have permission to change settings, **Always allow** can let Remie run that kind of action without asking anyone in the workspace again. To restore the prompt, open **AI skills > Always allowed** and choose **Ask again**.
+
+Members who manage settings can turn **Draft replies automatically** on or off in the workspace's AI settings, even without Inbox access. Opening **Inbox tools** still needs Inbox access.
+
+## Work with teammates
+
+Tap the teammate avatars at the top of a page to see who is online and, when the workspace shares activity, what they are working on. **Open** or **Go there** takes you to their record or page where your access allows. On shared pages and canvases, **Point** and **Chat** show a spot or a short line to teammates. See [Collaboration](./collaboration.mdx#on-iphone-and-ipad).
+
+## Open a client workspace
+
+Open **Agency**, choose the agency if you belong to several and select **Clients**. Tap a client to **Open** its workspace or **View as client** where allowed. Opening another workspace closes the screens you have open, so save your changes before switching. See [View as client](./agencies.mdx#view-as-client).
+
+An agency owner or admin can add clients and set monthly caps. Caps limit how much a client can use from the shared pool. They don’t move money or change a plan. Adding or removing a client changes who has access and which plan covers it. Removing one can pause its campaigns until it has a plan of its own. If the app loses the answer to an add request, check the client list before starting a new request.
+
+In **Branding**, images upload when you select them. Tap **Save** for changes to names, colors and other fields. If you set a [portal domain](./white-label.mdx), add the records shown at your DNS provider, then tap **Check DNS now**. Agency **Billing** is read-only.
+
+## Move workspace data
+
+An owner can choose **Workspace data > New export**. Select the groups to include. To carry over credentials, choose a passphrase and keep it separate from the archive. When the export finishes, tap **Download** and choose a location in Files.
+
+In the destination workspace, choose **Workspace data > Import an archive**. Select the file, enter its passphrase if needed and tap **Check this archive**. Review the conflicts, groups and credential status before choosing whether to keep or replace existing records.
+
+The check and the import each upload the file. Keep the screen open during each transfer and leave free space on the device for a temporary copy of the archive. If the app loses the answer to an import, it looks the job up instead of sending the file again, so check **Workspace data** before trying again. See [Export and import](./workspace-export-import.mdx) for what moves.
+
+To switch from another outreach service, open **Migrate > Start a migration**. [Migrated campaigns](./migrate-from-another-tool.mdx) arrive as drafts.
+
+## Files on the device
+
+Exports, invoices and recovery codes go to a protected temporary folder before you choose where to save them. The app removes that copy when the export ends, or on a later launch if it was interrupted. A file you save in Files, print or paste into another app is yours to protect. On iPad, printing opens the system print sheet. Unsaved form and automation drafts are kept in protected files for the same account, server and workspace, and logging out removes them.
+
+## Check billing
+
+[Billing](./billing.mdx#billing-on-iphone-and-ipad) is read-only in the app. What it shows depends on your role. A workspace owner sees the plan, limits, balance and invoices. A member with **Manage billing** sees the balance and invoices. A member of an agency client sees the workspace's balance, while the agency keeps the plan and invoices. A workspace billed by a reseller shows who bills it. On a server with billing turned off, the page only says there is no plan or balance, and your role and the server's settings still decide what you can use. Members without **Manage billing** see none of it.
+
+Plan changes, payment details, purchases and automatic reload settings stay on the web. Where AI use is metered, actions such as AI writing, AI steps and conditions in automations, lead searches, enrichment and placement tests draw on the workspace's existing balance, which can set off an automatic reload a billing manager already turned on. Third-party providers bill under their own terms. Check the cost before you confirm.

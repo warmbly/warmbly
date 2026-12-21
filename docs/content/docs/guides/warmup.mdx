@@ -221,7 +221,7 @@ The drawer shows confirmed partners/domains/workspaces and verified arrivals ove
 
 The **Analytics** tab of the same drawer charts the exchange over time: sent, received and replies per day, with the total received against the total sent for the range. The same numbers are in the [warmup analytics](../api/reference/analytics.mdx#get-warmup-analytics) endpoint.
 
-Pause and Stop both end receiving: no new warmup mail or reply is sent to the mailbox, and unstarted sends already queued for it are withdrawn. Mail a provider accepted before then can still arrive. The mailbox keeps its pool standing. Turning warmup back on resumes sending, and resumes receiving only when the mailbox's participation setting allows it. Lost authority, disconnection, quarantine or block also restrict participation. Health alone is not consent.
+Pause and Stop both end receiving: no new warmup mail or reply is sent to the mailbox, and unstarted sends already queued for it are withdrawn. Mail a provider accepted before then can still arrive. The mailbox keeps its pool standing. Resuming after a pause restores sending, and receiving only when the mailbox's participation setting allows it. Starting after Stop turns sending and receiving back on. Lost authority, disconnection, quarantine or block also restrict participation. Health alone is not consent.
 
 </Fold>
 
@@ -495,6 +495,30 @@ The standing follows the address, not the connection. Removing a mailbox from th
 ## Graduating to cold sending
 
 Diagnostic-history mailboxes start cold sending at a conservative ceiling of five/day. Synthetic age never increases it. Recent confirmed human replies to actual campaign recipients permit bounded increases, subject to calendar days and negative feedback. Missing evidence leaves readiness/full-cap dates unknown. This product policy is not a provider-approved safe volume. The ceiling applies in campaigns whose ramp-up is **As replies come in**, the default; a campaign can instead ramp on a schedule or send at full volume (see [ramp-up](./campaigns.mdx#ramp-up)). The ceiling applies while warmup is running or paused. Stopping warmup removes it, leaving the mailbox's own daily cap and minimum gap, and starting warmup again restores it from the recent reply evidence. See [easing out of warmup](./campaigns.mdx#easing-out-of-warmup).
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+Open **Mailboxes**, choose a sender and open **Warmup**, then **Edit warmup settings**.
+
+- **Volume.** **Automatic** runs the recommended ramp and gives a campaign the send slots it needs. **Manual** applies your starting volume, daily increase and maximum exactly. Each ramp number and the reply rate go from 0 to 100, and the starting volume cannot be above the maximum.
+- **Reply rate.** 0% turns replies off. Any value from 1% to 49% aims at 50%. Replies happen only when there is mail to reply to.
+- **Window and days.** The window is read in the mailbox's time zone and has to end later than it starts on the same day. **Days** offers **Follow sending plan**, **Every day** or **Choose days**. Chosen days start on Monday, and **Monday to Friday** picks the weekdays.
+
+On the mailbox's **Warmup** tab the status reads **Warming**, **Receiving only**, **Warmup paused** or **Warmup off**, and **Warmup stopped: mailbox off** when warmup is set to run on a mailbox that is switched off. **Start** and **Resume** ask you to authorize the automated sends and replies first, and starting from off also turns on receiving. **Stop** ends sending and receiving and lifts the cold sending ceiling. It keeps the ramp history and safety holds, so starting again resumes the ramp. For a mailbox Warmbly Cloud warms, the tab shows Cloud's own status, and Pause and Resume change it in Cloud. Resuming a mailbox that is off in Cloud also turns on its receiving there, as starting from off does here. Otherwise receiving stays as Cloud has it. The app reads Cloud's report again after the change. While its Cloud enrollment or removal is finishing, the mailbox shows that state instead of a running warmup, and warmup changes are unavailable until Cloud confirms it. While Cloud is still waiting for its credential, Cloud keeps it out of warmup, and Pause and Resume are unavailable until Cloud holds the credential. Tap **Check Warmbly Cloud again** in the mailbox's Warmbly Cloud section to read its state once more. If that report does not show it yet, refresh the mailbox in a moment instead of sending it again.
+
+In the **Mailboxes** list, a mailbox Warmbly Cloud warms shows **Cloud** with its Cloud status, and the warmup filters count it by that status. A row that reads **Checking Warmbly Cloud** or **Warmup not confirmed** stays out of the warmup counts, which then show a plus sign. Tap **Check again** above the list, or open the mailbox to see its Cloud state and change it there. Swiping such a row opens the mailbox instead of changing its warmup.
+
+Warmup counts in the list, on the mailbox's header and on its **Warmup** tab come from whoever warms the mailbox. For a mailbox Warmbly Cloud warms, the **Cloud today** tile shows Cloud's report, and while that report is pending or missing no number is shown in its place. A count from an earlier day shows as a dash, never as today's, and sorting the list by **Warmup** puts those mailboxes at the end. The header's **Sent today** shows campaign sends against the daily cap the server reports, the count alone when no cap is reported, and a dash when today's count is not available.
+
+To start warmup on several mailboxes, press and hold a row in **Mailboxes**, select the others and tap **Start**. Settings are reviewed before anything starts. Leave **Use the same settings for every mailbox** off to keep each mailbox's own settings, or turn it on to choose the volume, schedule and filing for all of them. **Days** also offers **Weekdays** here, and **Follow sending plan** is offered only for mailboxes your server warms. Before you confirm, the app checks which selected mailboxes it can start and lists the rest. After the run, the results show **Started**, **Settings applied, not started**, **Start unconfirmed** and **Left as they are**. Nothing is undone, and mailboxes that did not start stay selected. **Check again** reads where an unconfirmed start landed without sending it again. For a mailbox Warmbly Cloud warms it reads Cloud's report, and the mailbox stays unconfirmed while that report is unavailable. **Try again** sends only mailboxes that clearly did not start.
+
+### Mailboxes Warmbly Cloud warms
+
+For a mailbox [Warmbly Cloud](./warmbly-cloud.mdx) warms, saving sends your values to Cloud, which keeps them. Volume mode, content and filing stay with Cloud, **Follow sending plan** is not offered, and Cloud refuses 0 for a value that is not already 0. In a bulk change, a Cloud mailbox that would refuse a value, or whose handling could not be confirmed, is left as it is.
 
 </Fold>
 

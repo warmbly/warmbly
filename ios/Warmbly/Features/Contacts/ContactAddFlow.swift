@@ -3,9 +3,10 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Adding contacts as a stepped onboarding flow wearing the same sky air as the
-/// campaign create flow and sign-in: pick how (one contact or paste a list),
-/// enter the details, then optionally file into categories and campaigns.
-/// CSV/spreadsheet import stays a web-dashboard job (surfaced as a nudge).
+/// campaign create flow and sign-in: pick how (one contact, paste a list or a small
+/// file), enter the details, then optionally file into labels and campaigns.
+/// Opened from a campaign's leads or a segment, it adds one contact to that list only.
+/// Large files and spreadsheets go through the background import under the contacts More menu.
 struct ContactAddFlow: View {
     private enum Page: Int, CaseIterable {
         case method, details, organize
@@ -28,14 +29,34 @@ struct ContactAddFlow: View {
     }
 
     private enum Mode { case single, paste, importFile }
-    private enum Field: Hashable { case email, first, last, company, phone, paste }
+    private enum Field: Hashable { case email, first, last, company, phone, social, paste, customName(UUID), customValue(UUID) }
+
+    /// A frozen request waiting on the member's confirmation, with what it will do in words.
+    private struct Review: Identifiable {
+        let id = UUID()
+        let request: ContactCreateRequest
+        let title: String
+        let message: String
+        let action: String
+    }
 
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
 
     let store: ContactsStore
     let categoryStore: ContactCategoryStore
+    /// The campaign or segment this was opened from; nil for the contacts list.
+    let context: ContactAddContext?
     let onCreated: ([Contact]) -> Void
+
+    init(store: ContactsStore, categoryStore: ContactCategoryStore, context: ContactAddContext? = nil,
+         onCreated: @escaping ([Contact]) -> Void) {
+        self.store = store
+        self.categoryStore = categoryStore
+        self.context = context
+        self.onCreated = onCreated
+        _page = State(initialValue: context == nil ? .method : .details)
+    }
 
     @State private var page = Page.method
     @State private var direction = 1.0
@@ -47,6 +68,11 @@ struct ContactAddFlow: View {
     @State private var company = ""
     @State private var phone = ""
     @State private var pasted = ""
+    @State private var socialChannel = "linkedin"
+    @State private var socialHandle = ""
+    /// Only ever what the member picks; nothing here suggests or defaults a basis.
+    @State private var socialBasis: String?
+    @State private var customFields: [CustomFieldRow] = []
 
     @State private var showImporter = false
     @State private var csv: ContactCSV?
@@ -59,50 +85,84 @@ struct ContactAddFlow: View {
     @State private var busy = false
     @State private var errorMessage: String?
     @State private var errorPulse = 0
+    @State private var review: Review?
+    /// A new add while an earlier one may have gone through, frozen as the reviewed start-over it would be.
+    @State private var blocked: ContactCreateRequest?
+    /// The exact tap a fresh sign-in reruns, under the key it first went out with.
+    @State private var reauthRequest: ContactCreateRequest?
     @State private var ambienceReady = false
     @State private var badgeAppeared = false
 
     @FocusState private var focused: Field?
 
-    private static let pages = Page.allCases
-    private var stepIndex: Int { Self.pages.firstIndex(of: page) ?? 0 }
-    private var isLastPage: Bool { page == Self.pages.last }
+    /// A context adds exactly one contact, so it starts on the details.
+    private var pages: [Page] { context == nil ? Page.allCases : [.details, .organize] }
+    private var stepIndex: Int { pages.firstIndex(of: page) ?? 0 }
+    private var isLastPage: Bool { page == pages.last }
 
-    /// Emails parsed from the pasted blob: any @-token, deduped, lowercased.
-    private var pastedEmails: [String] {
-        let tokens = pasted.split { " \n\r\t,;".contains($0) }.map { String($0).trimmingCharacters(in: .whitespaces) }
+    private var normalizedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    private var singleEmailValid: Bool { ComposeEmailAddress.isValid(normalizedEmail) }
+
+    private var pastePreview: ContactQuickAddPreview { ContactPasteList.parse(pasted) }
+    private var pasteProblem: String? { ContactPasteList.problem(pasted, pastePreview) }
+
+    private var mappingProblem: String? { csv?.mappingProblem(mapping) }
+    private var filePreview: ContactQuickAddPreview { csv?.preview(mapping) ?? ContactQuickAddPreview() }
+
+    private var socialSpec: ContactSocialChannel { ContactSocialChannel.named(socialChannel) }
+    private var socialProblem: String? { ContactSocialHandle.problem(socialSpec, socialHandle) }
+
+    /// The one optional handle, sent as the dashboard's new-contact form sends it.
+    private var socialWrite: [String: ContactSocialWrite]? {
+        let handle = socialHandle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !handle.isEmpty, socialProblem == nil else { return nil }
+        return [socialChannel: ContactSocialWrite(handle: handle, consentBasis: socialSpec.bases.contains(socialBasis ?? "") ? socialBasis : nil)]
+    }
+
+    /// Unnamed, invalid, repeated or empty fields are refused rather than dropped.
+    private var customProblem: String? {
         var seen = Set<String>()
-        return tokens
-            .filter { $0.contains("@") && $0.contains(".") && !$0.hasSuffix("@") }
-            .map { $0.lowercased() }
-            .filter { seen.insert($0).inserted }
+        for row in customFields {
+            let name = ContactFieldName.normalized(row.key)
+            let value = row.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty {
+                if !value.isEmpty { return String(localized: "Name every custom field you filled in, or remove it.") }
+                continue
+            }
+            if let problem = ContactFieldName.problem(name) { return problem }
+            guard seen.insert(name.lowercased()).inserted else { return String(localized: "“\(name)” is listed twice. Keep one of them.") }
+            if value.isEmpty { return String(localized: "“\(name)” has no value. Fill it in or remove the field.") }
+        }
+        return nil
     }
 
-    private var singleEmailValid: Bool {
-        let t = email.trimmingCharacters(in: .whitespaces)
-        return t.contains("@") && t.contains(".") && !t.hasSuffix("@")
-    }
-
-    private var importableCount: Int {
-        guard let csv else { return 0 }
-        return ContactCSVBuild.importableCount(csv, mapping: mapping)
+    private var customWrite: [String: String]? {
+        var out: [String: String] = [:]
+        for row in customFields {
+            let name = ContactFieldName.normalized(row.key)
+            let value = row.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, !value.isEmpty { out[name] = value }
+        }
+        return out.isEmpty ? nil : out
     }
 
     private var readyToSubmit: Bool {
         switch mode {
-        case .single: singleEmailValid
-        case .paste: !pastedEmails.isEmpty
-        case .importFile: importableCount > 0
+        case .single: singleEmailValid && socialProblem == nil && customProblem == nil
+        case .paste: pastePreview.count > 0 && pasteProblem == nil
+        case .importFile: csv != nil && mappingProblem == nil && filePreview.count > 0
         }
     }
 
     private var addCount: Int {
         switch mode {
         case .single: singleEmailValid ? 1 : 0
-        case .paste: pastedEmails.count
-        case .importFile: importableCount
+        case .paste: pastePreview.count
+        case .importFile: filePreview.count
         }
     }
+
+    private var campaignsReadable: Bool { ContactBulkAccess(session: env.session).campaigns }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -115,12 +175,19 @@ struct ContactAddFlow: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
+        .interactiveDismissDisabled(busy)
         .task {
             try? await Task.sleep(for: .milliseconds(480))
             withAnimation(.easeIn(duration: 0.7)) { ambienceReady = true }
         }
-        .task { await categoryStore.load(env.api) }
-        .task { await store.loadCampaignOptions(env.api) }
+        .task(id: env.session.currentOrgID) { await categoryStore.load(env.api) }
+        .task(id: env.session.currentOrgID) {
+            // Other campaigns are offered only from the contacts list, to a member who can see them.
+            if context == nil, campaignsReadable { await store.loadCampaignOptions(env.api) }
+        }
+        // Labels and campaigns picked here belong to the workspace they were read in.
+        .onChange(of: env.session.currentOrgID) { if !busy { dismiss() } }
+        .onChange(of: env.session.user?.id) { if !busy { dismiss() } }
         .fileImporter(
             isPresented: $showImporter,
             allowedContentTypes: [.commaSeparatedText, .tabSeparatedText, .plainText, .text],
@@ -133,6 +200,34 @@ struct ContactAddFlow: View {
         )) {
             Button("OK", role: .cancel) {}
         } message: { Text(importError ?? "") }
+        .alert("Couldn't add contacts", isPresented: Binding(
+            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(errorMessage ?? "") }
+        .confirmationDialog(review?.title ?? "", isPresented: Binding(
+            get: { review != nil }, set: { if !$0 { review = nil } }
+        ), titleVisibility: .visible, presenting: review) { pending in
+            Button(pending.action) { Task { await send(pending.request) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.message)
+        }
+        .confirmationDialog("An earlier add may have gone through", isPresented: Binding(
+            get: { blocked != nil }, set: { if !$0 { blocked = nil } }
+        ), titleVisibility: .visible, presenting: blocked) { request in
+            Button("Send as a new add") { Task { await proceed(request) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Warmbly couldn't confirm whether an earlier add went through. Check the contacts list first. Sending a new add writes what you entered now, and an address that is already a contact is updated with it.")
+        }
+        .sheet(isPresented: Binding(get: { reauthRequest != nil }, set: { if !$0 { reauthRequest = nil } })) {
+            ReauthSheet(reason: "Adding contacts needs a recent sign-in.", actionTitle: "Confirm and add") {
+                guard let request = reauthRequest else { return }
+                reauthRequest = nil
+                Task { await send(request) }
+            }
+        }
     }
 
     private var pageTransition: AnyTransition {
@@ -146,7 +241,7 @@ struct ContactAddFlow: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            if page != .method {
+            if stepIndex > 0 {
                 Button { goBack() } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 15, weight: .semibold))
@@ -155,11 +250,12 @@ struct ContactAddFlow: View {
                         .background(.white.opacity(0.16), in: Circle())
                 }
                 .buttonStyle(PressableButtonStyle())
+                .disabled(busy)
                 .transition(.opacity.combined(with: .scale(scale: 0.7)))
             }
             HStack(spacing: 8) {
                 WarmblyLogo().fill(.white).frame(width: 27, height: 28)
-                Text("New contacts")
+                Text(context == nil ? "New contacts" : "New contact")
                     .font(.system(size: 20, weight: .heavy))
                     .tracking(-0.4)
                     .foregroundStyle(.white)
@@ -213,7 +309,7 @@ struct ContactAddFlow: View {
                     .font(.system(size: 15.5, weight: .bold))
                     .foregroundStyle(.white)
                     .contentTransition(.opacity)
-                Text("Step \(stepIndex + 1) of \(Self.pages.count)")
+                Text("Step \(stepIndex + 1) of \(pages.count)")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.7))
                     .contentTransition(.numericText())
@@ -226,7 +322,7 @@ struct ContactAddFlow: View {
 
     private var segments: some View {
         HStack(spacing: 6) {
-            ForEach(Array(Self.pages.enumerated()), id: \.offset) { index, segment in
+            ForEach(Array(pages.enumerated()), id: \.offset) { index, segment in
                 Capsule()
                     .fill(.white.opacity(index <= stepIndex ? 0.95 : 0.3))
                     .frame(width: segment == page ? 26 : 14, height: 4)
@@ -241,6 +337,7 @@ struct ContactAddFlow: View {
             // Always a ScrollView: ViewThatFits swaps identities when the
             // keyboard shrinks the space, which destroys the focused field.
             ScrollView { pageContent }
+                .disabled(busy)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
             footer
@@ -286,7 +383,7 @@ struct ContactAddFlow: View {
                 mode: .single,
                 icon: "person.fill",
                 title: "Add one contact",
-                detail: "Full name, company and phone."
+                detail: "Name, company, phone, custom fields and a social profile."
             )
             methodTile(
                 mode: .paste,
@@ -298,13 +395,13 @@ struct ContactAddFlow: View {
                 mode: .importFile,
                 icon: "doc.text.fill",
                 title: "Import a file",
-                detail: csv == nil ? "Upload a CSV and map the columns." : "\(importableCount) contacts ready."
+                detail: csv == nil ? "Upload a CSV and map the columns." : "\(filePreview.count.formatted()) contacts ready."
             )
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.shield")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Text("CSV or TSV, parsed right here on your phone.")
+                Text("UTF-8 CSV or TSV, up to 2 MB and 1,000 rows. Bigger files, spreadsheets and social profile columns: More > Import and export.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -351,13 +448,23 @@ struct ContactAddFlow: View {
         if mode == .single {
             VStack(alignment: .leading, spacing: 12) {
                 pageTitle("Who is it?", "Email is required. Everything else is optional.")
+                if let context { contextBadge(context) }
                 field("Email", text: $email, field: .email, keyboard: .emailAddress, lower: true)
+                if !email.isEmpty, !singleEmailValid {
+                    Text("Enter one address, like jane@acme.com.").font(.footnote).foregroundStyle(WTheme.negative)
+                }
                 HStack(spacing: 10) {
                     field("First name", text: $firstName, field: .first)
                     field("Last name", text: $lastName, field: .last)
                 }
                 field("Company", text: $company, field: .company)
                 field("Phone", text: $phone, field: .phone, keyboard: .phonePad)
+                socialFields
+                customFieldsEditor
+                Text("If this address is already a contact, Warmbly updates that contact instead of adding a second one: what you fill in replaces their details, empty fields keep what they have, and custom fields are merged.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
             }
         } else if mode == .paste {
             VStack(alignment: .leading, spacing: 12) {
@@ -385,19 +492,160 @@ struct ContactAddFlow: View {
                         .frame(minHeight: 150)
                 }
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                HStack(spacing: 6) {
-                    Image(systemName: pastedEmails.isEmpty ? "envelope" : "checkmark.circle.fill")
-                        .foregroundStyle(pastedEmails.isEmpty ? Color.secondary : WTheme.positive)
-                    Text(pastedEmails.isEmpty ? "No emails detected yet" : "\(pastedEmails.count) email\(pastedEmails.count == 1 ? "" : "s") found")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                }
+                previewSummary(pastePreview, problem: pasteProblem, empty: "No emails detected yet")
             }
         } else {
             importMappingPage
         }
+    }
+
+    private func contextBadge(_ context: ContactAddContext) -> some View {
+        Label(context.badge, systemImage: context.kind == .campaign ? "paperplane.fill" : "person.2.fill")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(WTheme.accent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Tone.sky.background, in: Capsule())
+            .accessibilityLabel(context.badge)
+    }
+
+    /// The count that will be added, and every skipped value with why, so nothing goes missing unseen.
+    @ViewBuilder
+    private func previewSummary(_ preview: ContactQuickAddPreview, problem: String?, empty: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: preview.count == 0 || problem != nil ? "envelope" : "checkmark.circle.fill")
+                    .foregroundStyle(preview.count == 0 || problem != nil ? Color.secondary : WTheme.positive)
+                Text(preview.count == 0 ? empty : "\(preview.count.formatted()) email\(preview.count == 1 ? "" : "s") to add")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+            if let problem {
+                Text(problem).font(.footnote).foregroundStyle(WTheme.negative)
+            }
+            if let skipped = preview.skippedSummary {
+                Text(skipped).font(.footnote).foregroundStyle(WTheme.warning)
+            }
+            if preview.count > 0 {
+                Text("Addresses already in your contacts are updated, not added twice.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: Custom fields
+
+    private var customFieldsEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach($customFields) { $row in
+                HStack(spacing: 8) {
+                    TextField("Field name", text: $row.key)
+                        .focused($focused, equals: .customName(row.id))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .frame(height: 44)
+                        .frame(maxWidth: 140)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityLabel("Custom field name")
+                    TextField("Value", text: $row.value)
+                        .focused($focused, equals: .customValue(row.id))
+                        .padding(.horizontal, 12)
+                        .frame(height: 44)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityLabel("Value for \(row.key.isEmpty ? "this field" : row.key)")
+                    Button {
+                        let id = row.id
+                        withAnimation(.snappy) { customFields.removeAll { $0.id == id } }
+                    } label: {
+                        Image(systemName: "minus.circle.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove field")
+                }
+            }
+            Button {
+                withAnimation(.snappy) { customFields.append(CustomFieldRow(key: "", value: "")) }
+            } label: {
+                Label("Add custom field", systemImage: "plus.circle")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(WTheme.accent)
+            if let customProblem {
+                Text(customProblem).font(.footnote).foregroundStyle(WTheme.negative)
+            } else if !customFields.isEmpty {
+                Text("Field names match exactly, including capitals. \(ContactFieldName.rules)")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    // MARK: Optional social profile
+
+    private var socialFields: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Menu {
+                    ForEach(ContactSocialChannel.known) { channel in
+                        Button {
+                            guard channel.id != socialChannel else { return }
+                            socialChannel = channel.id
+                            // A basis belongs to one channel; switching asks again.
+                            socialBasis = nil
+                        } label: {
+                            if channel.id == socialChannel { Label(channel.label, systemImage: "checkmark") } else { Text(channel.label) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(socialSpec.label).font(.subheadline.weight(.medium))
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(WTheme.accent)
+                    .padding(.horizontal, 12)
+                    .frame(height: 48)
+                    .background(Tone.sky.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .accessibilityLabel("Social channel, \(socialSpec.label)")
+                TextField(socialSpec.placeholder, text: $socialHandle)
+                    .focused($focused, equals: .social)
+                    .keyboardType(socialChannel == "whatsapp" ? .phonePad : .default)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.body)
+                    .padding(.horizontal, 14)
+                    .frame(height: 48)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityLabel("\(socialSpec.label) handle, optional")
+            }
+            if let socialProblem {
+                Text(socialProblem).font(.footnote).foregroundStyle(WTheme.negative)
+            } else {
+                Text(socialHandle.isEmpty ? "Social profile (optional). \(socialSpec.hint)" : socialSpec.hint)
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if socialSpec.consentRequired, !socialHandle.trimmingCharacters(in: .whitespaces).isEmpty {
+                Picker("Consent for outreach", selection: $socialBasis) {
+                    Text("No consent recorded").tag(String?.none)
+                    ForEach(socialSpec.bases, id: \.self) { id in
+                        Text(ContactConsentBasis(id: id).label).tag(String?.some(id))
+                    }
+                }
+                .pickerStyle(.menu)
+                Text(socialBasis.flatMap { ContactConsentBasis(id: $0).hint }
+                    ?? "Campaigns on \(socialSpec.label) only reach contacts with a consent basis. Record one only if you hold it.")
+                    .font(.footnote).foregroundStyle(socialBasis == nil ? WTheme.warning : .secondary)
+            }
+        }
+        .padding(.top, 4)
     }
 
     // MARK: Import mapping page
@@ -441,7 +689,9 @@ struct ContactAddFlow: View {
                         } label: {
                             let target = mapping.indices.contains(idx) ? mapping[idx] : .ignore
                             HStack(spacing: 4) {
-                                Text(target.label).font(.subheadline.weight(.medium))
+                                Text(target == .custom ? (csv.customName(idx) ?? target.label) : target.label)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
                                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
                             }
                             .foregroundStyle(target == .ignore ? Color.secondary : WTheme.accent)
@@ -449,10 +699,16 @@ struct ContactAddFlow: View {
                             .frame(height: 34)
                             .background((target == .ignore ? Tone.slate : Tone.sky).background, in: Capsule())
                         }
+                        .accessibilityLabel("\(headers[idx]) maps to \(mapping.indices.contains(idx) ? mapping[idx].label : "Ignore")")
                     }
                     .padding(.vertical, 7)
                     if idx < headers.count - 1 { Divider().opacity(0.4) }
                 }
+                previewSummary(filePreview, problem: mappingProblem, empty: "No rows to add yet")
+                Button("Choose a different file") { showImporter = true }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(WTheme.accent)
+                    .frame(minHeight: 44)
             }
         }
     }
@@ -460,13 +716,14 @@ struct ContactAddFlow: View {
     private var mappingSubtitle: String {
         guard let csv else { return "" }
         let total = csv.dataRows.count
-        return "\(importableCount) of \(total) row\(total == 1 ? "" : "s") have an email."
+        return "\(total.formatted()) row\(total == 1 ? "" : "s"), \(csv.delimiterName)-separated. Custom fields take the header's name."
     }
 
     private func firstSample(_ idx: Int) -> String? {
-        guard let csv, let row = csv.dataRows.first, idx < row.count else { return nil }
-        let v = row[idx].trimmingCharacters(in: .whitespaces)
-        return v.isEmpty ? nil : v
+        guard let csv else { return nil }
+        // The first row that has this cell, so a short first row doesn't hide a column's values.
+        let value = csv.dataRows.lazy.compactMap { idx < $0.count && !$0[idx].isEmpty ? $0[idx] : nil }.first
+        return value
     }
 
     private func handleImport(_ result: Result<[URL], Error>) {
@@ -476,16 +733,22 @@ struct ContactAddFlow: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
-                let data = try Data(contentsOf: url)
-                let text = String(decoding: data, as: UTF8.self)
-                let parsed = ContactCSV.parse(text)
-                guard !parsed.columns.isEmpty, !parsed.dataRows.isEmpty else {
-                    importError = "That file looks empty."
+                // Size is checked before anything is read; a file without a reported size is read only up to the limit.
+                if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > ContactCSV.maxBytes {
+                    importError = "This file is over 2 MB, the most added here. \(ContactCSV.largeFileAdvice)"
+                    return
+                }
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                let data = try handle.read(upToCount: ContactCSV.maxBytes + 1) ?? Data()
+                let parsed = try ContactCSV.read(data)
+                guard !parsed.dataRows.isEmpty else {
+                    importError = "That file has a header but no rows to add."
                     return
                 }
                 mapping = parsed.guessMapping()
                 csv = parsed
-                advance()
+                if page == .method { advance() }
             } catch {
                 importError = error.localizedDescription
             }
@@ -516,27 +779,49 @@ struct ContactAddFlow: View {
 
     private var organizePage: some View {
         VStack(alignment: .leading, spacing: 16) {
-            pageTitle("Organize (optional)", "Tag them and drop them straight into a campaign.")
+            pageTitle("Organize (optional)", context == nil ? "Label them and drop them straight into a campaign." : "Label them. They're added to the list you came from.")
+            if let context {
+                VStack(alignment: .leading, spacing: 8) {
+                    EyebrowLabel(context.kind == .campaign ? "Campaign" : "Segment")
+                    contextBadge(context)
+                    Text(context.consequence).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             if !categoryStore.categories.isEmpty {
                 chipGroup(
-                    "Categories",
+                    "Labels",
                     items: categoryStore.categories.map { ($0.id, $0.title ?? "Untitled", ContactColor.dot($0.color, seed: $0.id)) },
                     selection: $categoryIDs
                 )
             }
-            if !store.campaignOptions.isEmpty {
+            if context == nil, campaignsReadable, !store.campaignOptions.isEmpty {
                 chipGroup(
                     "Add to campaign",
                     items: store.campaignOptions.map { ($0.id, $0.name ?? "Campaign", WTheme.accent) },
                     selection: $campaignIDs
                 )
+                if !campaignIDs.isEmpty {
+                    Text("Running campaigns can start emailing them in their next sending window. You'll confirm before anything is added.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
-            if categoryStore.categories.isEmpty, store.campaignOptions.isEmpty {
-                Text("No categories or campaigns yet. You can add \(addCount) contact\(addCount == 1 ? "" : "s") now and organize later.")
+            if context == nil, categoryStore.categories.isEmpty, store.campaignOptions.isEmpty {
+                Text("No labels or campaigns yet. You can add \(addCount.formatted()) contact\(addCount == 1 ? "" : "s") now and organize later.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            if let banner = pendingBanner {
+                Label(banner, systemImage: "questionmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(WTheme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    /// What is known about an earlier add in this workspace that never got an answer.
+    private var pendingBanner: String? {
+        ContactCreateSender.retry(owner: env.session.workspaceOwner).banner
     }
 
     private func chipGroup(_ title: String, items: [(String, String, Color)], selection: Binding<Set<String>>) -> some View {
@@ -580,7 +865,7 @@ struct ContactAddFlow: View {
     }
 
     private var footerTitle: String {
-        if isLastPage { return addCount > 0 ? "Add \(addCount) contact\(addCount == 1 ? "" : "s")" : "Add contacts" }
+        if isLastPage { return addCount > 0 ? "Add \(addCount.formatted()) contact\(addCount == 1 ? "" : "s")" : "Add contacts" }
         if page == .method, mode == .importFile, csv == nil { return "Choose a file" }
         return "Continue"
     }
@@ -596,64 +881,145 @@ struct ContactAddFlow: View {
     // MARK: Navigation + submit
 
     private func goBack() {
-        guard stepIndex > 0 else { return }
+        guard stepIndex > 0, !busy else { return }
         direction = -1
         focused = nil
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { page = Self.pages[stepIndex - 1] }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { page = pages[stepIndex - 1] }
     }
 
     private func advance() {
-        guard stepIndex < Self.pages.count - 1 else { return }
+        guard stepIndex < pages.count - 1 else { return }
         direction = 1
         focused = nil
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { page = Self.pages[stepIndex + 1] }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { page = pages[stepIndex + 1] }
+    }
+
+    /// The bodies exactly as reviewed; categories and campaigns apply to every one.
+    private func reviewedBodies() -> [ContactCreateBody] {
+        let cats = categoryIDs.isEmpty ? nil : categoryIDs.sorted()
+        // A context names its own list only; other campaigns are never attached from one.
+        let camps = context == nil && campaignsReadable && !campaignIDs.isEmpty ? campaignIDs.sorted() : nil
+        var bodies: [ContactCreateBody]
+        switch mode {
+        case .single:
+            var body = ContactCreateBody(
+                firstName: firstName.trimmingCharacters(in: .whitespacesAndNewlines),
+                lastName: lastName.trimmingCharacters(in: .whitespacesAndNewlines),
+                email: normalizedEmail,
+                company: company.trimmingCharacters(in: .whitespacesAndNewlines),
+                phone: phone.trimmingCharacters(in: .whitespacesAndNewlines),
+                social: socialWrite
+            )
+            body.customFields = customWrite
+            bodies = [body]
+        case .paste:
+            bodies = pastePreview.bodies
+        case .importFile:
+            bodies = filePreview.bodies
+        }
+        for idx in bodies.indices {
+            bodies[idx].categories = cats
+            bodies[idx].campaigns = camps
+            context?.apply(to: &bodies[idx])
+        }
+        return bodies
     }
 
     private func submit() async {
-        guard readyToSubmit else { return }
+        guard readyToSubmit, !busy else { return }
+        errorMessage = nil
+        let bodies = reviewedBodies()
+        let summary = bodies.count == 1 ? "Adding \(bodies[0].email)" : "Adding \(bodies.count.formatted()) contacts"
+        let plan: ContactCreatePlan
+        do {
+            plan = try await ContactCreatePlan.freeze(bodies, context: context, summary: summary, env: env)
+        } catch {
+            fail(error)
+            return
+        }
+        guard let request = ContactCreateSender.request(plan, retry: ContactCreateSender.retry(owner: plan.scope.owner)) else {
+            fail(WorkspaceIssue(WorkspaceAsk<Void>.outdated))
+            return
+        }
+        // A new add while an earlier one may have gone through is only ever sent behind its own confirmation.
+        if request.tap.startsOver {
+            blocked = request
+            return
+        }
+        // The same reviewed bytes again only ask for the earlier answer.
+        if request.tap.replays {
+            await send(request)
+            return
+        }
+        await proceed(request)
+    }
+
+    /// Asks first whenever the add attaches to a campaign or segment, or updates a contact that already exists.
+    private func proceed(_ request: ContactCreateRequest) async {
+        let plan = request.plan
+        var lines: [String] = []
+        var title = ""
+        var action = "Add"
+        if let context = plan.context {
+            title = context.confirmTitle
+            action = "Add to \(context.name)"
+            lines.append(context.consequence)
+        } else if !campaignIDs.isEmpty, campaignsReadable {
+            let names = store.campaignOptions.filter { campaignIDs.contains($0.id) }.map { $0.name ?? "Campaign" }
+            title = names.count == 1 ? "Add to \(names[0])?" : "Add to \(names.count) campaigns?"
+            action = "Add \(plan.count == 1 ? "contact" : "\(plan.count.formatted()) contacts")"
+            lines.append("They become leads of \(names.joined(separator: ", ")). Running campaigns can email them in their next sending window. Someone already a lead keeps their progress, and an unsubscribed address stays unsubscribed.")
+        }
+        if mode == .single, let existing = await existingContact(normalizedEmail, plan: plan) {
+            if title.isEmpty {
+                title = "Update an existing contact?"
+                action = "Update contact"
+            }
+            let name = existing.hasName ? " (\(existing.displayName))" : ""
+            lines.insert("\(normalizedEmail) is already a contact\(name). This updates them: what you filled in replaces their details, empty fields keep what they have, custom fields merge and labels are added.", at: 0)
+        }
+        guard !lines.isEmpty else {
+            await send(request)
+            return
+        }
+        review = Review(request: request, title: title, message: lines.joined(separator: "\n\n"), action: action)
+    }
+
+    /// The contact this address already belongs to, read in the plan's workspace; nil when none or it can't be read.
+    private func existingContact(_ address: String, plan: ContactCreatePlan) async -> Contact? {
+        guard ContactBulkAccess(session: env.session).read else { return nil }
         busy = true
         defer { busy = false }
-        let cats = categoryIDs.isEmpty ? nil : Array(categoryIDs)
-        let camps = campaignIDs.isEmpty ? nil : Array(campaignIDs)
+        let rows: [Contact]? = try? await plan.scope.run {
+            let page: ContactSearchPage = try await env.api.post("contacts/search", body: ContactSearchBody(query: address), query: ["limit": "10"])
+            return page.data
+        }
+        guard await plan.scope.isCurrent(env) else { return nil }
+        return rows?.first { ($0.email ?? "").lowercased() == address }
+    }
+
+    /// One flight: the tapped bytes and key, every part of the review re-checked before and after the request.
+    private func send(_ request: ContactCreateRequest) async {
+        guard !busy else { return }
+        let retry = ContactCreateSender.retry(owner: request.plan.scope.owner)
+        busy = true
+        defer { busy = false }
         do {
-            let created: [Contact]
-            switch mode {
-            case .single:
-                let body = ContactCreateBody(
-                    firstName: firstName.trimmingCharacters(in: .whitespaces),
-                    lastName: lastName.trimmingCharacters(in: .whitespaces),
-                    email: email.trimmingCharacters(in: .whitespaces),
-                    company: company.trimmingCharacters(in: .whitespaces),
-                    phone: phone.trimmingCharacters(in: .whitespaces),
-                    categories: cats,
-                    campaigns: camps
-                )
-                created = [try await store.create(env.api, body: body)]
-            case .paste:
-                let bodies = pastedEmails.map {
-                    ContactCreateBody(email: $0, categories: cats, campaigns: camps)
-                }
-                created = try await store.createMany(env.api, bodies: bodies)
-            case .importFile:
-                guard let csv else { return }
-                let headers = csv.hasHeader ? csv.columns : csv.displayColumns()
-                let bodies = ContactCSVBuild.bodies(csv, mapping: mapping, headers: headers, categories: cats, campaigns: camps)
-                // Chunk large imports so a single POST stays well under the cap.
-                var acc: [Contact] = []
-                var start = 0
-                while start < bodies.count {
-                    let end = min(start + 200, bodies.count)
-                    acc += try await store.createMany(env.api, bodies: Array(bodies[start ..< end]))
-                    start = end
-                }
-                created = acc
-            }
+            let created = try await ContactCreateSender.send(request, retry: retry, env: env)
+            if context == nil { await store.absorb(created, api: env.api) }
             dismiss()
             onCreated(created)
+        } catch let error as APIError where error.code == "reauth_required" {
+            reauthRequest = request
         } catch {
-            errorMessage = error.localizedDescription
-            errorPulse += 1
+            // Everything typed stays, so the member can fix it, check, or send the same request again.
+            fail(error)
         }
+    }
+
+    private func fail(_ error: Error) {
+        errorMessage = error.localizedDescription
+        errorPulse += 1
     }
 }
 

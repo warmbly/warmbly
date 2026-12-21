@@ -389,6 +389,18 @@ An away message is recognised by the subject line the recipient's mail provider 
 
 A held lead reads **Paused** in the list and carries its reason on hover. Open the contact's **Activity** tab and the campaign panel shows the hold with **Resume now** next to it, and **Stop**, which converts a dated hold into one with no end. A lead with a step still to send gets **Pause lead** there instead; one whose flow has ended has neither, because a pause would change nothing. Resume drops the held time rather than carrying it, so the step goes back to the schedule it would have had if the hold had never happened: on the campaign's next pass when that moment has already passed, otherwise when the step's own wait elapses. It lifts the hold, it does not skip the sequence's pacing. Pausing and resuming are audited, and every teammate's list updates live.
 
+### Mark a lead as replied
+
+If a lead calls or texts, or a colleague emails you on their behalf, open **Leads** and use the reply icon on the original lead's row. Choose how they responded, add a note if useful, then click **Mark as replied**. You need **Manage campaigns**.
+
+**Stop in this campaign** pauses that lead indefinitely and keeps them subscribed. Choose **Stop here and in all active campaigns** to pause the same contact across the workspace, or **Keep follow-ups as scheduled** to record the response alone. Only the original campaign gets credit. A pause cannot recall a message already handed to a provider.
+
+For several leads, tick up to 500 individual rows and choose **Mark as replied**. The channel, note and follow-up choice apply to the whole selection. Leads with a manual reply in this campaign keep their existing record.
+
+The lead's progress still shows whether the sequence is paused or running. Click the **Replied** badge by the lead's name to see the channel, note, author and time. **Undo reply** removes the response from reporting and lifts only pauses that reply still controls. Other holds remain in effect. To restart just one sequence and keep the response, use **Resume** in that campaign.
+
+The [campaign totals](./analytics.mdx#per-campaign) count external replies separately. Recording one leaves email reply rates, mailbox signals, reply branches and email reply automations unchanged. The **Campaigns** group in a [workspace archive](./workspace-export-import.mdx#what-an-archive-contains) includes these records.
+
 ### Copying colleagues on one lead
 
 Reaching two people at one company as two separate leads gives each their own thread and their own follow-ups, neither aware of the other, which reads as double outreach. Copy the second person on the first lead's emails instead. Open the lead's contact, go to **Activity**, and use **CC a colleague** on that campaign's card. The picker offers the lead's likely colleagues first (contacts with the same company name, or the same email domain when it is a company's rather than a personal mail service like Gmail or GMX), and searches the whole contact list as you type. A copy is always a contact in the workspace, so suppression, bounces and verification apply to it exactly as to a lead.
@@ -743,6 +755,44 @@ When enabled, warmup on Automatic volume leaves a campaign mailbox the send slot
 </Callout>
 
 </Fold>
+
+## On iPhone and iPad
+
+The [iOS app](./mobile.mdx) works on the same campaigns. Your role decides which of these actions you see.
+
+### Create a draft
+
+Tap **New campaign** and choose **Quick draft** for a name, pace and folder, or **Plan it all now** to pick lead lists, write the first email and follow-ups, and set the schedule and senders with an estimate. Saving only makes a draft. Nothing is sent, tested or started.
+
+Lists you picked are linked after the draft saves. Their members become leads and keep joining while the list stays linked. If the link doesn't finish, the draft is still saved. **Try linking again** checks the campaign's lists first and links only to a draft that has none yet. Some older servers can't link lists from the app, so open the draft and choose **Tools > Linked segments** instead.
+
+If Warmbly doesn't answer a save, the campaign may already be in **Drafts**. While the app still offers **Resend the earlier request**, it sends the earlier answers and lists again with the same request key, so the server can return its first answer instead of saving again. That works only while the server still remembers the key, and the app stops offering it after 20 hours or once the sheet or the app closes. If the answer is still unclear, check **Drafts** before you choose to save the answers as a new campaign.
+
+### Estimate and test
+
+**Tools > Sending estimate** projects when the current saved steps, schedule and senders would reach the leads. You can try a different daily limit from 3 to 5,000 without saving it. It simulates the first email and up to 30 follow-ups, and it is a projection, not a promise.
+
+Open a saved email step to find **Send a test of this step** and **Test inbox placement**. Both stay off until you save your edits, because tests send the saved email. **Tools > Send a test email** offers the same choice. Before a test goes out, review the recipient, sender, step, attachments and the sample or real contact that fills the fields. If the step, a file or the mailbox signature changes, review it again. The app also asks the server to refuse the test if the step's files changed after your review. An older server may ignore that check, so the app reads the files again itself before sending. **Test accepted** means the server handed the email on for sending, not that it arrived. Its subject starts with `[TEST]`. **Test inbox placement** starts a [placement test](./placement-tests.mdx) instead, which sends a copy to each seed inbox in a panel and shows the cost before it starts. Tests on **Your seed inboxes** are free. On the **Shared panel**, a test past the month's free tests asks you to agree to an amount from the workspace balance, and the workspace's spend limits still apply. Tests on the **Warmbly Cloud panel** are counted by Warmbly Cloud.
+
+### Leads
+
+On **Leads**, tap **Add leads** to pick contacts, or **Every match of this search**. Turn on **Skip people another campaign is emailing** to leave out anyone pending, active or paused in another live campaign. Adding needs a role that can manage contacts across the whole workspace, and a running campaign can email new leads in its next sending window.
+
+Tick up to 500 leads to **Pause leads** or **Resume leads**. Each lead's current hold is read first, and a lead waiting for review or a send confirmation is left alone. Resuming never approves a lead. **Remove from campaign** stops this campaign's emails to them, and they stay in your contacts with their history. It doesn't delete anyone.
+
+### Start, read and share
+
+**Start campaign** and **Resume campaign** open a review of the senders, schedule, leads, tracking and any social accounts. The pre-send checks are advice, and the server still refuses a start that is missing setup. If the review warns about bounce risk, **Start anyway** asks once more. If the answer is lost, check the campaign's status before trying again.
+
+**Performance** defaults to **All time**. Choose the last 7, 14, 30 or 90 days, or a custom range of up to 366 days. The device remembers the preset you pick. Days are UTC send days, and opens, clicks and replies count toward the day the email was sent, even when they came later. An older server may not confirm a period, so choose **Show all time instead**.
+
+From the campaign menu, **Share image** makes a PNG snapshot in square, 3:2 or 16:9 to copy, save to Files or share. It doesn't update. **Share client report** creates a [client report](./client-reports.mdx) for this campaign, which needs analytics access to the whole workspace. A report has no public link until you create one.
+
+### Copy and schedule
+
+**Tools > Copy to workspaces** copies a campaign into up to 10 other workspaces where you can manage campaigns. Each copy arrives as a draft without leads or mailboxes. If Warmbly can't confirm the copy, choose **Ask again**. It sends the same request with the same key, so the server can return its first answer while it still remembers that request. If the answer stays unclear, check each destination before you start over.
+
+On **Schedule**, edit the weekly windows in **Timeline** or **List** and pick the time zone, or choose **Follow workspace** so the campaign moves with the workspace's zone. Nothing changes until you tap **Save**. If a teammate saves the schedule while you edit, choose **Keep mine** or **Load theirs** first. **Profile > Time zones** lists the clocks of the campaigns you can see that haven't finished. See [Time zones on iPhone and iPad](./regions-and-timezones.mdx#time-zones-on-iphone-and-ipad).
 
 ## Related guides
 

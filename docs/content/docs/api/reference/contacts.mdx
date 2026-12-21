@@ -516,6 +516,8 @@ Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
 Stores a draft's in-progress mapping and options (the same body as [start](#start-an-import)) without checking them, so a client can autosave and pick the draft up again later; `GET` returns them in `options`, with the draft's `preview`. They are checked when the import is started. Returns the import; `409` once it has started. Saving the same body again is harmless.
 
+The body can also carry `expected_updated_at`, the import's `updated_at` as you last read it (RFC 3339). The draft is then saved only while it is still at that revision, and otherwise answers `409` `contact_import_draft_changed`, so one device does not overwrite another's mapping. Each save returns the new `updated_at` to send next time. Omitted or `null` saves without the check, a value that is not RFC 3339 answers `400`, and the field is never stored with the options. A server that predates it ignores the field.
+
 ### Analyze an import
 
 `POST /contacts/imports/:id/analyze`
@@ -550,6 +552,8 @@ Every row lands in exactly one of `new`, `existing`, `duplicates_in_file`, `inva
 Auth: **Scope** `BULK_CONTACTS` · **Org permission** `manage_contacts`
 
 The body is the commit's [`options`](#options-fields) object as JSON. Returns the import in `queued` status. Starting an import that has already started returns it unchanged, so a retried request never runs the file twice. A cancelled import is a `409`. When `has_header` is true, the mapping is remembered for the next file with the same headers.
+
+As with saving, an optional `expected_updated_at` starts the import only while the draft is still at that revision, and answers `409` `contact_import_draft_changed` otherwise. Once the import has started, a guarded retry returns it only when it runs exactly the options sent, and answers `contact_import_draft_changed` otherwise, so reload it before starting again. Without the field the start behaves as above. A server that predates it ignores the field.
 
 ### Get an import
 
@@ -970,7 +974,9 @@ Returns a `data` array and the standard `pagination` envelope. Paginate by passi
 }
 ```
 
-`type` is one of `email_sent`, `email_opened`, `email_clicked`, `email_replied`, `email_bounced`, `reply_received`, `deliverability`, `suppressed`, `note`, `meeting_booked`, `meeting_rescheduled`, `meeting_canceled`, `contact_created`, `campaign_added`, `campaign_removed`, `category_added`, `category_removed`, `form_submitted`, or `page_hit`. Fields not relevant to an event type are omitted.
+A [manually recorded reply](./campaigns.mdx#record-an-external-reply) adds an `external_reply` event with the channel in `source`, the teammate's name in `source_detail`, and the optional note in `content`. Undo adds an `external_reply_undone` event. Both identify the campaign. While the reply is active, the contact's campaign state and the single-campaign search result's `campaign_lead` include `external_reply` with `id`, `source`, optional `note`, `stop_scope`, `recorded_by` and `recorded_at`.
+
+`type` is one of `external_reply`, `external_reply_undone`, `email_sent`, `email_opened`, `email_clicked`, `email_replied`, `email_bounced`, `reply_received`, `deliverability`, `suppressed`, `note`, `meeting_booked`, `meeting_rescheduled`, `meeting_canceled`, `contact_created`, `campaign_added`, `campaign_removed`, `category_added`, `category_removed`, `form_submitted`, or `page_hit`. Fields not relevant to an event type are omitted.
 
 `email_opened` and `email_clicked` carry `machine`: `true` when an automated fetcher did it rather than the person (a mail privacy proxy, a fetch inside the instance's automated-engagement window, which starts when the step is dispatched to a worker, several links followed within seconds). Per-link `email_clicked` events carry `machine_reason` (`prefetch`, `instant`, `scanner` or `burst`), and per-event `email_opened` rows carry it too (`prefetch`, `instant` or `scanner`); an open summarised from the lead alone carries only the flag. Both kinds carry an `origin` object when the event was logged: `client` when the user agent names a mail client (`Gmail`, `Apple Mail`, `Outlook`, `Yahoo Mail`, `Thunderbird` and others); `client_type`, `app` for an installed mail app or `webmail` for a browser (on a click, `app` only when a mail app made the request itself, and never `webmail`); `device_hidden: true` when the mailbox provider's image proxy fetched the email (Gmail, Yahoo Mail, HEY, Fastmail, Seznam, and Apple Mail Privacy Protection, whose user agent is just `Mozilla/5.0`); `device_type` (`desktop`, `mobile` or `tablet`), `os`, `browser`, `browser_version`; and `country_code`, `region`, `city` when the consumer could resolve them. A hidden device omits the device, operating system and browser, which would describe the proxy, and the location too, except the country and region Apple's relay keeps. The stripped WebKit user agent that Mail on a Mac and the new Outlook for Windows both send is reported as `client: "Apple Mail or Outlook"`, `client_type: "app"`, with no device. On a click, `browser` and `device_type` are where the link opened, and `client` is set only when a mail app made the request itself. Opens appear once per event, so a contact who opened from two devices has two rows. Automated clicks are on the feed for the record but never count the step as clicked. An `email_clicked` event carries `link` with the link's `id`, `url`, `label` (its anchor text), the `utm_*` parameters the URL carried, and the `user_agent`; every link in an email is tracked on its own, so each link clicked is its own event. Clicks recorded before per-link attribution have no `link`.
 

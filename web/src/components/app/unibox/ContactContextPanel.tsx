@@ -49,6 +49,7 @@ import type MiniCampaign from "@/lib/api/models/app/campaigns/MiniCampaign";
 import { holdSummary } from "@/lib/api/models/app/contacts/Contact";
 import { CC_RESUME_CONFIRM, leadCanBePaused } from "@/lib/leadHold";
 import { usePermission } from "@/hooks/usePermission";
+import ExternalReplyButton from "@/components/app/contacts/ExternalReplyButton";
 import { PauseLeadButton, ResumeLeadButton } from "@/components/app/contacts/LeadHoldButtons";
 import LeadStatusPill from "@/components/app/contacts/LeadStatusPill";
 import useContact from "@/lib/api/hooks/app/contacts/useContact";
@@ -408,6 +409,12 @@ function CampaignsSection({
                                     />
                                 ) : null}
                             </div>
+                            {(canWrite || s.external_reply) && (
+                                <div className="mt-2">
+                                    <ExternalReplyButton campaign={{ id: s.campaign_id, name: s.campaign_name }}
+                                        ids={[contactId]} name={contactName} reply={s.external_reply} readOnly={!canWrite} />
+                                </div>
+                            )}
                         </div>
                     );
                 })}

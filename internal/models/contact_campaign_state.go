@@ -9,9 +9,10 @@ import (
 // ContactCampaignState is one campaign a contact is a lead of: steps with
 // this contact's progress, the derived lead status, and the next action.
 type ContactCampaignState struct {
-	CampaignID     uuid.UUID `json:"campaign_id"`
-	CampaignName   string    `json:"campaign_name"`
-	CampaignStatus string    `json:"campaign_status"`
+	ExternalReply  *ExternalReply `json:"external_reply,omitempty"`
+	CampaignID     uuid.UUID      `json:"campaign_id"`
+	CampaignName   string         `json:"campaign_name"`
+	CampaignStatus string         `json:"campaign_status"`
 	// LeadStatus follows ContactCampaignProgress.Status exactly.
 	LeadStatus string `json:"lead_status"`
 

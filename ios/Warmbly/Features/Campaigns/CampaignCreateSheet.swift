@@ -1,12 +1,13 @@
 import SwiftUI
+import UIKit
 
 /// Campaign creation as a stepped onboarding flow wearing the same air as
 /// sign-in: the sky with its flight ambience and a step badge up top, a
-/// full-bleed white sheet with the questions below. Steps: name it, pick the
-/// sending pace and rules, then optionally file it into a folder (the folder
-/// page only exists when the member has folders). Steps and senders are
-/// finished on the web dashboard; on success the created campaign is handed
-/// back so the caller can push its detail.
+/// full-bleed white sheet with the questions below. A quick draft asks for the
+/// name, pace and folder; the guided setup continues into leads, emails,
+/// schedule and senders (CampaignGuidedSetup). Both save one draft through
+/// CampaignCreateSubmitter and never send, test or start. On success the new
+/// campaign is handed back so the caller can push its detail.
 struct CampaignCreateFlow: View {
     private enum Page: Int, CaseIterable {
         case name, pace, folder
@@ -36,14 +37,16 @@ struct CampaignCreateFlow: View {
 
     @State private var page = Page.name
     @State private var direction = 1.0
-    @State private var name = ""
-    @State private var descriptionText = ""
-    @State private var dailyLimit = 50
-    @State private var stopOnReply = true
-    @State private var openTracking = true
-    @State private var linkTracking = true
-    @State private var folderID: String?
-    @State private var busy = false
+    @State private var draft = CampaignCreateDraft()
+    /// The guided setup instead of the quick draft.
+    @State private var guided = false
+    @State private var showGuided = false
+    @State private var submitter = CampaignCreateSubmitter()
+    @State private var confirmDiscard = false
+    /// A save is asked while an earlier one may have gone through and can't simply be resent.
+    @State private var confirmResend = false
+    /// The member and workspace the answers were entered in.
+    @State private var draftOwner: WorkspaceOwner?
     @State private var errorMessage: String?
     @State private var errorPulse = 0
     @State private var badgeAppeared = false
@@ -76,26 +79,75 @@ struct CampaignCreateFlow: View {
 
     private var stepIndex: Int { pages.firstIndex(of: page) ?? 0 }
     private var isLastPage: Bool { page == pages.last }
+    private var busy: Bool { submitter.busy }
+    private var access: CampaignAccess { CampaignAccess(session: env.session) }
 
-    private var trimmedName: String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var trimmedName: String { draft.trimmedName }
+
+    private var stepText: String {
+        guided ? "Then leads, emails, schedule and senders" : "Step \(stepIndex + 1) of \(pages.count)"
     }
 
+    private var shownError: String? {
+        submitter.issue ?? submitter.savedNote ?? submitter.linkIssue ?? errorMessage
+            ?? (access.create || submitter.saved != nil ? nil : "Your access doesn't allow creating campaigns in this workspace.")
+    }
+
+    /// The answers can't change while a save is out or after one landed.
+    private var locked: Bool { busy || submitter.saved != nil }
+
     var body: some View {
-        ZStack(alignment: .bottom) {
-            SkyBackdrop()
-            VStack(spacing: 0) {
-                topBar
-                skyArea
-                sheet
+        NavigationStack {
+            ZStack(alignment: .bottom) {
+                SkyBackdrop()
+                VStack(spacing: 0) {
+                    topBar
+                    skyArea
+                    sheet
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showGuided) {
+                CampaignGuidedSetup(draft: $draft, submitter: submitter, folders: folders,
+                                    save: { requestSave() }, openSaved: { openSaved() })
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Close") { requestClose() }.disabled(busy)
+                        }
+                    }
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
+        .interactiveDismissDisabled(busy || submitter.uncertain || (submitter.saved == nil && draft.dirty))
+        .confirmationDialog(submitter.uncertain ? "Close without an answer?" : "Discard this campaign?",
+                            isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button(submitter.uncertain ? "Close" : "Discard", role: .destructive) { close() }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text(submitter.uncertain
+                 ? "Your last save didn't get a clear answer, so the campaign may be in Drafts. Closing drops what you entered here."
+                 : "Nothing has been saved yet, so what you entered is lost.")
+        }
+        .confirmationDialog("Your last save may have gone through", isPresented: $confirmResend, titleVisibility: .visible) {
+            if submitter.canResend(env.session) {
+                Button("Resend the earlier request") { run(.resend) }
+                Button("Save these answers as a new campaign", role: .destructive) { run(.startOver) }
+            } else {
+                Button("I checked Drafts, save as new", role: .destructive) { run(.startOver) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(submitter.canResend(env.session)
+                 ? "It got no answer. Resending asks for that answer and keeps the earlier answers and lists, not your changes. Saving these as new could leave two campaigns if the first one saved. Check Drafts if unsure."
+                 : "Warmbly can't tell whether it saved, and it can't be resent safely. Check Drafts first: saving these answers as new could leave two campaigns. Your edits are kept either way.")
+        }
+        .onChange(of: env.session.workspaceOwner) { _, owner in workspaceMoved(to: owner) }
         .task {
+            if draftOwner == nil { draftOwner = env.session.workspaceOwner }
             try? await Task.sleep(for: .milliseconds(480))
             withAnimation(.easeIn(duration: 0.7)) { ambienceReady = true }
-            if page == .name, name.isEmpty { focusedField = .name }
+            if page == .name, draft.name.isEmpty { focusedField = .name }
         }
     }
 
@@ -140,7 +192,7 @@ struct CampaignCreateFlow: View {
             Spacer()
 
             Button {
-                dismiss()
+                requestClose()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 14, weight: .semibold))
@@ -202,7 +254,7 @@ struct CampaignCreateFlow: View {
                         .font(.system(size: 15.5, weight: .bold))
                         .foregroundStyle(.white)
                         .contentTransition(.opacity)
-                    Text("Step \(stepIndex + 1) of \(pages.count)")
+                    Text(stepText)
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.7))
                         .contentTransition(.numericText())
@@ -230,7 +282,7 @@ struct CampaignCreateFlow: View {
                         .contentTransition(.opacity)
                     HStack(spacing: 7) {
                         pageSegments
-                        Text("Step \(stepIndex + 1) of \(pages.count)")
+                        Text(stepText)
                             .font(.system(size: 11))
                             .foregroundStyle(.white.opacity(0.7))
                             .contentTransition(.numericText())
@@ -292,6 +344,7 @@ struct CampaignCreateFlow: View {
             case .folder: folderPage
             }
         }
+        .disabled(locked)
         .padding(.top, 30)
         .padding(.bottom, 8)
         .transition(pageTransition)
@@ -299,8 +352,8 @@ struct CampaignCreateFlow: View {
 
     private var footer: some View {
         VStack(spacing: 12) {
-            if let errorMessage {
-                Text(errorMessage)
+            if let shownError {
+                Text(shownError)
                     .font(.system(size: 13.5))
                     .foregroundStyle(WTheme.negative)
                     .frame(maxWidth: .infinity)
@@ -316,8 +369,8 @@ struct CampaignCreateFlow: View {
                         ProgressView().tint(.white)
                     } else {
                         HStack(spacing: 8) {
-                            Text(isLastPage ? "Create campaign" : "Continue")
-                            if isLastPage {
+                            Text(primaryLabel)
+                            if isLastPage, !guided, submitter.saved == nil {
                                 Image(systemName: "paperplane.fill")
                                     .font(.system(size: 14, weight: .semibold))
                             }
@@ -344,9 +397,9 @@ struct CampaignCreateFlow: View {
             .disabled(busy || !canAdvance)
             .animation(.easeOut(duration: 0.18), value: canAdvance)
 
-            if page == .folder {
+            if page == .folder, submitter.saved == nil {
                 Button("No folder") {
-                    folderID = nil
+                    draft.folderID = nil
                     Task { await advance(skipping: true) }
                 }
                 .font(.system(size: 14, weight: .medium))
@@ -358,7 +411,7 @@ struct CampaignCreateFlow: View {
         .padding(.top, 10)
         .padding(.bottom, 14)
         .animation(.easeOut(duration: 0.2), value: page)
-        .animation(.easeOut(duration: 0.2), value: errorMessage != nil)
+        .animation(.easeOut(duration: 0.2), value: shownError != nil)
     }
 
     // MARK: - Pages
@@ -380,27 +433,90 @@ struct CampaignCreateFlow: View {
 
     private var namePage: some View {
         VStack(alignment: .leading, spacing: 0) {
-            pageTitle("Name your campaign", "You'll add steps and senders on the web dashboard once it exists.")
+            pageTitle("Name your campaign", guided
+                      ? "Optional. Left blank, it's saved as “\(CampaignCreateDraft.generatedName())”."
+                      : "Next, add steps, senders and leads from your campaign.")
 
             VStack(spacing: 12) {
-                textInput("Campaign name", text: $name, field: .name, submitLabel: .next) {
+                textInput(guided ? CampaignCreateDraft.generatedName() : "Campaign name", text: $draft.name, field: .name, submitLabel: .next) {
                     focusedField = .description
                 }
                 .overlay(alignment: .trailing) {
                     if !trimmedName.isEmpty {
-                        Text("\(trimmedName.count)/50")
+                        // The server counts bytes, so an accented name reaches the limit sooner.
+                        Text("\(trimmedName.utf8.count)/50")
                             .font(.caption)
                             .monospacedDigit()
-                            .foregroundStyle(trimmedName.count > 50 ? AnyShapeStyle(WTheme.negative) : AnyShapeStyle(.tertiary))
+                            .foregroundStyle(trimmedName.utf8.count > 50 ? AnyShapeStyle(WTheme.negative) : AnyShapeStyle(.tertiary))
                             .contentTransition(.numericText())
                             .padding(.trailing, 16)
                     }
                 }
-                textInput("Description (optional)", text: $descriptionText, field: .description, submitLabel: .continue) {
+                textInput("Description (optional)", text: $draft.description, field: .description, submitLabel: .continue) {
                     Task { await advance() }
                 }
+                if let issue = draft.nameIssue(required: false) {
+                    Text(issue)
+                        .font(.system(size: 13))
+                        .foregroundStyle(WTheme.negative)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.bottom, 18)
+
+            VStack(spacing: 10) {
+                modeTile(
+                    "Quick draft", detail: "Name, pace and folder. Add the rest on the campaign.",
+                    icon: "bolt.fill", selected: !guided
+                ) { guided = false }
+                modeTile(
+                    "Plan it all now", detail: "Leads, emails, schedule and senders, with an estimate.",
+                    icon: "list.bullet.rectangle.portrait.fill", selected: guided
+                ) { guided = true }
             }
         }
+    }
+
+    private func modeTile(_ title: String, detail: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                action()
+                if page == .name { errorMessage = nil }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(selected ? .white : WTheme.accent)
+                    .frame(width: 34, height: 34)
+                    .background(selected ? AnyShapeStyle(WTheme.accent) : AnyShapeStyle(WTheme.accent.opacity(0.12)), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18))
+                    .foregroundStyle(selected ? AnyShapeStyle(WTheme.accent) : AnyShapeStyle(.tertiary))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                selected ? AnyShapeStyle(WTheme.accent.opacity(0.08)) : AnyShapeStyle(Color(.secondarySystemBackground)),
+                in: RoundedRectangle(cornerRadius: 17)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(selected ? WTheme.accent : .clear, lineWidth: 1.8))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(locked)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .sensoryFeedback(.selection, trigger: selected)
     }
 
     private func textInput(
@@ -432,33 +548,46 @@ struct CampaignCreateFlow: View {
 
             HStack(spacing: 12) {
                 ForEach(Self.paceOptions, id: \.value) { option in
-                    paceTile(option, selected: dailyLimit == option.value) {
+                    paceTile(option, selected: draft.dailyLimit == option.value) {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
-                            dailyLimit = option.value
+                            draft.dailyLimit = option.value
                         }
                     }
                 }
             }
-            .padding(.bottom, 18)
+            .padding(.bottom, 10)
+
+            // An exact ceiling for anything the three presets do not cover.
+            PreciseIntegerField(
+                title: "Exact daily limit", state: .whole(draft.dailyLimit), range: CampaignEstimateRequest.dailyLimits,
+                unit: "a day", note: "Per mailbox, per day. A ceiling, not a target.", disabled: busy
+            ) { value in if let value { draft.dailyLimit = value } }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 17))
+            .padding(.bottom, 10)
+
+            CampaignPaceEstimate(dailyLimit: draft.dailyLimit)
+                .padding(.bottom, 14)
 
             VStack(spacing: 10) {
                 ruleRow(
                     "Stop on reply",
                     detail: "Pause the sequence when they answer.",
                     icon: "arrowshape.turn.up.left.fill",
-                    isOn: $stopOnReply
+                    isOn: $draft.stopOnReply
                 )
                 ruleRow(
                     "Open tracking",
                     detail: "Know when your emails get opened.",
                     icon: "envelope.open.fill",
-                    isOn: $openTracking
+                    isOn: $draft.openTracking
                 )
                 ruleRow(
                     "Link tracking",
                     detail: "Know when links get clicked.",
                     icon: "link",
-                    isOn: $linkTracking
+                    isOn: $draft.linkTracking
                 )
             }
         }
@@ -560,9 +689,9 @@ struct CampaignCreateFlow: View {
             // a wall of full-width rows.
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(visibleFolders) { folder in
-                    folderChip(folder, selected: folderID == folder.id) {
+                    folderChip(folder, selected: draft.folderID == folder.id) {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
-                            folderID = folderID == folder.id ? nil : folder.id
+                            draft.folderID = draft.folderID == folder.id ? nil : folder.id
                         }
                     }
                 }
@@ -646,19 +775,72 @@ struct CampaignCreateFlow: View {
 
     // MARK: - Flow
 
+    private var primaryLabel: String {
+        if submitter.saved != nil { return guided ? "Continue setup" : "Open campaign" }
+        if guided { return "Continue setup" }
+        if !isLastPage { return "Continue" }
+        return submitter.canResend(env.session) ? "Try again" : "Create campaign"
+    }
+
     private var canAdvance: Bool {
+        if submitter.saved != nil { return true }
+        guard access.create else { return false }
         switch page {
         case .name:
-            let count = trimmedName.count
-            return count >= 3 && count <= 50
-        case .pace, .folder:
+            return draft.nameIssue(required: !guided) == nil
+        case .pace:
+            return CampaignEstimateRequest.dailyLimits.contains(draft.dailyLimit)
+        case .folder:
             return true
+        }
+    }
+
+    /// Closing asks first while anything entered would be lost or a save has no answer; a saved draft is already in Drafts.
+    private func requestClose() {
+        guard !busy else { return }
+        if submitter.saved == nil, submitter.uncertain || draft.dirty {
+            confirmDiscard = true
+        } else {
+            close()
+        }
+    }
+
+    private func close() {
+        guard !busy else { return }
+        submitter.reset()
+        dismiss()
+    }
+
+    /// Lists, tags and folders belong to the workspace they were picked in; nothing entered carries to another member.
+    private func workspaceMoved(to owner: WorkspaceOwner?) {
+        guard let owner else { return }
+        guard let before = draftOwner else {
+            draftOwner = owner
+            return
+        }
+        guard owner != before else { return }
+        draftOwner = owner
+        if owner.userID != before.userID {
+            submitter.reset()
+            draft = CampaignCreateDraft()
+            dismiss()
+            return
+        }
+        guard submitter.saved == nil else { return }
+        if !draft.segmentIDs.isEmpty || !draft.tagIDs.isEmpty || draft.folderID != nil {
+            // Every active mailbox would send in place of the tagged ones, so that needs choosing again.
+            if !draft.tagIDs.isEmpty { draft.sendersCleared = true }
+            draft.segmentIDs = []
+            draft.tagIDs = []
+            draft.folderID = nil
+            errorMessage = "The workspace changed, so the lists, sender tags and folder were cleared."
         }
     }
 
     private func goBack() {
         guard stepIndex > 0 else { return }
         errorMessage = nil
+        submitter.dismissIssue()
         direction = -1
         withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
             page = pages[stepIndex - 1]
@@ -668,8 +850,17 @@ struct CampaignCreateFlow: View {
     private func advance(skipping: Bool = false) async {
         guard canAdvance || skipping else { return }
         errorMessage = nil
+        if guided {
+            focusedField = nil
+            showGuided = true
+            return
+        }
+        if submitter.saved != nil {
+            openSaved()
+            return
+        }
         if isLastPage || skipping {
-            await submit()
+            requestSave()
             return
         }
         focusedField = nil
@@ -679,30 +870,46 @@ struct CampaignCreateFlow: View {
         }
     }
 
-    private func submit() async {
-        busy = true
-        do {
-            let description = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let campaign = try await store.create(env.api, body: CampaignCreateBody(
-                name: trimmedName,
-                description: description.isEmpty ? nil : description,
-                dailyLimit: dailyLimit,
-                stopOnReply: stopOnReply,
-                openTracking: openTracking,
-                linkTracking: linkTracking,
-                folderIDs: folderID.map { [$0] }
-            ))
-            // The cover dismisses right away, so fire the arrival haptic
-            // directly instead of via sensoryFeedback.
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            dismiss()
-            onCreated(campaign)
-        } catch {
-            withAnimation(.easeOut(duration: 0.2)) {
-                errorMessage = (error as? APIError)?.errorDescription ?? error.localizedDescription
-            }
-            errorPulse += 1
+    /// The body this mode saves: today's quick fields, or the whole guided draft.
+    private var saveBody: WorkspaceDocument { guided ? draft.guidedBody() : draft.quickBody() }
+    private var saveSegments: [String] { guided ? draft.segmentIDs : [] }
+
+    /// An unanswered save is resent unchanged; anything else after it asks first.
+    private func requestSave() {
+        guard !busy, submitter.saved == nil else { return }
+        if !submitter.uncertain {
+            run(.new)
+        } else if submitter.canResend(env.session), !submitter.pendingDiffers(from: saveBody, segments: saveSegments) {
+            run(.resend)
+        } else {
+            confirmResend = true
         }
-        busy = false
+    }
+
+    private func run(_ intent: CampaignCreateSubmitter.Intent) {
+        guard !busy else { return }
+        let body = saveBody
+        let segments = saveSegments
+        Task {
+            switch await submitter.submit(body, segments: segments, intent: intent, env: env, store: store) {
+            case let .open(campaign): finish(campaign)
+            case .saved, .stopped: errorPulse += 1
+            case .ignored: break
+            }
+        }
+    }
+
+    /// Opens the saved draft only where it was saved; otherwise says where it is and keeps the flow open.
+    private func openSaved() {
+        Task {
+            if let campaign = await submitter.openable(env) { finish(campaign) } else { errorPulse += 1 }
+        }
+    }
+
+    private func finish(_ campaign: Campaign) {
+        // The cover dismisses at once, so the haptic fires directly rather than through sensoryFeedback.
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        dismiss()
+        onCreated(campaign)
     }
 }

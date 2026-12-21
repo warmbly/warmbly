@@ -1712,9 +1712,10 @@ func (r *contactRepository) buildContactFilter(ctx context.Context, orgID string
 // leadRowJSON is the campaign_leads half of a Leads-list row: the fields read
 // together because they come from one lead row.
 type leadRowJSON struct {
-	Sender *string                 `json:"sender"`
-	CC     []models.CampaignLeadCC `json:"cc"`
-	Hold   *models.LeadHold        `json:"hold"`
+	ExternalReply *models.ExternalReply   `json:"external_reply"`
+	Sender        *string                 `json:"sender"`
+	CC            []models.CampaignLeadCC `json:"cc"`
+	Hold          *models.LeadHold        `json:"hold"`
 }
 
 // contactOutreachSelect is a search row's engagement across every campaign,
@@ -1876,7 +1877,7 @@ func (r *contactRepository) Search(
 						'sender', (SELECT ea.email FROM email_accounts ea WHERE ea.id = hl.email_account_id),
 						-- Contacts copied on every email to this lead.
 						'cc', %[5]s,
-						'hold', %[4]s
+						'hold', %[4]s, 'external_reply', %[6]s
 					)
 					FROM campaign_leads hl
 					WHERE hl.campaign_id = %[1]s AND hl.contact_id = c.id
@@ -1912,7 +1913,7 @@ func (r *contactRepository) Search(
 			)
 			FROM campaign_contact_progress p
 			WHERE p.campaign_id = %[1]s AND p.contact_id = c.id
-		)`, singleCampaignPlaceholder, config.CampaignSendMaxAttempts, undeliverableClause(singleCampaignPlaceholder), effectiveLeadHoldJSON("hl"), leadCCJSONSQL(singleCampaignPlaceholder))
+		)`, singleCampaignPlaceholder, config.CampaignSendMaxAttempts, undeliverableClause(singleCampaignPlaceholder), effectiveLeadHoldJSON("hl"), leadCCJSONSQL(singleCampaignPlaceholder), externalReplyJSON("hl"))
 	}
 
 	// campaign_count is only ever read by the min/max filters and the
@@ -2105,9 +2106,13 @@ func (r *contactRepository) Search(
 			if lead.Sender != nil {
 				sender = *lead.Sender
 			}
+			if reply := lead.ExternalReply; reply != nil && (lp.LastAt == nil || reply.RecordedAt.After(*lp.LastAt)) {
+				lp.LastAt = &reply.RecordedAt
+			}
 			c.CampaignLead = &models.ContactCampaignProgress{
 				Status:         status,
 				Hold:           lead.Hold,
+				ExternalReply:  lead.ExternalReply,
 				CC:             lead.CC,
 				Sender:         sender,
 				Sent:           lp.Sent,
@@ -4727,12 +4732,24 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 	//    resolved when the row was written, so a renamed or deleted
 	//    campaign still reads correctly.
 	lifeQuery := `
-			SELECT id, created_at, user_id, activity_type, metadata
+			SELECT id, created_at, user_id, activity_type::text, metadata
 			FROM contact_activities
 			WHERE contact_id = $1
 			  AND organization_id = $2
 			  AND activity_type IN ('contact_created', 'campaign_added', 'campaign_removed', 'category_added', 'category_removed', 'form_submitted')
 			  AND ` + timelineKeyset("created_at", models.TimelineSourceActivity, "id", 3) + `
+			UNION ALL
+			SELECT ev.id, ev.at, ev.actor_id, ev.kind, jsonb_build_object(
+				'campaign_id', cam.id, 'campaign_name', cam.name, 'source', er.source,
+				'actor', ev.actor, 'note', ev.note)
+			FROM campaign_external_replies er
+			JOIN campaigns cam ON cam.id = er.campaign_id AND cam.organization_id = er.organization_id
+			CROSS JOIN LATERAL (VALUES
+				(er.id, er.recorded_at, er.recorded_user_id, er.recorded_by, 'external_reply', er.note),
+				(er.undo_id, er.undone_at, er.undone_user_id, er.undone_by, 'external_reply_undone', NULL)
+			) ev(id, at, actor_id, actor, kind, note)
+			WHERE er.contact_id = $1 AND er.organization_id = $2 AND ev.at IS NOT NULL
+			  AND ` + timelineKeyset("ev.at", models.TimelineSourceActivity, "ev.id", 3) + `
 			ORDER BY created_at DESC, id DESC
 			LIMIT $6
 		`
@@ -4771,6 +4788,12 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 		case models.TimelineContactCreated:
 			ev.Source = str("source")
 			ev.SourceDetail = str("source_detail")
+		case models.TimelineExternalReply, models.TimelineExternalReplyUndone:
+			ev.Source = str("source")
+			ev.SourceDetail = str("actor")
+			ev.Content = str("note")
+			ev.CampaignID = id("campaign_id")
+			ev.CampaignName = str("campaign_name")
 		case models.TimelineCampaignAdded, models.TimelineCampaignRemoved:
 			ev.CampaignID = id("campaign_id")
 			ev.CampaignName = str("campaign_name")
