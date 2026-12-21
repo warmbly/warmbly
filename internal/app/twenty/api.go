@@ -2,6 +2,7 @@
 package twenty
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,34 @@ type Person struct {
 	UpdatedAt *time.Time     `json:"updatedAt,omitempty"`
 	DeletedAt *time.Time     `json:"deletedAt,omitempty"`
 	RawFields map[string]any `json:"-"`
+}
+
+var corePersonKeys = map[string]struct{}{
+	"id": {}, "name": {}, "emails": {}, "phones": {}, "companyId": {},
+	"jobTitle": {}, "linkedinLink": {}, "createdAt": {}, "updatedAt": {}, "deletedAt": {},
+}
+
+// UnmarshalJSON populates standard Person fields plus non-standard custom fields into RawFields.
+func (p *Person) UnmarshalJSON(data []byte) error {
+	type personAlias Person
+	var aux personAlias
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*p = Person(aux)
+	var all map[string]any
+	if err := json.Unmarshal(data, &all); err == nil && len(all) > 0 {
+		raw := make(map[string]any)
+		for k, v := range all {
+			if _, core := corePersonKeys[k]; !core {
+				raw[k] = v
+			}
+		}
+		if len(raw) > 0 {
+			p.RawFields = raw
+		}
+	}
+	return nil
 }
 
 // PersonCreate follows the People request schema in twenty.json. Composite
@@ -433,10 +462,26 @@ func (c *Client) listObjectWithOptions(ctx context.Context, d operationDescripto
 	return decodeCollection(raw, d.CollectionKey, limit, out)
 }
 
+func checkProviderErrors(raw []byte) error {
+	var env struct {
+		Errors json.RawMessage `json:"errors"`
+	}
+	if json.Unmarshal(raw, &env) == nil {
+		trimmed := bytes.TrimSpace(env.Errors)
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("[]")) {
+			return errors.New("Twenty response contained provider errors")
+		}
+	}
+	return nil
+}
+
 // ListWebhooks lists workspace webhooks via Twenty's metadata webhook endpoint.
 func (c *Client) ListWebhooks(ctx context.Context) ([]Webhook, error) {
 	var raw json.RawMessage
 	if err := c.rest.Do(ctx, "GET", verifiedRESTPrefix+"/metadata/webhooks", url.Values{"limit": {"100"}}, nil, &raw); err != nil {
+		return nil, err
+	}
+	if err := checkProviderErrors(raw); err != nil {
 		return nil, err
 	}
 	var direct []Webhook
@@ -446,24 +491,29 @@ func (c *Client) ListWebhooks(ctx context.Context) ([]Webhook, error) {
 	var env struct {
 		Data json.RawMessage `json:"data"`
 	}
-	if json.Unmarshal(raw, &env) != nil || len(env.Data) == 0 {
-		return nil, nil
+	if err := json.Unmarshal(raw, &env); err != nil || len(bytes.TrimSpace(env.Data)) == 0 {
+		return nil, errors.New("Twenty webhook list response did not contain a valid envelope")
 	}
 	var list []Webhook
-	if json.Unmarshal(env.Data, &list) == nil {
+	if json.Unmarshal(env.Data, &list) == nil && list != nil {
 		return list, nil
 	}
 	var nested struct {
 		Webhooks []Webhook `json:"webhooks"`
 	}
-	_ = json.Unmarshal(env.Data, &nested)
-	return nested.Webhooks, nil
+	if err := json.Unmarshal(env.Data, &nested); err == nil && nested.Webhooks != nil {
+		return nested.Webhooks, nil
+	}
+	return nil, errors.New("Twenty webhook list response did not contain a webhook array")
 }
 
 // CreateWebhook registers one workspace webhook in Twenty.
 func (c *Client) CreateWebhook(ctx context.Context, input WebhookCreate) (Webhook, error) {
 	var raw json.RawMessage
 	if err := c.rest.Do(ctx, "POST", verifiedRESTPrefix+"/metadata/webhooks", nil, input, &raw); err != nil {
+		return Webhook{}, err
+	}
+	if err := checkProviderErrors(raw); err != nil {
 		return Webhook{}, err
 	}
 	var out Webhook
@@ -473,7 +523,7 @@ func (c *Client) CreateWebhook(ctx context.Context, input WebhookCreate) (Webhoo
 	var env struct {
 		Data json.RawMessage `json:"data"`
 	}
-	if json.Unmarshal(raw, &env) == nil && len(env.Data) > 0 {
+	if json.Unmarshal(raw, &env) == nil && len(bytes.TrimSpace(env.Data)) > 0 {
 		if json.Unmarshal(env.Data, &out) == nil && out.ID != uuid.Nil {
 			return out, nil
 		}
@@ -482,15 +532,15 @@ func (c *Client) CreateWebhook(ctx context.Context, input WebhookCreate) (Webhoo
 			CreateWebhook *Webhook `json:"createWebhook"`
 		}
 		if json.Unmarshal(env.Data, &nested) == nil {
-			if nested.CreateWebhook != nil {
+			if nested.CreateWebhook != nil && nested.CreateWebhook.ID != uuid.Nil {
 				return *nested.CreateWebhook, nil
 			}
-			if nested.Webhook != nil {
+			if nested.Webhook != nil && nested.Webhook.ID != uuid.Nil {
 				return *nested.Webhook, nil
 			}
 		}
 	}
-	return out, nil
+	return Webhook{}, errors.New("Twenty webhook create response did not contain a valid webhook id")
 }
 
 // DeleteWebhook deletes one workspace webhook in Twenty by UUID.
@@ -509,15 +559,18 @@ func (c *Client) ListRoleIDs(ctx context.Context) ([]uuid.UUID, error) {
 	}, &raw); err != nil {
 		return nil, err
 	}
+	if err := checkProviderErrors(raw); err != nil {
+		return nil, err
+	}
 	var env struct {
-		Data struct {
+		Data *struct {
 			GetRoles []struct {
 				ID uuid.UUID `json:"id"`
 			} `json:"getRoles"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, err
+	if err := json.Unmarshal(raw, &env); err != nil || env.Data == nil || env.Data.GetRoles == nil {
+		return nil, errors.New("Twenty role response did not contain data.getRoles")
 	}
 	out := make([]uuid.UUID, 0, len(env.Data.GetRoles))
 	for _, r := range env.Data.GetRoles {
@@ -538,6 +591,9 @@ func (c *Client) ListViews(ctx context.Context, objectMetadataID uuid.UUID) ([]V
 	if err := c.rest.Do(ctx, "GET", verifiedRESTPrefix+"/metadata/views", q, nil, &raw); err != nil {
 		return nil, err
 	}
+	if err := checkProviderErrors(raw); err != nil {
+		return nil, err
+	}
 	var env struct {
 		Data []View `json:"data"`
 	}
@@ -545,8 +601,10 @@ func (c *Client) ListViews(ctx context.Context, objectMetadataID uuid.UUID) ([]V
 		return env.Data, nil
 	}
 	var list []View
-	_ = json.Unmarshal(raw, &list)
-	return list, nil
+	if err := json.Unmarshal(raw, &list); err == nil && list != nil {
+		return list, nil
+	}
+	return nil, errors.New("Twenty views response did not contain a view array")
 }
 
 const maxPeopleLookupPages = 5

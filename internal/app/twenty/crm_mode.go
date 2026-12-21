@@ -119,6 +119,7 @@ func (s *CRMMode) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 	if err != nil {
 		return nil, errx.InternalError()
 	}
+	wasTwenty := row != nil && row.Provider == models.CRMProviderTwenty
 	if row == nil {
 		row = &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderNative, Config: models.DefaultCRMProviderConfigFor(models.CRMProviderTwenty)}
 	}
@@ -145,6 +146,10 @@ func (s *CRMMode) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 	} else if upd.ConnectionID != nil {
 		row.ConnectionID = upd.ConnectionID
 	}
+	if upd.CompleteSetup {
+		now := time.Now().UTC()
+		row.SetupCompletedAt = &now
+	}
 	if row.Provider == models.CRMProviderTwenty {
 		if row.ConnectionID == nil || s.conns == nil {
 			return nil, errx.New(errx.BadRequest, "connection_id is required to use Twenty as the CRM")
@@ -159,23 +164,51 @@ func (s *CRMMode) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 			return nil, xerr
 		}
 		target, terr := s.repo.GetTwentyTarget(ctx, orgID)
-		if terr != nil || target == nil || target.ConnectionID == nil || *target.ConnectionID != *row.ConnectionID {
+		if terr != nil {
+			return nil, errx.InternalError()
+		}
+		if target == nil || target.ConnectionID == nil || *target.ConnectionID != *row.ConnectionID {
 			return nil, errTwentyTargetUnavailable
 		}
-		target.State = models.TwentyTargetActive
-		if err := s.repo.PutTwentyTarget(ctx, target); err != nil {
+		if target.State == models.TwentyTargetBlocked {
+			return nil, errTwentyTargetUnavailable
+		}
+		if !wasTwenty || target.State == models.TwentyTargetPending {
+			// Route initial activation through CutoverService.Activate so authority
+			// transitions are staged, reviewed, and committed atomically.
+			cutover := &CutoverService{Repo: s.repo}
+			run, xerr := cutover.Start(ctx, models.TwentySyncScope{
+				OrganizationID:        orgID,
+				ConnectionID:          *row.ConnectionID,
+				Generation:            target.Generation,
+				ConfigurationRevision: target.ConfigurationRevision,
+			})
+			if xerr != nil {
+				return nil, xerr
+			}
+			if ok, merr := cutover.MarkReady(ctx, run); merr != nil || !ok {
+				return nil, errx.InternalError()
+			}
+			if _, xerr := cutover.Activate(ctx, orgID, run.ID, run.ReviewToken); xerr != nil {
+				return nil, xerr
+			}
+		}
+		if err := s.repo.UpsertSettings(ctx, row); err != nil {
 			return nil, errx.InternalError()
 		}
 		s.EnsureWebhooks(ctx, orgID, *row.ConnectionID, client)
-	} else if target, terr := s.repo.GetTwentyTarget(ctx, orgID); terr == nil && target != nil {
-		_ = s.repo.BlockTwentyTarget(ctx, orgID, target.Generation)
-	}
-	if upd.CompleteSetup {
-		now := time.Now().UTC()
-		row.SetupCompletedAt = &now
-	}
-	if err := s.repo.UpsertSettings(ctx, row); err != nil {
-		return nil, errx.InternalError()
+	} else {
+		target, terr := s.repo.GetTwentyTarget(ctx, orgID)
+		if terr != nil {
+			return nil, errx.InternalError()
+		}
+		var gen int64
+		if target != nil {
+			gen = target.Generation
+		}
+		if err := s.repo.SwitchTwentyToNativeTx(ctx, orgID, gen, row); err != nil {
+			return nil, errx.InternalError()
+		}
 	}
 	return s.Settings(ctx, orgID)
 }
@@ -423,6 +456,15 @@ func (s *CRMMode) LinkContact(ctx context.Context, orgID, contactID uuid.UUID) (
 	}); err != nil {
 		return nil, errx.InternalError()
 	}
+	if err := s.repo.UpsertLink(ctx, &models.CRMExternalLink{
+		OrganizationID: orgID,
+		Provider:       models.CRMProviderTwenty,
+		ObjectType:     "contact",
+		LocalID:        contactID,
+		ExternalID:     person.ID.String(),
+	}); err != nil {
+		return nil, errx.InternalError()
+	}
 	return s.ContactView(ctx, orgID, contactID)
 }
 
@@ -451,12 +493,14 @@ func (s *CRMMode) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 		rec.OwnerExternalID = strings.TrimSpace(*upd.OwnerExternalID)
 	}
 	if upd.LifecycleStage != nil {
-		val := strings.TrimSpace(*upd.LifecycleStage)
-		rec.LifecycleStage = val
-		if val != "" {
-			patch.JobTitle = &val
-			hasPatch = true
+		settings, serr := s.repo.GetSettings(ctx, orgID)
+		if serr != nil {
+			return nil, errx.InternalError()
 		}
+		if settings == nil || settings.Config.FieldMap["lifecycle_stage"] == "" {
+			return nil, errx.New(errx.BadRequest, "lifecycle stage is not mapped for Twenty")
+		}
+		rec.LifecycleStage = strings.TrimSpace(*upd.LifecycleStage)
 	}
 	if upd.LeadStatus != nil {
 		rec.LeadStatus = strings.TrimSpace(*upd.LeadStatus)

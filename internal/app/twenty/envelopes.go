@@ -122,7 +122,10 @@ func decodeCollection(raw []byte, key string, limit int, out any) (PageInfo, *in
 		Total    *int            `json:"totalCount"`
 		Errors   json.RawMessage `json:"errors"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.PageInfo == nil || len(envelope.Errors) > 0 {
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.PageInfo == nil {
+		return PageInfo{}, nil, errors.New("Twenty response did not contain a valid page envelope")
+	}
+	if trimmedErr := bytes.TrimSpace(envelope.Errors); len(trimmedErr) > 0 && !bytes.Equal(trimmedErr, []byte("null")) {
 		return PageInfo{}, nil, errors.New("Twenty response did not contain a valid page envelope")
 	}
 	if envelope.PageInfo.HasNextPage && envelope.PageInfo.EndCursor == "" {

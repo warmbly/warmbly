@@ -43,6 +43,17 @@ func VerifyConnection(ctx context.Context, config map[string]any) (map[string]an
 	if members.PageInfo.HasNextPage && members.PageInfo.EndCursor == "" {
 		return nil, errors.New("workspace member response has no next cursor")
 	}
+	var workspaceID uuid.UUID
+	for _, obj := range metadata.Data {
+		if obj.WorkspaceID == uuid.Nil {
+			continue
+		}
+		if workspaceID == uuid.Nil {
+			workspaceID = obj.WorkspaceID
+		} else if workspaceID != obj.WorkspaceID {
+			return nil, errors.New("metadata returned inconsistent workspace identities")
+		}
+	}
 	facts := map[string]any{
 		"origin":                     canonical.String(),
 		"route_profile":              verifiedRESTPrefix,
@@ -52,10 +63,10 @@ func VerifyConnection(ctx context.Context, config map[string]any) (map[string]an
 		"metadata_object_count":      len(metadata.Data),
 		"workspace_members_readable": true,
 		"workspace_member_count":     len(members.Data.WorkspaceMembers),
-		"workspace_identity_witness": len(members.Data.WorkspaceMembers) == 1 && members.Data.WorkspaceMembers[0].ID != uuid.Nil,
+		"workspace_identity_witness": workspaceID != uuid.Nil,
 	}
-	if len(members.Data.WorkspaceMembers) == 1 {
-		facts["workspace_witness_id"] = members.Data.WorkspaceMembers[0].ID.String()
+	if workspaceID != uuid.Nil {
+		facts["workspace_witness_id"] = workspaceID.String()
 	}
 	if people.TotalCount != nil {
 		facts["people_total"] = *people.TotalCount

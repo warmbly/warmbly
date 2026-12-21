@@ -149,7 +149,14 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 	if current != nil && current.Provider != run.StartingProvider {
 		return nil, errx.New(errx.Conflict, "CRM settings changed during Twenty cutover review")
 	}
-	ok, err := c.Repo.UpdateTwentyCutoverRunState(ctx, orgID, runID, models.TwentyCutoverReadyForReview, models.TwentyCutoverActivated, run.Counts, "")
+	target, err := c.Repo.GetTwentyTarget(ctx, orgID)
+	if err != nil {
+		return nil, errx.InternalError()
+	}
+	if target == nil || target.WorkspaceID == "" || target.Origin == "" {
+		return nil, errTwentyTargetUnavailable
+	}
+	ok, err := c.Repo.UpdateTwentyCutoverRunState(ctx, orgID, runID, models.TwentyCutoverReadyForReview, models.TwentyCutoverPublishing, run.Counts, "")
 	if err != nil {
 		return nil, errx.InternalError()
 	}
@@ -165,7 +172,8 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 	row.ConnectionID = &connID
 	now := time.Now().UTC()
 	row.SetupCompletedAt = &now
-	if err := c.Repo.UpsertSettings(ctx, row); err != nil {
+	if _, err := c.Repo.ActivateTwentyCutoverTx(ctx, orgID, runID, connID, target.WorkspaceID, target.Origin, row); err != nil {
+		_, _ = c.Repo.UpdateTwentyCutoverRunState(ctx, orgID, runID, models.TwentyCutoverPublishing, models.TwentyCutoverFailed, run.Counts, err.Error())
 		return nil, errx.InternalError()
 	}
 	return &models.CRMSettings{
