@@ -107,6 +107,10 @@ func (r *updateContactRepo) GetContactRecord(context.Context, uuid.UUID, uuid.UU
 	return r.rec, nil
 }
 
+func (r *updateContactRepo) ListOwners(context.Context, uuid.UUID, models.CRMProvider) ([]models.CRMOwner, error) {
+	return nil, nil
+}
+
 func (r *updateContactRepo) UpsertContactRecord(_ context.Context, rec *models.CRMContactRecord) error {
 	r.saved = rec
 	return nil

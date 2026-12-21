@@ -39,6 +39,14 @@ func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (
 	}
 	if rec.OwnerExternalID != "" {
 		view.Owner = &models.CRMOwner{ExternalID: rec.OwnerExternalID}
+		if owners, oerr := s.d.Repo.ListOwners(ctx, orgID, provider); oerr == nil {
+			for _, o := range owners {
+				if o.ExternalID == rec.OwnerExternalID {
+					view.Owner = &o
+					break
+				}
+			}
+		}
 	}
 	if rec.LifecycleStage != "" {
 		view.LifecycleStage = &models.CRMOption{Value: rec.LifecycleStage, Label: rec.LifecycleStage}
@@ -50,7 +58,7 @@ func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (
 }
 
 func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID) (*models.CRMContactView, *errx.Error) {
-	client, _, xerr := s.selectedClient(ctx, orgID)
+	client, target, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -67,6 +75,9 @@ func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID
 	}
 	person, gerr := client.GetPerson(ctx, extID)
 	if gerr != nil {
+		if target != nil && target.ConnectionID != nil {
+			markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, gerr)
+		}
 		return nil, userError(gerr)
 	}
 	settings, _ := s.settingsRow(ctx, orgID)
@@ -80,7 +91,7 @@ func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID
 }
 
 func (s *Service) LinkContact(ctx context.Context, orgID, contactID uuid.UUID) (*models.CRMContactView, *errx.Error) {
-	client, _, xerr := s.selectedClient(ctx, orgID)
+	client, target, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -96,6 +107,9 @@ func (s *Service) LinkContact(ctx context.Context, orgID, contactID uuid.UUID) (
 	}
 	person, err := client.FindPersonByPrimaryEmail(ctx, rows[0].Email)
 	if err != nil {
+		if target != nil && target.ConnectionID != nil {
+			markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
+		}
 		return nil, userError(err)
 	}
 	if person == nil {
@@ -129,7 +143,7 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 	if upd == nil {
 		return nil, errx.New(errx.BadRequest, "contact update payload is required")
 	}
-	client, _, xerr := s.selectedClient(ctx, orgID)
+	client, target, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -189,6 +203,9 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 		person, gerr = client.GetPerson(ctx, extID)
 	}
 	if gerr != nil {
+		if target != nil && target.ConnectionID != nil {
+			markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, gerr)
+		}
 		return nil, userError(gerr)
 	}
 	applyMappedPersonFields(rec, settings, person)

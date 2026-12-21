@@ -18,6 +18,7 @@ import (
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -51,6 +52,25 @@ type Contacts interface {
 type Connections interface {
 	GetConnection(context.Context, uuid.UUID, uuid.UUID) (*models.IntegrationConnection, error)
 	ConnectionConfig(context.Context, uuid.UUID, uuid.UUID) (map[string]any, *models.IntegrationConnection, error)
+}
+
+type healthMarker interface {
+	MarkConnectionHealth(ctx context.Context, connID uuid.UUID, status models.IntegrationStatus, health models.IntegrationHealth, detail string)
+}
+
+func markTwentyAuthError(ctx context.Context, conns Connections, connID uuid.UUID, err error) {
+	if conns == nil || connID == uuid.Nil || err == nil {
+		return
+	}
+	hm, ok := conns.(healthMarker)
+	if !ok {
+		return
+	}
+	var pe *twentyrest.Error
+	if errors.As(err, &pe) && (pe.Category == twentyrest.CategoryUnauthorized || pe.Category == twentyrest.CategoryForbidden) {
+		hm.MarkConnectionHealth(ctx, connID, models.IntegrationStatusReauthRequired, models.IntegrationHealthDown,
+			"Twenty refused the API key or a permission is missing: reconnect required")
+	}
 }
 
 // Deps are the Service's collaborators.

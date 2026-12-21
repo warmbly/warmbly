@@ -56,7 +56,10 @@ func upperFirst(value string) string {
 	if value == "" {
 		return value
 	}
-	return string(value[0]-32) + value[1:]
+	if value[0] >= 'a' && value[0] <= 'z' {
+		return string(value[0]-32) + value[1:]
+	}
+	return value
 }
 
 func decodeRecord(raw []byte, key string, expected uuid.UUID, out any) error {

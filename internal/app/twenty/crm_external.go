@@ -324,9 +324,16 @@ func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal 
 		}
 	}
 	if _, err := client.UpdateOpportunity(ctx, extID, patch); err != nil {
-		return nil, userError(err)
+		return nil, e.providerUserError(ctx, orgID, err)
 	}
 	return upd, nil
+}
+
+func (e *CRMExternal) providerUserError(ctx context.Context, orgID uuid.UUID, err error) *errx.Error {
+	if target, terr := e.repo.GetTwentyTarget(ctx, orgID); terr == nil && target != nil && target.ConnectionID != nil {
+		markTwentyAuthError(ctx, e.conns, *target.ConnectionID, err)
+	}
+	return userError(err)
 }
 
 func (e *CRMExternal) PushDealDelete(ctx context.Context, orgID, dealID uuid.UUID) *errx.Error {
@@ -343,7 +350,7 @@ func (e *CRMExternal) PushDealDelete(ctx context.Context, orgID, dealID uuid.UUI
 		return nil
 	}
 	if err := client.DeleteOpportunity(ctx, extID); err != nil {
-		return userError(err)
+		return e.providerUserError(ctx, orgID, err)
 	}
 	return nil
 }
@@ -478,7 +485,7 @@ func (e *CRMExternal) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task 
 		}
 	}
 	if _, err := client.UpdateTask(ctx, extID, patch); err != nil {
-		return userError(err)
+		return e.providerUserError(ctx, orgID, err)
 	}
 	return nil
 }
@@ -514,7 +521,7 @@ func (e *CRMExternal) PushTasksBulk(ctx context.Context, orgID uuid.UUID, ids []
 		}
 		if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 			if _, uerr := client.UpdateTask(ctx, extID, TaskUpdate{Status: &mapped}); uerr != nil {
-				return userError(uerr)
+				return e.providerUserError(ctx, orgID, uerr)
 			}
 		}
 	}
@@ -536,7 +543,7 @@ func (e *CRMExternal) PushTasksDelete(ctx context.Context, orgID uuid.UUID, ids 
 		}
 		if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 			if derr := client.DeleteTask(ctx, extID); derr != nil {
-				return userError(derr)
+				return e.providerUserError(ctx, orgID, derr)
 			}
 		}
 	}
@@ -614,7 +621,7 @@ func (e *CRMExternal) PushNoteUpdate(ctx context.Context, orgID, noteID uuid.UUI
 		return errTwentySyncPending
 	}
 	if _, err := client.UpdateNote(ctx, extID, NoteUpdate{Body: &RichTextV2{Markdown: content}}); err != nil {
-		return userError(err)
+		return e.providerUserError(ctx, orgID, err)
 	}
 	return nil
 }
@@ -630,15 +637,82 @@ func (e *CRMExternal) PushNoteDelete(ctx context.Context, orgID, noteID uuid.UUI
 	}
 	if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 		if err := client.DeleteNote(ctx, extID); err != nil {
-			return userError(err)
+			return e.providerUserError(ctx, orgID, err)
 		}
 	}
 	return nil
 }
-func (*CRMExternal) TaskTypes(context.Context, uuid.UUID) []models.CRMTaskType      { return nil }
-func (*CRMExternal) DecorateDeals(context.Context, uuid.UUID, []models.Deal)        {}
-func (*CRMExternal) DecorateTasks(context.Context, uuid.UUID, []models.CRMTask)     {}
-func (*CRMExternal) DecorateNotes(context.Context, uuid.UUID, []models.ContactNote) {}
+func (*CRMExternal) TaskTypes(context.Context, uuid.UUID) []models.CRMTaskType { return nil }
+
+func (e *CRMExternal) DecorateDeals(ctx context.Context, orgID uuid.UUID, deals []models.Deal) {
+	if e == nil || e.repo == nil || len(deals) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, len(deals))
+	for i := range deals {
+		ids[i] = deals[i].ID
+	}
+	links, err := e.repo.LinksForLocal(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, ids)
+	if err != nil {
+		return
+	}
+	for i := range deals {
+		if l, ok := links[deals[i].ID]; ok {
+			deals[i].External = &models.CRMExternalRef{
+				Provider:   models.CRMProviderTwenty,
+				ExternalID: l.ExternalID,
+				SyncedAt:   l.SyncedAt,
+			}
+		}
+	}
+}
+
+func (e *CRMExternal) DecorateTasks(ctx context.Context, orgID uuid.UUID, tasks []models.CRMTask) {
+	if e == nil || e.repo == nil || len(tasks) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, len(tasks))
+	for i := range tasks {
+		ids[i] = tasks[i].ID
+	}
+	links, err := e.repo.LinksForLocal(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectTask, ids)
+	if err != nil {
+		return
+	}
+	for i := range tasks {
+		if l, ok := links[tasks[i].ID]; ok {
+			tasks[i].External = &models.CRMExternalRef{
+				Provider:   models.CRMProviderTwenty,
+				ExternalID: l.ExternalID,
+				SyncedAt:   l.SyncedAt,
+			}
+		}
+	}
+}
+
+func (e *CRMExternal) DecorateNotes(ctx context.Context, orgID uuid.UUID, notes []models.ContactNote) {
+	if e == nil || e.repo == nil || len(notes) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, len(notes))
+	for i := range notes {
+		ids[i] = notes[i].ID
+	}
+	links, err := e.repo.LinksForLocal(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectNote, ids)
+	if err != nil {
+		return
+	}
+	for i := range notes {
+		if l, ok := links[notes[i].ID]; ok {
+			notes[i].External = &models.CRMExternalRef{
+				Provider:   models.CRMProviderTwenty,
+				ExternalID: l.ExternalID,
+				SyncedAt:   l.SyncedAt,
+			}
+		}
+	}
+}
+
 func (e *CRMExternal) DecoratePipelines(ctx context.Context, orgID uuid.UUID, pipes []models.Pipeline) {
 	if e == nil || e.repo == nil || len(pipes) == 0 {
 		return

@@ -165,6 +165,9 @@ func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMet
 	}
 	page, err := client.ListMetadata(ctx, 200, "")
 	if err != nil {
+		if target != nil && target.ConnectionID != nil {
+			markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
+		}
 		return nil, userError(err)
 	}
 	workspaceID, parseErr := uuid.Parse(target.WorkspaceID)
@@ -187,7 +190,7 @@ func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMet
 }
 
 func (s *Service) Owners(ctx context.Context, orgID uuid.UUID) ([]models.CRMOwner, *errx.Error) {
-	client, _, xerr := s.selectedClient(ctx, orgID)
+	client, target, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -196,6 +199,9 @@ func (s *Service) Owners(ctx context.Context, orgID uuid.UUID) ([]models.CRMOwne
 	for i := 0; i < 20; i++ {
 		page, err := client.ListWorkspaceMembers(ctx, 200, after)
 		if err != nil {
+			if target != nil && target.ConnectionID != nil {
+				markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
+			}
 			return nil, userError(err)
 		}
 		for _, member := range page.Data.WorkspaceMembers {

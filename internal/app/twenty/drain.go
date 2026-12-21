@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
+	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/idlepoll"
@@ -84,6 +87,12 @@ func (d *Drainer) RunDrainer(ctx context.Context) {
 func (d *Drainer) runJob(ctx context.Context, job *models.CRMSyncJob) {
 	jctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error().Interface("panic", r).Str("kind", job.Kind).Msg("twenty: job panicked")
+			_ = d.Repo.FailJob(ctx, job, "Warmbly hit an internal error on this item.", nil)
+		}
+	}()
 
 	settings, err := d.Repo.GetSettings(jctx, job.OrganizationID)
 	if err != nil {
@@ -114,7 +123,20 @@ func (d *Drainer) runJob(ctx context.Context, job *models.CRMSyncJob) {
 		_ = d.Repo.ContinueJob(ctx, job, cont.payload)
 		return
 	}
-	d.retryOrFailJob(ctx, job, "Twenty sync failed; retrying.")
+	if target.ConnectionID != nil {
+		markTwentyAuthError(jctx, d.Connections, *target.ConnectionID, err)
+	}
+	msg, retry, retryAfter := d.classify(err)
+	if retry && job.Attempts < maxRetries {
+		delay := drainRetryDelays[min(max(job.Attempts-1, 0), len(drainRetryDelays)-1)]
+		if retryAfter > 0 {
+			delay = retryAfter
+		}
+		at := time.Now().Add(delay)
+		_ = d.Repo.FailJob(ctx, job, msg, &at)
+		return
+	}
+	_ = d.Repo.FailJob(ctx, job, msg, nil)
 }
 
 func (d *Drainer) retryOrFailJob(ctx context.Context, job *models.CRMSyncJob, msg string) {
@@ -124,6 +146,39 @@ func (d *Drainer) retryOrFailJob(ctx context.Context, job *models.CRMSyncJob, ms
 		return
 	}
 	_ = d.Repo.FailJob(ctx, job, "Twenty sync failed after retries.", nil)
+}
+
+func (d *Drainer) classify(err error) (string, bool, time.Duration) {
+	var xe *errx.Error
+	if errors.As(err, &xe) {
+		if xe.Identifier == "crm_sync_pending" || xe.Code == errx.ServiceUnavailable || xe.Code == errx.TooManyRequests {
+			return xe.Message, true, 0
+		}
+		return xe.Message, false, 0
+	}
+	var pe *twentyrest.Error
+	if errors.As(err, &pe) {
+		switch pe.Category {
+		case twentyrest.CategoryUnauthorized, twentyrest.CategoryForbidden:
+			return "Reconnect Twenty: the API key was revoked or lacks permission.", false, 0
+		case twentyrest.CategoryNotFound:
+			return "This record no longer exists in Twenty.", false, 0
+		case twentyrest.CategoryValidation, twentyrest.CategoryInvalid:
+			return "Twenty refused the change.", false, 0
+		case twentyrest.CategoryRateLimited:
+			return "Twenty asked Warmbly to slow down; retrying.", true, pe.RetryAfter
+		case twentyrest.CategoryUnavailable:
+			return "Twenty did not answer; retrying.", true, 0
+		}
+	}
+	var ne net.Error
+	if errors.As(err, &ne) || errors.Is(err, context.DeadlineExceeded) {
+		return "Warmbly could not reach Twenty; retrying.", true, 0
+	}
+	if strings.Contains(err.Error(), "Twenty") {
+		return err.Error(), true, 0
+	}
+	return "Twenty sync failed; retrying.", true, 0
 }
 
 func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *models.TwentyTargetBinding) error {
@@ -398,6 +453,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
 		}
 	case "taskTarget":
+		var parentTaskID uuid.UUID
 		if evName == "taskTarget.deleted" {
 			set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
 				Generation: target.Generation, Kind: "task_target", EdgeRemoteID: extID,
@@ -430,6 +486,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		if tt.ID == uuid.Nil || tt.TaskID == uuid.Nil || tid == uuid.Nil {
 			return nil
 		}
+		parentTaskID = tt.TaskID
 		set := &MirrorWriteSet{RelationLinks: []*models.TwentyRelationLink{{
 			OrganizationID: orgID, Generation: target.Generation, Kind: "task_target",
 			ParentRemoteID: tt.TaskID, TargetKind: tkind, TargetRemoteID: tid,
@@ -438,10 +495,14 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
 			return err
 		}
+		if err := d.reprojectTask(ctx, orgID, target.Generation, client, parentTaskID); err != nil {
+			return err
+		}
 		if d.Realtime != nil {
 			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"task"}, "")
 		}
 	case "noteTarget":
+		var parentNoteID uuid.UUID
 		if evName == "noteTarget.deleted" {
 			set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
 				Generation: target.Generation, Kind: "note_target", EdgeRemoteID: extID,
@@ -474,6 +535,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		if nt.ID == uuid.Nil || nt.NoteID == uuid.Nil || tid == uuid.Nil {
 			return nil
 		}
+		parentNoteID = nt.NoteID
 		set := &MirrorWriteSet{RelationLinks: []*models.TwentyRelationLink{{
 			OrganizationID: orgID, Generation: target.Generation, Kind: "note_target",
 			ParentRemoteID: nt.NoteID, TargetKind: tkind, TargetRemoteID: tid,
@@ -482,11 +544,52 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
 			return err
 		}
+		if err := d.reprojectNote(ctx, orgID, target.Generation, client, parentNoteID); err != nil {
+			return err
+		}
 		if d.Realtime != nil {
 			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
 		}
 	}
 	return nil
+}
+
+func (d *Drainer) reprojectTask(ctx context.Context, orgID uuid.UUID, generation int64, client *Client, taskID uuid.UUID) error {
+	if taskID == uuid.Nil {
+		return nil
+	}
+	task, err := client.GetTask(ctx, taskID)
+	if err != nil {
+		if isTwentyNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	actor, _ := d.Repo.FallbackActor(ctx, orgID)
+	set, err := BuildTaskMirrorSet(ctx, d.Repo, d.Repo, orgID, generation, actor, []Task{task})
+	if err != nil {
+		return err
+	}
+	return ApplyMirrorSet(ctx, nil, d.Repo, orgID, set)
+}
+
+func (d *Drainer) reprojectNote(ctx context.Context, orgID uuid.UUID, generation int64, client *Client, noteID uuid.UUID) error {
+	if noteID == uuid.Nil {
+		return nil
+	}
+	note, err := client.GetNote(ctx, noteID)
+	if err != nil {
+		if isTwentyNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	actor, _ := d.Repo.FallbackActor(ctx, orgID)
+	set, err := BuildNoteMirrorSet(ctx, d.Repo, d.Repo, orgID, generation, actor, []Note{note})
+	if err != nil {
+		return err
+	}
+	return ApplyMirrorSet(ctx, nil, d.Repo, orgID, set)
 }
 
 var backfillKinds = []struct{ flag, object string }{

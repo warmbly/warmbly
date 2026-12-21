@@ -156,9 +156,12 @@ export default function SetupWizard({
         (settings.provider === "hubspot" || settings.provider === "pipedrive" || settings.provider === "twenty")
             ? CRM_INFO[settings.provider]
             : null;
-    const [connectionId, setConnectionId] = React.useState(
-        () => settings.connection_id ?? (connections.find((c) => c.status === "connected") ?? connections[0])?.id ?? "",
-    );
+    const [connectionId, setConnectionId] = React.useState(() => {
+        if (settings.connection_id && connections.some((c) => c.id === settings.connection_id)) {
+            return settings.connection_id;
+        }
+        return (connections.find((c) => c.status === "connected") ?? connections[0])?.id ?? "";
+    });
     const connection = connections.find((c) => c.id === connectionId);
 
     const [step, setStep] = React.useState(switched ? 1 : 0);
