@@ -81,6 +81,9 @@ type WMail struct {
 	// personal mailbox.
 	OrgID *uuid.UUID
 
+	// OnComplaint counts an admitted recipient complaint report in the worker's health sample; nil counts nothing.
+	OnComplaint func()
+
 	Email          string
 	FirstName      string
 	LastName       string
