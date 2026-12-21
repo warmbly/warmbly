@@ -553,6 +553,25 @@ func (w *WorkerService) runImapWarmupActions(ctx context.Context, mail *wmail.WM
 		return nil
 	}
 
+	// An interrupted UIDPLUS move can leave both copies. Verify the source before crediting a retry.
+	if hasWarmupAction(action.Actions, models.WarmupActionRescueFromSpam) {
+		if sourceBox == nil {
+			setRescue(rescue, models.WarmupRescueFailed)
+			return nil
+		}
+		if boxName != sourceBox.Name {
+			if strings.TrimSpace(action.RFCMessageID) == "" {
+				setRescue(rescue, models.WarmupRescueFailed)
+				return nil
+			}
+			remaining, err := imapClient.FindUIDInFolder(ctx, sourceBox.Name, action.RFCMessageID)
+			if err != nil || remaining != 0 {
+				setRescue(rescue, models.WarmupRescueFailed)
+				return nil
+			}
+		}
+	}
+
 	// moved is set once the message leaves boxName. Every later action would
 	// address a UID that folder no longer has, and IMAP silently ignores a
 	// STORE on a UID that is gone, so they are skipped rather than aimed at

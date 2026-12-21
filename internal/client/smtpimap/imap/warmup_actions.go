@@ -273,7 +273,8 @@ func (c *Client) RemoveFromSpam(ctx context.Context, sourceMailbox, inboxName st
 	defer c.lifecycle.RUnlock()
 	defer c.begin()()
 	src, dst := c.qualifyMailboxLocked(sourceMailbox), c.qualifyMailboxLocked(inboxName)
-	if sameMailbox(src, dst) {
+	// Only INBOX is case-insensitive. Leading delimiters can identify a different folder.
+	if src == dst || (strings.EqualFold(src, "INBOX") && strings.EqualFold(dst, "INBOX")) {
 		return ErrNotAJunkFolder
 	}
 	junk, err := c.isJunkFolderLocked(src)
