@@ -1,10 +1,11 @@
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
+import type { SenderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import Request from "../../Request";
 
 // Wire shape for POST /campaigns. Everything other than `name` is optional;
 // the backend fills defaults for anything we don't send. The wizard sends
 // the full payload in one shot so we never leave a half-configured campaign.
-export interface CreateCampaignInput {
+export interface CreateCampaignInput extends Partial<SenderAllocation> {
     name: string;
     description?: string;
 

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { campaignDisplayLabel, isIdleCampaign } from "@/components/app/campaigns/status";
 import useCampaign from "@/lib/api/hooks/app/campaigns/useCampaign";
+import { allocationLabel } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import useStartCampaign from "@/lib/api/hooks/app/campaigns/useStartCampaign";
 import useStopCampaign from "@/lib/api/hooks/app/campaigns/useStopCampaign";
 import { CampaignContext } from "@/hooks/context/campaign";
@@ -180,6 +181,14 @@ export default function CampaignLayout() {
                                 {campaignDisplayLabel(campaign)}
                             </span>
                             <ResourceViewers resource={`campaign:${campaign.id}`} className="shrink-0" />
+                            {campaign.priority && (restricted ? (
+                                <span className="text-[11.5px] text-slate-600">{allocationLabel(campaign)}</span>
+                            ) : (
+                                <Link to="/app/campaigns/$id/preferences" params={{ id }} hash="capacity"
+                                    className="text-[11.5px] font-medium text-sky-700 hover:underline">
+                                    {allocationLabel(campaign)}
+                                </Link>
+                            ))}
                         </div>
                         <p className="text-[11px] text-slate-400 font-mono mt-1 truncate">{campaign.id}</p>
                     </div>

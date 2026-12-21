@@ -69,9 +69,9 @@ const LIMIT_META: Record<SendLimitKind, LimitMeta> = {
         to: "/app/emails",
     },
     other_campaigns: {
-        label: "Used by other campaigns",
-        hint: "A mailbox's daily cap is shared by every campaign it is on; these sends went to another one today.",
-        to: "/app/campaigns",
+        label: "Shared with other campaigns",
+        hint: "Other campaigns have sent or reserved these slots. Open Shared senders to see the forecast and adjust priority.",
+        to: "preferences#capacity",
     },
     warmup_health_pace: {
         label: "Slowed by warmup health",
@@ -347,6 +347,11 @@ export default function SendPlanCard({ campaignId }: { campaignId: string }) {
                         className="overflow-hidden"
                     >
                 <div className="border-t border-slate-200/60">
+                    <div className="px-4 pt-3 text-[12px] text-slate-600">
+                        Due follow-ups go first across campaigns.{" "}
+                        <Link to="/app/campaigns/$id/preferences" params={{ id: campaignId }} hash="capacity"
+                            className="font-medium text-sky-700 hover:underline">View priority and shared capacity</Link>
+                    </div>
                     <div className="grid md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200/60">
                         {/* Left: from the settings to today. */}
                         <div className="px-4 py-3">
