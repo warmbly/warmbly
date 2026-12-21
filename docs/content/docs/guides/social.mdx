@@ -100,6 +100,14 @@ Open an account to set a daily limit for each action its channel offers (invites
 
 **Pause** stops an account's actions, **Resume** starts them again, and **Resync** reads its profile (and on LinkedIn its licences) again.
 
+## Sharing a sender across campaigns
+
+Open **Settings > Social accounts**, select the sender and choose **Capacity & queue**. Check how many invites and messages the account has used, what each campaign can expect today and which action is due next. Times use the sender’s timezone. You need **Manage mailboxes** and **View campaigns**.
+
+**Smart** shares each action’s daily limit equally across campaigns with eligible steps, including ones whose sending windows open later. Priority breaks ties. Choose **Weighted** to give a campaign a larger share. High, normal and low priorities have automatic weights of 20, 10 and 5. With two campaigns, custom weights of 70 and 30 split 20 available invites into 14 and 6 if both campaigns have enough eligible contacts. **Reserved** requests a minimum per action before sharing the rest. Due follow-up messages go ahead of new invites. Limits, schedule changes, replies and pacing can reduce the estimates.
+
+Before launching, compare the estimate for your saved campaign with the changes to the other campaigns on each sender. GraphKit counts actions already in its queue. Warmbly refreshes the counts of additional eligible steps for the next sending window, without sharing contact details in the forecast. Those counts expire after 30 minutes without a refresh. Campaigns outside your workspace appear as **Other campaigns**.
+
 ## Consent
 
 WhatsApp, Telegram and Facebook only reach people who agreed to hear from you. Before a social step on one of them runs for a contact, the contact needs a consent basis recorded on that channel:

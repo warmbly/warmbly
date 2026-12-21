@@ -22,6 +22,7 @@ const campaignCooldownSeconds = 60
 
 type CampaignService interface {
 	ChangeExternalReplies(ctx context.Context, change models.ExternalReplyChange) (int, *errx.Error)
+	SenderCapacity(ctx context.Context, org uuid.UUID, in models.CapacityQuery) (*models.SenderCapacity, *errx.Error)
 	Create(ctx context.Context, userID string, orgID *uuid.UUID, data *models.CreateCampaign) (*models.Campaign, *errx.Error)
 	// Get loads one of orgID's campaigns; any other id is not found.
 	Get(ctx context.Context, orgID, id string) (*models.Campaign, *errx.Error)
@@ -141,18 +142,19 @@ const (
 )
 
 type campaignService struct {
-	customHosts        *customhost.Checker
-	campaignRepository repository.CampaignRepository
-	taskRepo           repository.TaskRepository
-	emailRepo          repository.EmailRepository
-	campaignLogRepo    repository.CampaignLogRepository
-	featureGate        feature.FeatureGateService
-	throttle           dailythrottle.Service
-	scheduler          scheduler.SchedulerService
-	tasksClient        tasksched.Scheduler
-	streamingPublisher *pubsub.StreamingPublisher
-	attachmentRepo     repository.AttachmentRepository
-	storage            storage.Store
+	refreshSocialDemand func(context.Context, uuid.UUID)
+	customHosts         *customhost.Checker
+	campaignRepository  repository.CampaignRepository
+	taskRepo            repository.TaskRepository
+	emailRepo           repository.EmailRepository
+	campaignLogRepo     repository.CampaignLogRepository
+	featureGate         feature.FeatureGateService
+	throttle            dailythrottle.Service
+	scheduler           scheduler.SchedulerService
+	tasksClient         tasksched.Scheduler
+	streamingPublisher  *pubsub.StreamingPublisher
+	attachmentRepo      repository.AttachmentRepository
+	storage             storage.Store
 	// audienceRepo measures the campaign's list at launch. Optional/nil-safe:
 	// without it no launch is ever refused on list quality.
 	audienceRepo repository.CampaignAudienceRepository
@@ -302,4 +304,13 @@ func NewService(
 		tasksClient:        tasksClient,
 		streamingPublisher: streamingPublisher,
 	}
+}
+
+// SocialDemandAware lets main attach the shared social sender planner after the store starts.
+type SocialDemandAware interface {
+	WireSocialDemand(func(context.Context, uuid.UUID))
+}
+
+func (s *campaignService) WireSocialDemand(refresh func(context.Context, uuid.UUID)) {
+	s.refreshSocialDemand = refresh
 }
