@@ -114,6 +114,13 @@ func contactID(orgPrefix byte, n int) uuid.UUID {
 	)
 }
 
+// rowID derives a stable UUID for a seeded log or activity row, so a re-run adds nothing.
+func rowID(block byte, n int) uuid.UUID {
+	return uuid.MustParse(
+		fmt.Sprintf("00000000-0000-0000-0000-0000000f%02x%02x", block, n),
+	)
+}
+
 // duration UUIDs match migration 000015's seeded rows.
 var (
 	DurationMonthID    = uuid.MustParse("00000000-0000-0000-0000-0000000000d1")

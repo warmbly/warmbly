@@ -19,6 +19,7 @@ type MailManager struct {
 	ExecutorID                uuid.UUID
 	Emails                    map[uuid.UUID]*wmail.WMail
 	OnEvent                   func(eventType models.JobEventType, key string, body any) error
+	OnComplaint               func()
 	cache                     *cache.Cache
 	storage                   storage.Store
 	emailMessageMapRepository repository.EmailMessageMapRepository

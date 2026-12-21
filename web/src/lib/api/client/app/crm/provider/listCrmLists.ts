@@ -7,11 +7,12 @@ export interface ListCrmListsParams {
     limit?: number;
 }
 
-export default async function listCrmLists(params: ListCrmListsParams = {}): Promise<CRMListsResult> {
+export default async function listCrmLists(params: ListCrmListsParams = {}, signal?: AbortSignal): Promise<CRMListsResult> {
     return await Request<CRMListsResult>({
         method: "GET",
         url: `/crm/lists`,
         params,
         authorization: true,
+        signal,
     })
 }

@@ -12,7 +12,7 @@
 // characters of a ten-line email as the whole thing. Collapsed messages keep
 // showing the preview, Gmail-style.
 //
-// Per-message Reply / Forward affordances surface on hover (and stay
+// Per-message Reply / Reply all / Forward affordances surface on hover (and stay
 // visible on touch via the md: breakpoint) so the user can choose
 // which specific message in the thread their reply targets.
 
@@ -24,6 +24,7 @@ import {
     CornerUpLeftIcon,
     ForwardIcon,
     InfoIcon,
+    ReplyAllIcon,
 } from "lucide-react";
 import EmailBody from "./EmailBody";
 import MessageDetails from "./MessageDetails";
@@ -31,6 +32,7 @@ import useUniboxEmail from "@/lib/api/hooks/app/unibox/useUniboxEmail";
 import type UniboxEmail from "@/lib/api/models/app/unibox/UniboxEmail";
 import { nameFromAddr, wrappedEmail } from "@/lib/helper/emailAddress";
 import { recipientsOf, summarizeAddresses } from "@/lib/unibox/messageDetails";
+import { canReplyAll } from "@/lib/unibox/replyRecipients";
 import { cn } from "@/lib/utils";
 
 interface MessageBubbleProps {
@@ -41,9 +43,15 @@ interface MessageBubbleProps {
     outbound?: boolean;
     /** Another workspace mailbox whose email this message answers, as in a shared reply inbox. */
     answersMailbox?: string;
+    /** Your own mailbox addresses, lowercased, which Reply all leaves out. */
+    ownAddresses?: ReadonlySet<string>;
     onReply?: () => void;
+    /** Offered only when the message has someone besides its sender to include. */
+    onReplyAll?: () => void;
     onForward?: () => void;
 }
+
+const NO_ADDRESSES: ReadonlySet<string> = new Set();
 
 const fromName = nameFromAddr;
 const fromAddr = wrappedEmail;
@@ -60,7 +68,9 @@ export function MessageBubble({
     defaultExpanded = false,
     outbound = false,
     answersMailbox,
+    ownAddresses = NO_ADDRESSES,
     onReply,
+    onReplyAll,
     onForward,
 }: MessageBubbleProps) {
     const [expanded, setExpanded] = React.useState(defaultExpanded);
@@ -98,6 +108,7 @@ export function MessageBubble({
     const recipients = recipientsOf(email, body.data);
     const toLine = summarizeAddresses(recipients) || "undisclosed recipients";
     const ccLine = body.data?.cc?.length ? summarizeAddresses(body.data.cc, 1) : "";
+    const replyAll = onReplyAll && canReplyAll(email, body.data, ownAddresses) ? onReplyAll : undefined;
 
     return (
         <article
@@ -231,6 +242,20 @@ export function MessageBubble({
                                 className="size-6 rounded text-slate-500 hover:text-sky-700 hover:bg-sky-50 inline-flex items-center justify-center transition-colors"
                             >
                                 <CornerUpLeftIcon className="w-3 h-3" />
+                            </button>
+                        )}
+                        {replyAll && (
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    replyAll();
+                                }}
+                                aria-label="Reply all"
+                                title="Reply all"
+                                className="size-6 rounded text-slate-500 hover:text-sky-700 hover:bg-sky-50 inline-flex items-center justify-center transition-colors"
+                            >
+                                <ReplyAllIcon className="w-3 h-3" />
                             </button>
                         )}
                         {onForward && (

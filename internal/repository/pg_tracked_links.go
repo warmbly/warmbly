@@ -7,6 +7,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/warmbly/warmbly/internal/config"
 )
 
 // TrackedLink is one minted click-tracking ticket: the email carries only the
@@ -30,6 +32,7 @@ type TrackedLink struct {
 type TrackedLinkRepository interface {
 	CreateBatch(ctx context.Context, links []TrackedLink) error
 	GetByID(ctx context.Context, id uuid.UUID) (*TrackedLink, error)
+	QuotedDestination(ctx context.Context, id, orgID uuid.UUID, host string, instanceHost bool) (string, error)
 	Cleanup(ctx context.Context, olderThanDays int) (int64, error)
 }
 
@@ -84,6 +87,52 @@ func (r *trackedLinkRepository) GetByID(ctx context.Context, id uuid.UUID) (*Tra
 		return nil, err
 	}
 	return &l, nil
+}
+
+// QuotedDestination is where a ticket found in quoted mail leads, "" unless it belongs to orgID
+// and host is the instance tracking host or one orgID verified on a mailbox or campaign.
+func (r *trackedLinkRepository) QuotedDestination(ctx context.Context, id, orgID uuid.UUID, host string, instanceHost bool) (string, error) {
+	query := `
+		SELECT l.destination
+		FROM tracked_links l
+		LEFT JOIN tasks t ON t.id = l.task_id
+		LEFT JOIN email_accounts ea ON ea.id = t.email_account_id
+		LEFT JOIN campaigns c ON c.id = l.campaign_id
+		WHERE l.id = $1
+		  AND COALESCE(ea.organization_id, c.organization_id) = $2
+		  AND ($4 OR EXISTS (
+			SELECT 1 FROM email_accounts
+			WHERE organization_id = $2 AND tracking_domain = $3 AND tracking_domain_verified
+			UNION ALL
+			SELECT 1 FROM campaigns
+			WHERE organization_id = $2 AND tracking_domain = $3 AND tracking_domain_verified
+		  ))
+	`
+	var destination string
+	err := r.db.QueryRow(ctx, query, id, orgID, host, instanceHost).Scan(&destination)
+	if err == pgx.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return destination, nil
+}
+
+// QuotedTicketResolver resolves the click tickets in mail quoted by orgID; a lookup that fails resolves nothing.
+func QuotedTicketResolver(repo TrackedLinkRepository, orgID uuid.UUID) func(context.Context, string, uuid.UUID) string {
+	if repo == nil {
+		return nil
+	}
+	return func(ctx context.Context, host string, id uuid.UUID) string {
+		host = config.NormalizeTrackingHost(host)
+		instance := config.TrackingHost()
+		destination, err := repo.QuotedDestination(ctx, id, orgID, host, instance != "" && host == instance)
+		if err != nil {
+			return ""
+		}
+		return destination
+	}
 }
 
 // Cleanup removes links older than the retention horizon (their tickets then

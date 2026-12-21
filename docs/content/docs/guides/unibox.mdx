@@ -110,6 +110,7 @@ The conversation list takes the keyboard, so a triage pass never needs the mouse
 | `Escape` | Clear the ticked rows, then the open conversation. Inside the search box it gives the keyboard back to the list. |
 | `/` | Put the caret in the list's search box. |
 | `c` | Label the open conversation. |
+| `r` / `a` / `f` | Reply, reply all or forward the open conversation's newest message. `a` works only when the message has someone besides its sender to include. |
 
 The shortcuts modal only lists what the screen you are on can actually do, so these rows appear while the inbox is open and not elsewhere.
 
@@ -330,7 +331,22 @@ To keep filing inside Warmbly for one mailbox, turn off **Mirror Archive and Del
 
 ## Replying
 
-Reply, forward, or hover any single message to reply to it specifically. The composer appears when you ask for it or return to a conversation with a saved reply or forward. You can apply a saved **template** or **Insert booking link**. A template with an HTML body keeps its formatting; see [templates and HTML](#templates-and-html).
+Reply, reply all, forward, or hover any single message to answer it specifically. The composer appears when you ask for it or return to a conversation with a saved reply or forward. You can apply a saved **template** or **Insert booking link**. A template with an HTML body keeps its formatting; see [templates and HTML](#templates-and-html).
+
+### Quoting the message you answer
+
+A reply quotes the message you are answering, the way Gmail and Outlook do: the recipient gets your reply, then the sending mailbox's signature (when signature sync is on), then an `On <date> <sender> wrote:` line with the original message underneath, including whatever earlier conversation it quoted. The quote is added when you send, so the reply box holds only what you write. As in Gmail, it is folded behind **•••** under your reply: click it to read the quote, and the **×** beside the `wrote:` line removes it so the reply goes out on its own (**Include the original message** puts it back). The choice is kept with the draft and with a reply you bring back through undo. Links in the quote are never tracked, and quoting one of your own tracked sends puts its links back to their real destinations. When only a preview of the original is stored, the reply goes out without a quote, and the preview under **•••** says so. In the conversation, a sent reply's quote folds behind **Show quoted text** like any other message's.
+
+### Who a reply goes to
+
+Recipients are filled in the way mail clients fill them:
+
+- **Reply** goes to the address the message asks replies to go to (its Reply-To), or to its sender when it names none
+- **Reply all** also puts the message's other To recipients in To and keeps its Cc recipients in Cc. It appears on a message, and in the bar under the conversation, only when there is someone besides the sender to include
+- answering a message one of your own mailboxes sent (to follow up on it, say) goes back to the people it was sent to, not to yourself
+- none of the workspace's own mailboxes are ever added as recipients. The one exception is a note you sent only to yourself, which a reply answers back to you
+
+The recipients come from the message's full envelope, so **Send** waits a moment while that loads. If it cannot load, the composer says so with **Retry**, and sends only once it has loaded or you have edited the recipients yourself. You can change any of it before you send.
 
 ### Choosing the sending mailbox
 

@@ -243,6 +243,9 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 			return err
 		}
 		if postgresBodies || !errors.Is(err, repository.ErrArrivalOutboxUnsupported) {
+			if err == nil && complaint != nil && w.OnComplaint != nil {
+				w.OnComplaint()
+			}
 			return err
 		}
 		log.Warn().Str("email_id", w.ID.String()).Msg("sync: legacy arrival publication; upgrade backend and consumer before workers for crash durability")
@@ -270,8 +273,8 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	if bounce != nil {
 		_ = w.onEvent(models.JobEventTypeInboundBounce, bounce)
 	}
-	if complaint != nil {
-		_ = w.onEvent(models.JobEventTypeInboundComplaint, complaint)
+	if complaint != nil && w.onEvent(models.JobEventTypeInboundComplaint, complaint) == nil && w.OnComplaint != nil {
+		w.OnComplaint()
 	}
 	return nil
 }

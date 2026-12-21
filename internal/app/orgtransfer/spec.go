@@ -986,6 +986,8 @@ var Tables = []Table{
 			{Column: "body_plain", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
 			{Column: "forwarded_html", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
 			{Column: "forwarded_plain", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
+			{Column: "quoted_html", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
+			{Column: "quoted_plain", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
 		},
 	},
 	{

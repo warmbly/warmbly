@@ -2644,6 +2644,9 @@ func (s *service) ReplayDeadLetter(ctx context.Context, organizationID, deadLett
 	if dlq.TaskType != "campaign" || task.TaskType != "campaign" {
 		return errx.New(errx.Conflict, "send dead letters require authoritative outcome evidence and cannot be replayed")
 	}
+	if dlq.Status == "replayed" {
+		return errx.New(errx.Conflict, "dead letter was already replayed")
+	}
 	_, handled, rerr := s.replayCampaignPass(ctx, task)
 	if rerr != nil {
 		return toErrx(rerr)

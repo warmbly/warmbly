@@ -8,7 +8,7 @@ import dealsSummary from "@/lib/api/client/app/crm/deals/dealsSummary";
 export const dealsSummaryQuery = (filters: SearchDeals) =>
     queryOptions({
         queryKey: ["crm", "deals", "summary", filters],
-        queryFn: () => dealsSummary(filters),
+        queryFn: ({ signal }) => dealsSummary(filters, signal),
         staleTime: 30_000,
     });
 
