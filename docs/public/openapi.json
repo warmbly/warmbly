@@ -11294,7 +11294,7 @@
             "name": "campaign_id",
             "in": "query",
             "required": false,
-            "description": "Only conversations tied to one of this campaign's sends: the sent copy, a reply naming it, and anything threaded with either. A malformed id returns `400` (`invalid_filter`); a campaign outside the workspace returns `404`.",
+            "description": "Conversations tied to this campaign include sent copies, direct replies and messages threaded with either. A malformed id returns `400` (`invalid_filter`). A campaign outside the workspace or the caller's grants returns `404`.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -11553,7 +11553,7 @@
       "get": {
         "operationId": "unibox_get_thread",
         "summary": "Get a thread",
-        "description": "Every message in a single conversation, with cursor pagination. With no `email_id` the thread is read across every mailbox in the organization.",
+        "description": "Message previews in one conversation, oldest first. Use GET /unibox/{id} for the body. Without an email_id the page covers all accessible mailboxes. Reply-eligible previews include Cc and Reply-To when present. Reply parent links stay within one mailbox and page.",
         "tags": [
           "unibox"
         ],
@@ -11598,8 +11598,8 @@
             "description": "Page size. Out-of-range values return 400.",
             "schema": {
               "type": "integer",
-              "default": 50,
-              "maximum": 100
+              "default": 500,
+              "maximum": 500
             }
           }
         ],
@@ -12469,7 +12469,105 @@
       "get": {
         "operationId": "unibox_get",
         "summary": "Get a message by id",
-        "description": "A single message by its UUID, including the full envelope and body.",
+        "description": "A single message by its UUID, including the full envelope and body. By default the read marks the message seen. A member restricted to selected resources always reads without changing the shared read state.",
+        "tags": [
+          "unibox"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "UUID of the message.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mark_seen",
+            "in": "query",
+            "description": "Set to false to fetch the body without marking the message read.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniboxEmail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message id or no organization selected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope/permission, or organization lacks unified-inbox access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Message not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/unibox/{id}/reply-history": {
+      "get": {
+        "operationId": "unibox_get_reply_history",
+        "summary": "Preview reply history",
+        "description": "Follow direct reply links from the selected message across thread pages without changing read state. Requires READ_UNIBOX and access to the source mailbox. Use the ordered message IDs as quote_history_ids on POST /unibox/reply.",
         "tags": [
           "unibox"
         ],
@@ -12492,11 +12590,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The message.",
+            "description": "Direct parents in the source mailbox and thread, nearest first.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UniboxEmail"
+                  "$ref": "#/components/schemas/UniboxReplyHistory"
                 }
               }
             }
@@ -72350,7 +72448,7 @@
           "campaign_id": {
             "type": "string",
             "format": "uuid",
-            "description": "The campaign whose send this conversation holds or answers: the latest such message's, or the filtered campaign when `campaign_id` is set. Absent when there is none."
+            "description": "The campaign linked to the latest matching message, or the selected campaign when `campaign_id` is set. Absent when there is no match or the campaign is outside the caller's grants."
           }
         }
       },
@@ -72374,7 +72472,7 @@
       },
       "UniboxMessage": {
         "type": "object",
-        "description": "A full message row inside a thread (envelope plus body).",
+        "description": "A message preview on a thread page. Fetch the full message by id.",
         "required": [
           "id",
           "email_id",
@@ -72402,7 +72500,7 @@
           },
           "message_id": {
             "type": "string",
-            "description": "RFC Message-ID header."
+            "description": "RFC Message-ID to use as the reply header when present."
           },
           "gmail_id": {
             "type": "string"
@@ -72497,6 +72595,29 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "reply_parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The stored ID of the directly referenced earlier message on this page in the same mailbox and thread."
+          },
+          "exclude_from_reply": {
+            "type": "boolean",
+            "description": "True for drafts and forwards filed into the thread. Omit those messages from the reply chain."
+          },
+          "message_count": {
+            "type": "integer",
+            "description": "Zero on message previews."
+          },
+          "has_unread": {
+            "type": "boolean",
+            "description": "False on message previews. Use seen for this message."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UniboxLabel"
+            }
           }
         }
       },
@@ -72636,6 +72757,53 @@
           "body_truncated": {
             "type": "boolean",
             "description": "True when the stored body could not be read, so body_plain holds only the preview snippet."
+          }
+        }
+      },
+      "UniboxReplyHistory": {
+        "type": "object",
+        "description": "Additional direct parents in this mailbox and conversation, nearest first. Stops at an existing quote or 48,000 bytes of additional text. An unavailable selected message body returns an empty list with an unavailable notice.",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "maxItems": 11,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "from",
+                "date",
+                "body_plain"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "body_plain": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "notice": {
+            "type": "string",
+            "enum": [
+              "limited",
+              "unlinked",
+              "unavailable"
+            ],
+            "description": "The history reached a limit, an unmatched parent or an unavailable body."
           }
         }
       },
@@ -73038,6 +73206,21 @@
             "type": "string",
             "format": "uuid",
             "description": "Forwards this stored message (the `id` from `GET /unibox/:id`); needs `READ_UNIBOX` as well. It goes out under the body and the mailbox signature with its From, Date, Subject, To and Cc lines. Attachments are not included."
+          },
+          "quote_message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Quote the selected stored message below the signature. Requires READ_UNIBOX and access to its mailbox. Ignored for a forward."
+          },
+          "quote_history_ids": {
+            "type": "array",
+            "maxItems": 11,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ordered message IDs from GET /unibox/{id}/reply-history. Requires quote_message_id and its matching thread_id. A changed chain returns 400. Omit for a single quote. Ignored for a forward."
           }
         }
       },
@@ -88212,6 +88395,33 @@
                 "campaign_id": {
                   "type": "string",
                   "format": "uuid"
+                },
+                "message_id": {
+                  "type": "string",
+                  "description": "RFC Message-ID to use as the reply header when present."
+                },
+                "cc": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Cc recipients on a reply-eligible thread preview, if present."
+                },
+                "reply_to": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Reply-To addresses on a reply-eligible thread preview, if present."
+                },
+                "reply_parent_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "The stored ID of the directly referenced earlier message on this page in the same mailbox and thread."
+                },
+                "exclude_from_reply": {
+                  "type": "boolean",
+                  "description": "True for drafts and forwards filed into the thread. Omit those messages from the reply chain."
                 }
               }
             }

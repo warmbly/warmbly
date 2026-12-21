@@ -32,7 +32,7 @@ import {
 import { MessageBubble } from "./MessageBubble";
 import { ReplyComposer, type ReplyMode, type ReplySeed } from "./ReplyComposer";
 import { loadReplyDraft, replyDraftKey } from "@/lib/unibox/replyDraft";
-import { canReplyAll } from "@/lib/unibox/replyRecipients";
+import { canReplyAll, mailboxAddresses } from "@/lib/unibox/replyRecipients";
 import useUniboxEmail from "@/lib/api/hooks/app/unibox/useUniboxEmail";
 import { useOutboxStore } from "@/hooks/useOutboxStore";
 import AgentDraftCard from "./AgentDraftCard";
@@ -85,6 +85,8 @@ function toUniboxEmail(m: UniboxThreadMessage): UniboxEmail {
     from: m.from_addr?.[0] ?? "",
     to: m.to_addr?.[0] ?? "",
     recipients: m.to_addr ?? [],
+    cc: m.cc,
+    reply_to: m.reply_to,
     subject: m.subject,
     snippet: m.snippet,
     date: new Date(m.internal_date),
@@ -92,6 +94,9 @@ function toUniboxEmail(m: UniboxThreadMessage): UniboxEmail {
     thread_id: m.thread_id,
     account_id: m.email_id,
     answers_mailbox_id: m.answers_mailbox_id,
+    message_id: m.message_id,
+    reply_parent_id: m.reply_parent_id,
+    exclude_from_reply: m.exclude_from_reply,
   };
 }
 
@@ -111,6 +116,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   const restricted = useAccessRestricted();
   const readOnly = useScopeReadOnly("ACCESS_UNIBOX");
   const q = useThread(threadId, emailId);
+  const incomplete = !!q.data?.pagination?.has_more || q.isError;
   const scheduledQ = useThreadScheduled(threadId);
   const accounts = useAppStore((s) => s.emails);
   const userId = useAppStore((s) => s.user?.id);
@@ -191,41 +197,41 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     setReplySeed(null);
   }, [threadId]);
 
+  const pending = useOutboxStore((s) => s.pendingReplyRestore);
+  const restore = pending?.threadId === threadId && userId && orgId &&
+    pending.draftKey === replyDraftKey(userId, orgId, threadId, pending.messageId, pending.mode)
+    ? pending : null;
+  const restoreTarget = restore && q.data?.data.find((m) =>
+    m.id === restore.messageId && (restore.mode === "forward" || !m.exclude_from_reply));
+
   // Restore once on arrival, including drafts targeting an older message.
   const reopenedFor = React.useRef<string | null>(null);
   React.useEffect(() => {
     const msgs = q.data?.data ?? [];
-    if (!msgs.length || !userId || !orgId) return;
+    if (!msgs.length || !userId || !orgId || restore) return;
     const identity = JSON.stringify([userId, orgId, threadId]);
     if (reopenedFor.current === identity) return;
-    reopenedFor.current = identity;
+    if (!incomplete || replyState) reopenedFor.current = identity;
+    if (replyState) return;
     for (const message of [...msgs].reverse()) {
       for (const mode of ["reply", "reply_all", "forward"] as const) {
+        if (mode !== "forward" && message.exclude_from_reply) continue;
         if (loadReplyDraft(replyDraftKey(userId, orgId, threadId, message.id, mode))) {
+          reopenedFor.current = identity;
           openReply(message.id, mode, null, false);
           return;
         }
       }
     }
-  }, [threadId, q.data, userId, orgId, openReply]);
+  }, [threadId, q.data, userId, orgId, incomplete, replyState, openReply, restore]);
 
-  // A cancelled undo-send reply for this thread reopens the composer with
-  // the exact content that was about to go out.
-  const pendingRestore = useOutboxStore((s) => s.pendingReplyRestore);
+  // Undo must wait for the user to load the page containing this exact message.
   React.useEffect(() => {
-    if (!pendingRestore || pendingRestore.threadId !== threadId) return;
+    if (!restore || !q.data || readOnly || (!restoreTarget && incomplete)) return;
     useOutboxStore.getState().setReplyRestore(null);
-    openReply(pendingRestore.messageId, pendingRestore.mode, {
-      to: pendingRestore.to,
-      cc: pendingRestore.cc,
-      bcc: pendingRestore.bcc,
-      subject: pendingRestore.subject,
-      body: pendingRestore.body,
-      ...(pendingRestore.bodyHtml ? { body_html: pendingRestore.bodyHtml } : {}),
-      email_account_id: pendingRestore.emailAccountId,
-      ...(pendingRestore.quoteOff ? { quote_off: true as const } : {}),
-    });
-  }, [pendingRestore, threadId, openReply]);
+    if (restoreTarget) openReply(restore.messageId, restore.mode, restore.draft);
+    else toast.error("The original message is no longer available. Your reply couldn’t be reopened.");
+  }, [restore, restoreTarget, q.data, readOnly, incomplete, openReply]);
 
   // Collaboration: claim this thread while it's open so teammates see
   // "X is viewing" (and "replying" once a composer is mounted) instead of
@@ -235,11 +241,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     replyState ? "replying" : "viewing",
   );
 
-  // Opening a thread marks its unseen messages as read. The hook writes the
-  // flip straight into the cached list and thread and refetches only the
-  // counters, so the conversation list the user came from does not re-order
-  // under them. Passing threadId is what lets it find the row. Once everything
-  // is seen the id list is empty and this no-ops, so it self-terminates.
+  // Only an explicit Mark as read action should touch mail outside the loaded messages.
   const markSeen = useMarkSeen();
   const markSeenMutate = markSeen.mutate;
   // The reader outlives a close by a render (the URL follows the store in an
@@ -251,8 +253,8 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
       .filter((m) => !m.seen)
       .map((m) => m.id);
     if (unseenIds.length === 0) return;
-    markSeenMutate({ ids: unseenIds, threadIds: [threadId] });
-  }, [selected, readOnly, threadId, q.data, markSeenMutate]);
+    markSeenMutate({ ids: unseenIds, loadedThread: { id: threadId, complete: !incomplete && !emailId } });
+  }, [selected, readOnly, threadId, emailId, q.data, incomplete, markSeenMutate]);
 
   // Header actions. Each one closes the thread: the effect above would
   // otherwise re-mark an "unread" thread as seen on the next refetch, and a
@@ -300,21 +302,18 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   // let a thread re-render reset the reply composer; keep it memoised, and
   // above the early returns below so the hook order stays fixed.
   const messages = React.useMemo(() => (q.data?.data ?? []).map(toUniboxEmail), [q.data]);
-  // A forward never falls back: it would send a different message. With no
-  // target the Reply/Forward bar shows instead of an empty composer slot.
+  // A restored draft must never shift to a different message or quote.
   const replyTarget = replyState
-    ? messages.find((m) => m.id === replyState.messageId) ??
-      (replyState.mode !== "forward" ? messages[messages.length - 1] : undefined)
+    ? messages.find((m) => m.id === replyState.messageId && (replyState.mode === "forward" || !m.exclude_from_reply))
     : undefined;
 
   // The workspace's own mailboxes: never a reply's recipient, never the thread's contact.
-  const ownAddresses = React.useMemo(
-    () => new Set(accounts.map((a) => a.email?.toLowerCase()).filter((a): a is string => !!a)),
-    [accounts],
-  );
-  // The newest message is open by default, so its envelope is usually cached already.
-  const lastMessage = messages.at(-1);
-  const lastDetail = useUniboxEmail(lastMessage?.id ?? "", !!lastMessage);
+  const ownAddresses = React.useMemo(() => mailboxAddresses(accounts), [accounts]);
+  // A page boundary is not the newest message. Explicit per-message actions still work.
+  const lastMessage = incomplete ? undefined : messages.filter((m) => !m.exclude_from_reply).at(-1);
+  const forwardTarget = incomplete ? undefined : messages.at(-1);
+  // Observe the envelope an expanded bubble loaded, without opening a collapsed message.
+  const lastDetail = useUniboxEmail(lastMessage?.id ?? "", false);
   const lastCanReplyAll = !!lastMessage && canReplyAll(lastMessage, lastDetail.data, ownAddresses);
   // Registered here so `c`, `r`, `a` and `f` are live (and listed in `?`) only while a thread is open.
   useShortcutActions(
@@ -322,10 +321,10 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
       ? {}
       : {
           labelThread: () => setLabelMenuOpen(true),
+          ...(forwardTarget ? { forwardThread: () => openReply(forwardTarget.id, "forward") } : {}),
           ...(lastMessage
             ? {
                 replyThread: () => openReply(lastMessage.id, "reply"),
-                forwardThread: () => openReply(lastMessage.id, "forward"),
                 ...(lastCanReplyAll ? { replyAllThread: () => openReply(lastMessage.id, "reply_all") } : {}),
               }
             : {}),
@@ -336,7 +335,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     return <ThreadSkeleton />;
   }
 
-  if (q.isError) {
+  if (q.isError && !q.data) {
     return (
       <div className="flex-1 flex items-center justify-center px-6">
         <div className="text-center max-w-sm">
@@ -440,7 +439,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
           </h1>
           <div className="flex flex-wrap items-center gap-1.5 min-w-0 text-[11px] text-slate-400 leading-4">
             <span className="shrink-0">
-              {messages.length} {messages.length === 1 ? "message" : "messages"}
+              {messages.length} {messages.length === 1 ? "message" : "messages"}{incomplete ? " loaded" : ""}
             </span>
             {mailbox && (
               <>
@@ -680,6 +679,25 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
         )}
       </div>
 
+      {incomplete && (
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 sm:px-5 py-2 border-b border-slate-200 bg-slate-50 text-[12px] text-slate-600">
+          <span role="status">
+            {q.isFetching ? "Loading messages…" : q.isError || !q.hasNextPage
+              ? "Couldn’t load the rest of the conversation."
+              : restore && !restoreTarget ? "Load newer messages to return to your cancelled reply."
+              : "This conversation has newer messages."}
+          </span>
+          <button
+            type="button"
+            disabled={q.isFetching}
+            onClick={() => void (q.hasNextPage ? q.fetchNextPage() : q.refetch())}
+            className="min-h-7 font-medium text-sky-700 hover:text-sky-900 focus-visible:outline-2 focus-visible:outline-sky-500 rounded disabled:opacity-50"
+          >
+            {q.isError || !q.hasNextPage ? "Try again" : "Load newer messages"}
+          </button>
+        </div>
+      )}
+
       <motion.div
         // The thread is keyed on its id, so this runs once per conversation
         // opened: a short fade in place of the messages popping into an
@@ -699,7 +717,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
             // Open what the reader came for: the newest message, plus anything
             // still unread. Older read messages stay collapsed so a long
             // thread does not fetch every body at once.
-            defaultExpanded={i === messages.length - 1 || !email.is_seen}
+            defaultExpanded={(!incomplete && i === messages.length - 1) || !email.is_seen}
             outbound={
               !!mailboxEmail && bareEmail(email.from).toLowerCase() === mailboxEmail
             }
@@ -709,8 +727,8 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
                 : undefined
             }
             ownAddresses={ownAddresses}
-            onReply={readOnly ? undefined : () => openReply(email.id, "reply")}
-            onReplyAll={readOnly ? undefined : () => openReply(email.id, "reply_all")}
+            onReply={readOnly || email.exclude_from_reply ? undefined : () => openReply(email.id, "reply")}
+            onReplyAll={readOnly || email.exclude_from_reply ? undefined : () => openReply(email.id, "reply_all")}
             onForward={readOnly ? undefined : () => openReply(email.id, "forward")}
           />
         ))}
@@ -724,7 +742,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
         ))}
       </motion.div>
 
-      {!restricted && (
+      {!restricted && !incomplete && (
         <AgentDraftCard
           threadId={threadId}
           replying={!!replyState && !!replyTarget}
@@ -747,7 +765,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
               setReplySeed(null);
             }}
           />
-        ) : (
+        ) : forwardTarget ? (
           <motion.div
             key="reply-rail"
             initial={{ opacity: 0, y: 6 }}
@@ -756,18 +774,16 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             className="border-t border-slate-200 bg-white px-4 sm:px-5 py-2.5 flex items-center gap-1.5 shrink-0"
           >
-            <button
-              type="button"
-              onClick={() => {
-                const last = messages[messages.length - 1];
-                if (!last) return;
-                openReply(last.id, "reply");
-              }}
-              className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors"
-            >
-              <CornerUpLeftIcon className="w-3 h-3" />
-              Reply
-            </button>
+            {lastMessage && (
+              <button
+                type="button"
+                onClick={() => openReply(lastMessage.id, "reply")}
+                className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors"
+              >
+                <CornerUpLeftIcon className="w-3 h-3" />
+                Reply
+              </button>
+            )}
             {lastCanReplyAll && (
               <button
                 type="button"
@@ -782,18 +798,14 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
             )}
             <button
               type="button"
-              onClick={() => {
-                const last = messages[messages.length - 1];
-                if (!last) return;
-                openReply(last.id, "forward");
-              }}
+              onClick={() => openReply(forwardTarget.id, "forward")}
               className="h-7 px-2 rounded-md border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-900 text-[12px] inline-flex items-center gap-1.5 transition-colors"
             >
               <ForwardIcon className="w-3 h-3" />
               Forward
             </button>
           </motion.div>
-        )}
+        ) : null}
       </AnimatePresence>
       )}
       </div>

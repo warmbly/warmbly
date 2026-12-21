@@ -1429,8 +1429,8 @@ func Run(
 				unibox.GET("/scheduled", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.ListUniboxScheduled)
 				unibox.DELETE("/scheduled/:task_id", m.RequireAccess(models.PermAccessUnibox, models.APIPermWriteUnibox), h.CancelUniboxScheduled)
 
-				// Keep /:id last — gin treats it as a catch-all so any
-				// fixed-name routes (above) must register first.
+				// Keep message routes after the fixed-name routes.
+				unibox.GET("/:id/reply-history", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxReplyHistory)
 				unibox.GET("/:id", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxEmail)
 			}
 

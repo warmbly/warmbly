@@ -6,6 +6,7 @@
 // own mailboxes are never added as recipients.
 
 import type UniboxEmail from "@/lib/api/models/app/unibox/UniboxEmail";
+import type Inbox from "@/lib/api/models/app/emails/Inbox";
 import type { UniboxEmailDetail } from "@/lib/api/models/app/unibox/UniboxEmail";
 import { bareEmail } from "@/lib/helper/emailAddress";
 import type { ReplyMode } from "./replyDraft";
@@ -13,6 +14,16 @@ import type { ReplyMode } from "./replyDraft";
 export interface ReplyRecipients {
     to: string[];
     cc: string[];
+}
+
+export function mailboxAddresses(accounts: readonly Pick<Inbox, "email" | "send_as_email">[]): Set<string> {
+    const addresses = new Set<string>();
+    for (const account of accounts) {
+        for (const address of [account.email, account.send_as_email]) {
+            if (address?.trim()) addresses.add(address.trim().toLowerCase());
+        }
+    }
+    return addresses;
 }
 
 function addresses(list: readonly string[] | undefined): string[] {
@@ -41,9 +52,9 @@ export function replyRecipients(
     if (mode === "forward") return { to: [], cc: [] };
 
     const from = addresses(detail?.from?.length ? detail.from : email.from ? [email.from] : []);
-    const replyTo = addresses(detail?.ReplyTo);
+    const replyTo = addresses(detail?.ReplyTo ?? email.reply_to);
     const originalTo = addresses(detail?.to?.length ? detail.to : email.recipients?.length ? email.recipients : email.to ? [email.to] : []);
-    const originalCc = addresses(detail?.cc);
+    const originalCc = addresses(detail?.cc ?? email.cc);
     const skip = new Set(own);
     const fromSelf = from.length > 0 && from.every((a) => own.has(a.toLowerCase()));
 

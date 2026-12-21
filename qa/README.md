@@ -156,6 +156,16 @@ set `QA_VIEWER_WORKSPACE` to its name to record the role check and switch back.
 Run `pnpm proof unibox-filters` on the rich seed (`lite`). It uses the seeded
 conversations' order and read states, so record before changing their flags.
 
+Run `pnpm proof unibox-campaign-reply` on `sandbox` once an Agency partnerships
+send and its reply have both synced. It filters All mail, requests one message
+per page and simulates a failed continuation until the reader retries. It
+marks the reply unread after a completed read and again during a delayed read.
+Reopening preserves the unread reply until the next page loads. The walkthrough
+also cancels a reply after closing the conversation, reloads before reaching its
+page and recovers the draft with just the selected quote. It adds earlier history
+and copies a colleague on this reply and the seeded Northwind email. Both sends
+stay in the local sandbox.
+
 Run `pnpm proof unibox-message-size` on `lite` after the filter walkthrough.
 The flow adds synthetic long headers and a wide quoted table to the short
 seeded bounce in the browser response. It leaves the stored body untouched.
