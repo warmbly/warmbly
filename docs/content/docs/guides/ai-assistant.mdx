@@ -152,7 +152,7 @@ These Warmbly actions still ask for approval and have no **Always allow** option
 
 Inviting or removing a member, changing a member's role, creating or editing an API key or a webhook endpoint, and rotating a webhook signing secret also need the same recent confirmation as doing it in Settings: if you have not confirmed it is you in the last five minutes, Remie stops and asks you to confirm in the dashboard first. From Slack, do these in the dashboard.
 
-A send's card shows the sending mailbox, the recipient, the subject, and the plain and HTML bodies, and only that exact message goes out, from that mailbox, to that recipient. A reply also carries the message it answers [quoted underneath](./unibox.mdx#quoting-the-message-you-answer), the way a mail client quotes it. If the conversation gets a newer message before you approve a reply, the reply is refused and Remie asks again. It refuses suppressed addresses.
+A send's card shows the sending mailbox, the recipient, the subject, and the plain and HTML bodies, and only that exact message goes out, from that mailbox, to that recipient. A reply also carries the message it answers [quoted underneath](./unibox.mdx#quoting-the-message-you-answer), the way a mail client quotes it, and the card shows that quote too. It is quoted only when the card showed it. If the conversation gets a newer message before you approve a reply, the reply is refused and Remie asks again. It refuses suppressed addresses.
 
 Each approval decides one specific action: approving a card that is no longer waiting (because it was already decided, in another tab or in Slack) does nothing.
 

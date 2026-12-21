@@ -329,6 +329,7 @@ export function ApprovalCard({
                         </dl>
                         <Verbatim label="Message" text={preview.body} />
                         {preview.body_html && <Verbatim label="HTML body" text={preview.body_html} />}
+                        {preview.quoted && <Verbatim label="Quoted message" text={preview.quoted} />}
                     </>
                 )}
                 {pending.arguments ? (

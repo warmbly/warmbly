@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
+	"github.com/warmbly/warmbly/internal/pkg/mailquote"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -22,7 +24,7 @@ func (d Deps) registerInboxSendTools(r *Registry) {
 		Description: "Send a reply into an existing inbox thread from one of your mailboxes. This actually sends email to the recipient. " +
 			"The reply answers the thread's newest message: it goes to that message's sender, or to its outside recipient when one of your mailboxes sent it. " +
 			"The subject is the thread's, taken from the newest message that is not an auto-reply such as an out-of-office, unless subject is given. " +
-			"The message it answers is quoted under the reply, as a mail client does. " +
+			"The message it answers is quoted under the reply, as a mail client does, when the approval card shows it. " +
 			"The sending mailbox is auto-picked (the one already in the conversation) unless account_id is given.",
 		InputSchema: objectSchema(map[string]any{
 			"thread_id":  strProp("The thread to reply within."),
@@ -66,6 +68,8 @@ type sendReplyArgs struct {
 	// ExpectTo is pinned at approval; a reply whose recipient has changed since is refused.
 	ExpectTo      string `json:"expect_to,omitempty"`
 	ExpectMessage string `json:"expect_message,omitempty"`
+	// QuoteMessage is pinned at approval; the answered message is quoted only when the card showed it.
+	QuoteMessage string `json:"quote_message,omitempty"`
 }
 
 type composeArgs struct {
@@ -100,11 +104,12 @@ func (d Deps) replyTarget(ctx context.Context, inv Invocation, threadID, subject
 }
 
 // replyQuote is the message a reply answers, quoted under it as a mail client does; nil sends the reply alone.
-func (d Deps) replyQuote(ctx context.Context, orgID, messageID uuid.UUID) *models.ForwardedMessage {
-	if d.Unibox == nil || messageID == uuid.Nil {
+func (d Deps) replyQuote(ctx context.Context, inv Invocation, messageID uuid.UUID) *models.ForwardedMessage {
+	// Quoting discloses the message, so a key also needs to be able to read the unibox.
+	if d.Unibox == nil || messageID == uuid.Nil || (inv.IsAPIKey && !models.HasAPIPermission(inv.APIPerms, models.APIPermReadUnibox)) {
 		return nil
 	}
-	src, complete, xerr := d.Unibox.ReplyQuoteSource(ctx, orgID, messageID)
+	src, complete, xerr := d.Unibox.ReplyQuoteSource(ctx, inv.OrgID, messageID)
 	if xerr != nil || !complete {
 		return nil
 	}
@@ -135,12 +140,17 @@ func (d Deps) previewSendReply(ctx context.Context, inv Invocation, args json.Ra
 	if err != nil {
 		return nil, nil, err
 	}
-	in.AccountID, in.ExpectTo, in.ExpectMessage = acct.ID.String(), to, message
+	in.AccountID, in.ExpectTo, in.ExpectMessage, in.QuoteMessage = acct.ID.String(), to, message, ""
+	var quoted string
+	if src := d.replyQuote(ctx, inv, target.MessageID); src != nil {
+		in.QuoteMessage = target.MessageID.String()
+		_, quoted = mailquote.Reply(mailquote.Attribution(strings.Join(src.From, ", "), src.Date, clockOf(acct)), src.BodyHTML, src.BodyPlain)
+	}
 	pinned, err := json.Marshal(in)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &models.AgentSendPreview{From: acct.Email, To: []string{to}, Subject: subject, Body: in.Body, BodyHTML: in.BodyHTML}, pinned, nil
+	return &models.AgentSendPreview{From: acct.Email, To: []string{to}, Subject: subject, Body: in.Body, BodyHTML: in.BodyHTML, Quoted: quoted}, pinned, nil
 }
 
 // previewCompose resolves the sender of a new email and pins it in the args the member approves.
@@ -207,7 +217,9 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 		BodyPlain: in.Body,
 		ThreadID:  in.ThreadID,
 		SendMode:  "instant",
-		Quote:     d.replyQuote(ctx, inv.OrgID, target.MessageID),
+	}
+	if in.QuoteMessage != "" && in.QuoteMessage == target.MessageID.String() {
+		sendReq.Quote = d.replyQuote(ctx, inv, target.MessageID)
 	}
 	if mailhdr.ValidMessageID(inReplyTo) {
 		sendReq.InReplyTo = []string{inReplyTo}
@@ -327,4 +339,14 @@ func bareEmail(s string) string {
 		}
 	}
 	return strings.ToLower(strings.TrimSpace(s))
+}
+
+// clockOf is the sending mailbox's time zone, the one its quote attribution is written in.
+func clockOf(acct *models.Email) *time.Location {
+	if tz := acct.ClockTimezone(); tz != "" {
+		if loc, err := time.LoadLocation(tz); err == nil {
+			return loc
+		}
+	}
+	return time.UTC
 }

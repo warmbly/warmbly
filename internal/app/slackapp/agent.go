@@ -418,6 +418,7 @@ func approvalDetails(a pendingApprovalInfo) ([]Block, bool) {
 		out = append(out, sectionBlock("*From:* "+escapeMrkdwn(p.From)+"\n*To:* "+escapeMrkdwn(strings.Join(p.To, ", "))+"\n*Subject:* "+escapeMrkdwn(p.Subject)))
 		add("Message", p.Body)
 		add("HTML body", p.BodyHTML)
+		add("Quoted message", p.Quoted)
 	}
 	add("All arguments", a.Arguments)
 	return out, truncated

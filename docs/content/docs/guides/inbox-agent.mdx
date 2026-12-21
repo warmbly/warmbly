@@ -47,7 +47,7 @@ A new draft appears in three places:
 From the draft box you can:
 
 - **Edit** the text right there. The box is editable, so tweak a line, fix a detail, or rewrite it before sending.
-- **Approve and send.** Sends the text as it stands (with your edits) through the normal reply path, from the same mailbox, threaded to their reply, with their message [quoted underneath](./unibox.mdx#quoting-the-message-you-answer) the way a mail client quotes it. A reply in a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox) is answered from the mailbox that emailed them instead. This sends a review draft immediately through the ordinary send queue.
+- **Approve and send.** Sends the text as it stands (with your edits) through the normal reply path, from the same mailbox, threaded to their reply, with their message [quoted underneath](./unibox.mdx#quoting-the-message-you-answer) the way a mail client quotes it. An API key approving a draft needs unibox read access for the quote; without it the reply goes out on its own. A reply in a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox) is answered from the mailbox that emailed them instead. This sends a review draft immediately through the ordinary send queue.
 - **Discard.** Dismisses the draft without sending. Use it when the reply is better handled by hand.
 
 Each thread holds at most one pending draft at a time, and once you approve or discard it the draft is resolved. Sending or scheduling any other reply on the thread resolves it too, whether it goes from the unibox, Remie, Slack, an MCP client or the API: a reply that carries the draft's text marks it sent, and any other reply discards it. The thread then gets a new draft when the next reply arrives.

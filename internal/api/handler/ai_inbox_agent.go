@@ -121,9 +121,9 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 	if mailhdr.ValidMessageID(draft.InReplyTo) {
 		sendReq.InReplyTo = []string{draft.InReplyTo}
 	}
-	// Quote the message the draft answers, as a mail client does; unreadable or preview-only sends the reply alone.
-	if draft.SourceMessageID != nil && h.UniboxService != nil {
-		if src, complete, qerr := h.UniboxService.ReplyQuoteSource(c.Request.Context(), *orgID, *draft.SourceMessageID); qerr == nil && complete {
+	// Quote the answered message only for a caller who could read it in the unibox; otherwise the reply goes alone.
+	if draft.SourceMessageID != nil && h.UniboxService != nil && h.hasAccess(c, models.PermAccessUnibox, models.APIPermReadUnibox) == nil {
+		if src, complete, qerr := h.UniboxService.ReplyQuoteSource(c.Request.Context(), *orgID, *draft.SourceMessageID); qerr == nil && complete && mailboxAllowed(c, src.EmailID) == nil {
 			sendReq.Quote = src
 		}
 	}

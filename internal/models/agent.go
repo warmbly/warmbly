@@ -69,6 +69,8 @@ type AgentSendPreview struct {
 	Subject  string   `json:"subject"`
 	Body     string   `json:"body"`
 	BodyHTML string   `json:"body_html,omitempty"`
+	// Quoted is the answered message as it goes out under a reply, in plain text.
+	Quoted string `json:"quoted,omitempty"`
 }
 
 // AgentMessageRow is one persisted transcript turn. Content is the serialized
