@@ -190,7 +190,7 @@ const CAMPAIGN_SELECT = `id, name, description, status,
 		  utm_tracking, utm_source, utm_medium, utm_campaign,
 		  unsubscribe_mode,
 		  continuous, idle_since, stop_on_meeting,
-		  follow_up_sender, timezone_mode, warmup_graduation, review_leads, stop_on_company_reply, exclude_contacted, max_per_company`
+		  follow_up_sender, timezone_mode, warmup_graduation, review_leads, stop_on_company_reply, exclude_contacted, max_per_company, priority, allocation_mode, allocation_weight, reserved_slots`
 
 func getCampaign(rows db.Scannable, campaign *models.Campaign, extra ...any) error {
 	var dest []any = []any{
@@ -213,7 +213,7 @@ func getCampaign(rows db.Scannable, campaign *models.Campaign, extra ...any) err
 		&campaign.UnsubscribeMode,
 		&campaign.Continuous, &campaign.IdleSince, &campaign.StopOnMeeting,
 		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation, &campaign.ReviewLeads, &campaign.StopOnCompanyReply,
-		&campaign.ExcludeContacted, &campaign.MaxPerCompany,
+		&campaign.ExcludeContacted, &campaign.MaxPerCompany, &campaign.Priority, &campaign.AllocationMode, &campaign.AllocationWeight, &campaign.ReservedSlots,
 	}
 	dest = append(dest, extra...)
 	return rows.Scan(
@@ -240,7 +240,7 @@ const CAMPAIGN_SELECT_FULL = `
 	c.utm_tracking, c.utm_source, c.utm_medium, c.utm_campaign,
 	c.unsubscribe_mode,
 	c.continuous, c.idle_since, c.stop_on_meeting,
-	c.follow_up_sender, c.timezone_mode, c.warmup_graduation, c.review_leads, c.stop_on_company_reply, c.exclude_contacted, c.max_per_company,
+	c.follow_up_sender, c.timezone_mode, c.warmup_graduation, c.review_leads, c.stop_on_company_reply, c.exclude_contacted, c.max_per_company, c.priority, c.allocation_mode, c.allocation_weight, c.reserved_slots,
 	COALESCE(array_agg(cet.tag_id) FILTER (WHERE cet.tag_id IS NOT NULL), '{}') AS email_tag_ids,
 	COALESCE(array_agg(cec.folder_id) FILTER (WHERE cec.folder_id IS NOT NULL), '{}') AS email_folder_ids
 `
@@ -560,8 +560,10 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 		}
 	}()
 
-	var campaign models.Campaign
-
+	campaign := models.Campaign{Priority: "normal", AllocationMode: "smart"}
+	if xerr := data.AllocationPatch.Apply(&campaign); xerr != nil {
+		return nil, xerr
+	}
 	insertSQL := fmt.Sprintf(`
 		INSERT INTO campaigns (
 			id, name, description, user_id, organization_id,
@@ -576,7 +578,7 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 			utm_tracking, utm_source, utm_medium, utm_campaign,
 			unsubscribe_mode, continuous, entry_delay_minutes,
 			stop_on_meeting, follow_up_sender, timezone_mode, warmup_graduation,
-			stop_on_company_reply, exclude_contacted, max_per_company,
+			stop_on_company_reply, exclude_contacted, max_per_company, priority, allocation_mode, allocation_weight, reserved_slots,
 			created_at, updated_at
 		) VALUES (
 			gen_random_uuid(), $1, $2, $3, $4,
@@ -591,7 +593,7 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 			$31, $32, $33, $34,
 			$35, $36, $37,
 			$38, $39, $40, $41,
-			$42, $43, $44,
+			$42, $43, $44, $45, $46, $47, $48,
 			NOW(), NOW()
 		)
 		RETURNING %s
@@ -642,6 +644,7 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 		data.StopOnCompanyReply != nil && *data.StopOnCompanyReply, // $42
 		data.ExcludeContacted != nil && *data.ExcludeContacted,     // $43
 		maxPerCompany, // $44
+		campaign.Priority, campaign.AllocationMode, campaign.AllocationWeight, campaign.ReservedSlots,
 	}
 
 	row := tx.QueryRow(ctx, insertSQL, params...)
@@ -1091,6 +1094,28 @@ func (r *campaignRepository) Update(ctx context.Context, orgID, campaignID strin
 		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", "status", argPos))
 		args = append(args, status)
 		argPos++
+	}
+	if !data.AllocationPatch.Empty() {
+		if xerr := data.AllocationPatch.Apply(&models.Campaign{Priority: "normal", AllocationMode: "smart"}); xerr != nil {
+			return nil, xerr
+		}
+		set := func(name string, v any) {
+			setClauses = append(setClauses, fmt.Sprintf("%s = $%d", name, argPos))
+			args = append(args, v)
+			argPos++
+		}
+		if data.Priority != nil {
+			set("priority", *data.Priority)
+		}
+		if data.AllocationMode != nil {
+			set("allocation_mode", *data.AllocationMode)
+		}
+		if data.AllocationWeight != nil {
+			set("allocation_weight", *data.AllocationWeight)
+		}
+		if data.ReservedSlots != nil {
+			set("reserved_slots", *data.ReservedSlots)
+		}
 	}
 	if data.StopOnReply != nil {
 		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", "stop_on_reply", argPos))
@@ -1613,7 +1638,7 @@ func (r *campaignRepository) GetByID(ctx context.Context, campaignID uuid.UUID) 
 		&campaign.UnsubscribeMode,
 		&campaign.Continuous, &campaign.IdleSince, &campaign.StopOnMeeting,
 		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation, &campaign.ReviewLeads, &campaign.StopOnCompanyReply,
-		&campaign.ExcludeContacted, &campaign.MaxPerCompany,
+		&campaign.ExcludeContacted, &campaign.MaxPerCompany, &campaign.Priority, &campaign.AllocationMode, &campaign.AllocationWeight, &campaign.ReservedSlots,
 		&campaign.EmailTags, &campaign.Folders,
 	)
 	if err != nil {
@@ -2263,28 +2288,7 @@ func (r *campaignRepository) CountActiveCampaignsForAccounts(ctx context.Context
 	}
 
 	query := `
-		SELECT a.id, COUNT(DISTINCT c.id)
-		FROM unnest($1::uuid[]) AS a(id)
-		JOIN email_accounts ea ON ea.id = a.id
-		LEFT JOIN campaigns c
-		  ON c.status = 'active'
-		 AND c.organization_id = ea.organization_id
-		 AND (
-			EXISTS (
-				SELECT 1 FROM campaign_email_tags cet
-				JOIN email_tags et ON et.tag_id = cet.tag_id
-				WHERE cet.campaign_id = c.id AND et.email_id = a.id
-			)
-			OR EXISTS (
-				SELECT 1 FROM campaign_senders cs
-				WHERE cs.campaign_id = c.id AND cs.email_account_id = a.id AND cs.enabled
-			)
-			OR (
-				ea.status = 'active'
-				AND NOT EXISTS (SELECT 1 FROM campaign_email_tags cet2 WHERE cet2.campaign_id = c.id)
-				AND NOT EXISTS (SELECT 1 FROM campaign_senders cs2 WHERE cs2.campaign_id = c.id AND cs2.enabled)
-			)
-		 )
+		SELECT a.id, COUNT(DISTINCT c.id) ` + activeCampaignJoin + `
 		GROUP BY a.id`
 
 	rows, err := resultDB(ctx, r.DB).Query(ctx, query, accountIDs)

@@ -1,0 +1,186 @@
+package repository
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/warmbly/warmbly/internal/config"
+	"github.com/warmbly/warmbly/internal/models"
+)
+
+// SocialDemandGroup is a batch of routed next steps. Contact identities stay in Warmbly.
+type SocialDemandGroup struct {
+	Channel, Action, Zone string
+	Bound                 uuid.UUID
+	Due                   time.Time
+}
+
+// Include live accounts even after the last campaign detaches. GraphKit needs an empty replacement then.
+func (r *socialRepository) DemandOrganizations(ctx context.Context, after uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := r.db.Query(ctx, `SELECT DISTINCT organization_id FROM social_accounts
+ WHERE removed_at IS NULL AND organization_id>$1 ORDER BY organization_id LIMIT 100`, after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (r *socialRepository) DemandCampaigns(ctx context.Context, org, preview uuid.UUID) ([]models.Campaign, error) {
+	rows, err := r.db.Query(ctx, `SELECT `+CAMPAIGN_SELECT+` FROM campaigns
+ WHERE organization_id=$1 AND (($2='00000000-0000-0000-0000-000000000000'::uuid AND status='active') OR id=$2)
+ AND EXISTS(SELECT 1 FROM campaign_social_accounts cs JOIN social_accounts sa ON sa.id=cs.social_account_id
+ WHERE cs.campaign_id=campaigns.id AND sa.organization_id=$1 AND sa.removed_at IS NULL)
+ ORDER BY id`, org, preview)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.Campaign
+	for rows.Next() {
+		var c models.Campaign
+		if err := getCampaign(rows, &c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// Route leads with the same hold, suppression, branch and company rules as dispatch.
+// Keep zero-count groups for queued work. GraphKit already counts it but needs
+// the campaign's priority and allocation until the last request finishes.
+func (r *socialRepository) SocialDemand(ctx context.Context, org, campaign uuid.UUID, until time.Time) (map[SocialDemandGroup]int, error) {
+	groups := map[SocialDemandGroup]int{}
+	accepted, err := r.db.Query(ctx, `SELECT DISTINCT a.channel, a.type, a.social_account_id, COALESCE(c.location_timezone,'')
+ FROM social_actions a JOIN contacts c ON c.organization_id=a.organization_id AND c.id=a.contact_id
+ WHERE a.organization_id=$1 AND a.campaign_id=$2 AND a.status IN ('queued','running') AND a.social_account_id IS NOT NULL`, org, campaign)
+	if err != nil {
+		return nil, err
+	}
+	defer accepted.Close()
+	for accepted.Next() {
+		var g SocialDemandGroup
+		if err := accepted.Scan(&g.Channel, &g.Action, &g.Bound, &g.Zone); err != nil {
+			return nil, err
+		}
+		groups[g] = 0
+	}
+	if err := accepted.Err(); err != nil {
+		return nil, err
+	}
+	steps, err := r.db.Query(ctx, `SELECT id, action->'social'->>'channel',action->'social'->>'action'
+ FROM sequences WHERE campaign_id=$1 AND organization_id=$2 AND kind='action' AND action->>'type'='social'
+ AND action->'social'->>'channel' IS NOT NULL AND action->'social'->>'action' IS NOT NULL`, campaign, org)
+	if err != nil {
+		return nil, err
+	}
+	defer steps.Close()
+	targets := map[uuid.UUID]SocialDemandGroup{}
+	for steps.Next() {
+		var id uuid.UUID
+		var g SocialDemandGroup
+		if err := steps.Scan(&id, &g.Channel, &g.Action); err != nil {
+			return nil, err
+		}
+		if models.SocialActionOn(g.Channel, g.Action) {
+			targets[id] = g
+		}
+	}
+	if err := steps.Err(); err != nil || len(targets) == 0 {
+		return groups, err
+	}
+	progress := campaignProgressRepository{db: r.db.Pool}
+	router, err := progress.loadRouter(ctx, campaign)
+	if err != nil || router == nil {
+		return groups, err
+	}
+	const extra = `, COALESCE(c.location_timezone,''),
+ ARRAY(SELECT i.channel || ':' || COALESCE(i.consent_basis,'') FROM contact_social_identities i WHERE i.organization_id=$3 AND i.contact_id=cl.contact_id AND i.normalized<>''),
+ ARRAY(SELECT a.sequence_id FROM social_actions a WHERE a.organization_id=$3 AND a.campaign_id=$1 AND a.contact_id=cl.contact_id AND a.sequence_id IS NOT NULL
+ AND a.status IN ('queued','running','succeeded')),
+ ARRAY(SELECT s.channel || ':' || s.social_account_id::text FROM social_contact_state s JOIN campaign_social_accounts cs ON cs.campaign_id=$1 AND cs.social_account_id=s.social_account_id
+ WHERE s.organization_id=$3 AND s.contact_id=cl.contact_id AND ((s.campaign_id=$1 AND s.bound_at IS NOT NULL) OR s.connected_at IS NOT NULL OR s.invite_pending)
+ ORDER BY (s.campaign_id=$1 AND s.bound_at IS NOT NULL) DESC, s.connected_at NULLS LAST, s.updated_at)`
+	rows, err := r.db.Query(ctx, routedLeadsQuery(extra, " AND outreach.organization_id=$3 AND c.organization_id=$3"), campaign, config.CampaignSendMaxAttempts, org)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var in routeInput
+		var zone string
+		var contact uuid.UUID
+		var identities []string
+		var queued []uuid.UUID
+		var bound []string
+		if err := rows.Scan(&contact, &in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked,
+			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil, &zone, &identities, &queued, &bound); err != nil {
+			return nil, err
+		}
+		res := router.route(campaign, contact, in)
+		if res.Target == nil || res.WaitUntil != nil || res.Hold != nil && res.Hold.Until == nil || slices.Contains(queued, *res.Target) {
+			continue
+		}
+		group, ok := targets[*res.Target]
+		if !ok || !slices.ContainsFunc(identities, func(identity string) bool {
+			basis, match := strings.CutPrefix(identity, group.Channel+":")
+			return match && (!models.SocialChannelSpecs[group.Channel].ConsentRequired || models.ConsentBasisFor(group.Channel, basis))
+		}) {
+			continue
+		}
+		group.Zone = zone
+		if res.DueAt != nil && res.DueAt.After(router.now) {
+			if !res.DueAt.Before(until) {
+				continue
+			}
+			group.Due = res.DueAt.Truncate(time.Minute)
+		}
+		for _, binding := range bound {
+			if id, ok := strings.CutPrefix(binding, group.Channel+":"); ok {
+				group.Bound, _ = uuid.Parse(id)
+				break
+			}
+		}
+		groups[group]++
+	}
+	return groups, rows.Err()
+}
+
+func (r *socialRepository) SocialFollowUp(ctx context.Context, req models.SocialStepRequest, sender uuid.UUID) (bool, error) {
+	var follow bool
+	err := r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM social_contact_state s
+ WHERE s.organization_id=$1 AND s.contact_id=$2 AND s.social_account_id=$3 AND s.channel=$4
+ AND (s.connected_at IS NOT NULL OR s.last_message_at IS NOT NULL OR s.invite_sent_at IS NOT NULL))`, req.OrganizationID, req.ContactID, sender, req.Step.Channel).Scan(&follow)
+	return follow, err
+}
+
+func (r *socialRepository) SocialCampaignNames(ctx context.Context, org uuid.UUID, ids []uuid.UUID) (map[string]string, error) {
+	rows, err := r.db.Query(ctx, `SELECT id,name FROM campaigns WHERE organization_id=$1 AND id=ANY($2)`, org, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id uuid.UUID
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id.String()] = name
+	}
+	return out, rows.Err()
+}

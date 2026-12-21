@@ -448,7 +448,7 @@ func (s *schedulerService) PlanLaunchDay(ctx context.Context, campaign models.Ca
 	return s.planDay(ctx, &campaign, orgDailyLimit)
 }
 
-func (s *schedulerService) planDay(ctx context.Context, campaign *models.Campaign, orgDailyLimit int) (*models.CampaignSendPlan, error) {
+func (s *schedulerService) rawPlanDay(ctx context.Context, campaign *models.Campaign, orgDailyLimit int) (*models.CampaignSendPlan, error) {
 	campaignID := campaign.ID
 	now := time.Now()
 	projectRampLevel(campaign, now, s.rampUsage(ctx, campaign))
@@ -474,13 +474,25 @@ func (s *schedulerService) planDay(ctx context.Context, campaign *models.Campaig
 	if err := s.prefillPool(ctx, pass, accounts); err != nil {
 		return nil, err
 	}
-	sentBySender, err := s.taskRepo.CountCampaignSendsTodayBySender(ctx, campaignID)
-	if err != nil {
-		return nil, err
-	}
 	ids := make([]uuid.UUID, 0, len(accounts))
 	for _, a := range accounts {
 		ids = append(ids, a.ID)
+	}
+	sentBySender := make(map[uuid.UUID]int)
+	if source, ok := s.campaignRepo.(senderPlans); ok && campaign.OrganizationID != nil {
+		usage, err := source.SenderUsage(ctx, *campaign.OrganizationID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for id, u := range usage {
+			sentBySender[id] = u.ByCampaign[campaignID]
+			pass.sentToday[id] = u.Booked
+		}
+	} else {
+		sentBySender, err = s.taskRepo.CountCampaignSendsTodayBySender(ctx, campaignID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	lastSends, err := s.taskRepo.GetLastEmailTimes(ctx, ids)
 	if err != nil {
@@ -657,6 +669,7 @@ func (s *schedulerService) planDay(ctx context.Context, campaign *models.Campaig
 	}
 
 	plan.ExpectedRemaining = remaining
+	planSenderDemand(campaign, plan, supply, lastSends)
 	plan.Projected = plan.SentToday + remaining
 	if remaining == 0 && bottleneck == "" && plan.SentToday > 0 {
 		bottleneck = models.SendBottleneckBudgetSpent

@@ -31,6 +31,7 @@ func campaignDescriptionProp(desc string) map[string]any {
 
 func (d Deps) registerCampaignTools(r *Registry) {
 	d.registerCampaignLaunchTools(r)
+	registerSenderTools(r)
 	r.Register(Tool{
 		Name:        "list_campaigns",
 		Description: "List the organization's campaigns, newest first, optionally filtered by status.",
@@ -123,6 +124,10 @@ func (d Deps) registerCampaignTools(r *Registry) {
 		InputSchema: objectSchema(map[string]any{
 			"name":              campaignNameProp("Campaign name (required)."),
 			"max_per_company":   companyLimitProp(),
+			"priority":          priorityProp(),
+			"allocation_mode":   allocationProp(),
+			"allocation_weight": weightProp(),
+			"reserved_slots":    reserveProp(),
 			"exclude_contacted": excludeContactedProp(),
 			"timezone_mode":     recipientClockProp(),
 			"timezone":          strProp("Campaign IANA timezone, also the fallback when the lead's timezone is unknown."),
@@ -190,6 +195,10 @@ func (d Deps) registerCampaignTools(r *Registry) {
 			"entry_delay_minutes": intProp(
 				"Minutes to wait before a contact's FIRST email, counted from when they entered the campaign. 0 sends it as soon as the schedule allows; max 129600 (90 days)."),
 			"max_per_company":   companyLimitProp(),
+			"priority":          priorityProp(),
+			"allocation_mode":   allocationProp(),
+			"allocation_weight": weightProp(),
+			"reserved_slots":    reserveProp(),
 			"exclude_contacted": excludeContactedProp(),
 			"stop_on_company_reply": boolProp(
 				"Also stop a lead when someone else at its company (same email domain, never a free mail provider like gmail.com) writes a new email to the mailbox that emailed it. Off by default."),
@@ -325,23 +334,24 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		StopOnReply        *bool   `json:"stop_on_reply"`
 		StopOnMeeting      *bool   `json:"stop_on_meeting"`
 		StopOnCompanyReply *bool   `json:"stop_on_company_reply"`
-		MaxPerCompany      *int    `json:"max_per_company"`
-		ExcludeContacted   *bool   `json:"exclude_contacted"`
-		OpenTracking       *bool   `json:"open_tracking"`
-		LinkTracking       *bool   `json:"link_tracking"`
-		UTMTracking        *bool   `json:"utm_tracking"`
-		UTMSource          *string `json:"utm_source"`
-		UTMMedium          *string `json:"utm_medium"`
-		UTMCampaign        *string `json:"utm_campaign"`
-		TextOnly           *bool   `json:"text_only"`
-		UnsubscribeHeader  *bool   `json:"unsubscribe_header"`
-		UnsubscribeMode    *string `json:"unsubscribe_mode"`
-		RampEnabled        *bool   `json:"ramp_enabled"`
-		RampStart          *int    `json:"ramp_start"`
-		RampIncrement      *int    `json:"ramp_increment"`
-		RampCeiling        *int    `json:"ramp_ceiling"`
-		WarmupGraduation   *bool   `json:"warmup_graduation"`
-		EntryDelayMinutes  *int    `json:"entry_delay_minutes"`
+		models.AllocationPatch
+		MaxPerCompany     *int    `json:"max_per_company"`
+		ExcludeContacted  *bool   `json:"exclude_contacted"`
+		OpenTracking      *bool   `json:"open_tracking"`
+		LinkTracking      *bool   `json:"link_tracking"`
+		UTMTracking       *bool   `json:"utm_tracking"`
+		UTMSource         *string `json:"utm_source"`
+		UTMMedium         *string `json:"utm_medium"`
+		UTMCampaign       *string `json:"utm_campaign"`
+		TextOnly          *bool   `json:"text_only"`
+		UnsubscribeHeader *bool   `json:"unsubscribe_header"`
+		UnsubscribeMode   *string `json:"unsubscribe_mode"`
+		RampEnabled       *bool   `json:"ramp_enabled"`
+		RampStart         *int    `json:"ramp_start"`
+		RampIncrement     *int    `json:"ramp_increment"`
+		RampCeiling       *int    `json:"ramp_ceiling"`
+		WarmupGraduation  *bool   `json:"warmup_graduation"`
+		EntryDelayMinutes *int    `json:"entry_delay_minutes"`
 		scheduleArgs
 	}](args)
 	if err != nil {
@@ -358,6 +368,7 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		StopOnReply:        in.StopOnReply,
 		StopOnMeeting:      in.StopOnMeeting,
 		StopOnCompanyReply: in.StopOnCompanyReply,
+		AllocationPatch:    in.AllocationPatch,
 		MaxPerCompany:      in.MaxPerCompany,
 		ExcludeContacted:   in.ExcludeContacted,
 		OpenTracking:       in.OpenTracking,
@@ -605,8 +616,9 @@ func parseDayRangeArgs(from, to string) (*models.DateRange, error) {
 
 func (d Deps) createCampaignDraft(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	in, err := decodeArgs[struct {
-		Name             string  `json:"name"`
-		Description      string  `json:"description"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		models.AllocationPatch
 		MaxPerCompany    *int    `json:"max_per_company"`
 		ExcludeContacted *bool   `json:"exclude_contacted"`
 		TimezoneMode     *string `json:"timezone_mode"`
@@ -643,6 +655,7 @@ func (d Deps) createCampaignDraft(ctx context.Context, inv Invocation, args json
 		Name:             in.Name,
 		Description:      in.Description,
 		Sequences:        seqs,
+		AllocationPatch:  in.AllocationPatch,
 		MaxPerCompany:    in.MaxPerCompany,
 		ExcludeContacted: in.ExcludeContacted,
 		TimezoneMode:     in.TimezoneMode,

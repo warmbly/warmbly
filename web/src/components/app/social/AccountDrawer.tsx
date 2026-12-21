@@ -7,6 +7,7 @@ import {
     CreditCardIcon,
     ExternalLinkIcon,
     Loader2Icon,
+    ListOrderedIcon,
     PauseIcon,
     PlayIcon,
     RefreshCwIcon,
@@ -27,14 +28,17 @@ import type { SocialAccount, SocialAccountPatch, SocialWorkingHours } from "@/li
 import { fmtMonthly } from "@/lib/buy/money";
 import { cn } from "@/lib/utils";
 import { actionLabel, channelLabel, profileUrl } from "@/lib/social/channels";
+import { usePermission } from "@/hooks/usePermission";
+import { SocialCapacityPanel } from "./SenderCapacity";
 import ChannelMark from "./ChannelMark";
 import { actionPlural, Avatar, BillingLine, fmtDay, LicenceChips, limitKeys, Meter, StatusPill, usageFor } from "./parts";
 import useAccountActions, { canPause, canResume, needsReconnect } from "./useAccountActions";
 
-export type DrawerTab = "overview" | "settings" | "billing";
+export type DrawerTab = "overview" | "capacity" | "settings" | "billing";
 
 const TABS: { id: DrawerTab; label: string; icon: typeof ActivityIcon }[] = [
     { id: "overview", label: "Overview", icon: ActivityIcon },
+    { id: "capacity", label: "Capacity & queue", icon: ListOrderedIcon },
     { id: "settings", label: "Settings", icon: SlidersHorizontalIcon },
     { id: "billing", label: "Billing", icon: CreditCardIcon },
 ];
@@ -50,6 +54,7 @@ export default function AccountDrawer({
     onClose: () => void;
     onReconnect: (a: SocialAccount) => void;
 }) {
+    const canView = usePermission("VIEW_CAMPAIGNS");
     const q = useSocialAccount(accountId);
     const account = q.data;
     const confirm = useConfirm();
@@ -135,7 +140,7 @@ export default function AccountDrawer({
                 </header>
 
                 <ScrollStrip activeKey={tab} className="shrink-0 border-b border-slate-200" innerClassName="px-3 gap-1">
-                    {TABS.map((t) => {
+                    {TABS.filter((t) => t.id !== "capacity" || canView).map((t) => {
                         const active = tab === t.id;
                         return (
                             <button
@@ -174,6 +179,8 @@ export default function AccountDrawer({
                         )
                     ) : tab === "overview" ? (
                         <OverviewTab account={account} onReconnect={() => onReconnect(account)} />
+                    ) : tab === "capacity" && canView ? (
+                        <SocialCapacityPanel accountId={accountId} />
                     ) : tab === "settings" ? (
                         <SettingsTab key={account.id} account={account} onDirty={setDirty} onRemoved={onClose} />
                     ) : (

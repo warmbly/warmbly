@@ -37,6 +37,7 @@ const (
 // chose; Recipients and StepWaits describe who gets how many emails.
 type CampaignProjectionInput struct {
 	Campaign      *models.Campaign
+	SavedID       uuid.UUID // Editing the ramp can clear Campaign.ID without changing pool membership.
 	Accounts      []models.Email
 	Recipients    int
 	StepWaits     []int
@@ -137,6 +138,55 @@ type projectedSender struct {
 	loc      *time.Location
 	bhv      behavior.Resolved
 	sentAll  int
+	self     senderBid
+	peers    []projectedPeer
+}
+
+type projectedPeer struct {
+	bid  senderBid
+	zone *time.Location
+}
+
+// Today's bids include known follow-ups, eligible leads and slots already used.
+// For later days, assume active peers continue using their share on scheduled days.
+func (p *projectedSender) sharedRoom(room int, midnight time.Time, today bool) int {
+	if len(p.peers) == 0 || room == 0 {
+		return room
+	}
+	self := p.self
+	self.demand = models.SenderDemand{NewLeads: room, Room: room}
+	if !today {
+		self.sent = 0
+	}
+	b := senderBook{bids: make([]senderBid, 1, len(p.peers)+1)}
+	b.bids[0] = self
+	for _, peer := range p.peers {
+		bid := peer.bid
+		if !today {
+			leads := bid.leads
+			if leads.DueNow+leads.DueLaterToday+leads.WaitingOnSender+leads.WaitingOnStep == 0 {
+				continue
+			}
+			start := midnight
+			if at := bid.campaign.StartDate; at != nil && at.After(start) {
+				start = *at
+			}
+			if at := leads.NextDueAt; leads.DueNow+leads.WaitingOnSender == 0 && at != nil && at.After(start) {
+				start = *at
+			}
+			at := nextScheduleSlot(start, effectiveWindows(bid.campaign), peer.zone)
+			if !at.Before(midnight.AddDate(0, 0, 1)) || (bid.campaign.EndDate != nil && !at.Before(*bid.campaign.EndDate)) {
+				continue
+			}
+			bid.sent = 0
+			bid.demand = models.SenderDemand{Room: bid.mailbox.CapToday, NewLeads: bid.mailbox.CapToday}
+		}
+		b.bids = append(b.bids, bid)
+	}
+	if len(b.bids) == 1 {
+		return room
+	}
+	return allocateDay(b.bids, b.room(), midnight)[0].row.Remaining
 }
 
 // riskCut is what workspace risk takes from a cap, as stagedCap rounds it.
@@ -294,11 +344,12 @@ func projectSenderDay(p *projectedSender, spans []span, midnight, rampStart time
 		}
 	}
 
-	// Other campaigns share the mailbox cap and its clock. Today's ledger
-	// already holds what everyone sent; later days use the recent average.
-	other := int(math.Round(p.other))
+	// Shared mailboxes split the available slots after spacing and health.
+	other := 0
 	if today {
 		other = p.sentAll
+	} else if len(p.peers) == 0 {
+		other = int(math.Round(p.other))
 	}
 	room := max(0, c-other)
 	d.other = c - room
@@ -323,7 +374,8 @@ func projectSenderDay(p *projectedSender, spans []span, midnight, rampStart time
 		d.spacing = room - slots
 		room = slots
 	}
-	d.sends = room
+	d.sends = p.sharedRoom(room, midnight, today)
+	d.other += room - d.sends
 	return d
 }
 
@@ -354,6 +406,14 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 	for _, a := range in.Accounts {
 		ids = append(ids, a.ID)
 	}
+	var books map[uuid.UUID]senderBook
+	if campaign.OrganizationID != nil {
+		var err error
+		books, err = s.senderBooks(ctx, *campaign.OrganizationID, ids, nil, nil, in.OrgDailyLimit, false)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var otherAvg map[uuid.UUID]float64
 	if len(ids) > 0 {
 		if got, err := s.taskRepo.CampaignSendsPerDayByAccounts(ctx, ids, otherCampaignLookbackDays); err == nil {
@@ -382,6 +442,16 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 			p.health = h.state
 		}
 		p.sentAll, _ = s.sentTodayFor(ctx, pass, acct.ID)
+		p.self.campaign = campaign
+		book := books[acct.ID]
+		p.sentAll = max(p.sentAll, book.spent)
+		for _, bid := range book.bids {
+			if bid.campaign.ID == campaign.ID || bid.campaign.ID == in.SavedID {
+				p.self.sent = bid.sent
+				continue
+			}
+			p.peers = append(p.peers, projectedPeer{bid: bid, zone: pass.location(bid.campaign.ClockTimezone())})
+		}
 
 		gate, _ := s.gateFor(ctx, pass, acct, 1)
 		switch gate.reason {
