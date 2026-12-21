@@ -48,6 +48,7 @@ var scopeAwareRoutes = map[string]bool{
 	"GET /v1/subscription":                   true,
 	"GET /v1/subscription/features":          true,
 	"GET /v1/campaigns":                      true,
+	"GET /v1/campaigns/sender-capacity":      true,
 	"GET /v1/campaigns-overview":             true,
 	"GET /v1/campaigns/:id":                  true,
 	"GET /v1/campaigns/:id/logs":             true,

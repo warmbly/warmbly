@@ -18,6 +18,7 @@ import toast from "react-hot-toast/headless";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
+import { allocationLabel } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import type Folder from "@/lib/api/models/app/Folder";
 import { cn, hexToRgba } from "@/lib/utils";
 import { useMemo, useState } from "react";
@@ -563,6 +564,11 @@ export default function CampaignsPage() {
                                             </span>
                                         )}
                                     </div>
+                                    {c.priority && (
+                                        <span className="hidden shrink-0 text-[11.5px] text-slate-500 lg:inline">
+                                            {allocationLabel(c)}
+                                        </span>
+                                    )}
                                     <span className={cn("ml-auto text-[10px] uppercase tracking-[0.1em] font-medium shrink-0", campaignDisplayTone(c))}>
                                         {stateLabel}
                                     </span>

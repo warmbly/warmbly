@@ -109,7 +109,7 @@ func (s *Service) applySocialEvent(ctx context.Context, orgID uuid.UUID, source 
 func (s *Service) ReconcileSocial(ctx context.Context) error {
 	var errs []error
 	if s.available() || s.Workspace != nil {
-		errs = append(errs, s.reconcileSessions(ctx), s.stopActions(ctx, nil), s.refundRemovedSeats(ctx), s.checkOpenProfiles(ctx))
+		errs = append(errs, s.reconcileSessions(ctx), s.stopActions(ctx, nil), s.refundRemovedSeats(ctx), s.checkOpenProfiles(ctx), s.reconcileDemand(ctx))
 	}
 	errs = append(errs, s.backfillContacts(ctx), s.resumeImports(ctx))
 	return errors.Join(errs...)

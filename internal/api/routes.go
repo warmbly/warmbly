@@ -890,6 +890,7 @@ func Run(
 				socialRoutes.DELETE("/connections/:session", manage, h.CancelSocialConnection)
 				socialRoutes.GET("/accounts", read, h.ListSocialAccounts)
 				socialRoutes.GET("/accounts/:id", read, h.GetSocialAccount)
+				socialRoutes.GET("/accounts/:id/capacity", read, m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.GetSocialCapacity)
 				socialRoutes.PATCH("/accounts/:id", manage, h.PatchSocialAccount)
 				socialRoutes.POST("/accounts/:id/pause", manage, h.SocialAccountAction("pause"))
 				socialRoutes.POST("/accounts/:id/resume", manage, h.SocialAccountAction("resume"))
@@ -1009,6 +1010,7 @@ func Run(
 			{
 				campaigns.GET("", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.SearchCampaigns)
 				campaigns.POST("", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.CreateCampaign)
+				campaigns.GET("/sender-capacity", m.RateLimitMiddleware(models.RateLimitRead), m.RequireOrganization(), m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.SenderCapacity)
 				campaigns.GET("/:id", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.GetCampaign)
 				campaigns.PATCH("/:id", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.UpdateCampaign)
 				campaigns.DELETE("/:id", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.DeleteCampaign)

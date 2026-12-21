@@ -164,6 +164,7 @@ func (d Deps) planCampaign(ctx context.Context, inv Invocation, args json.RawMes
 	}
 	out := map[string]any{
 		"campaign_id": id, "status": c.Status, "as_if_active": true,
+		"priority": c.Priority, "allocation_mode": c.AllocationMode, "allocation_weight": c.AllocationWeight, "reserved_slots": c.ReservedSlots,
 		"projected_today": plan.Projected, "sent_today": plan.SentToday, "expected_remaining": plan.ExpectedRemaining,
 		"day": plan.Day, "computed_at": plan.ComputedAt, "bottleneck": plan.Bottleneck, "limits": plan.Limits,
 		"window": plan.Window, "leads": plan.Leads, "organization": plan.Organization, "mailbox_count": len(plan.Mailboxes),

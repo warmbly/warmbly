@@ -36,7 +36,7 @@ const OVERVIEW_REFRESH_MAX_WAIT_MS = 15_000
 // cache so list pages, detail panes, counters, and workflow states stay live.
 
 // A campaign's send plan: ['campaigns', id, 'send-plan'].
-const isSendPlanQuery: QueryMatch = (q) => q.queryKey[2] === 'send-plan'
+const isSendPlanQuery: QueryMatch = (q) => q.queryKey[2] === 'send-plan' || q.queryKey[1] === 'sender-capacity'
 
 export function useRealtimeEvents() {
   const { isConnected, subscribeToChannel } = useSocket()
@@ -394,7 +394,7 @@ export function useRealtimeEvents() {
         }
         queryClient.removeQueries({ queryKey: ['campaigns', campaignId] })
         queryClient.removeQueries({ queryKey: ['analytics', 'campaigns', campaignId] })
-        invalidate([['campaigns', 'list'], ['analytics'], ['contacts']])
+        invalidate([['campaigns', 'list'], ['campaigns', 'sender-capacity'], ['analytics'], ['contacts']])
         return
       }
 
@@ -434,6 +434,7 @@ export function useRealtimeEvents() {
         }
         campaignRefresh.add([
           ['campaigns', 'list'],
+          ['campaigns', 'sender-capacity'],
           ['analytics'],
         ])
         // A reply can open a CRM task or deal (reply intents, reply actions), which publish no event of their own.
