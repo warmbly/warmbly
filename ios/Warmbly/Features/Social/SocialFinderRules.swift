@@ -195,7 +195,8 @@ enum SocialFinderRules {
                 byKey[company.key] = CompanyGroup(id: company.key, name: company.name.isEmpty ? "Unnamed company" : company.name, hits: [], contacts: 0)
             }
             byKey[company.key]?.hits.append(hit)
-            byKey[company.key]?.contacts = max(byKey[company.key]?.contacts ?? 0, companyContacts(hit))
+            let seen = byKey[company.key]?.contacts ?? 0
+            byKey[company.key]?.contacts = max(seen, companyContacts(hit))
         }
         return order.compactMap { byKey[$0] } + (none.hits.isEmpty ? [] : [none])
     }

@@ -90,10 +90,10 @@ struct SocialConnectionView: View {
     private func continueButton(_ params: [String: String]) -> some View {
         let frozen = connectRequest
         let connecting = account.isEmpty
+        let retry = retry, api = env.api, session = env.session
         // The tap this button stands for: this request, against the kept connection as it is now.
         let tap = frozen.flatMap { retry.dispatch(Self.connectPath, body: $0) }
         let replays = tap?.replays == true, startsOver = tap?.startsOver == true
-        let retry = retry, api = env.api, session = env.session
         return WorkspaceButton(replays ? "Check the earlier connection" : startsOver ? "Start a new connection" : "Continue",
                                destructive: startsOver,
                                confirmation: startsOver

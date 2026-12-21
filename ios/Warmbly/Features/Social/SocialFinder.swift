@@ -1158,13 +1158,13 @@ private struct SocialImport: View {
     }
 
     @ViewBuilder private var importButton: some View {
+        let retry = retry, api = env.api, session = env.session, bound = bound, env = env
         // The tap the button stands for: this import, against the kept one as it is now.
         let tap = requestBody.flatMap { retry.dispatch(Self.path, body: $0) }
         let replays = tap?.replays == true, startsOver = tap?.startsOver == true
         if let banner = retry.banner {
             Text(banner).font(.footnote).foregroundStyle(WTheme.negative)
         }
-        let retry = retry, api = env.api, session = env.session, bound = bound, env = env
         WorkspaceButton(replays ? "Ask how the import ended" : startsOver ? "Start a new import" : "Import contacts",
                         symbol: "person.crop.circle.badge.plus", destructive: startsOver,
                         confirmation: replays
