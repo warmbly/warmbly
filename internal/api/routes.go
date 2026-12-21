@@ -1079,6 +1079,9 @@ func Run(
 				campaigns.POST("/:id/leads/:contactId/resume", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.ResumeCampaignLead)
 				// Reads many leads' effective holds at once; a POST only because the ids ride in the body.
 				campaigns.POST("/:id/leads/bulk/holds", m.RequireOrganization(), m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.BulkGetCampaignLeadHolds)
+				campaigns.POST("/:id/leads/:contactId/external-reply", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.MarkExternalReply)
+				campaigns.DELETE("/:id/leads/:contactId/external-reply/:replyId", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.UndoExternalReply)
+				campaigns.POST("/:id/leads/bulk/external-reply", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns|models.APIPermBulkCampaigns), h.BulkMarkExternalReplies)
 				campaigns.POST("/:id/leads/bulk/pause", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns|models.APIPermBulkCampaigns), h.BulkPauseCampaignLeads)
 				campaigns.POST("/:id/leads/bulk/resume", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns|models.APIPermBulkCampaigns), h.BulkResumeCampaignLeads)
 

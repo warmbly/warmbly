@@ -135,6 +135,8 @@ If a step is interrupted, Warmbly checks whether GraphKit already received it be
 
 A voice note is either a recording you upload, up to the channel's longest voice note, or a written script read in the account's own voice. A written script needs every account the campaign uses on that channel to have a voice set up in GraphKit; otherwise only recordings are offered.
 
+[Marking an external reply](./campaigns.mdx#mark-a-lead-as-replied) with follow-ups stopped also cancels queued social steps in the campaigns you chose. Undoing the reply does not recall a cancellation already sent to the provider.
+
 A queued step that has not run yet is cancelled when the contact replies (with **Stop on reply** on), unsubscribes, is suppressed or leaves the campaign, or when the campaign is paused or deleted; one that has not run within 3 days expires unsent. A step GraphKit passes over is written to the campaign's activity and the contact's **Social** tab with the reason: no post recent enough, not a connection yet, no skills to endorse, a person who cannot be reached, no consent basis, or a post already commented on.
 
 Social steps need every Warmbly backend on the release that added them or a later one. Rolling back past that release makes the older backends move contacts past social steps without running them.

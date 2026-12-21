@@ -76,6 +76,7 @@ import type { ContactCampaignProgress, LeadEngagement, LeadStatus } from "@/lib/
 import type { CampaignLeadCounts } from "@/lib/api/models/app/contacts/SearchContactsResult";
 import ContactsEditBulk from "./ContactsEditBulk";
 import PauseLeadDialog from "./PauseLeadDialog";
+import ExternalReplyButton from "./ExternalReplyButton";
 import { useResumeLead } from "@/lib/api/hooks/app/campaigns/useLeadHold";
 import { CC_RESUME_CONFIRM } from "@/lib/leadHold";
 import { selectionOf } from "@/lib/api/models/app/contacts/ContactSelection";
@@ -722,6 +723,7 @@ export default function ContactsTable({
     const canReenrol = heldOut > 0 && campaignWrite.allowed;
     const tableNode = (
         <ContactsTableBody
+            campaign={current_campaign}
             embedded={embedded}
             isLoading={contactsData.isPending}
             isError={contactsData.isError}
@@ -1011,6 +1013,7 @@ export default function ContactsTable({
                     onExclude={excludeFromSegment}
                     excluding={segmentMembers.isPending}
                     campaign={current_campaign}
+                    canMarkReply={campaignWrite.allowed}
                     onRemoveFromCampaign={() =>
                         confirm?.show(
                             `Remove ${selectionCount.toLocaleString()} lead${selectionCount === 1 ? "" : "s"} from this campaign? The contacts stay in your workspace.`,
@@ -1322,6 +1325,7 @@ export default function ContactsTable({
 }
 
 function ContactsTableBody({
+    campaign,
     embedded,
     isLoading,
     isError,
@@ -1353,6 +1357,7 @@ function ContactsTableBody({
     loadedCount,
     totalCount,
 }: {
+    campaign?: MiniCampaign;
     embedded?: boolean;
     isLoading: boolean;
     isError: boolean;
@@ -1531,7 +1536,7 @@ function ContactsTableBody({
                         {columns.map((col) => (
                             <Th key={col.id} col={col} sort={sort} onSort={onSort} />
                         ))}
-                        <th className="px-3 py-2 w-[76px]"></th>
+                        <th aria-label="Actions" className={campaign ? "w-16 sm:w-[112px]" : "w-[76px]"}></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -1590,11 +1595,21 @@ function ContactsTableBody({
                                         className={`px-3 overflow-hidden ${columnClass(col)} ${col.cellClassName ?? ""}`}
                                     >
                                         {col.cell({ c, lead, processed: !!processed, embedded: !!embedded })}
+                                        {campaign && col.id === "name" && lead?.external_reply && (
+                                            <div className="my-1 w-fit max-w-full" onClick={(event) => event.stopPropagation()}>
+                                                <ExternalReplyButton campaign={campaign} ids={[c.id]} name={name}
+                                                    reply={lead.external_reply} readOnly={!onPauseLead} />
+                                            </div>
+                                        )}
                                     </td>
                                 ))}
-                                <td className="px-3" onClick={(e) => e.stopPropagation()}>
-                                    {/* Touch-safe: always visible on mobile, hover-reveal on desktop. */}
-                                    <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                                <td className="px-1" onClick={(e) => e.stopPropagation()}>
+                                    <div className={`items-center justify-end gap-0.5 md:[&>button]:opacity-0 md:group-hover:[&>button]:opacity-100 md:focus-within:[&>button]:opacity-100 ${campaign ? "grid grid-cols-2 sm:flex" : "flex"}`}>
+                                        {campaign && onPauseLead && !lead?.external_reply && (
+                                            <div className="flex justify-center">
+                                                <ExternalReplyButton campaign={campaign} ids={[c.id]} name={name} compact />
+                                            </div>
+                                        )}
                                         {lead?.hold ? (
                                             onResumeLead &&
                                             canLiftHold(lead.hold.source) && (
@@ -1971,6 +1986,7 @@ function SelectionBar({
     onExclude,
     excluding,
     campaign,
+    canMarkReply,
     onRemoveFromCampaign,
     removing,
 }: {
@@ -1995,6 +2011,7 @@ function SelectionBar({
     onExclude: () => void;
     excluding: boolean;
     campaign?: MiniCampaign;
+    canMarkReply?: boolean;
     onRemoveFromCampaign?: () => void;
     removing?: boolean;
 }) {
@@ -2004,7 +2021,7 @@ function SelectionBar({
         // wrapper that grows with the table, so an absolutely positioned bar
         // parked itself at the bottom of the whole list: selecting rows
         // appeared to do nothing until you scrolled past every lead.
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center max-w-[calc(100vw-16px)] flex-wrap justify-center md:max-w-none md:flex-nowrap gap-1.5 rounded-md border border-slate-200 bg-white shadow-[0_6px_20px_-4px_rgba(15,23,42,0.12),0_2px_4px_rgba(15,23,42,0.04)] px-2 py-1.5">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center max-w-[calc(100vw-16px)] flex-wrap justify-center w-max gap-1.5 rounded-md border border-slate-200 bg-white shadow-[0_6px_20px_-4px_rgba(15,23,42,0.12),0_2px_4px_rgba(15,23,42,0.04)] px-2 py-1.5">
             <div className="inline-flex items-center gap-1.5 px-2 h-7 rounded bg-sky-50 text-sky-700 text-[12px] font-medium">
                 <CheckIcon className="w-3 h-3" />
                 <span>{count.toLocaleString()} selected</span>
@@ -2073,6 +2090,14 @@ function SelectionBar({
             >
                 Edit
             </button>
+            {campaign && canMarkReply && (
+                selection.all || count > 500 ? (
+                    <span className="text-[11px] text-slate-500">Select up to 500 individual leads to mark replies</span>
+                ) : (
+                    <ExternalReplyButton campaign={campaign} ids={selection.contacts}
+                        name={count === 1 ? "1 selected lead" : `${count} selected leads`} onDone={onClear} />
+                )
+            )}
             <AddToSegmentMenu selection={selection} count={count} onDone={onClear} />
             {segment && (
                 <button

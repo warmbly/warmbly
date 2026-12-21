@@ -467,6 +467,9 @@ Campaigns, steps and activity logs are scoped to the selected organization for s
 | PUT | `/campaigns/:id/placement-monitor` | `SEND_CAMPAIGNS` |
 | DELETE | `/campaigns/:id/placement-monitor` | `SEND_CAMPAIGNS` |
 | GET | `/campaigns/:id/leads/:contactId/hold` | `READ_CAMPAIGNS` |
+| POST | `/campaigns/:id/leads/:contactId/external-reply` | `WRITE_CAMPAIGNS` |
+| POST | `/campaigns/:id/leads/bulk/external-reply` | `WRITE_CAMPAIGNS` + `BULK_CAMPAIGNS` |
+| DELETE | `/campaigns/:id/leads/:contactId/external-reply/:replyId` | `WRITE_CAMPAIGNS` |
 | POST | `/campaigns/:id/leads/:contactId/pause` | `WRITE_CAMPAIGNS` |
 | POST | `/campaigns/:id/leads/:contactId/resume` | `WRITE_CAMPAIGNS` |
 | POST | `/campaigns/:id/leads/bulk/holds` | `READ_CAMPAIGNS` (read only) |
