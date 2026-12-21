@@ -1,6 +1,5 @@
 // A workspace runs one CRM: Warmbly's own, or a connected one (HubSpot,
-// Pipedrive, or the diagnostic-only Twenty connection). Twenty is represented
-// on the wire but is not an active write-through CRM in the current dashboard.
+// Pipedrive, or Twenty).
 
 export type CRMProviderName = "native" | "hubspot" | "pipedrive" | "twenty";
 

@@ -156,7 +156,7 @@ const FIELDS_BY_PROVIDER: Record<string, FieldDef[]> = {
 
 // What to do right after connecting, said in one line.
 const NEXT_STEP: Record<string, string> = {
-    twenty: "Review the verified workspace and People sync boundary. Other Twenty CRM objects remain unavailable.",
+    twenty: "Finish the CRM setup: People sync, field mapping, and rules.",
     slack: "Mention @Warmbly in any channel or message it to ask about your outreach. Pick where notifications and inbox replies go in setup.",
     hubspot: "Finish the CRM setup: what syncs, and in which direction.",
     pipedrive: "Finish the CRM setup: what syncs, and in which direction.",

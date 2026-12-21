@@ -291,8 +291,8 @@ export default function ConnectionDetail({
                             >
                                 <HomeLinkBody
                                     icon={<ProviderGlyph provider="twenty" name="Twenty" size={7} />}
-                                    title="Twenty People sync"
-                                    body="Review the verified workspace, People sync health, and the objects that remain unavailable."
+                                    title="Twenty CRM"
+                                    body="Use Twenty as your CRM, People sync, field mapping, rules and sync health."
                                 />
                             </Link>
                         </div>

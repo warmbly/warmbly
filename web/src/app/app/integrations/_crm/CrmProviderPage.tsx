@@ -1,4 +1,4 @@
-// A connected CRM's home (HubSpot or Pipedrive). Not connected: what its mode
+// A connected CRM's home (HubSpot, Pipedrive or Twenty). Not connected: what its mode
 // does and a Connect button. Connected but not the CRM yet (or setup
 // unfinished): the setup wizard. Its mode: health and every setting, editable.
 

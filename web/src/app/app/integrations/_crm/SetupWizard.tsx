@@ -1,4 +1,4 @@
-// CRM setup (HubSpot or Pipedrive): five short steps, each pre-filled with a
+// CRM setup (HubSpot, Pipedrive or Twenty): five short steps, each pre-filled with a
 // sensible default so "Looks good" all the way through is a complete setup. The
 // switch happens at the end of step one, because the remaining steps need the
 // CRM's own users, stages and properties; every step after it saves as you go.
@@ -88,7 +88,9 @@ function steps(crm: CrmInfo): { key: StepKey; label: string; title: string; desc
             title: `What shows up in ${crm.name}`,
             description: pd
                 ? "Choose which Warmbly events are logged as activities on the Pipedrive person."
-                : "Choose which Warmbly events are logged on the HubSpot contact timeline.",
+                : crm.id === "twenty"
+                    ? "Twenty keeps email and calendar activity natively; choose how Warmbly mirrors People and CRM records."
+                    : "Choose which Warmbly events are logged on the HubSpot contact timeline.",
         },
         {
             key: "rules",
@@ -115,7 +117,7 @@ const CHANGES: Record<ExternalCrm, string[]> = {
         "People can be imported straight from saved Pipedrive filters.",
     ],
     twenty: [
-        "People sync uses GET-first reconciliation, exact primary-email matching, and resumable paged pulls.",
+        "People, Companies, Opportunities, Tasks and Notes sync via HMAC webhooks and resumable 5-minute pulls.",
         "Email and calendar activity remain owned by Twenty's native integrations.",
         "Explicit People pushes and the twenty.upsert_person automation action update only changed mapped fields.",
         "A blocked or disconnected target refuses writes instead of falling back to Warmbly's native CRM.",

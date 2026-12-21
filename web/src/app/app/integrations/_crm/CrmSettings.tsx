@@ -1,4 +1,4 @@
-// HubSpot or Pipedrive mode, after setup: health, the same choices as the
+// HubSpot, Pipedrive or Twenty mode, after setup: health, the same choices as the
 // wizard as cards that save on their own, and the way back to Warmbly's own CRM.
 
 import React from "react";
