@@ -6,6 +6,7 @@
 // own mailboxes are never added as recipients.
 
 import type UniboxEmail from "@/lib/api/models/app/unibox/UniboxEmail";
+import type Inbox from "@/lib/api/models/app/emails/Inbox";
 import type { UniboxEmailDetail } from "@/lib/api/models/app/unibox/UniboxEmail";
 import { bareEmail } from "@/lib/helper/emailAddress";
 import type { ReplyMode } from "./replyDraft";
@@ -13,6 +14,16 @@ import type { ReplyMode } from "./replyDraft";
 export interface ReplyRecipients {
     to: string[];
     cc: string[];
+}
+
+export function mailboxAddresses(accounts: readonly Pick<Inbox, "email" | "send_as_email">[]): Set<string> {
+    const addresses = new Set<string>();
+    for (const account of accounts) {
+        for (const address of [account.email, account.send_as_email]) {
+            if (address?.trim()) addresses.add(address.trim().toLowerCase());
+        }
+    }
+    return addresses;
 }
 
 function addresses(list: readonly string[] | undefined): string[] {

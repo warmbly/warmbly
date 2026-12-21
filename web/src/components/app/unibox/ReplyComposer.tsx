@@ -91,7 +91,7 @@ import {
 } from "@/lib/unibox/replyDraft";
 
 import { useReplyDraft } from "@/lib/unibox/useReplyDraft";
-import { replyRecipients } from "@/lib/unibox/replyRecipients";
+import { mailboxAddresses, replyRecipients } from "@/lib/unibox/replyRecipients";
 import { summarizeAddresses } from "@/lib/unibox/messageDetails";
 import useUniboxEmail from "@/lib/api/hooks/app/unibox/useUniboxEmail";
 import { answerAddress, replyInboxSender } from "@/lib/unibox/replyInbox";
@@ -194,10 +194,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const initialSubject = replySubject(replyTo, mode);
     // Addressed from the full envelope (Reply-To, Cc), which is usually cached
     // because the thread opened the message; until it loads, From stands in.
-    const ownAddresses = React.useMemo(
-        () => new Set(accounts.map((a) => a.email?.toLowerCase()).filter((a): a is string => !!a)),
-        [accounts],
-    );
+    const ownAddresses = React.useMemo(() => mailboxAddresses(accounts), [accounts]);
     const replyDetail = useUniboxEmail(replyTo.id, isReply);
     const addressed = replyRecipients(replyTo, replyDetail.data, mode, ownAddresses);
     const addressedKey = JSON.stringify(addressed);
@@ -239,6 +236,11 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const [showBcc, setShowBcc] = React.useState((restored?.bcc.length ?? 0) > 0);
     // A reply quotes the message it answers, like every mail client, unless switched off.
     const [quoteOn, setQuoteOn] = React.useState(!restored?.quote_off);
+    const wantHistory = isReply && quoteOn && !replyDetail.data?.body_truncated &&
+        (!!replyTo.reply_parent_id || !!replyDetail.data?.in_reply_to?.some((id) => id.trim()));
+    const historyDetail = useUniboxEmail(replyTo.id, wantHistory, true);
+    const loadingHistory = wantHistory && (historyDetail.isPending || historyDetail.isFetching);
+    const history = wantHistory && !historyDetail.isError ? historyDetail.data?.reply_history : undefined;
     // The mailbox holding the message is the default sender, unless it is a
     // shared reply inbox: then the mailbox that emailed them answers, so they
     // keep hearing from one address. Picking another is a per-draft override.
@@ -260,6 +262,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const [chosenSender, chooseSender] = React.useState<string | null>(() => resolveSender(restored?.email_account_id));
     const accountId = chosenSender ?? defaultAccountId;
     const [isSending, setIsSending] = React.useState(false);
+    const sending = React.useRef(false);
     // Recipients still equal to a guess made without the envelope stay marked, so a restored draft re-addresses them.
     const guessedRecipients =
         isReply && autoAddressed.current !== null && !replyDetail.data && JSON.stringify({ to, cc }) === addressedKey;
@@ -427,6 +430,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const canSend =
         hasContent &&
         !awaitingEnvelope &&
+        !loadingHistory &&
         !envelopeFailed &&
         !htmlTooLong &&
         to.length > 0 &&
@@ -437,10 +441,14 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
 
     const send = async (scheduledAt?: Date) => {
         // One reply at a time: the fields stay editable, but another submission waits for this one.
-        if (isSending) return;
+        if (sending.current) return;
         if (!canSend) {
             if (awaitingEnvelope) {
                 toast.error("Still loading who the message went to");
+                return;
+            }
+            if (loadingHistory) {
+                toast.error("Still loading the quoted history");
                 return;
             }
             if (envelopeFailed) {
@@ -481,6 +489,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
             campaigns: tickedCampaigns(followUps.targets.campaigns, followUpSkip),
         };
         draft.flush();
+        sending.current = true;
         setIsSending(true);
         const sentSubject = subject.trim() || (mode === "forward" ? "Fwd:" : "Re:");
         try {
@@ -492,8 +501,10 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                 subject: sentSubject,
                 ...parts,
                 thread_id: isReply ? threadId : undefined,
+                in_reply_to: isReply && replyTo.message_id ? [replyTo.message_id] : undefined,
                 forward_message_id: mode === "forward" ? replyTo.id : undefined,
-                quote_message_id: isReply && quoteOn ? replyTo.id : undefined,
+                quote_message_id: isReply && quoteOn && !replyDetail.data?.body_truncated ? replyTo.id : undefined,
+                quote_history_ids: history?.messages.length ? history.messages.map((m) => m.id) : undefined,
                 ...(scheduledAt
                     ? {
                           send_mode: "scheduled" as const,
@@ -548,6 +559,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
         } catch (err) {
             toast.error(errorMessage(err, mode === "forward" ? "Failed to forward" : "Failed to send reply"));
         } finally {
+            sending.current = false;
             setIsSending(false);
         }
     };
@@ -882,7 +894,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                     id="reply-body"
                     state={bodyState}
                     onSend={() => {
-                        if (canSend || awaitingEnvelope || envelopeFailed) handleInstant();
+                        if (canSend || awaitingEnvelope || loadingHistory || envelopeFailed) handleInstant();
                     }}
                     onEscape={closeKeepingDraft}
                     className="px-4 py-2.5"
@@ -901,7 +913,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                 onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                         e.preventDefault();
-                        if (canSend || awaitingEnvelope || envelopeFailed) handleInstant();
+                        if (canSend || awaitingEnvelope || loadingHistory || envelopeFailed) handleInstant();
                     } else if (e.key === "Escape") {
                         e.preventDefault();
                         e.stopPropagation();
@@ -996,6 +1008,11 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
             {isReply && (
                 <QuotedMessage
                     email={replyTo}
+                    detail={replyDetail}
+                    history={history}
+                    loadingHistory={loadingHistory}
+                    historyUnavailable={wantHistory && !loadingHistory && !history}
+                    retryHistory={() => void historyDetail.refetch()}
                     included={quoteOn}
                     onIncludedChange={setQuoteOn}
                     timeZone={mailbox?.timezone || orgTimezone || "UTC"}
@@ -1011,10 +1028,10 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                     type="button"
                     onClick={handleInstant}
                     disabled={!canSend}
-                    title={awaitingEnvelope ? "Loading who the message went to" : envelopeFailed ? "Couldn't load who the message went to" : undefined}
+                    title={awaitingEnvelope ? "Loading who the message went to" : loadingHistory ? "Loading the quoted history" : envelopeFailed ? "Couldn't load who the message went to" : undefined}
                     className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                    {isSending || awaitingEnvelope ? (
+                    {isSending || awaitingEnvelope || loadingHistory ? (
                         <Loader2Icon className="w-3 h-3 animate-spin" />
                     ) : (
                         <SendIcon className="w-3 h-3" />

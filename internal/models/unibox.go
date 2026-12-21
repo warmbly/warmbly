@@ -49,6 +49,21 @@ type EmailMessage struct { // used for sending to the user
 	// BodyPlain holds only the preview snippet. Clients show a notice instead
 	// of presenting a partial message as the whole thing.
 	BodyTruncated bool `json:"body_truncated"`
+	// ReplyHistory is present only when requested by a reply composer.
+	ReplyHistory *ReplyHistory `json:"reply_history,omitempty"`
+}
+
+// ReplyHistory carries only the additional messages missing from the selected body, newest first.
+type ReplyHistory struct {
+	Messages []ReplyHistoryMessage `json:"messages"`
+	Notice   string                `json:"notice,omitempty"`
+}
+
+type ReplyHistoryMessage struct {
+	ID        uuid.UUID `json:"id"`
+	From      string    `json:"from"`
+	Date      time.Time `json:"date"`
+	BodyPlain string    `json:"body_plain"`
 }
 
 // ForwardedMessage is a stored message as a forward carries it: the envelope
@@ -58,10 +73,11 @@ type ForwardedMessage struct {
 	EmailID uuid.UUID
 	// ThreadID is the Unibox conversation the message is in, where the forward
 	// is filed once sent.
-	ThreadID string
-	From     []string
-	To       []string
-	CC       []string
+	ThreadID  string
+	InReplyTo []string
+	From      []string
+	To        []string
+	CC        []string
 	// BCC is the original's Bcc where the mailbox recorded it (its Sent copy); never shown in a forward.
 	BCC     []string
 	Subject string
@@ -218,6 +234,12 @@ type EmailMessageStoreDataPreview struct {
 	// message replies to, when that is not the mailbox holding it: a reply
 	// that landed in a shared reply inbox. Thread reads only.
 	AnswersMailboxID *uuid.UUID `json:"answers_mailbox_id,omitempty"`
+
+	// Thread reads provide the wire ID and the directly linked earlier message in this mailbox.
+	MessageID     string     `json:"message_id,omitempty"`
+	ReplyParentID *uuid.UUID `json:"reply_parent_id,omitempty"`
+	// Drafts and forwards filed into a conversation are not part of its reply chain.
+	ExcludeFromReply bool `json:"exclude_from_reply,omitempty"`
 
 	// CampaignID is the campaign a send in this conversation belongs to. List reads only.
 	CampaignID *uuid.UUID `json:"campaign_id,omitempty"`

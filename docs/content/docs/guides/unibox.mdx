@@ -185,7 +185,9 @@ Participant substring matching starts once the query contains at least three con
 
 It searches the scope you are in. When that finds nothing, the empty state offers **Search all mail**, which widens to every folder and keeps what you typed. Changing view yourself clears the box, so a query typed for one scope never silently filters the next.
 
-Open **Filters** next to the title to narrow the list by read state, date, sender, labels, mailboxes or a mailbox tag. **Unread** includes a conversation if any matching message is unread. **Read** shows conversations where every matching message has been read. A view that already fixes one of these, such as Unread or a single mailbox, hides that control.
+Open **Filters** next to the title to narrow the list by read state, date, sender, campaign, labels, mailboxes or a mailbox tag. **Unread** includes a conversation if any matching message is unread. **Read** shows conversations where every matching message has been read. A view that already fixes one of these, such as Unread or a single mailbox, hides that control.
+
+With **View campaigns**, a campaign name appears beside the sender when Warmbly can match the conversation to a campaign send. Open **Filters → Campaign**, search by name and choose one campaign to see its conversations in this view. You can combine it with search and other filters. Remove the campaign chip or choose **All campaigns** to clear just that filter. If a conversation belongs to several campaigns, the row shows the latest match or the campaign you selected.
 
 Choose **Today**, **7d**, **30d** or **Custom**. In a custom range, pick **From**, **Until** or both. The range includes both days in your local time zone. Once you set one end, the calendar disables dates that would put the end before the start.
 
@@ -211,7 +213,7 @@ The list loads more conversations as you reach the end of it, and it keeps its p
 
 Picking another folder or view closes the open conversation, since it may not be in the new list. To close it yourself, use the **X** at the right of the conversation header on a wide screen, the back link above it on a phone (it names the list you came from), or `Escape`.
 
-Threading applies on both sides. A reply carries an `In-Reply-To` header naming the last message in the conversation, which is what nests it for the recipient. From a Gmail mailbox that holds the conversation it also carries Gmail's thread id, which nests it in your own mailbox. The recipient's mail client only ever sees the header: a thread id means nothing outside the mailbox that issued it, so a reply sent [from another mailbox](#choosing-the-sending-mailbox) goes without one.
+Threading applies on both sides. A reply carries an `In-Reply-To` header naming the message you chose to answer when it has a valid Message-ID, which is what nests it for the recipient. From a Gmail mailbox that holds the conversation it also carries Gmail's thread id, which nests it in your own mailbox. The recipient's mail client only ever sees the header: a thread id means nothing outside the mailbox that issued it, so a reply sent [from another mailbox](#choosing-the-sending-mailbox) goes without one.
 
 <Callout type="info" title="Keyboard navigation">
 `j` / `k` move between rows, `Enter` opens, `Esc` closes, `/` focuses search, `c` labels. Press `?` for the full list.
@@ -337,7 +339,13 @@ Reply, reply all, forward, or hover any single message to answer it specifically
 
 ### Quoting the message you answer
 
-A reply quotes the message you are answering, the way Gmail and Outlook do: the recipient gets your reply, then the sending mailbox's signature (when signature sync is on), then an `On <date> <sender> wrote:` line with the original message underneath, including whatever earlier conversation it quoted. The quote is added when you send, so the reply box holds only what you write. As in Gmail, it is folded behind **•••** under your reply: click it to read the quote, and the **×** beside the `wrote:` line removes it so the reply goes out on its own (**Include the original message** puts it back). The choice is kept with the draft and with a reply you bring back through undo. Links in the quote are never tracked, and quoting one of your own tracked sends puts its links back to their real destinations. When only a preview of the original is stored, the reply goes out without a quote, and the preview under **•••** says so. In the conversation, a sent reply's quote folds behind **Show quoted text** like any other message's.
+Everyone on your reply, including someone you just added to Cc, receives your note, your sending mailbox’s signature if enabled, and a quote of the message you chose. Open **•••** below the editor to review the quote. The **×** beside the sender removes the whole quote. **Include the original message** puts it back. Drafts and Undo remember that choice.
+
+If the message already quotes the exchange, Warmbly keeps it. Otherwise Warmbly follows direct replies back through the same mailbox and conversation. It can add up to 11 earlier messages and 48 KB of text. Later messages, other branches, drafts and forwards filed in the conversation stay out. Each added message includes its sender, date and text. Attachments and Bcc headers stay out.
+
+The composer tells you when it can include only part of the history. If a body couldn’t load, choose **Retry**. If only a preview of the selected message is stored, the reply goes out without a quote.
+
+Warmbly adds the quote when you send, keeping it separate from the text you write. Quoted links stay out of click tracking. When you quote a tracked send, Warmbly restores the original link destinations. In the conversation, **Show quoted text** expands a sent reply’s quote.
 
 ### Who a reply goes to
 

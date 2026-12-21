@@ -760,6 +760,8 @@ For signed-in users, `PUT /auth/me/send-preferences` accepts `draft_on_empty_rep
 
 `PATCH /unibox/seen` takes the same two forms: `email_ids` for individual messages, `thread_ids` for whole conversations. `folder` sweeps one folder instead and cannot be combined with either. Unread by conversation marks only its newest received message (preferring one outside spam and trash), or its newest sent copy if it has no received message; otherwise sent copies stay read. Drafts are never marked unread. Explicit `email_ids` and `folder` sweeps never mark sent or draft copies unread.
 
+`GET /unibox?campaign_id=…` filters conversations by campaign within the caller’s campaign grants. `GET /unibox/thread` returns message previews with reply headers and direct parent links when available. Preview the additional messages with `GET /unibox/:id?reply_history=true` and pass their IDs as `quote_history_ids` to `POST /unibox/reply`. The same inbox read permission and mailbox grants apply to the entire chain. See [Unified inbox](./reference/unibox.mdx#quoting-the-message-you-answer).
+
 `GET /unibox` lists every working folder by default. Spam, trash and archive stay out, so a conversation you file leaves every view rather than only the Inbox folder; pass `include_archived=true` for the All mail behaviour, or `folder=archive` to read the folder itself.
 
 `POST /unibox/snooze` accepts `thread_id` for one conversation or `thread_ids` for up to 500. The single form answers with the snooze row, as before; the bulk form answers with `data`. `DELETE /unibox/snooze?thread_id=` accepts a comma-separated list.

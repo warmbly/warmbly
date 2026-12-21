@@ -32,7 +32,8 @@ export default function useUniboxSearch(params: UniboxSearchParams, scopeKey: st
         ...uniboxSearchQuery(params, scopeKey),
         // Keep filter results during loading only within the same view.
         placeholderData: (previousData, previousQuery) =>
-            previousQuery?.queryKey[3] === scopeKey ? previousData : undefined,
+            previousQuery?.queryKey[3] === scopeKey && previousQuery.queryKey[2].campaignId === params.campaignId
+                ? previousData : undefined,
         enabled,
     });
 

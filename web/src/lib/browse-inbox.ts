@@ -19,6 +19,7 @@ const filtersSchema = z.object({
   categoryIds: idsSchema.optional(),
   accountIds: idsSchema.optional(),
   tagId: z.string().min(1).optional(),
+  campaignId: z.guid().optional(),
 }).strict();
 
 export const inboxListSchema = z.object({
@@ -47,6 +48,7 @@ export function composeInboxParams(base: UniboxSearchParams, filters: InboxFilte
     next.until = filters.until;
   }
   if (!base.categoryIds) next.categoryIds = filters.categoryIds;
+  if (!base.campaignId) next.campaignId = filters.campaignId;
   // A tag is resolved by the server, so membership changes need no client recompose.
   if (!base.accountIds && !base.tagId) {
     next.tagId = filters.tagId;
@@ -67,6 +69,7 @@ export function inboxUserOverrides(params: UniboxSearchParams, base: UniboxSearc
     }
   }
   if (!base.categoryIds && params.categoryIds?.length) filters.categoryIds = params.categoryIds;
+  if (!base.campaignId && params.campaignId) filters.campaignId = params.campaignId;
   if (!base.accountIds && !base.tagId) {
     if (params.tagId) filters.tagId = params.tagId;
     else if (params.accountIds?.length) filters.accountIds = params.accountIds;

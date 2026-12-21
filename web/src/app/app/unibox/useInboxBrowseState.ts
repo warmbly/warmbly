@@ -3,13 +3,16 @@ import useBrowseState from "@/hooks/useBrowseState";
 import { composeInboxParams, inboxListSchema, inboxUserOverrides, type InboxListState } from "@/lib/browse-inbox";
 import type { UniboxSearchParams } from "@/lib/api/models/app/unibox/UniboxSearch";
 
-export default function useInboxBrowseState(scope: string, base: UniboxSearchParams) {
+export default function useInboxBrowseState(scope: string, base: UniboxSearchParams, canViewCampaigns = true) {
   const [saved, setSaved] = useBrowseState<InboxListState>("unibox.list.browsing", () => ({ scope, search: "", sortBy: "newest", filters: {} }), inboxListSchema);
   const keepSearch = useRef(false);
   let current = saved;
   if (saved.scope !== scope) {
     current = { scope, search: keepSearch.current ? saved.search : "", sortBy: saved.sortBy, filters: {} };
     keepSearch.current = false;
+    setSaved(current);
+  } else if (!canViewCampaigns && saved.filters.campaignId) {
+    current = { ...saved, filters: { ...saved.filters, campaignId: undefined } };
     setSaved(current);
   }
   const baseParams = { ...base, sortBy: current.sortBy };

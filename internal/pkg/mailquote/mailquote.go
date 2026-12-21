@@ -61,22 +61,59 @@ func Plain(attribution, body string) string {
 	return strings.TrimRight(p.String(), "\n")
 }
 
-// Reply renders a quoted message as both parts: sanitized HTML in Gmail's blockquote, and "> " text.
-func Reply(attribution, bodyHTML, bodyPlain string) (htmlBody, plain string) {
-	bodyPlain = strings.TrimSpace(bodyPlain)
-	if bodyPlain == "" {
-		bodyPlain = mailhtml.ToPlainText(bodyHTML)
+var (
+	plainQuoteMarker = regexp.MustCompile(`(?im)^[ \t]*(?:>|On .{1,500} wrote:|[-_]{2,}\s*(?:Original Message|Forwarded message)\s*[-_]{2,}|From: .+\r?\nSent: )`)
+	htmlQuoteMarker  = regexp.MustCompile(`(?i)(?:class=["']?[^"'<>]*\b(?:gmail_quote|gmail_quote_container|yahoo_quoted|moz-cite-prefix)\b|<blockquote\b[^>]*\btype=["']?cite\b|id=["']?(?:divRplyFwdMsg|appendonsend)\b)`)
+)
+
+// HistoryText keeps a quote carried only by the HTML part when rendering plain text.
+func HistoryText(plain, bodyHTML string) (string, bool) {
+	plain = strings.TrimSpace(plain)
+	if plainQuoteMarker.MatchString(plain) {
+		return plain, true
 	}
+	quoted := htmlQuoteMarker.MatchString(bodyHTML)
+	if plain == "" || quoted {
+		if rendered := mailhtml.ToPlainText(bodyHTML); rendered != "" {
+			return rendered, quoted || plainQuoteMarker.MatchString(rendered)
+		}
+	}
+	return plain, false
+}
+
+// Parent is the text of an earlier message missing from the quoted body.
+type Parent struct {
+	Attribution string
+	BodyPlain   string
+}
+
+// Reply nests any missing parents under the selected message, nearest parent first.
+func Reply(attribution, bodyHTML, bodyPlain string, parents ...Parent) (htmlBody, plain string) {
+	bodyPlain, _ = HistoryText(bodyPlain, bodyHTML)
 	// Inlined before sanitizing, which drops <style>, so the original keeps its look.
 	quotedHTML := bodyTag.ReplaceAllString(mailhtml.Sanitize(mailhtml.InlineCSS(bodyHTML)), "<${1}div")
 	if strings.TrimSpace(quotedHTML) == "" {
 		quotedHTML = mailhtml.FromText(bodyPlain)
 	}
+	if len(parents) > 0 {
+		var nestedHTML, nestedPlain string
+		for i := len(parents) - 1; i >= 0; i-- {
+			parent := parents[i]
+			nestedHTML = block(parent.Attribution, mailhtml.FromText(parent.BodyPlain)+nestedHTML)
+			nestedPlain = Plain(parent.Attribution, parent.BodyPlain+"\n\n"+nestedPlain)
+		}
+		quotedHTML += nestedHTML
+		bodyPlain += "\n\n" + nestedPlain
+	}
+	return block(attribution, quotedHTML), Plain(attribution, bodyPlain)
+}
+
+func block(attribution, quotedHTML string) string {
 	var h strings.Builder
 	h.WriteString(`<div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">`)
 	h.WriteString(html.EscapeString(attribution) + "<br></div>")
 	h.WriteString(`<blockquote class="gmail_quote" style="` + blockStyle + `">` + quotedHTML + "</blockquote></div>")
-	return h.String(), Plain(attribution, bodyPlain)
+	return h.String()
 }
 
 // clickTicket matches a click ticket on any host; the destination callback decides whether the host is Warmbly's.

@@ -19,6 +19,10 @@ export default interface UniboxEmail {
   labels?: { id: string; title: string; color: string }[];
   /** Thread reads: the workspace mailbox that sent the email this one replies to, when another mailbox holds it. */
   answers_mailbox_id?: string;
+  /** Thread reads only. The wire ID is distinct from the stored message UUID. */
+  message_id?: string;
+  reply_parent_id?: string;
+  exclude_from_reply?: boolean;
 }
 
 /**
@@ -54,4 +58,8 @@ export interface UniboxEmailDetail {
   body_plain: string;
   /** True when the stored body could not be read and body_plain is only the preview. */
   body_truncated?: boolean;
+  reply_history?: {
+    messages: { id: string; from: string; date: Date; body_plain: string }[];
+    notice?: "unavailable" | "limited" | "unlinked";
+  };
 }

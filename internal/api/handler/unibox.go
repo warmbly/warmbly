@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/emailsend"
+	"github.com/warmbly/warmbly/internal/app/unibox"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
@@ -321,6 +323,10 @@ func (h *Handler) getUniboxIncoming(c *gin.Context, waiting string) {
 	}
 	params.EmailAccountIDs = scoped
 	params.AllowedMailboxes = restrictedMailboxes(c)
+	if params.CampaignID != nil && !middleware.CampaignAllowed(c, *params.CampaignID) {
+		errx.Handle(c, unibox.ErrSearchCampaignNotFound)
+		return
+	}
 
 	resp, xerr := h.UniboxService.Search(c.Request.Context(), *orgID, params)
 	if xerr != nil {
@@ -328,6 +334,11 @@ func (h *Handler) getUniboxIncoming(c *gin.Context, waiting string) {
 		return
 	}
 
+	for i := range resp.Data {
+		if id := resp.Data[i].CampaignID; id != nil && !middleware.CampaignAllowed(c, *id) {
+			resp.Data[i].CampaignID = nil
+		}
+	}
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -365,15 +376,22 @@ func (h *Handler) GetUniboxEmail(c *gin.Context) {
 		return
 	}
 
-	// A restricted member reads the inbox without changing its shared read state.
+	// Reply previews and restricted reads leave the shared read state alone.
 	get := h.UniboxService.GetByID
-	if middleware.IsScopeRestricted(c) {
+	history := c.Query("reply_history") == "true"
+	if history || middleware.IsScopeRestricted(c) {
 		get = h.UniboxService.Peek
 	}
 	resp, xerr := get(c.Request.Context(), *orgID, mid)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
+	}
+	if history && !resp.BodyTruncated {
+		resp.ReplyHistory = h.UniboxService.ReplyHistory(c.Request.Context(), *orgID, mid, &models.ForwardedMessage{
+			EmailID: resp.EmailID, ThreadID: resp.ThreadID, InReplyTo: resp.InReplyTo,
+			BodyPlain: resp.BodyPlain, BodyHTML: resp.BodyHTML,
+		})
 	}
 
 	c.JSON(http.StatusOK, resp)
@@ -658,6 +676,8 @@ type UniboxReplyRequest struct {
 	// QuoteMessageID quotes that stored message under the body and signature,
 	// the way mail clients do. Ignored on a forward.
 	QuoteMessageID string `json:"quote_message_id"`
+	// The ordered parent ids the sender reviewed, excluding QuoteMessageID.
+	QuoteHistoryIDs []uuid.UUID `json:"quote_history_ids"`
 }
 
 // UniboxReply schedules a reply or forward email from Unibox.
@@ -730,6 +750,11 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 	}
 
 	var quote *models.ForwardedMessage
+	var history []models.ReplyHistoryMessage
+	if forward == nil && len(req.QuoteHistoryIDs) > 0 && (req.QuoteMessageID == "" || len(req.QuoteHistoryIDs) > unibox.MaxReplyParents) {
+		errx.Handle(c, errx.New(errx.BadRequest, "quote_history_ids requires a quoted message and up to 11 parents"))
+		return
+	}
 	if req.QuoteMessageID != "" && forward == nil {
 		// Quoting discloses the message too, so it is checked like a forward.
 		if xerr := h.hasAccess(c, models.PermAccessUnibox, models.APIPermReadUnibox); xerr != nil {
@@ -754,13 +779,20 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 		if complete {
 			quote = src
 		}
+		if len(req.QuoteHistoryIDs) > 0 {
+			if complete && src.ThreadID != "" && src.ThreadID == req.ThreadID {
+				history = h.UniboxService.ReplyHistory(c.Request.Context(), *orgID, quoteID, src).Messages
+			}
+			if !slices.EqualFunc(history, req.QuoteHistoryIDs, func(entry models.ReplyHistoryMessage, id uuid.UUID) bool {
+				return entry.ID == id
+			}) {
+				errx.Handle(c, errx.New(errx.BadRequest, "quoted history changed, reopen the reply to review it"))
+				return
+			}
+		}
 	}
 
-	// The composer only knows the provider thread id, but a thread id is
-	// meaningless outside the sending mailbox: the recipient's client threads
-	// on In-Reply-To/References. Resolve the parent Message-ID here so a reply
-	// nests for them too, without needing a client change. A forward answers
-	// nobody: it is filed into the forwarded message's conversation instead.
+	// Clients without an explicit parent still thread on the latest message.
 	inReplyTo := req.InReplyTo
 	if len(inReplyTo) == 0 && req.ThreadID != "" && forward == nil {
 		if parentMessageID, xerr := h.UniboxService.LatestMessageIDInThread(c.Request.Context(), *orgID, req.ThreadID); xerr == nil && mailhdr.ValidMessageID(parentMessageID) {
@@ -769,18 +801,19 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 	}
 
 	sendReq := &emailsend.SendEmailRequest{
-		To:          req.To,
-		CC:          req.CC,
-		BCC:         req.BCC,
-		Subject:     req.Subject,
-		BodyHTML:    req.BodyHTML,
-		BodyPlain:   req.BodyPlain,
-		InReplyTo:   inReplyTo,
-		ThreadID:    req.ThreadID,
-		SendMode:    req.SendMode,
-		ScheduledAt: req.ScheduledAt,
-		Forward:     forward,
-		Quote:       quote,
+		To:           req.To,
+		CC:           req.CC,
+		BCC:          req.BCC,
+		Subject:      req.Subject,
+		BodyHTML:     req.BodyHTML,
+		BodyPlain:    req.BodyPlain,
+		InReplyTo:    inReplyTo,
+		ThreadID:     req.ThreadID,
+		SendMode:     req.SendMode,
+		ScheduledAt:  req.ScheduledAt,
+		Forward:      forward,
+		Quote:        quote,
+		QuoteHistory: history,
 	}
 	if sendReq.SendMode == "" {
 		sendReq.SendMode = "instant"

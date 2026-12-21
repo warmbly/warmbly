@@ -32,7 +32,7 @@ import {
 import { MessageBubble } from "./MessageBubble";
 import { ReplyComposer, type ReplyMode, type ReplySeed } from "./ReplyComposer";
 import { loadReplyDraft, replyDraftKey } from "@/lib/unibox/replyDraft";
-import { canReplyAll } from "@/lib/unibox/replyRecipients";
+import { canReplyAll, mailboxAddresses } from "@/lib/unibox/replyRecipients";
 import useUniboxEmail from "@/lib/api/hooks/app/unibox/useUniboxEmail";
 import { useOutboxStore } from "@/hooks/useOutboxStore";
 import AgentDraftCard from "./AgentDraftCard";
@@ -92,6 +92,9 @@ function toUniboxEmail(m: UniboxThreadMessage): UniboxEmail {
     thread_id: m.thread_id,
     account_id: m.email_id,
     answers_mailbox_id: m.answers_mailbox_id,
+    message_id: m.message_id,
+    reply_parent_id: m.reply_parent_id,
+    exclude_from_reply: m.exclude_from_reply,
   };
 }
 
@@ -201,6 +204,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     reopenedFor.current = identity;
     for (const message of [...msgs].reverse()) {
       for (const mode of ["reply", "reply_all", "forward"] as const) {
+        if (mode !== "forward" && message.exclude_from_reply) continue;
         if (loadReplyDraft(replyDraftKey(userId, orgId, threadId, message.id, mode))) {
           openReply(message.id, mode, null, false);
           return;
@@ -300,20 +304,15 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   // let a thread re-render reset the reply composer; keep it memoised, and
   // above the early returns below so the hook order stays fixed.
   const messages = React.useMemo(() => (q.data?.data ?? []).map(toUniboxEmail), [q.data]);
-  // A forward never falls back: it would send a different message. With no
-  // target the Reply/Forward bar shows instead of an empty composer slot.
+  // A restored draft must never shift to a different message or quote.
   const replyTarget = replyState
-    ? messages.find((m) => m.id === replyState.messageId) ??
-      (replyState.mode !== "forward" ? messages[messages.length - 1] : undefined)
+    ? messages.find((m) => m.id === replyState.messageId && (replyState.mode === "forward" || !m.exclude_from_reply))
     : undefined;
 
   // The workspace's own mailboxes: never a reply's recipient, never the thread's contact.
-  const ownAddresses = React.useMemo(
-    () => new Set(accounts.map((a) => a.email?.toLowerCase()).filter((a): a is string => !!a)),
-    [accounts],
-  );
-  // The newest message is open by default, so its envelope is usually cached already.
-  const lastMessage = messages.at(-1);
+  const ownAddresses = React.useMemo(() => mailboxAddresses(accounts), [accounts]);
+  const lastMessage = messages.filter((m) => !m.exclude_from_reply).at(-1);
+  const forwardTarget = messages.at(-1);
   const lastDetail = useUniboxEmail(lastMessage?.id ?? "", !!lastMessage);
   const lastCanReplyAll = !!lastMessage && canReplyAll(lastMessage, lastDetail.data, ownAddresses);
   // Registered here so `c`, `r`, `a` and `f` are live (and listed in `?`) only while a thread is open.
@@ -322,10 +321,10 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
       ? {}
       : {
           labelThread: () => setLabelMenuOpen(true),
+          ...(forwardTarget ? { forwardThread: () => openReply(forwardTarget.id, "forward") } : {}),
           ...(lastMessage
             ? {
                 replyThread: () => openReply(lastMessage.id, "reply"),
-                forwardThread: () => openReply(lastMessage.id, "forward"),
                 ...(lastCanReplyAll ? { replyAllThread: () => openReply(lastMessage.id, "reply_all") } : {}),
               }
             : {}),
@@ -709,8 +708,8 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
                 : undefined
             }
             ownAddresses={ownAddresses}
-            onReply={readOnly ? undefined : () => openReply(email.id, "reply")}
-            onReplyAll={readOnly ? undefined : () => openReply(email.id, "reply_all")}
+            onReply={readOnly || email.exclude_from_reply ? undefined : () => openReply(email.id, "reply")}
+            onReplyAll={readOnly || email.exclude_from_reply ? undefined : () => openReply(email.id, "reply_all")}
             onForward={readOnly ? undefined : () => openReply(email.id, "forward")}
           />
         ))}
@@ -756,18 +755,16 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             className="border-t border-slate-200 bg-white px-4 sm:px-5 py-2.5 flex items-center gap-1.5 shrink-0"
           >
-            <button
-              type="button"
-              onClick={() => {
-                const last = messages[messages.length - 1];
-                if (!last) return;
-                openReply(last.id, "reply");
-              }}
-              className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors"
-            >
-              <CornerUpLeftIcon className="w-3 h-3" />
-              Reply
-            </button>
+            {lastMessage && (
+              <button
+                type="button"
+                onClick={() => openReply(lastMessage.id, "reply")}
+                className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors"
+              >
+                <CornerUpLeftIcon className="w-3 h-3" />
+                Reply
+              </button>
+            )}
             {lastCanReplyAll && (
               <button
                 type="button"
@@ -782,11 +779,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
             )}
             <button
               type="button"
-              onClick={() => {
-                const last = messages[messages.length - 1];
-                if (!last) return;
-                openReply(last.id, "forward");
-              }}
+              onClick={() => forwardTarget && openReply(forwardTarget.id, "forward")}
               className="h-7 px-2 rounded-md border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-900 text-[12px] inline-flex items-center gap-1.5 transition-colors"
             >
               <ForwardIcon className="w-3 h-3" />
