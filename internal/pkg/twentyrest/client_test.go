@@ -64,3 +64,32 @@ func TestErrorDoesNotExposeSensitiveData(t *testing.T) {
 		}
 	}
 }
+
+func TestLimiterKeyIsolatesWorkspacesAtSameOrigin(t *testing.T) {
+	origin, err := ParseOrigin("https://crm.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, err := NewForWorkspace(origin, "secret-token-1", "conn-a", 5*time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := NewForWorkspace(origin, "secret-token-2", "conn-b", 5*time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k1 := limiterKey(c1.origin.String(), c1.workspaceKey, 42)
+	k2 := limiterKey(c2.origin.String(), c2.workspaceKey, 42)
+	if k1 == k2 {
+		t.Fatalf("expected distinct limiter keys for different workspaces at same origin, got %q", k1)
+	}
+	// Fallback without explicit workspaceKey uses non-secret digest, never raw token.
+	c3, err := NewWithCache(origin, "super-secret-raw-token", 5*time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k3 := limiterKey(c3.origin.String(), c3.workspaceKey, 42)
+	if strings.Contains(k3, "super-secret-raw-token") || c3.workspaceKey == "" {
+		t.Fatalf("expected hashed fallback workspaceKey, got %q", k3)
+	}
+}

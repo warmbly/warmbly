@@ -5,6 +5,8 @@ package twentyrest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,25 +106,32 @@ func (e *Error) Error() string {
 
 // Client sends authenticated requests to one validated Twenty origin.
 type Client struct {
-	origin  Origin
-	token   string
-	http    *http.Client
-	limiter *limiter
+	origin       Origin
+	token        string
+	workspaceKey string
+	http         *http.Client
+	limiter      *limiter
 }
 
 // New creates an origin-pinned client. The token is retained only by the
 // client and is never included in errors or logs.
 func New(origin Origin, token string, timeout time.Duration) (*Client, error) {
-	return newWithHTTP(origin, token, timeout, nil, nil)
+	return newWithHTTP(origin, token, "", timeout, nil, nil)
 }
 
 // NewWithCache creates an origin-pinned client with an optional Redis-backed
 // per-workspace rate limiter.
 func NewWithCache(origin Origin, token string, timeout time.Duration, rc *cache.Cache) (*Client, error) {
-	return newWithHTTP(origin, token, timeout, nil, rc)
+	return newWithHTTP(origin, token, "", timeout, nil, rc)
 }
 
-func newWithHTTP(origin Origin, token string, timeout time.Duration, httpClient *http.Client, rc *cache.Cache) (*Client, error) {
+// NewForWorkspace creates an origin-pinned client scoped to a stable workspace
+// identifier so distinct workspaces at the same origin do not share one budget.
+func NewForWorkspace(origin Origin, token, workspaceKey string, timeout time.Duration, rc *cache.Cache) (*Client, error) {
+	return newWithHTTP(origin, token, workspaceKey, timeout, nil, rc)
+}
+
+func newWithHTTP(origin Origin, token, workspaceKey string, timeout time.Duration, httpClient *http.Client, rc *cache.Cache) (*Client, error) {
 	if origin.value == "" || strings.TrimSpace(token) == "" {
 		return nil, errors.New("origin and token are required")
 	}
@@ -139,14 +148,19 @@ func newWithHTTP(origin Origin, token string, timeout time.Duration, httpClient 
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	return &Client{origin: origin, token: token, http: &client, limiter: newLimiter(rc)}, nil
+	wsKey := strings.TrimSpace(workspaceKey)
+	if wsKey == "" {
+		sum := sha256.Sum256([]byte(token))
+		wsKey = hex.EncodeToString(sum[:8])
+	}
+	return &Client{origin: origin, token: token, workspaceKey: wsKey, http: &client, limiter: newLimiter(rc)}, nil
 }
 
 // NewForTest injects an offline HTTP transport while retaining origin pinning.
 // It is intentionally separate from New so production callers cannot bypass
 // the safe HTTP client defaults accidentally.
 func NewForTest(origin Origin, token string, httpClient *http.Client) (*Client, error) {
-	return newWithHTTP(origin, token, 15*time.Second, httpClient, nil)
+	return newWithHTTP(origin, token, "", 15*time.Second, httpClient, nil)
 }
 
 type limiter struct {
@@ -160,13 +174,17 @@ func newLimiter(rc *cache.Cache) *limiter {
 	return &limiter{rc: rc}
 }
 
-func (l *limiter) wait(ctx context.Context, origin string) error {
+func limiterKey(origin, workspaceKey string, slot int64) string {
+	return fmt.Sprintf("twenty:rl:%s:%s:%d", origin, workspaceKey, slot)
+}
+
+func (l *limiter) wait(ctx context.Context, origin, workspaceKey string) error {
 	if l == nil || l.rc == nil {
 		return nil
 	}
 	for {
 		slot := time.Now().UnixNano() / int64(limitWindow)
-		key := fmt.Sprintf("twenty:rl:%s:%d", origin, slot)
+		key := limiterKey(origin, workspaceKey, slot)
 		n, err := l.rc.Incr(ctx, key).Result()
 		if err != nil {
 			return nil
@@ -198,7 +216,7 @@ func (c *Client) Do(ctx context.Context, method, route string, query url.Values,
 	if c == nil || c.http == nil || c.origin.value == "" {
 		return &Error{Category: CategoryInvalid}
 	}
-	if err := c.limiter.wait(ctx, c.origin.value); err != nil {
+	if err := c.limiter.wait(ctx, c.origin.value, c.workspaceKey); err != nil {
 		return &Error{Category: CategoryUnavailable}
 	}
 	path, err := routeURL(c.origin, route, query)
