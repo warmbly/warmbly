@@ -218,9 +218,8 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const [cc, setCc] = React.useState<string[]>(kept?.cc ?? addressed.cc);
     const [bcc, setBcc] = React.useState<string[]>(restored?.bcc ?? []);
     const [showCc, setShowCc] = React.useState((kept?.cc ?? addressed.cc).length > 0);
-    // Recipients follow the envelope as it loads, until the sender changes them; a draft saved with the automatic guesses keeps following it.
-    const restoredKey = kept ? JSON.stringify({ to: kept.to ?? addressed.to, cc: kept.cc ?? addressed.cc }) : addressedKey;
-    const autoAddressed = React.useRef<string | null>(restoredKey === addressedKey ? addressedKey : null);
+    // Recipients follow the envelope as it loads until the sender changes them; a restored draft keeps its own unless they were saved as a guess.
+    const autoAddressed = React.useRef<string | null>(kept ? null : addressedKey);
     const recipientsNow = React.useRef({ to, cc });
     recipientsNow.current = { to, cc };
     React.useEffect(() => {
@@ -262,7 +261,8 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const accountId = chosenSender ?? defaultAccountId;
     const [isSending, setIsSending] = React.useState(false);
     // Recipients still equal to a guess made without the envelope stay marked, so a restored draft re-addresses them.
-    const guessedRecipients = isReply && !replyDetail.data && JSON.stringify({ to, cc }) === addressedKey;
+    const guessedRecipients =
+        isReply && autoAddressed.current !== null && !replyDetail.data && JSON.stringify({ to, cc }) === addressedKey;
     // body_html only when there is HTML, so a plain or empty draft serializes as it always has.
     const draftValue: ReplySeed = {
         to,
@@ -422,7 +422,8 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     // Recipients come from the full envelope (Reply-To, Cc), restored drafts included.
     const awaitingEnvelope = isReply && replyDetail.isPending;
     // A failed load leaves From-based guesses; they send only once the sender retries or edits them.
-    const envelopeFailed = isReply && replyDetail.isError && JSON.stringify({ to, cc }) === addressedKey;
+    const envelopeFailed =
+        isReply && replyDetail.isError && autoAddressed.current !== null && JSON.stringify({ to, cc }) === addressedKey;
     const canSend =
         hasContent &&
         !awaitingEnvelope &&
