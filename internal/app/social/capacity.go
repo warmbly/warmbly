@@ -3,6 +3,7 @@ package social
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 )
 
 type demandRepository interface {
+	SocialDemandGeneration(context.Context, uuid.UUID) (int64, error)
 	DemandOrganizations(context.Context, uuid.UUID) ([]uuid.UUID, error)
 	DemandCampaigns(context.Context, uuid.UUID, uuid.UUID) ([]models.Campaign, error)
 	SocialDemand(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, time.Time) (map[repository.SocialDemandGroup]int, error)
@@ -27,7 +29,6 @@ type demandRepository interface {
 type socialCapability struct {
 	source  repository.SocialSource
 	expires time.Time
-	empty   bool
 }
 
 // New action attributes are sent only after this account's current connection
@@ -50,7 +51,7 @@ func (s *Service) attributeStep(ctx context.Context, api socialAPI, req models.S
 		if _, err := client.SocialCapacity(check, ext(req.OrganizationID), a.GraphKitID); err != nil {
 			return
 		}
-		s.noteCapacity(a.ID, api.source, false)
+		s.noteCapacity(a.ID, api.source)
 	}
 	in.SourceCampaignID = req.CampaignID.String()
 	switch req.Step.Action {
@@ -62,14 +63,14 @@ func (s *Service) attributeStep(ctx context.Context, api socialAPI, req models.S
 	}
 }
 
-func (s *Service) noteCapacity(id uuid.UUID, source repository.SocialSource, empty bool) {
+func (s *Service) noteCapacity(id uuid.UUID, source repository.SocialSource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	if s.capacity == nil {
 		s.capacity = make(map[uuid.UUID]socialCapability)
 	}
-	s.capacity[id] = socialCapability{source: source, expires: now.Add(10 * time.Minute), empty: empty}
+	s.capacity[id] = socialCapability{source: source, expires: now.Add(10 * time.Minute)}
 }
 
 // Reconcile even when the last campaign was paused or detached. The upstream
@@ -128,8 +129,8 @@ func (s *Service) publishDemand(ctx context.Context, org uuid.UUID) error {
 	if !ok {
 		return nil
 	}
-	accounts, err := s.Repo.ListAccounts(ctx, org, nil, 100, false)
-	if err != nil || len(accounts) == 0 {
+	generation, err := repo.SocialDemandGeneration(ctx, org)
+	if err != nil || generation == 0 {
 		return err
 	}
 	api, err := s.resolveAPI(ctx, org)
@@ -144,41 +145,31 @@ func (s *Service) publishDemand(ctx context.Context, org uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	var result error
-	for {
-		for i := range accounts {
-			a := &accounts[i]
-			rows := demand[a.ID]
-			s.mu.Lock()
-			previous := s.capacity[a.ID]
-			s.mu.Unlock()
-			if len(rows) == 0 && previous.empty && previous.source == api.source && s.now().Before(previous.expires) {
-				continue
-			}
-			if len(rows) > 500 {
-				return errors.New("social: too many campaigns for a sender")
-			}
-			if err := client.ReplaceSocialDemand(ctx, ext(org), a.GraphKitID, rows, opKey("demand")); err != nil {
-				if ge, ok := graphkit.AsError(err); ok && ge.Status == 404 {
-					continue
-				}
-				result = errors.Join(result, err)
-				continue
-			}
-			s.noteCapacity(a.ID, api.source, len(rows) == 0)
+	// Unbound leads are shared across senders. Only publish a whole generation,
+	// including an empty one when the last campaign pauses or detaches.
+	accounts := make([]graphkit.SocialAccountDemand, 0, len(demand))
+	total := 0
+	for _, account := range demand {
+		total += len(account.Campaigns)
+		if len(account.Campaigns) > 500 || total > 10000 {
+			return errors.New("social: sender demand exceeds the GraphKit snapshot limit")
 		}
-		if len(accounts) < 100 {
-			return result
-		}
-		last := accounts[len(accounts)-1]
-		accounts, err = s.Repo.ListAccounts(ctx, org, &models.StorePage{CreatedAt: last.CreatedAt, ID: last.ID}, 100, false)
-		if err != nil {
-			return err
-		}
+		accounts = append(accounts, account)
 	}
+	updated, err := client.ReplaceSocialDemand(ctx, ext(org), generation, accounts, opKey("demand"))
+	if ge, ok := graphkit.AsError(err); ok && ge.Status == http.StatusNotFound && ge.Code == graphkit.CodeNotFound {
+		return nil // Older GraphKit without the optional planner.
+	}
+	if err != nil || !updated {
+		return err
+	}
+	for id := range demand {
+		s.noteCapacity(id, api.source)
+	}
+	return nil
 }
 
-func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, preview, account uuid.UUID) (map[uuid.UUID][]graphkit.SocialDemand, error) {
+func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, preview, account uuid.UUID) (map[uuid.UUID]graphkit.SocialAccountDemand, error) {
 	campaigns, err := repo.DemandCampaigns(ctx, org, preview)
 	if err != nil {
 		return nil, err
@@ -186,7 +177,7 @@ func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, pre
 	if preview != uuid.Nil && len(campaigns) == 0 {
 		return nil, errNotFound
 	}
-	out := map[uuid.UUID][]graphkit.SocialDemand{}
+	out := map[uuid.UUID]graphkit.SocialAccountDemand{}
 	now := s.now()
 	until := now.Add(26 * time.Hour)
 	for i := range campaigns {
@@ -217,9 +208,16 @@ func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, pre
 			if !sendable(a) || account != uuid.Nil && a.ID != account {
 				continue
 			}
-			for _, row := range demandOnSender(c, groups, pool, invitesPaused, a, now, until) {
-				out[a.ID] = append(out[a.ID], row)
+			rows := demandOnSender(c, groups, pool, invitesPaused, a, now, until)
+			if len(rows) == 0 {
+				continue
 			}
+			sender := out[a.ID]
+			sender.AccountID = a.GraphKitID
+			for _, row := range rows {
+				sender.Campaigns = append(sender.Campaigns, row)
+			}
+			out[a.ID] = sender
 		}
 	}
 	return out, nil
@@ -339,7 +337,7 @@ func (s *Service) Capacity(ctx context.Context, org, id, preview uuid.UUID) (*gr
 		if planErr != nil {
 			return nil, planErr
 		}
-		if len(plans[id]) == 0 {
+		if len(plans[id].Campaigns) == 0 {
 			// The sender is unavailable or the campaign has no steps on this channel.
 			zone := accountSnapshot(a).Timezone
 			if _, err := time.LoadLocation(zone); err != nil || zone == "" {
@@ -349,14 +347,14 @@ func (s *Service) Capacity(ctx context.Context, org, id, preview uuid.UUID) (*gr
 			empty.Actions, empty.Campaigns, empty.Queue = nonNil(empty.Actions), nonNil(empty.Campaigns), nonNil(empty.Queue)
 			return empty, nil
 		}
-		out, err = client.PreviewSocialCapacity(ctx, ext(org), a.GraphKitID, plans[id], opKey("capacity-preview"))
+		out, err = client.PreviewSocialCapacity(ctx, ext(org), a.GraphKitID, plans[id].Campaigns, opKey("capacity-preview"))
 	} else {
 		out, err = client.SocialCapacity(ctx, ext(org), a.GraphKitID)
 	}
 	if err != nil {
 		return nil, s.upstream(ctx, "social.capacity", err)
 	}
-	s.noteCapacity(a.ID, api.source, false)
+	s.noteCapacity(a.ID, api.source)
 	out.AccountID = id.String()
 	var ids []uuid.UUID
 	for _, row := range out.Campaigns {

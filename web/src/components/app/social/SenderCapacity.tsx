@@ -12,7 +12,7 @@ import { actionPlural } from "./parts";
 type SocialCapacity = {
     timezone: string;
     status: string;
-    actions: { type: string; dailyLimit: number; used: number; remaining: number; weeklyLimit: number; weeklyUsed: number }[];
+    actions: { type: string; dailyLimit: number; used: number; remaining: number; weeklyLimit: number; weeklyUsed: number }[] | null;
     campaigns: {
         campaignId: string;
         name: string;
@@ -26,8 +26,8 @@ type SocialCapacity = {
         previousExpectedToday: number;
         nextAt: string | null;
         reason: string;
-    }[];
-    queue: { campaignId: string; name: string; action: string; followUp: boolean; at: string }[];
+    }[] | null;
+    queue: { campaignId: string; name: string; action: string; followUp: boolean; at: string }[] | null;
 };
 
 export function SocialLaunchForecast({ campaignId, accountIds }: { campaignId: string; accountIds: readonly string[] }) {
@@ -74,10 +74,13 @@ export function SocialCapacityPanel({ accountId, campaignId }: { accountId: stri
         </p>
     );
     const data = q.data;
+    const actions = data.actions ?? [];
+    const campaigns = data.campaigns ?? [];
+    const queue = data.queue ?? [];
     const clock = new Intl.DateTimeFormat(undefined, { timeZone: data.timezone, hour: "numeric", minute: "2-digit", month: "short", day: "numeric" });
     if (campaignId) {
-        const mine = data.campaigns.filter((c) => c.campaignId === campaignId);
-        const affected = data.campaigns.filter((c) => c.campaignId !== campaignId && c.previousExpectedToday !== c.expectedToday);
+        const mine = campaigns.filter((c) => c.campaignId === campaignId);
+        const affected = campaigns.filter((c) => c.campaignId !== campaignId && c.previousExpectedToday !== c.expectedToday);
         return (
             <div className="space-y-1 text-[11.5px] tabular-nums text-slate-600">
                 {data.status !== "active" && <p className="text-amber-800">Account {data.status.replaceAll("_", " ")}. Check it before launching.</p>}
@@ -99,7 +102,8 @@ export function SocialCapacityPanel({ accountId, campaignId }: { accountId: stri
             <section>
                 <h3 className="mb-2 font-medium text-slate-900">Today · {data.timezone}</h3>
                 <div className="grid gap-3 sm:grid-cols-2">
-                    {data.actions.map((a) => (
+                    {!actions.length && <p>No action limits available.</p>}
+                    {actions.map((a) => (
                         <div key={a.type} className="space-y-1 tabular-nums">
                             <div className="flex justify-between gap-2">
                                 <span>{actionPlural(a.type)}</span>
@@ -116,8 +120,8 @@ export function SocialCapacityPanel({ accountId, campaignId }: { accountId: stri
             <section>
                 <h3 className="font-medium text-slate-900">Campaigns on this sender</h3>
                 <p className="mt-1 mb-2">Due follow-ups go first. Estimates include actions already used. Limits, replies and pacing can change the queue.</p>
-                {!data.campaigns.length && <p>No campaigns are using this sender today.</p>}
-                {data.campaigns.map((row, i) => (
+                {!campaigns.length && <p>No campaigns are using this sender today.</p>}
+                {campaigns.map((row, i) => (
                     <div key={i} className="border-t border-slate-100 py-2 tabular-nums">
                         <div className="flex flex-wrap justify-between gap-x-2">
                             {row.campaignId === "other" ? <span>{row.name}</span> : (
@@ -136,9 +140,9 @@ export function SocialCapacityPanel({ accountId, campaignId }: { accountId: stri
             </section>
             <section>
                 <h3 className="mb-1 font-medium text-slate-900">Upcoming actions</h3>
-                {!data.queue.length && <p>No upcoming actions scheduled.</p>}
+                {!queue.length && <p>No upcoming actions scheduled.</p>}
                 <ol className="divide-y divide-slate-100">
-                    {data.queue.map((item, i) => (
+                    {queue.map((item, i) => (
                         <li key={i} className="flex flex-wrap items-baseline gap-x-2 py-2">
                             <time dateTime={item.at} className="tabular-nums text-slate-800">{clock.format(new Date(item.at))}</time>
                             {item.followUp && <span className="font-medium text-sky-700">Follow-up</span>}

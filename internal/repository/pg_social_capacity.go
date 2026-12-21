@@ -39,6 +39,19 @@ func (r *socialRepository) DemandOrganizations(ctx context.Context, after uuid.U
 	return ids, rows.Err()
 }
 
+// SocialDemandGeneration gives all replicas the same clock before they start
+// reading campaigns. Workspaces without live social accounts need no refresh.
+func (r *socialRepository) SocialDemandGeneration(ctx context.Context, org uuid.UUID) (int64, error) {
+	var now time.Time
+	var live bool
+	err := r.db.QueryRow(ctx, `SELECT clock_timestamp(), EXISTS(
+ SELECT 1 FROM social_accounts WHERE organization_id=$1 AND removed_at IS NULL)`, org).Scan(&now, &live)
+	if err != nil || !live {
+		return 0, err
+	}
+	return now.UnixMicro(), nil
+}
+
 func (r *socialRepository) DemandCampaigns(ctx context.Context, org, preview uuid.UUID) ([]models.Campaign, error) {
 	rows, err := r.db.Query(ctx, `SELECT `+CAMPAIGN_SELECT+` FROM campaigns
  WHERE organization_id=$1 AND (($2='00000000-0000-0000-0000-000000000000'::uuid AND status='active') OR id=$2)
@@ -113,13 +126,31 @@ func (r *socialRepository) SocialDemand(ctx context.Context, org, campaign, prev
 	if err != nil || router == nil {
 		return groups, err
 	}
+	// Pick the same sticky account per channel as StickyAccount, including an
+	// accepted action whose contact state has not caught up yet.
 	const extra = `, COALESCE(c.location_timezone,''),
  ARRAY(SELECT i.channel || ':' || COALESCE(i.consent_basis,'') FROM contact_social_identities i WHERE i.organization_id=$3 AND i.contact_id=cl.contact_id AND i.normalized<>''),
  ARRAY(SELECT a.sequence_id FROM social_actions a WHERE a.organization_id=$3 AND a.campaign_id=$1 AND a.contact_id=cl.contact_id AND a.sequence_id IS NOT NULL
  AND a.status IN ('queued','running','succeeded')),
- ARRAY(SELECT s.channel || ':' || s.social_account_id::text FROM social_contact_state s JOIN campaign_social_accounts cs ON cs.campaign_id=$1 AND cs.social_account_id=s.social_account_id
- WHERE s.organization_id=$3 AND s.contact_id=cl.contact_id AND ((s.campaign_id=$1 AND s.bound_at IS NOT NULL) OR s.connected_at IS NOT NULL OR s.invite_pending)
- ORDER BY (s.campaign_id=$1 AND s.bound_at IS NOT NULL) DESC, s.connected_at NULLS LAST, s.updated_at)`
+ ARRAY(SELECT DISTINCT ON (b.channel) b.channel || ':' || b.social_account_id::text
+ FROM (
+   SELECT s.channel, s.social_account_id, 0 AS rank, s.bound_at AS at
+   FROM social_contact_state s
+   WHERE s.organization_id=$3 AND s.campaign_id=$1 AND s.contact_id=cl.contact_id AND s.bound_at IS NOT NULL
+   UNION ALL
+   SELECT a.channel, a.social_account_id, 1, a.created_at
+   FROM social_actions a
+   WHERE a.organization_id=$3 AND a.campaign_id=$1 AND a.contact_id=cl.contact_id AND a.graphkit_id IS NOT NULL
+   UNION ALL
+   SELECT s.channel, s.social_account_id, CASE WHEN s.connected_at IS NOT NULL THEN 2 ELSE 3 END,
+          COALESCE(s.connected_at,s.invite_sent_at,s.updated_at)
+   FROM social_contact_state s
+   WHERE s.organization_id=$3 AND s.contact_id=cl.contact_id AND (s.connected_at IS NOT NULL OR s.invite_pending)
+ ) b
+ JOIN campaign_social_accounts cs ON cs.campaign_id=$1 AND cs.social_account_id=b.social_account_id
+ JOIN social_accounts sa ON sa.id=b.social_account_id AND sa.organization_id=$3 AND sa.removed_at IS NULL
+ AND sa.channel=b.channel
+ ORDER BY b.channel,b.rank,b.at)`
 	rows, err := r.db.Query(ctx, routedLeadsQuery(extra, " AND outreach.organization_id=$3 AND c.organization_id=$3"), campaign, config.CampaignSendMaxAttempts, org)
 	if err != nil {
 		return nil, err

@@ -150,7 +150,7 @@ export function useRealtimeEvents() {
         if (event === 'SOCIAL_CONNECTION_UPDATED') {
           const sessionId = getString('session_id') ?? getString('id')
           invalidate(sessionId ? [['social', 'connections', sessionId]] : [['social', 'connections']])
-          if (getString('status') === 'succeeded') invalidate([['social', 'accounts'], ['social', 'status'], ['store', 'status']])
+          if (getString('status') === 'succeeded') invalidate([['social', 'accounts'], ['social', 'capacity'], ['social', 'status'], ['store', 'status']])
           return
         }
         if (event === 'SOCIAL_LINK_UPDATED') {
@@ -172,7 +172,9 @@ export function useRealtimeEvents() {
         // A campaign's social step was queued, done, skipped or failed, or an invite was accepted.
         if (event === 'SOCIAL_ACTION_UPDATED') {
           const campaignId = getString('campaign_id')
+          const accountId = getString('account_id')
           invalidate([['social', 'contacts']])
+          campaignRefresh.add([accountId ? ['social', 'capacity', accountId] : ['social', 'capacity']])
           if (campaignId) campaignRefresh.add([['analytics', 'campaigns', campaignId]])
           return
         }
@@ -394,7 +396,7 @@ export function useRealtimeEvents() {
         }
         queryClient.removeQueries({ queryKey: ['campaigns', campaignId] })
         queryClient.removeQueries({ queryKey: ['analytics', 'campaigns', campaignId] })
-        invalidate([['campaigns', 'list'], ['campaigns', 'sender-capacity'], ['analytics'], ['contacts']])
+        invalidate([['campaigns', 'list'], ['campaigns', 'sender-capacity'], ['social', 'capacity'], ['analytics'], ['contacts']])
         return
       }
 
@@ -437,6 +439,7 @@ export function useRealtimeEvents() {
           ['campaigns', 'sender-capacity'],
           ['analytics'],
         ])
+        if (includes('CAMPAIGN')) campaignRefresh.add([['social', 'capacity']])
         // A reply can open a CRM task or deal (reply intents, reply actions), which publish no event of their own.
         if (includes('EMAIL_REPLIED')) campaignRefresh.add([['crm', 'tasks'], ['crm', 'deals']])
         // Sends and progress record no verification evidence; opens, clicks, replies and bounces do.
@@ -634,11 +637,11 @@ export function useRealtimeEvents() {
           client_report: [['reports']],
           // An agency's clients, staff, caps, plan or brand changed; a client joining or leaving moves the workspace list too.
           agency: [['agency'], ['organizations'], ['brand']],
-          campaign: [['campaigns'], ['analytics']],
+          campaign: [['campaigns'], ['social', 'capacity'], ['analytics']],
           // One lead paused or resumed inside one campaign: the Leads list and
           // its scope-chip counts move, and so does the contact drawer.
-          campaign_lead: [['contacts'], ['campaigns'], ['analytics', 'campaigns']],
-          step: [['campaigns']],
+          campaign_lead: [['contacts'], ['campaigns'], ['social', 'capacity'], ['analytics', 'campaigns']],
+          step: [['campaigns'], ['social', 'capacity']],
           // ['emails'] rather than ['emails', 'list']: it prefix-matches the
           // per-mailbox detail reads too (['emails', id, 'behavior'] and its
           // rolled plan), so a teammate retuning a mailbox's sending behaviour
@@ -666,7 +669,7 @@ export function useRealtimeEvents() {
           store_domain: [['store', 'domains'], ['sending-domains']],
           store_mailbox: [['store', 'mailboxes'], ['store', 'status'], ['emails']],
           // Social accounts connected, changed or removed, the GraphKit link, and saved LinkedIn lead searches.
-          social_account: [['social', 'accounts'], ['social', 'status'], ['store', 'status']],
+          social_account: [['social', 'accounts'], ['social', 'capacity'], ['social', 'status'], ['store', 'status']],
           social_link: [['social']],
           linkedin_saved_search: [['social', 'saved-searches']],
           api_key: [['api-keys']],

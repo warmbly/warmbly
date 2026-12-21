@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,9 +14,9 @@ import (
 )
 
 // Count a bound follow-up on its own mailbox. A movable lead consumes demand once across the pool.
-func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply *repository.LeadSupply, lastSends map[uuid.UUID]time.Time) {
+func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply *repository.LeadSupply, lastSends map[uuid.UUID]time.Time, accounts []models.Email) int {
 	indices := make(map[uuid.UUID]int)
-	available := []int{}
+	var available []int
 	for i := range plan.Mailboxes {
 		m := &plan.Mailboxes[i]
 		indices[m.ID] = i
@@ -23,16 +24,29 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 		if m.ExpectedRemaining > 0 {
 			available = append(available, i)
 		}
+		m.ExpectedRemaining = 0
 	}
 	if len(available) == 0 || plan.ExpectedRemaining == 0 {
-		return
+		return 0
 	}
 	slices.SortFunc(available, func(i, j int) int { return bytes.Compare(plan.Mailboxes[i].ID[:], plan.Mailboxes[j].ID[:]) })
+	// The empty family is a wildcard. Use the same host detection as dispatch,
+	// including Google and Microsoft mailboxes connected by app password.
+	pools := map[string][]int{"": available}
+	if c.ESPMatchMode == "strict" {
+		for _, i := range available {
+			if family := senderESP(accounts[i]); family != "" {
+				pools[family] = append(pools[family], i)
+			}
+		}
+	}
 	type batch struct {
-		index  int
-		follow bool
-		count  int
-		at     time.Time
+		index    int
+		provider string
+		follow   bool
+		count    int
+		at       time.Time
+		loc      *time.Location
 	}
 	var batches []batch
 	windows := effectiveWindows(c)
@@ -41,8 +55,11 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 	if c.EndDate != nil && c.EndDate.Before(end) {
 		end = *c.EndDate
 	}
-	for g, d := range supply.Demand {
-		at := d.Earliest
+	if plan.Window.ClosesAt != nil && plan.Window.ClosesAt.Before(end) {
+		end = *plan.Window.ClosesAt
+	}
+	for g, count := range supply.Demand {
+		at := g.DueAt
 		if c.StartDate != nil && c.StartDate.After(at) {
 			at = *c.StartDate
 		}
@@ -57,11 +74,16 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 		if !at.Before(end) {
 			continue
 		}
-		i := -1
-		if j, ok := indices[g.Sender]; ok && !c.FollowUpSender.Rotates() && plan.Mailboxes[j].ExpectedRemaining > 0 {
-			i = j
+		b := batch{index: -1, follow: g.FollowUp, count: count, at: at, loc: zones[zone]}
+		if j, ok := indices[g.Sender]; ok && !c.FollowUpSender.Rotates() && plan.Mailboxes[j].Demand.Room > 0 {
+			b.index = j
+		} else if c.ESPMatchMode == "strict" {
+			b.provider = g.Provider
+			if len(pools[b.provider]) == 0 {
+				continue
+			}
 		}
-		batches = append(batches, batch{i, g.FollowUp, d.Count, at})
+		batches = append(batches, b)
 	}
 	slices.SortFunc(batches, func(a, b batch) int {
 		if a.follow != b.follow {
@@ -73,58 +95,109 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 		if (a.index < 0) != (b.index < 0) {
 			return cmp.Compare(b.index, a.index)
 		}
-		return a.at.Compare(b.at)
+		// At the same instant, fit constrained recipients before wildcards.
+		return cmp.Or(a.at.Compare(b.at), cmp.Compare(b.provider, a.provider), cmp.Compare(a.index, b.index), cmp.Compare(a.loc.String(), b.loc.String()))
 	})
 	remaining := plan.ExpectedRemaining
+	newRoom := remaining
+	if c.MaxNewLeadsPerDay > 0 {
+		newRoom = max(0, c.MaxNewLeadsPerDay-plan.Leads.NewLeadsStartedToday)
+	}
+	// Keep rotating across batches, even when each has only one due step.
+	cursor := make(map[string]int)
 	for _, b := range batches {
-		targets := available
-		if b.index >= 0 {
-			targets = []int{b.index}
+		if !b.follow {
+			remaining = min(remaining, newRoom)
 		}
-		count := min(remaining, b.count)
-		for len(targets) > 0 && count > 0 {
-			next := make([]int, 0, len(targets))
-			per := (count + len(targets) - 1) / len(targets)
-			for _, i := range targets {
-				m := &plan.Mailboxes[i]
-				d := m.Demand
-				take := min(count, per, d.Room-d.FollowUps-d.NewLeads)
-				if take <= 0 {
-					continue
-				}
-				at := b.at
-				if m.ReopensAt != nil && m.ReopensAt.After(at) {
-					at = *m.ReopensAt
-				}
-				if after := lastSends[m.ID].Add(time.Duration(m.MinGapSeconds) * time.Second); after.After(at) {
-					at = after
-				}
-				if !at.Before(end) || (plan.Window.ClosesAt != nil && !at.Before(*plan.Window.ClosesAt)) {
-					continue
-				}
-				if b.follow {
-					d.FollowUps += take
-					if d.FollowAt == nil || at.Before(*d.FollowAt) {
-						d.FollowAt = &at
-					}
-				} else {
-					d.NewLeads += take
-					if d.NewAt == nil || at.Before(*d.NewAt) {
-						d.NewAt = &at
-					}
-				}
-				count -= take
-				remaining -= take
-				if d.Room > d.FollowUps+d.NewLeads {
-					next = append(next, i)
-				}
-			}
-			targets = next
-		}
-		if remaining <= 0 {
+		if remaining == 0 {
 			break
 		}
+		targets, pos := pools[b.provider], cursor[b.provider]
+		if b.index >= 0 {
+			targets, pos = []int{b.index}, 0
+		}
+		for skipped := 0; skipped < len(targets) && b.count > 0 && remaining > 0; {
+			m := &plan.Mailboxes[targets[pos]]
+			pos = (pos + 1) % len(targets)
+			skipped++
+			d := m.Demand
+			if m.ExpectedRemaining >= d.Room {
+				continue
+			}
+			at := b.at
+			if m.ReopensAt != nil && m.ReopensAt.After(at) {
+				at = *m.ReopensAt
+			}
+			if after := lastSends[m.ID].Add(time.Duration(m.MinGapSeconds) * time.Second); after.After(at) {
+				at = after
+			}
+			if at.After(b.at) {
+				at = nextScheduleSlot(at, windows, b.loc)
+			}
+			if !at.Before(end) {
+				continue
+			}
+			if b.follow {
+				d.FollowUps++
+				d.FollowSchedule = append(d.FollowSchedule, models.SenderDue{At: at})
+			} else {
+				d.NewLeads++
+				d.NewSchedule = append(d.NewSchedule, models.SenderDue{At: at})
+			}
+			skipped = 0
+			m.ExpectedRemaining++
+			b.count--
+			remaining--
+		}
+		if b.index < 0 {
+			cursor[b.provider] = pos
+		}
 	}
+	total := 0
+	for _, m := range plan.Mailboxes {
+		d := m.Demand
+		d.FollowAt, d.FollowSchedule = summarizeDue(d.FollowSchedule)
+		d.NewAt, d.NewSchedule = summarizeDue(d.NewSchedule)
+		total += m.ExpectedRemaining
+	}
+	return total
+}
+
+// Bound and movable steps can arrive out of order. Cache one entry per distinct time.
+func summarizeDue(steps []models.SenderDue) (*time.Time, []models.SenderDue) {
+	if len(steps) == 0 {
+		return nil, nil
+	}
+	slices.SortFunc(steps, func(a, b models.SenderDue) int { return a.At.Compare(b.At) })
+	first := steps[0].At
+	groups := steps[:0]
+	for i, step := range steps {
+		if i == 0 || !step.At.Equal(groups[len(groups)-1].At) {
+			groups = append(groups, step)
+		}
+		groups[len(groups)-1].Through = i + 1
+	}
+	if len(groups) == 1 {
+		return &first, nil
+	}
+	return &first, groups
+}
+
+// Count from the unspent end so debiting a cached plan never mutates its schedule.
+func dueAt(d models.SenderDemand, follow bool, used int) *time.Time {
+	first, remaining, schedule := d.NewAt, d.NewLeads, d.NewSchedule
+	if follow {
+		first, remaining, schedule = d.FollowAt, d.FollowUps, d.FollowSchedule
+	}
+	if used >= remaining {
+		return nil
+	}
+	if used == 0 || len(schedule) == 0 {
+		return first
+	}
+	target := schedule[len(schedule)-1].Through - remaining + used
+	i := sort.Search(len(schedule), func(i int) bool { return schedule[i].Through > target })
+	return &schedule[i].At
 }
 
 type senderBid struct {
@@ -166,7 +239,7 @@ func shareWeight(c *models.Campaign) int {
 // Reserve follow-ups, then share scarce minimums proportionally, then split surplus by weight.
 func shareScore(b senderBid, s senderShare, now time.Time) (tier, numerator, denominator int) {
 	if b.demand.FollowUps > s.follow {
-		if b.demand.FollowAt != nil && !b.demand.FollowAt.After(now) {
+		if at := dueAt(b.demand, true, s.follow); at != nil && !at.After(now) {
 			return 0, s.follow, 1
 		}
 		return 1, s.follow, 1
@@ -249,23 +322,26 @@ func plannedQueue(bids []senderBid, shares []senderShare, now time.Time) []model
 			if used[i].row.Remaining >= shares[i].row.Remaining {
 				continue
 			}
-			due := b.demand.NewAt
-			if used[i].row.Remaining-used[i].follow >= shares[i].row.Remaining-shares[i].follow {
-				due = nil
+			when := at
+			if b.wake != nil && b.wake.After(when) {
+				when = *b.wake
 			}
-			warm := used[i].follow < shares[i].follow && b.demand.FollowAt != nil && (due == nil || !b.demand.FollowAt.After(at) || b.demand.FollowAt.Before(*due))
+			var due, followDue *time.Time
+			if n := used[i].row.Remaining - used[i].follow; n < shares[i].row.Remaining-shares[i].follow {
+				due = dueAt(b.demand, false, n)
+			}
+			if used[i].follow < shares[i].follow {
+				followDue = dueAt(b.demand, true, used[i].follow)
+			}
+			warm := followDue != nil && (due == nil || !followDue.After(when) || !followDue.After(*due))
 			if warm {
-				due = b.demand.FollowAt
+				due = followDue
 			}
 			if due == nil {
 				continue
 			}
-			when := at
 			if due.After(when) {
 				when = *due
-			}
-			if b.wake != nil && b.wake.After(when) {
-				when = *b.wake
 			}
 			if !when.Before(reset) || (b.closes != nil && !when.Before(*b.closes)) {
 				continue

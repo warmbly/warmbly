@@ -3258,7 +3258,7 @@ func routedLeadsQuery(extraColumns, extraWhere string) string {
 // plan. Only email steps count as sends; an action or wait node due now is
 // executed without a mailbox and is not counted anywhere here.
 type LeadSupply struct {
-	Demand map[DemandGroup]DemandCount
+	Demand map[DemandGroup]int
 	// DueNow is the email steps that could go this minute, and
 	// DueNowNewLeads how many of them are first emails.
 	DueNow         int
@@ -3284,17 +3284,15 @@ type LeadSupply struct {
 type DemandGroup struct {
 	Sender   uuid.UUID
 	Zone     string
+	Provider string
 	FollowUp bool
-}
-type DemandCount struct {
-	Count    int
-	Earliest time.Time
+	DueAt    time.Time
 }
 
 // LeadSupply walks every routable lead through the campaign's routing and
 // tallies where each one stands relative to now and `until`.
 func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID uuid.UUID, until time.Time, unavailable map[uuid.UUID]bool) (*LeadSupply, error) {
-	out := &LeadSupply{Demand: make(map[DemandGroup]DemandCount)}
+	out := &LeadSupply{Demand: make(map[DemandGroup]int)}
 	router, err := r.loadRouter(ctx, campaignID)
 	if err != nil {
 		return nil, err
@@ -3304,7 +3302,10 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 	}
 	// Order-free (only counts and a minimum), and a lead whose last step ends the
 	// flow routes to nothing, so neither is paid for.
-	rows, err := resultDB(ctx, r.db).Query(ctx, routedLeadsQuery(", COALESCE(c.location_timezone, '')", " AND (lp.sequence_id IS NULL OR lp.sequence_id <> ALL($3) OR "+recoveryPausedLeadSQL("cl")+")"), campaignID, config.CampaignSendMaxAttempts, router.endSteps())
+	const plannerColumns = `, COALESCE(c.location_timezone, ''),
+		CASE WHEN outreach.esp_match_mode = 'strict' AND c.mail_host = '' AND c.esp_provider = '' THEN c.email ELSE '' END,
+		CASE WHEN outreach.esp_match_mode = 'strict' THEN c.esp_provider ELSE '' END`
+	rows, err := resultDB(ctx, r.db).Query(ctx, routedLeadsQuery(plannerColumns, " AND (lp.sequence_id IS NULL OR lp.sequence_id <> ALL($3) OR "+recoveryPausedLeadSQL("cl")+")"), campaignID, config.CampaignSendMaxAttempts, router.endSteps())
 	if err != nil {
 		return nil, err
 	}
@@ -3315,61 +3316,61 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 			out.NextDueAt = &t
 		}
 	}
+	var recipient models.Contact
 	for rows.Next() {
 		var in routeInput
 		var zone string
 		var contactID uuid.UUID
 		if serr := rows.Scan(&contactID, &in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked,
-			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil, &zone); serr != nil {
+			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil, &zone, &recipient.Email, &recipient.ESPProvider); serr != nil {
 			return nil, serr
 		}
 		res := router.route(campaignID, contactID, in)
-		if res.Target != nil && router.isEmailStep(*res.Target) && res.WaitUntil == nil && (res.DueAt == nil || res.DueAt.Before(until)) && (in.sender == nil || !unavailable[*in.sender]) {
-			key := DemandGroup{Zone: zone, FollowUp: !res.IsNewLead}
-			if in.sender != nil {
-				key.Sender = *in.sender
-			}
-			d := out.Demand[key]
-			at := router.now
-			if res.DueAt != nil && res.DueAt.After(at) {
-				at = *res.DueAt
-			}
-			if d.Count == 0 || at.Before(d.Earliest) {
-				d.Earliest = at
-			}
-			d.Count++
-			out.Demand[key] = d
-		}
 		switch {
 		case res.Hold != nil && res.Hold.Until == nil:
 			out.Held++
+			continue
 		case res.WaitUntil != nil:
 			out.WaitingOnCondition++
 			noteDue(*res.WaitUntil)
+			continue
 		case res.Target == nil || !router.isEmailStep(*res.Target):
-			// Finished, or a node that sends nothing.
-		case res.DueAt != nil && res.DueAt.After(router.dueBy):
+			continue // Finished, or a node that sends nothing.
+		}
+		later := res.DueAt != nil && res.DueAt.After(router.dueBy)
+		if later {
 			noteDue(*res.DueAt)
-			if res.DueAt.After(until) {
+			if !res.DueAt.Before(until) {
 				out.WaitingOnStep++
 				continue
 			}
-			if in.sender != nil && unavailable[*in.sender] {
-				out.WaitingOnSender++
-				continue
-			}
+		}
+		if in.sender != nil && unavailable[*in.sender] {
+			out.WaitingOnSender++
+			continue
+		}
+		if later {
 			out.DueLaterToday++
 			if res.IsNewLead {
 				out.DueLaterTodayNewLeads++
 			}
-		case in.sender != nil && unavailable[*in.sender]:
-			out.WaitingOnSender++
-		default:
+		} else {
 			out.DueNow++
 			if res.IsNewLead {
 				out.DueNowNewLeads++
 			}
 		}
+		key := DemandGroup{Zone: zone, FollowUp: !res.IsNewLead, DueAt: router.now}
+		if recipient.Email != "" || recipient.ESPProvider != "" {
+			key.Provider = recipient.RecipientESP()
+		}
+		if in.sender != nil {
+			key.Sender = *in.sender
+		}
+		if res.DueAt != nil && res.DueAt.After(router.now) {
+			key.DueAt = *res.DueAt
+		}
+		out.Demand[key]++
 	}
 	return out, rows.Err()
 }

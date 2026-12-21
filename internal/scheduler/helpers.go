@@ -464,21 +464,6 @@ func senderESP(acct models.Email) string {
 	return acct.Provider
 }
 
-// recipientESP is the provider family ESP matching compares against a
-// mailbox's email_provider: "gmail", "outlook", or "" for anything else,
-// which matches every mailbox. A contact the provider sweep has not reached
-// yet is read from its domain alone.
-func recipientESP(c *models.Contact) string {
-	esp := c.ESPProvider
-	if c.MailHost == "" && esp == "" {
-		esp = mailhost.ESPFamily(mailhost.KnownDomain(c.Email))
-	}
-	if esp == "gmail" || esp == "outlook" {
-		return esp
-	}
-	return ""
-}
-
 // computeWeight calculates a scheduling weight for an account based on remaining capacity and warmup age.
 // Accounts with more remaining capacity and older warmup age get higher weight.
 func computeWeight(remaining int, warmupAgeDays int) float64 {

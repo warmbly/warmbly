@@ -8,9 +8,15 @@ import (
 
 // SocialCapacityAPI is optional for clients without the sender planner.
 type SocialCapacityAPI interface {
-	ReplaceSocialDemand(ctx context.Context, externalID, account string, demand []SocialDemand, key string) error
+	ReplaceSocialDemand(ctx context.Context, externalID string, generation int64, accounts []SocialAccountDemand, key string) (bool, error)
 	SocialCapacity(ctx context.Context, externalID, account string) (*SocialCapacity, error)
 	PreviewSocialCapacity(ctx context.Context, externalID, account string, demand []SocialDemand, key string) (*SocialCapacity, error)
+}
+
+// SocialAccountDemand is one sender's share of a workspace demand snapshot.
+type SocialAccountDemand struct {
+	AccountID string         `json:"account_id"`
+	Campaigns []SocialDemand `json:"campaigns"`
 }
 
 // SocialDemand counts candidates in the next sending window. GraphKit separately
@@ -65,12 +71,19 @@ type SocialCapacity struct {
 	} `json:"queue"`
 }
 
-func (c *Client) ReplaceSocialDemand(ctx context.Context, externalID, account string, demand []SocialDemand, key string) error {
-	if demand == nil {
-		demand = []SocialDemand{}
+// ReplaceSocialDemand swaps the entire workspace snapshot atomically. An empty
+// list clears all senders. GraphKit ignores generations it has already passed.
+func (c *Client) ReplaceSocialDemand(ctx context.Context, externalID string, generation int64, accounts []SocialAccountDemand, key string) (bool, error) {
+	if accounts == nil {
+		accounts = []SocialAccountDemand{}
 	}
-	return c.send(ctx, http.MethodPut, socialPath(externalID, "accounts", account, "demand"), map[string]any{"campaigns": demand}, key, nil)
+	var out struct {
+		Updated bool `json:"updated"`
+	}
+	err := c.send(ctx, http.MethodPut, socialPath(externalID, "demand"), map[string]any{"generation": generation, "accounts": accounts}, key, &out)
+	return out.Updated, err
 }
+
 func (c *Client) SocialCapacity(ctx context.Context, externalID, account string) (*SocialCapacity, error) {
 	var out SocialCapacity
 	return ret(&out, c.get(ctx, socialPath(externalID, "accounts", account, "capacity"), nil, &out))

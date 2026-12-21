@@ -49,7 +49,6 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
     var warmupGraduation: Bool?
     var espMatchMode: String?
     var maxNewLeadsPerDay: Int?
-    var prioritizeNewLeads: Bool?
     /// Minutes a contact's first email waits after they entered the campaign.
     var entryDelayMinutes: Int?
     /// Stays active and waits for leads instead of finishing; `idleSince` is set while it waits.
@@ -101,7 +100,6 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
         case warmupGraduation = "warmup_graduation"
         case espMatchMode = "esp_match_mode"
         case maxNewLeadsPerDay = "max_new_leads_per_day"
-        case prioritizeNewLeads = "prioritize_new_leads"
         case entryDelayMinutes = "entry_delay_minutes"
         case continuous
         case idleSince = "idle_since"
@@ -171,7 +169,6 @@ struct CampaignUpdateBody: Encodable {
     var rotationMode: String? = nil
     var espMatchMode: String? = nil
     var maxNewLeadsPerDay: Int? = nil
-    var prioritizeNewLeads: Bool? = nil
     var entryDelayMinutes: Int? = nil
     var rampEnabled: Bool? = nil
     var rampStart: Int? = nil
@@ -193,7 +190,6 @@ struct CampaignUpdateBody: Encodable {
         case rotationMode = "rotation_mode"
         case espMatchMode = "esp_match_mode"
         case maxNewLeadsPerDay = "max_new_leads_per_day"
-        case prioritizeNewLeads = "prioritize_new_leads"
         case entryDelayMinutes = "entry_delay_minutes"
         case rampEnabled = "ramp_enabled"
         case rampStart = "ramp_start"
