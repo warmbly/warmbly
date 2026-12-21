@@ -454,7 +454,7 @@ export default function CampaignOverview() {
                                         </span>
                                     )}
                                     <span className="ml-auto font-mono text-[11px] text-slate-500 tabular-nums">
-                                        {loading ? "—" : <AnimatedNumber value={q.value ?? 0} />}
+                                        {loading || q.value == null ? "—" : <AnimatedNumber value={q.value} />}
                                     </span>
                                 </div>
                             ))}
@@ -484,7 +484,7 @@ export default function CampaignOverview() {
                                         </span>
                                     )}
                                     <span className="ml-auto font-mono text-[11px] text-slate-500 tabular-nums">
-                                        {loading ? "—" : <AnimatedNumber value={q.value ?? 0} />}
+                                        {loading || q.value == null ? "—" : <AnimatedNumber value={q.value} />}
                                     </span>
                                 </div>
                             ))}

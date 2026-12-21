@@ -175,6 +175,8 @@ func (s *service) ExportTo(
 				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionOAuthApps)
 			case mailboxBodiesTable:
 				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionMailboxBodies)
+			case "campaign_external_replies":
+				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionExternalReplies)
 			}
 		}
 		return nil
@@ -187,8 +189,15 @@ func (s *service) ExportTo(
 			return nil, fmt.Errorf("inspect %s: %w", mailboxBodiesTable, err)
 		}
 	}
+	var replyCols []repository.ColumnInfo
+	if slices.Contains(groups, models.OrgDataGroupCampaigns) {
+		replyCols, err = s.repo.TableColumns(ctx, "campaign_external_replies")
+		if err != nil {
+			return nil, fmt.Errorf("inspect campaign_external_replies: %w", err)
+		}
+	}
 	for i, t := range tables {
-		if t.Name == mailboxBodiesTable {
+		if t.Name == mailboxBodiesTable || t.Name == "campaign_external_replies" {
 			continue
 		}
 		cols, err := s.repo.TableColumns(ctx, t.Name)
@@ -206,6 +215,10 @@ func (s *service) ExportTo(
 			// A concurrent deletion must affect both the inbox row and its sealed original together.
 			if t.Name == "unibox_emails" && len(originalCols) > 0 {
 				return writeTable(stream, TableByName[mailboxBodiesTable], originalCols)
+			}
+			// A reply and its lead pauses must reflect the same committed transaction.
+			if t.Name == "campaign_leads" && len(replyCols) > 0 {
+				return writeTable(stream, TableByName["campaign_external_replies"], replyCols)
 			}
 			return nil
 		})

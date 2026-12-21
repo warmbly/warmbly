@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, Loader2Icon, MessageSquareReplyIcon, Undo2Icon } from "lucide-react";
 import toast from "react-hot-toast/headless";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { useAccessRestricted } from "@/hooks/usePermission";
+import { useAccessRestricted, useScopeReadOnly } from "@/hooks/usePermission";
 import { markExternalReply, undoExternalReply } from "@/lib/api/client/app/campaigns/externalReply";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import { replyChannels, type ExternalReply } from "@/lib/api/models/app/contacts/Contact";
@@ -28,18 +28,21 @@ const scopeLabels = {
 };
 
 export default function ExternalReplyButton(props: Props) {
-    const { reply, compact, readOnly } = props;
+    const { reply, compact } = props;
+    const scopeReadOnly = useScopeReadOnly("MANAGE_CAMPAIGNS");
+    const readOnly = props.readOnly || scopeReadOnly;
     // Keep an open action tied to the selection and reply the customer saw.
     const [target, setTarget] = useState<Props | null>(null);
     const label = reply ? `Replied · ${replyChannels[reply.source]}` : "Mark as replied";
-    if (readOnly) return reply ? <span className={badge}>{label}</span> : null;
+    if (readOnly && !reply) return null;
+    const action = readOnly ? "View details" : "View or undo";
     return (
         <Dialog open={!!target} onOpenChange={(open) => setTarget(open ? props : null)}>
             <DialogTrigger asChild>
                 <button
                     type="button"
-                    title={reply ? `${label} · View or undo` : label}
-                    aria-label={reply ? `${label}. View or undo` : label}
+                    title={reply ? `${label} · ${action}` : label}
+                    aria-label={reply ? `${label}. ${action}` : label}
                     className={reply ? `${badge} hover:bg-teal-100` : compact
                         ? "size-6 inline-flex items-center justify-center rounded text-slate-500 hover:bg-teal-50 hover:text-teal-700"
                         : "inline-flex shrink-0 items-center gap-1 h-6 px-2 rounded-md border border-slate-200 bg-white hover:border-slate-300 text-[11px] font-medium text-slate-700 hover:text-slate-900"}
@@ -48,12 +51,12 @@ export default function ExternalReplyButton(props: Props) {
                     {(reply || !compact) && <span>{label}</span>}
                 </button>
             </DialogTrigger>
-            {target && <ReplyDialog {...target} close={() => setTarget(null)} />}
+            {target && <ReplyDialog {...target} readOnly={readOnly} close={() => setTarget(null)} />}
         </Dialog>
     );
 }
 
-function ReplyDialog({ campaign, ids, name, reply, close, onDone }: Props & { close: () => void }) {
+function ReplyDialog({ campaign, ids, name, reply, close, onDone, readOnly }: Props & { close: () => void }) {
     const [source, setSource] = useState<ExternalReply["source"]>();
     const [scope, setScope] = useState<ExternalReply["stop_scope"]>("campaign");
     const [note, setNote] = useState("");
@@ -94,9 +97,9 @@ function ReplyDialog({ campaign, ids, name, reply, close, onDone }: Props & { cl
                 <div className="space-y-2 text-[13px] text-slate-700">
                     <p className="wrap-anywhere">Recorded by {reply.recorded_by} on {new Date(reply.recorded_at).toLocaleString()}.</p>
                     {reply.note && <p className="whitespace-pre-wrap break-words rounded-md bg-slate-50 p-3">{reply.note}</p>}
-                    <p>{blocked ? "Ask a workspace manager to undo this reply across campaigns." :
+                    {!readOnly && <p>{blocked ? "Ask a workspace manager to undo this reply across campaigns." :
                         reply.stop_scope === "none" ? "Undo removes this response from reporting. Follow-ups stay as scheduled." :
-                        `Undo removes this response from reporting and can resume follow-ups ${reply.stop_scope === "all_active" ? "in every campaign paused by this reply" : "in this campaign"}. Other pauses stay in place.`}</p>
+                        `Undo removes this response from reporting and can resume follow-ups ${reply.stop_scope === "all_active" ? "in every campaign paused by this reply" : "in this campaign"}. Other pauses stay in place.`}</p>}
                 </div>
             ) : (
                 <>
@@ -137,7 +140,7 @@ function ReplyDialog({ campaign, ids, name, reply, close, onDone }: Props & { cl
                 <button type="button" onClick={close} disabled={mutation.isPending} className="h-8 px-3 rounded-md text-xs text-slate-600 hover:bg-slate-50">
                     {reply ? "Close" : "Cancel"}
                 </button>
-                {!blocked && (
+                {!readOnly && !blocked && (
                     <button type="button" disabled={mutation.isPending || (!reply && !source)} onClick={() => mutation.mutate()}
                         className="inline-flex items-center gap-1.5 h-8 rounded-md bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50">
                         {mutation.isPending ? <Loader2Icon className="size-3 animate-spin" /> : reply ? <Undo2Icon className="size-3" /> : <CheckIcon className="size-3" />}
