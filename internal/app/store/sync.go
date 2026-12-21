@@ -167,7 +167,7 @@ func (s *Service) domainNoticeFor(ctx context.Context, typ string, row *models.S
 	switch typ {
 	case graphkit.EventDomainVerificationRequired:
 		v := d.RegistrantVerification
-		if v == nil || v.Status != "pending" {
+		if v == nil || v.Status != "pending" || v.Automatic {
 			return
 		}
 		by := ""
