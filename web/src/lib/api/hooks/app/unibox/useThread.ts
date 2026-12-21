@@ -23,5 +23,7 @@ export default function useThread(threadId: string | null, emailId?: string) {
         select: loadedThread,
         enabled: !!threadId,
         staleTime: 30_000,
+        // A new visit must not refetch and mark later pages read without a new request.
+        gcTime: 0,
     });
 }

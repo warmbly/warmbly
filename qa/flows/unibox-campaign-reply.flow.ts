@@ -82,14 +82,16 @@ test("filter email conversations by campaign", async ({ page, proof }) => {
     expect(data).toHaveLength(1);
     return data[0];
   };
+  const conversation = rows.filter({ hasText: match.subject }).first();
   const first = threadPage(false);
-  await rows.filter({ hasText: match.subject }).first().click();
+  await conversation.click();
   const original = await first;
   const articles = page.getByRole("region", { name: "Conversation messages" }).getByRole("article");
   const footerReply = page.getByRole("button", { name: "Reply", exact: true });
   await expect(articles).toHaveCount(1);
   await expect(footerReply).toBeHidden();
-  await page.getByRole("button", { name: "Load newer messages" }).click();
+  const loadNewer = page.getByRole("button", { name: "Load newer messages" });
+  await loadNewer.click();
   const retry = page.getByRole("button", { name: "Try again", exact: true });
   await expect(retry).toBeVisible({ timeout: 20_000 });
   await expect(articles.first()).toBeVisible();
@@ -103,6 +105,24 @@ test("filter email conversations by campaign", async ({ page, proof }) => {
   await expect(articles).toHaveCount(2);
   await expect(retry).toBeHidden();
   if (!answer.seen) await expect.poll(() => reads.flatMap((r) => r.email_ids)).toContain(answer.id);
+  expect(reads.every((r) => !r.thread_ids.length)).toBe(true);
+
+  const markedUnread = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/v1/unibox/seen" && response.request().postDataJSON().seen === false);
+  await page.getByRole("button", { name: "Mark as unread", exact: true }).click();
+  expect((await markedUnread).ok()).toBe(true);
+  await expect(articles).toHaveCount(0);
+  reads.length = 0;
+  await conversation.click();
+  await expect(loadNewer).toBeVisible();
+  await expect(articles).toHaveCount(1);
+  await expect(footerReply).toBeHidden();
+  await proof.shot("campaign-reopen", { caption: "Opening the conversation again keeps its newer reply unread" });
+  expect(reads).toHaveLength(0);
+  const newer = threadPage(true);
+  await loadNewer.click();
+  expect(await newer).toMatchObject({ id: answer.id, seen: false });
+  await expect.poll(() => reads.flatMap((r) => r.email_ids)).toContain(answer.id);
   expect(reads.every((r) => !r.thread_ids.length)).toBe(true);
   const reply = page.getByRole("article").getByRole("button", { name: "Reply to this message", exact: true });
   const preview = page.getByRole("region", { name: "Quoted history" });
