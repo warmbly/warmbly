@@ -60,10 +60,25 @@ func runStatus(ctx context.Context, f *Factory) error {
 		}
 		return resp.Body
 	}
+	// Every page is read so the totals are the workspace's; a walk that stops early keeps the rows it read and says has_more.
+	collectAll := func(key, path string) json.RawMessage {
+		body, derr := client.Paginate(ctx, api.Request{Method: http.MethodGet, Path: path, Query: url.Values{"limit": []string{"100"}}}, 0)
+		if derr != nil && f.Debug {
+			io.Errorf("* %s: %v\n", path, derr)
+		}
+		if body == nil {
+			return nil
+		}
+		var parsed any
+		if json.Unmarshal(body, &parsed) == nil {
+			bundle[key] = parsed
+		}
+		return body
+	}
 
 	identity := collect("me", "/me", nil)
-	mailboxes := collect("mailboxes", "/emails", url.Values{"limit": []string{"100"}})
-	campaigns := collect("campaigns", "/campaigns", url.Values{"limit": []string{"100"}})
+	mailboxes := collectAll("mailboxes", "/emails")
+	campaigns := collectAll("campaigns", "/campaigns")
 	unread := collect("inbox", "/unibox/count", nil)
 	dashboard := collect("analytics", "/analytics/dashboard", nil)
 
@@ -117,6 +132,9 @@ func printMailboxes(io *iostreams.IOStreams, raw json.RawMessage) {
 			CampaignLimit int     `json:"campaign_limit"`
 			Warmup        *string `json:"warmup"`
 		} `json:"data"`
+		Pagination struct {
+			HasMore bool `json:"has_more"`
+		} `json:"pagination"`
 	}
 	if json.Unmarshal(raw, &list) != nil {
 		return
@@ -147,10 +165,13 @@ func printMailboxes(io *iostreams.IOStreams, raw json.RawMessage) {
 		return
 	}
 	io.Printf("  %d connected, %d warming, %d emails/day of campaign capacity\n", total, warming, capacity)
+	if list.Pagination.HasMore {
+		io.Printf("  %s\n", io.Yellow(fmt.Sprintf("partial: these figures cover the first %d mailboxes only", total)))
+	}
 	for _, t := range trouble {
 		io.Printf("  %s %s\n", io.Cross(), t)
 	}
-	if len(trouble) == 0 {
+	if len(trouble) == 0 && !list.Pagination.HasMore {
 		io.Printf("  %s all healthy\n", io.Tick())
 	}
 	if unchecked > 0 {
@@ -168,6 +189,9 @@ func printCampaigns(io *iostreams.IOStreams, raw json.RawMessage) {
 			Name   string `json:"name"`
 			Status string `json:"status"`
 		} `json:"data"`
+		Pagination struct {
+			HasMore bool `json:"has_more"`
+		} `json:"pagination"`
 	}
 	if json.Unmarshal(raw, &list) != nil {
 		return
@@ -194,6 +218,9 @@ func printCampaigns(io *iostreams.IOStreams, raw json.RawMessage) {
 		}
 	}
 	io.Printf("  %s\n", strings.Join(parts, ", "))
+	if list.Pagination.HasMore {
+		io.Printf("  %s\n", io.Yellow(fmt.Sprintf("partial: these figures cover the first %d campaigns only", len(list.Data))))
+	}
 	for i, name := range active {
 		if i == 5 {
 			io.Printf("  %s\n", io.Gray(fmt.Sprintf("and %d more sending", len(active)-5)))
