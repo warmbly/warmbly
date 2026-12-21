@@ -1078,11 +1078,10 @@ func coldRampNotice(email *models.Email, states map[uuid.UUID]repository.ColdRam
 	return info
 }
 
-// sendLifecycleNotice reports the mailbox's cold-rotation state, but only when
-// it is not active: an active mailbox is the normal case and needs no notice.
+// Report holds and temporary limits, including reduced caps on active mailboxes.
 func sendLifecycleNotice(states map[uuid.UUID]models.SendLifecycleState, accountID uuid.UUID) *models.SendLifecycleState {
 	state, ok := states[accountID]
-	if !ok || state.State.SendsCold() {
+	if !ok || (state.State.SendsCold() && state.AdvisorCap == nil) {
 		return nil
 	}
 	return &state

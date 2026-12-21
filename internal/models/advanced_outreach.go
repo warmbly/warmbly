@@ -1116,6 +1116,17 @@ type ABStepAnalysis struct {
 	PromotedAt *time.Time       `json:"promoted_at,omitempty"`
 }
 
+// ABStepDecision records the winner and evidence used for one optimization.
+type ABStepDecision struct {
+	StepID           uuid.UUID     `json:"step_id"`
+	WinningRule      string        `json:"winning_rule"`
+	MinimumDelivered int           `json:"minimum_delivered_per_arm"`
+	SmallestSample   int           `json:"smallest_delivered_sample"`
+	Confidence       string        `json:"confidence"`
+	Winner           *ABStepWinner `json:"winner,omitempty"`
+	Action           string        `json:"action"`
+}
+
 // ABAutoPromoteCandidate is a campaign with an unpromoted step split still running.
 type ABAutoPromoteCandidate struct {
 	CampaignID     uuid.UUID

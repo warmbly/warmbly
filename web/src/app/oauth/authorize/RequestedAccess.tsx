@@ -168,7 +168,7 @@ export default function RequestedAccess({ info, graphKit, launch, onLaunchChange
     const count = info.scopes.length + info.withheld_scopes.length + (launchOption ? 1 : 0);
     const noun = count === 1 ? "permission" : "permissions";
     const launchDescription = launchOption?.allowed
-        ? "Lets it start and pause campaigns and send email from your mailboxes, which reaches real people. Leave this off to keep sending in your hands. You can withdraw it later."
+        ? "Includes campaign launches. With workspace permission, this app can also run placement tests and send real email from your mailboxes. You can withdraw access later."
         : "Your role in this workspace cannot launch campaigns, so this app cannot either.";
 
     return (
@@ -190,7 +190,7 @@ export default function RequestedAccess({ info, graphKit, launch, onLaunchChange
                         <PermissionList rows={rows} detailed />
                         {launchOption && (
                             <PermissionList detailed rows={[{
-                                title: "Launch and pause campaigns",
+                                title: "Launch campaigns and allow sending",
                                 description: launch ? "Included. The app can start and pause campaigns and send email from your mailboxes." : "Not included in this approval.",
                                 scopes: ["send_campaigns"],
                                 icon: SendIcon,
@@ -233,7 +233,7 @@ export default function RequestedAccess({ info, graphKit, launch, onLaunchChange
                         onChange={(e) => onLaunchChange(e.target.checked)}
                     />
                     <span className="min-w-0">
-                        <span className="block text-sm font-semibold text-slate-800">{workspace ? "Send email and launch campaigns" : "Launch and pause campaigns"}</span>
+                        <span className="block text-sm font-semibold text-slate-800">{workspace ? "Send email and launch campaigns" : "Launch campaigns and allow sending"}</span>
                         <span className="mt-1 block text-[13px] leading-normal text-slate-600">{workspace && launchOption.allowed ? "Includes replies, new messages and placement tests. Warmup can send email even with this option off. You can withdraw access later." : launchDescription}</span>
                     </span>
                 </label>

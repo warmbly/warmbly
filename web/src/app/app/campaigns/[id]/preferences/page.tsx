@@ -242,6 +242,8 @@ export default function CampaignPreferences() {
             ...(newData.daily_limit !== campaign.daily_limit && { daily_limit: newData.daily_limit }),
             ...(newData.stop_on_reply !== campaign.stop_on_reply && { stop_on_reply: newData.stop_on_reply }),
             ...(newData.stop_on_meeting !== campaign.stop_on_meeting && { stop_on_meeting: newData.stop_on_meeting }),
+            ...(newData.max_per_company !== campaign.max_per_company && { max_per_company: newData.max_per_company }),
+            ...(newData.exclude_contacted !== campaign.exclude_contacted && { exclude_contacted: newData.exclude_contacted }),
             ...(newData.stop_on_company_reply !== campaign.stop_on_company_reply && {
                 stop_on_company_reply: newData.stop_on_company_reply,
             }),
@@ -369,6 +371,10 @@ export default function CampaignPreferences() {
                 (async () => {
                     if (Object.keys(data).length > 0) {
                         const saved = await updateCampaign.mutateAsync(data);
+                        if ((data.max_per_company !== undefined && saved?.max_per_company !== data.max_per_company)
+                            || (data.exclude_contacted !== undefined && saved?.exclude_contacted !== data.exclude_contacted)) {
+                            throw new Error("The server did not store the outreach limits. Try again in a few minutes.");
+                        }
                         // A backend from before this setting ignores it and omits it, so only a matching answer proves either value was stored.
                         if (data.stop_on_company_reply !== undefined && saved?.stop_on_company_reply !== data.stop_on_company_reply) {
                             throw new Error('The server did not store "Stop when anyone at the company replies". Try again in a few minutes.');
