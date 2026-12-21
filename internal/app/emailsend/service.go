@@ -29,14 +29,15 @@ import (
 const MaxScheduleHorizon = 29 * 24 * time.Hour
 
 type SendEmailRequest struct {
-	To        []string `json:"to" binding:"required"`
-	CC        []string `json:"cc"`
-	BCC       []string `json:"bcc"`
-	Subject   string   `json:"subject" binding:"required"`
-	BodyHTML  string   `json:"body_html"`
-	BodyPlain string   `json:"body_plain"`
-	InReplyTo []string `json:"in_reply_to"`
-	ThreadID  string   `json:"thread_id"`
+	AutomaticReply *repository.AutomaticReplyClaim `json:"-"`
+	To             []string                        `json:"to" binding:"required"`
+	CC             []string                        `json:"cc"`
+	BCC            []string                        `json:"bcc"`
+	Subject        string                          `json:"subject" binding:"required"`
+	BodyHTML       string                          `json:"body_html"`
+	BodyPlain      string                          `json:"body_plain"`
+	InReplyTo      []string                        `json:"in_reply_to"`
+	ThreadID       string                          `json:"thread_id"`
 	// SendMode picks the schedule strategy:
 	//   "instant" → enqueue immediately (default)
 	//   "smart"   → next gap in the per-mailbox scheduler
@@ -358,6 +359,7 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 	bodyHTML, tracked := s.applyDirectTracking(ctx, account, taskID, bodyHTML, bodyHTML != "" || forwardedHTML != "")
 
 	emailTask := &repository.EmailTask{
+		AutomaticReply:  req.AutomaticReply,
 		TaskID:          taskID,
 		To:              req.To,
 		CC:              req.CC,

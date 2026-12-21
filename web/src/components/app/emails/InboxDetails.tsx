@@ -197,7 +197,15 @@ function LifecycleNotice({
 }) {
     const hold = useSendHold(mailboxId);
     const reserve = state.state === "reserve";
-    const copy = reserve
+    const managed = state.advisor_cap !== undefined;
+    const reduced = managed && state.state === "active";
+    const reason = state.advisor_reason === "mailbox_bounce_rate" ? "high bounce rates"
+        : state.advisor_reason === "mailbox_complaint_rate" ? "spam complaints"
+        : state.advisor_reason === "mailbox_spam_placement" ? "poor inbox placement"
+        : "a recent sending pause";
+    const copy = managed
+        ? `Advisor limited campaign sending after ${reason}. Autopilot needs at least three days and fresh healthy delivery data before raising the limit. Other sending limits still apply.`
+        : reserve
         ? "You are holding this mailbox out of campaigns. Warmup keeps running. Turn the hold off below to put it back into rotation."
         : hasHealthSignal
             ? "This mailbox is resting: campaigns are not sending from it while its warmup health recovers. It returns on its own once that health is back and has held steady for three days."
@@ -218,7 +226,7 @@ function LifecycleNotice({
                 <PauseIcon className="w-3.5 h-3.5 mt-px shrink-0 text-slate-500" />
                 <div className="min-w-0 flex-1">
                     <p className="text-[12.5px] font-medium text-slate-900">
-                        Not sending campaigns ({reserve ? "held" : state.state})
+                        {reduced ? `Advisor limit of ${state.advisor_cap} campaign emails per day` : managed ? "Advisor paused campaign sending" : `Not sending campaigns (${reserve ? "held" : state.state})`}
                     </p>
                     <p className="text-[11.5px] text-slate-600 leading-relaxed mt-0.5">
                         {copy}
@@ -231,7 +239,7 @@ function LifecycleNotice({
                             disabled={hold.isPending}
                             className="mt-2 h-7 px-2.5 inline-flex items-center rounded-md border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:border-sky-400 hover:text-sky-700 disabled:opacity-50 transition-colors"
                         >
-                            {hold.isPending ? "Putting back…" : "Put back into campaigns"}
+                            {hold.isPending ? "Updating…" : managed ? "Remove Advisor limit" : "Put back into campaigns"}
                         </button>
                     )}
                 </div>

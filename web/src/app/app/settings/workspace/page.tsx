@@ -28,6 +28,8 @@ import { useUserProfile } from "@/hooks/context/user";
 import { Checkbox } from "@/components/ui/checkbox";
 import useUpdateCategory from "@/lib/api/hooks/app/categories/useUpdateCategory";
 import type Category from "@/lib/api/models/app/Category";
+import InboxReplyRules from "../_components/InboxReplyRules";
+import AgentControls from "../_components/AgentControls";
 import RemieToolPolicies from "../_components/RemieToolPolicies";
 
 const aiLanguages = [
@@ -356,13 +358,15 @@ function WorkspaceSettings({ org: currentOrg }: { org: StoreOrganization | null 
                 </Row>
             </Section>
 
+            {orgID && canManageSettings && <AgentControls key={orgID} orgID={orgID} />}
+
             <Section
                 eyebrow="Inbox agent"
-                description={`On an inbound human reply, draft a suggested reply in your voice and hold it in the unibox for review. It never sends on its own.${metered ? ` Each draft costs ${fmtUsdAbout(AI_ESTIMATE_USD.inboxAgentThread)}.` : ""}`}
+                description={`Suggest replies in your voice. Generated drafts wait for review. You can authorize an exact reply for specific requests.${metered ? ` Each generated draft costs ${fmtUsdAbout(AI_ESTIMATE_USD.inboxAgentThread)}.` : ""}`}
             >
                 <ToggleRow
                     label="Draft replies for me"
-                    description="Suggest replies to campaign conversations that need an answer. Edit, approve and send, or discard each draft in Unibox."
+                    description="Draft replies for campaign conversations in Unibox. Turning this off also clears automatic reply rules."
                     checked={inboxAgent}
                     onChange={(inbox_agent_enabled) => saveAISetting({ inbox_agent_enabled })}
                     disabled={!canManageSettings || !orgQuery.data || updateOrg.isPending}
@@ -374,6 +378,15 @@ function WorkspaceSettings({ org: currentOrg }: { org: StoreOrganization | null 
                     onChange={(inbox_agent_all_replies) => saveAISetting({ inbox_agent_all_replies })}
                     disabled={!canManageSettings || !inboxAgent || updateOrg.isPending}
                 />
+                {orgQuery.data?.inbox_agent_enabled && canManageSettings && (
+                    <InboxReplyRules
+                        key={JSON.stringify(orgQuery.data.inbox_reply_rules ?? {})}
+                        saved={orgQuery.data.inbox_reply_rules ?? {}}
+                        allReplies={!!orgQuery.data.inbox_agent_all_replies}
+                        disabled={updateOrg.isPending}
+                        save={(inbox_reply_rules) => saveToThisWorkspace({ inbox_reply_rules })}
+                    />
+                )}
             </Section>
 
             <ConversationLabels />

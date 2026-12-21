@@ -78,7 +78,7 @@ export default function AdvisorSettingsSection({ canManage }: { canManage: boole
                 <>
                     <ToggleRow
                         label="Autopilot"
-                        description="Applies the safe fixes on its own: lowering a cap that is above the safe band, widening a send gap, matching a campaign limit to what its mailboxes can carry, turning on one-click unsubscribe. It never pauses sending, edits your copy, or makes a change it cannot undo. Every fix runs with your permissions and appears in the audit log as you, and it stops if you leave the workspace."
+                        description="Applies reversible fixes with your permissions. With automatic optimization enabled for Advisor, it can also promote statistically significant A/B winners, reduce or pause sends on unhealthy mailboxes and restore capacity after recovery. See Mailboxes to remove a limit. Turning this off stops further adjustments."
                         checked={autopilot}
                         onChange={(v) => save({ autopilot: v })}
                         disabled={disabled}

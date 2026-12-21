@@ -55,7 +55,12 @@ func (s *tasksService) SendTestEmail(ctx context.Context, orgID uuid.UUID, accou
 		unsubscribeURL = s.mintUnsubscribeLink(ctx, resolveOptOutOrigin(account, campaign), orgID, campaign.ID, uuid.Nil)
 	}
 
-	rendered := previewTemplatesWith(sequence.Subject, sequence.BodyHTML, sequence.BodyPlain, renderFor, templateContext(account, unsubscribeURL))
+	extra := templateContext(account, unsubscribeURL)
+	extra.campaignID, extra.stepID = campaign.ID, sequence.ID
+	rendered := previewTemplatesWith(sequence.Subject, sequence.BodyHTML, sequence.BodyPlain, renderFor, extra)
+	if len(rendered.Errors) > 0 {
+		return errx.New(errx.BadRequest, rendered.Errors[0])
+	}
 	bodyHTML, bodyPlain := finishBody(rendered.BodyHTML, rendered.BodyPlain, campaign.TextOnly, account, &optOut, unsubscribeURL)
 	subject := "[TEST] " + rendered.Subject
 

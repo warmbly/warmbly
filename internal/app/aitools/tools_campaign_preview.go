@@ -17,6 +17,7 @@ func (d Deps) registerCampaignPreviewTools(r *Registry) {
 	if d.Sequences == nil || d.Campaigns == nil {
 		return
 	}
+	d.registerCampaignBatch(r)
 	r.Register(Tool{
 		Name: "preview_campaign_step",
 		Description: "Render one campaign email step for a real contact exactly as it would be sent: subject, HTML and plain body " +
@@ -88,6 +89,7 @@ func (d Deps) previewCampaignStep(ctx context.Context, inv Invocation, args json
 		"campaign_id": campaignID,
 		"step_id":     stepID,
 		"contact_id":  contactID,
+		"saved_copy":  true,
 		"subject":     models.StepSubject(steps, idx),
 		"body_html":   step.BodyHTML,
 		"body_plain":  step.BodyPlain,

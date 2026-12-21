@@ -653,6 +653,9 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	threadSubject := s.threadSubject(ctx, campaign.ID, sequence, threadParent)
 	if threadSubject != "" {
 		rawSubject = threadSubject
+		if threadParent != nil && threadParent.SubjectSent {
+			rawSubject = "" // Already rendered subject data must never be treated as template source.
+		}
 	}
 	// A lead's own copy of the step replaces it, A/B variants included. Fail
 	// closed: sending the shared copy to a lead someone personalized for is wrong.
@@ -2127,7 +2130,12 @@ func selectAndRender(ctx context.Context, picker variantSelector, orgID, campaig
 		resolveLinks(&rawSubject, &rawBodyHTML, &rawBodyPlain)
 	}
 	out := renderedCopy{Arm: arm}
+	var issues []string
+	extra.problems = &issues
 	out.Subject, out.BodyHTML, out.BodyPlain = renderLeadCopy(campaignID, sequenceID, contact, extra, rawSubject, rawBodyHTML, rawBodyPlain)
+	if len(issues) > 0 {
+		return renderedCopy{}, errx.New(errx.BadRequest, issues[0])
+	}
 	if out.BodyPlain == "" && out.BodyHTML != "" {
 		out.BodyPlain = ExtractPlainTextFromHTML(out.BodyHTML)
 	}

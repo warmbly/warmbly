@@ -61,6 +61,9 @@ type CampaignService interface {
 	// userID. An empty name derives "<source name> (copy)".
 	Duplicate(ctx context.Context, orgID, userID uuid.UUID, campaignID, name string) (*models.Campaign, *errx.Error)
 
+	LaunchPlan(ctx context.Context, orgID uuid.UUID, campaignID string) (*models.CampaignSendPlan, *errx.Error)
+	ValidateLaunch(ctx context.Context, orgID uuid.UUID, campaignID string) *errx.Error
+
 	// Start/Stop
 	StartCampaign(ctx context.Context, orgID uuid.UUID, campaignID string, opts models.StartCampaignOptions) *errx.Error
 	// ResumeVerificationPaused restarts the org's campaigns parked at
@@ -88,6 +91,7 @@ type CampaignService interface {
 	KeepRunning(ctx context.Context, orgID, campaignID uuid.UUID, reason string) *errx.Error
 
 	// Explicit sender pool (feature 1).
+	ReweightSenders(ctx context.Context, orgID, campaignID uuid.UUID, version time.Time, weights map[uuid.UUID]int) *errx.Error
 	ListCampaignSenders(ctx context.Context, orgID uuid.UUID, campaignID string) ([]models.CampaignSender, *errx.Error)
 	ReplaceCampaignSenders(ctx context.Context, orgID uuid.UUID, campaignID string, in []models.CampaignSenderInput) ([]models.CampaignSender, *errx.Error)
 
