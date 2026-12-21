@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
-	twentyrest "github.com/warmbly/warmbly/internal/pkg/twentyrest"
+	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 )
 
 func testClient(t *testing.T, handler http.Handler) *Client {

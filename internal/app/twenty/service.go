@@ -4,12 +4,223 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/warmbly/warmbly/internal/app/crm"
+	"github.com/warmbly/warmbly/internal/app/crmmode"
+	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/repository"
 )
+
+const provider = models.CRMProviderTwenty
+
+var (
+	_ crm.External     = (*Service)(nil)
+	_ crmmode.Provider = (*Service)(nil)
+)
+
+var (
+	errTwentyCRMDisabled       = errx.NewWithIdentifier(errx.NotImplemented, "twenty_crm_disabled", "This Twenty operation is not available yet.")
+	errTwentyTargetUnavailable = errx.NewWithIdentifier(errx.Conflict, "twenty_target_unavailable", "Verify the connected Twenty workspace before selecting it as your CRM.")
+)
+
+// Importer creates a Warmbly contact import draft from a CSV reader.
+type Importer interface {
+	Create(ctx context.Context, orgID, userID uuid.UUID, r io.Reader, filename string) (*models.ContactImport, *errx.Error)
+}
+
+// Suppressor checks workspace suppression state before importing.
+type Suppressor interface {
+	IsRecipientSuppressed(ctx context.Context, orgID uuid.UUID, email string) (*models.SuppressedRecipient, error)
+}
+
+// ContactReader reads local Warmbly contacts for ContactView and LinkContact.
+type ContactReader interface {
+	GetByIDsAndOrganization(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]models.Contact, *errx.Error)
+}
+
+// Connections reads organization-owned Twenty integration connections.
+type Connections interface {
+	GetConnection(context.Context, uuid.UUID, uuid.UUID) (*models.IntegrationConnection, error)
+	ConnectionConfig(context.Context, uuid.UUID, uuid.UUID) (map[string]any, *models.IntegrationConnection, error)
+}
+
+// Deps are the Service's collaborators.
+type Deps struct {
+	Repo          repository.CRMProviderRepository
+	CRM           repository.CRMRepository
+	Connections   Connections
+	Contacts      ContactReader
+	Holds         LeadHolder
+	Suppress      Suppressor
+	Importer      Importer
+	Realtime      Realtime
+	Cache         *cache.Cache
+	PublicURL     string
+	WebhookSecret string
+}
+
+// Service is the Twenty CRM mode for every workspace on the instance.
+type Service struct {
+	d Deps
+
+	*CRMExternal
+	puller  *Puller
+	drainer *Drainer
+
+	mu       sync.Mutex
+	settings map[uuid.UUID]cachedSettings
+	clients  map[uuid.UUID]*orgClient
+}
+
+type orgClient struct {
+	*Client
+	connID uuid.UUID
+}
+
+type cachedSettings struct {
+	row *repository.CRMSettingsRow
+	at  time.Time
+}
+
+const settingsTTL = 30 * time.Second
+
+// New constructs the Twenty CRM service and its internal puller, drainer, and
+// write-through external adapter.
+func New(d Deps) *Service {
+	s := &Service{
+		d:           d,
+		CRMExternal: NewCRMExternal(d.Repo, d.Connections),
+		settings:    map[uuid.UUID]cachedSettings{},
+		clients:     map[uuid.UUID]*orgClient{},
+	}
+	s.puller = &Puller{Deps: PullDeps{
+		CRM:         d.Repo,
+		Connections: d.Connections,
+		Holds:       d.Holds,
+		Suppress:    d.Suppress,
+		Realtime:    d.Realtime,
+		Checkpoints: d.Repo,
+	}}
+	s.drainer = &Drainer{
+		Repo:        d.Repo,
+		CRM:         d.CRM,
+		Contacts:    d.Contacts,
+		Connections: d.Connections,
+		Realtime:    d.Realtime,
+	}
+	return s
+}
+
+func (s *Service) Name() models.CRMProvider                { return provider }
+func (s *Service) Integration() models.IntegrationProvider { return models.IntegrationTwenty }
+
+// Active reports whether Twenty is the workspace's active CRM with an active target.
+func (s *Service) Active(ctx context.Context, orgID uuid.UUID) bool {
+	row, err := s.settingsRow(ctx, orgID)
+	if err != nil || row == nil || row.Provider != provider || row.ConnectionID == nil {
+		return false
+	}
+	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
+	return err == nil && target != nil && target.State == models.TwentyTargetActive && target.ConnectionID != nil && *target.ConnectionID == *row.ConnectionID
+}
+
+// Forget drops this process's cached view of the workspace's mode and client.
+func (s *Service) Forget(orgID uuid.UUID) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	delete(s.settings, orgID)
+	delete(s.clients, orgID)
+	s.mu.Unlock()
+}
+
+// PeoplePusher returns the narrow integration boundary for explicit People writes.
+func (s *Service) PeoplePusher() PeoplePusher {
+	return PeoplePusher{Repo: s.d.Repo, Connections: s.d.Connections}
+}
+
+// RunDrainer runs the Twenty outbox drainer loop.
+func (s *Service) RunDrainer(ctx context.Context) {
+	if s != nil && s.drainer != nil {
+		s.drainer.RunDrainer(ctx)
+	}
+}
+
+// RunPuller runs the Twenty periodic pull loop.
+func (s *Service) RunPuller(ctx context.Context) {
+	if s != nil && s.puller != nil {
+		s.puller.RunPuller(ctx)
+	}
+}
+
+func (s *Service) settingsRow(ctx context.Context, orgID uuid.UUID) (*repository.CRMSettingsRow, error) {
+	s.mu.Lock()
+	if c, ok := s.settings[orgID]; ok && time.Since(c.at) < settingsTTL {
+		s.mu.Unlock()
+		return c.row, nil
+	}
+	s.mu.Unlock()
+	row, err := s.d.Repo.GetSettings(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.settings[orgID] = cachedSettings{row: row, at: time.Now()}
+	s.mu.Unlock()
+	return row, nil
+}
+
+func (s *Service) client(ctx context.Context, orgID, connectionID uuid.UUID) (*Client, *errx.Error) {
+	if s.d.Connections == nil || connectionID == uuid.Nil {
+		return nil, errTwentyTargetUnavailable
+	}
+	s.mu.Lock()
+	if oc, ok := s.clients[orgID]; ok && oc.connID == connectionID && oc.Client != nil {
+		s.mu.Unlock()
+		return oc.Client, nil
+	}
+	s.mu.Unlock()
+
+	config, conn, err := s.d.Connections.ConnectionConfig(ctx, orgID, connectionID)
+	if err != nil || conn == nil || conn.OrganizationID != orgID || conn.Provider != models.IntegrationTwenty {
+		return nil, errTwentyTargetUnavailable
+	}
+	origin, _ := config["origin"].(string)
+	apiKey, _ := config["api_key"].(string)
+	client, err := NewClientWithCache(origin, apiKey, s.d.Cache)
+	if err != nil {
+		return nil, errx.NewPublic(errx.BadRequest, "The Twenty connection details are invalid.")
+	}
+	s.mu.Lock()
+	s.clients[orgID] = &orgClient{Client: client, connID: connectionID}
+	s.mu.Unlock()
+	return client, nil
+}
+
+func (s *Service) selectedClient(ctx context.Context, orgID uuid.UUID) (*Client, *models.TwentyTargetBinding, *errx.Error) {
+	row, err := s.settingsRow(ctx, orgID)
+	if err != nil || row == nil || row.Provider != provider || row.ConnectionID == nil {
+		return nil, nil, errTwentyTargetUnavailable
+	}
+	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
+	if err != nil || target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *row.ConnectionID {
+		return nil, nil, errTwentyTargetUnavailable
+	}
+	client, xerr := s.client(ctx, orgID, *row.ConnectionID)
+	if xerr != nil {
+		return nil, nil, xerr
+	}
+	return client, target, nil
+}
 
 var (
 	ErrTwentyScopeRequired = errors.New("Twenty organization and target are required")

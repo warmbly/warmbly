@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/warmbly/warmbly/internal/models"
-	twentyrest "github.com/warmbly/warmbly/internal/pkg/twentyrest"
+	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 )
 
 var (

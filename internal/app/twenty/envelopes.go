@@ -125,13 +125,27 @@ func decodeCollection(raw []byte, key string, limit int, out any) (PageInfo, *in
 	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.PageInfo == nil {
 		return PageInfo{}, nil, errors.New("Twenty response did not contain a valid page envelope")
 	}
-	if trimmedErr := bytes.TrimSpace(envelope.Errors); len(trimmedErr) > 0 && !bytes.Equal(trimmedErr, []byte("null")) {
+	if hasProviderErrors(envelope.Errors) {
 		return PageInfo{}, nil, errors.New("Twenty response did not contain a valid page envelope")
 	}
 	if envelope.PageInfo.HasNextPage && envelope.PageInfo.EndCursor == "" {
 		return PageInfo{}, nil, errors.New("Twenty response did not contain a continuation cursor")
 	}
 	return *envelope.PageInfo, envelope.Total, nil
+}
+
+func hasProviderErrors(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	if trimmed[0] == '[' {
+		var items []json.RawMessage
+		if json.Unmarshal(trimmed, &items) == nil && len(items) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func nestedDataValue(raw []byte, key string) (json.RawMessage, error) {
@@ -142,7 +156,7 @@ func nestedDataValue(raw []byte, key string) (json.RawMessage, error) {
 	if len(raw) == 0 || json.Unmarshal(raw, &envelope) != nil || envelope.Data == nil {
 		return nil, errors.New("Twenty response did not contain a data object")
 	}
-	if len(bytes.TrimSpace(envelope.Errors)) > 0 && !bytes.Equal(bytes.TrimSpace(envelope.Errors), []byte("null")) {
+	if hasProviderErrors(envelope.Errors) {
 		return nil, errors.New("Twenty response contained provider errors")
 	}
 	value, ok := envelope.Data[key]

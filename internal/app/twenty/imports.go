@@ -19,7 +19,7 @@ const (
 )
 
 // Lists returns "All People" plus any saved Twenty People views.
-func (s *CRMMode) Lists(ctx context.Context, orgID uuid.UUID, query, _ string, _ int) (*models.CRMListsResult, *errx.Error) {
+func (s *Service) Lists(ctx context.Context, orgID uuid.UUID, query, _ string, _ int) (*models.CRMListsResult, *errx.Error) {
 	client, _, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
 		return nil, xerr
@@ -65,14 +65,14 @@ func (s *CRMMode) Lists(ctx context.Context, orgID uuid.UUID, query, _ string, _
 
 // PreviewImport reads a bounded page of Twenty People and evaluates local
 // suppression and open-deal guards without creating an import draft.
-func (s *CRMMode) PreviewImport(ctx context.Context, orgID uuid.UUID, req *models.CRMImportRequest) (*models.CRMImportPreview, *errx.Error) {
+func (s *Service) PreviewImport(ctx context.Context, orgID uuid.UUID, req *models.CRMImportRequest) (*models.CRMImportPreview, *errx.Error) {
 	_, preview, xerr := s.collectPeopleImport(ctx, orgID, req)
 	return preview, xerr
 }
 
 // Import creates a Warmbly contact import draft from the verified People page.
-func (s *CRMMode) Import(ctx context.Context, orgID, userID uuid.UUID, req *models.CRMImportRequest) (*models.CRMImportResult, *errx.Error) {
-	if s.importer == nil {
+func (s *Service) Import(ctx context.Context, orgID, userID uuid.UUID, req *models.CRMImportRequest) (*models.CRMImportResult, *errx.Error) {
+	if s.d.Importer == nil {
 		return nil, errx.NewWithIdentifier(errx.NotImplemented, "twenty_import_unavailable", "Contact importer is not configured on this instance.")
 	}
 	rows, preview, xerr := s.collectPeopleImport(ctx, orgID, req)
@@ -86,7 +86,7 @@ func (s *CRMMode) Import(ctx context.Context, orgID, userID uuid.UUID, req *mode
 		_ = w.Write([]string{r.email, r.firstName, r.lastName, r.phone, r.jobTitle})
 	}
 	w.Flush()
-	imp, xerr := s.importer.Create(ctx, orgID, userID, &buf, "twenty-people.csv")
+	imp, xerr := s.d.Importer.Create(ctx, orgID, userID, &buf, "twenty-people.csv")
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -103,7 +103,7 @@ type twentyImportRow struct {
 	ownerID   string
 }
 
-func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req *models.CRMImportRequest) ([]twentyImportRow, *models.CRMImportPreview, *errx.Error) {
+func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req *models.CRMImportRequest) ([]twentyImportRow, *models.CRMImportPreview, *errx.Error) {
 	if req == nil {
 		return nil, nil, errx.New(errx.BadRequest, "import request is required")
 	}
@@ -119,7 +119,7 @@ func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 	if xerr != nil {
 		return nil, nil, xerr
 	}
-	settings, _ := s.repo.GetSettings(ctx, orgID)
+	settings, _ := s.settingsRow(ctx, orgID)
 	var collected []twentyImportRow
 	var skipped []models.CRMImportSkip
 	skipCounts := map[string]int{}
@@ -150,8 +150,8 @@ func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 				continue
 			}
 			seenEmails[email] = true
-			if req.ApplyGuards && s.suppress != nil {
-				if suppressed, serr := s.suppress.IsRecipientSuppressed(ctx, orgID, email); serr == nil && suppressed != nil {
+			if req.ApplyGuards && s.d.Suppress != nil {
+				if suppressed, serr := s.d.Suppress.IsRecipientSuppressed(ctx, orgID, email); serr == nil && suppressed != nil {
 					addSkip("suppressed")
 					continue
 				}
@@ -218,7 +218,7 @@ func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 		if settings.Config.FieldMap["owner_id"] == "" {
 			return nil, nil, errx.New(errx.BadRequest, "owner_id field mapping is required when SkipOtherOwners is enabled for Twenty")
 		}
-		owners, _ := s.repo.ListOwners(ctx, orgID, models.CRMProviderTwenty)
+		owners, _ := s.d.Repo.ListOwners(ctx, orgID, provider)
 		mapped := map[string]bool{}
 		for _, ow := range owners {
 			if ow.UserID != nil {
@@ -243,12 +243,12 @@ func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 		for i, r := range collected {
 			emails[i] = r.email
 		}
-		if existing, err := s.repo.ContactIDsByEmail(ctx, orgID, emails); err == nil && len(existing) > 0 {
+		if existing, err := s.d.Repo.ContactIDsByEmail(ctx, orgID, emails); err == nil && len(existing) > 0 {
 			ids := make([]uuid.UUID, 0, len(existing))
 			for _, id := range existing {
 				ids = append(ids, id)
 			}
-			if openDeals, derr := s.repo.OpenDealContactIDs(ctx, orgID, ids); derr == nil && len(openDeals) > 0 {
+			if openDeals, derr := s.d.Repo.OpenDealContactIDs(ctx, orgID, ids); derr == nil && len(openDeals) > 0 {
 				kept := collected[:0]
 				for _, r := range collected {
 					if cid, ok := existing[r.email]; ok && openDeals[cid] {
@@ -284,11 +284,11 @@ func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 }
 
 // BackfillPreview reports unlinked native records that could be backfilled.
-func (s *CRMMode) BackfillPreview(ctx context.Context, orgID uuid.UUID) (*models.CRMBackfillPreview, *errx.Error) {
+func (s *Service) BackfillPreview(ctx context.Context, orgID uuid.UUID) (*models.CRMBackfillPreview, *errx.Error) {
 	if _, _, xerr := s.selectedClient(ctx, orgID); xerr != nil {
 		return nil, xerr
 	}
-	preview, err := s.repo.CountUnlinkedNative(ctx, orgID)
+	preview, err := s.d.Repo.CountUnlinkedNative(ctx, orgID)
 	if err != nil {
 		return nil, errx.InternalError()
 	}
@@ -296,7 +296,7 @@ func (s *CRMMode) BackfillPreview(ctx context.Context, orgID uuid.UUID) (*models
 }
 
 // StartBackfill enqueues a bounded backfill job for the Twenty drainer.
-func (s *CRMMode) StartBackfill(ctx context.Context, orgID uuid.UUID, req *models.CRMBackfillRequest) *errx.Error {
+func (s *Service) StartBackfill(ctx context.Context, orgID uuid.UUID, req *models.CRMBackfillRequest) *errx.Error {
 	if req == nil {
 		return errx.New(errx.BadRequest, "backfill options are required")
 	}
@@ -306,9 +306,9 @@ func (s *CRMMode) StartBackfill(ctx context.Context, orgID uuid.UUID, req *model
 	if !req.Deals && !req.Tasks && !req.Notes {
 		return nil
 	}
-	if err := s.repo.EnqueueJob(ctx, &models.CRMSyncJob{
+	if err := s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
-		Provider:       models.CRMProviderTwenty,
+		Provider:       provider,
 		Kind:           "backfill",
 		DedupeKey:      "backfill:" + orgID.String(),
 		Subject:        "Backfill",

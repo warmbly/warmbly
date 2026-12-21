@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	twentyrest "github.com/warmbly/warmbly/internal/pkg/twentyrest"
+	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 )
 
 // VerifyConnection performs the read-only probe used before an API key is

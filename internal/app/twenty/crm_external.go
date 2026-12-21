@@ -9,7 +9,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
-	twentyrest "github.com/warmbly/warmbly/internal/pkg/twentyrest"
+	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 

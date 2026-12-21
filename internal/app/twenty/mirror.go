@@ -18,6 +18,14 @@ import (
 
 // MirrorWriteSet is the deterministic set of local mirror mutations produced
 // from a verified Twenty page. Applied inside a single checkpoint transaction.
+// ArchivedRelationEdge identifies a Twenty taskTarget or noteTarget edge to
+// archive inside ApplyMirrorSet.
+type ArchivedRelationEdge struct {
+	Generation   int64
+	Kind         string
+	EdgeRemoteID uuid.UUID
+}
+
 type MirrorWriteSet struct {
 	Contacts      []*models.CRMContactRecord
 	CompanyLinks  []*models.CRMExternalLink
@@ -25,7 +33,7 @@ type MirrorWriteSet struct {
 	Tasks         []*repository.MirrorTask
 	Notes         []*repository.MirrorNote
 	RelationLinks []*models.TwentyRelationLink
-	ArchivedEdges []uuid.UUID
+	ArchivedEdges []ArchivedRelationEdge
 	Skipped       int64
 	Conflicts     int64
 	Deferred      int64
@@ -381,7 +389,15 @@ func ApplyMirrorSet(ctx context.Context, tx pgx.Tx, repo repository.CRMProviderR
 		}
 	}
 	for _, rl := range set.RelationLinks {
-		if err := repo.UpsertTwentyRelationLink(ctx, rl); err != nil {
+		if err := repo.UpsertTwentyRelationLinkTx(ctx, tx, rl); err != nil {
+			return err
+		}
+	}
+	for _, edge := range set.ArchivedEdges {
+		if edge.Generation <= 0 || edge.Kind == "" || edge.EdgeRemoteID == uuid.Nil {
+			continue
+		}
+		if err := repo.ArchiveTwentyRelationLinkTx(ctx, tx, orgID, edge.Generation, edge.Kind, edge.EdgeRemoteID); err != nil {
 			return err
 		}
 	}

@@ -13,7 +13,8 @@ import (
 
 	"github.com/google/uuid"
 
-	twentyrest "github.com/warmbly/warmbly/internal/pkg/twentyrest"
+	"github.com/warmbly/warmbly/internal/infrastructure/cache"
+	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 )
 
 const verifiedRESTPrefix = "/rest"
@@ -31,11 +32,16 @@ type Client struct {
 // NewClient creates a client using the verified self-host route profile. The
 // origin and token must come from the organization-owned connection.
 func NewClient(origin, token string) (*Client, error) {
+	return NewClientWithCache(origin, token, nil)
+}
+
+// NewClientWithCache creates a client with an optional Redis-backed rate limiter.
+func NewClientWithCache(origin, token string, rc *cache.Cache) (*Client, error) {
 	o, err := twentyrest.ParseOrigin(origin)
 	if err != nil {
 		return nil, err
 	}
-	rest, err := twentyrest.New(o, token, 15*time.Second)
+	rest, err := twentyrest.NewWithCache(o, token, 15*time.Second, rc)
 	if err != nil {
 		return nil, err
 	}
@@ -99,11 +105,35 @@ type PersonCreate struct {
 }
 
 type PersonUpdate struct {
-	Name      *PersonName   `json:"name,omitempty"`
-	Emails    *PersonEmails `json:"emails,omitempty"`
-	Phones    *PersonPhones `json:"phones,omitempty"`
-	CompanyID *uuid.UUID    `json:"companyId,omitempty"`
-	JobTitle  *string       `json:"jobTitle,omitempty"`
+	Name         *PersonName    `json:"name,omitempty"`
+	Emails       *PersonEmails  `json:"emails,omitempty"`
+	Phones       *PersonPhones  `json:"phones,omitempty"`
+	CompanyID    *uuid.UUID     `json:"companyId,omitempty"`
+	JobTitle     *string        `json:"jobTitle,omitempty"`
+	CustomFields map[string]any `json:"-"`
+}
+
+// MarshalJSON flattens CustomFields into the PATCH body while preserving core fields.
+func (u PersonUpdate) MarshalJSON() ([]byte, error) {
+	type personUpdateAlias PersonUpdate
+	base, err := json.Marshal(personUpdateAlias(u))
+	if err != nil || len(u.CustomFields) == 0 {
+		return base, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(base, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = make(map[string]any, len(u.CustomFields))
+	}
+	for k, v := range u.CustomFields {
+		if _, core := corePersonKeys[k]; core || k == "" {
+			continue
+		}
+		out[k] = v
+	}
+	return json.Marshal(out)
 }
 
 type PersonName struct {

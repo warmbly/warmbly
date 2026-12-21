@@ -23,7 +23,7 @@ type Realtime interface {
 
 // OnEvent receives Warmbly platform events (positive replies, contact edits)
 // and queues Twenty CRM outbox jobs when Twenty is the active workspace CRM.
-func (s *CRMMode) OnEvent(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) {
+func (s *Service) OnEvent(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) {
 	m, ok := data.(map[string]any)
 	if !ok || orgID == uuid.Nil || !s.Active(ctx, orgID) {
 		return
@@ -42,9 +42,9 @@ func (s *CRMMode) OnEvent(ctx context.Context, orgID uuid.UUID, eventType models
 		if mid, _ := m["_message_id"].(string); mid != "" {
 			dedupe = "twenty:outcome:" + mid
 		}
-		if err := s.repo.EnqueueJob(ctx, &models.CRMSyncJob{
+		if err := s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			Kind:           models.CRMJobReplyOutcome,
 			DedupeKey:      dedupe,
 			Subject:        strVal(m, "contact_email"),
@@ -68,9 +68,9 @@ func (s *CRMMode) OnEvent(ctx context.Context, orgID uuid.UUID, eventType models
 		if _, err := uuid.Parse(id); err != nil {
 			return
 		}
-		_ = s.repo.EnqueueJob(ctx, &models.CRMSyncJob{
+		_ = s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			Kind:           models.CRMJobPushContact,
 			DedupeKey:      "twenty:contact:" + id,
 			Subject:        "Contact " + id[:8],

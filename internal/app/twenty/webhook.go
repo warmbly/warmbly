@@ -69,16 +69,16 @@ func (n *nonceCache) accept(nonce string, now time.Time) bool {
 	return true
 }
 
-func (s *CRMMode) hookURL(connID uuid.UUID) string {
-	base := strings.TrimRight(strings.TrimSpace(s.publicURL), "/")
+func (s *Service) hookURL(connID uuid.UUID) string {
+	base := strings.TrimRight(strings.TrimSpace(s.d.PublicURL), "/")
 	if !strings.HasPrefix(base, "https://") || connID == uuid.Nil {
 		return ""
 	}
 	return base + WebhookPath + connID.String()
 }
 
-func (s *CRMMode) hookSecret(connID uuid.UUID) string {
-	key := strings.TrimSpace(s.webhookSecret)
+func (s *Service) hookSecret(connID uuid.UUID) string {
+	key := strings.TrimSpace(s.d.WebhookSecret)
 	if key == "" {
 		return ""
 	}
@@ -89,13 +89,13 @@ func (s *CRMMode) hookSecret(connID uuid.UUID) string {
 
 // EnsureWebhooks registers Warmbly's workspace webhook on the Twenty connection
 // when PublicURL is HTTPS and a webhook signing key is configured.
-func (s *CRMMode) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, client *Client) {
+func (s *Service) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, client *Client) {
 	if s == nil || client == nil || connID == uuid.Nil {
 		return
 	}
 	targetURL := s.hookURL(connID)
 	if targetURL == "" {
-		_ = s.repo.SetCursor(ctx, orgID, models.CRMProviderTwenty, "webhooks", nil,
+		_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", nil,
 			"Instant updates need this instance reachable over HTTPS. Warmbly checks Twenty every few minutes instead.")
 		return
 	}
@@ -109,7 +109,7 @@ func (s *CRMMode) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 		if w.TargetURL == targetURL {
 			if w.Secret == "" || w.Secret == wantSecret {
 				now := time.Now().UTC()
-				_ = s.repo.SetCursor(ctx, orgID, models.CRMProviderTwenty, "webhooks", &now, "")
+				_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")
 				return
 			}
 			_ = client.DeleteWebhook(ctx, w.ID)
@@ -131,15 +131,16 @@ func (s *CRMMode) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 		return
 	}
 	now := time.Now().UTC()
-	_ = s.repo.SetCursor(ctx, orgID, models.CRMProviderTwenty, "webhooks", &now, "")
+	_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")
 }
 
 // Left removes Warmbly's webhook from the Twenty workspace when switching away
 // or disconnecting.
-func (s *CRMMode) Left(ctx context.Context, orgID, connID uuid.UUID) {
+func (s *Service) Left(ctx context.Context, orgID, connID uuid.UUID) {
 	if s == nil || connID == uuid.Nil {
 		return
 	}
+	s.Forget(orgID)
 	targetURL := s.hookURL(connID)
 	if targetURL == "" {
 		return
@@ -161,7 +162,7 @@ func (s *CRMMode) Left(ctx context.Context, orgID, connID uuid.UUID) {
 
 // VerifyWebhook validates Twenty's X-Twenty-Webhook-Signature, timestamp skew,
 // and replay nonce.
-func (s *CRMMode) VerifyWebhook(connID uuid.UUID, tsHeader, sigHeader, nonceHeader string, rawBody []byte) bool {
+func (s *Service) VerifyWebhook(connID uuid.UUID, tsHeader, sigHeader, nonceHeader string, rawBody []byte) bool {
 	secret := s.hookSecret(connID)
 	if secret == "" || tsHeader == "" || sigHeader == "" {
 		return false
@@ -206,8 +207,8 @@ type twentyWebhookPayload struct {
 // HandleWebhook turns a verified Twenty delivery into a targeted refresh job.
 // Returning live=false tells the handler to answer 410 Gone so Twenty retires
 // the webhook.
-func (s *CRMMode) HandleWebhook(ctx context.Context, connID uuid.UUID, body []byte) (bool, error) {
-	orgID, err := s.repo.OrgForConnection(ctx, models.CRMProviderTwenty, connID)
+func (s *Service) HandleWebhook(ctx context.Context, connID uuid.UUID, body []byte) (bool, error) {
+	orgID, err := s.d.Repo.OrgForConnection(ctx, provider, connID)
 	if err != nil {
 		return true, err
 	}
@@ -225,9 +226,9 @@ func (s *CRMMode) HandleWebhook(ctx context.Context, connID uuid.UUID, body []by
 	if objectType == "" || ev.Record.ID == "" {
 		return true, nil
 	}
-	if err := s.repo.EnqueueJob(ctx, &models.CRMSyncJob{
+	if err := s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
-		Provider:       models.CRMProviderTwenty,
+		Provider:       provider,
 		Kind:           models.CRMJobRefreshObject,
 		DedupeKey:      "twenty:refresh:" + objectType + ":" + ev.Record.ID,
 		Subject:        objectType + " " + ev.Record.ID,

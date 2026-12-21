@@ -11,7 +11,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/idlepoll"
-	twentyrest "github.com/warmbly/warmbly/internal/pkg/twentyrest"
+	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -369,6 +369,94 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		if err != nil {
 			return err
 		}
+		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
+			return err
+		}
+		if d.Realtime != nil {
+			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
+		}
+	case "taskTarget":
+		if evName == "taskTarget.deleted" {
+			set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
+				Generation: target.Generation, Kind: "task_target", EdgeRemoteID: extID,
+			}}}
+			if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
+				return err
+			}
+			if d.Realtime != nil {
+				d.Realtime.PublishCRMSynced(ctx, orgID, []string{"task"}, "")
+			}
+			return nil
+		}
+		tt, err := client.GetTaskTarget(ctx, extID)
+		if err != nil {
+			if isTwentyNotFound(err) {
+				set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
+					Generation: target.Generation, Kind: "task_target", EdgeRemoteID: extID,
+				}}}
+				if derr := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); derr != nil {
+					return derr
+				}
+				if d.Realtime != nil {
+					d.Realtime.PublishCRMSynced(ctx, orgID, []string{"task"}, "")
+				}
+				return nil
+			}
+			return err
+		}
+		tkind, tid := targetKindAndID(tt.TargetPersonID, tt.TargetCompanyID, tt.TargetOpportunityID)
+		if tt.ID == uuid.Nil || tt.TaskID == uuid.Nil || tid == uuid.Nil {
+			return nil
+		}
+		set := &MirrorWriteSet{RelationLinks: []*models.TwentyRelationLink{{
+			OrganizationID: orgID, Generation: target.Generation, Kind: "task_target",
+			ParentRemoteID: tt.TaskID, TargetKind: tkind, TargetRemoteID: tid,
+			EdgeRemoteID: tt.ID, VersionDigest: VersionDigest(tt),
+		}}}
+		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
+			return err
+		}
+		if d.Realtime != nil {
+			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"task"}, "")
+		}
+	case "noteTarget":
+		if evName == "noteTarget.deleted" {
+			set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
+				Generation: target.Generation, Kind: "note_target", EdgeRemoteID: extID,
+			}}}
+			if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
+				return err
+			}
+			if d.Realtime != nil {
+				d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
+			}
+			return nil
+		}
+		nt, err := client.GetNoteTarget(ctx, extID)
+		if err != nil {
+			if isTwentyNotFound(err) {
+				set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
+					Generation: target.Generation, Kind: "note_target", EdgeRemoteID: extID,
+				}}}
+				if derr := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); derr != nil {
+					return derr
+				}
+				if d.Realtime != nil {
+					d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
+				}
+				return nil
+			}
+			return err
+		}
+		tkind, tid := targetKindAndID(nt.TargetPersonID, nt.TargetCompanyID, nt.TargetOpportunityID)
+		if nt.ID == uuid.Nil || nt.NoteID == uuid.Nil || tid == uuid.Nil {
+			return nil
+		}
+		set := &MirrorWriteSet{RelationLinks: []*models.TwentyRelationLink{{
+			OrganizationID: orgID, Generation: target.Generation, Kind: "note_target",
+			ParentRemoteID: nt.NoteID, TargetKind: tkind, TargetRemoteID: tid,
+			EdgeRemoteID: nt.ID, VersionDigest: VersionDigest(nt),
+		}}}
 		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
 			return err
 		}
