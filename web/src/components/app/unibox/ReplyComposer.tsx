@@ -43,6 +43,7 @@ import InsertBookingLink from "./InsertBookingLink";
 import ContactRecipientField from "./compose/ContactRecipientField";
 import ForwardedMessage from "./ForwardedMessage";
 import QuotedMessage from "./QuotedMessage";
+import useCurrentOrganization from "@/lib/api/hooks/app/organizations/useCurrentOrganization";
 import MailboxPicker from "./compose/MailboxPicker";
 import useComposeCandidates from "@/lib/api/hooks/app/unibox/useComposeCandidates";
 import usePauseFollowUps, { type FollowUpTargets } from "@/lib/api/hooks/app/campaigns/usePauseFollowUps";
@@ -104,6 +105,8 @@ interface ReplyComposerProps {
     replyTo: UniboxEmail;
     mode: ReplyMode;
     seed?: ReplySeed;
+    /** Put the cursor in the body on open, as a mail client does when you ask to reply. */
+    autoFocus?: boolean;
     onClose: () => void;
 }
 
@@ -180,10 +183,11 @@ function replySubject(replyTo: UniboxEmail, mode: ReplyMode): string {
     return /^re:/i.test(subjectBase) ? subjectBase : `Re: ${subjectBase || "(no subject)"}`;
 }
 
-export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyComposerProps) {
+export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClose }: ReplyComposerProps) {
     const accounts = useAppStore((s) => s.emails);
     const { user } = useUserProfile();
     const orgId = useAppStore((s) => s.currentOrganization?.id);
+    const orgTimezone = useCurrentOrganization().data?.timezone;
     const addOutbox = useOutboxStore((s) => s.add);
 
     const isReply = mode !== "forward";
@@ -265,8 +269,10 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
         email_account_id: accountId,
         ...(quoteOn ? {} : { quote_off: true as const }),
     };
+    // The quote choice alone is not a draft: removing it from an empty reply saves nothing.
     const draft = useReplyDraft(draftKey, draftValue, {
         to: addressed.to, cc: addressed.cc, bcc: [], subject: initialSubject, body: "", email_account_id: defaultAccountId,
+        ...(quoteOn ? {} : { quote_off: true as const }),
     });
     const closeKeepingDraft = () => {
         if (!draft.flush()) {
@@ -285,6 +291,15 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
     // the draft bar (Keep / Adjust / Retry / Discard); the human sends.
     const draftReplyMut = useDraftReply();
     const bodyRef = React.useRef<HTMLTextAreaElement>(null);
+    const bodyBoxRef = React.useRef<HTMLDivElement>(null);
+    // Typing straight after Reply goes into the reply, never to the reader's shortcuts.
+    React.useEffect(() => {
+        if (!autoFocus) return;
+        const field = bodyRef.current ?? bodyBoxRef.current?.querySelector<HTMLElement>("textarea, [contenteditable='true']");
+        field?.focus({ preventScroll: true });
+        // Mount only: the composer remounts for each message and mode.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     useFitTextarea(bodyRef, html === null ? body : undefined);
     const generateDraft = React.useCallback(
         (instruction?: string) =>
@@ -811,7 +826,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
             {/* Body. AI drafting overlays it instead of pushing layout: a
                 light sheen sweeps the textarea while generating and the
                 status/review card floats over the bottom edge. */}
-            <div className="relative flex min-h-[120px] flex-col">
+            <div ref={bodyBoxRef} className="relative flex min-h-[120px] flex-col">
             {html !== null ? (
                 <HtmlBody
                     id="reply-body"
@@ -928,7 +943,14 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
             )}
 
             {mode === "forward" && <ForwardedMessage email={replyTo} />}
-            {isReply && <QuotedMessage email={replyTo} included={quoteOn} onIncludedChange={setQuoteOn} />}
+            {isReply && (
+                <QuotedMessage
+                    email={replyTo}
+                    included={quoteOn}
+                    onIncludedChange={setQuoteOn}
+                    timeZone={mailbox?.timezone || orgTimezone || "UTC"}
+                />
+            )}
 
             {/* Action bar. flex-wrap so the Send + Schedule + Template
                 + Discard chain doesn't overflow on a 360px-wide phone;

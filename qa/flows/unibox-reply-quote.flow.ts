@@ -15,8 +15,12 @@ test("reply with the answered message quoted underneath, like a mail client", as
 
   await page.keyboard.press("r");
   const body = page.getByRole("textbox", { name: "Reply" });
-  await expect(body).toBeVisible();
-  await body.pressSequentially("Thanks Mira, Thursday afternoon works for us.", { delay: 60 });
+  await expect(body).toBeFocused();
+  // Typed on the page, not into the field: every letter must land in the reply, none on a shortcut.
+  const words = "Thanks Mira, Thursday afternoon works for us. See you then!";
+  await page.keyboard.type(words, { delay: 60 });
+  await expect(body).toHaveValue(words);
+  await expect(page.getByText("Reply all", { exact: true })).toHaveCount(0);
   const trimmed = page.getByRole("button", { name: "Show trimmed content" });
   await expect(trimmed).toBeVisible();
   await proof.shot("reply-trimmed", { caption: "The quote sits behind ••• under the reply, as Gmail trims it" });

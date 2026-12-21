@@ -18,6 +18,13 @@ func (s *uniboxService) ForwardSource(ctx context.Context, orgID, id uuid.UUID) 
 	return out, xerr
 }
 
+// ReplyQuoteSource is ForwardSource for a reply's quote, with whether the whole body is stored.
+// A reply never quotes a preview as if it were the message.
+func (s *uniboxService) ReplyQuoteSource(ctx context.Context, orgID, id uuid.UUID) (*models.ForwardedMessage, bool, *errx.Error) {
+	out, truncated, xerr := s.forwardSource(ctx, orgID, id)
+	return out, !truncated, xerr
+}
+
 // CampaignSentCopy is the mailbox's synced Sent copy of a campaign send, for the follow-up that
 // quotes it. nil when the copy has not synced or its body is not stored: a preview is never quoted.
 func (s *uniboxService) CampaignSentCopy(ctx context.Context, orgID, contactID, taskID uuid.UUID) (*models.ForwardedMessage, error) {

@@ -108,6 +108,7 @@ vi.mock("@/hooks/context/confirm", () => ({ useConfirm: () => ({ show: confirmSh
 vi.mock("./InsertBookingLink", () => ({ default: () => null }));
 vi.mock("./compose/ContactRecipientField", () => ({ default: () => null }));
 vi.mock("@/components/ui/DateTimePicker", () => ({ DateTimePicker: () => null }));
+vi.mock("@/lib/api/hooks/app/organizations/useCurrentOrganization", () => ({ default: () => ({ data: undefined }) }));
 vi.mock("@/lib/api/hooks/app/unibox/useUniboxEmail", () => ({
     default: () => ({
         isPending: false,

@@ -741,7 +741,7 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 			errx.Handle(c, errx.New(errx.BadRequest, "quote_message_id must be a message id"))
 			return
 		}
-		src, xerr := h.UniboxService.ForwardSource(c.Request.Context(), *orgID, quoteID)
+		src, complete, xerr := h.UniboxService.ReplyQuoteSource(c.Request.Context(), *orgID, quoteID)
 		if xerr != nil {
 			errx.Handle(c, xerr)
 			return
@@ -750,7 +750,10 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 			errx.Handle(c, xerr)
 			return
 		}
-		quote = src
+		// Only a stored body is quoted; a preview would pose as the whole message.
+		if complete {
+			quote = src
+		}
 	}
 
 	// The composer only knows the provider thread id, but a thread id is

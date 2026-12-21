@@ -165,10 +165,6 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     [isWide, setRailPref],
   );
 
-  // `c` labels the open conversation. The key itself is declared in the global
-  // shortcut registry; registering the action here is what makes the row live
-  // (and shown in the `?` modal) only while a thread is actually open.
-
   // Composer is opt-in. Default: no reply UI mounted. The user has
   // to click Reply (per-message or the footer CTA) before any blank
   // composer appears. Cleared on thread change so navigating to a
@@ -177,14 +173,16 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   const [replyState, setReplyState] = React.useState<{
     messageId: string;
     mode: ReplyMode;
+    // Set when someone asked for the composer, so typing goes to the reply, not the reader's shortcuts.
+    focus: boolean;
   } | null>(null);
   // Restored content for a cancelled undo-send reply; only set alongside
   // replyState by the restore effect below, cleared on any manual open.
   const [replySeed, setReplySeed] = React.useState<ReplySeed | null>(null);
   const openReply = React.useCallback(
-    (messageId: string, mode: ReplyMode, seed: ReplySeed | null = null) => {
+    (messageId: string, mode: ReplyMode, seed: ReplySeed | null = null, focus = true) => {
       setReplySeed(seed);
-      setReplyState({ messageId, mode });
+      setReplyState({ messageId, mode, focus });
     },
     [],
   );
@@ -204,7 +202,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     for (const message of [...msgs].reverse()) {
       for (const mode of ["reply", "reply_all", "forward"] as const) {
         if (loadReplyDraft(replyDraftKey(userId, orgId, threadId, message.id, mode))) {
-          openReply(message.id, mode);
+          openReply(message.id, mode, null, false);
           return;
         }
       }
@@ -318,6 +316,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   const lastMessage = messages.at(-1);
   const lastDetail = useUniboxEmail(lastMessage?.id ?? "", !!lastMessage);
   const lastCanReplyAll = !!lastMessage && canReplyAll(lastMessage, lastDetail.data, ownAddresses);
+  // Registered here so `c`, `r`, `a` and `f` are live (and listed in `?`) only while a thread is open.
   useShortcutActions(
     readOnly
       ? {}
@@ -742,6 +741,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
             replyTo={replyTarget}
             mode={replyState.mode}
             seed={replySeed ?? undefined}
+            autoFocus={replyState.focus}
             onClose={() => {
               setReplyState(null);
               setReplySeed(null);
