@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -526,4 +527,220 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+type targetCountRepo struct {
+	repository.CRMProviderRepository
+	settings   *repository.CRMSettingsRow
+	target     *models.TwentyTargetBinding
+	targetHits int
+}
+
+func (r *targetCountRepo) GetSettings(context.Context, uuid.UUID) (*repository.CRMSettingsRow, error) {
+	return r.settings, nil
+}
+
+func (r *targetCountRepo) GetTwentyTarget(context.Context, uuid.UUID) (*models.TwentyTargetBinding, error) {
+	r.targetHits++
+	return r.target, nil
+}
+
+func TestSelectedClientQueriesTargetOnce(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	repo := &targetCountRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       models.CRMProviderTwenty,
+			ConnectionID:   &connID,
+		},
+		target: &models.TwentyTargetBinding{
+			OrganizationID: orgID,
+			ConnectionID:   &connID,
+			WorkspaceID:    "ws-1",
+			State:          models.TwentyTargetActive,
+			Generation:     1,
+		},
+	}
+	conns := &updateContactConns{
+		origin: "https://crm.example.test",
+		conn: &models.IntegrationConnection{
+			ID:             connID,
+			OrganizationID: orgID,
+			Provider:       models.IntegrationTwenty,
+		},
+	}
+	svc := New(Deps{Repo: repo, Connections: conns})
+
+	if _, _, xerr := svc.selectedClient(context.Background(), orgID); xerr != nil {
+		t.Fatalf("first selectedClient failed: %v", xerr)
+	}
+	if repo.targetHits != 1 {
+		t.Fatalf("expected 1 GetTwentyTarget call on miss, got %d", repo.targetHits)
+	}
+	if _, _, xerr := svc.selectedClient(context.Background(), orgID); xerr != nil {
+		t.Fatalf("second selectedClient failed: %v", xerr)
+	}
+	if repo.targetHits != 2 {
+		t.Fatalf("expected 2 total GetTwentyTarget calls after cache hit, got %d", repo.targetHits)
+	}
+}
+
+type cutoverDriftRepo struct {
+	repository.CRMProviderRepository
+	run       *models.TwentyCutoverRun
+	settings  *repository.CRMSettingsRow
+	activated bool
+}
+
+func (r *cutoverDriftRepo) GetTwentyCutoverRun(context.Context, uuid.UUID, uuid.UUID) (*models.TwentyCutoverRun, error) {
+	return r.run, nil
+}
+
+func (r *cutoverDriftRepo) GetSettings(context.Context, uuid.UUID) (*repository.CRMSettingsRow, error) {
+	return r.settings, nil
+}
+
+func (r *cutoverDriftRepo) ActivateTwentyCutoverTx(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string, *repository.CRMSettingsRow) (*models.TwentyTargetBinding, error) {
+	r.activated = true
+	return nil, nil
+}
+
+func TestCutoverActivateRejectsConcurrentSettingsUpdate(t *testing.T) {
+	orgID := uuid.New()
+	runID := uuid.New()
+	token := uuid.New()
+	t0 := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(5 * time.Second)
+	repo := &cutoverDriftRepo{
+		run: &models.TwentyCutoverRun{
+			ID:                      runID,
+			OrganizationID:          orgID,
+			ConnectionID:            uuid.New(),
+			Generation:              1,
+			StartingProvider:        models.CRMProviderNative,
+			StartingSettingsUpdated: &t0,
+			State:                   models.TwentyCutoverReadyForReview,
+			ReviewToken:             token,
+		},
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       models.CRMProviderNative,
+			UpdatedAt:      t1,
+		},
+	}
+	cutover := &CutoverService{Repo: repo}
+	_, xerr := cutover.Activate(context.Background(), orgID, runID, token)
+	if xerr == nil || xerr.Code != errx.Conflict {
+		t.Fatalf("expected Conflict error on drifted settings, got %v", xerr)
+	}
+	if repo.activated {
+		t.Fatal("expected ActivateTwentyCutoverTx not to be called when settings drifted")
+	}
+}
+
+type pullOppRepo struct {
+	repository.CRMProviderRepository
+	cp           *models.TwentyPullCheckpoint
+	pipelineID   uuid.UUID
+	mirroredStgs []string
+	mirroredDeal *repository.MirrorDeal
+}
+
+func (r *pullOppRepo) GetTwentyCheckpoint(context.Context, uuid.UUID, int64, string) (*models.TwentyPullCheckpoint, error) {
+	return r.cp, nil
+}
+
+func (r *pullOppRepo) ClaimTwentyCheckpoint(context.Context, *models.TwentyPullCheckpoint, time.Duration) (uuid.UUID, bool, error) {
+	return uuid.New(), true, nil
+}
+
+func (r *pullOppRepo) SaveTwentyCheckpoint(_ context.Context, cp *models.TwentyPullCheckpoint, _ uuid.UUID) (bool, error) {
+	r.cp = cp
+	return true, nil
+}
+
+func (r *pullOppRepo) WithTwentyCheckpoint(_ context.Context, cp *models.TwentyPullCheckpoint, _ uuid.UUID, mirror repository.TwentyCheckpointMirror) (bool, error) {
+	if err := mirror(context.Background(), nil); err != nil {
+		return false, err
+	}
+	r.cp = cp
+	return true, nil
+}
+
+func (r *pullOppRepo) MirrorPipeline(context.Context, uuid.UUID, models.CRMProvider, string, string, int) (uuid.UUID, error) {
+	return r.pipelineID, nil
+}
+
+func (r *pullOppRepo) MirrorStage(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ models.CRMProvider, extID, _ string, _ string, _ int, _ map[string]any) (uuid.UUID, error) {
+	r.mirroredStgs = append(r.mirroredStgs, extID)
+	return uuid.New(), nil
+}
+
+func (r *pullOppRepo) GetLinkByExternal(context.Context, uuid.UUID, models.CRMProvider, string, string) (*models.CRMExternalLink, error) {
+	return nil, nil
+}
+
+func (r *pullOppRepo) MirrorDealTx(_ context.Context, _ pgx.Tx, d *repository.MirrorDeal) (uuid.UUID, bool, error) {
+	r.mirroredDeal = d
+	return uuid.New(), true, nil
+}
+
+func TestPullOpportunitiesMirrorsCustomStagesAndUsesWindowFilter(t *testing.T) {
+	orgID := uuid.New()
+	oppID := uuid.New()
+	pipelineID := uuid.New()
+
+	var gotFilter string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotFilter = r.URL.Query().Get("filter")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"opportunities":[{"id":"`+oppID.String()+`","name":"Custom Deal","stage":"QUALIFIED"}]},"pageInfo":{"hasNextPage":false},"errors":[]}`)
+	}))
+	defer srv.Close()
+
+	origin, err := twentyrest.ParseOrigin("https://127.0.0.1")
+	if err != nil {
+		t.Fatalf("ParseOrigin failed: %v", err)
+	}
+	testClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			clone.URL.Host = strings.TrimPrefix(srv.URL, "https://")
+			return srv.Client().Transport.RoundTrip(clone)
+		}),
+	}
+	rest, err := twentyrest.NewForTest(origin, "secret", testClient)
+	if err != nil {
+		t.Fatalf("NewForTest failed: %v", err)
+	}
+	client := &Client{rest: rest}
+
+	repo := &pullOppRepo{pipelineID: pipelineID}
+	puller := &Puller{Deps: PullDeps{CRM: repo, Checkpoints: repo}}
+	target := &models.TwentyTargetBinding{
+		OrganizationID:        orgID,
+		Generation:            1,
+		ConfigurationRevision: 1,
+		State:                 models.TwentyTargetActive,
+	}
+	if err := puller.pullOpportunities(context.Background(), orgID, target, nil, client); err != nil {
+		t.Fatalf("pullOpportunities failed: %v", err)
+	}
+	if !strings.Contains(gotFilter, "updatedAt[lt]:") {
+		t.Fatalf("expected windowFilter with updatedAt[lt]:, got %q", gotFilter)
+	}
+	var sawQualified bool
+	for _, st := range repo.mirroredStgs {
+		if st == "QUALIFIED" {
+			sawQualified = true
+			break
+		}
+	}
+	if !sawQualified {
+		t.Fatalf("expected QUALIFIED stage to be mirrored, got %v", repo.mirroredStgs)
+	}
+	if repo.mirroredDeal == nil || repo.mirroredDeal.StageID == uuid.Nil {
+		t.Fatalf("expected mirrored deal with resolved stage ID, got %+v", repo.mirroredDeal)
+	}
 }

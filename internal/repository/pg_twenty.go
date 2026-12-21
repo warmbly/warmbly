@@ -595,7 +595,12 @@ func (r *crmProviderRepository) ActivateTwentyCutoverTx(ctx context.Context, org
 		VALUES ($1, $2, $3, $4, 1, 'active')
 		ON CONFLICT (organization_id) DO UPDATE SET
 			connection_id = EXCLUDED.connection_id,
-			generation = twenty_target_bindings.generation + 1,
+			generation = CASE
+				WHEN twenty_target_bindings.connection_id IS DISTINCT FROM EXCLUDED.connection_id
+					OR twenty_target_bindings.state = 'blocked'
+				THEN twenty_target_bindings.generation + 1
+				ELSE twenty_target_bindings.generation
+			END,
 			state = 'active', updated_at = NOW()
 		WHERE twenty_target_bindings.workspace_identity = EXCLUDED.workspace_identity
 		  AND twenty_target_bindings.origin = EXCLUDED.origin

@@ -112,8 +112,8 @@ export default function ConnectionDetail({
     const isOAuth = conn.auth_method === "oauth";
     const needsReauth = conn.status === "reauth_required";
     const isSlack = conn.provider === "slack";
-    // HubSpot and Pipedrive have their own home: CRM mode, mapping, rules.
-    const crmHome = conn.provider === "hubspot" || conn.provider === "pipedrive" ? CRM_INFO[conn.provider as ExternalCrm] : null;
+    // HubSpot, Pipedrive and Twenty have their own home: CRM mode, mapping, rules.
+    const crmHome = conn.provider === "hubspot" || conn.provider === "pipedrive" || conn.provider === "twenty" ? CRM_INFO[conn.provider as ExternalCrm] : null;
     const onCrmHome = useLocation({ select: (l) => !!crmHome && l.pathname.startsWith(crmHome.settingsPath) });
 
     async function handleReauth() {
@@ -269,7 +269,7 @@ export default function ConnectionDetail({
                         </div>
                     )}
 
-                    {/* HubSpot and Pipedrive: CRM mode, field mapping and rules live on their own page */}
+                    {/* External CRMs: CRM mode, field mapping and rules live on their own page */}
                     {crmHome && !onCrmHome && (
                         <div className="px-5 py-4">
                             <HomeLink
@@ -282,23 +282,7 @@ export default function ConnectionDetail({
                         </div>
                     )}
 
-                    {conn.provider === "twenty" && (
-                        <div className="px-5 py-4">
-                            <Link
-                                to="/app/integrations/twenty"
-                                onClick={onClose}
-                                className={homeLinkClass}
-                            >
-                                <HomeLinkBody
-                                    icon={<ProviderGlyph provider="twenty" name="Twenty" size={7} />}
-                                    title="Twenty CRM"
-                                    body="Use Twenty as your CRM, People sync, field mapping, rules and sync health."
-                                />
-                            </Link>
-                        </div>
-                    )}
-
-                    {crmObject && !crmHome && conn.provider !== "salesforce" && conn.provider !== "twenty" && (
+                    {crmObject && !crmHome && conn.provider !== "salesforce" && (
                         <div className="px-5 py-4 space-y-3">
                             <SectionTitle description={`What each ${crmObject.label?.toLowerCase() || "record"} gets when Warmbly sends it.`}>
                                 Field mapping

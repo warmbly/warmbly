@@ -29,7 +29,6 @@ var (
 )
 
 var (
-	errTwentyCRMDisabled       = errx.NewWithIdentifier(errx.NotImplemented, "twenty_crm_disabled", "This Twenty operation is not available yet.")
 	errTwentyTargetUnavailable = errx.NewWithIdentifier(errx.Conflict, "twenty_target_unavailable", "Verify the connected Twenty workspace before selecting it as your CRM.")
 )
 
@@ -228,6 +227,14 @@ func workspaceBudgetKey(target *models.TwentyTargetBinding, connID uuid.UUID) st
 }
 
 func (s *Service) client(ctx context.Context, orgID, connectionID uuid.UUID) (*Client, *errx.Error) {
+	var target *models.TwentyTargetBinding
+	if s.d.Repo != nil {
+		target, _ = s.d.Repo.GetTwentyTarget(ctx, orgID)
+	}
+	return s.clientWithTarget(ctx, orgID, connectionID, target)
+}
+
+func (s *Service) clientWithTarget(ctx context.Context, orgID, connectionID uuid.UUID, target *models.TwentyTargetBinding) (*Client, *errx.Error) {
 	if s.d.Connections == nil || connectionID == uuid.Nil {
 		return nil, errTwentyTargetUnavailable
 	}
@@ -239,10 +246,6 @@ func (s *Service) client(ctx context.Context, orgID, connectionID uuid.UUID) (*C
 	apiKey, _ := config["api_key"].(string)
 	digest := credentialDigest(origin, apiKey)
 
-	var target *models.TwentyTargetBinding
-	if s.d.Repo != nil {
-		target, _ = s.d.Repo.GetTwentyTarget(ctx, orgID)
-	}
 	wsKey := workspaceBudgetKey(target, connectionID)
 
 	s.mu.Lock()
@@ -271,7 +274,7 @@ func (s *Service) selectedClient(ctx context.Context, orgID uuid.UUID) (*Client,
 	if err != nil || target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *row.ConnectionID {
 		return nil, nil, errTwentyTargetUnavailable
 	}
-	client, xerr := s.client(ctx, orgID, *row.ConnectionID)
+	client, xerr := s.clientWithTarget(ctx, orgID, *row.ConnectionID, target)
 	if xerr != nil {
 		return nil, nil, xerr
 	}

@@ -21,12 +21,6 @@ const (
 	pullInterval  = 5 * time.Minute
 )
 
-// ConnectionReader is an alias for Connections kept for backwards compatibility
-// inside the package.
-type ConnectionReader interface {
-	ConnectionConfig(context.Context, uuid.UUID, uuid.UUID) (map[string]any, *models.IntegrationConnection, error)
-}
-
 // PullDeps contains only the control-plane ports needed by the Twenty mirror.
 type PullDeps struct {
 	CRM         repository.CRMProviderRepository
@@ -255,7 +249,7 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 		after = page.PageInfo.EndCursor
 	}
 	if durable {
-		return p.pullSecondaryObjects(ctx, orgID, target, settings, client)
+		return nil
 	}
 	return errors.New("Twenty People pull exceeded its page bound")
 }
@@ -291,9 +285,17 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 	if err != nil || !ok {
 		return err
 	}
+	if err := p.prepareWindow(ctx, cp, lease, target.ConfigurationRevision); err != nil {
+		return err
+	}
 	after := cp.NextCursor
 	for pageNo := 0; pageNo < pullPageLimit; pageNo++ {
-		page, err := c.QueryCompanies(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]"})
+		page, err := c.QueryCompanies(ctx, QueryOptions{
+			Limit:   pullPageSize,
+			After:   after,
+			Filter:  windowFilter(cp.WindowLower, cp.WindowUpper),
+			OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]",
+		})
 		if err != nil {
 			return err
 		}
@@ -301,12 +303,7 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
-		cp.NextCursor = page.PageInfo.EndCursor
-		if !page.PageInfo.HasNextPage {
-			cp.NextCursor = ""
-			cp.CompletedThrough = &now
-		}
+		advanceCheckpointWindow(cp, page.PageInfo)
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
@@ -326,6 +323,9 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 	if err != nil || !ok {
 		return err
 	}
+	if err := p.prepareWindow(ctx, cp, lease, target.ConfigurationRevision); err != nil {
+		return err
+	}
 	hadCompletedWindow := cp.CompletedThrough != nil
 	pipelineID, err := p.Deps.CRM.MirrorPipeline(ctx, orgID, models.CRMProviderTwenty, "twenty:default", "Twenty Pipeline", 0)
 	if err != nil {
@@ -340,20 +340,30 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 	}
 	after := cp.NextCursor
 	for pageNo := 0; pageNo < pullPageLimit; pageNo++ {
-		page, err := c.QueryOpportunities(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]"})
+		page, err := c.QueryOpportunities(ctx, QueryOptions{
+			Limit:   pullPageSize,
+			After:   after,
+			Filter:  windowFilter(cp.WindowLower, cp.WindowUpper),
+			OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]",
+		})
 		if err != nil {
 			return err
+		}
+		for _, opp := range page.Data {
+			if opp.Stage == "" {
+				continue
+			}
+			if _, exists := stageMap[opp.Stage]; !exists {
+				if sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, opp.Stage, opp.Stage, "#64748b", len(stageMap), nil); serr == nil && sid != uuid.Nil {
+					stageMap[opp.Stage] = sid
+				}
+			}
 		}
 		set, err := BuildOpportunityMirrorSet(ctx, p.Deps.CRM, orgID, pipelineID, stageMap, page.Data)
 		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
-		cp.NextCursor = page.PageInfo.EndCursor
-		if !page.PageInfo.HasNextPage {
-			cp.NextCursor = ""
-			cp.CompletedThrough = &now
-		}
+		advanceCheckpointWindow(cp, page.PageInfo)
 		var newContacts []uuid.UUID
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			for _, d := range set.Deals {
@@ -393,10 +403,18 @@ func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.
 	if err != nil || !ok {
 		return err
 	}
+	if err := p.prepareWindow(ctx, cp, lease, target.ConfigurationRevision); err != nil {
+		return err
+	}
 	actor, _ := p.Deps.CRM.FallbackActor(ctx, orgID)
 	after := cp.NextCursor
 	for pageNo := 0; pageNo < pullPageLimit; pageNo++ {
-		page, err := c.QueryNotes(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]"})
+		page, err := c.QueryNotes(ctx, QueryOptions{
+			Limit:   pullPageSize,
+			After:   after,
+			Filter:  windowFilter(cp.WindowLower, cp.WindowUpper),
+			OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]",
+		})
 		if err != nil {
 			return err
 		}
@@ -404,12 +422,7 @@ func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.
 		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
-		cp.NextCursor = page.PageInfo.EndCursor
-		if !page.PageInfo.HasNextPage {
-			cp.NextCursor = ""
-			cp.CompletedThrough = &now
-		}
+		advanceCheckpointWindow(cp, page.PageInfo)
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
@@ -432,10 +445,18 @@ func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.
 	if err != nil || !ok {
 		return err
 	}
+	if err := p.prepareWindow(ctx, cp, lease, target.ConfigurationRevision); err != nil {
+		return err
+	}
 	actor, _ := p.Deps.CRM.FallbackActor(ctx, orgID)
 	after := cp.NextCursor
 	for pageNo := 0; pageNo < pullPageLimit; pageNo++ {
-		page, err := c.QueryTasks(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]"})
+		page, err := c.QueryTasks(ctx, QueryOptions{
+			Limit:   pullPageSize,
+			After:   after,
+			Filter:  windowFilter(cp.WindowLower, cp.WindowUpper),
+			OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]",
+		})
 		if err != nil {
 			return err
 		}
@@ -443,12 +464,7 @@ func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.
 		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
-		cp.NextCursor = page.PageInfo.EndCursor
-		if !page.PageInfo.HasNextPage {
-			cp.NextCursor = ""
-			cp.CompletedThrough = &now
-		}
+		advanceCheckpointWindow(cp, page.PageInfo)
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
@@ -569,6 +585,44 @@ func (p *Puller) beginKindCheckpoint(ctx context.Context, orgID uuid.UUID, targe
 	}
 	lease, claimed, err := p.Deps.Checkpoints.ClaimTwentyCheckpoint(ctx, cp, 5*time.Minute)
 	return cp, lease, claimed, err
+}
+
+func (p *Puller) prepareWindow(ctx context.Context, cp *models.TwentyPullCheckpoint, lease uuid.UUID, rev int64) error {
+	if cp == nil || cp.WindowUpper != nil {
+		return nil
+	}
+	now := time.Now().UTC()
+	if cp.CompletedThrough != nil {
+		lower := cp.CompletedThrough.Add(-time.Minute).UTC()
+		cp.WindowLower = &lower
+	}
+	cp.WindowUpper = &now
+	cp.QueryRevision = &rev
+	ok, err := p.Deps.Checkpoints.SaveTwentyCheckpoint(ctx, cp, lease)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("Twenty checkpoint lease was lost")
+	}
+	return nil
+}
+
+func advanceCheckpointWindow(cp *models.TwentyPullCheckpoint, pi PageInfo) {
+	cp.NextCursor = pi.EndCursor
+	if pi.HasNextPage {
+		return
+	}
+	cp.NextCursor = ""
+	if cp.WindowUpper != nil {
+		completed := *cp.WindowUpper
+		cp.CompletedThrough = &completed
+	} else {
+		now := time.Now().UTC()
+		cp.CompletedThrough = &now
+	}
+	cp.WindowLower = nil
+	cp.WindowUpper = nil
 }
 
 func targetKindAndID(person, company, opp *uuid.UUID) (string, uuid.UUID) {

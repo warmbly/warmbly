@@ -85,7 +85,7 @@ func (s *Service) LinkContact(ctx context.Context, orgID, contactID uuid.UUID) (
 		return nil, xerr
 	}
 	if s.d.Contacts == nil {
-		return nil, errTwentyCRMDisabled
+		return nil, errx.InternalError()
 	}
 	rows, xerr := s.d.Contacts.GetByIDsAndOrganization(ctx, orgID, []uuid.UUID{contactID})
 	if xerr != nil {

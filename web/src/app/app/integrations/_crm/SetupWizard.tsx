@@ -610,7 +610,9 @@ function SwitchStep({
                     <p className="text-[12px] text-amber-800 leading-relaxed flex-1">
                         {crm.id === "pipedrive"
                             ? "Pipedrive needs a few more permissions for CRM mode (deals, people, activities and users). Reconnect to grant them, then switch."
-                            : "HubSpot needs a few more permissions for CRM mode (deals, companies and owners). Reconnect to grant them, then switch."}
+                            : crm.id === "twenty"
+                              ? "Twenty needs a valid workspace-scoped API key with People, metadata, and workspace member permissions. Reconnect to update it, then switch."
+                              : "HubSpot needs a few more permissions for CRM mode (deals, companies and owners). Reconnect to grant them, then switch."}
                     </p>
                     <button
                         type="button"

@@ -151,6 +151,12 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 	if current != nil && current.Provider != run.StartingProvider {
 		return nil, errx.New(errx.Conflict, "CRM settings changed during Twenty cutover review")
 	}
+	if run.StartingSettingsUpdated != nil && current != nil && !current.UpdatedAt.Equal(*run.StartingSettingsUpdated) {
+		return nil, errx.New(errx.Conflict, "CRM settings changed during Twenty cutover review")
+	}
+	if run.StartingSettingsUpdated == nil && current != nil {
+		return nil, errx.New(errx.Conflict, "CRM settings changed during Twenty cutover review")
+	}
 	target, err := c.Repo.GetTwentyTarget(ctx, orgID)
 	if err != nil {
 		return nil, errx.InternalError()

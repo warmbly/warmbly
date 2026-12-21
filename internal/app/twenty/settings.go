@@ -102,7 +102,7 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 		if !wasTwenty || target.State == models.TwentyTargetPending {
 			// Route initial activation through CutoverService.Activate so authority
 			// transitions and requested settings are committed atomically.
-			cutover := &CutoverService{Repo: s.d.Repo}
+			cutover := &CutoverService{Repo: s.d.Repo, Connections: s.d.Connections}
 			run, xerr := cutover.Start(ctx, models.TwentySyncScope{
 				OrganizationID:        orgID,
 				ConnectionID:          *row.ConnectionID,
