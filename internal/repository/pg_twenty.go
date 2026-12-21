@@ -206,7 +206,7 @@ func (r *crmProviderRepository) ClaimTwentyOperation(ctx context.Context, operat
 func (r *crmProviderRepository) GetTwentyCheckpoint(ctx context.Context, orgID uuid.UUID, generation int64, objectKind string) (*models.TwentyPullCheckpoint, error) {
 	var c models.TwentyPullCheckpoint
 	err := r.db.QueryRow(ctx, `SELECT organization_id, generation, object_kind, query_revision, window_lower, window_upper,
-		next_cursor, completed_through, last_updated_at, last_record_id, restart_count, lease_token, lease_until, updated_at
+		COALESCE(next_cursor, ''), completed_through, last_updated_at, last_record_id, restart_count, lease_token, lease_until, updated_at
 		FROM twenty_pull_checkpoints WHERE organization_id = $1 AND generation = $2 AND object_kind = $3`, orgID, generation, objectKind).
 		Scan(&c.OrganizationID, &c.Generation, &c.ObjectKind, &c.QueryRevision, &c.WindowLower, &c.WindowUpper,
 			&c.NextCursor, &c.CompletedThrough, &c.LastUpdatedAt, &c.LastRecordID, &c.RestartCount, &c.LeaseToken, &c.LeaseUntil, &c.UpdatedAt)
@@ -226,9 +226,10 @@ func (r *crmProviderRepository) ClaimTwentyCheckpoint(ctx context.Context, c *mo
 	token := uuid.New()
 	var claimed uuid.UUID
 	err := r.db.QueryRow(ctx, `
-		INSERT INTO twenty_pull_checkpoints (organization_id, generation, object_kind, lease_token, lease_until)
-		VALUES ($1, $2, $3, $4, NOW() + make_interval(secs => $5))
+		INSERT INTO twenty_pull_checkpoints (organization_id, generation, object_kind, next_cursor, lease_token, lease_until)
+		VALUES ($1, $2, $3, '', $4, NOW() + make_interval(secs => $5))
 		ON CONFLICT (organization_id, generation, object_kind) DO UPDATE SET
+			next_cursor = COALESCE(twenty_pull_checkpoints.next_cursor, ''),
 			lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until, updated_at = NOW()
 		WHERE twenty_pull_checkpoints.lease_until IS NULL OR twenty_pull_checkpoints.lease_until <= NOW()
 		RETURNING lease_token`, c.OrganizationID, c.Generation, c.ObjectKind, token, lease.Seconds()).Scan(&claimed)
@@ -265,6 +266,15 @@ func (r *crmProviderRepository) WithTwentyCheckpoint(ctx context.Context, c *mod
 		return false, err
 	}
 	defer tx.Rollback(ctx)
+	var activeTarget int
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM twenty_target_bindings
+		WHERE organization_id = $1 AND generation = $2 AND state = 'active'
+		FOR SHARE`, c.OrganizationID, c.Generation).Scan(&activeTarget); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
 	var valid bool
 	if err := tx.QueryRow(ctx, `SELECT lease_until > NOW() FROM twenty_pull_checkpoints
 		WHERE organization_id = $1 AND generation = $2 AND object_kind = $3 AND lease_token = $4
@@ -535,6 +545,84 @@ func (r *crmProviderRepository) ListTwentyRelationLinks(ctx context.Context, org
 		out = append(out, link)
 	}
 	return out, rows.Err()
+}
+
+// ActivateTwentyCutoverTx atomically activates the Twenty target, marks the
+// cutover run activated, and writes crm_settings in one transaction.
+func (r *crmProviderRepository) ActivateTwentyCutoverTx(ctx context.Context, orgID, runID, connectionID uuid.UUID, workspaceID, origin string, settings *CRMSettingsRow) (*models.TwentyTargetBinding, error) {
+	if orgID == uuid.Nil || runID == uuid.Nil || connectionID == uuid.Nil || workspaceID == "" || origin == "" || settings == nil {
+		return nil, errors.New("incomplete Twenty cutover activation")
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var target models.TwentyTargetBinding
+	err = tx.QueryRow(ctx, `
+		INSERT INTO twenty_target_bindings
+			(organization_id, connection_id, origin, workspace_identity, generation, state)
+		VALUES ($1, $2, $3, $4, 1, 'active')
+		ON CONFLICT (organization_id) DO UPDATE SET
+			connection_id = EXCLUDED.connection_id,
+			generation = twenty_target_bindings.generation + 1,
+			state = 'active', updated_at = NOW()
+		WHERE twenty_target_bindings.workspace_identity = EXCLUDED.workspace_identity
+		  AND twenty_target_bindings.origin = EXCLUDED.origin
+		RETURNING organization_id, connection_id, origin, workspace_identity, generation, configuration_revision, COALESCE(schema_fingerprint, ''), state, created_at, updated_at`,
+		orgID, connectionID, origin, workspaceID).Scan(&target.OrganizationID, &target.ConnectionID,
+		&target.Origin, &target.WorkspaceID, &target.Generation, &target.ConfigurationRevision, &target.SchemaFingerprint, &target.State, &target.CreatedAt, &target.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("Twenty target identity cannot change")
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	tag, err := tx.Exec(ctx, `
+		UPDATE twenty_cutover_runs
+		SET state = $4, updated_at = NOW()
+		WHERE organization_id = $1 AND id = $2 AND state IN ($3, $4)`,
+		orgID, runID, models.TwentyCutoverPublishing, models.TwentyCutoverActivated)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, errors.New("cutover run is not in publishing state")
+	}
+
+	if err := upsertSettings(ctx, tx, settings); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &target, nil
+}
+
+// SwitchTwentyToNativeTx atomically blocks the Twenty target (if a generation
+// is provided) and persists the native crm_settings row in one transaction.
+func (r *crmProviderRepository) SwitchTwentyToNativeTx(ctx context.Context, orgID uuid.UUID, generation int64, settings *CRMSettingsRow) error {
+	if orgID == uuid.Nil || settings == nil {
+		return errors.New("organization and settings are required")
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if generation > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE twenty_target_bindings SET state = 'blocked', updated_at = NOW()
+			WHERE organization_id = $1 AND generation = $2`, orgID, generation); err != nil {
+			return err
+		}
+	}
+	if err := upsertSettings(ctx, tx, settings); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func nullableTime(t time.Time) *time.Time {

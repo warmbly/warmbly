@@ -769,9 +769,10 @@ var Tables = []Table{
 	},
 	{
 		Name: "twenty_target_bindings", Group: models.OrgDataGroupAutomations,
-		Scope:         scopeOrg,
-		ResetOnImport: []string{"connection_id", "state", "updated_at"},
-		Note:          "The Twenty target identity travels as evidence, but the destination must reverify the connection before writes resume; the source connection UUID is instance-local.",
+		Scope:            scopeOrg,
+		ResetOnImport:    []string{"connection_id", "state", "updated_at"},
+		ResetOnOverwrite: true,
+		Note:             "The Twenty target identity travels as evidence, but the destination must reverify the connection before writes resume; the source connection UUID is instance-local.",
 	},
 	{
 		Name: "twenty_field_bindings", Group: models.OrgDataGroupAutomations,

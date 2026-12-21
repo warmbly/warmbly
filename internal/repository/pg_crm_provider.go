@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/warmbly/warmbly/internal/models"
@@ -30,15 +31,18 @@ type CRMProviderRepository interface {
 	LinksForLocal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, ids []uuid.UUID) (map[uuid.UUID]models.CRMExternalLink, error)
 	ListLinks(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string) ([]models.CRMExternalLink, error)
 	UpsertLink(ctx context.Context, l *models.CRMExternalLink) error
+	UpsertLinkTx(ctx context.Context, tx pgx.Tx, l *models.CRMExternalLink) error
 	ClaimLink(ctx context.Context, l *models.CRMExternalLink) error
 	DeleteLinkByLocal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, localID uuid.UUID) error
 
 	GetContactRecord(ctx context.Context, orgID, contactID uuid.UUID, provider models.CRMProvider) (*models.CRMContactRecord, error)
 	GetContactRecordByExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) (*models.CRMContactRecord, error)
 	UpsertContactRecord(ctx context.Context, rec *models.CRMContactRecord) error
+	UpsertContactRecordTx(ctx context.Context, tx pgx.Tx, rec *models.CRMContactRecord) error
 	DeleteContactRecord(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) error
 	ContactIDsByEmail(ctx context.Context, orgID uuid.UUID, emails []string) (map[string]uuid.UUID, error)
 	UpdateContactFields(ctx context.Context, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error
+	UpdateContactFieldsTx(ctx context.Context, tx pgx.Tx, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error
 	MailboxUser(ctx context.Context, orgID, emailAccountID uuid.UUID) (*uuid.UUID, error)
 	CampaignName(ctx context.Context, orgID, campaignID uuid.UUID) (string, error)
 	CampaignOptions(ctx context.Context, orgID uuid.UUID, query string, limit int) ([]CampaignOption, error)
@@ -85,6 +89,8 @@ type CRMProviderRepository interface {
 	GetTwentyCutoverRun(ctx context.Context, orgID, runID uuid.UUID) (*models.TwentyCutoverRun, error)
 	GetActiveTwentyCutoverRun(ctx context.Context, orgID uuid.UUID) (*models.TwentyCutoverRun, error)
 	UpdateTwentyCutoverRunState(ctx context.Context, orgID, runID uuid.UUID, from, to models.TwentyCutoverState, counts map[string]int64, lastErr string) (bool, error)
+	ActivateTwentyCutoverTx(ctx context.Context, orgID, runID, connectionID uuid.UUID, workspaceID, origin string, settings *CRMSettingsRow) (*models.TwentyTargetBinding, error)
+	SwitchTwentyToNativeTx(ctx context.Context, orgID uuid.UUID, generation int64, settings *CRMSettingsRow) error
 	UpsertTwentyStageRow(ctx context.Context, row *models.TwentyCutoverStageRow) error
 	ListTwentyStageRows(ctx context.Context, orgID, runID uuid.UUID, objectKind string, limit int) ([]models.TwentyCutoverStageRow, error)
 	UpsertTwentyRelationLink(ctx context.Context, link *models.TwentyRelationLink) error
@@ -230,11 +236,17 @@ func decodeCRMConfig(provider models.CRMProvider, raw []byte) (models.CRMProvide
 }
 
 func (r *crmProviderRepository) UpsertSettings(ctx context.Context, row *CRMSettingsRow) error {
+	return upsertSettings(ctx, r.db, row)
+}
+
+func upsertSettings(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}, row *CRMSettingsRow) error {
 	raw, err := json.Marshal(row.Config)
 	if err != nil {
 		return err
 	}
-	_, err = r.db.Exec(ctx, `
+	_, err = db.Exec(ctx, `
 		INSERT INTO crm_settings (organization_id, provider, connection_id, config, setup_completed_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, NOW())
 		ON CONFLICT (organization_id) DO UPDATE
@@ -408,6 +420,10 @@ func (r *crmProviderRepository) UpsertLink(ctx context.Context, l *models.CRMExt
 	return upsertLink(ctx, r.db, l)
 }
 
+func (r *crmProviderRepository) UpsertLinkTx(ctx context.Context, tx pgx.Tx, l *models.CRMExternalLink) error {
+	return upsertLink(ctx, tx, l)
+}
+
 func upsertLink(ctx context.Context, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, l *models.CRMExternalLink) error {
@@ -504,16 +520,23 @@ func (r *crmProviderRepository) GetContactRecordByExternal(ctx context.Context, 
 }
 
 func (r *crmProviderRepository) UpsertContactRecord(ctx context.Context, rec *models.CRMContactRecord) error {
-	props := rec.Properties
-	if props == nil {
-		props = map[string]string{}
-	}
-	raw, _ := json.Marshal(props)
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := r.UpsertContactRecordTx(ctx, tx, rec); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *crmProviderRepository) UpsertContactRecordTx(ctx context.Context, tx pgx.Tx, rec *models.CRMContactRecord) error {
+	props := rec.Properties
+	if props == nil {
+		props = map[string]string{}
+	}
+	raw, _ := json.Marshal(props)
 	// A provider record re-pointed at another contact (a merge in the
 	// provider) moves rather than conflicts.
 	if _, err := tx.Exec(ctx, `DELETE FROM crm_contact_records
@@ -521,7 +544,7 @@ func (r *crmProviderRepository) UpsertContactRecord(ctx context.Context, rec *mo
 		rec.OrganizationID, rec.Provider, rec.ExternalID, rec.ContactID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `
+	_, err := tx.Exec(ctx, `
 		INSERT INTO crm_contact_records (organization_id, contact_id, provider, external_id, owner_external_id,
 			lifecycle_stage, lead_status, company_external_id, company_name, company_domain, opted_out, properties,
 			external_updated_at, synced_at)
@@ -534,10 +557,8 @@ func (r *crmProviderRepository) UpsertContactRecord(ctx context.Context, rec *mo
 		    company_domain = EXCLUDED.company_domain, opted_out = EXCLUDED.opted_out,
 		    properties = EXCLUDED.properties, external_updated_at = EXCLUDED.external_updated_at, synced_at = NOW()`,
 		rec.OrganizationID, rec.ContactID, rec.Provider, rec.ExternalID, rec.OwnerExternalID, rec.LifecycleStage,
-		rec.LeadStatus, rec.CompanyExternalID, rec.CompanyName, rec.CompanyDomain, rec.OptedOut, raw, rec.ExternalUpdatedAt); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+		rec.LeadStatus, rec.CompanyExternalID, rec.CompanyName, rec.CompanyDomain, rec.OptedOut, raw, rec.ExternalUpdatedAt)
+	return err
 }
 
 func (r *crmProviderRepository) DeleteContactRecord(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) error {
@@ -577,6 +598,16 @@ func (r *crmProviderRepository) ContactIDsByEmail(ctx context.Context, orgID uui
 // UpdateContactFields writes provider values onto a Warmbly contact: the
 // standard columns named in fields and keys merged into custom_fields.
 func (r *crmProviderRepository) UpdateContactFields(ctx context.Context, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error {
+	return updateContactFields(ctx, r.db, orgID, contactID, fields, custom)
+}
+
+func (r *crmProviderRepository) UpdateContactFieldsTx(ctx context.Context, tx pgx.Tx, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error {
+	return updateContactFields(ctx, tx, orgID, contactID, fields, custom)
+}
+
+func updateContactFields(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error {
 	cols := map[string]string{"first_name": "first_name", "last_name": "last_name", "company": "company", "phone": "phone"}
 	sets := []string{}
 	args := []any{orgID, contactID}
@@ -607,7 +638,7 @@ func (r *crmProviderRepository) UpdateContactFields(ctx context.Context, orgID, 
 		}
 		changed = append(changed, col+" IS DISTINCT FROM "+val)
 	}
-	_, err := r.db.Exec(ctx, `UPDATE contacts SET `+strings.Join(sets, ", ")+`, updated_at = NOW()
+	_, err := db.Exec(ctx, `UPDATE contacts SET `+strings.Join(sets, ", ")+`, updated_at = NOW()
 		WHERE organization_id = $1 AND id = $2 AND (`+strings.Join(changed, " OR ")+`)`, args...)
 	return err
 }

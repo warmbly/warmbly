@@ -222,7 +222,16 @@ func (r *integrationRepository) UpsertTwentyConnection(ctx context.Context, w *C
 		ON CONFLICT (organization_id) DO UPDATE SET
 			connection_id = EXCLUDED.connection_id,
 			generation = twenty_target_bindings.generation + 1,
-			state = 'pending_verification', updated_at = NOW()
+			state = CASE
+				WHEN EXISTS (
+					SELECT 1 FROM crm_settings s
+					WHERE s.organization_id = EXCLUDED.organization_id
+					  AND s.provider = 'twenty'
+					  AND (s.connection_id IS NULL OR s.connection_id = EXCLUDED.connection_id)
+				) THEN 'active'
+				ELSE 'pending_verification'
+			END,
+			updated_at = NOW()
 		WHERE twenty_target_bindings.workspace_identity = EXCLUDED.workspace_identity
 		  AND twenty_target_bindings.origin = EXCLUDED.origin
 		  AND (twenty_target_bindings.connection_id IS NULL OR twenty_target_bindings.connection_id = EXCLUDED.connection_id)`,
@@ -232,6 +241,13 @@ func (r *integrationRepository) UpsertTwentyConnection(ctx context.Context, w *C
 	}
 	if tag.RowsAffected() != 1 {
 		return errors.New("Twenty target identity cannot change")
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE crm_settings
+		SET connection_id = $2, updated_at = NOW()
+		WHERE organization_id = $1 AND provider = 'twenty' AND connection_id IS NULL`,
+		w.Conn.OrganizationID, w.Conn.ID); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
