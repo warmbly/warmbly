@@ -125,7 +125,7 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 	apiKey, _ := config["api_key"].(string)
 	factory := p.Deps.ClientFactory
 	if factory == nil {
-		wsKey := settings.ConnectionID.String()
+		wsKey := workspaceBudgetKey(target, *settings.ConnectionID)
 		rc := p.Deps.Cache
 		factory = func(origin, token string) (PeopleLister, error) {
 			return NewClientForWorkspace(origin, token, wsKey, rc)

@@ -84,8 +84,9 @@ type Service struct {
 
 type orgClient struct {
 	*Client
-	connID     uuid.UUID
-	credDigest string
+	connID       uuid.UUID
+	credDigest   string
+	workspaceKey string
 }
 
 type cachedSettings struct {
@@ -144,6 +145,27 @@ func (s *Service) Active(ctx context.Context, orgID uuid.UUID) bool {
 	return err == nil && target != nil && target.State == models.TwentyTargetActive && target.ConnectionID != nil && *target.ConnectionID == *row.ConnectionID
 }
 
+// activeAuthoritative reads settings directly from the repository (refreshing
+// the in-process cache) so cross-process outbox routing never drops events on a
+// stale 30s cache after another process activates Twenty.
+func (s *Service) activeAuthoritative(ctx context.Context, orgID uuid.UUID) bool {
+	if s == nil || s.d.Repo == nil || orgID == uuid.Nil {
+		return false
+	}
+	row, err := s.d.Repo.GetSettings(ctx, orgID)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	s.settings[orgID] = cachedSettings{row: row, at: time.Now()}
+	s.mu.Unlock()
+	if row == nil || row.Provider != provider || row.ConnectionID == nil {
+		return false
+	}
+	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
+	return err == nil && target != nil && target.State == models.TwentyTargetActive && target.ConnectionID != nil && *target.ConnectionID == *row.ConnectionID
+}
+
 // Forget drops this process's cached view of the workspace's mode and client.
 func (s *Service) Forget(orgID uuid.UUID) {
 	if s == nil {
@@ -196,6 +218,15 @@ func credentialDigest(origin, apiKey string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func workspaceBudgetKey(target *models.TwentyTargetBinding, connID uuid.UUID) string {
+	if target != nil {
+		if ws := strings.TrimSpace(target.WorkspaceID); ws != "" {
+			return ws
+		}
+	}
+	return connID.String()
+}
+
 func (s *Service) client(ctx context.Context, orgID, connectionID uuid.UUID) (*Client, *errx.Error) {
 	if s.d.Connections == nil || connectionID == uuid.Nil {
 		return nil, errTwentyTargetUnavailable
@@ -208,19 +239,25 @@ func (s *Service) client(ctx context.Context, orgID, connectionID uuid.UUID) (*C
 	apiKey, _ := config["api_key"].(string)
 	digest := credentialDigest(origin, apiKey)
 
+	var target *models.TwentyTargetBinding
+	if s.d.Repo != nil {
+		target, _ = s.d.Repo.GetTwentyTarget(ctx, orgID)
+	}
+	wsKey := workspaceBudgetKey(target, connectionID)
+
 	s.mu.Lock()
-	if oc, ok := s.clients[orgID]; ok && oc.connID == connectionID && oc.credDigest == digest && oc.Client != nil {
+	if oc, ok := s.clients[orgID]; ok && oc.connID == connectionID && oc.credDigest == digest && oc.workspaceKey == wsKey && oc.Client != nil {
 		s.mu.Unlock()
 		return oc.Client, nil
 	}
 	s.mu.Unlock()
 
-	client, err := NewClientForWorkspace(origin, apiKey, connectionID.String(), s.d.Cache)
+	client, err := NewClientForWorkspace(origin, apiKey, wsKey, s.d.Cache)
 	if err != nil {
 		return nil, errx.NewPublic(errx.BadRequest, "The Twenty connection details are invalid.")
 	}
 	s.mu.Lock()
-	s.clients[orgID] = &orgClient{Client: client, connID: connectionID, credDigest: digest}
+	s.clients[orgID] = &orgClient{Client: client, connID: connectionID, credDigest: digest, workspaceKey: wsKey}
 	s.mu.Unlock()
 	return client, nil
 }

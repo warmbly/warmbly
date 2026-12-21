@@ -200,7 +200,7 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 }
 
 func (s *Service) EnqueuePush(ctx context.Context, orgID uuid.UUID, objectType string, localID uuid.UUID) {
-	if !s.Active(ctx, orgID) || localID == uuid.Nil {
+	if !s.activeAuthoritative(ctx, orgID) || localID == uuid.Nil {
 		return
 	}
 	_ = s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{

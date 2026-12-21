@@ -40,7 +40,7 @@ func (p PeoplePusher) PushContact(ctx context.Context, orgID, connectionID uuid.
 	}
 	origin, _ := config["origin"].(string)
 	apiKey, _ := config["api_key"].(string)
-	client, err := NewClientForWorkspace(origin, apiKey, connectionID.String(), p.Cache)
+	client, err := NewClientForWorkspace(origin, apiKey, workspaceBudgetKey(target, connectionID), p.Cache)
 	if err != nil {
 		return PeopleMutationResult{}, err
 	}

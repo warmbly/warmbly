@@ -25,7 +25,7 @@ type Realtime interface {
 // and queues Twenty CRM outbox jobs when Twenty is the active workspace CRM.
 func (s *Service) OnEvent(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) {
 	m, ok := data.(map[string]any)
-	if !ok || orgID == uuid.Nil || !s.Active(ctx, orgID) {
+	if !ok || orgID == uuid.Nil || !s.activeAuthoritative(ctx, orgID) {
 		return
 	}
 	switch eventType {
@@ -97,11 +97,11 @@ func (d *Drainer) replyOutcome(ctx context.Context, orgID uuid.UUID, target *mod
 		}
 		for _, dl := range deals {
 			if dl.Status == models.DealStatusOpen {
-				if link, lerr := d.Repo.GetLinkByLocal(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, dl.ID); lerr == nil && link != nil && link.ExternalID != "" {
+				if link, lerr := d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectDeal, dl.ID); lerr == nil && link != nil && link.ExternalID != "" {
 					return nil
 				}
 				// Retained unlinked open deal: resume its Twenty push before skipping.
-				if ext := NewCRMExternal(d.Repo, d.Connections); ext != nil {
+				if ext := d.external(); ext != nil {
 					if xerr := ext.PushDealCreate(ctx, orgID, &dl); xerr != nil {
 						return xerr
 					}
@@ -137,7 +137,7 @@ func (d *Drainer) replyOutcome(ctx context.Context, orgID uuid.UUID, target *mod
 		if derr != nil {
 			return derr
 		}
-		ext := NewCRMExternal(d.Repo, d.Connections)
+		ext := d.external()
 		if xerr := ext.PushDealCreate(ctx, orgID, deal); xerr != nil {
 			if xerr.Identifier != "crm_sync_pending" {
 				_ = d.CRM.DeleteDeal(ctx, orgID, deal.ID)

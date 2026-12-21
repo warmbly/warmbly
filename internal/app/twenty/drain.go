@@ -42,6 +42,14 @@ type Drainer struct {
 	ClientFactory func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error)
 }
 
+func (d *Drainer) external() *CRMExternal {
+	return NewCRMExternalWithCache(d.Repo, d.Connections, d.Cache)
+}
+
+func (d *Drainer) pusher() PeoplePusher {
+	return PeoplePusher{Repo: d.Repo, Connections: d.Connections, Cache: d.Cache}
+}
+
 // RunDrainer claims and executes Twenty CRM sync jobs until ctx is canceled.
 func (d *Drainer) RunDrainer(ctx context.Context) {
 	if d == nil || d.Repo == nil || d.Connections == nil {
@@ -152,8 +160,7 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if err != nil {
 			return err
 		}
-		pusher := PeoplePusher{Repo: d.Repo, Connections: d.Connections}
-		_, err = pusher.PushContact(ctx, job.OrganizationID, *target.ConnectionID, projection)
+		_, err = d.pusher().PushContact(ctx, job.OrganizationID, *target.ConnectionID, projection)
 		return err
 	case models.CRMJobPushDeal:
 		if d.CRM == nil {
@@ -167,7 +174,7 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if err != nil || deal == nil {
 			return err
 		}
-		if xerr := NewCRMExternal(d.Repo, d.Connections).PushDealCreate(ctx, job.OrganizationID, deal); xerr != nil {
+		if xerr := d.external().PushDealCreate(ctx, job.OrganizationID, deal); xerr != nil {
 			return xerr
 		}
 		return nil
@@ -183,7 +190,7 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if err != nil || task == nil {
 			return err
 		}
-		if xerr := NewCRMExternal(d.Repo, d.Connections).PushTaskCreate(ctx, job.OrganizationID, task); xerr != nil {
+		if xerr := d.external().PushTaskCreate(ctx, job.OrganizationID, task); xerr != nil {
 			return xerr
 		}
 		return nil
@@ -199,7 +206,7 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if err != nil || note == nil {
 			return err
 		}
-		if xerr := NewCRMExternal(d.Repo, d.Connections).PushNoteCreate(ctx, job.OrganizationID, note); xerr != nil {
+		if xerr := d.external().PushNoteCreate(ctx, job.OrganizationID, note); xerr != nil {
 			return xerr
 		}
 		return nil
@@ -231,7 +238,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		origin, _ := cfg["origin"].(string)
 		apiKey, _ := cfg["api_key"].(string)
-		client, err = NewClientForWorkspace(origin, apiKey, target.ConnectionID.String(), d.Cache)
+		client, err = NewClientForWorkspace(origin, apiKey, workspaceBudgetKey(target, *target.ConnectionID), d.Cache)
 	}
 	if err != nil {
 		return err
@@ -485,7 +492,7 @@ func (d *Drainer) backfill(ctx context.Context, orgID uuid.UUID, p map[string]an
 	if d.CRM == nil {
 		return nil
 	}
-	ext := NewCRMExternal(d.Repo, d.Connections)
+	ext := d.external()
 	for _, k := range backfillKinds {
 		if on, _ := p[k.flag].(bool); !on {
 			continue

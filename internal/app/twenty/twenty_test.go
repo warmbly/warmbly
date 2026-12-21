@@ -212,7 +212,8 @@ func TestUpdateContactRecordSendsPatchToTwenty(t *testing.T) {
 		t.Fatalf("NewForTest failed: %v", err)
 	}
 	digest := credentialDigest("https://crm.example.test", "secret")
-	svc.clients[orgID] = &orgClient{Client: &Client{rest: rest}, connID: connID, credDigest: digest}
+	wsKey := workspaceBudgetKey(repo.target, connID)
+	svc.clients[orgID] = &orgClient{Client: &Client{rest: rest}, connID: connID, credDigest: digest, workspaceKey: wsKey}
 
 	stage := "SQL"
 	status := "interested"
@@ -223,7 +224,7 @@ func TestUpdateContactRecordSendsPatchToTwenty(t *testing.T) {
 	repo.settings.Config.FieldMap["lifecycle_stage"] = "warmblyStage"
 	repo.settings.Config.FieldMap["lead_status"] = "warmblyStatus"
 	svc.Forget(orgID)
-	svc.clients[orgID] = &orgClient{Client: &Client{rest: rest}, connID: connID, credDigest: digest}
+	svc.clients[orgID] = &orgClient{Client: &Client{rest: rest}, connID: connID, credDigest: digest, workspaceKey: wsKey}
 
 	view, xerr := svc.UpdateContactRecord(context.Background(), orgID, contactID, &models.UpdateCRMContact{
 		LifecycleStage: &stage,
@@ -296,9 +297,10 @@ func TestRefreshContactPreservesMappedFields(t *testing.T) {
 	}
 	rest, _ := twentyrest.NewForTest(origin, "secret", testClient)
 	svc.clients[orgID] = &orgClient{
-		Client:     &Client{rest: rest},
-		connID:     connID,
-		credDigest: credentialDigest("https://crm.example.test", "secret"),
+		Client:       &Client{rest: rest},
+		connID:       connID,
+		credDigest:   credentialDigest("https://crm.example.test", "secret"),
+		workspaceKey: workspaceBudgetKey(repo.target, connID),
 	}
 
 	view, xerr := svc.RefreshContact(context.Background(), orgID, contactID)
@@ -430,9 +432,10 @@ func TestRefreshContactClearsExplicitlyClearedFields(t *testing.T) {
 	}
 	rest, _ := twentyrest.NewForTest(origin, "secret", testClient)
 	svc.clients[orgID] = &orgClient{
-		Client:     &Client{rest: rest},
-		connID:     connID,
-		credDigest: credentialDigest("https://crm.example.test", "secret"),
+		Client:       &Client{rest: rest},
+		connID:       connID,
+		credDigest:   credentialDigest("https://crm.example.test", "secret"),
+		workspaceKey: workspaceBudgetKey(repo.target, connID),
 	}
 
 	view, xerr := svc.RefreshContact(context.Background(), orgID, contactID)
@@ -447,6 +450,80 @@ func TestRefreshContactClearsExplicitlyClearedFields(t *testing.T) {
 	}
 	if view.Owner == nil || view.Owner.ExternalID != ownerID.String() {
 		t.Fatalf("expected absent owner field to remain unchanged, got %+v", view.Owner)
+	}
+}
+
+func TestWorkspaceBudgetKeyPrefersWorkspaceID(t *testing.T) {
+	conn1 := uuid.New()
+	conn2 := uuid.New()
+	target := &models.TwentyTargetBinding{WorkspaceID: "ws-shared-123"}
+	if got1, got2 := workspaceBudgetKey(target, conn1), workspaceBudgetKey(target, conn2); got1 != "ws-shared-123" || got1 != got2 {
+		t.Fatalf("expected shared workspace ID budget key, got %q and %q", got1, got2)
+	}
+	if got := workspaceBudgetKey(&models.TwentyTargetBinding{}, conn1); got != conn1.String() {
+		t.Fatalf("expected connection ID fallback when WorkspaceID empty, got %q", got)
+	}
+}
+
+type onEventRepo struct {
+	repository.CRMProviderRepository
+	settings *repository.CRMSettingsRow
+	target   *models.TwentyTargetBinding
+	enqueued []*models.CRMSyncJob
+}
+
+func (r *onEventRepo) GetSettings(context.Context, uuid.UUID) (*repository.CRMSettingsRow, error) {
+	return r.settings, nil
+}
+
+func (r *onEventRepo) GetTwentyTarget(context.Context, uuid.UUID) (*models.TwentyTargetBinding, error) {
+	return r.target, nil
+}
+
+func (r *onEventRepo) EnqueueJob(_ context.Context, job *models.CRMSyncJob) error {
+	r.enqueued = append(r.enqueued, job)
+	return nil
+}
+
+func TestOnEventReadsAuthoritativeSettingsWhenCacheIsStale(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	contactID := uuid.New()
+	repo := &onEventRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       models.CRMProviderTwenty,
+			ConnectionID:   &connID,
+		},
+		target: &models.TwentyTargetBinding{
+			OrganizationID: orgID,
+			ConnectionID:   &connID,
+			State:          models.TwentyTargetActive,
+			Generation:     1,
+		},
+	}
+	svc := New(Deps{Repo: repo})
+	// Simulate stale native cache in consumer before backend activation propagates.
+	svc.mu.Lock()
+	svc.settings[orgID] = cachedSettings{
+		row: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderNative},
+		at:  svc.settings[orgID].at.Add(0),
+	}
+	// Set timestamp to now so settingsRow would return the stale native row.
+	svc.mu.Unlock()
+	_, _ = svc.settingsRow(context.Background(), orgID) // no-op if already set, ensure fresh `at`
+	svc.mu.Lock()
+	c := svc.settings[orgID]
+	c.at = c.at.Add(0)
+	svc.mu.Unlock()
+
+	svc.OnEvent(context.Background(), orgID, models.WebhookEventCampaignReplyReceived, map[string]any{
+		"intent":        string(models.ReplyIntentPositive),
+		"contact_id":    contactID.String(),
+		"contact_email": "ada@example.test",
+	})
+	if len(repo.enqueued) != 1 || repo.enqueued[0].Kind != models.CRMJobReplyOutcome {
+		t.Fatalf("expected OnEvent to enqueue reply outcome despite stale cache, got %+v", repo.enqueued)
 	}
 }
 

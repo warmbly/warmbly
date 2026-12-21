@@ -62,7 +62,7 @@ func (e *CRMExternal) activeClient(ctx context.Context, orgID uuid.UUID) (*Clien
 	}
 	origin, _ := cfg["origin"].(string)
 	apiKey, _ := cfg["api_key"].(string)
-	client, err := NewClientForWorkspace(origin, apiKey, row.ConnectionID.String(), e.cache)
+	client, err := NewClientForWorkspace(origin, apiKey, workspaceBudgetKey(target, *row.ConnectionID), e.cache)
 	if err != nil {
 		return nil, nil, errTwentyTargetUnavailable
 	}
