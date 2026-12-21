@@ -26,8 +26,11 @@ type AdvisorMailbox struct {
 	// stricter volume advice than proven ones.
 	AgeDays int
 
-	CampaignLimit int
-	MinWaitTime   int
+	CampaignLimit    int
+	AdvisorCap       *int
+	AdvisorSince     *time.Time
+	AdvisorPlacement models.WarmupPlacementEvidence
+	MinWaitTime      int
 
 	TrackingDomain         string
 	TrackingDomainVerified bool
@@ -81,7 +84,8 @@ type AdvisorMailbox struct {
 	// links and has no verified tracking domain of its own, so the mailbox's host is used.
 	TrackedOnMailboxHost bool
 	// SendLifecycle is active, resting or reserve (held by its owner).
-	SendLifecycle string
+	SendLifecycle  string
+	LifecycleSince *time.Time
 	// The pool's warmup mail handed off to this mailbox over seven days, how
 	// much its sync verified, and how many sender workspaces lost mail to it.
 	WarmupDelivered7d int
@@ -100,7 +104,7 @@ func (m AdvisorMailbox) WarmupUnreachable() bool {
 
 // SendingCold is true when campaigns can actually pick this mailbox right now.
 func (m AdvisorMailbox) SendingCold() bool {
-	return m.InActiveCampaign && m.Status == "active" && (m.SendLifecycle == "" || m.SendLifecycle == string(models.SendLifecycleActive))
+	return (m.AdvisorCap == nil || *m.AdvisorCap > 0) && m.InActiveCampaign && m.Status == "active" && (m.SendLifecycle == "" || m.SendLifecycle == string(models.SendLifecycleActive))
 }
 
 // AdvisorCampaign is one campaign's configuration plus its window performance.
@@ -242,6 +246,8 @@ type AdvisorSnapshot struct {
 
 // AdvisorRepository persists findings and loads the evaluation snapshot.
 type AdvisorRepository interface {
+	SenderHealth(ctx context.Context, orgID uuid.UUID, now time.Time) ([]AdvisorMailbox, error)
+	SetAdvisorLimit(ctx context.Context, change AdvisorLimit) (bool, error)
 	// LoadSnapshot reads one org's full advisor view in a handful of queries.
 	LoadSnapshot(ctx context.Context, orgID uuid.UUID, now time.Time) (*AdvisorSnapshot, error)
 

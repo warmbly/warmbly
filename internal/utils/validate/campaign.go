@@ -154,6 +154,13 @@ func CampaignESPMatchMode(s string) *errx.Error {
 	return errx.ErrInvalid
 }
 
+func CampaignMaxPerCompany(v int) *errx.Error {
+	if v < 0 || v > 10000 {
+		return errx.New(errx.BadRequest, "maximum contacts per company must be between 0 and 10000")
+	}
+	return nil
+}
+
 func CampaignMaxNewLeads(v int) *errx.Error {
 	if v < 0 || v > config.CampaignMaxNewLeadsMax {
 		return errx.New(errx.BadRequest, fmt.Sprintf("max new leads per day must be between 0 and %d", config.CampaignMaxNewLeadsMax))

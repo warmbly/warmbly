@@ -1978,6 +1978,12 @@ const (
 	StoppedByMeeting = "meeting_booked"
 )
 
+// Keep lead previews, today's supply and routing on the same exclusion rule as both reservation triggers.
+const outreachExclusion = `CASE WHEN outreach.max_per_company > 0 OR outreach.exclude_contacted
+	THEN outreach_exclusion(outreach.organization_id, outreach.id, c.id, outreach_company_key(c.email, c.company, c.custom_fields),
+		outreach.max_per_company, outreach.exclude_contacted)
+	ELSE '' END`
+
 // RouteContact runs the campaign's routing for ONE contact and reports where
 // their flow goes next, including the gate that would exclude them. It reads
 // exactly what FindRoutedPairs reads, so a preview never disagrees with
@@ -2010,8 +2016,10 @@ func (r *campaignProgressRepository) RouteContact(ctx context.Context, campaignI
 		       (recipient_suppressed((SELECT organization_id FROM campaigns WHERE id = $1), c.email)
 		        OR c.subscribed IS FALSE) AS suppressed,
 		       ` + undeliverableClause("$1") + ` AS undeliverable,
+		       ` + outreachExclusion + `,
 		       ` + routeSignalColumns + `
 		FROM campaign_leads cl
+		JOIN campaigns outreach ON outreach.id = cl.campaign_id
 		JOIN contacts c ON c.id = cl.contact_id` + routeSignalJoin + `
 		LEFT JOIN LATERAL (
 			SELECT sequence_id, sent_at,
@@ -2031,10 +2039,11 @@ func (r *campaignProgressRepository) RouteContact(ctx context.Context, campaignI
 	`
 	var in routeInput
 	var bounced, failed, suppressed, undeliverable bool
+	var outreachReason string
 	err = resultDB(ctx, r.db).QueryRow(ctx, query, campaignID, config.CampaignSendMaxAttempts, contactID).Scan(
 		&in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs,
 		&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource,
-		&in.hasReplied, &in.hasBooked, &bounced, &failed, &suppressed, &undeliverable,
+		&in.hasReplied, &in.hasBooked, &bounced, &failed, &suppressed, &undeliverable, &outreachReason,
 		&in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -2053,6 +2062,8 @@ func (r *campaignProgressRepository) RouteContact(ctx context.Context, campaignI
 		out.Excluded = "suppressed"
 	case undeliverable:
 		out.Excluded = "undeliverable"
+	default:
+		out.Excluded = outreachReason
 	}
 	if router == nil {
 		return out, nil
@@ -2721,6 +2732,7 @@ func (r *campaignProgressRepository) CountUndeliverableLeads(ctx context.Context
 		       ` + hasBookedColumn + `,
 		       ` + routeSignalColumns + `
 		FROM campaign_leads cl
+		JOIN campaigns outreach ON outreach.id = cl.campaign_id
 		JOIN contacts c ON c.id = cl.contact_id` + routeSignalJoin + `
 		LEFT JOIN LATERAL (
 			SELECT sequence_id, sent_at,
@@ -2752,6 +2764,7 @@ func (r *campaignProgressRepository) CountUndeliverableLeads(ctx context.Context
 		  -- count applies the same two, so the number shown is the number sent.
 		  AND NOT recipient_suppressed((SELECT organization_id FROM campaigns WHERE id = $1), c.email)
 		  AND c.subscribed IS NOT FALSE
+		  AND ` + outreachExclusion + ` = ''
 		  AND ` + undeliverableClause("$1") + `
 	`
 	rows, err := resultDB(ctx, r.db).Query(ctx, query, campaignID, config.CampaignSendMaxAttempts)
@@ -3011,6 +3024,7 @@ func routedLeadsQuery(order, extraWhere string) string {
 		       ` + leadHoldColumns + `,
 		       ` + routeSignalColumns + `
 		FROM campaign_leads cl
+		JOIN campaigns outreach ON outreach.id = cl.campaign_id
 		JOIN contacts c ON c.id = cl.contact_id` + routeSignalJoin + `
 		LEFT JOIN LATERAL (
 			SELECT sequence_id, sent_at,
@@ -3048,6 +3062,7 @@ func routedLeadsQuery(order, extraWhere string) string {
 		  -- healthy leads behind it (issue #200). Read from the contact's
 		  -- CURRENT verification state, so re-verifying an address puts it
 		  -- straight back into routing.
+		  AND ` + outreachExclusion + ` = ''
 		  AND NOT ` + undeliverableClause("$1") + extraWhere
 	if order != "" {
 		q += "\n\t\tORDER BY " + order

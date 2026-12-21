@@ -367,6 +367,9 @@ func (s *schedulerService) ProjectCampaign(ctx context.Context, in CampaignProje
 		p := &projectedSender{acct: acct, loc: pass.location(acct.ClockTimezone()), bhv: pass.behaviors[acct.ID], other: otherAvg[acct.ID]}
 		otherPerDay += p.other
 		p.cap = acct.CampaignLimit
+		if cap := pass.lifecycles[acct.ID].AdvisorCap; cap != nil && *cap > 0 {
+			p.cap = min(p.cap, *cap)
+		}
 		if campaign.DailyLimit > 0 && campaign.DailyLimit < p.cap {
 			p.capLoss = p.cap - campaign.DailyLimit
 			p.cap = campaign.DailyLimit

@@ -21,6 +21,7 @@ import (
 // the change through the ordinary tool for that change, so the write goes
 // through exactly one audited path.
 type AdvisorReader interface {
+	SenderHealth(ctx context.Context, orgID uuid.UUID) ([]repository.AdvisorMailbox, *errx.Error)
 	List(ctx context.Context, orgID uuid.UUID, f repository.AdvisorFindingFilter) ([]models.AdvisorFinding, *errx.Error)
 	Summary(ctx context.Context, orgID uuid.UUID) (*models.AdvisorSummary, *errx.Error)
 }
@@ -30,11 +31,15 @@ type AdvisorReader interface {
 // because the advisor service needs the registry to apply its fixes, so the
 // two cannot both be constructed first. Calling it later closes that loop
 // without either package importing the other.
-func RegisterAdvisorTools(r *Registry, reader AdvisorReader) {
+func RegisterAdvisorTools(r *Registry, reader AdvisorReader, services ...CampaignOptimization) {
 	if r == nil || reader == nil {
 		return
 	}
 	d := Deps{Advisor: reader}
+	if len(services) > 0 {
+		d.Campaigns, d.Audit = services[0].Campaigns, services[0].Audit
+		d.registerOptimizationTools(r, services[0])
+	}
 
 	r.Register(Tool{
 		Name:        "list_recommendations",

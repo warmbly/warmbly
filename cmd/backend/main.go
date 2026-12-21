@@ -1869,6 +1869,7 @@ func main() {
 		// never exceed the caller's permissions. Built once here with the same
 		// service instances the HTTP handlers use.
 		aiToolRegistry = aitools.BuildRegistry(aitools.Deps{
+			Autonomy:    repository.NewAgentAutonomyRepository(primaryDB),
 			MailboxLock: &aiMailboxLock,
 			AdvisorRefresh: func(orgID uuid.UUID) {
 				if advisorService != nil {
@@ -2062,6 +2063,7 @@ func main() {
 			contactRepostory, aiDraftRepo, streamingPublisher,
 		)
 		inboxAgentService.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepository))
+		inboxAgentService.WireAutomaticReplies(inboxTagRepository, repository.NewAgentAutonomyRepository(primaryDB))
 		advancedService.WireInboxAgent(inboxAgentService)
 		// A reply queued on a thread resolves its pending agent draft, whichever path sent it.
 		if aware, ok := emailSendService.(emailsend.ThreadDraftsAware); ok {
@@ -2841,6 +2843,12 @@ func main() {
 		webhookServiceForHandler.WireRecordSink(hubspotService.OnEvent)
 		webhookServiceForHandler.WireRecordSink(pipedriveService.OnEvent)
 
+		autoReplies := inboxagent.Delivery{
+			Queue: repository.AutomaticReplies{DB: primaryDB.Pool}, Orgs: organizationRepoForHandler,
+			Drafts: aiDraftRepo, Tags: inboxTagRepository, Policy: repository.NewAgentAutonomyRepository(primaryDB),
+			Feature: featureGateService, Sender: emailSendService, Audit: auditService, CRM: crmService,
+		}
+		go jobrun.Loop(ctx, "inbox_automatic_replies", 5*time.Second, true, autoReplies.Drain)
 		archiveQueue := repository.NewArchiveQueue(primaryDB.Pool)
 		go jobrun.Loop(ctx, "unibox_thread_updates", 2*time.Second, true, func(ctx context.Context) error {
 			return uniboxRepository.DrainThreadUpdates(ctx, streamingPublisher.PublishThreadUpdate)
@@ -2950,6 +2958,8 @@ func main() {
 			// Normalized: the CNAME value the advisor hands over has to be the
 			// bare host, whatever shape TRACKING_DOMAIN was set in.
 			advisor.WithTrackingHost(config.TrackingHostname()),
+			advisor.WithCampaignExperiments(advancedService),
+			advisor.WithAutomation(repository.NewAgentAutonomyRepository(primaryDB), notificationService),
 			// So the domain-auth finding reports this install's actual gate
 			// (enforced or not, and the grace window) instead of a default one.
 			advisor.WithDomainAuthPolicy(instanceSettings),
@@ -2957,7 +2967,7 @@ func main() {
 			advisor.WithWarmupAccess(featureGateService),
 			// A self-host warms only among its own mailboxes, so missing warmup is advice there, not an alarm.
 			advisor.WithSelfHosted(config.SelfHosted()))
-		aitools.RegisterAdvisorTools(aiToolRegistry, advisorService)
+		aitools.RegisterAdvisorTools(aiToolRegistry, advisorService, aitools.CampaignOptimization{Campaigns: campaignService, Audit: auditService, Experiments: advancedService})
 		go (&advisor.Runner{Repo: advisorRepository, Service: advisorService}).Run(ctx)
 
 		addr = apiCfg.Hostname
@@ -3483,8 +3493,11 @@ func (m advisorMembers) MemberPermissions(ctx context.Context, orgID, userID uui
 	if xerr != nil {
 		return 0, xerr
 	}
-	if member == nil {
-		return 0, errors.New("not a member of this organization")
+	if member == nil || member.AcceptedAt == nil || member.IsRestricted() {
+		return 0, errors.New("not a workspace-wide member of this organization")
+	}
+	if member.IsOwner() {
+		return models.AllPermissions, nil
 	}
 	return member.Permissions, nil
 }

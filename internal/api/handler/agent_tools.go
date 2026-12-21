@@ -2,7 +2,7 @@
 // function calling, OpenAI-compatible frameworks, plain HTTP). Exposes the same
 // shared tool registry as POST /v1/mcp with the same rules: each tool is gated
 // by its own permission bits, the list reflects only what the caller may use,
-// and send-class tools are never exposed.
+// with direct sends restricted by workspace policy.
 package handler
 
 import (
@@ -18,7 +18,6 @@ import (
 	"github.com/warmbly/warmbly/internal/app/aitools"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
-	"github.com/warmbly/warmbly/internal/pkg/generation"
 )
 
 // agentToolInvocation builds the registry invocation for either credential
@@ -26,7 +25,11 @@ import (
 // and OAuth callers run under the key's permission mask.
 func (h *Handler) agentToolInvocation(c *gin.Context) (aitools.Invocation, *errx.Error) {
 	if middleware.GetAuthType(c) == "jwt" {
-		return h.jwtInvocation(c)
+		inv, xerr := h.jwtInvocation(c)
+		if xerr != nil {
+			return inv, xerr
+		}
+		return h.bindToolPolicy(c, inv)
 	}
 	orgID := middleware.GetOrganizationID(c)
 	if orgID == nil {
@@ -45,6 +48,15 @@ func (h *Handler) agentToolInvocation(c *gin.Context) (aitools.Invocation, *errx
 	}
 	bindOAuthMember(c, &inv)
 	bindCallerKey(c, &inv)
+	bindAgencyKey(c, &inv)
+	return h.bindToolPolicy(c, inv)
+}
+
+func (h *Handler) bindToolPolicy(c *gin.Context, inv aitools.Invocation) (aitools.Invocation, *errx.Error) {
+	inv.ToolSurface = true
+	if err := h.AITools.BindPolicy(c.Request.Context(), &inv); err != nil {
+		return inv, errx.New(errx.ServiceUnavailable, err.Error())
+	}
 	return inv, nil
 }
 
@@ -87,9 +99,10 @@ func (h *Handler) ListAgentTools(c *gin.Context) {
 	tools := h.AITools.PermittedTools(inv)
 	out := make([]gin.H, 0, len(tools))
 	for _, t := range tools {
-		if t.Risk == generation.RiskSend {
+		if !inv.CanSend(t) {
 			continue
 		}
+		t = inv.Describe(t)
 		schema := t.InputSchema
 		if schema == nil {
 			schema = map[string]any{"type": "object", "properties": map[string]any{}}
@@ -98,7 +111,7 @@ func (h *Handler) ListAgentTools(c *gin.Context) {
 			out = append(out, gin.H{
 				"name":         t.Name,
 				"description":  t.Description,
-				"input_schema": schema,
+				"input_schema": schema, "execution": inv.Decision(t), "risk": t.Risk,
 			})
 			continue
 		}
@@ -139,9 +152,7 @@ func (h *Handler) CallAgentTool(c *gin.Context) {
 
 	name := c.Param("name")
 
-	// Send-class tools are never exposed or callable over this surface,
-	// matching the MCP endpoint.
-	if t, ok := h.AITools.Get(name); ok && t.Risk == generation.RiskSend {
+	if t, ok := h.AITools.Get(name); ok && !inv.CanSend(t) {
 		errx.JSON(c, errx.New(errx.NotFound, "tool not found"))
 		return
 	}
