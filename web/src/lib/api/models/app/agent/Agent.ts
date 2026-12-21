@@ -40,6 +40,7 @@ export interface AgentSendPreview {
     body_html?: string;
     // The answered message as it goes out under a reply.
     quoted?: string;
+    quoted_html?: string;
 }
 
 // A workspace "always allow" policy for one assistant tool.

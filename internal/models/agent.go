@@ -71,6 +71,8 @@ type AgentSendPreview struct {
 	BodyHTML string   `json:"body_html,omitempty"`
 	// Quoted is the answered message as it goes out under a reply, in plain text.
 	Quoted string `json:"quoted,omitempty"`
+	// QuotedHTML is the same quote as it goes out in the HTML part.
+	QuotedHTML string `json:"quoted_html,omitempty"`
 }
 
 // AgentMessageRow is one persisted transcript turn. Content is the serialized

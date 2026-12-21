@@ -418,7 +418,10 @@ func approvalDetails(a pendingApprovalInfo) ([]Block, bool) {
 		out = append(out, sectionBlock("*From:* "+escapeMrkdwn(p.From)+"\n*To:* "+escapeMrkdwn(strings.Join(p.To, ", "))+"\n*Subject:* "+escapeMrkdwn(p.Subject)))
 		add("Message", p.Body)
 		add("HTML body", p.BodyHTML)
-		add("Quoted message", p.Quoted)
+		// The quoted message stays in Warmbly: a channel card can reach people without inbox access.
+		if strings.TrimSpace(p.Quoted) != "" {
+			out = append(out, contextBlock("_Quotes the message it answers. Open the approval in Warmbly to read the quote._"))
+		}
 	}
 	add("All arguments", a.Arguments)
 	return out, truncated

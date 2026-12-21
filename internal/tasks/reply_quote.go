@@ -10,6 +10,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
+	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/pkg/mailquote"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -25,8 +26,8 @@ func zoneOf(name string) *time.Location {
 }
 
 // quoteThreadParent appends the synced Sent copy of the email a follow-up answers, as a mail
-// client quotes it. Without one (not synced, body not stored) the follow-up goes out on its own.
-func (s *tasksService) quoteThreadParent(ctx context.Context, orgID, contactID uuid.UUID, parent *repository.ThreadParent, account *Email, bodyHTML, bodyPlain string) (string, string) {
+// client quotes it. Without one (not synced, body not stored, or a recipient the original did not reach) the follow-up goes out on its own.
+func (s *tasksService) quoteThreadParent(ctx context.Context, orgID, contactID uuid.UUID, parent *repository.ThreadParent, account *Email, recipients []string, bodyHTML, bodyPlain string) (string, string) {
 	if s.sentCopies == nil || parent == nil || parent.TaskID == uuid.Nil || account == nil {
 		return bodyHTML, bodyPlain
 	}
@@ -35,7 +36,7 @@ func (s *tasksService) quoteThreadParent(ctx context.Context, orgID, contactID u
 		log.Warn().Err(err).Str("task_id", parent.TaskID.String()).Msg("Could not read the email this follow-up answers; sending it unquoted")
 		return bodyHTML, bodyPlain
 	}
-	if src == nil {
+	if src == nil || !reachedAll(src, recipients) {
 		return bodyHTML, bodyPlain
 	}
 	attribution := mailquote.Attribution(strings.Join(src.From, ", "), src.Date, zoneOf(account.ClockTimezone()))
@@ -128,4 +129,18 @@ func warmupTurnText(conv Conversation, c *repository.WarmupReplyCandidate, turn 
 		return text, text != ""
 	}
 	return GenerateConversationReplyEmail(conv, sender, turn.Turn)
+}
+
+// reachedAll reports whether every recipient was on the original's To or Cc, so a quote never reaches someone new.
+func reachedAll(src *models.ForwardedMessage, recipients []string) bool {
+	reached := map[string]bool{}
+	for _, a := range append(append([]string{}, src.To...), src.CC...) {
+		reached[strings.ToLower(mailhdr.Bare(a))] = true
+	}
+	for _, a := range recipients {
+		if bare := strings.ToLower(mailhdr.Bare(a)); bare != "" && !reached[bare] {
+			return false
+		}
+	}
+	return true
 }

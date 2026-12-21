@@ -834,7 +834,7 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// STEP 12.6: A reply in the thread quotes the email it answers, as a mail client does.
 	// Last, so the quote's links are neither tracked nor credited to this send.
 	if threadParent != nil {
-		bodyHTML, bodyPlain = s.quoteThreadParent(ctx, orgID, contact.ID, threadParent, account, bodyHTML, bodyPlain)
+		bodyHTML, bodyPlain = s.quoteThreadParent(ctx, orgID, contact.ID, threadParent, account, append([]string{contact.Email}, copyCC...), bodyHTML, bodyPlain)
 	}
 
 	// STEP 12.75: Copy any embedded stylesheet onto the elements it matches.

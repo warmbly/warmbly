@@ -2,6 +2,8 @@ package aitools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -68,8 +70,9 @@ type sendReplyArgs struct {
 	// ExpectTo is pinned at approval; a reply whose recipient has changed since is refused.
 	ExpectTo      string `json:"expect_to,omitempty"`
 	ExpectMessage string `json:"expect_message,omitempty"`
-	// QuoteMessage is pinned at approval; the answered message is quoted only when the card showed it.
+	// QuoteMessage and QuoteDigest pin the quote the card showed; a reply quotes nothing else.
 	QuoteMessage string `json:"quote_message,omitempty"`
+	QuoteDigest  string `json:"quote_digest,omitempty"`
 }
 
 type composeArgs struct {
@@ -140,17 +143,17 @@ func (d Deps) previewSendReply(ctx context.Context, inv Invocation, args json.Ra
 	if err != nil {
 		return nil, nil, err
 	}
-	in.AccountID, in.ExpectTo, in.ExpectMessage, in.QuoteMessage = acct.ID.String(), to, message, ""
-	var quoted string
+	in.AccountID, in.ExpectTo, in.ExpectMessage, in.QuoteMessage, in.QuoteDigest = acct.ID.String(), to, message, "", ""
+	var quotedHTML, quoted string
 	if src := d.replyQuote(ctx, inv, target.MessageID); src != nil {
-		in.QuoteMessage = target.MessageID.String()
-		_, quoted = mailquote.Reply(mailquote.Attribution(strings.Join(src.From, ", "), src.Date, clockOf(acct)), src.BodyHTML, src.BodyPlain)
+		quotedHTML, quoted = renderReplyQuote(src, acct)
+		in.QuoteMessage, in.QuoteDigest = target.MessageID.String(), quoteDigest(quotedHTML, quoted)
 	}
 	pinned, err := json.Marshal(in)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &models.AgentSendPreview{From: acct.Email, To: []string{to}, Subject: subject, Body: in.Body, BodyHTML: in.BodyHTML, Quoted: quoted}, pinned, nil
+	return &models.AgentSendPreview{From: acct.Email, To: []string{to}, Subject: subject, Body: in.Body, BodyHTML: in.BodyHTML, Quoted: quoted, QuotedHTML: quotedHTML}, pinned, nil
 }
 
 // previewCompose resolves the sender of a new email and pins it in the args the member approves.
@@ -205,10 +208,11 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 		return "", err
 	}
 
-	accountID, err := d.resolveSender(ctx, inv, in.AccountID, "", to)
+	acct, err := d.resolveSenderAccount(ctx, inv, in.AccountID, "", to)
 	if err != nil {
 		return "", err
 	}
+	accountID := acct.ID
 
 	sendReq := &emailsend.SendEmailRequest{
 		To:        []string{to},
@@ -218,8 +222,11 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 		ThreadID:  in.ThreadID,
 		SendMode:  "instant",
 	}
+	// The quote goes out only as approved: same message, rendered the same way, or not at all.
 	if in.QuoteMessage != "" && in.QuoteMessage == target.MessageID.String() {
-		sendReq.Quote = d.replyQuote(ctx, inv, target.MessageID)
+		if src := d.replyQuote(ctx, inv, target.MessageID); src != nil && quoteDigest(renderReplyQuote(src, acct)) == in.QuoteDigest {
+			sendReq.Quote = src
+		}
 	}
 	if mailhdr.ValidMessageID(inReplyTo) {
 		sendReq.InReplyTo = []string{inReplyTo}
@@ -349,4 +356,15 @@ func clockOf(acct *models.Email) *time.Location {
 		}
 	}
 	return time.UTC
+}
+
+// renderReplyQuote is the quote EmailSend renders for a reply from acct.
+func renderReplyQuote(src *models.ForwardedMessage, acct *models.Email) (htmlBody, plain string) {
+	return mailquote.Reply(mailquote.Attribution(strings.Join(src.From, ", "), src.Date, clockOf(acct)), src.BodyHTML, src.BodyPlain)
+}
+
+// quoteDigest fingerprints a rendered quote, so execution can tell it is the one the card showed.
+func quoteDigest(htmlBody, plain string) string {
+	sum := sha256.Sum256([]byte(htmlBody + "\x00" + plain))
+	return hex.EncodeToString(sum[:])
 }
