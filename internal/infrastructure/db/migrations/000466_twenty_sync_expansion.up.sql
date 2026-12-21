@@ -1,5 +1,5 @@
 -- Expand Twenty state for resumable, generation-fenced synchronization.
--- All additions are nullable or defaulted so 440-era readers remain compatible.
+-- All additions are nullable or defaulted so 465-era readers remain compatible.
 
 ALTER TABLE twenty_target_bindings
     ADD COLUMN IF NOT EXISTS configuration_revision bigint NOT NULL DEFAULT 1 CHECK (configuration_revision > 0),

@@ -21,7 +21,7 @@ END $$;
 
 ALTER TABLE crm_external_links
     ADD CONSTRAINT crm_external_links_object_type_check
-    CHECK (object_type IN ('contact', 'company', 'deal', 'task', 'note', 'pipeline', 'stage'));
+    CHECK (object_type IN ('contact', 'company', 'deal', 'task', 'note', 'pipeline', 'stage', 'email', 'meeting'));
 
 CREATE TABLE twenty_cutover_runs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
