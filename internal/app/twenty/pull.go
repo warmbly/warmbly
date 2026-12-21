@@ -208,8 +208,8 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 				checkpoint.WindowLower = nil
 				checkpoint.WindowUpper = nil
 			}
-			ok, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, checkpoint, leaseToken, func(mctx context.Context, _ pgx.Tx) error {
-				return p.applyPeoplePage(mctx, orgID, page.Data.People)
+			ok, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, checkpoint, leaseToken, func(mctx context.Context, tx pgx.Tx) error {
+				return p.applyPeoplePageTx(mctx, tx, orgID, page.Data.People)
 			})
 			if saveErr != nil {
 				return saveErr
@@ -217,19 +217,28 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 			if !ok {
 				return errors.New("Twenty People checkpoint lease was lost")
 			}
+			if len(page.Data.People) > 0 && p.Deps.Realtime != nil {
+				p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
+			}
 			if !page.PageInfo.HasNextPage && checkpoint.CompletedThrough != nil {
 				_ = p.Deps.CRM.SetCursor(ctx, orgID, models.CRMProviderTwenty, "people", checkpoint.CompletedThrough, "")
 			}
 		} else {
-			if err := p.applyPeoplePage(ctx, orgID, page.Data.People); err != nil {
+			if err := p.applyPeoplePageTx(ctx, nil, orgID, page.Data.People); err != nil {
 				_ = p.Deps.CRM.SetCursor(ctx, orgID, models.CRMProviderTwenty, "people", nil, "Twenty People mirror failed")
 				return err
+			}
+			if len(page.Data.People) > 0 && p.Deps.Realtime != nil {
+				p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
 			}
 			if err := p.Deps.CRM.SetCursor(ctx, orgID, models.CRMProviderTwenty, "people", &now, ""); err != nil {
 				return err
 			}
 		}
 		if !page.PageInfo.HasNextPage {
+			if durable {
+				return p.pullSecondaryObjects(ctx, orgID, target, settings, client)
+			}
 			return nil
 		}
 		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
@@ -242,10 +251,7 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 		after = page.PageInfo.EndCursor
 	}
 	if durable {
-		if err := p.pullSecondaryObjects(ctx, orgID, target, settings, client); err != nil {
-			return err
-		}
-		return nil
+		return p.pullSecondaryObjects(ctx, orgID, target, settings, client)
 	}
 	return errors.New("Twenty People pull exceeded its page bound")
 }
@@ -261,16 +267,16 @@ func (p *Puller) pullSecondaryObjects(ctx context.Context, orgID uuid.UUID, targ
 	if err := p.pullOpportunities(ctx, orgID, target, settings, c); err != nil {
 		return err
 	}
-	if err := p.pullTasks(ctx, orgID, target, c); err != nil {
-		return err
-	}
-	if err := p.pullNotes(ctx, orgID, target, c); err != nil {
-		return err
-	}
 	if err := p.pullTaskTargets(ctx, orgID, target, c); err != nil {
 		return err
 	}
 	if err := p.pullNoteTargets(ctx, orgID, target, c); err != nil {
+		return err
+	}
+	if err := p.pullTasks(ctx, orgID, target, c); err != nil {
+		return err
+	}
+	if err := p.pullNotes(ctx, orgID, target, c); err != nil {
 		return err
 	}
 	return nil
@@ -362,7 +368,9 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 		}
 		if hadCompletedWindow && p.Deps.Holds != nil && settings != nil && settings.Config.ExitRules.DealCreated {
 			for _, cid := range newContacts {
-				_, _ = p.Deps.Holds.HoldLeadEverywhere(ctx, cid, nil, "Opportunity opened in Twenty", "crm")
+				if _, herr := p.Deps.Holds.HoldLeadEverywhere(ctx, cid, nil, "Opportunity opened in Twenty", "crm"); herr != nil {
+					return herr
+				}
 			}
 		}
 		if len(set.Deals) > 0 && p.Deps.Realtime != nil {
@@ -427,7 +435,7 @@ func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.
 		if err != nil {
 			return err
 		}
-		set, err := BuildTaskMirrorSet(ctx, p.Deps.CRM, orgID, actor, page.Data)
+		set, err := BuildTaskMirrorSet(ctx, p.Deps.CRM, p.Deps.Checkpoints, orgID, target.Generation, actor, page.Data)
 		if err != nil {
 			return err
 		}
@@ -605,15 +613,27 @@ func windowFilter(lower, upper *time.Time) string {
 }
 
 func (p *Puller) applyPeoplePage(ctx context.Context, orgID uuid.UUID, people []Person) error {
+	if err := p.applyPeoplePageTx(ctx, nil, orgID, people); err != nil {
+		return err
+	}
+	if len(people) > 0 && p.Deps.Realtime != nil {
+		p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
+	}
+	return nil
+}
+
+func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, people []Person) error {
 	if len(people) == 0 {
 		return nil
 	}
 	emails := make([]string, 0, len(people))
 	for _, person := range people {
-		if person.ID == uuid.Nil || NormalizeEmail(person.Emails.PrimaryEmail) == "" {
-			return errors.New("Twenty People page contains an incomplete identity")
+		if person.ID == uuid.Nil {
+			return errors.New("Twenty People page contains a nil person id")
 		}
-		emails = append(emails, NormalizeEmail(person.Emails.PrimaryEmail))
+		if e := NormalizeEmail(person.Emails.PrimaryEmail); e != "" {
+			emails = append(emails, e)
+		}
 	}
 	localIDs, err := p.Deps.CRM.ContactIDsByEmail(ctx, orgID, emails)
 	if err != nil {
@@ -621,60 +641,107 @@ func (p *Puller) applyPeoplePage(ctx context.Context, orgID uuid.UUID, people []
 	}
 	settings, _ := p.Deps.CRM.GetSettings(ctx, orgID)
 	for _, person := range people {
-		localID, ok := localIDs[NormalizeEmail(person.Emails.PrimaryEmail)]
-		if !ok || localID == uuid.Nil {
+		var localID uuid.UUID
+		if link, lerr := p.Deps.CRM.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, "contact", person.ID.String()); lerr == nil && link != nil && link.LocalID != uuid.Nil {
+			localID = link.LocalID
+		} else if email := NormalizeEmail(person.Emails.PrimaryEmail); email != "" {
+			localID = localIDs[email]
+		}
+		if localID == uuid.Nil {
 			continue
 		}
 		properties := personProperties(person)
-		if err := p.Deps.CRM.UpsertContactRecord(ctx, &models.CRMContactRecord{
+		rec := &models.CRMContactRecord{
+			OrganizationID:    orgID,
+			ContactID:         localID,
+			Provider:          models.CRMProviderTwenty,
+			ExternalID:        person.ID.String(),
+			Properties:        properties,
+			ExternalUpdatedAt: person.UpdatedAt,
+			SyncedAt:          time.Now().UTC(),
+		}
+		extLink := &models.CRMExternalLink{
 			OrganizationID: orgID,
-			ContactID:      localID,
 			Provider:       models.CRMProviderTwenty,
+			ObjectType:     "contact",
+			LocalID:        localID,
 			ExternalID:     person.ID.String(),
-			Properties:     properties,
 			SyncedAt:       time.Now().UTC(),
-		}); err != nil {
-			return err
+		}
+		if tx != nil {
+			if err := p.Deps.CRM.UpsertContactRecordTx(ctx, tx, rec); err != nil {
+				return err
+			}
+			if err := p.Deps.CRM.UpsertLinkTx(ctx, tx, extLink); err != nil {
+				return err
+			}
+		} else {
+			if err := p.Deps.CRM.UpsertContactRecord(ctx, rec); err != nil {
+				return err
+			}
+			if err := p.Deps.CRM.UpsertLink(ctx, extLink); err != nil {
+				return err
+			}
 		}
 		if settings != nil {
 			fields := map[string]string{}
+			custom := map[string]string{}
 			for localField, remoteField := range settings.Config.FieldMap {
 				if settings.Config.FieldDirection[localField] == models.CRMFieldPush {
 					continue
 				}
+				var val string
+				var present bool
 				switch strings.ToLower(remoteField) {
 				case "firstname", "name.firstname", "first_name":
-					if person.Name.FirstName != "" {
-						fields["first_name"] = person.Name.FirstName
-					}
+					val, present = strings.TrimSpace(person.Name.FirstName), true
 				case "lastname", "name.lastname", "last_name":
-					if person.Name.LastName != "" {
-						fields["last_name"] = person.Name.LastName
-					}
+					val, present = strings.TrimSpace(person.Name.LastName), true
 				case "primaryphonenumber", "phones.primaryphonenumber", "phone":
-					if person.Phones.PrimaryPhoneNumber != "" {
-						fields["phone"] = person.Phones.PrimaryPhoneNumber
-					}
+					val, present = strings.TrimSpace(person.Phones.PrimaryPhoneNumber), true
 				case "jobtitle", "job_title":
-					if person.JobTitle != "" {
-						fields["job_title"] = person.JobTitle
+					val, present = strings.TrimSpace(person.JobTitle), true
+				default:
+					if person.RawFields != nil {
+						if rawVal, ok := person.RawFields[remoteField]; ok {
+							if rawVal == nil {
+								val, present = "", true
+							} else if s, ok := rawVal.(string); ok {
+								val, present = strings.TrimSpace(s), true
+							}
+						}
 					}
 				}
+				if !present {
+					continue
+				}
+				if strings.HasPrefix(localField, "custom:") {
+					custom[strings.TrimPrefix(localField, "custom:")] = val
+				} else if localField == "first_name" || localField == "last_name" || localField == "phone" || localField == "company" {
+					fields[localField] = val
+				}
 			}
-			if len(fields) > 0 {
-				_ = p.Deps.CRM.UpdateContactFields(ctx, orgID, localID, fields, nil)
+			if len(fields) > 0 || len(custom) > 0 {
+				if tx != nil {
+					if uerr := p.Deps.CRM.UpdateContactFieldsTx(ctx, tx, orgID, localID, fields, custom); uerr != nil {
+						return uerr
+					}
+				} else {
+					if uerr := p.Deps.CRM.UpdateContactFields(ctx, orgID, localID, fields, custom); uerr != nil {
+						return uerr
+					}
+				}
 			}
 			if settings.Config.ExitRules.OptedOut && p.Deps.Holds != nil && person.RawFields != nil {
 				if optField := settings.Config.FieldMap["opted_out"]; optField != "" {
 					if b, ok := person.RawFields[optField].(bool); ok && b {
-						_, _ = p.Deps.Holds.HoldLeadEverywhere(ctx, localID, nil, "Opted out in Twenty", "crm")
+						if _, herr := p.Deps.Holds.HoldLeadEverywhere(ctx, localID, nil, "Opted out in Twenty", "crm"); herr != nil {
+							return herr
+						}
 					}
 				}
 			}
 		}
-	}
-	if len(people) > 0 && p.Deps.Realtime != nil {
-		p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
 	}
 	return nil
 }

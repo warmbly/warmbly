@@ -49,10 +49,19 @@ func (n *nonceCache) accept(nonce string, now time.Time) bool {
 	if exp, ok := n.seen[nonce]; ok && exp.After(now) {
 		return false
 	}
-	if len(n.seen) > 4096 {
+	if len(n.seen) >= 4096 {
 		for k, exp := range n.seen {
 			if !exp.After(now) {
 				delete(n.seen, k)
+			}
+		}
+		if len(n.seen) >= 4096 {
+			// Evict arbitrary entries when all cached nonces are still within TTL.
+			for k := range n.seen {
+				delete(n.seen, k)
+				if len(n.seen) < 4096 {
+					break
+				}
 			}
 		}
 	}
@@ -95,11 +104,15 @@ func (s *CRMMode) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: list webhooks failed")
 		return
 	}
+	wantSecret := s.hookSecret(connID)
 	for _, w := range existing {
 		if w.TargetURL == targetURL {
-			now := time.Now().UTC()
-			_ = s.repo.SetCursor(ctx, orgID, models.CRMProviderTwenty, "webhooks", &now, "")
-			return
+			if w.Secret == "" || w.Secret == wantSecret {
+				now := time.Now().UTC()
+				_ = s.repo.SetCursor(ctx, orgID, models.CRMProviderTwenty, "webhooks", &now, "")
+				return
+			}
+			_ = client.DeleteWebhook(ctx, w.ID)
 		}
 	}
 	var roleID *uuid.UUID
@@ -167,13 +180,17 @@ func (s *CRMMode) VerifyWebhook(connID uuid.UUID, tsHeader, sigHeader, nonceHead
 	if now.Sub(sentAt).Abs() > webhookMaxSkew {
 		return false
 	}
-	if !recentWebhookNonces.accept(strings.TrimSpace(nonceHeader), now) {
-		return false
-	}
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(strings.TrimSpace(tsHeader) + ":" + string(rawBody)))
 	expected := hex.EncodeToString(mac.Sum(nil))
-	return hmac.Equal([]byte(strings.ToLower(strings.TrimSpace(sigHeader))), []byte(expected))
+	if !hmac.Equal([]byte(strings.ToLower(strings.TrimSpace(sigHeader))), []byte(expected)) {
+		return false
+	}
+	nonce := strings.TrimSpace(nonceHeader)
+	if nonce != "" && !recentWebhookNonces.accept(connID.String()+":"+nonce, now) {
+		return false
+	}
+	return true
 }
 
 type twentyWebhookPayload struct {
@@ -208,13 +225,15 @@ func (s *CRMMode) HandleWebhook(ctx context.Context, connID uuid.UUID, body []by
 	if objectType == "" || ev.Record.ID == "" {
 		return true, nil
 	}
-	_ = s.repo.EnqueueJob(ctx, &models.CRMSyncJob{
+	if err := s.repo.EnqueueJob(ctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
 		Provider:       models.CRMProviderTwenty,
 		Kind:           models.CRMJobRefreshObject,
 		DedupeKey:      "twenty:refresh:" + objectType + ":" + ev.Record.ID,
 		Subject:        objectType + " " + ev.Record.ID,
 		Payload:        map[string]any{"object_type": objectType, "external_id": ev.Record.ID, "event": ev.EventName},
-	})
+	}); err != nil {
+		return true, err
+	}
 	return true, nil
 }

@@ -2856,7 +2856,16 @@ func main() {
 		twentyRepo := repository.NewCRMProviderRepository(primaryDB.Pool)
 		twentyCRMMode = twenty.NewCRMMode(twentyRepo, integrationServiceForHandler)
 		twentyCRMMode.SetImportDeps(contactRepostory, twentyImporter(contactImportService), advancedRepository)
-		twentyCRMMode.SetWebhookConfig(config.BackendPublicURL(), os.Getenv("AUTH_SECRET"))
+		twentyCRMMode.SetWebhookConfig(config.BackendPublicURL(), authCfg.AuthSecret)
+		twentyPuller := &twenty.Puller{Deps: twenty.PullDeps{
+			CRM:         twentyRepo,
+			Checkpoints: twentyRepo,
+			Connections: integrationServiceForHandler,
+			Holds:       campaignProgressRepository,
+			Suppress:    advancedRepository,
+			Realtime:    streamingPublisher,
+		}}
+		twentyCRMMode.SetPuller(twentyPuller.PullOrganization)
 		crmModes = crmmode.New(twentyRepo, integrationServiceForHandler,
 			hubspotService, pipedriveService, twentyCRMMode)
 		integrationServiceForHandler.SetTwentyPeoplePusher(twenty.PeoplePusher{Repo: twentyRepo, Connections: integrationServiceForHandler})

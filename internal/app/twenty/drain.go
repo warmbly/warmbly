@@ -3,6 +3,7 @@ package twenty
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/idlepoll"
+	twentyrest "github.com/warmbly/warmbly/internal/pkg/twentyrest"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -73,12 +75,20 @@ func (d *Drainer) runJob(ctx context.Context, job *models.CRMSyncJob) {
 	defer cancel()
 
 	settings, err := d.Repo.GetSettings(jctx, job.OrganizationID)
-	if err != nil || settings == nil || settings.Provider != models.CRMProviderTwenty || settings.ConnectionID == nil {
+	if err != nil {
+		d.retryOrFailJob(ctx, job, "Twenty settings lookup failed; retrying.")
+		return
+	}
+	if settings == nil || settings.Provider != models.CRMProviderTwenty || settings.ConnectionID == nil {
 		_ = d.Repo.FailJob(ctx, job, "Twenty is no longer this workspace's CRM", nil)
 		return
 	}
 	target, err := d.Repo.GetTwentyTarget(jctx, job.OrganizationID)
-	if err != nil || target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *settings.ConnectionID {
+	if err != nil {
+		d.retryOrFailJob(ctx, job, "Twenty target lookup failed; retrying.")
+		return
+	}
+	if target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *settings.ConnectionID {
 		_ = d.Repo.FailJob(ctx, job, "Twenty target is not active", nil)
 		return
 	}
@@ -93,9 +103,13 @@ func (d *Drainer) runJob(ctx context.Context, job *models.CRMSyncJob) {
 		_ = d.Repo.ContinueJob(ctx, job, cont.payload)
 		return
 	}
+	d.retryOrFailJob(ctx, job, "Twenty sync failed; retrying.")
+}
+
+func (d *Drainer) retryOrFailJob(ctx context.Context, job *models.CRMSyncJob, msg string) {
 	if job.Attempts < maxRetries {
 		at := time.Now().Add(drainRetryDelays[min(max(job.Attempts-1, 0), len(drainRetryDelays)-1)])
-		_ = d.Repo.FailJob(ctx, job, "Twenty sync failed; retrying.", &at)
+		_ = d.Repo.FailJob(ctx, job, msg, &at)
 		return
 	}
 	_ = d.Repo.FailJob(ctx, job, "Twenty sync failed after retries.", nil)
@@ -138,9 +152,65 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		pusher := PeoplePusher{Repo: d.Repo, Connections: d.Connections}
 		_, err = pusher.PushContact(ctx, job.OrganizationID, *target.ConnectionID, projection)
 		return err
-	default:
+	case models.CRMJobPushDeal:
+		if d.CRM == nil {
+			return nil
+		}
+		localID, err := uuid.Parse(firstNonEmpty(strVal(job.Payload, "local_id"), strVal(job.Payload, "deal_id")))
+		if err != nil || localID == uuid.Nil {
+			return errors.New("deal id is required")
+		}
+		deal, err := d.CRM.GetDeal(ctx, job.OrganizationID, localID)
+		if err != nil || deal == nil {
+			return err
+		}
+		if xerr := NewCRMExternal(d.Repo, d.Connections).PushDealCreate(ctx, job.OrganizationID, deal); xerr != nil {
+			return xerr
+		}
 		return nil
+	case models.CRMJobPushTask:
+		if d.CRM == nil {
+			return nil
+		}
+		localID, err := uuid.Parse(firstNonEmpty(strVal(job.Payload, "local_id"), strVal(job.Payload, "task_id")))
+		if err != nil || localID == uuid.Nil {
+			return errors.New("task id is required")
+		}
+		task, err := d.CRM.GetCRMTask(ctx, job.OrganizationID, localID)
+		if err != nil || task == nil {
+			return err
+		}
+		if xerr := NewCRMExternal(d.Repo, d.Connections).PushTaskCreate(ctx, job.OrganizationID, task); xerr != nil {
+			return xerr
+		}
+		return nil
+	case models.CRMJobPushNote:
+		if d.CRM == nil {
+			return nil
+		}
+		localID, err := uuid.Parse(firstNonEmpty(strVal(job.Payload, "local_id"), strVal(job.Payload, "note_id")))
+		if err != nil || localID == uuid.Nil {
+			return errors.New("note id is required")
+		}
+		note, err := d.CRM.GetNote(ctx, job.OrganizationID, localID)
+		if err != nil || note == nil {
+			return err
+		}
+		if xerr := NewCRMExternal(d.Repo, d.Connections).PushNoteCreate(ctx, job.OrganizationID, note); xerr != nil {
+			return xerr
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported Twenty job kind %q", job.Kind)
 	}
+}
+
+func isTwentyNotFound(err error) bool {
+	if errors.Is(err, ErrPersonNotFound) {
+		return true
+	}
+	var perr *twentyrest.Error
+	return errors.As(err, &perr) && perr.Status == 404
 }
 
 func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, p map[string]any) error {
@@ -159,27 +229,151 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		return err
 	}
 	objType := strVal(p, "object_type")
+	evName := strVal(p, "event")
 	switch objType {
 	case "person":
+		if evName == "person.deleted" {
+			if err := d.Repo.DeleteContactRecord(ctx, orgID, models.CRMProviderTwenty, extID.String()); err != nil {
+				return err
+			}
+			if d.Realtime != nil {
+				d.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
+			}
+			return nil
+		}
 		person, err := client.GetPerson(ctx, extID)
 		if err != nil {
-			return nil
+			if isTwentyNotFound(err) {
+				if derr := d.Repo.DeleteContactRecord(ctx, orgID, models.CRMProviderTwenty, extID.String()); derr != nil {
+					return derr
+				}
+				if d.Realtime != nil {
+					d.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
+				}
+				return nil
+			}
+			return err
 		}
 		set, err := BuildPeopleMirrorSet(ctx, d.Repo, orgID, []Person{person})
 		if err != nil {
 			return err
 		}
-		for _, rec := range set.Contacts {
-			if err := d.Repo.UpsertContactRecord(ctx, rec); err != nil {
-				return err
-			}
+		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
+			return err
 		}
 		if d.Realtime != nil {
 			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
 		}
-	case "opportunity", "task", "note":
+	case "opportunity":
+		if evName == "opportunity.deleted" {
+			if err := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, extID.String()); err != nil {
+				return err
+			}
+			if d.Realtime != nil {
+				d.Realtime.PublishCRMSynced(ctx, orgID, []string{"deal"}, "")
+			}
+			return nil
+		}
+		opp, err := client.GetOpportunity(ctx, extID)
+		if err != nil {
+			if isTwentyNotFound(err) {
+				if derr := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, extID.String()); derr != nil {
+					return derr
+				}
+				if d.Realtime != nil {
+					d.Realtime.PublishCRMSynced(ctx, orgID, []string{"deal"}, "")
+				}
+				return nil
+			}
+			return err
+		}
+		pipelineID, err := d.Repo.MirrorPipeline(ctx, orgID, models.CRMProviderTwenty, "twenty:default", "Twenty Pipeline", 0)
+		if err != nil {
+			return err
+		}
+		stageMap := map[string]uuid.UUID{}
+		for idx, st := range []string{"NEW", "SCREENING", "MEETING", "PROPOSAL", "CUSTOMER"} {
+			if sid, serr := d.Repo.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, st, st, "#64748b", idx, nil); serr == nil && sid != uuid.Nil {
+				stageMap[st] = sid
+			}
+		}
+		set, err := BuildOpportunityMirrorSet(ctx, d.Repo, orgID, pipelineID, stageMap, []Opportunity{opp})
+		if err != nil {
+			return err
+		}
+		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
+			return err
+		}
 		if d.Realtime != nil {
-			d.Realtime.PublishCRMSynced(ctx, orgID, []string{objType}, "")
+			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"deal"}, "")
+		}
+	case "task":
+		if evName == "task.deleted" {
+			if err := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectTask, extID.String()); err != nil {
+				return err
+			}
+			if d.Realtime != nil {
+				d.Realtime.PublishCRMSynced(ctx, orgID, []string{"task"}, "")
+			}
+			return nil
+		}
+		task, err := client.GetTask(ctx, extID)
+		if err != nil {
+			if isTwentyNotFound(err) {
+				if derr := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectTask, extID.String()); derr != nil {
+					return derr
+				}
+				if d.Realtime != nil {
+					d.Realtime.PublishCRMSynced(ctx, orgID, []string{"task"}, "")
+				}
+				return nil
+			}
+			return err
+		}
+		actor, _ := d.Repo.FallbackActor(ctx, orgID)
+		set, err := BuildTaskMirrorSet(ctx, d.Repo, d.Repo, orgID, target.Generation, actor, []Task{task})
+		if err != nil {
+			return err
+		}
+		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
+			return err
+		}
+		if d.Realtime != nil {
+			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"task"}, "")
+		}
+	case "note":
+		if evName == "note.deleted" {
+			if err := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectNote, extID.String()); err != nil {
+				return err
+			}
+			if d.Realtime != nil {
+				d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
+			}
+			return nil
+		}
+		note, err := client.GetNote(ctx, extID)
+		if err != nil {
+			if isTwentyNotFound(err) {
+				if derr := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectNote, extID.String()); derr != nil {
+					return derr
+				}
+				if d.Realtime != nil {
+					d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
+				}
+				return nil
+			}
+			return err
+		}
+		actor, _ := d.Repo.FallbackActor(ctx, orgID)
+		set, err := BuildNoteMirrorSet(ctx, d.Repo, d.Repo, orgID, target.Generation, actor, []Note{note})
+		if err != nil {
+			return err
+		}
+		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
+			return err
+		}
+		if d.Realtime != nil {
+			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
 		}
 	}
 	return nil
@@ -211,16 +405,34 @@ func (d *Drainer) backfill(ctx context.Context, orgID uuid.UUID, p map[string]an
 		for _, id := range ids {
 			switch k.object {
 			case models.CRMObjectDeal:
-				if deal, derr := d.CRM.GetDeal(ctx, orgID, id); derr == nil && deal != nil {
-					_ = ext.PushDealCreate(ctx, orgID, deal)
+				deal, derr := d.CRM.GetDeal(ctx, orgID, id)
+				if derr != nil {
+					return derr
+				}
+				if deal != nil {
+					if xerr := ext.PushDealCreate(ctx, orgID, deal); xerr != nil {
+						return xerr
+					}
 				}
 			case models.CRMObjectTask:
-				if task, terr := d.CRM.GetCRMTask(ctx, orgID, id); terr == nil && task != nil {
-					_ = ext.PushTaskCreate(ctx, orgID, task)
+				task, terr := d.CRM.GetCRMTask(ctx, orgID, id)
+				if terr != nil {
+					return terr
+				}
+				if task != nil {
+					if xerr := ext.PushTaskCreate(ctx, orgID, task); xerr != nil {
+						return xerr
+					}
 				}
 			case models.CRMObjectNote:
-				if note, nerr := d.CRM.GetNote(ctx, orgID, id); nerr == nil && note != nil {
-					_ = ext.PushNoteCreate(ctx, orgID, note)
+				note, nerr := d.CRM.GetNote(ctx, orgID, id)
+				if nerr != nil {
+					return nerr
+				}
+				if note != nil {
+					if xerr := ext.PushNoteCreate(ctx, orgID, note); xerr != nil {
+						return xerr
+					}
 				}
 			}
 			p["after_"+k.flag] = id.String()

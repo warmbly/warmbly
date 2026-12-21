@@ -410,7 +410,11 @@ func main() {
 	})
 	twentyRepo := repository.NewCRMProviderRepository(primaryDB.Pool)
 	twentyCRMMode := twenty.NewCRMMode(twentyRepo, integrationServiceC)
-	twentyCRMMode.SetWebhookConfig(config.BackendPublicURL(), os.Getenv("AUTH_SECRET"))
+	twentyAuthSecret := os.Getenv("AUTH_SECRET")
+	if authCfg, aerr := cfg.LoadAuthConfig(ctx); aerr == nil && authCfg != nil && authCfg.AuthSecret != "" {
+		twentyAuthSecret = authCfg.AuthSecret
+	}
+	twentyCRMMode.SetWebhookConfig(config.BackendPublicURL(), twentyAuthSecret)
 	crmModes := crmmode.New(twentyRepo, integrationServiceC, hubspotService, pipedriveService, twentyCRMMode)
 	integrationServiceC.SetTwentyPeoplePusher(twenty.PeoplePusher{Repo: twentyRepo, Connections: integrationServiceC})
 	webhookService.WireRecordSink(hubspotService.OnEvent)

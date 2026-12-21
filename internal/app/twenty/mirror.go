@@ -194,7 +194,7 @@ func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderR
 }
 
 // BuildTaskMirrorSet projects Twenty Tasks into MirrorTask writes.
-func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderRepository, orgID, fallbackActor uuid.UUID, tasks []Task) (*MirrorWriteSet, error) {
+func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderRepository, twRepo repository.TwentyRepository, orgID uuid.UUID, generation int64, fallbackActor uuid.UUID, tasks []Task) (*MirrorWriteSet, error) {
 	set := &MirrorWriteSet{}
 	for _, task := range tasks {
 		if task.ID == uuid.Nil {
@@ -204,6 +204,29 @@ func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		if task.AssigneeID != nil && *task.AssigneeID != uuid.Nil {
 			if uid, uerr := repo.UserForOwner(ctx, orgID, models.CRMProviderTwenty, task.AssigneeID.String()); uerr == nil {
 				assignedTo = uid
+			}
+		}
+		var contactID, dealID *uuid.UUID
+		if twRepo != nil && generation > 0 {
+			if edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, "task_target", task.ID); err == nil {
+				for _, edge := range edges {
+					switch edge.TargetKind {
+					case "person":
+						if contactID == nil {
+							if link, lerr := repo.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, "contact", edge.TargetRemoteID.String()); lerr == nil && link != nil {
+								id := link.LocalID
+								contactID = &id
+							}
+						}
+					case "opportunity":
+						if dealID == nil {
+							if link, lerr := repo.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, edge.TargetRemoteID.String()); lerr == nil && link != nil {
+								id := link.LocalID
+								dealID = &id
+							}
+						}
+					}
+				}
 			}
 		}
 		var desc *string
@@ -229,6 +252,8 @@ func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 			OrganizationID: orgID,
 			Provider:       models.CRMProviderTwenty,
 			ExternalID:     task.ID.String(),
+			ContactID:      contactID,
+			DealID:         dealID,
 			AssignedTo:     assignedTo,
 			CreatedBy:      fallbackActor,
 			Title:          strings.TrimSpace(task.Title),
@@ -301,12 +326,42 @@ func ApplyMirrorSet(ctx context.Context, tx pgx.Tx, repo repository.CRMProviderR
 		return nil
 	}
 	for _, c := range set.Contacts {
-		if err := repo.UpsertContactRecord(ctx, c); err != nil {
-			return err
+		if tx != nil {
+			if err := repo.UpsertContactRecordTx(ctx, tx, c); err != nil {
+				return err
+			}
+			if err := repo.UpsertLinkTx(ctx, tx, &models.CRMExternalLink{
+				OrganizationID: orgID,
+				Provider:       models.CRMProviderTwenty,
+				ObjectType:     "contact",
+				LocalID:        c.ContactID,
+				ExternalID:     c.ExternalID,
+				SyncedAt:       c.SyncedAt,
+			}); err != nil {
+				return err
+			}
+		} else {
+			if err := repo.UpsertContactRecord(ctx, c); err != nil {
+				return err
+			}
+			if err := repo.UpsertLink(ctx, &models.CRMExternalLink{
+				OrganizationID: orgID,
+				Provider:       models.CRMProviderTwenty,
+				ObjectType:     "contact",
+				LocalID:        c.ContactID,
+				ExternalID:     c.ExternalID,
+				SyncedAt:       c.SyncedAt,
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	for _, cl := range set.CompanyLinks {
-		if err := repo.UpsertLink(ctx, cl); err != nil {
+		if tx != nil {
+			if err := repo.UpsertLinkTx(ctx, tx, cl); err != nil {
+				return err
+			}
+		} else if err := repo.UpsertLink(ctx, cl); err != nil {
 			return err
 		}
 	}

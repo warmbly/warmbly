@@ -166,17 +166,29 @@ func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 						}
 					}
 				}
-				if len(g.SkipLifecycleStages) > 0 && person.JobTitle != "" {
-					matchedStage := false
-					for _, st := range g.SkipLifecycleStages {
-						if strings.EqualFold(strings.TrimSpace(st), strings.TrimSpace(person.JobTitle)) {
-							matchedStage = true
-							break
+				if len(g.SkipLifecycleStages) > 0 && person.RawFields != nil {
+					if lcField := settings.Config.FieldMap["lifecycle_stage"]; lcField != "" {
+						if rawStage, ok := person.RawFields[lcField].(string); ok && strings.TrimSpace(rawStage) != "" {
+							matchedStage := false
+							for _, st := range g.SkipLifecycleStages {
+								if strings.EqualFold(strings.TrimSpace(st), strings.TrimSpace(rawStage)) {
+									matchedStage = true
+									break
+								}
+							}
+							if matchedStage {
+								addSkip("lifecycle")
+								continue
+							}
 						}
 					}
-					if matchedStage {
-						addSkip("lifecycle")
-						continue
+				}
+			}
+			var ownerID string
+			if settings != nil && person.RawFields != nil {
+				if ownerField := settings.Config.FieldMap["owner_id"]; ownerField != "" {
+					if rawOwner, ok := person.RawFields[ownerField].(string); ok {
+						ownerID = strings.TrimSpace(rawOwner)
 					}
 				}
 			}
@@ -187,6 +199,7 @@ func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 				lastName:  strings.TrimSpace(person.Name.LastName),
 				phone:     strings.TrimSpace(person.Phones.PrimaryPhoneNumber),
 				jobTitle:  strings.TrimSpace(person.JobTitle),
+				ownerID:   ownerID,
 			})
 		}
 		if truncated || !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
@@ -195,10 +208,16 @@ func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 			}
 			break
 		}
+		if pageNo == 2 && page.PageInfo.HasNextPage {
+			truncated = true
+		}
 		after = page.PageInfo.EndCursor
 	}
 
 	if req.ApplyGuards && settings != nil && settings.Config.Guards.SkipOtherOwners && len(collected) > 0 {
+		if settings.Config.FieldMap["owner_id"] == "" {
+			return nil, nil, errx.New(errx.BadRequest, "owner_id field mapping is required when SkipOtherOwners is enabled for Twenty")
+		}
 		owners, _ := s.repo.ListOwners(ctx, orgID, models.CRMProviderTwenty)
 		mapped := map[string]bool{}
 		for _, ow := range owners {
@@ -219,7 +238,7 @@ func (s *CRMMode) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 			collected = kept
 		}
 	}
-	if req.ApplyGuards && len(collected) > 0 {
+	if req.ApplyGuards && settings != nil && settings.Config.Guards.SkipOpenDeals && len(collected) > 0 {
 		emails := make([]string, len(collected))
 		for i, r := range collected {
 			emails[i] = r.email
@@ -287,13 +306,15 @@ func (s *CRMMode) StartBackfill(ctx context.Context, orgID uuid.UUID, req *model
 	if !req.Deals && !req.Tasks && !req.Notes {
 		return nil
 	}
-	_ = s.repo.EnqueueJob(ctx, &models.CRMSyncJob{
+	if err := s.repo.EnqueueJob(ctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
 		Provider:       models.CRMProviderTwenty,
 		Kind:           "backfill",
 		DedupeKey:      "backfill:" + orgID.String(),
 		Subject:        "Backfill",
 		Payload:        map[string]any{"deals": req.Deals, "tasks": req.Tasks, "notes": req.Notes},
-	})
+	}); err != nil {
+		return errx.InternalError()
+	}
 	return nil
 }

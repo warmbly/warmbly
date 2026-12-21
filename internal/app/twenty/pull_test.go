@@ -38,6 +38,15 @@ func (r *pullCRMRepo) SetCursor(context.Context, uuid.UUID, models.CRMProvider, 
 	r.cursors++
 	return nil
 }
+func (r *pullCRMRepo) GetLinkByExternal(context.Context, uuid.UUID, models.CRMProvider, string, string) (*models.CRMExternalLink, error) {
+	return nil, nil
+}
+func (r *pullCRMRepo) UpsertLink(context.Context, *models.CRMExternalLink) error {
+	return nil
+}
+func (r *pullCRMRepo) UpdateContactFields(context.Context, uuid.UUID, uuid.UUID, map[string]string, map[string]string) error {
+	return nil
+}
 
 type pullConnection struct {
 	config map[string]any

@@ -682,7 +682,11 @@ func (h *Handler) TwentyWebhook(c *gin.Context) {
 	case !live:
 		c.Status(http.StatusGone)
 	case err != nil:
-		c.Status(http.StatusBadRequest)
+		if strings.HasPrefix(err.Error(), "decode twenty webhook:") {
+			c.Status(http.StatusBadRequest)
+		} else {
+			c.Status(http.StatusInternalServerError)
+		}
 	default:
 		c.Status(http.StatusNoContent)
 	}
