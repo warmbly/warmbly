@@ -211,7 +211,7 @@ struct AgentDraftQueueView: View {
                 Button("Send to \(draft.toAddr)") { approve(draft, text: draft.body) }
                 Button("Cancel", role: .cancel) {}
             } message: { draft in
-                Text("Subject: \(draft.subject.isEmpty ? "(no subject)" : draft.subject)\n\n\(draft.body)\n\nIt goes out exactly as shown, from the mailbox that received the reply.")
+                Text("Subject: \(draft.subject.isEmpty ? "(no subject)" : draft.subject)\n\n\(draft.body)\n\n\(AgentDraftApproval.deliveryNote)")
             }
             .confirmationDialog("Send this reply again?", isPresented: Binding(get: { approveAgain != nil }, set: { if !$0 { approveAgain = nil } }),
                                 titleVisibility: .visible, presenting: approveAgain) { pending in
@@ -459,7 +459,8 @@ private struct AgentDraftEditor: View {
                         if let problem, AgentDraftApproval.length(text) > 0 {
                             Text(problem).foregroundStyle(WTheme.negative)
                         }
-                        Text("Sent as plain text, exactly as written here. \(AgentDraftApproval.length(text).formatted()) of \(AgentDraftApproval.bodyLimit.formatted()) characters.")
+                        Text("Plain text · \(AgentDraftApproval.length(text).formatted()) of \(AgentDraftApproval.bodyLimit.formatted()) characters.")
+                        Text(AgentDraftApproval.deliveryNote)
                         if text != draft.body {
                             Button("Revert to the agent's draft") { text = draft.body }
                         }

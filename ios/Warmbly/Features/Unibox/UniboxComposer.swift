@@ -933,7 +933,9 @@ struct UniboxComposer: View {
         case .off, .absent:
             Label(signatureState.label, systemImage: "signature").foregroundStyle(WTheme.inkTertiary)
         case .unknown:
-            EmptyView()
+            if sendsAsApproval {
+                Text(AgentDraftApproval.deliveryNote).foregroundStyle(WTheme.inkSecondary)
+            }
         }
     }
 

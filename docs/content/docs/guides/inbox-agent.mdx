@@ -54,7 +54,9 @@ Each thread holds at most one pending draft at a time, and once you approve or d
 
 ### On iPhone and iPad
 
-Open **Workspace tools > Inbox tools > Agent drafts**. Each draft shows its recipient. Choose **Send** and confirm **Send to** the address shown, or **Edit and send** to change the text first. **Discard** removes the draft, and **Open conversation** shows the thread. An approved draft sends as plain text, up to 8,000 characters. If a newer version of the draft arrives while you edit, your edits are kept and **Use the newer version** replaces them.
+Open **Workspace tools > Inbox tools > Agent drafts**. Each draft shows its recipient. Choose **Send** and confirm **Send to** the address shown, or **Edit and send** to change the text first. **Discard** removes the draft, and **Open conversation** shows the thread. If a newer version of the draft arrives while you edit, your edits are kept and **Use the newer version** replaces them.
+
+You review up to 8,000 characters of plain text. When you approve the draft, Warmbly can add the mailbox signature and quote the original message below your reply. The quote requires access to the full stored message. It can include earlier replies from the conversation.
 
 [Remie](./ai-assistant.mdx) and a connected [MCP client](../api/mcp.mdx) can write a draft too, with `draft_reply`. It lands in the same places, is reviewed the same way, and replaces the thread's pending draft if there is one. Such a draft answers the thread's newest message: a reply goes to its sender, and a follow-up after one of your own messages goes to the person that message was written to, never to your own mailbox. Its subject is the thread's, skipping an auto-reply such as an out-of-office, unless the draft sets its own.
 

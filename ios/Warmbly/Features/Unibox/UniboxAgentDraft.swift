@@ -73,6 +73,7 @@ struct AgentDraftApproveBody: Encodable {
 enum AgentDraftApproval {
     /// What a draft writer may store (`maxThreadDraftBody`, counted in runes like Go); approve itself accepts any length.
     static let bodyLimit = 8000
+    static let deliveryNote = "Warmbly may add a signature and quote the original message below your reply."
 
     static func length(_ text: String) -> Int { text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count }
 
@@ -280,7 +281,7 @@ struct AgentDraftCard: View {
                 .accessibilityLabel("Discard draft")
             }
 
-            Text("Nothing is sent until you tap Send.")
+            Text("Nothing is sent until you tap Send reply. \(AgentDraftApproval.deliveryNote)")
                 .font(.system(size: 12))
                 .foregroundStyle(WTheme.inkTertiary)
         }
