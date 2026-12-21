@@ -21,6 +21,7 @@ import (
 const campaignCooldownSeconds = 60
 
 type CampaignService interface {
+	ChangeExternalReplies(ctx context.Context, change models.ExternalReplyChange) (int, *errx.Error)
 	Create(ctx context.Context, userID string, orgID *uuid.UUID, data *models.CreateCampaign) (*models.Campaign, *errx.Error)
 	// Get loads one of orgID's campaigns; any other id is not found.
 	Get(ctx context.Context, orgID, id string) (*models.Campaign, *errx.Error)

@@ -343,6 +343,8 @@ Daily placement totals stay for the life of the mailbox and move with a workspac
 
 `GET /analytics/campaigns/:id`
 
+In `summary`, `external_replies` counts [manual replies](./campaigns.mdx#record-an-external-reply) recorded in the period and still active. `total_responses` counts distinct contacts across those replies and detected replies to email and social steps sent in the period. Manual entries leave `replies`, reply rates and step metrics unchanged.
+
 Returns a single campaign's performance summary plus per-sequence-step stats, for the campaign's whole history or for the emails sent in a date range. `total_contacts` counts enrolled leads, and `emails_pending` is the remaining planned email-step sends across those leads. The campaign must belong to the selected workspace. Auth: **Scope** `READ_ANALYTICS` · **Org permission** `view_analytics`.
 
 | Parameter | In | Type | Description |

@@ -151,6 +151,7 @@ type ThreadParentState struct {
 
 // CampaignProgressRepository defines methods for campaign progress tracking
 type CampaignProgressRepository interface {
+	ChangeExternalReplies(ctx context.Context, change models.ExternalReplyChange) (int, []string, error)
 	// ReserveSend claims (campaign, contact, step) for one send BEFORE the
 	// command goes on the bus, which is what lets a later tick tell "dispatched,
 	// outcome unknown" apart from "never attempted". It also refuses a lead

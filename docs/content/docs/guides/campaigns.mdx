@@ -389,6 +389,18 @@ An away message is recognised by the subject line the recipient's mail provider 
 
 A held lead reads **Paused** in the list and carries its reason on hover. Open the contact's **Activity** tab and the campaign panel shows the hold with **Resume now** next to it, and **Stop**, which converts a dated hold into one with no end. A lead with a step still to send gets **Pause lead** there instead; one whose flow has ended has neither, because a pause would change nothing. Resume drops the held time rather than carrying it, so the step goes back to the schedule it would have had if the hold had never happened: on the campaign's next pass when that moment has already passed, otherwise when the step's own wait elapses. It lifts the hold, it does not skip the sequence's pacing. Pausing and resuming are audited, and every teammate's list updates live.
 
+### Mark a lead as replied
+
+If a lead calls or texts, or a colleague emails you on their behalf, open **Leads** and use the reply icon on the original lead's row. Choose how they responded, add a note if useful, then click **Mark as replied**. You need **Manage campaigns**.
+
+**Stop in this campaign** pauses that lead indefinitely and keeps them subscribed. Choose **Stop here and in all active campaigns** to pause the same contact across the workspace, or **Keep follow-ups as scheduled** to record the response alone. Only the original campaign gets credit. A pause cannot recall a message already handed to a provider.
+
+For several leads, tick up to 500 individual rows and choose **Mark as replied**. The channel, note and follow-up choice apply to the whole selection. Leads with a manual reply in this campaign keep their existing record.
+
+The lead's progress still shows whether the sequence is paused or running. Click the **Replied** badge by the lead's name to see the channel, note, author and time. **Undo reply** removes the response from reporting and lifts only pauses that reply still controls. Other holds remain in effect. To restart just one sequence and keep the response, use **Resume** in that campaign.
+
+The [campaign totals](./analytics.mdx#per-campaign) count external replies separately. Recording one leaves email reply rates, mailbox signals, reply branches and email reply automations unchanged. The **Campaigns** group in a [workspace archive](./workspace-export-import.mdx#what-an-archive-contains) includes these records.
+
 ### Copying colleagues on one lead
 
 Reaching two people at one company as two separate leads gives each their own thread and their own follow-ups, neither aware of the other, which reads as double outreach. Copy the second person on the first lead's emails instead. Open the lead's contact, go to **Activity**, and use **CC a colleague** on that campaign's card. The picker offers the lead's likely colleagues first (contacts with the same company name, or the same email domain when it is a company's rather than a personal mail service like Gmail or GMX), and searches the whole contact list as you type. A copy is always a contact in the workspace, so suppression, bounces and verification apply to it exactly as to a lead.

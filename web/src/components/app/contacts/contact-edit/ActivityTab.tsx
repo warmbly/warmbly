@@ -64,6 +64,8 @@ import type { LeadHold } from "@/lib/api/models/app/contacts/Contact";
 import LeadStatusPill from "@/components/app/contacts/LeadStatusPill";
 import { usePauseLead } from "@/lib/api/hooks/app/campaigns/useLeadHold";
 import { CC_RESUME_CONFIRM, leadCanBePaused } from "@/lib/leadHold";
+import ExternalReplyButton from "../ExternalReplyButton";
+import { replyChannels } from "@/lib/api/models/app/contacts/Contact";
 import { PauseLeadButton, ResumeLeadButton } from "@/components/app/contacts/LeadHoldButtons";
 import LeadCCBar from "./LeadCCBar";
 import SentEmail from "./SentEmail";
@@ -398,9 +400,8 @@ function CampaignCard({
 
             {state.hold ? (
                 <HoldBar campaignId={state.campaign_id} contactId={contactId} hold={state.hold} />
-            ) : (
-                leadCanBePaused(state) && <PauseBar state={state} contactId={contactId} contactName={contactName} />
-            )}
+            ) : null}
+            <LeadActions state={state} contactId={contactId} contactName={contactName} />
 
             {/* A lead reached in someone else's thread sends nothing to copy anyone on. */}
             {state.hold?.source !== "cc" && (
@@ -509,8 +510,7 @@ function HoldBar({
     );
 }
 
-// The strip a lead with a step still to send gets in place of the HoldBar.
-function PauseBar({
+function LeadActions({
     state,
     contactId,
     contactName,
@@ -520,14 +520,14 @@ function PauseBar({
     contactName: string;
 }) {
     const write = useWriteGuard("MANAGE_CAMPAIGNS");
-    if (!write.allowed) return null;
+    if (!write.allowed && !state.external_reply) return null;
+    const campaign = { id: state.campaign_id, name: state.campaign_name };
     return (
-        <div className="px-3 py-1.5 border-t border-slate-100 flex items-center justify-end">
-            <PauseLeadButton
-                campaign={{ id: state.campaign_id, name: state.campaign_name }}
-                lead={{ id: contactId, name: contactName }}
-                label="Pause lead"
-            />
+        <div className="px-3 py-1.5 border-t border-slate-100 flex flex-wrap gap-2 items-center justify-end">
+            <ExternalReplyButton campaign={campaign} ids={[contactId]} name={contactName} reply={state.external_reply} readOnly={!write.allowed} />
+            {write.allowed && !state.hold && leadCanBePaused(state) && (
+                <PauseLeadButton campaign={campaign} lead={{ id: contactId, name: contactName }} label="Pause lead" />
+            )}
         </div>
     );
 }
@@ -761,7 +761,7 @@ function applyFilters(
                 if (!EMAIL_TYPES.includes(e.type)) return false;
                 break;
             case "replies":
-                if (e.type !== "email_replied" && e.type !== "reply_received")
+                if (!["email_replied", "reply_received", "external_reply", "external_reply_undone"].includes(e.type))
                     return false;
                 break;
             case "deliv":
@@ -1189,6 +1189,7 @@ function detailsFor(e: ContactTimelineEvent): [string, React.ReactNode][] {
         add("Source", sourceLabel(e.source));
         add("Detail", e.source_detail);
     }
+    if (e.type === "external_reply" || e.type === "external_reply_undone") add("By", e.source_detail);
     add("Campaign", e.campaign_name);
     add("Step", e.step_name);
     if (e.type !== "email_sent") add("Subject", e.subject);
@@ -1447,6 +1448,8 @@ function EventMeta({
                 </span>,
             );
         }
+    } else if (event.type === "external_reply" || event.type === "external_reply_undone") {
+        parts.push(<span key="actor">{event.source_detail} · {event.campaign_name}</span>);
     } else if (CAMPAIGN_TYPES.includes(event.type)) {
         if (event.campaign_name) {
             parts.push(
@@ -1645,6 +1648,11 @@ function visualFor(e: ContactTimelineEvent): {
             return { Icon: MailOpenIcon, label: "Opened" };
         case "email_clicked":
             return { Icon: MousePointerClickIcon, label: e.link ? "Clicked" : "Clicked link" };
+        case "external_reply":
+        case "external_reply_undone": {
+            const channel = replyChannels[e.source as keyof typeof replyChannels] ?? e.source;
+            return { Icon: ReplyIcon, label: `${e.type === "external_reply" ? "Replied" : "Reply undone"} · ${channel}` };
+        }
         case "email_replied":
             return { Icon: ReplyIcon, label: "Replied" };
         case "reply_received":

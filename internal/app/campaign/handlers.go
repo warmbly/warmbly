@@ -1904,3 +1904,44 @@ func (s *campaignService) maxActiveCampaigns(ctx context.Context, orgID uuid.UUI
 	}
 	return *limits.MaxActiveCampaigns, nil
 }
+
+func (s *campaignService) ChangeExternalReplies(ctx context.Context, change models.ExternalReplyChange) (int, *errx.Error) {
+	if s.campaignProgressRepo == nil {
+		return 0, errx.InternalError()
+	}
+	if change.UndoID == nil {
+		switch change.Input.Source {
+		case "email", "phone", "sms", "linkedin", "whatsapp", "in_person", "other":
+		default:
+			return 0, errx.New(errx.BadRequest, "Choose how the lead replied.")
+		}
+		switch change.Input.StopScope {
+		case "campaign", "none":
+		case "all_active":
+			if change.Restricted {
+				return 0, errx.ErrForbidden
+			}
+		default:
+			return 0, errx.New(errx.BadRequest, "Choose where to stop follow-ups.")
+		}
+		change.Input.Note = strings.TrimSpace(change.Input.Note)
+		if utf8.RuneCountInString(change.Input.Note) > 500 {
+			return 0, errx.New(errx.BadRequest, "Keep the note to 500 characters.")
+		}
+	}
+	changed, wake, err := s.campaignProgressRepo.ChangeExternalReplies(ctx, change)
+	if errors.Is(err, repository.ErrLeadNotInCampaign) {
+		return 0, errx.ErrNotFound
+	}
+	if errors.Is(err, repository.ErrExternalReplyScope) {
+		return 0, errx.ErrForbidden
+	}
+	if err != nil {
+		errs.CaptureException(err)
+		return 0, errx.InternalError()
+	}
+	if len(wake) > 0 {
+		s.WakeCampaigns(ctx, change.OrganizationID, wake)
+	}
+	return changed, nil
+}
