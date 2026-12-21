@@ -773,53 +773,8 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 			}
 		}
 		if settings != nil {
-			fields := map[string]string{}
-			custom := map[string]string{}
-			for localField, remoteField := range settings.Config.FieldMap {
-				if settings.Config.FieldDirection[localField] == models.CRMFieldPush {
-					continue
-				}
-				var val string
-				var present bool
-				switch strings.ToLower(remoteField) {
-				case "firstname", "name.firstname", "first_name":
-					val, present = strings.TrimSpace(person.Name.FirstName), true
-				case "lastname", "name.lastname", "last_name":
-					val, present = strings.TrimSpace(person.Name.LastName), true
-				case "primaryphonenumber", "phones.primaryphonenumber", "phone":
-					val, present = formatPersonPhone(person.Phones), true
-				case "jobtitle", "job_title":
-					val, present = strings.TrimSpace(person.JobTitle), true
-				default:
-					if person.RawFields != nil {
-						if rawVal, ok := person.RawFields[remoteField]; ok {
-							if rawVal == nil {
-								val, present = "", true
-							} else if s, ok := rawVal.(string); ok {
-								val, present = strings.TrimSpace(s), true
-							}
-						}
-					}
-				}
-				if !present {
-					continue
-				}
-				if strings.HasPrefix(localField, "custom:") {
-					custom[strings.TrimPrefix(localField, "custom:")] = val
-				} else if localField == "first_name" || localField == "last_name" || localField == "phone" || localField == "company" {
-					fields[localField] = val
-				}
-			}
-			if len(fields) > 0 || len(custom) > 0 {
-				if tx != nil {
-					if uerr := p.Deps.CRM.UpdateContactFieldsTx(ctx, tx, orgID, localID, fields, custom); uerr != nil {
-						return uerr
-					}
-				} else {
-					if uerr := p.Deps.CRM.UpdateContactFields(ctx, orgID, localID, fields, custom); uerr != nil {
-						return uerr
-					}
-				}
+			if uerr := syncMappedContactFields(ctx, tx, p.Deps.CRM, settings, orgID, localID, person); uerr != nil {
+				return uerr
 			}
 			if err := applyPersonExitRules(ctx, p.Deps.Holds, settings, rec, person, localID); err != nil {
 				return err

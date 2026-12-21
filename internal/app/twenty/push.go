@@ -316,7 +316,7 @@ func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal 
 	if deal == nil || upd == nil {
 		return upd, nil
 	}
-	client, _, xerr := e.activeClient(ctx, orgID)
+	client, target, xerr := e.activeClient(ctx, orgID)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -373,7 +373,7 @@ func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal 
 		}
 	}
 	if _, err := client.UpdateOpportunity(ctx, extID, patch); err != nil {
-		return nil, e.providerUserError(ctx, orgID, err)
+		return nil, e.providerUserError(ctx, target.ConnectionID, err)
 	}
 	cid := ""
 	if deal.ContactID != nil {
@@ -383,15 +383,15 @@ func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal 
 	return upd, nil
 }
 
-func (e *CRMExternal) providerUserError(ctx context.Context, orgID uuid.UUID, err error) *errx.Error {
-	if target, terr := e.repo.GetTwentyTarget(ctx, orgID); terr == nil && target != nil && target.ConnectionID != nil {
-		markAuthError(ctx, e.conns, *target.ConnectionID, err)
+func (e *CRMExternal) providerUserError(ctx context.Context, connID *uuid.UUID, err error) *errx.Error {
+	if connID != nil && *connID != uuid.Nil {
+		markAuthError(ctx, e.conns, *connID, err)
 	}
 	return userError(err)
 }
 
 func (e *CRMExternal) PushDealDelete(ctx context.Context, orgID, dealID uuid.UUID) *errx.Error {
-	client, _, xerr := e.activeClient(ctx, orgID)
+	client, target, xerr := e.activeClient(ctx, orgID)
 	if xerr != nil {
 		return xerr
 	}
@@ -404,7 +404,7 @@ func (e *CRMExternal) PushDealDelete(ctx context.Context, orgID, dealID uuid.UUI
 		return nil
 	}
 	if err := client.DeleteOpportunity(ctx, extID); err != nil {
-		return e.providerUserError(ctx, orgID, err)
+		return e.providerUserError(ctx, target.ConnectionID, err)
 	}
 	e.notify(ctx, orgID, "", "deal")
 	return nil
@@ -493,7 +493,7 @@ func (e *CRMExternal) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task 
 	if task == nil || upd == nil {
 		return nil
 	}
-	client, _, xerr := e.activeClient(ctx, orgID)
+	client, target, xerr := e.activeClient(ctx, orgID)
 	if xerr != nil {
 		return xerr
 	}
@@ -561,7 +561,7 @@ func (e *CRMExternal) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task 
 		}
 	}
 	if _, err := client.UpdateTask(ctx, extID, patch); err != nil {
-		return e.providerUserError(ctx, orgID, err)
+		return e.providerUserError(ctx, target.ConnectionID, err)
 	}
 	cid := ""
 	if task.ContactID != nil {
@@ -572,7 +572,7 @@ func (e *CRMExternal) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task 
 }
 
 func (e *CRMExternal) PushTasksBulk(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID, status, _ *string) *errx.Error {
-	client, _, xerr := e.activeClient(ctx, orgID)
+	client, target, xerr := e.activeClient(ctx, orgID)
 	if xerr != nil {
 		return xerr
 	}
@@ -602,7 +602,7 @@ func (e *CRMExternal) PushTasksBulk(ctx context.Context, orgID uuid.UUID, ids []
 		}
 		if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 			if _, uerr := client.UpdateTask(ctx, extID, TaskUpdate{Status: &mapped}); uerr != nil {
-				return e.providerUserError(ctx, orgID, uerr)
+				return e.providerUserError(ctx, target.ConnectionID, uerr)
 			}
 		}
 	}
@@ -611,7 +611,7 @@ func (e *CRMExternal) PushTasksBulk(ctx context.Context, orgID uuid.UUID, ids []
 }
 
 func (e *CRMExternal) PushTasksDelete(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) *errx.Error {
-	client, _, xerr := e.activeClient(ctx, orgID)
+	client, target, xerr := e.activeClient(ctx, orgID)
 	if xerr != nil {
 		return xerr
 	}
@@ -625,7 +625,7 @@ func (e *CRMExternal) PushTasksDelete(ctx context.Context, orgID uuid.UUID, ids 
 		}
 		if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 			if derr := client.DeleteTask(ctx, extID); derr != nil {
-				return e.providerUserError(ctx, orgID, derr)
+				return e.providerUserError(ctx, target.ConnectionID, derr)
 			}
 		}
 	}
@@ -692,7 +692,7 @@ func (e *CRMExternal) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note 
 }
 
 func (e *CRMExternal) PushNoteUpdate(ctx context.Context, orgID, noteID uuid.UUID, content string) *errx.Error {
-	client, _, xerr := e.activeClient(ctx, orgID)
+	client, target, xerr := e.activeClient(ctx, orgID)
 	if xerr != nil {
 		return xerr
 	}
@@ -705,14 +705,14 @@ func (e *CRMExternal) PushNoteUpdate(ctx context.Context, orgID, noteID uuid.UUI
 		return errSyncPending
 	}
 	if _, err := client.UpdateNote(ctx, extID, NoteUpdate{Body: &RichTextV2{Markdown: content}}); err != nil {
-		return e.providerUserError(ctx, orgID, err)
+		return e.providerUserError(ctx, target.ConnectionID, err)
 	}
 	e.notify(ctx, orgID, "", "note")
 	return nil
 }
 
 func (e *CRMExternal) PushNoteDelete(ctx context.Context, orgID, noteID uuid.UUID) *errx.Error {
-	client, _, xerr := e.activeClient(ctx, orgID)
+	client, target, xerr := e.activeClient(ctx, orgID)
 	if xerr != nil {
 		return xerr
 	}
@@ -722,7 +722,7 @@ func (e *CRMExternal) PushNoteDelete(ctx context.Context, orgID, noteID uuid.UUI
 	}
 	if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 		if err := client.DeleteNote(ctx, extID); err != nil {
-			return e.providerUserError(ctx, orgID, err)
+			return e.providerUserError(ctx, target.ConnectionID, err)
 		}
 	}
 	e.notify(ctx, orgID, "", "note")
