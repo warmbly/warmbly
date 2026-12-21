@@ -61,24 +61,38 @@ func Plain(attribution, body string) string {
 	return strings.TrimRight(p.String(), "\n")
 }
 
-var (
-	plainQuoteMarker = regexp.MustCompile(`(?im)^[ \t]*(?:>|On .{1,500} wrote:|[-_]{2,}\s*(?:Original Message|Forwarded message)\s*[-_]{2,}|From: .+\r?\nSent: )`)
-	htmlQuoteMarker  = regexp.MustCompile(`(?i)(?:class=["']?[^"'<>]*\b(?:gmail_quote|gmail_quote_container|yahoo_quoted|moz-cite-prefix)\b|<blockquote\b[^>]*\btype=["']?cite\b|id=["']?(?:divRplyFwdMsg|appendonsend)\b)`)
-)
+var plainQuoteMarker = regexp.MustCompile(`(?im)^[ \t]*(?:>|On .{1,500} wrote:|[-_]{2,}\s*(?:Original Message|Forwarded message)\s*[-_]{2,}|From: .+\r?\nSent: )`)
 
-// HistoryText keeps a quote carried only by the HTML part when rendering plain text.
+// HistoryText preserves the supplied text and recovers only history carried by the HTML alternative.
 func HistoryText(plain, bodyHTML string) (string, bool) {
 	plain = strings.TrimSpace(plain)
 	if plainQuoteMarker.MatchString(plain) {
 		return plain, true
 	}
-	quoted := htmlQuoteMarker.MatchString(bodyHTML)
-	if plain == "" || quoted {
-		if rendered := mailhtml.ToPlainText(bodyHTML); rendered != "" {
-			return rendered, quoted || plainQuoteMarker.MatchString(rendered)
+	rendered, quoted := mailhtml.PlainTextWithQuote(bodyHTML)
+	if plain == "" {
+		return rendered, quoted != "" || plainQuoteMarker.MatchString(rendered)
+	}
+	if quoted == "" {
+		return plain, false
+	}
+	return appendMissingHistory(plain, quoted), true
+}
+
+func appendMissingHistory(plain, quoted string) string {
+	// Some providers flatten quoted text without a prefix in the plain alternative.
+	flat := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
+	if strings.Contains(flat(plain), flat(quoted)) {
+		return plain
+	}
+	first, _, _ := strings.Cut(quoted, "\n")
+	lines := "\n" + strings.ReplaceAll(plain, "\r\n", "\n")
+	if at := strings.LastIndex(lines, "\n"+first); at >= 0 {
+		if rest, ok := strings.CutPrefix(quoted, lines[at+1:]+"\n"); ok {
+			quoted = strings.TrimSpace(rest)
 		}
 	}
-	return plain, false
+	return plain + "\n\n" + quoted
 }
 
 // Parent is the text of an earlier message missing from the quoted body.
@@ -89,7 +103,10 @@ type Parent struct {
 
 // Reply nests any missing parents under the selected message, nearest parent first.
 func Reply(attribution, bodyHTML, bodyPlain string, parents ...Parent) (htmlBody, plain string) {
-	bodyPlain, _ = HistoryText(bodyPlain, bodyHTML)
+	bodyPlain = strings.TrimSpace(bodyPlain)
+	if bodyPlain == "" {
+		bodyPlain = mailhtml.ToPlainText(bodyHTML)
+	}
 	// Inlined before sanitizing, which drops <style>, so the original keeps its look.
 	quotedHTML := bodyTag.ReplaceAllString(mailhtml.Sanitize(mailhtml.InlineCSS(bodyHTML)), "<${1}div")
 	if strings.TrimSpace(quotedHTML) == "" {

@@ -56,6 +56,8 @@ func (s *uniboxService) forwardSource(ctx context.Context, orgID, id uuid.UUID) 
 	}
 
 	out := &models.ForwardedMessage{
+		ID:        msg.ID,
+		Folder:    models.NormalizeFolder(msg.Folder, msg.Flags),
 		EmailID:   msg.EmailID,
 		ThreadID:  msg.ThreadID,
 		InReplyTo: msg.InReplyTo,

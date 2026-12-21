@@ -12488,16 +12488,6 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "reply_history",
-            "in": "query",
-            "required": false,
-            "description": "Preview the additional messages for a reply without changing read state.",
-            "schema": {
-              "type": "boolean",
-              "default": false
-            }
           }
         ],
         "responses": {
@@ -12507,6 +12497,95 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UniboxEmail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message id or no organization selected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope/permission, or organization lacks unified-inbox access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Message not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/unibox/{id}/reply-history": {
+      "get": {
+        "operationId": "unibox_get_reply_history",
+        "summary": "Preview reply history",
+        "description": "Read the additional quoted messages for a reply without changing read state. Requires READ_UNIBOX and access to the source mailbox. Use the ordered message IDs as quote_history_ids on POST /unibox/reply.",
+        "tags": [
+          "unibox"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "UUID of the message.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Direct parents in the source mailbox and thread, nearest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniboxReplyHistory"
                 }
               }
             }
@@ -72669,53 +72748,53 @@
           "body_truncated": {
             "type": "boolean",
             "description": "True when the stored body could not be read, so body_plain holds only the preview snippet."
-          },
-          "reply_history": {
-            "type": "object",
-            "description": "Additional direct parents in this mailbox and conversation, nearest first. Present for a complete message when reply_history=true. Stops at an existing quote or 48,000 bytes of additional text.",
-            "required": [
-              "messages"
-            ],
-            "properties": {
-              "messages": {
-                "type": "array",
-                "maxItems": 11,
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "id",
-                    "from",
-                    "date",
-                    "body_plain"
-                  ],
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "from": {
-                      "type": "string"
-                    },
-                    "date": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "body_plain": {
-                      "type": "string"
-                    }
-                  }
+          }
+        }
+      },
+      "UniboxReplyHistory": {
+        "type": "object",
+        "description": "Additional direct parents in this mailbox and conversation, nearest first. Stops at an existing quote or 48,000 bytes of additional text. An unavailable selected message body returns an empty list with an unavailable notice.",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "maxItems": 11,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "from",
+                "date",
+                "body_plain"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "body_plain": {
+                  "type": "string"
                 }
-              },
-              "notice": {
-                "type": "string",
-                "enum": [
-                  "limited",
-                  "unlinked",
-                  "unavailable"
-                ],
-                "description": "The history reached a limit, an unmatched parent or an unavailable body."
               }
             }
+          },
+          "notice": {
+            "type": "string",
+            "enum": [
+              "limited",
+              "unlinked",
+              "unavailable"
+            ],
+            "description": "The history reached a limit, an unmatched parent or an unavailable body."
           }
         }
       },
@@ -73132,7 +73211,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Ordered IDs from reply_history.messages. Requires quote_message_id and its matching thread_id. A changed chain returns 400. Omit for a single quote. Ignored for a forward."
+            "description": "Ordered message IDs from GET /unibox/{id}/reply-history. Requires quote_message_id and its matching thread_id. A changed chain returns 400. Omit for a single quote. Ignored for a forward."
           }
         }
       },

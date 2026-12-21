@@ -58,8 +58,9 @@ export interface UniboxEmailDetail {
   body_plain: string;
   /** True when the stored body could not be read and body_plain is only the preview. */
   body_truncated?: boolean;
-  reply_history?: {
-    messages: { id: string; from: string; date: Date; body_plain: string }[];
-    notice?: "unavailable" | "limited" | "unlinked";
-  };
+}
+
+export interface UniboxReplyHistory {
+  messages: { id: string; from: string; date: Date; body_plain: string }[];
+  notice?: "unavailable" | "limited" | "unlinked";
 }

@@ -349,7 +349,7 @@ Sends or schedules a reply or a forward from any mailbox in the organization. Th
 | `scheduled_at` | string | No | RFC 3339 timestamp. Required when `send_mode` is `scheduled`; must be in the future. |
 | `forward_message_id` | string | No | UUID of a stored message (the `id` from `GET /unibox/:id`) to forward. See [Forwarding a message](#forwarding-a-message). |
 | `quote_message_id` | string | No | UUID of a stored message to quote under the reply, usually the one being answered. Ignored with `forward_message_id`. See [Quoting the message you answer](#quoting-the-message-you-answer). |
-| `quote_history_ids` | string[] | No | The ordered IDs from `reply_history.messages`, nearest parent first. Supply `quote_message_id` and its matching `thread_id`. Ignored on a forward. |
+| `quote_history_ids` | string[] | No | The ordered message IDs from [the reply history preview](#preview-reply-history), nearest parent first. Supply `quote_message_id` and its matching `thread_id`. Ignored on a forward. |
 
 ```json
 {
@@ -390,7 +390,9 @@ Set `quote_message_id` to quote a stored message under the reply, the way mail c
 
 The date is written in the sending mailbox's time zone (its own, else the workspace's, else UTC). The original HTML is sanitized and loses Warmbly's open-tracking pixels exactly as a forwarded message does, its links are never rewritten for click tracking, and quoting one of your own tracked sends puts its tracked links back to their real destinations. A message whose full body is not stored is not quoted, and the reply goes out on its own. A plain-text reply that quotes a message is sent with an HTML part as well, so the quote renders as a blockquote.
 
-To add earlier mail missing from the selected message, first request [the message with its reply history](#get-a-message-by-id). Review the text and pass the returned message IDs in order as `quote_history_ids`. Warmbly checks the chain again before queuing the send. If the IDs differ, the request returns `400`. Refresh the preview and review it again. Omit the list to quote only the selected message.
+To add earlier mail missing from the selected message, first [preview its reply history](#preview-reply-history). Review the text and pass the returned message IDs in order as `quote_history_ids`. Warmbly checks the chain again before queuing the send. If the IDs differ, the request returns `400`. Refresh the preview and review it again. Omit the list to quote only the selected message.
+
+The plain-text quote keeps the original text. When only the HTML version contains recognizable quoted history, Warmbly adds that history to the text version of the reply.
 
 Quoting discloses the message, so it is checked like a forward: it takes `READ_UNIBOX` as well as `WRITE_UNIBOX`, an API key restricted to certain mailboxes must be allowed the mailbox the message belongs to, and a `quote_message_id` that names no message in the organization answers `404`. Unlike a forward, a quoted reply is still checked against the [suppression list](../../guides/unsubscribe.mdx#the-suppression-list).
 
@@ -549,6 +551,18 @@ Cancels a pending scheduled send from any of the organization's mailboxes (for a
 | `404` | `not_found` | No scheduled send with that id is reachable from the workspace (or from the API key's mailboxes). |
 | `409` | `scheduled_send_not_pending` | The send is no longer pending: it has started sending, was sent, failed, or was already cancelled. |
 
+## Preview reply history
+
+`GET /unibox/:id/reply-history`
+
+Use the stored message UUID as `id`. This read requires `READ_UNIBOX`, the `access_unibox` organization permission and access to the source mailbox. It leaves the read state of every message unchanged.
+
+The response contains a `messages` array of earlier messages in the same mailbox and thread, nearest parent first. Each entry has `id`, `from`, `date` and `body_plain`. The selected message is separate. A message that already quotes the exchange needs no extra parents, so the array is empty.
+
+The optional `notice` is `limited` at 11 additional messages or 48,000 bytes of added text, `unlinked` when the parent cannot be matched or `unavailable` when a stored body cannot be read. An unavailable selected body returns an empty array with `unavailable`.
+
+During a rolling upgrade, a server that predates this route cannot return the preview. Older servers accept a reply with the selected quote alone. If the additional history is required, wait until all API servers have upgraded before sending.
+
 ## Get a message by id
 
 `GET /unibox/:id`
@@ -558,9 +572,6 @@ Returns a single message by its UUID, including the full envelope and body. Auth
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
 | `id` | path | string | UUID of the message. |
-| `reply_history` | query | boolean | Set to `true` for a reply preview without changing read state. |
-
-With `reply_history=true` and a complete selected body, `reply_history.messages` lists the additional direct parents missing from that body. Each entry has `id`, `from`, `date` and `body_plain`. The chain stays in the same mailbox and thread and stops at an existing quote. The optional `notice` is `limited` at 11 additional messages or 48,000 bytes of added text, `unlinked` when the parent cannot be matched or `unavailable` when a stored body cannot be read. A truncated selected message has no `reply_history`.
 
 ### Response
 

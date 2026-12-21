@@ -8,7 +8,7 @@ import { MoreHorizontalIcon, XIcon } from "lucide-react";
 import EmailBody from "./EmailBody";
 import type useUniboxEmail from "@/lib/api/hooks/app/unibox/useUniboxEmail";
 import type UniboxEmail from "@/lib/api/models/app/unibox/UniboxEmail";
-import type { UniboxEmailDetail } from "@/lib/api/models/app/unibox/UniboxEmail";
+import type { UniboxReplyHistory } from "@/lib/api/models/app/unibox/UniboxEmail";
 
 // "On Mon, Dec 21, 2026 at 12:06 AM Ana <ana@acme.com> wrote:", in the sending mailbox's clock, as sent.
 function attribution(from: string, date: Date, timeZone: string): string {
@@ -39,7 +39,7 @@ export default function QuotedMessage({
 }: {
     email: UniboxEmail;
     detail: ReturnType<typeof useUniboxEmail>;
-    history?: UniboxEmailDetail["reply_history"];
+    history?: UniboxReplyHistory;
     loadingHistory: boolean;
     historyUnavailable: boolean;
     retryHistory: () => void;

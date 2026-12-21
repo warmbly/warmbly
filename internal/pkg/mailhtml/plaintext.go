@@ -44,24 +44,71 @@ var textBreak = map[atom.Atom]int{
 // so the text part is still usable. Hidden elements are dropped, because a
 // preheader is written to be read once.
 func ToPlainText(body string) string {
+	text, _ := renderPlainText(body, false)
+	return text
+}
+
+// PlainTextWithQuote also returns the visible history in mail-client quote blocks.
+func PlainTextWithQuote(body string) (text, quote string) {
+	return renderPlainText(body, true)
+}
+
+func renderPlainText(body string, trackQuote bool) (text, quote string) {
 	if strings.TrimSpace(body) == "" {
-		return ""
+		return "", ""
 	}
 	doc, err := html.Parse(strings.NewReader(body))
 	if err != nil {
-		return collapseText(body)
+		return collapseText(body), ""
 	}
 	w := &textWriter{}
+	var history quotedText
+	if trackQuote {
+		w.history = &history
+	}
 	root := findElement(doc, atom.Body)
 	if root == nil {
 		root = doc
 	}
 	w.walk(root, false)
-	return strings.TrimSpace(w.b.String())
+	text = w.b.String()
+	if history.tail {
+		history.append(text[history.start:])
+	}
+	return strings.TrimSpace(text), history.String()
+}
+
+type quotedText struct {
+	strings.Builder
+	start int
+	tail  bool
+}
+
+func (q *quotedText) append(body string) {
+	if body = strings.TrimSpace(body); body != "" {
+		if q.Len() > 0 {
+			q.WriteString("\n\n")
+		}
+		q.WriteString(body)
+	}
+}
+
+func isQuoteBlock(n *html.Node) bool {
+	if n.DataAtom == atom.Blockquote && strings.EqualFold(attrOf(n, "type"), "cite") {
+		return true
+	}
+	for class := range strings.FieldsSeq(strings.ToLower(attrOf(n, "class"))) {
+		switch class {
+		case "gmail_quote", "gmail_quote_container", "yahoo_quoted", "moz-cite-prefix":
+			return true
+		}
+	}
+	return false
 }
 
 type textWriter struct {
-	b strings.Builder
+	b       strings.Builder
+	history *quotedText
 	// pending newlines owed before the next word, so trailing breaks never
 	// reach the output and two blocks never stack four blank lines.
 	pending int
@@ -122,6 +169,22 @@ func (w *textWriter) walk(n *html.Node, pre bool) {
 
 	if textSkip[n.DataAtom] || isHidden(n) {
 		return
+	}
+	if history := w.history; history != nil {
+		// Outlook places the original in siblings after the divider.
+		id := attrOf(n, "id")
+		if strings.EqualFold(id, "divRplyFwdMsg") || strings.EqualFold(id, "appendonsend") {
+			history.tail, history.start = true, w.b.Len()
+			w.history = nil
+		} else if isQuoteBlock(n) {
+			// Capture each outer block once, leaving inline replies and signatures outside it.
+			start := w.b.Len()
+			w.history = nil
+			w.walk(n, pre)
+			w.history = history
+			history.append(w.b.String()[start:])
+			return
+		}
 	}
 
 	switch n.DataAtom {

@@ -16,6 +16,7 @@ import (
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
+	"github.com/warmbly/warmbly/internal/pkg/mailquote"
 )
 
 // uniboxReadTimeout bounds an interactive unibox read, connection wait and body load included.
@@ -342,59 +343,68 @@ func (h *Handler) getUniboxIncoming(c *gin.Context, waiting string) {
 	c.JSON(http.StatusOK, resp)
 }
 
-func (h *Handler) GetUniboxEmail(c *gin.Context) {
-	defer boundUniboxRead(c)()
-
-	// Org-scoped: the inbox list is org-wide, so opening a message must be too.
-	// A non-owner member who sees a message in the org-scoped list would
-	// otherwise get "email not found" because the row is keyed to the mailbox
-	// owner's user_id, not theirs.
+func (h *Handler) uniboxMessageAccess(c *gin.Context) (uuid.UUID, uuid.UUID, bool) {
 	orgID := middleware.GetOrganizationID(c)
 	if orgID == nil {
 		errx.Handle(c, errx.ErrUser)
-		return
+		return uuid.Nil, uuid.Nil, false
 	}
-
-	// Check if organization can use unibox
-	if h.FeatureGateService != nil {
-		canUse, _ := h.FeatureGateService.CanUseUnibox(c.Request.Context(), *orgID)
-		if !canUse {
-			errx.Handle(c, errx.New(errx.Forbidden, "Unibox requires an active trial or paid subscription"))
-			return
-		}
+	if !h.gateUnibox(c) {
+		return uuid.Nil, uuid.Nil, false
 	}
-
-	mailID := c.Param("id")
-	mid, err := uuid.Parse(mailID)
+	mid, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		errx.Handle(c, errx.ErrUser)
-		return
+		return uuid.Nil, uuid.Nil, false
 	}
-
 	if xerr := h.uniboxMessagesAllowed(c, *orgID, []uuid.UUID{mid}, nil); xerr != nil {
 		errx.Handle(c, xerr)
+		return uuid.Nil, uuid.Nil, false
+	}
+	return *orgID, mid, true
+}
+
+func (h *Handler) GetUniboxEmail(c *gin.Context) {
+	defer boundUniboxRead(c)()
+	orgID, mid, ok := h.uniboxMessageAccess(c)
+	if !ok {
 		return
 	}
 
-	// Reply previews and restricted reads leave the shared read state alone.
 	get := h.UniboxService.GetByID
-	history := c.Query("reply_history") == "true"
-	if history || middleware.IsScopeRestricted(c) {
+	if middleware.IsScopeRestricted(c) {
 		get = h.UniboxService.Peek
 	}
-	resp, xerr := get(c.Request.Context(), *orgID, mid)
+	resp, xerr := get(c.Request.Context(), orgID, mid)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
 	}
-	if history && !resp.BodyTruncated {
-		resp.ReplyHistory = h.UniboxService.ReplyHistory(c.Request.Context(), *orgID, mid, &models.ForwardedMessage{
-			EmailID: resp.EmailID, ThreadID: resp.ThreadID, InReplyTo: resp.InReplyTo,
-			BodyPlain: resp.BodyPlain, BodyHTML: resp.BodyHTML,
-		})
-	}
-
 	c.JSON(http.StatusOK, resp)
+}
+
+// A distinct route keeps previews read-only even when an older server handles the request.
+func (h *Handler) GetUniboxReplyHistory(c *gin.Context) {
+	defer boundUniboxRead(c)()
+	orgID, mid, ok := h.uniboxMessageAccess(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	src, complete, xerr := h.UniboxService.ReplyQuoteSource(ctx, orgID, mid)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	if xerr := mailboxAllowed(c, src.EmailID); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	if !complete {
+		c.JSON(http.StatusOK, models.ReplyHistory{Messages: []models.ReplyHistoryMessage{}, Notice: "unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, h.UniboxService.ReplyHistory(ctx, orgID, src))
 }
 
 func (h *Handler) GetUniboxThread(c *gin.Context) {
@@ -781,7 +791,7 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 		}
 		if len(req.QuoteHistoryIDs) > 0 {
 			if complete && src.ThreadID != "" && src.ThreadID == req.ThreadID {
-				history = h.UniboxService.ReplyHistory(c.Request.Context(), *orgID, quoteID, src).Messages
+				history = h.UniboxService.ReplyHistory(c.Request.Context(), *orgID, src).Messages
 			}
 			if !slices.EqualFunc(history, req.QuoteHistoryIDs, func(entry models.ReplyHistoryMessage, id uuid.UUID) bool {
 				return entry.ID == id
@@ -790,6 +800,11 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 				return
 			}
 		}
+	}
+
+	// Only manual inbox replies recover HTML-only history. Agent approvals pin the original MIME parts.
+	if quote != nil && len(history) == 0 {
+		quote.BodyPlain, _ = mailquote.HistoryText(quote.BodyPlain, quote.BodyHTML)
 	}
 
 	// Clients without an explicit parent still thread on the latest message.

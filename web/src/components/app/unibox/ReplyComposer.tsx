@@ -93,7 +93,7 @@ import {
 import { useReplyDraft } from "@/lib/unibox/useReplyDraft";
 import { mailboxAddresses, replyRecipients } from "@/lib/unibox/replyRecipients";
 import { summarizeAddresses } from "@/lib/unibox/messageDetails";
-import useUniboxEmail from "@/lib/api/hooks/app/unibox/useUniboxEmail";
+import useUniboxEmail, { useReplyHistory } from "@/lib/api/hooks/app/unibox/useUniboxEmail";
 import { answerAddress, replyInboxSender } from "@/lib/unibox/replyInbox";
 import { errorMessage } from "@/lib/errors/message";
 import { shortcutLabel } from "@/components/ui/shortcut-tooltip";
@@ -238,9 +238,9 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const [quoteOn, setQuoteOn] = React.useState(!restored?.quote_off);
     const wantHistory = isReply && quoteOn && !replyDetail.data?.body_truncated &&
         (!!replyTo.reply_parent_id || !!replyDetail.data?.in_reply_to?.some((id) => id.trim()));
-    const historyDetail = useUniboxEmail(replyTo.id, wantHistory, true);
+    const historyDetail = useReplyHistory(replyTo.id, wantHistory);
     const loadingHistory = wantHistory && (historyDetail.isPending || historyDetail.isFetching);
-    const history = wantHistory && !historyDetail.isError ? historyDetail.data?.reply_history : undefined;
+    const history = wantHistory && !historyDetail.isError ? historyDetail.data : undefined;
     // The mailbox holding the message is the default sender, unless it is a
     // shared reply inbox: then the mailbox that emailed them answers, so they
     // keep hearing from one address. Picking another is a per-draft override.

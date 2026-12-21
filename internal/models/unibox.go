@@ -49,8 +49,6 @@ type EmailMessage struct { // used for sending to the user
 	// BodyPlain holds only the preview snippet. Clients show a notice instead
 	// of presenting a partial message as the whole thing.
 	BodyTruncated bool `json:"body_truncated"`
-	// ReplyHistory is present only when requested by a reply composer.
-	ReplyHistory *ReplyHistory `json:"reply_history,omitempty"`
 }
 
 // ReplyHistory carries only the additional messages missing from the selected body, newest first.
@@ -69,6 +67,8 @@ type ReplyHistoryMessage struct {
 // ForwardedMessage is a stored message as a forward carries it: the envelope
 // and the body as synced, before any rendering.
 type ForwardedMessage struct {
+	ID     uuid.UUID
+	Folder string
 	// EmailID is the mailbox the message belongs to.
 	EmailID uuid.UUID
 	// ThreadID is the Unibox conversation the message is in, where the forward

@@ -18,7 +18,7 @@ const (
 )
 
 // ReplyHistory follows only direct parents in the selected mailbox. Preview and send use the same walk.
-func (s *uniboxService) ReplyHistory(ctx context.Context, orgID, id uuid.UUID, source *models.ForwardedMessage) *models.ReplyHistory {
+func (s *uniboxService) ReplyHistory(ctx context.Context, orgID uuid.UUID, source *models.ForwardedMessage) *models.ReplyHistory {
 	out := &models.ReplyHistory{Messages: []models.ReplyHistoryMessage{}}
 	if source.ThreadID == "" || strings.TrimSpace(strings.Join(source.InReplyTo, "")) == "" {
 		return out
@@ -40,6 +40,7 @@ func (s *uniboxService) ReplyHistory(ctx context.Context, orgID, id uuid.UUID, s
 		}
 	}
 	remaining := maxHistoryBytes
+	id := source.ID
 	for {
 		parent, linked := parents[id]
 		if !linked {
@@ -50,8 +51,8 @@ func (s *uniboxService) ReplyHistory(ctx context.Context, orgID, id uuid.UUID, s
 			out.Notice = "limited"
 			break
 		}
-		msg, xerr := s.Peek(ctx, orgID, parent)
-		if xerr != nil || msg.BodyTruncated || msg.ID != parent || msg.EmailID != source.EmailID || msg.ThreadID != source.ThreadID || msg.Folder == models.FolderDrafts {
+		msg, complete, xerr := s.ReplyQuoteSource(ctx, orgID, parent)
+		if xerr != nil || !complete || msg.ID != parent || msg.EmailID != source.EmailID || msg.ThreadID != source.ThreadID || msg.Folder == models.FolderDrafts {
 			out.Notice = "unavailable"
 			break
 		}
@@ -75,12 +76,8 @@ func (s *uniboxService) ReplyHistory(ctx context.Context, orgID, id uuid.UUID, s
 			body = body[:end] + "…"
 			out.Notice = "limited"
 		}
-		date := msg.Date
-		if date.IsZero() {
-			date = msg.InternalDate
-		}
 		out.Messages = append(out.Messages, models.ReplyHistoryMessage{
-			ID: msg.ID, From: from, Date: date, BodyPlain: body,
+			ID: msg.ID, From: from, Date: msg.Date, BodyPlain: body,
 		})
 		remaining -= len(body)
 		if quoted || out.Notice != "" || strings.TrimSpace(strings.Join(msg.InReplyTo, "")) == "" {
