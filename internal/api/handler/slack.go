@@ -205,7 +205,7 @@ func (h *Handler) StartSlackLinkVerify(c *gin.Context) {
 		errx.JSON(c, errx.InvalidBody(err))
 		return
 	}
-	u, xerr := h.SlackService.StartLinkVerify(c.Request.Context(), userID, req.Code)
+	u, xerr := h.SlackService.StartLinkVerify(nativeReturnContext(c), userID, req.Code)
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return

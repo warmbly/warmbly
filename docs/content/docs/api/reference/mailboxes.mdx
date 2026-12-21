@@ -421,7 +421,7 @@ The updated mailbox object, with `warmup_paused_at` cleared.
 
 `POST /emails/:id/warmup/stop`
 
-Disables warmup entirely and clears ramp progress. Distinct from pause: a later start begins a fresh ramp.
+Stops warmup sending and receiving and sets diagnostic participation to off. Ramp history and safety holds are kept, so a later start resumes the ramp where it left off and turns receiving back on. Stopping also lifts the reply-gated cold sending ceiling.
 
 Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 

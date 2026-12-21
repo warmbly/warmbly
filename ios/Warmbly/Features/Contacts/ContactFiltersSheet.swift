@@ -10,6 +10,14 @@ struct ContactFiltersSheet: View {
 
     let categories: [ContactCategory]
     let initial: ContactAdvancedFilters
+    /// Custom-field keys the list can be sorted on.
+    let customFieldKeys: [String]
+    /// Segments and campaigns to filter by; nil hides a list the member cannot read.
+    let options: ContactCriteriaOptions?
+    /// A lead list's own campaign: campaigns are not offered and lead criteria always apply.
+    let fixedCampaign: String?
+    /// Whether the sheet offers a lead status; a lead list picks it from its drawer instead.
+    let offersLeadStatus: Bool
     let onApply: (ContactAdvancedFilters) -> Void
 
     @State private var draft: ContactAdvancedFilters
@@ -17,29 +25,66 @@ struct ContactFiltersSheet: View {
     init(
         categories: [ContactCategory],
         initial: ContactAdvancedFilters,
+        customFieldKeys: [String] = [],
+        options: ContactCriteriaOptions? = nil,
+        fixedCampaign: String? = nil,
+        offersLeadStatus: Bool = true,
         onApply: @escaping (ContactAdvancedFilters) -> Void
     ) {
         self.categories = categories
         self.initial = initial
+        self.customFieldKeys = customFieldKeys
+        self.options = options
+        self.fixedCampaign = fixedCampaign
+        self.offersLeadStatus = offersLeadStatus
         self.onApply = onApply
-        _draft = State(initialValue: initial)
+        _draft = State(initialValue: initial.normalized(fixedCampaign: fixedCampaign))
+    }
+
+    /// Lead criteria apply only with exactly one campaign in play.
+    private var leadCampaign: String? { draft.leadCampaign(fixed: fixedCampaign) }
+
+    /// Built-in sorts, then every custom field (and a saved one no longer listed).
+    private var sortRow: some View {
+        HStack {
+            Text("Sort by").font(.system(size: 15)).foregroundStyle(WTheme.ink)
+            Spacer(minLength: 8)
+            Menu {
+                ForEach(ContactSort.allCases, id: \.self) { sort in
+                    Button {
+                        draft.sortBy = sort
+                        draft.customSort = nil
+                    } label: {
+                        if draft.customSort == nil, draft.sortBy == sort { Label(sort.label, systemImage: "checkmark") } else { Text(sort.label) }
+                    }
+                }
+                let keys = ContactSortFieldKeys.merge(customFieldKeys, current: draft.customSort)
+                if !keys.isEmpty {
+                    Section("Custom fields") {
+                        ForEach(keys, id: \.self) { key in
+                            Button {
+                                draft.sortBy = .createdAt
+                                draft.customSort = key
+                            } label: {
+                                if draft.customSort == key { Label(key, systemImage: "checkmark") } else { Text(key) }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                FilterValueChip(text: draft.sortLabel)
+            }
+        }
+        .frame(minHeight: 34)
     }
 
     var body: some View {
         NavigationStack {
             List {
                 eyebrow("Sort")
+                item { sortRow }
                 item {
-                    menuRow(
-                        "Sort by",
-                        value: draft.sortBy.label,
-                        options: ContactSort.allCases.map { ($0.label, draft.sortBy == $0) }
-                    ) { picked in
-                        if let sort = ContactSort.allCases.first(where: { $0.label == picked }) { draft.sortBy = sort }
-                    }
-                }
-                item {
-                    let order = draft.sortBy.orderLabels
+                    let order = draft.orderLabels
                     menuRow(
                         "Order",
                         value: draft.reverse ? order.reversed : order.natural,
@@ -61,17 +106,88 @@ struct ContactFiltersSheet: View {
                         }
                     }
                 }
+                item {
+                    menuRow(
+                        "Verification",
+                        value: draft.verification?.filterLabel ?? "Any",
+                        options: [("Any", draft.verification == nil)] + ContactVerification.allCases.map { ($0.filterLabel, draft.verification == $0) }
+                    ) { picked in
+                        draft.verification = ContactVerification.allCases.first { $0.filterLabel == picked }
+                    }
+                }
+                item {
+                    pickRow("Email provider", summary: summarize(draft.mailHosts, ContactMailHost.label)) {
+                        ContactMultiPickList(
+                            title: "Email provider",
+                            footer: "Contacts whose inbox is hosted by any of these.",
+                            items: ContactMailHost.known.map { ($0.id, $0.label) } + [(ContactMailHost.undetected, ContactMailHost.undetectedLabel)],
+                            selection: $draft.mailHosts
+                        )
+                    }
+                }
                 if !categories.isEmpty {
                     item { categoriesRow }
+                }
+                if let segments = options?.segments, !segments.isEmpty || !draft.segmentIDs.isEmpty {
+                    item {
+                        pickRow("Segments", summary: summarize(draft.segmentIDs) { options?.segmentName($0) ?? "Segment" }) {
+                            ContactMultiPickList(
+                                title: "Segments",
+                                footer: "Contacts must be in every selected segment.",
+                                items: merged(segments.map { ($0.id, $0.title) }, chosen: draft.segmentIDs, placeholder: "Segment no longer listed"),
+                                selection: $draft.segmentIDs
+                            )
+                        }
+                    }
+                }
+                if fixedCampaign == nil, let campaigns = options?.campaigns {
+                    item {
+                        pickRow("Campaigns", summary: summarize(draft.campaignIDs) { options?.campaignName($0) ?? "Campaign" }) {
+                            ContactMultiPickList(
+                                title: "Campaigns",
+                                footer: "Contacts must be in every selected campaign. Pick one to filter by lead status or engagement.",
+                                items: merged(campaigns.map { ($0.id, $0.name ?? "Untitled campaign") }, chosen: draft.campaignIDs, placeholder: "Campaign no longer listed"),
+                                selection: $draft.campaignIDs
+                            )
+                        }
+                    }
                 }
                 item { rangeRow("In at least", value: $draft.minCampaigns) }
                 item { rangeRow("In at most", value: $draft.maxCampaigns) }
 
+                if leadCampaign != nil {
+                    eyebrow("In this campaign")
+                    if offersLeadStatus {
+                        item {
+                            menuRow(
+                                "Lead status",
+                                value: draft.leadStatus.map(ContactLeadCriteria.statusLabel) ?? "Any",
+                                options: [("Any", draft.leadStatus == nil)] + ContactLeadCriteria.statuses.map { ($0.label, draft.leadStatus == $0.id) }
+                            ) { picked in
+                                draft.leadStatus = ContactLeadCriteria.statuses.first { $0.label == picked }?.id
+                            }
+                        }
+                    }
+                    item {
+                        menuRow(
+                            "Engagement",
+                            value: draft.engagement.map(ContactLeadCriteria.engagementLabel) ?? "Any",
+                            options: [("Any", draft.engagement == nil)] + ContactLeadCriteria.engagements.map { ($0.label, draft.engagement == $0.id) }
+                        ) { picked in
+                            draft.engagement = ContactLeadCriteria.engagements.first { $0.label == picked }?.id
+                        }
+                    }
+                    note("Not opened, not clicked and not replied only count leads that were sent at least one email.")
+                }
+
                 eyebrow("Dates")
-                item { dateRow("Created after", value: $draft.createdAfter) }
-                item { dateRow("Created before", value: $draft.createdBefore) }
-                item { dateRow("Updated after", value: $draft.updatedAfter) }
+                item { dateRow("Added from", value: $draft.createdAfter) }
+                item { dateRow("Added before", value: $draft.createdBefore) }
+                item { dateRow("Updated from", value: $draft.updatedAfter) }
                 item { dateRow("Updated before", value: $draft.updatedBefore) }
+                if let problem = draft.rangeProblem {
+                    note(problem, tone: WTheme.negative)
+                }
 
                 eyebrow("Custom fields")
                 ForEach($draft.customFields) { $field in
@@ -101,6 +217,13 @@ struct ContactFiltersSheet: View {
             .scrollContentBackground(.hidden)
             .background(WTheme.canvas)
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: draft.campaignIDs) {
+                // Lead criteria lose their campaign when the choice is no longer exactly one.
+                if leadCampaign == nil {
+                    draft.leadStatus = nil
+                    draft.engagement = nil
+                }
+            }
             .navigationTitle("Filters")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -108,15 +231,18 @@ struct ContactFiltersSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Apply") { onApply(draft); dismiss() }.fontWeight(.semibold)
+                    Button("Apply") { onApply(draft.normalized(fixedCampaign: fixedCampaign)); dismiss() }
+                        .fontWeight(.semibold)
+                        .disabled(draft.rangeProblem != nil)
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button(role: .destructive) {
-                        withAnimation(.snappy) { draft = ContactAdvancedFilters() }
+                        // The sort is the member's saved view, so a reset clears only the criteria.
+                        withAnimation(.snappy) { draft = draft.clearingCriteria() }
                     } label: {
-                        Label("Reset all filters", systemImage: "arrow.counterclockwise")
+                        Label("Clear filters", systemImage: "arrow.counterclockwise")
                     }
-                    .disabled(!draft.isActive)
+                    .disabled(draft.activeCount == 0)
                 }
             }
         }
@@ -130,6 +256,49 @@ struct ContactFiltersSheet: View {
         case .some(false): "Unsubscribed"
         case nil: "Any"
         }
+    }
+
+    /// "Any", one name, or "Gmail and 2 more".
+    private func summarize(_ ids: Set<String>, _ name: (String) -> String) -> String {
+        let names = ids.map(name).sorted()
+        switch names.count {
+        case 0: return "Any"
+        case 1: return names[0]
+        default: return "\(names[0]) +\(names.count - 1)"
+        }
+    }
+
+    /// Listed options plus any chosen id the list no longer carries, so it stays visible and removable.
+    private func merged(_ items: [(String, String)], chosen: Set<String>, placeholder: String) -> [(String, String)] {
+        let listed = Set(items.map(\.0))
+        return items + chosen.subtracting(listed).sorted().map { ($0, placeholder) }
+    }
+
+    private func pickRow<Destination: View>(_ label: String, summary: String, @ViewBuilder destination: () -> Destination) -> some View {
+        let target = destination()
+        return NavigationLink {
+            target
+        } label: {
+            HStack {
+                Text(label).font(.system(size: 15)).foregroundStyle(WTheme.ink)
+                Spacer(minLength: 8)
+                Text(summary)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(summary == "Any" ? WTheme.inkTertiary : WTheme.ink)
+                    .lineLimit(1)
+            }
+            .frame(minHeight: 34)
+        }
+    }
+
+    private func note(_ text: String, tone: Color = WTheme.inkTertiary) -> some View {
+        Text(text)
+            .font(.system(size: 12.5))
+            .foregroundStyle(tone)
+            .fixedSize(horizontal: false, vertical: true)
+            .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 8, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(WTheme.canvas)
     }
 
     // MARK: List primitives
@@ -313,5 +482,56 @@ private struct MiniStepper: View {
                 .overlay(Circle().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
         }
         .buttonStyle(TapScaleStyle())
+    }
+}
+
+/// A searchable checklist pushed from the filter sheet; long lists (campaigns, providers) stay usable on a phone.
+struct ContactMultiPickList: View {
+    let title: String
+    let footer: String
+    let items: [(String, String)]
+    @Binding var selection: Set<String>
+    @State private var search = ""
+
+    private var shown: [(String, String)] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return items }
+        return items.filter { $0.1.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(shown, id: \.0) { id, label in
+                    Button {
+                        if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+                    } label: {
+                        HStack {
+                            Text(label).foregroundStyle(WTheme.ink)
+                            Spacer(minLength: 8)
+                            if selection.contains(id) {
+                                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(WTheme.accent)
+                            }
+                        }
+                        .frame(minHeight: 34)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selection.contains(id) ? .isSelected : [])
+                }
+            } footer: {
+                Text(footer)
+            }
+        }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic))
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !selection.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Clear") { selection.removeAll() }
+                }
+            }
+        }
     }
 }

@@ -56,14 +56,19 @@ enum UniboxScope: Hashable {
 // MARK: - Search operators
 
 /// Gmail-style operators parsed out of the search field:
-/// `from:` `subject:` `label:` `mailbox:` `after:` `before:`
-/// `is:unread|snoozed|awaiting|uncategorized`. Values may be quoted
-/// (`from:"alice smith"`); anything else is free text (subject search).
+/// `from:` `with:` `subject:` `label:` `mailbox:` `after:` `before:` `sort:oldest`
+/// `is:unread|read|snoozed|awaiting|uncategorized`. Values may be quoted
+/// (`from:"alice smith"`); anything else is free text, which the server matches
+/// against the subject, preview, body and the people on each message.
 struct UniboxParsedQuery {
     var text = ""
     var from: String?
+    /// Someone on the conversation in either direction (`address`).
+    var address: String?
     var subject: String?
     var unread = false
+    var read = false
+    var oldestFirst = false
     var snoozed = false
     var awaiting = false
     var uncategorized = false
@@ -73,7 +78,7 @@ struct UniboxParsedQuery {
     var before: String?
 
     var hasOperators: Bool {
-        from != nil || subject != nil || unread || snoozed || awaiting || uncategorized
+        from != nil || address != nil || subject != nil || unread || read || oldestFirst || snoozed || awaiting || uncategorized
             || !labelNames.isEmpty || !mailboxTerms.isEmpty || after != nil || before != nil
     }
 
@@ -95,6 +100,10 @@ enum UniboxQueryParser {
             switch key {
             case "from", "sender":
                 if !value.isEmpty { parsed.from = value }
+            case "with", "address", "participant":
+                if !value.isEmpty { parsed.address = value }
+            case "sort", "order":
+                if value.lowercased() == "oldest" { parsed.oldestFirst = true } else { freeText.append(token) }
             case "subject":
                 if !value.isEmpty { parsed.subject = value }
             case "label", "in", "category":
@@ -108,6 +117,7 @@ enum UniboxQueryParser {
             case "is":
                 switch value.lowercased() {
                 case "unread", "unseen": parsed.unread = true
+                case "read", "seen": parsed.read = true
                 case "snoozed": parsed.snoozed = true
                 case "awaiting": parsed.awaiting = true
                 case "uncategorized", "unlabeled", "unlabelled": parsed.uncategorized = true
@@ -201,9 +211,12 @@ struct UniboxOverview: Codable, Sendable {
     var tags: [UniboxGroupCount]?
     var categories: [UniboxGroupCount]?
     var generatedAt: Date?
+    /// Social conversations with unread messages; absent without the add-on or when it could not be counted.
+    var socialUnread: Int?
 
     enum CodingKeys: String, CodingKey {
         case total, unread, today, week, snoozed, automated, folders, mailboxes, tags, categories
+        case socialUnread = "social_unread"
         case automatedUnread = "automated_unread"
         case awaitingAgentDraft = "awaiting_agent_draft"
         case awaitingReply = "awaiting_reply"
@@ -242,6 +255,8 @@ struct UniboxMessage: Codable, Identifiable, Sendable, Hashable {
     var messageCount: Int?
     var hasUnread: Bool?
     var labels: [UniboxLabel]?
+    /// Thread reads only: the mailbox whose mail this answers, when a shared reply inbox holds it; omitted outside the caller's grants.
+    var answersMailboxID: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, subject, snippet, seen, labels
@@ -252,6 +267,7 @@ struct UniboxMessage: Codable, Identifiable, Sendable, Hashable {
         case internalDate = "internal_date"
         case messageCount = "message_count"
         case hasUnread = "has_unread"
+        case answersMailboxID = "answers_mailbox_id"
     }
 }
 
@@ -276,6 +292,10 @@ extension UniboxMessage {
 /// `"ReplyTo"` json tag (capital R, no underscore) — everything else is snake_case.
 struct UniboxMessageDetail: Codable, Sendable {
     var id: String
+    /// The connected mailbox holding the message.
+    var emailID: String? = nil
+    /// Canonical folder (`inbox`, `sent`, `drafts`, `archive`, `spam`, `trash`).
+    var folder: String? = nil
     var threadID: String?
     var flags: [String]?
     var bcc: [String]?
@@ -290,9 +310,14 @@ struct UniboxMessageDetail: Codable, Sendable {
     var internalDate: Date?
     var bodyPlain: String?
     var bodyHTML: String?
+    /// Only a preview of the body is stored; a forward then carries that preview.
+    var bodyTruncated: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, flags, bcc, cc, date, from, to, subject
+        case emailID = "email_id"
+        case folder
+        case bodyTruncated = "body_truncated"
         case threadID = "thread_id"
         case inReplyTo = "in_reply_to"
         case messageID = "message_id"
@@ -391,6 +416,8 @@ struct UniboxReplyRequest: Encodable, Sendable {
     var threadID: String?
     var sendMode: String?
     var scheduledAt: Date?
+    /// Makes the send a forward of that stored message; the server attaches it under the note.
+    var forwardMessageID: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case to, cc, bcc, subject
@@ -398,6 +425,7 @@ struct UniboxReplyRequest: Encodable, Sendable {
         case bodyHTML = "body_html"
         case bodyPlain = "body_plain"
         case inReplyTo = "in_reply_to"
+        case forwardMessageID = "forward_message_id"
         case threadID = "thread_id"
         case sendMode = "send_mode"
         case scheduledAt = "scheduled_at"
@@ -435,6 +463,63 @@ struct UniboxComposeContext {
     var subject: String
     var threadID: String?
     var inReplyTo: [String]
+    /// The stored message a forward attaches; a forward carries no thread or In-Reply-To.
+    var forward: UniboxForwardSource? = nil
+    /// The stored message (`unibox_emails.id`) this reply answers or this forward carries.
+    var sourceMessageID: String? = nil
+    /// What the composer shows of that message, so the member sees what they answer.
+    var source: UniboxReplySource? = nil
+    /// The mailbox holding that message; `accountID` is the default sender, which differs for a shared reply inbox.
+    var holderMailboxID: String? = nil
+    /// Why `accountID` is the default sender.
+    var senderReason: UniboxSenderReason = .holder
+    /// The sender chosen in an earlier session of this reply (an undone send); nil keeps the default.
+    var chosenSenderID: String? = nil
+    /// The sender cannot change: the inbox agent's reviewed mailbox.
+    var senderLocked: Bool = false
+    /// Why this reply cannot go out yet; Send stays off while it is set.
+    var problem: String? = nil
+    /// Said above the fields: a sent copy, a missing recipient, a Reply-To that names someone else.
+    var notes: [String] = []
+    /// The message's own Reply-To, offered as a one-tap recipient when it differs from `to`.
+    var replyToAddress: String? = nil
+
+    /// The mailbox a reply goes out from when nobody picks another.
+    var defaultSenderID: String { accountID }
+}
+
+/// Why a reply's default sender is the mailbox it is.
+enum UniboxSenderReason: Equatable, Sendable {
+    /// The mailbox holding the message.
+    case holder
+    /// The active mailbox that emailed them and pointed its Reply-To at the shared inbox holding the reply.
+    case answersFromSender
+    /// The inbox agent's reviewed mailbox.
+    case agentDraft
+}
+
+/// Whether a stored message came in or is the workspace's own sent copy.
+enum UniboxMessageDirection: Equatable, Sendable {
+    case received
+    case sentCopy
+}
+
+/// The message a reply answers, as the composer names it.
+struct UniboxReplySource: Equatable, Sendable {
+    var messageID: String
+    var from: String
+    var subject: String
+    var date: Date?
+    var direction: UniboxMessageDirection
+    /// It is the newest message loaded in the conversation.
+    var isNewest: Bool
+}
+
+/// The message a forward carries, with what the composer previews of it.
+struct UniboxForwardSource: Hashable, Sendable {
+    var messageID: String
+    var from: String
+    var subject: String
 }
 
 enum UniboxSendMode: String, CaseIterable, Identifiable {
@@ -558,6 +643,22 @@ enum UniboxFormat {
         let day = calendar.date(byAdding: .day, value: -daysBack, to: calendar.startOfDay(for: .now)) ?? .now
         return dayParamFormatter.string(from: day)
     }
+
+    /// The start of a local day as an RFC 3339 instant, so "today" means the member's day, as on the web.
+    static func dayStart(daysBack: Int) -> String {
+        let calendar = Calendar.current
+        let day = calendar.date(byAdding: .day, value: -daysBack, to: calendar.startOfDay(for: .now)) ?? .now
+        return day.formatted(.iso8601)
+    }
+
+    /// A typed `yyyy-MM-dd` as the start of that local day (`after:`), or of the day after (`before:`, inclusive).
+    static func dayBoundary(_ raw: String, endOfDay: Bool) -> String? {
+        guard raw.count == 10, let day = dayParamFormatter.date(from: raw) else { return nil }
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: day)
+        let bound = endOfDay ? (calendar.date(byAdding: .day, value: 1, to: start) ?? start) : start
+        return bound.formatted(.iso8601)
+    }
 }
 
 extension Color {
@@ -656,4 +757,173 @@ struct UniboxSetLabelsRequest: Encodable, Sendable {
 /// `GET /v1/contacts/lookup` wraps the match in a `contact` key.
 struct ContactLookupEnvelope: Codable, Sendable {
     var contact: Contact?
+    /// `email` when the address is the contact's, `thread` when the conversation answers a campaign send to them.
+    var match: String?
+}
+
+// MARK: - Action scope
+
+/// The sign-in, server and workspace an inbox action was chosen in; requests reach only it and answers apply only while it's on screen.
+struct UniboxActionScope: Equatable, Sendable {
+    let owner: WorkspaceOwner
+    let identity: Int
+    let origin: String
+
+    /// The scope on screen now; nil while no workspace is open or it changed during the read.
+    @MainActor
+    static func current(_ env: AppEnvironment) async -> UniboxActionScope? {
+        guard let owner = env.session.workspaceOwner else { return nil }
+        let identity = await env.api.identity
+        guard owner == env.session.workspaceOwner else { return nil }
+        return UniboxActionScope(owner: owner, identity: identity, origin: APIClient.originKey())
+    }
+
+    /// Still the member, workspace, sign-in and server on screen.
+    @MainActor
+    func isCurrent(_ env: AppEnvironment) async -> Bool {
+        guard owner == env.session.workspaceOwner, origin == APIClient.originKey() else { return false }
+        let identity = await env.api.identity
+        return identity == self.identity && owner == env.session.workspaceOwner
+    }
+
+    /// Runs requests bound to this scope; the client refuses them once any part of it changed.
+    @MainActor
+    func run<T: Sendable>(_ operation: () async throws -> T) async throws -> T {
+        guard origin == APIClient.originKey() else { throw RequestScopeError.serverChanged }
+        return try await WorkspaceContext.$identity.withValue(identity) {
+            try await WorkspaceContext.$owner.withValue(owner) { try await operation() }
+        }
+    }
+}
+
+/// A scheduled send that was no longer waiting when its cancel arrived.
+struct UniboxScheduledGone: LocalizedError {
+    var errorDescription: String? { "It already went out or was cancelled, so there was nothing to cancel." }
+}
+
+// MARK: - Filing
+
+/// Folders a member can file into (`models.FilableFolder`); the server refuses sent, drafts and spam.
+enum UniboxFilingFolder: String, CaseIterable, Sendable {
+    case inbox, archive, trash
+
+    var verb: String {
+        switch self {
+        case .inbox: "Move to Inbox"
+        case .archive: "Archive"
+        case .trash: "Move to Trash"
+        }
+    }
+
+    var done: String {
+        switch self {
+        case .inbox: "Moved to Inbox"
+        case .archive: "Archived"
+        case .trash: "Moved to Trash"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .inbox: "tray.and.arrow.down"
+        case .archive: "archivebox"
+        case .trash: "trash"
+        }
+    }
+
+    /// The scope a conversation was filed out of, when the list names one folder.
+    static func source(of scope: UniboxScope) -> UniboxFilingFolder? {
+        if case let .folder(folder) = scope { return UniboxFilingFolder(rawValue: folder) }
+        return nil
+    }
+
+    /// Whether a list in `scope` still shows a conversation filed here.
+    func stillShown(in scope: UniboxScope) -> Bool {
+        switch scope {
+        case .all: self != .trash
+        case let .folder(folder): folder == rawValue
+        // Every other view reads the working folders, which leave archive and trash out.
+        default: self == .inbox
+        }
+    }
+}
+
+/// Filing copy: the store moves at once, and each mailbox follows only with `relay_folder_moves` on.
+enum UniboxFilingCopy {
+    static func explain(_ folder: UniboxFilingFolder, count: Int) -> String {
+        let what = count == 1 ? "Every message in this conversation" : "Every message in these \(count) conversations"
+        let relay = "Mailboxes set to relay folder moves are updated too; for the rest it changes only in Warmbly."
+        switch folder {
+        case .archive: return "\(what) moves to Archive. \(relay)"
+        case .trash: return "\(what) moves to Trash, including the messages you sent. \(relay) A mailbox may empty its Trash on its own schedule."
+        case .inbox: return "\(what) moves back to the Inbox. \(relay)"
+        }
+    }
+}
+
+/// `PATCH /v1/unibox/folder`; the server answers by echoing it.
+struct UniboxMoveFolderRequest: Encodable, Sendable {
+    var emailIDs: [String] = []
+    var threadIDs: [String]
+    var folder: String
+
+    enum CodingKeys: String, CodingKey {
+        case folder
+        case emailIDs = "email_ids"
+        case threadIDs = "thread_ids"
+    }
+}
+
+/// `PATCH /v1/unibox/seen` for whole conversations or messages.
+struct UniboxSeenRequest: Encodable, Sendable {
+    var emailIDs: [String] = []
+    var threadIDs: [String] = []
+    var seen: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case seen
+        case emailIDs = "email_ids"
+        case threadIDs = "thread_ids"
+    }
+}
+
+/// `POST /v1/unibox/snooze` naming several conversations; the server answers with `data`.
+struct UniboxBulkSnoozeRequest: Encodable, Sendable {
+    var threadIDs: [String]
+    var snoozedUntil: Date
+
+    enum CodingKeys: String, CodingKey {
+        case threadIDs = "thread_ids"
+        case snoozedUntil = "snoozed_until"
+    }
+}
+
+/// The unibox bulk endpoints refuse more than this many ids per request (`errx.ErrSeenMax`).
+enum UniboxBulk {
+    static let max = 500
+    /// Unsnooze names threads in the query string, so its batches stay short.
+    static let queryMax = 100
+
+    static func chunks<T>(_ items: [T], size: Int = max) -> [[T]] {
+        stride(from: 0, to: items.count, by: Swift.max(1, size)).map { Array(items[$0 ..< Swift.min($0 + size, items.count)]) }
+    }
+}
+
+/// A bulk action's outcome; batches run in order and stop at the first failure, so `remaining` was refused or not tried.
+struct UniboxBulkResult: Sendable {
+    var done: [String] = []
+    var remaining: [String] = []
+    var error: String?
+
+    var failed: Bool { error != nil }
+    var partial: Bool { failed && !done.isEmpty }
+
+    /// One line for a toast or alert, naming how many went through.
+    func summary(_ action: String, noun: String = "conversation") -> String {
+        let total = done.count + remaining.count
+        func count(_ n: Int) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+        guard let error else { return "\(action): \(count(done.count))" }
+        if done.isEmpty { return "\(action) failed. \(error)" }
+        return "\(action): \(done.count) of \(total) done. \(count(remaining.count)) not changed. \(error)"
+    }
 }

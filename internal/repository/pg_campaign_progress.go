@@ -362,6 +362,8 @@ type CampaignProgressRepository interface {
 	// A manual hold always wins. Reports whether it wrote one.
 	// Returns the hold it wrote, or nil when it wrote none.
 	HoldLead(ctx context.Context, campaignID, contactID uuid.UUID, until *time.Time, reason, source string) (*models.LeadHold, error)
+	// HoldLeadIfUnheld writes a manual hold only while none is live on the row it updates (ErrLeadAlreadyHeld otherwise).
+	HoldLeadIfUnheld(ctx context.Context, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, error)
 	// HoldLeadEverywhere parks ONE contact's flow in EVERY campaign they are
 	// still a lead of, under the same guard as HoldLead. Returns the campaigns
 	// it actually held, so a caller can tell a refusal from a hold.
@@ -377,6 +379,10 @@ type CampaignProgressRepository interface {
 	// now: the step's remaining wait is only preserved when a hold ends on its
 	// own. Returns ErrLeadNotInCampaign when the contact is not a lead.
 	ResumeLead(ctx context.Context, campaignID, contactID uuid.UUID) (bool, error)
+	// ResumeLeadIfHeld lifts the ordinary hold only while it is exactly expected; false when no live hold is left.
+	ResumeLeadIfHeld(ctx context.Context, campaignID, contactID uuid.UUID, expected models.LeadHold) (bool, error)
+	// ReplaceLeadHoldIfHeld writes a manual hold over exactly the expected ordinary hold, keeping its start.
+	ReplaceLeadHoldIfHeld(ctx context.Context, campaignID, contactID uuid.UUID, expected models.LeadHold, until *time.Time, reason string) (*models.LeadHold, error)
 	// CountHeldLeads counts the leads whose flow is parked right now, so a
 	// campaign whose remaining leads are all held is not closed as finished.
 	CountHeldLeads(ctx context.Context, campaignID uuid.UUID) (int, error)
@@ -384,6 +390,10 @@ type CampaignProgressRepository interface {
 	// including a dated hold that has since expired). Returns
 	// ErrLeadNotInCampaign when the contact is not a lead of the campaign.
 	GetLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error)
+	// GetEffectiveLeadHold reads the hold routing enforces: pending send outcome, then review, then the live hold slot.
+	GetEffectiveLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error)
+	// GetEffectiveLeadHolds is the batch GetEffectiveLeadHold: leads map to a hold or nil, non-leads have no key.
+	GetEffectiveLeadHolds(ctx context.Context, campaignID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]*models.LeadHold, error)
 
 	// ListLeadCC reads the contacts copied on one lead, each with whether the
 	// next email carries them.
@@ -412,6 +422,15 @@ type CampaignProgressRepository interface {
 // ErrLeadNotInCampaign is returned when a hold is asked for on a contact that
 // is not a lead of the campaign. Callers turn it into a 404.
 var ErrLeadNotInCampaign = errors.New("contact is not a lead of this campaign")
+
+// ErrLeadAlreadyHeld is returned by HoldLeadIfUnheld when a live hold is in place.
+var ErrLeadAlreadyHeld = errors.New("lead is already held in this campaign")
+
+// ErrLeadHoldChanged is returned by ResumeLeadIfHeld when a different hold is live.
+var ErrLeadHoldChanged = errors.New("lead hold changed")
+
+// ErrLeadHoldNotResumable is returned by ResumeLeadIfHeld while review or a send outcome is pending.
+var ErrLeadHoldNotResumable = errors.New("lead is waiting for review or a send outcome")
 
 type campaignProgressRepository struct {
 	db *pgxpool.Pool
@@ -2883,6 +2902,39 @@ func (r *campaignProgressRepository) HoldLead(ctx context.Context, campaignID, c
 	return hold, nil
 }
 
+// HoldLeadIfUnheld is a manual HoldLead that never replaces a live hold.
+func (r *campaignProgressRepository) HoldLeadIfUnheld(ctx context.Context, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, error) {
+	now := time.Now()
+	// Decided on the locked row so the first committed hold wins; pending review or send outcome counts as held.
+	hold, err := scanHold(resultDB(ctx, r.db).QueryRow(ctx, `
+		UPDATE campaign_leads
+		SET paused_at = NOW(),
+		    paused_until = $3,
+		    pause_reason = NULLIF($4, ''),
+		    pause_source = $5
+		WHERE campaign_id = $1 AND contact_id = $2
+		  AND NOT (`+effectiveLeadHold("campaign_leads")+`)
+		RETURNING `+holdColumns,
+		campaignID, contactID, until, reason, models.LeadHoldSourceManual), now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// No write: tell "not a lead" apart from "held", without writing.
+		var exists bool
+		if err := resultDB(ctx, r.db).QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM campaign_leads WHERE campaign_id = $1 AND contact_id = $2)`,
+			campaignID, contactID).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, ErrLeadNotInCampaign
+		}
+		return nil, ErrLeadAlreadyHeld
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hold, nil
+}
+
 // HoldLeadEverywhere parks one contact's flow in every campaign they are still
 // a lead of, and returns the campaigns it held.
 //
@@ -2989,6 +3041,131 @@ func (r *campaignProgressRepository) GetLeadHold(ctx context.Context, campaignID
 		return nil, ErrLeadNotInCampaign
 	}
 	return hold, err
+}
+
+// GetEffectiveLeadHold reads the hold in the same precedence as the contact and lead lookups.
+func (r *campaignProgressRepository) GetEffectiveLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error) {
+	hold, err := scanHold(resultDB(ctx, r.db).QueryRow(ctx, `
+		SELECT `+effectiveLeadHoldColumns("cl")+`
+		FROM campaign_leads cl WHERE cl.campaign_id = $1 AND cl.contact_id = $2`,
+		campaignID, contactID), time.Now())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrLeadNotInCampaign
+	}
+	return hold, err
+}
+
+// GetEffectiveLeadHolds reads the effective hold of every requested lead of one campaign in one statement.
+func (r *campaignProgressRepository) GetEffectiveLeadHolds(ctx context.Context, campaignID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]*models.LeadHold, error) {
+	out := make(map[uuid.UUID]*models.LeadHold, len(contactIDs))
+	if len(contactIDs) == 0 {
+		return out, nil
+	}
+	now := time.Now()
+	rows, err := resultDB(ctx, r.db).Query(ctx, `
+		SELECT cl.contact_id, `+effectiveLeadHoldColumns("cl")+`
+		FROM campaign_leads cl WHERE cl.campaign_id = $1 AND cl.contact_id = ANY($2::uuid[])`,
+		campaignID, contactIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		hold, err := scanHold(leadIDRow{rows: rows, id: &id}, now)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = hold
+	}
+	return out, rows.Err()
+}
+
+// leadIDRow scans a leading contact id, then hands the rest to scanHold.
+type leadIDRow struct {
+	rows pgx.Rows
+	id   *uuid.UUID
+}
+
+func (r leadIDRow) Scan(dest ...any) error {
+	return r.rows.Scan(append([]any{r.id}, dest...)...)
+}
+
+// ResumeLeadIfHeld clears the hold slot only when every reviewed value still matches the locked row.
+func (r *campaignProgressRepository) ResumeLeadIfHeld(ctx context.Context, campaignID, contactID uuid.UUID, expected models.LeadHold) (bool, error) {
+	tag, err := resultDB(ctx, r.db).Exec(ctx, `
+		UPDATE campaign_leads
+		SET paused_at = NULL, paused_until = NULL, pause_reason = NULL, pause_source = NULL
+		WHERE campaign_id = $1 AND contact_id = $2`+expectedOrdinaryHold(),
+		campaignID, contactID, expected.Since, expected.Until, expected.Reason, expected.Source)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() > 0 {
+		return true, nil
+	}
+	return false, r.leadHoldRefusal(ctx, campaignID, contactID)
+}
+
+// ReplaceLeadHoldIfHeld writes a manual hold over exactly the expected ordinary hold, decided on the locked row.
+func (r *campaignProgressRepository) ReplaceLeadHoldIfHeld(ctx context.Context, campaignID, contactID uuid.UUID, expected models.LeadHold, until *time.Time, reason string) (*models.LeadHold, error) {
+	now := time.Now()
+	// The replaced hold was live, so the lead has been held since its start and keeps it.
+	hold, err := scanHold(resultDB(ctx, r.db).QueryRow(ctx, `
+		UPDATE campaign_leads
+		SET paused_until = $7,
+		    pause_reason = NULLIF($8, ''),
+		    pause_source = $9
+		WHERE campaign_id = $1 AND contact_id = $2`+expectedOrdinaryHold()+`
+		RETURNING `+holdColumns,
+		campaignID, contactID, expected.Since, expected.Until, expected.Reason, expected.Source,
+		until, reason, models.LeadHoldSourceManual), now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := r.leadHoldRefusal(ctx, campaignID, contactID); err != nil {
+			return nil, err
+		}
+		// The reviewed hold lapsed or was lifted, which is a change too.
+		return nil, ErrLeadHoldChanged
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hold, nil
+}
+
+// expectedOrdinaryHold matches only the exact live ordinary hold $3..$6; a 'review' slot (older releases) never matches.
+func expectedOrdinaryHold() string {
+	return `
+		  AND NOT (` + recoveryPausedLeadSQL("campaign_leads") + `)
+		  AND NOT (` + reviewPendingSQL("campaign_leads") + `)
+		  AND pause_source IS DISTINCT FROM 'review'
+		  AND ` + liveHold("campaign_leads") + `
+		  AND paused_at = $3::timestamptz
+		  AND paused_until IS NOT DISTINCT FROM $4::timestamptz
+		  AND COALESCE(pause_reason, '') = $5
+		  AND COALESCE(pause_source, '') = $6`
+}
+
+// leadHoldRefusal reports, without writing, why a guarded write matched no row; nil when no live hold is left.
+func (r *campaignProgressRepository) leadHoldRefusal(ctx context.Context, campaignID, contactID uuid.UUID) error {
+	var pending, live bool
+	err := resultDB(ctx, r.db).QueryRow(ctx, `
+		SELECT `+recoveryPausedLeadSQL("cl")+` OR `+reviewPendingSQL("cl")+`
+		         OR (`+liveHold("cl")+` AND cl.pause_source IS NOT DISTINCT FROM 'review'),
+		       `+liveHold("cl")+`
+		FROM campaign_leads cl WHERE cl.campaign_id = $1 AND cl.contact_id = $2`,
+		campaignID, contactID).Scan(&pending, &live)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrLeadNotInCampaign
+	case err != nil:
+		return err
+	case pending:
+		return ErrLeadHoldNotResumable
+	case live:
+		return ErrLeadHoldChanged
+	}
+	return nil
 }
 
 // CountHeldLeads counts the leads whose flow is parked right now. A campaign

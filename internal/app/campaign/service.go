@@ -104,11 +104,23 @@ type CampaignService interface {
 	// lead: this is the lever for "they are away for a week", which
 	// unsubscribing and suppressing both answer far too permanently.
 	PauseLead(ctx context.Context, orgID, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, *errx.Error)
+	// PauseLeadIfUnheld is PauseLead that answers 409 lead_already_held rather than replace a live hold.
+	PauseLeadIfUnheld(ctx context.Context, orgID, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, *errx.Error)
 	// ResumeLead lifts the hold now and wakes the campaign so the step goes
 	// out on the next pass rather than when the chain happens to be parked.
 	ResumeLead(ctx context.Context, orgID, campaignID, contactID uuid.UUID) *errx.Error
+	// ResumeLeadIfHeld lifts only the reviewed ordinary hold and reports whether it did (409 when the hold changed).
+	ResumeLeadIfHeld(ctx context.Context, orgID, campaignID, contactID uuid.UUID, expected models.LeadHold) (bool, *errx.Error)
 	// GetLeadHold reads the live hold on one lead (nil when it is not held).
 	GetLeadHold(ctx context.Context, orgID, campaignID, contactID uuid.UUID) (*models.LeadHold, *errx.Error)
+	// GetEffectiveLeadHold reads the hold routing enforces, send recovery and review included.
+	GetEffectiveLeadHold(ctx context.Context, orgID, campaignID, contactID uuid.UUID) (*models.LeadHold, *errx.Error)
+	// GetEffectiveLeadHolds reads the effective hold of many contacts in one query; a contact with no key is not a lead.
+	GetEffectiveLeadHolds(ctx context.Context, orgID, campaignID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]*models.LeadHold, *errx.Error)
+	// PauseLeadIfHoldIs writes a manual hold only while the lead's effective hold is exactly expected (nil means none).
+	PauseLeadIfHoldIs(ctx context.Context, orgID, campaignID, contactID uuid.UUID, expected *models.LeadHold, until *time.Time, reason string) (*models.LeadHold, *errx.Error)
+	// ResumeLeadIfHoldIs lifts only the expected ordinary hold, and with nil expected refuses a lead that is now held.
+	ResumeLeadIfHoldIs(ctx context.Context, orgID, campaignID, contactID uuid.UUID, expected *models.LeadHold) (bool, *errx.Error)
 
 	// ListLeadCC reads the contacts copied on every email to one lead.
 	ListLeadCC(ctx context.Context, orgID, campaignID, contactID uuid.UUID) ([]models.CampaignLeadCC, *errx.Error)
