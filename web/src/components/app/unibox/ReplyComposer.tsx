@@ -212,12 +212,14 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const { body, setBody, html } = bodyState;
     const setBodyValue = bodyState.setValue;
     const [subject, setSubject] = React.useState(restored?.subject ?? initialSubject);
-    const [to, setTo] = React.useState<string[]>(restored?.to ?? addressed.to);
-    const [cc, setCc] = React.useState<string[]>(restored?.cc ?? addressed.cc);
+    // A draft saved before the envelope loaded holds only a guess, so it is addressed afresh.
+    const kept = restored?.recipients_unresolved ? null : restored;
+    const [to, setTo] = React.useState<string[]>(kept?.to ?? addressed.to);
+    const [cc, setCc] = React.useState<string[]>(kept?.cc ?? addressed.cc);
     const [bcc, setBcc] = React.useState<string[]>(restored?.bcc ?? []);
-    const [showCc, setShowCc] = React.useState((restored?.cc ?? addressed.cc).length > 0);
+    const [showCc, setShowCc] = React.useState((kept?.cc ?? addressed.cc).length > 0);
     // Recipients follow the envelope as it loads, until the sender changes them; a draft saved with the automatic guesses keeps following it.
-    const restoredKey = restored ? JSON.stringify({ to: restored.to ?? addressed.to, cc: restored.cc ?? addressed.cc }) : addressedKey;
+    const restoredKey = kept ? JSON.stringify({ to: kept.to ?? addressed.to, cc: kept.cc ?? addressed.cc }) : addressedKey;
     const autoAddressed = React.useRef<string | null>(restoredKey === addressedKey ? addressedKey : null);
     const recipientsNow = React.useRef({ to, cc });
     recipientsNow.current = { to, cc };
@@ -259,6 +261,8 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const [chosenSender, chooseSender] = React.useState<string | null>(() => resolveSender(restored?.email_account_id));
     const accountId = chosenSender ?? defaultAccountId;
     const [isSending, setIsSending] = React.useState(false);
+    // Recipients still equal to a guess made without the envelope stay marked, so a restored draft re-addresses them.
+    const guessedRecipients = isReply && !replyDetail.data && JSON.stringify({ to, cc }) === addressedKey;
     // body_html only when there is HTML, so a plain or empty draft serializes as it always has.
     const draftValue: ReplySeed = {
         to,
@@ -269,11 +273,13 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
         ...(html ? { body_html: html } : {}),
         email_account_id: accountId,
         ...(quoteOn ? {} : { quote_off: true as const }),
+        ...(guessedRecipients ? { recipients_unresolved: true as const } : {}),
     };
     // The quote choice alone is not a draft: removing it from an empty reply saves nothing.
     const draft = useReplyDraft(draftKey, draftValue, {
         to: addressed.to, cc: addressed.cc, bcc: [], subject: initialSubject, body: "", email_account_id: defaultAccountId,
         ...(quoteOn ? {} : { quote_off: true as const }),
+        ...(guessedRecipients ? { recipients_unresolved: true as const } : {}),
     });
     const closeKeepingDraft = () => {
         if (!draft.flush()) {

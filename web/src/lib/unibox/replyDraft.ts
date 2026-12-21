@@ -12,6 +12,8 @@ export interface ReplySeed {
     email_account_id?: string;
     /** Set only when the reply leaves out the quoted message. */
     quote_off?: true;
+    /** Set while To and Cc are still the guess made before the message's envelope loaded. */
+    recipients_unresolved?: true;
 }
 
 export function replyDraftKey(userId: string, orgId: string, threadId: string, messageId: string, mode: ReplyMode): string {
@@ -39,6 +41,7 @@ export function loadReplyDraft(key: string): ReplySeed | null {
                 ? { email_account_id: d.email_account_id }
                 : {}),
             ...(d.quote_off === true ? { quote_off: true as const } : {}),
+            ...(d.recipients_unresolved === true ? { recipients_unresolved: true as const } : {}),
         };
     } catch {
         return null;
