@@ -80,6 +80,7 @@ type AdvancedOutreachRepository interface {
 	// PromoteStepWinner hands a step to its winning arm (nil = the Original) and pauses
 	// the rest. It refuses, returning false, once the step has been promoted.
 	PromoteStepWinner(ctx context.Context, campaignID, stepID uuid.UUID, winner *uuid.UUID) (bool, error)
+	PromoteReviewedStep(ctx context.Context, orgID, campaignID, stepID uuid.UUID, winner *uuid.UUID, versions map[uuid.UUID]time.Time) (bool, error)
 
 	// DLQ auto-retry
 	ListRetryableDeadLetters(ctx context.Context, limit int) ([]models.TaskDeadLetter, error)

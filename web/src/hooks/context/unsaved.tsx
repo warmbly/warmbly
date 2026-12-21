@@ -51,7 +51,7 @@ let nextId = 0;
 // settings layout. Pass the tab's useAutosave handle and a discard callback
 // that resets the draft to handle.savedValue. Re-registers whenever dirty
 // flips so the layout's blocker reads a current value.
-export function useRegisterUnsaved<T>(handle: AutosaveHandle<T>, discard: () => void) {
+export function useRegisterUnsaved<T>(handle: Pick<AutosaveHandle<T>, "dirty" | "flush">, discard: () => void) {
     const ctx = useUnsavedRegistry();
     const idRef = React.useRef<string>("");
     if (!idRef.current) idRef.current = `unsaved-${nextId++}`;

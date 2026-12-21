@@ -448,7 +448,7 @@ const settingsChildren = [
     dash(settingsRoute, "members", dashboardPages.members, "Members", loaders.membersLoader),
     dash(settingsRoute, "teams", dashboardPages.teams, "Teams", loaders.teamsLoader),
     dash(settingsRoute, "workspace", dashboardPages.workspace, "Workspace"),
-    dash(settingsRoute, "ai-skills", dashboardPages.aiSkills, "AI skills"),
+    dash(settingsRoute, "ai-skills", dashboardPages.aiSkills, "AI skills", loaders.aiSkillsLoader),
     dash(settingsRoute, "billing/{-$tab}", dashboardPages.billing, "Billing", loaders.billingLoader),
     dash(settingsRoute, "limits", dashboardPages.limits, "Plan & limits"),
     dash(settingsRoute, "sending", dashboardPages.sending, "Sending"),

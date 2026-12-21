@@ -7,16 +7,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/warmbly/warmbly/internal/app/skills"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/utils/validate"
 )
 
 // mergeVarsHelp is how campaign copy names contact and sender data, for every tool that writes copy.
-const mergeVarsHelp = "Merge variables are Go template actions with a leading dot: {{.FirstName}}, {{.LastName}}, {{.Email}}, {{.Company}}, {{.Phone}}, " +
-	"and the sending mailbox as {{.Sender.FirstName}} or {{.Sender.Name}}. A contact custom field is {{.key}} with the key exactly as stored; keys are case-sensitive. " +
+const mergeVarsHelp = skills.CampaignCopyGuidance +
+	" Other fields include {{.LastName}}, {{.Email}}, {{.Phone}} and {{.Sender.Name}}. Custom keys are case-sensitive. " +
 	"Built-in fields also accept first_name, firstName and firstname spellings, but not other casings such as {{.FIRSTNAME}}. " +
-	"{{.Company | default \"your team\"}} sets a fallback for an empty field. read_doc guides/expressions covers conditions and helpers."
+	"Optional alternatives include {{contact.firstName}} and weighted {{spin:[3]Hi|[1]Hey}}. See read_doc guides/expressions for more helpers."
 
 // campaignNameProp and campaignDescriptionProp carry the bounds validate.CampaignName enforces.
 func campaignNameProp(desc string) map[string]any {
@@ -29,6 +30,7 @@ func campaignDescriptionProp(desc string) map[string]any {
 }
 
 func (d Deps) registerCampaignTools(r *Registry) {
+	d.registerCampaignLaunchTools(r)
 	r.Register(Tool{
 		Name:        "list_campaigns",
 		Description: "List the organization's campaigns, newest first, optionally filtered by status.",
@@ -86,7 +88,7 @@ func (d Deps) registerCampaignTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "set_campaign_status",
-		Description: "Start (activate) or stop (pause) a campaign. Starting resumes sending to remaining leads; stopping pauses all sending. Requires user approval.",
+		Description: "Start (activate) or stop (pause) a campaign. Starting resumes sending to remaining leads. Stopping pauses all sending. Check workspace permissions before starting.",
 		InputSchema: objectSchema(map[string]any{
 			"campaign_id": strProp("The campaign's UUID."),
 			"action":      enumProp("start to activate/resume, stop to pause.", "start", "stop"),
@@ -117,14 +119,28 @@ func (d Deps) registerCampaignTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "create_campaign_draft",
-		Description: "Create a new DRAFT campaign with optional starter email steps. The campaign is never started; the user opens it in the sequence editor to review and launch. Returns a link to open it. " + mergeVarsHelp,
+		Description: "Create a new DRAFT campaign with optional starter email steps. It stays in draft. Use update_campaign for scheduling, then validate_campaign before an authorized launch. Returns a link to open it. " + mergeVarsHelp,
 		InputSchema: objectSchema(map[string]any{
-			"name":        campaignNameProp("Campaign name (required)."),
-			"description": campaignDescriptionProp("Optional description."),
+			"name":              campaignNameProp("Campaign name (required)."),
+			"max_per_company":   companyLimitProp(),
+			"exclude_contacted": excludeContactedProp(),
+			"timezone_mode":     recipientClockProp(),
+			"timezone":          strProp("Campaign IANA timezone, also the fallback when the lead's timezone is unknown."),
+			"description":       campaignDescriptionProp("Optional description."),
 			"steps": arrProp("Optional email steps to seed the sequence.", objectSchema(map[string]any{
-				"subject":   strProp("Email subject; may contain merge variables. Follow-ups reply in the first email's thread and carry its subject, so only the first step's subject is used."),
-				"body":      strProp("Email body text; may contain merge variables."),
-				"wait_days": intProp("Days to wait before this step (0 for the first)."),
+				"subject":      strProp("Email subject; may contain merge variables. Threaded follow-ups keep the conversation subject."),
+				"body":         strProp("Email body text; may contain merge variables."),
+				"wait_days":    intProp("Days to wait before this step (0 for the first)."),
+				"thread_reply": boolProp("Reply in the existing conversation, ignoring the variant subject. A new subject defaults to a new thread."),
+				"variants": arrProp("A/B alternatives for this email. Original has relative weight 100 unless overridden with one control row.", objectSchema(map[string]any{
+					"name":       strProp("Unique name within this step."),
+					"weight":     map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Relative weight among active arms."},
+					"subject":    strProp("Replacement subject. Omit to keep the original."),
+					"body_plain": strProp("Replacement plain text. Omit to keep the original."),
+					"body_html":  strProp("Optional matching HTML. Defaults to HTML generated from body_plain."),
+					"is_control": boolProp("Set the original email's share. Its existing copy is used."),
+					"is_active":  boolProp("Participate in the split. Defaults to true."),
+				}, "name", "weight")),
 			}, "subject", "body")),
 		}, "name"),
 		Risk:            generation.RiskWrite,
@@ -173,6 +189,8 @@ func (d Deps) registerCampaignTools(r *Registry) {
 			"warmup_graduation":  boolProp("Start mailboxes leaving warmup at 5 a day and raise them as campaign recipients reply. Off sends up to each mailbox's daily limit, or the ramp when it is on."),
 			"entry_delay_minutes": intProp(
 				"Minutes to wait before a contact's FIRST email, counted from when they entered the campaign. 0 sends it as soon as the schedule allows; max 129600 (90 days)."),
+			"max_per_company":   companyLimitProp(),
+			"exclude_contacted": excludeContactedProp(),
 			"stop_on_company_reply": boolProp(
 				"Also stop a lead when someone else at its company (same email domain, never a free mail provider like gmail.com) writes a new email to the mailbox that emailed it. Off by default."),
 		}, scheduleProps()), "campaign_id"),
@@ -266,7 +284,7 @@ func (d Deps) getCampaign(ctx context.Context, inv Invocation, args json.RawMess
 	}
 	return withFields(camp, map[string]any{
 		"sending_schedule": scheduleSummary(camp),
-		"days_help":        "days is a bitmask with bit 0 Monday to bit 6 Sunday; sending_schedule is what the campaign sends on, in effective_timezone.",
+		"days_help":        "days is a bitmask with bit 0 Monday to bit 6 Sunday. sending_schedule follows effective_timezone unless timezone_mode is recipient, when each known lead uses their own local clock.",
 	})
 }
 
@@ -307,6 +325,8 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		StopOnReply        *bool   `json:"stop_on_reply"`
 		StopOnMeeting      *bool   `json:"stop_on_meeting"`
 		StopOnCompanyReply *bool   `json:"stop_on_company_reply"`
+		MaxPerCompany      *int    `json:"max_per_company"`
+		ExcludeContacted   *bool   `json:"exclude_contacted"`
 		OpenTracking       *bool   `json:"open_tracking"`
 		LinkTracking       *bool   `json:"link_tracking"`
 		UTMTracking        *bool   `json:"utm_tracking"`
@@ -338,6 +358,8 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		StopOnReply:        in.StopOnReply,
 		StopOnMeeting:      in.StopOnMeeting,
 		StopOnCompanyReply: in.StopOnCompanyReply,
+		MaxPerCompany:      in.MaxPerCompany,
+		ExcludeContacted:   in.ExcludeContacted,
 		OpenTracking:       in.OpenTracking,
 		LinkTracking:       in.LinkTracking,
 		UTMTracking:        in.UTMTracking,
@@ -583,12 +605,18 @@ func parseDayRangeArgs(from, to string) (*models.DateRange, error) {
 
 func (d Deps) createCampaignDraft(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	in, err := decodeArgs[struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-		Steps       []struct {
-			Subject  string `json:"subject"`
-			Body     string `json:"body"`
-			WaitDays *int   `json:"wait_days"`
+		Name             string  `json:"name"`
+		Description      string  `json:"description"`
+		MaxPerCompany    *int    `json:"max_per_company"`
+		ExcludeContacted *bool   `json:"exclude_contacted"`
+		TimezoneMode     *string `json:"timezone_mode"`
+		Timezone         *string `json:"timezone"`
+		Steps            []struct {
+			Subject     string                                  `json:"subject"`
+			Body        string                                  `json:"body"`
+			WaitDays    *int                                    `json:"wait_days"`
+			ThreadReply *bool                                   `json:"thread_reply"`
+			Variants    []models.CreateCampaignABVariantRequest `json:"variants"`
 		} `json:"steps"`
 	}](args)
 	if err != nil {
@@ -601,18 +629,24 @@ func (d Deps) createCampaignDraft(ctx context.Context, inv Invocation, args json
 	seqs := make([]models.CreateSequenceInput, 0, len(in.Steps))
 	for i, st := range in.Steps {
 		seqs = append(seqs, models.CreateSequenceInput{
-			Name:      fmt.Sprintf("Step %d", i+1),
-			Subject:   st.Subject,
-			BodyPlain: st.Body,
-			WaitAfter: st.WaitDays,
+			Name:        fmt.Sprintf("Step %d", i+1),
+			Subject:     st.Subject,
+			BodyPlain:   st.Body,
+			WaitAfter:   st.WaitDays,
+			ThreadReply: st.ThreadReply,
+			Variants:    st.Variants,
 		})
 	}
 
 	orgID := inv.OrgID
 	camp, xerr := d.Campaigns.Create(ctx, inv.UserID.String(), &orgID, &models.CreateCampaign{
-		Name:        in.Name,
-		Description: in.Description,
-		Sequences:   seqs,
+		Name:             in.Name,
+		Description:      in.Description,
+		Sequences:        seqs,
+		MaxPerCompany:    in.MaxPerCompany,
+		ExcludeContacted: in.ExcludeContacted,
+		TimezoneMode:     in.TimezoneMode,
+		Timezone:         in.Timezone,
 	})
 	if xerr != nil {
 		return "", fromErrx(xerr)
@@ -712,23 +746,27 @@ func (d Deps) setCampaignStatus(ctx context.Context, inv Invocation, args json.R
 	if err != nil {
 		return "", err
 	}
-	cid, err := parseUUIDArg(in.CampaignID)
+	return d.changeCampaignStatus(ctx, inv, in.CampaignID, in.Action)
+}
+
+func (d Deps) changeCampaignStatus(ctx context.Context, inv Invocation, campaignID, action string) (string, error) {
+	cid, err := parseUUIDArg(campaignID)
 	if err != nil {
 		return "", err
 	}
-	switch in.Action {
+	switch action {
 	case "start":
-		if xerr := d.Campaigns.StartCampaign(ctx, inv.OrgID, in.CampaignID, models.StartCampaignOptions{}); xerr != nil {
+		if xerr := d.Campaigns.StartCampaign(ctx, inv.OrgID, campaignID, models.StartCampaignOptions{}); xerr != nil {
 			return "", fromErrx(xerr)
 		}
 		d.logAudit(ctx, inv, models.AuditActionStart, models.AuditEntityCampaign, &cid, nil)
-		return jsonResult(map[string]any{"ok": true, "campaign_id": in.CampaignID, "status": "active"})
+		return jsonResult(map[string]any{"ok": true, "campaign_id": campaignID, "status": "active"})
 	case "stop":
-		if xerr := d.Campaigns.StopCampaign(ctx, inv.OrgID, in.CampaignID); xerr != nil {
+		if xerr := d.Campaigns.StopCampaign(ctx, inv.OrgID, campaignID); xerr != nil {
 			return "", fromErrx(xerr)
 		}
 		d.logAudit(ctx, inv, models.AuditActionStop, models.AuditEntityCampaign, &cid, nil)
-		return jsonResult(map[string]any{"ok": true, "campaign_id": in.CampaignID, "status": "paused"})
+		return jsonResult(map[string]any{"ok": true, "campaign_id": campaignID, "status": "paused"})
 	default:
 		return "", ErrInvalidArgs
 	}

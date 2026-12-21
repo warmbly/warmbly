@@ -37,7 +37,8 @@ type templatePreviewRequest struct {
 	AccountID  *uuid.UUID `json:"account_id"`
 	// The step being previewed, so the attachment list is the one that step
 	// sends. Omitted lists the campaign-wide files only.
-	StepID *uuid.UUID `json:"step_id"`
+	StepID    *uuid.UUID `json:"step_id"`
+	SavedCopy bool       `json:"saved_copy"`
 }
 
 // orgContact resolves a contact that must belong to orgID; any other id, or an
@@ -147,6 +148,13 @@ func (h *Handler) PreviewCampaignTemplate(c *gin.Context) {
 		for k, v := range rc.CustomFields {
 			contact.CustomFields[k] = v
 		}
+	}
+	if req.SavedCopy {
+		if req.CampaignID == nil || req.StepID == nil || req.ContactID == nil || req.Contact != nil {
+			errx.JSON(c, errx.New(errx.BadRequest, "saved_copy needs campaign_id, step_id and contact_id without sample overrides"))
+			return
+		}
+		in.SavedCopy = true
 	}
 	in.Contact = contact
 	c.JSON(http.StatusOK, h.TasksService.PreviewEmail(c.Request.Context(), *orgID, in))

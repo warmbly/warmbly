@@ -121,6 +121,8 @@ export async function loadServerDraft(id: string): Promise<LoadedDraft> {
             ramp_ceiling: campaign.ramp_ceiling || base.rampUp.ramp_ceiling,
         },
         stopOnReply: campaign.stop_on_reply,
+        maxPerCompany: campaign.max_per_company ?? 0,
+        excludeContacted: campaign.exclude_contacted ?? false,
         stopOnMeeting: campaign.stop_on_meeting ?? base.stopOnMeeting,
         openTracking: campaign.open_tracking,
         linkTracking: campaign.link_tracking,
@@ -143,6 +145,13 @@ export async function loadServerDraft(id: string): Promise<LoadedDraft> {
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
+// A previous backend can ignore new fields. Never launch when requested limits went missing.
+function confirmLimits(draft: Draft, saved: Campaign) {
+    if ((saved.max_per_company ?? 0) !== draft.maxPerCompany || (saved.exclude_contacted ?? false) !== draft.excludeContacted) {
+        throw new Error("The server did not store the outreach limits. Try saving again before launching.");
+    }
+}
+
 // Creates the draft or writes the flow back onto it; onCreated lets a failed save retry as an update.
 export async function saveServerDraft(
     d: Draft,
@@ -153,6 +162,7 @@ export async function saveServerDraft(
     if (!existing) {
         const created = await createCampaign(toCreateInput(d, name));
         onCreated?.(created.id, await getSequences(created.id).then((s) => s.map((x) => x.id), () => []));
+        confirmLimits(d, created);
         if (d.segmentIds.length > 0) await setCampaignSegments(created.id, d.segmentIds);
         return created.id;
     }
@@ -162,6 +172,8 @@ export async function saveServerDraft(
         name,
         description: d.description.trim(),
         stop_on_reply: d.stopOnReply,
+        max_per_company: d.maxPerCompany,
+        exclude_contacted: d.excludeContacted,
         stop_on_meeting: d.stopOnMeeting,
         open_tracking: d.openTracking,
         link_tracking: d.linkTracking,
@@ -175,7 +187,7 @@ export async function saveServerDraft(
     };
     if (!meta.customWindows) Object.assign(patch, { days: d.days, start_time: d.startTime, end_time: d.endTime });
     if (!meta.explicitSenders) patch.email_tags = d.emailTagIds;
-    await updateCampaign(id, patch);
+    confirmLimits(d, await updateCampaign(id, patch));
     if (!meta.stepsLocked) {
         // Fresh, so a failed save's leftovers are swept up and a branch added meanwhile is kept.
         const current = await getSequences(id);

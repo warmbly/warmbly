@@ -1,9 +1,9 @@
 ---
 title: Inbox agent
-description: When someone replies, the inbox agent drafts a suggested reply in your voice and holds it in the unibox for you to approve, edit, or discard. It never sends on its own.
+description: Review suggested replies in Unibox or authorize exact responses to routine requests.
 ---
 
-The inbox agent reads the conversation and suggests a reply in your [workspace voice](./unibox.mdx#ai-drafts). Review the suggestion in Unibox, edit it if you like, then approve and send it or discard it. Only a person can send the reply.
+The inbox agent reads the conversation and suggests a reply in your [workspace voice](./unibox.mdx#ai-drafts). Review the suggestion in Unibox, edit it if you like, then approve and send it or discard it. Generated replies always wait for review. You can separately authorize fixed replies to specific requests.
 
 The agent is off by default. Hosted workspaces need a paid plan. Self-hosters need to [configure an AI provider](../development/configuration.mdx#ai-and-search).
 
@@ -12,8 +12,19 @@ The agent is off by default. Hosted workspaces need a paid plan. Self-hosters ne
 In **Settings, Workspace**, turn on **Draft replies for me** under **Inbox agent**. You need the **Manage settings** permission. By default the agent handles campaign replies. Turn on **Include other conversations we started** to cover conversations where a workspace mailbox sent the first message, including a contact's next reply after you answered by hand. This can increase AI usage.
 
 <Callout type="info" title="Paid and opt-in">
-On a metered plan each draft uses the workspace balance, typically $0.05 to $0.06. A local or unmetered provider skips the balance check. See [Balance and usage](./ai-credits.mdx).
+On a metered plan each generated draft uses the workspace balance, typically $0.05 to $0.06. A local or unmetered provider skips the balance check. See [Balance and usage](./ai-credits.mdx).
 </Callout>
+
+## Automatic replies
+
+1. Under **Settings > Workspace > Agents & automation**, allow the **Inbox agent** to **Reply to threads**. Enable **Draft replies for me** and make sure [inbox tagging](./inbox-tagging.mdx) is running.
+2. In **Automatic replies**, choose **Set up rules**. Write exactly what you want to send when a contact agrees to the next step, asks for information or requests a call. Use plain text up to 2,000 characters for each. A meeting reply also requires an HTTPS booking link, which Warmbly adds on its own line. Leave any category blank to keep it in review.
+3. Optionally include direct conversations you started, or choose an open stage in a Warmbly pipeline. With automatic record updates allowed, queueing a reply moves the contact's newest open deal forward to that stage. This requires permission to view and manage contacts.
+4. Choose **Save automatic replies**. You need workspace-wide inbox, AI and settings access. The inbox agent acts as the member who saved the rules and rechecks access before queueing.
+
+Only new, confidently classified positive replies from subscribed contacts qualify. The agent checks for campaign and lead pauses, address and domain suppressions, and changes to workspace settings. Pricing, proposed times, removal requests, complaints, uncertain classifications and messages needing judgement never trigger an automatic response. The inbox agent uses the saved text without a generation charge. Tagging and ordinary AI drafts keep their usual pricing.
+
+An eligible reply appears in Unibox as **Automatic reply**. You have at least 30 seconds to choose **Cancel reply** before it queues. Warmbly checks the thread, recipient, original message, rules and workspace policy again. It sends at most one automatic reply per category to an address in 24 hours. If checks fail, look in **Agent drafts** for anything still awaiting review. Existing drafts and drafts submitted by an API key remain manual. After queueing, check **Scheduled** and **Sent** before responding again.
 
 ## What triggers a draft
 
@@ -36,7 +47,7 @@ A new draft appears in three places:
 From the draft box you can:
 
 - **Edit** the text right there. The box is editable, so tweak a line, fix a detail, or rewrite it before sending.
-- **Approve and send.** Sends the text as it stands (with your edits) through the normal reply path, from the same mailbox, threaded to their reply. A reply in a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox) is answered from the mailbox that emailed them instead. This is the only action that sends.
+- **Approve and send.** Sends the text as it stands (with your edits) through the normal reply path, from the same mailbox, threaded to their reply. A reply in a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox) is answered from the mailbox that emailed them instead. This sends a review draft immediately through the ordinary send queue.
 - **Discard.** Dismisses the draft without sending. Use it when the reply is better handled by hand.
 
 Each thread holds at most one pending draft at a time, and once you approve or discard it the draft is resolved. Sending or scheduling any other reply on the thread resolves it too, whether it goes from the unibox, Remie, Slack, an MCP client or the API: a reply that carries the draft's text marks it sent, and any other reply discards it. The thread then gets a new draft when the next reply arrives.
@@ -53,11 +64,10 @@ The agent writes with the same context as an [AI reply draft](./unibox.mdx#ai-dr
 - **Scheduling interrupted.** Warmbly cancels the pending send before offering the same draft for approval again. If the send may already have started, the draft stays closed. Check **Scheduled** and **Sent** before writing another reply.
 - **Metered workspaces** pay for the tokens used to create each draft. If the model is unavailable, no draft is created and nothing is charged.
 - **Balance too low.** When the balance does not cover a typical draft, the agent simply does not draft that reply. Your inbox and campaigns are unaffected; you just handle that one by hand. Add money, or turn on automatic reload, under **Settings, Billing**.
-- **No auto-send, ever.** There is no setting that lets the agent send for you. Approving is always a person's explicit action.
 
 ## Turning it off
 
-Toggle **Draft replies for me** off under **Settings, Workspace**. New replies stop getting drafts immediately. Any drafts already waiting stay until you approve or discard them, or reply on the thread another way.
+Toggle **Draft replies for me** off under **Settings, Workspace**. This clears the automatic rules as well. To keep drafts but stop automatic replies, use **Edit rules**, **Clear rules**, then **Turn off automatic replies**. A workspace import requires fresh authorization on the destination. Any drafts already waiting stay until you approve or discard them, or reply on the thread another way.
 
 ## See also
 

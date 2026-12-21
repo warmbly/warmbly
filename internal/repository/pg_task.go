@@ -62,18 +62,19 @@ type WarmupTask struct {
 
 // EmailTask represents email-specific task data
 type EmailTask struct {
-	TaskID    uuid.UUID
-	To        []string
-	CC        []string
-	BCC       []string
-	InReplyTo []string
-	Subject   string
-	Body      string
-	BodyHTML  string
-	BodyPlain string
-	ThreadID  *string
-	SendMode  string
-	Encrypted bool
+	AutomaticReply *AutomaticReplyClaim `json:"-"`
+	TaskID         uuid.UUID
+	To             []string
+	CC             []string
+	BCC            []string
+	InReplyTo      []string
+	Subject        string
+	Body           string
+	BodyHTML       string
+	BodyPlain      string
+	ThreadID       *string
+	SendMode       string
+	Encrypted      bool
 	// Tracked records that this send carries an open pixel and click tickets,
 	// which only happens when the sending mailbox opted in.
 	Tracked bool
@@ -677,6 +678,12 @@ func (r *taskRepository) CreateEmailTaskFull(ctx context.Context, task *Task, em
 		return err
 	}
 	defer tx.Rollback(ctx)
+
+	if emailTask.AutomaticReply != nil {
+		if err := claimAutomaticReply(ctx, tx, task, emailTask); err != nil {
+			return err
+		}
+	}
 
 	// Create task
 	taskQuery := `

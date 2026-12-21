@@ -6,6 +6,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/consumermetrics"
 	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
 	"github.com/warmbly/warmbly/internal/app/mailpush"
+	"github.com/warmbly/warmbly/internal/app/skills"
 	"github.com/warmbly/warmbly/internal/app/slackapp"
 	"log"
 	"os"
@@ -500,7 +501,7 @@ func main() {
 		feature.NewService(subscriptionRepoConsumer, planRepoConsumer),
 		orgRepoConsumer,
 		uniboxRepo,
-		nil, // skills preamble optional; not constructed in the consumer
+		skills.NewService(repository.NewSkillRepository(primaryDB)),
 		contactRepo,
 		repository.NewAIDraftRepository(primaryDB.Pool),
 		streamingPublisher,
@@ -546,6 +547,7 @@ func main() {
 		replyclassify.SetTypedClassifier(inboxtag.ReplyClassifier(typeSafeClient, inboxTagRepo))
 	}
 	inboxAgentServiceC.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepo))
+	inboxAgentServiceC.WireAutomaticReplies(inboxTagRepo, repository.NewAgentAutonomyRepository(primaryDB))
 	advancedService.WireInboxTags(inboxTagRepo)
 
 	cloudLinkC := cloudlink.NewService(repository.NewCloudLinkRepository(primaryDB.Pool, credEncrypter, primaryDB.ConnectSession), emailRepo, nil)
