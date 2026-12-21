@@ -1426,23 +1426,40 @@ func (s *campaignService) Estimate(ctx context.Context, orgID uuid.UUID, in *mod
 // the contact must already be a lead of it, so a pause can never be used to
 // probe another workspace's ids.
 func (s *campaignService) PauseLead(ctx context.Context, orgID, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, *errx.Error) {
+	return s.pauseLead(ctx, orgID, campaignID, contactID, until, reason, false)
+}
+
+// PauseLeadIfUnheld is PauseLead that leaves a live hold in place and refuses.
+func (s *campaignService) PauseLeadIfUnheld(ctx context.Context, orgID, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, *errx.Error) {
+	return s.pauseLead(ctx, orgID, campaignID, contactID, until, reason, true)
+}
+
+func (s *campaignService) pauseLead(ctx context.Context, orgID, campaignID, contactID uuid.UUID, until *time.Time, reason string, onlyIfUnheld bool) (*models.LeadHold, *errx.Error) {
 	if s.campaignProgressRepo == nil {
 		return nil, errx.InternalError()
 	}
 	if xerr := s.ownedCampaign(ctx, orgID, campaignID); xerr != nil {
 		return nil, xerr
 	}
-	if until != nil {
-		now := time.Now()
-		if !until.After(now) {
-			return nil, errx.New(errx.BadRequest, "until must be in the future")
+	if xerr := validLeadHoldUntil(until); xerr != nil {
+		return nil, xerr
+	}
+	reason = models.ClampLine(reason, leadHoldReasonMaxLen)
+	if onlyIfUnheld {
+		hold, err := s.campaignProgressRepo.HoldLeadIfUnheld(ctx, campaignID, contactID, until, reason)
+		switch {
+		case errors.Is(err, repository.ErrLeadNotInCampaign):
+			return nil, errx.New(errx.NotFound, "contact is not a lead of this campaign")
+		case errors.Is(err, repository.ErrLeadAlreadyHeld):
+			return nil, errx.NewWithIdentifier(errx.Conflict, "lead_already_held",
+				"this lead is already held in this campaign; review that hold before changing it")
+		case err != nil:
+			return nil, errx.InternalError()
 		}
-		if until.After(now.AddDate(0, 0, leadHoldMaxDays)) {
-			return nil, errx.New(errx.BadRequest, "until must be within a year; remove the lead from the campaign instead")
-		}
+		return hold, nil
 	}
 	hold, err := s.campaignProgressRepo.HoldLead(ctx, campaignID, contactID,
-		until, models.ClampLine(reason, leadHoldReasonMaxLen), models.LeadHoldSourceManual)
+		until, reason, models.LeadHoldSourceManual)
 	if err != nil {
 		return nil, errx.InternalError()
 	}
@@ -1452,6 +1469,113 @@ func (s *campaignService) PauseLead(ctx context.Context, orgID, campaignID, cont
 		return nil, errx.New(errx.NotFound, "contact is not a lead of this campaign")
 	}
 	return hold, nil
+}
+
+// validLeadHoldUntil refuses an end that has passed or lies beyond the longest hold.
+func validLeadHoldUntil(until *time.Time) *errx.Error {
+	if until == nil {
+		return nil
+	}
+	now := time.Now()
+	if !until.After(now) {
+		return errx.New(errx.BadRequest, "until must be in the future")
+	}
+	if until.After(now.AddDate(0, 0, leadHoldMaxDays)) {
+		return errx.New(errx.BadRequest, "until must be within a year; remove the lead from the campaign instead")
+	}
+	return nil
+}
+
+// PauseLeadIfHoldIs is PauseLead guarded by the effective hold the caller reviewed.
+func (s *campaignService) PauseLeadIfHoldIs(ctx context.Context, orgID, campaignID, contactID uuid.UUID, expected *models.LeadHold, until *time.Time, reason string) (*models.LeadHold, *errx.Error) {
+	if expected == nil {
+		return s.pauseLead(ctx, orgID, campaignID, contactID, until, reason, true)
+	}
+	if s.campaignProgressRepo == nil {
+		return nil, errx.InternalError()
+	}
+	if xerr := s.ownedCampaign(ctx, orgID, campaignID); xerr != nil {
+		return nil, xerr
+	}
+	if xerr := validLeadHoldUntil(until); xerr != nil {
+		return nil, xerr
+	}
+	if !ordinaryLeadHoldSource(expected.Source) {
+		return nil, leadHoldNotResumable()
+	}
+	hold, err := s.campaignProgressRepo.ReplaceLeadHoldIfHeld(ctx, campaignID, contactID, *expected,
+		until, models.ClampLine(reason, leadHoldReasonMaxLen))
+	if err != nil {
+		return nil, leadHoldGuardError(err)
+	}
+	return hold, nil
+}
+
+// ResumeLeadIfHoldIs is ResumeLeadIfHeld, or with nil expected a read that refuses a lead held since review.
+func (s *campaignService) ResumeLeadIfHoldIs(ctx context.Context, orgID, campaignID, contactID uuid.UUID, expected *models.LeadHold) (bool, *errx.Error) {
+	if expected != nil {
+		if !ordinaryLeadHoldSource(expected.Source) {
+			if xerr := s.ownedCampaign(ctx, orgID, campaignID); xerr != nil {
+				return false, xerr
+			}
+			return false, leadHoldNotResumable()
+		}
+		return s.ResumeLeadIfHeld(ctx, orgID, campaignID, contactID, *expected)
+	}
+	// Nothing to lift and nothing written, so a read decides it.
+	hold, xerr := s.readLeadHold(ctx, orgID, campaignID, contactID, true)
+	if xerr != nil {
+		return false, xerr
+	}
+	if hold == nil {
+		return false, nil
+	}
+	if !ordinaryLeadHoldSource(hold.Source) {
+		return false, leadHoldNotResumable()
+	}
+	return false, leadHoldGuardError(repository.ErrLeadHoldChanged)
+}
+
+// GetEffectiveLeadHolds reads the hold routing enforces on many leads of one campaign at once.
+func (s *campaignService) GetEffectiveLeadHolds(ctx context.Context, orgID, campaignID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]*models.LeadHold, *errx.Error) {
+	if s.campaignProgressRepo == nil {
+		return nil, errx.InternalError()
+	}
+	if xerr := s.ownedCampaign(ctx, orgID, campaignID); xerr != nil {
+		return nil, xerr
+	}
+	holds, err := s.campaignProgressRepo.GetEffectiveLeadHolds(ctx, campaignID, contactIDs)
+	if err != nil {
+		return nil, errx.InternalError()
+	}
+	return holds, nil
+}
+
+// ordinaryLeadHoldSource is a hold the slot carries; review and a pending send outcome settle on their own.
+func ordinaryLeadHoldSource(source string) bool {
+	return source != models.LeadHoldSourceReview && source != leadHoldSourceSendRecovery
+}
+
+// leadHoldSourceSendRecovery is the effective source of a lead waiting for a send outcome.
+const leadHoldSourceSendRecovery = "send_recovery"
+
+func leadHoldNotResumable() *errx.Error {
+	return errx.NewWithIdentifier(errx.Conflict, "lead_hold_not_resumable",
+		"this lead is waiting for review or for a send to be confirmed; it continues once that is settled")
+}
+
+// leadHoldGuardError answers a refused guarded hold write.
+func leadHoldGuardError(err error) *errx.Error {
+	switch {
+	case errors.Is(err, repository.ErrLeadNotInCampaign):
+		return errx.New(errx.NotFound, "contact is not a lead of this campaign")
+	case errors.Is(err, repository.ErrLeadHoldNotResumable):
+		return leadHoldNotResumable()
+	case errors.Is(err, repository.ErrLeadHoldChanged):
+		return errx.NewWithIdentifier(errx.Conflict, "lead_hold_changed",
+			"this lead's hold changed since it was read; review the current hold before changing it")
+	}
+	return errx.InternalError()
 }
 
 // ResumeLead lifts the hold and, only when there was one to lift, pulls the
@@ -1480,15 +1604,46 @@ func (s *campaignService) ResumeLead(ctx context.Context, orgID, campaignID, con
 	return nil
 }
 
+// ResumeLeadIfHeld is ResumeLead guarded by the hold the caller reviewed; it wakes only on a lift.
+func (s *campaignService) ResumeLeadIfHeld(ctx context.Context, orgID, campaignID, contactID uuid.UUID, expected models.LeadHold) (bool, *errx.Error) {
+	if s.campaignProgressRepo == nil {
+		return false, errx.InternalError()
+	}
+	if xerr := s.ownedCampaign(ctx, orgID, campaignID); xerr != nil {
+		return false, xerr
+	}
+	lifted, err := s.campaignProgressRepo.ResumeLeadIfHeld(ctx, campaignID, contactID, expected)
+	if err != nil {
+		return false, leadHoldGuardError(err)
+	}
+	if lifted {
+		s.WakeCampaigns(ctx, orgID, []string{campaignID.String()})
+	}
+	return lifted, nil
+}
+
+// GetEffectiveLeadHold reads the hold routing enforces on one lead.
+func (s *campaignService) GetEffectiveLeadHold(ctx context.Context, orgID, campaignID, contactID uuid.UUID) (*models.LeadHold, *errx.Error) {
+	return s.readLeadHold(ctx, orgID, campaignID, contactID, true)
+}
+
 // GetLeadHold reads the live hold on one lead.
 func (s *campaignService) GetLeadHold(ctx context.Context, orgID, campaignID, contactID uuid.UUID) (*models.LeadHold, *errx.Error) {
+	return s.readLeadHold(ctx, orgID, campaignID, contactID, false)
+}
+
+func (s *campaignService) readLeadHold(ctx context.Context, orgID, campaignID, contactID uuid.UUID, effective bool) (*models.LeadHold, *errx.Error) {
 	if s.campaignProgressRepo == nil {
 		return nil, errx.InternalError()
 	}
 	if xerr := s.ownedCampaign(ctx, orgID, campaignID); xerr != nil {
 		return nil, xerr
 	}
-	hold, err := s.campaignProgressRepo.GetLeadHold(ctx, campaignID, contactID)
+	read := s.campaignProgressRepo.GetLeadHold
+	if effective {
+		read = s.campaignProgressRepo.GetEffectiveLeadHold
+	}
+	hold, err := read(ctx, campaignID, contactID)
 	if errors.Is(err, repository.ErrLeadNotInCampaign) {
 		return nil, errx.New(errx.NotFound, "contact is not a lead of this campaign")
 	}
@@ -1748,4 +1903,45 @@ func (s *campaignService) maxActiveCampaigns(ctx context.Context, orgID uuid.UUI
 		return config.HardCapCampaignsActive, nil
 	}
 	return *limits.MaxActiveCampaigns, nil
+}
+
+func (s *campaignService) ChangeExternalReplies(ctx context.Context, change models.ExternalReplyChange) (int, *errx.Error) {
+	if s.campaignProgressRepo == nil {
+		return 0, errx.InternalError()
+	}
+	if change.UndoID == nil {
+		switch change.Input.Source {
+		case "email", "phone", "sms", "linkedin", "whatsapp", "in_person", "other":
+		default:
+			return 0, errx.New(errx.BadRequest, "Choose how the lead replied.")
+		}
+		switch change.Input.StopScope {
+		case "campaign", "none":
+		case "all_active":
+			if change.Restricted {
+				return 0, errx.ErrForbidden
+			}
+		default:
+			return 0, errx.New(errx.BadRequest, "Choose where to stop follow-ups.")
+		}
+		change.Input.Note = strings.TrimSpace(change.Input.Note)
+		if utf8.RuneCountInString(change.Input.Note) > 500 {
+			return 0, errx.New(errx.BadRequest, "Keep the note to 500 characters.")
+		}
+	}
+	changed, wake, err := s.campaignProgressRepo.ChangeExternalReplies(ctx, change)
+	if errors.Is(err, repository.ErrLeadNotInCampaign) {
+		return 0, errx.ErrNotFound
+	}
+	if errors.Is(err, repository.ErrExternalReplyScope) {
+		return 0, errx.ErrForbidden
+	}
+	if err != nil {
+		errs.CaptureException(err)
+		return 0, errx.InternalError()
+	}
+	if len(wake) > 0 {
+		s.WakeCampaigns(ctx, change.OrganizationID, wake)
+	}
+	return changed, nil
 }

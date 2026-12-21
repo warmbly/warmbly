@@ -7,6 +7,8 @@ description: "Connect hundreds or thousands of mailboxes from a spreadsheet, a v
 
 Moving from Smartlead, Instantly or another outreach tool? [Migrate from another tool](./migrate-from-another-tool.mdx) brings the mailboxes over with your campaigns, leads and blocklist from an API key.
 
+On [iPhone and iPad](./mobile.mdx#connect-a-mailbox), open **Mailbox setup > Vendors, links and imports**. Choose **Connect a vendor account or import a file**. For a file, check the warmup settings in the preview. Choose **Use these next time** to keep those settings for your next import in this workspace. Open **All imports** to check progress or retry failed rows.
+
 ## Import a file
 
 <Steps>
@@ -510,6 +512,32 @@ A retry is possible for 7 days after the import finishes. After that the row's c
 - An inbox vendor connection (its sealed key and IDs) is kept until you delete it. So is an admin grant, which holds the domains it covers, the tenant, and for Google the admin address; it holds no token.
 
 The saved column mappings and vendor connections travel with a [workspace export](./workspace-export-import.mdx). Imports themselves do not, and neither do admin grants: a grant is recorded only after the workspace proves the domain or organization on the instance it runs on, and an archive proves nothing. The mailboxes a grant connected do travel. On the destination, make the grant again, then pick those users in its directory (they are listed as already connected, so connecting every user not yet here skips them), or import a file of their addresses with **Update** for existing mailboxes. Each one relinks the mailbox that arrived, with its history and settings, rather than adding a second one.
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+A file or pasted list opens a review before anything is imported.
+
+- **Columns.** Warmbly suggests a column for each field from the headers and values. Check them, or choose **Edit columns**. Password values are never shown, and addresses can be hidden in the samples. **Remember these columns for files with the same headers** reuses the mapping next time.
+- **Existing mailboxes.** Choose **Skip** to leave a mailbox that is already connected exactly as it is, or **Update** to replace its password, servers and sign-in with its row and apply the row's settings and your warmup choice.
+- **Warmup.** Choose **As each row says**, a warmup setting for every mailbox, or **Leave warmup as it is**. Warmup numbers are between 0 and 100. **Use these next time** keeps the choices for this workspace.
+- **Domains.** For file, paste, vendor and grant imports, the review can set an own tracking subdomain and a root redirect for up to 50 domains. Shared providers such as Gmail and domains whose DNS nobody can change get no choice. Tracking is the suggested default. When you turn on a redirect with no address typed, Warmbly may suggest the website most of your sending domains already use, for you to change or clear. A tracking host needs a CNAME you add after the import, and links use the shared host until it resolves.
+- **Allowance.** If the import would go past the workspace's [mailbox allowance](./mailboxes.mdx#mailbox-allowance), the review says how much room is left. The allowance is read-only in the app.
+
+Your selection and options are confirmed together. If you change a setting or something becomes invalid, review it again before importing. If you are signed out, change server or workspace, or the list changes after you confirm, nothing is sent and you review it again.
+
+If no clear answer arrives after you start, the app says it cannot confirm the import started. Check **All imports** before trying again. Trying again unchanged repeats the same request, which the server answers with the first result while it still remembers it. Closing the app or changing the request starts a new one, so check **All imports** first. A notice about this can stay after you close the sheet, but may be gone after you restart the app.
+
+When an import finishes, **Open Sending domains** shows any DNS record a new domain still needs. Nothing changes until you act there. In **All imports**, retrying sends only failed rows, so nothing connects twice.
+
+Choose **Link GraphKit** or **Link another workspace** to add a separate vendor account. To restore an existing link, tap the account marked **unlinked** or choose **Link the workspace again** in its details. This works for both separate links and the original workspace-wide link. Your agency restores links it manages.
+
+If the app cannot confirm which account was linked, refresh the vendor list before trying again. The app stops before making any further changes. On older servers, keep the approval sheet open until GraphKit returns you to the app. If the server does not support separate links, you can still restore the original workspace-wide link.
+
+Linking GraphKit offers **Add new mailboxes automatically**. On a new link it applies to mailboxes created there later, which then count toward the allowance. Relinking an account keeps its own setting, and the app says when it cannot confirm whether the setting is on. On an older server, check the setting on the vendor account afterwards.
 
 </Fold>
 

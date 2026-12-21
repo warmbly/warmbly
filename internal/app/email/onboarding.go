@@ -34,6 +34,14 @@ func IsWebState(state string) bool {
 	return strings.HasPrefix(state, WebStatePrefix)
 }
 
+// NativeStatePrefix marks a reauth state the native app started; only a live one returns on the app's scheme.
+const NativeStatePrefix = config.NativeStateMarker
+
+// IsNativeState reports whether a callback state carries the native app's marker.
+func IsNativeState(state string) bool {
+	return strings.HasPrefix(state, NativeStatePrefix)
+}
+
 // newState mints a state nonce, marked when the dashboard started the flow.
 func newState(web bool) (string, error) {
 	n, err := crypt.Nonce()

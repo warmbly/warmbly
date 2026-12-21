@@ -267,6 +267,8 @@ func (r *socialRepository) BeginActionDispatch(ctx context.Context, source Socia
 		UPDATE social_actions a SET social_account_id=sender.social_account_id, sender_attached_at=sender.created_at, updated_at=clock_timestamp()
 		FROM sender WHERE a.organization_id=$1 AND a.id=$2 AND a.updated_at=$3 AND a.status='pending' AND a.graphkit_id IS NULL
 		  AND a.campaign_id=sender.campaign_id AND a.channel=sender.channel
+		  AND NOT EXISTS (SELECT 1 FROM campaign_leads cl WHERE cl.campaign_id=a.campaign_id
+		      AND cl.contact_id=a.contact_id AND cl.external_reply_stops IS NOT NULL)
 		  AND a.graphkit_connection_id IS NOT DISTINCT FROM NULLIF($7::uuid,'00000000-0000-0000-0000-000000000000')
 		RETURNING a.sender_attached_at, a.updated_at`, a.OrganizationID, a.ID, a.UpdatedAt, a.CampaignID, sender.ID, sender.GraphKitID, source.ConnectionID).
 		Scan(&attachedAt, &updatedAt)
@@ -411,6 +413,7 @@ func (r *socialRepository) ActionsToStop(ctx context.Context, contactID *uuid.UU
 			WHEN cl.contact_id IS NULL THEN 'removed_from_campaign'
 			WHEN c.subscribed IS FALSE THEN 'unsubscribed'
 			WHEN COALESCE(c.email, '') <> '' AND recipient_suppressed(a.organization_id, c.email) THEN 'suppressed'
+			WHEN cl.external_reply_stops IS NOT NULL THEN 'replied'
 			WHEN ca.stop_on_reply AND (
 				EXISTS (SELECT 1 FROM campaign_contact_progress p
 					WHERE p.campaign_id = ca.id AND p.contact_id = a.contact_id AND p.replied_at > a.created_at)

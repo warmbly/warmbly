@@ -76,6 +76,22 @@ func DashboardOriginFromContext(ctx context.Context) string {
 	return TrustedOrigin(origin)
 }
 
+type nativeReturnKey struct{}
+
+// NativeStateMarker opens or follows a flow's own state prefix on a state minted for the native app; nonces never contain '.'.
+const NativeStateMarker = "app."
+
+// WithNativeReturn marks an authorized OAuth start whose callback returns on the native app's scheme.
+func WithNativeReturn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, nativeReturnKey{}, true)
+}
+
+// NativeReturnFromContext reports whether WithNativeReturn marked this start.
+func NativeReturnFromContext(ctx context.Context) bool {
+	native, _ := ctx.Value(nativeReturnKey{}).(bool)
+	return native
+}
+
 func dashboardBaseURL(origin string) string {
 	if trusted := TrustedOrigin(origin); trusted != "" {
 		return trusted

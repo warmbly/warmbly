@@ -3240,7 +3240,7 @@
       "post": {
         "operationId": "mailboxes_warmup_stop",
         "summary": "Stop warmup",
-        "description": "Disables warmup entirely and clears ramp progress. A later start begins a fresh ramp.",
+        "description": "Stops warmup sending and receiving and sets diagnostic participation to off. Ramp history and safety holds are kept, so a later start resumes the ramp where it left off and turns receiving back on. Stopping also lifts the reply-gated cold sending ceiling.",
         "tags": [
           "mailboxes"
         ],
@@ -5844,7 +5844,7 @@
       "post": {
         "operationId": "campaigns_send_test_email",
         "summary": "Send a test email",
-        "description": "Send a one-off preview of a sequence step to a recipient through a chosen mailbox. Scope SEND_CAMPAIGNS, org permission send_campaigns.",
+        "description": "Send a one-off preview of a sequence step to a recipient through a chosen mailbox. An accepted test was handed on for sending, which does not guarantee delivery. Scope SEND_CAMPAIGNS, org permission send_campaigns. Passing contact_id also requires READ_CONTACTS, org permission view_contacts.",
         "tags": [
           "campaigns"
         ],
@@ -5879,7 +5879,7 @@
         },
         "responses": {
           "200": {
-            "description": "Test email sent.",
+            "description": "Test email accepted for sending. This does not confirm delivery.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5928,8 +5928,28 @@
               }
             }
           },
+          "409": {
+            "description": "The step's files are no longer the expected_attachment_ids, code test_attachments_changed. Nothing was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The step's files could not be read for the expected_attachment_ids check. Nothing was sent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6419,7 +6439,7 @@
       "get": {
         "operationId": "campaigns_get_lead_hold",
         "summary": "Get a lead's hold",
-        "description": "Read whether one contact's flow inside this campaign is currently held. Scope READ_CAMPAIGNS, org permission view_campaigns.",
+        "description": "Read whether one contact's flow inside this campaign is currently held. With effective=true it answers the hold routing enforces: a pending send outcome (source send_recovery), then waiting for review, then the hold slot. Scope READ_CAMPAIGNS, org permission view_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -6446,6 +6466,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "effective",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "true reads the effective hold the guarded writes compare against. A server that predates this parameter ignores it and answers the hold slot."
           }
         ],
         "responses": {
@@ -6455,6 +6485,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CampaignLeadHoldResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "effective is not true or false.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -6506,7 +6546,7 @@
       "post": {
         "operationId": "campaigns_pause_lead",
         "summary": "Pause a lead",
-        "description": "Hold one contact's flow inside one campaign until a date, or with no end. The contact stays subscribed and stays a lead. The body states an absolute hold rather than a delta, so a retry lands on the same state. On a lead waiting for review it writes the manual pause and answers with it, and the lead keeps waiting for review; approving it later leaves the pause in place. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "description": "Hold one contact's flow inside one campaign until a date, or with no end. The contact stays subscribed and stays a lead. The body states an absolute hold rather than a delta, so a retry lands on the same state. On a lead waiting for review it writes the manual pause and answers with it, and the lead keeps waiting for review; approving it later leaves the pause in place. With only_if_unheld it never replaces a live hold. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -6596,6 +6636,16 @@
               }
             }
           },
+          "409": {
+            "description": "only_if_unheld was set and the lead is already held, waiting for review or waiting for a send outcome (lead_already_held). Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited.",
             "content": {
@@ -6613,7 +6663,7 @@
       "post": {
         "operationId": "campaigns_resume_lead",
         "summary": "Resume a lead",
-        "description": "Lift the hold now. The held time is dropped rather than carried, and the campaign's wakeup is pulled forward. Resuming a lead that is not held succeeds and changes nothing. Resuming never approves a lead waiting for review: it lifts any other hold, and the lead goes back to waiting for review. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "description": "Lift the hold now. The held time is dropped rather than carried, and the campaign's wakeup is pulled forward. Resuming a lead that is not held succeeds and changes nothing. Resuming never approves a lead waiting for review: it lifts any other hold, and the lead goes back to waiting for review. With expected_hold only that exact ordinary hold is lifted, and only a lift wakes the campaign. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -6642,6 +6692,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignLeadResumeRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK.",
@@ -6649,6 +6709,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CampaignLeadHoldResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, or expected_hold has no since.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -6675,6 +6745,296 @@
           },
           "404": {
             "description": "The campaign is not the caller's organization's, or the contact is not a lead of it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "expected_hold no longer matches: a different live hold (lead_hold_changed), or the lead is waiting for review or a send outcome (lead_hold_not_resumable). Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/leads/bulk/holds": {
+      "post": {
+        "operationId": "campaigns_bulk_get_lead_holds",
+        "summary": "Read many leads' holds",
+        "description": "Read the effective hold of up to 500 contacts in this campaign at once, as GET .../hold?effective=true answers each. It changes nothing; it is a POST only because the ids are in the body. Send the answer back as expected_holds to guard a bulk pause or resume. A server that predates this route answers 404. Scope READ_CAMPAIGNS, org permission view_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignLeadBulkHoldsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignLeadBulkHoldsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "contact_ids is missing, empty, longer than 500 or holds an invalid id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The campaign is not the caller's organization's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/leads/bulk/pause": {
+      "post": {
+        "operationId": "campaigns_bulk_pause_leads",
+        "summary": "Pause many leads",
+        "description": "Hold up to 500 leads of one campaign, as the single pause does for each. The hold is absolute, so an unguarded retry lands on the same rows. With expected_holds each lead is written only while its effective hold is exactly the reviewed one. Each lead answers in its own row, so one failure does not stop the rest. Scope WRITE_CAMPAIGNS and BULK_CAMPAIGNS, org permission manage_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignLeadBulkHoldWriteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Each lead's outcome. A campaign outside the caller's organization fails every row with not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignLeadBulkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No leads named, more than 500, an invalid id, until in the past or more than a year away, or expected_holds that does not name exactly the leads once each with a hold or null. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/leads/bulk/resume": {
+      "post": {
+        "operationId": "campaigns_bulk_resume_leads",
+        "summary": "Resume many leads",
+        "description": "Lift the hold on up to 500 leads of one campaign, as the single resume does for each. until and reason are ignored. With expected_holds only each reviewed ordinary hold is lifted. Each lead answers in its own row, so one failure does not stop the rest. Scope WRITE_CAMPAIGNS and BULK_CAMPAIGNS, org permission manage_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignLeadBulkHoldWriteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Each lead's outcome. A campaign outside the caller's organization fails every row with not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignLeadBulkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No leads named, more than 500, an invalid id, or expected_holds that does not name exactly the leads once each with a hold or null. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8901,7 +9261,7 @@
         ],
         "operationId": "contacts_imports_save_draft",
         "summary": "Save a draft",
-        "description": "Stores a draft's in-progress mapping and options without checking them, so a client can autosave and resume it. They are checked on start. Scope `WRITE_CONTACTS`.",
+        "description": "Stores a draft's in-progress mapping and options without checking them, so a client can autosave and resume it. They are checked on start. With expected_updated_at only a draft still at that revision is saved. Scope `WRITE_CONTACTS`.",
         "security": [
           {
             "bearerAuth": []
@@ -8927,7 +9287,24 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ContactImportOptions"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ContactImportOptions"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "expected_updated_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time",
+                        "description": "Optional. The draft's updated_at as last read. The write applies only while the draft is still at that revision, else 409 contact_import_draft_changed. Absent or null is unguarded. A server that predates this field ignores it."
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -8944,7 +9321,7 @@
             }
           },
           "400": {
-            "description": "Malformed body.",
+            "description": "Malformed body, or expected_updated_at is not an RFC 3339 timestamp.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8984,7 +9361,7 @@
             }
           },
           "409": {
-            "description": "The import has already started.",
+            "description": "The import has already started, or expected_updated_at no longer matches the draft (contact_import_draft_changed).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9125,7 +9502,7 @@
         ],
         "operationId": "contacts_imports_start",
         "summary": "Start an import",
-        "description": "Queues a draft with its mapping and options; the server applies it in chunks. Starting an import that has already started returns it unchanged. Scope `BULK_CONTACTS`.",
+        "description": "Queues a draft with its mapping and options; the server applies it in chunks. Starting an import that has already started returns it unchanged. With expected_updated_at only a draft still at that revision starts, and an import that has already started is returned only when it runs exactly these options. Scope `BULK_CONTACTS`.",
         "security": [
           {
             "bearerAuth": []
@@ -9151,7 +9528,24 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ContactImportOptions"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ContactImportOptions"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "expected_updated_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time",
+                        "description": "Optional. The draft's updated_at as last read. The write applies only while the draft is still at that revision, else 409 contact_import_draft_changed. Absent or null is unguarded. A server that predates this field ignores it."
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -9168,7 +9562,7 @@
             }
           },
           "400": {
-            "description": "Invalid mapping, dedup, or target.",
+            "description": "Invalid mapping, dedup, or target, or expected_updated_at is not an RFC 3339 timestamp.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9208,7 +9602,7 @@
             }
           },
           "409": {
-            "description": "The import was cancelled.",
+            "description": "The import was cancelled, or expected_updated_at no longer matches (contact_import_draft_changed).",
             "content": {
               "application/json": {
                 "schema": {
@@ -21227,7 +21621,7 @@
       "post": {
         "operationId": "automations_test",
         "summary": "Test an automation",
-        "description": "Runs the automation against sample (or provided) data without side effects and returns the walked trace plus per-action previews.",
+        "description": "Runs the automation against sample (or provided) data without side effects and returns the walked trace plus per-action previews. AI steps and Ask AI conditions call the model for real when the test reaches them, so they can use the workspace AI allowance.",
         "tags": [
           "integrations"
         ],
@@ -21273,7 +21667,7 @@
             }
           },
           "400": {
-            "description": "Bad request.",
+            "description": "The body could not be read, or expected_updated_at is not an RFC 3339 timestamp. Nothing ran.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21304,6 +21698,16 @@
           },
           "404": {
             "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "expected_updated_at no longer matches the saved automation (automation_changed). Nothing ran.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26663,7 +27067,7 @@
       "post": {
         "operationId": "mailbox_vendors_graphkit_link_complete",
         "summary": "Complete a GraphKit mailbox link",
-        "description": "Record the active link that GraphKit confirmed for this workspace. Safe to repeat. A new connection enables automatic import of future non-admin mailboxes. Existing connections keep their auto_add setting. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
+        "description": "Record the active link that GraphKit confirmed for this workspace. Safe to repeat. A new connection imports future non-admin mailboxes automatically unless auto_add is false. Existing connections keep their auto_add setting. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
         "tags": [
           "mailboxes"
         ],
@@ -26685,6 +27089,16 @@
                   "session_id": {
                     "type": "string",
                     "description": "The mailbox link session returned by GraphKit for this workspace."
+                  },
+                  "mailbox_link_account": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Include the mailbox_link_account from the link start or picker for an independent link."
+                  },
+                  "auto_add": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Import new non-admin mailboxes automatically. Only applies when creating a connection."
                   }
                 }
               }
@@ -37236,7 +37650,7 @@
       "put": {
         "operationId": "campaigns_set_campaign_segments",
         "summary": "Set campaign segments",
-        "description": "Set campaign segments. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "description": "Replace the segments linked to a campaign. Their current members are enrolled as leads immediately and kept current; detaching a segment withdraws the leads it brought unless the campaign already wrote to them or somebody added them by hand. Send segment_ids (an explicit [] detaches all), or initial_segment_ids alone to link segments only to a draft that has none yet. A retry of an initial link that landed answers 409 unless it carries the same Idempotency-Key. A server that predates initial_segment_ids refuses it with 400. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -37267,11 +37681,46 @@
                 "properties": {
                   "segment_ids": {
                     "type": "array",
+                    "maxItems": 20,
                     "items": {
-                      "type": "string"
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "The complete set of linked segments. Required unless initial_segment_ids is sent; [] detaches all."
+                  },
+                  "initial_segment_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Segments to link to a draft with no linked segments. Never sent together with segment_ids."
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "segment_ids"
+                    ],
+                    "not": {
+                      "required": [
+                        "initial_segment_ids"
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "initial_segment_ids"
+                    ],
+                    "not": {
+                      "required": [
+                        "segment_ids"
+                      ]
                     }
                   }
-                }
+                ]
               }
             }
           }
@@ -37319,6 +37768,16 @@
           },
           "404": {
             "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "initial_segment_ids was sent but the campaign is no longer a draft or already has linked segments (campaign_segments_not_initial). Nothing was changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -49863,7 +50322,7 @@
       "post": {
         "operationId": "unibox_approve_agent_draft",
         "summary": "Approve agent draft",
-        "description": "Approve agent draft. Scope WRITE_UNIBOX, org permission access_unibox.",
+        "description": "Approve a pending agent draft and send it now from its mailbox, in its thread. body optionally replaces the draft's text. With expected_subject the draft is claimed only while it still carries that subject, so nothing unreviewed is sent. A server that predates expected_subject ignores it. Scope WRITE_UNIBOX, org permission access_unibox.",
         "tags": [
           "unibox"
         ],
@@ -49886,11 +50345,22 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "body": {
+                    "type": "string",
+                    "description": "The reviewed text to send. Empty keeps the draft's text."
+                  },
+                  "expected_subject": {
+                    "type": "string",
+                    "maxLength": 998,
+                    "description": "The subject the caller reviewed; send \"\" for a draft with no subject. Requires a non-empty body."
+                  }
+                }
               }
             }
           }
@@ -49907,7 +50377,7 @@
             }
           },
           "400": {
-            "description": "Validation error.",
+            "description": "Malformed body, or expected_subject is not a string, longer than 998 characters or sent without body (invalid_draft).",
             "content": {
               "application/json": {
                 "schema": {
@@ -49938,6 +50408,16 @@
           },
           "404": {
             "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The draft was already handled, or its subject changed since review (draft_changed). Nothing was sent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -69438,6 +69918,23 @@
             "type": "string",
             "format": "uuid",
             "description": "Step to render and send; defaults to the first step."
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional contact of the organization to render the copy for. Omitted renders for a placeholder contact. Also requires READ_CONTACTS, org permission view_contacts."
+          },
+          "expected_attachment_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "uniqueItems": true,
+            "description": "Optional check. The attachment ids the caller reviewed for this step, [] for none. When present the test is refused with 409 test_attachments_changed unless the step's files are exactly these. Omitted or null sends without the check. Older servers ignore it."
           }
         }
       },
@@ -69457,6 +69954,16 @@
           "account_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "step_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The step that was rendered and sent."
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Present only when contact_id was given."
           }
         }
       },
@@ -77448,6 +77955,18 @@
             "type": "object",
             "additionalProperties": true,
             "description": "Sample event payload to evaluate the flow against."
+          },
+          "skip_node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Action nodes switched off for this test. Each is recorded as skipped in the trace and never previewed or run."
+          },
+          "expected_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional. The automation's updated_at as last read. The test runs only while the saved automation is still that revision, else 409 automation_changed. A server that predates this field ignores it."
           }
         }
       },
@@ -79078,9 +79597,10 @@
               "inbox_tagging",
               "crm",
               "review",
-              "cc"
+              "cc",
+              "send_recovery"
             ],
-            "description": "What wrote it. review marks a lead waiting for approval in a review campaign, shown ahead of any other hold; only approving the lead or turning review mode off lifts it. cc holds a contact's own lead while they are copied on another lead's emails in the campaign; its reason is that lead's address."
+            "description": "What wrote it. review marks a lead waiting for approval in a review campaign, shown ahead of any other hold; only approving the lead or turning review mode off lifts it. cc holds a contact's own lead while they are copied on another lead's emails in the campaign; its reason is that lead's address. send_recovery appears only on effective reads (effective=true and the bulk holds read): the lead is waiting for the outcome of a send, and continues on its own once that is settled."
           }
         },
         "required": [
@@ -79114,6 +79634,224 @@
           "contact_id"
         ]
       },
+      "CampaignLeadExpectedHold": {
+        "type": "object",
+        "description": "The hold the caller reviewed, copied exactly as the effective hold read answered it. An absent or null until means no end, an absent reason means none.",
+        "properties": {
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "since"
+        ]
+      },
+      "CampaignLeadResumeRequest": {
+        "type": "object",
+        "properties": {
+          "expected_hold": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampaignLeadExpectedHold"
+              }
+            ],
+            "nullable": true,
+            "description": "When present, only this exact hold is lifted. A different live hold answers 409 lead_hold_changed, a lead waiting for review or a send outcome answers 409 lead_hold_not_resumable, and a lead with no live hold left answers 200 without changing anything. Absent or null keeps the unguarded resume. A server that predates this field ignores it and resumes unguarded."
+          }
+        }
+      },
+      "CampaignLeadBulkHoldsRequest": {
+        "type": "object",
+        "properties": {
+          "contact_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The contacts to read. A repeated id is read once."
+          }
+        },
+        "required": [
+          "contact_ids"
+        ]
+      },
+      "CampaignLeadBulkHoldsResult": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "results": {
+            "type": "array",
+            "description": "One entry per distinct requested contact, in request order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "contact_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "lead": {
+                  "type": "boolean",
+                  "description": "false when the contact is not a lead of this campaign."
+                },
+                "hold": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CampaignLeadHold"
+                    }
+                  ],
+                  "nullable": true,
+                  "description": "The effective hold routing enforces: a pending send outcome, then waiting for review, then the hold slot. Absent when the lead is free or the contact is not a lead."
+                }
+              },
+              "required": [
+                "contact_id",
+                "lead"
+              ]
+            }
+          }
+        },
+        "required": [
+          "campaign_id",
+          "results"
+        ]
+      },
+      "CampaignLeadBulkExpectedHold": {
+        "type": "object",
+        "description": "One lead's reviewed effective hold.",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hold": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampaignLeadExpectedHold"
+              }
+            ],
+            "nullable": true,
+            "description": "Required. The effective hold as the bulk holds read answered it, or null for a lead that was free."
+          }
+        },
+        "required": [
+          "contact_id",
+          "hold"
+        ]
+      },
+      "CampaignLeadBulkHoldWriteRequest": {
+        "type": "object",
+        "description": "Name the leads with contact_ids, with expected_holds, or with both. With expected_holds the write is guarded: it must name every lead once and nothing else (contact_ids are deduplicated first), and every check runs before any lead is written.",
+        "properties": {
+          "contact_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The leads to change; a repeated id is changed once. Required unless expected_holds is sent."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Pause only. When the hold lifts. Must be in the future and within a year. Omit or null for a hold with no end."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Pause only. Optional note shown next to the hold."
+          },
+          "expected_holds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/CampaignLeadBulkExpectedHold"
+            },
+            "description": "The reviewed effective hold of each lead. Pause then writes a lead only while its effective hold is exactly the reviewed one: a lead reviewed as free is paused only while still free (lead_already_held otherwise), and a reviewed ordinary hold is replaced keeping its start. Resume lifts only each reviewed ordinary hold, and a lead reviewed as free succeeds only while still free. A changed lead fails in its row with lead_hold_changed, a lead waiting for review or a send outcome with lead_hold_not_resumable. A server that predates this field refuses expected_holds sent without contact_ids with 400, and ignores it when contact_ids is also sent."
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "contact_ids"
+            ]
+          },
+          {
+            "required": [
+              "expected_holds"
+            ]
+          }
+        ]
+      },
+      "CampaignLeadBulkResult": {
+        "type": "object",
+        "properties": {
+          "succeeded": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "description": "One row per lead, in request order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "The contact id."
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "code": {
+                  "type": "string",
+                  "description": "On a failed row, the code the single route would answer, such as not_found, lead_already_held, lead_hold_changed or lead_hold_not_resumable."
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "ok"
+              ]
+            }
+          }
+        },
+        "required": [
+          "succeeded",
+          "failed",
+          "results"
+        ]
+      },
       "CampaignLeadPauseRequest": {
         "type": "object",
         "properties": {
@@ -79129,6 +79867,10 @@
             "type": "string",
             "maxLength": 200,
             "description": "Optional note shown next to the hold."
+          },
+          "only_if_unheld": {
+            "type": "boolean",
+            "description": "When true, the pause is written only while the lead has no effective hold, decided when the write lands. A lead already held, waiting for review or waiting for a send outcome answers 409 lead_already_held and is left unchanged, so a retry of a pause that landed also answers 409; read the hold to confirm it. A server that predates this field ignores it and replaces any live hold."
           }
         }
       },
@@ -79992,6 +80734,10 @@
             "type": "string",
             "format": "uuid",
             "description": "Present when the connection was made from the agency's vendor account; only agency staff can browse or import through it, and its key is changed at the agency."
+          },
+          "graphkit_account": {
+            "type": "boolean",
+            "description": "True for an independent GraphKit mailbox link. Renew it using this connection's id."
           },
           "auto_add": {
             "type": "boolean",

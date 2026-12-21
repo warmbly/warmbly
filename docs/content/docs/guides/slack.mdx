@@ -5,6 +5,8 @@ description: "Ask the Warmbly assistant from Slack, work inbox replies in a Slac
 
 Warmbly for Slack brings the AI assistant, your inbox replies and Warmbly notifications into the Slack workspace your team already uses.
 
+On iPhone and iPad, see [Slack in the iOS app](#slack-in-the-ios-app).
+
 ## Connect Slack
 
 <Steps>
@@ -123,7 +125,7 @@ A thread belongs to whoever is talking to the assistant in it, and only they con
 
 ### What it can do
 
-Everything the dashboard assistant can: find and edit contacts, read campaign stats, pause a campaign, turn warmup off on a mailbox, draft replies, and the rest of the list in [What you can ask](./ai-assistant.mdx#what-you-can-ask). The reply appears as one message that updates while the assistant works, with a line for each step it takes.
+Everything the dashboard assistant can: find and edit contacts, read campaign stats, pause a campaign, turn warmup off on a mailbox, draft replies, and the rest of the list in [What you can ask Remie](./ai-assistant.mdx#what-you-can-ask-remie). The reply appears as one message that updates while the assistant works, with a line for each step it takes.
 
 It can also set up Slack itself. Ask `@Warmbly send reply notifications here` or `@Warmbly use this channel for the inbox` in the channel you mean, or `@Warmbly only answer in DMs`. For an integration that is not connected yet, it gives you a link that opens the connect window in Warmbly, because connecting needs you signed in to the other service.
 
@@ -235,11 +237,28 @@ To work every reply in Slack rather than be pinged about it, use the [inbox chan
 | Choose channels, per-category routing, the inbox channel, and the assistant setting | **Manage settings** |
 | See the Slack connection, its settings and any missing permissions | **Manage settings** or **Use integrations** |
 | See every member's linked Slack account, and remove anyone's link | **Manage settings** |
-| Link or unlink your own Slack account, and turn your personal DMs on or off | Any member |
+| Link or unlink your own Slack account, and turn your personal DMs on or off | Any member with full access to the workspace |
 | Use the assistant from Slack | Any linked member with **Use AI** |
 | Reply, draft, label or assign from the inbox channel | Any linked member with **Use unified inbox** |
 
 Removing a member from the workspace ends what their Slack account can do here, because everything runs as their Warmbly membership at the time.
+
+</Fold>
+
+<Fold>
+
+## Slack in the iOS app
+
+In the [iOS app](./mobile.mdx), Slack has two places.
+
+- **Workspace tools > Integrations > Warmbly for Slack** holds the workspace connection. Members who manage settings choose the inbox channel, the default channel, per-category channels and the assistant setting. Members with **Use integrations** can read these settings.
+- **Your Slack account** is your own link. Find it under **Integrations**, or under **Notifications** in **More** or **Settings**. It works without **Manage settings** or **Use integrations**.
+
+The channel picker searches the channels Slack returns and shows the first page of matches. Type more of the name to narrow it. A private channel appears once you invite `@Warmbly` to it. Before saving a change to where inbox mail, notifications or the assistant can go, the app shows what changes and asks you to confirm. If the settings changed on the server in the meantime, nothing is saved and you review them again.
+
+To link from a message Warmbly sent you, open **Your Slack account** and paste the link or code. Choose **Review link** and check the Slack account and workspace it names. When the emails match, choose **Link my account**. When they differ, choose **Verify with Slack** and sign in to that Slack account. If the server can't verify it, sign in to Warmbly with the email on your Slack profile instead. If the app loses the answer, choose **Check whether it linked** before trying again.
+
+Once linked, you can turn **Notifications as DMs** on or off or choose **Unlink my Slack account**. Members with access limited to specific campaigns and mailboxes can't link Slack in that workspace. While a reseller pauses the workspace, Slack settings and your link are read-only.
 
 </Fold>
 

@@ -5,6 +5,8 @@ description: "Connect third-party tools over OAuth and send data out via webhook
 
 Integrations connect Warmbly to the rest of your tools. When a reply lands, a meeting is booked or an email bounces, your CRM, chat channel or automation tool hears about it.
 
+On [iPhone and iPad](./mobile.mdx#connect-a-service), open **Workspace tools > Integrations** to search for a service, connect an account or check recent activity.
+
 ## Connect an integration
 
 <Steps>
@@ -207,6 +209,20 @@ An OAuth app can only authorize against the instance that registered it, so a se
 Any change to the listing, or to the app's name, logo, website or permissions, removes the Featured mark until the team picks it again, so a featured app cannot change after it was chosen. Saving without changing anything keeps it. A hidden listing stays hidden when edited, and shows the team's note. **Unpublish** removes the listing and its link; workspaces that already installed the app keep their access until they revoke it.
 
 A listing's link must be 3 to 48 lowercase letters, numbers or single dashes, and the names of the built-in integrations are reserved. The tagline is at most 120 characters and the description 2,000. Every link must be `https`.
+
+</Fold>
+
+<Fold>
+
+## Integrations in the iOS app
+
+In the [iOS app](./mobile.mdx#connect-a-service), open **Workspace tools > Integrations**. Search covers built-in and listed community apps together. Filter by category, set up or connected, official or community, featured or coming soon, and change the sort. Search covers the listings loaded so far.
+
+To reach an unlisted app, choose **Open an app link** and paste the link from this server's dashboard or type its link name. On Warmbly Cloud, the app link can also open the app directly. A community app's page separates the workspace's installs from your own approval. Installing opens the developer's `https` install page after you confirm the host, and the page refreshes when you return. Approval still happens on Warmbly's consent screen. From your approval you can choose **Stop launching campaigns** or **Remove access**.
+
+**Your Slack account** is also here for members with full access, even without integration permissions. See [Slack in the iOS app](./slack.mdx#slack-in-the-ios-app).
+
+Provider sign-ins use the system sign-in sheet. On a self-hosted server, returning to the app after a provider or app approval needs a server that knows its dashboard address. If the app says the server can't do this yet, ask the operator to set `APP_URL`, then open the screen again.
 
 </Fold>
 

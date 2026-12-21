@@ -112,11 +112,14 @@ struct ComposeDraft: Codable, Identifiable, Sendable, Hashable {
     var bcc: [String]?
     var subject: String?
     var body: String?
+    /// Empty while the draft is plain text only.
+    var bodyHTML: String?
     var updatedAt: Date?
     var createdAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case id, to, cc, bcc, subject, body
+        case bodyHTML = "body_html"
         case emailAccountID = "email_account_id"
         case updatedAt = "updated_at"
         case createdAt = "created_at"
@@ -135,16 +138,39 @@ struct ComposeDraftPayload: Encodable, Sendable, Equatable {
     var bcc: [String]
     var subject: String
     var body: String
+    /// The HTML part; empty while the draft is plain text only.
+    var bodyHTML: String = ""
 
     enum CodingKeys: String, CodingKey {
         case to, cc, bcc, subject, body
         case emailAccountID = "email_account_id"
+        case bodyHTML = "body_html"
+    }
+
+    /// What the drafts endpoint refuses (`compose_drafts.go`), said before the request.
+    var sizeProblem: String? {
+        if body.utf8.count > ComposerBody.partByteLimit || bodyHTML.utf8.count > ComposerBody.partByteLimit {
+            return "Not saved: the message is over 100 KB."
+        }
+        if subject.utf8.count > 1000 { return "Not saved: the subject is too long." }
+        if to.count > 100 || cc.count > 100 || bcc.count > 100 { return "Not saved: more than 100 recipients in one field." }
+        return nil
+    }
+
+    /// The payload as a draft row, for reopening it in a window.
+    func draft(id: String, createdAt: Date?, updatedAt: Date?) -> ComposeDraft {
+        ComposeDraft(
+            id: id, emailAccountID: emailAccountID.isEmpty ? nil : emailAccountID, to: to, cc: cc, bcc: bcc,
+            subject: subject, body: body, bodyHTML: bodyHTML.isEmpty ? nil : bodyHTML,
+            updatedAt: updatedAt, createdAt: createdAt
+        )
     }
 
     var isEmpty: Bool {
         to.isEmpty && cc.isEmpty && bcc.isEmpty
             && subject.trimmingCharacters(in: .whitespaces).isEmpty
             && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && bodyHTML.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
@@ -215,5 +241,29 @@ struct ComposeAIDraftResponse: Codable, Sendable {
         if grounding.voiceProfile == true { parts.append("voice profile") }
         guard !parts.isEmpty else { return nil }
         return "Grounded in " + parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Partner pause
+
+/// What the composer says while the workspace's reseller has paused it; reads stay on, writes stop.
+@MainActor
+enum ComposePause {
+    /// The pause, when the open workspace is the one paused; nil otherwise.
+    static func partner(_ session: SessionStore) -> PartnerManaged? {
+        guard let partner = session.partnerManaged, partner.paused else { return nil }
+        return partner
+    }
+
+    static func composerNotice(_ session: SessionStore) -> String {
+        let raw = partner(session)?.brand ?? "your reseller"
+        let brand = raw.prefix(1).uppercased() + raw.dropFirst()
+        let lead = partner(session)?.cancelled == true ? "\(brand) cancelled this workspace" : "\(brand) paused this workspace"
+        return "\(lead). Sending, AI writing and saving to Drafts are off. Your text stays in this window, and on this device in memory if you close it, until you sign out or the app quits."
+    }
+
+    static func draftsNotice(_ session: SessionStore) -> String {
+        let brand = partner(session)?.brand ?? "your reseller"
+        return "This workspace is paused by \(brand). Drafts can be opened and read, not deleted, and unsaved edits stay on this device."
     }
 }

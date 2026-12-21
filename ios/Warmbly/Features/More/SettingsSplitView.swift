@@ -5,32 +5,28 @@ import SwiftUI
 
 /// A page the wide layout shows beside its list.
 enum SettingsPane: Hashable {
-    case profile, notifications, security, billing, appearance, team, templates, activity
+    case page(SettingsDestination)
+    case appearance
+
+    static let profile = SettingsPane.page(.profile)
+    static let notifications = SettingsPane.page(.notifications)
+    static let security = SettingsPane.page(.security)
+    static let invitations = SettingsPane.page(.invitations)
+    static let billing = SettingsPane.page(.billing)
+    static let team = SettingsPane.page(.team)
+    static let templates = SettingsPane.page(.templates)
+    static let activity = SettingsPane.page(.activity)
+    static let organization = SettingsPane.page(.organization)
+    static let crm = SettingsPane.page(.crm)
 
     init(_ destination: SettingsDestination) {
-        switch destination {
-        case .profile: self = .profile
-        case .notifications: self = .notifications
-        case .security: self = .security
-        case .billing: self = .billing
-        case .team: self = .team
-        case .templates: self = .templates
-        case .activity: self = .activity
-        }
+        self = .page(destination)
     }
 
     /// The page pushed for it on a narrow window; appearance is inline there.
     var destination: SettingsDestination? {
-        switch self {
-        case .profile: .profile
-        case .notifications: .notifications
-        case .security: .security
-        case .billing: .billing
-        case .appearance: nil
-        case .team: .team
-        case .templates: .templates
-        case .activity: .activity
-        }
+        if case let .page(destination) = self { return destination }
+        return nil
     }
 }
 
@@ -40,7 +36,7 @@ struct SettingsSplitView: View {
     let ctx: SettingsHubContext
     @Binding var selection: SettingsPane?
     let contentWidth: CGFloat
-    let refresh: () async -> Void
+    let refresh: @MainActor () async -> Void
 
     var body: some View {
         let access = HubAccess(env)
@@ -69,25 +65,15 @@ struct SettingsSplitView: View {
 
     /// Falls back to Profile when the member lost access to the chosen page.
     private func resolved(_ pane: SettingsPane, _ access: HubAccess) -> SettingsPane {
-        switch pane {
-        case .billing where !access.billing: .profile
-        case .templates where !access.campaigns: .profile
-        case .activity where !access.analytics: .profile
-        default: pane
-        }
+        guard let destination = pane.destination else { return pane }
+        return access.allows(destination) ? pane : .profile
     }
 
     @ViewBuilder
     private func page(_ pane: SettingsPane) -> some View {
         switch pane {
-        case .profile: ProfileSettingsView()
-        case .notifications: NotificationsView()
-        case .security: SecurityInfoView()
-        case .billing: BillingView()
+        case let .page(destination): SettingsDestinationPage(destination: destination)
         case .appearance: AppearanceSettingsPage()
-        case .team: TeamMembersView()
-        case .templates: TemplatesListView()
-        case .activity: AuditLogView()
         }
     }
 }
@@ -98,13 +84,14 @@ struct SettingsSplitView: View {
 /// sidebar, the workspace pages it would otherwise hold.
 private struct SettingsPaneList: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.commandShell) private var commandShell
     @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.standard
     let ctx: SettingsHubContext
     let access: HubAccess
     let showsWorkspace: Bool
     let selection: SettingsPane
     let select: (SettingsPane) -> Void
-    let refresh: () async -> Void
+    let refresh: @MainActor () async -> Void
     @Namespace private var selectionNS
 
     private var store: SettingsHubStore { ctx.store }
@@ -118,16 +105,17 @@ private struct SettingsPaneList: View {
                 }
                 group("Preferences") {
                     row(.profile, icon: "person.crop.circle.fill", color: SettingsPalette.profile, title: "Profile")
-                    row(.notifications, icon: "bell.badge.fill", color: SettingsPalette.notifications, title: "Notifications", badge: store.unreadNotifications)
+                    row(.notifications, icon: "bell.badge.fill", color: SettingsPalette.notifications, title: "Notifications", badge: store.unreadNotifications ?? 0)
                     row(
                         .security, icon: "lock.shield.fill", color: SettingsPalette.security, title: "Security",
                         value: store.securityValue.text.isEmpty ? nil : store.securityValue.text,
                         dot: store.securityValue.text.isEmpty ? nil : store.securityValue.color
                     )
+                    row(.invitations, icon: "envelope.open.fill", color: SettingsPalette.invitations, title: "Invitations", badge: store.pendingInvitations)
                     if access.billing {
                         row(
                             .billing, icon: "creditcard.fill", color: SettingsPalette.billing, title: "Billing",
-                            value: store.trialLabel ?? (store.hasLoaded ? store.planName() : nil)
+                            value: store.billingValue(access, env.session)
                         )
                     }
                     row(
@@ -135,7 +123,11 @@ private struct SettingsPaneList: View {
                         value: appearance == .system ? "Automatic" : appearance.title
                     )
                 }
-                if showsWorkspace { workspace }
+                if access.workspace, showsWorkspace {
+                    group(nil) { coverRow(.tools, icon: "square.grid.2x2.fill", color: WTheme.accentDeep, title: "Workspace tools") }
+                    workspace
+                }
+                administration
                 group(nil) {
                     Button(role: .destructive, action: ctx.logout) {
                         PaneRowFace(icon: "rectangle.portrait.and.arrow.right", color: WTheme.negative, title: "Log out", destructive: true)
@@ -151,20 +143,29 @@ private struct SettingsPaneList: View {
             .padding(.bottom, 120)
         }
         .defaultScrollAnchor(SettingsDebug.anchor)
-        .refreshable { await refresh() }
+        .refreshable { await pullRefresh() }
         .background(GroupedSurface.page)
         .animation(.spring(response: 0.32, dampingFraction: 0.82), value: selection)
         .sensoryFeedback(.selection, trigger: selection)
     }
 
+    /// Pull to refresh calls the hub's refresh on the main actor it belongs to.
+    @MainActor
+    private func pullRefresh() async {
+        await refresh()
+    }
+
     private var header: some View {
-        let unread = store.unreadNotifications
+        let unread = store.unreadNotifications ?? 0
         return HStack(alignment: .center) {
             Text("Settings")
                 .font(.system(size: 19, weight: .semibold))
                 .tracking(-0.3)
                 .foregroundStyle(WTheme.ink)
             Spacer()
+            if let openSearch = commandShell.openSearch {
+                SettingsSearchButton(action: openSearch)
+            }
             Button { select(.notifications) } label: {
                 SettingsBellFace(unread: unread)
             }
@@ -221,8 +222,21 @@ private struct SettingsPaneList: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    if !access.billing, let role = env.session.role {
-                        Text(role.capitalized)
+                    if let viewed = RoleSummary.viewed(env.session) {
+                        // A client view: the role drawn and the member's own, never one label for both.
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text("Viewing as \(viewed)")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(WTheme.ink)
+                            Text("You: \(RoleSummary.own(env.session))")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(WTheme.inkSecondary)
+                        }
+                        .lineLimit(1)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(RoleSummary.spoken(env.session))
+                    } else if !access.billing, env.session.role != nil || env.session.isActualOwner {
+                        Text(RoleSummary.own(env.session))
                             .font(.system(size: 13))
                             .foregroundStyle(WTheme.inkSecondary)
                             .lineLimit(1)
@@ -249,7 +263,7 @@ private struct SettingsPaneList: View {
             if access.emails {
                 coverRow(
                     .mailboxes, icon: "envelope.fill", color: SettingsPalette.mailboxes, title: "Mailboxes",
-                    value: store.mailboxCount.map(String.init), dot: store.mailboxCaption?.color
+                    value: store.mailboxMetric, dot: store.mailboxCaption?.color
                 )
             }
             if access.analytics {
@@ -266,13 +280,26 @@ private struct SettingsPaneList: View {
             if access.campaigns {
                 row(.templates, icon: "doc.on.doc.fill", color: SettingsPalette.templates, title: "Templates", value: store.templateCount.map(String.init))
             }
-            row(
-                .team, icon: "person.2.fill", color: SettingsPalette.members, title: "Members",
-                value: env.session.currentOrg?.counts?.totalMembers.map(String.init)
-            )
             if access.analytics {
                 row(.activity, icon: "clock.arrow.circlepath", color: SettingsPalette.activity, title: "Activity")
             }
+        }
+    }
+
+    /// Workspace settings, people and agency pages; on iPad a restricted member reaches agency pages only here.
+    private var administration: some View {
+        group(access.workspace ? "Administration" : "Agency") {
+            if access.workspace {
+                row(.organization, icon: "building.2.fill", color: SettingsPalette.organization, title: "Workspace settings")
+                row(
+                    .team, icon: "person.3.fill", color: SettingsPalette.members, title: "Teams and roles",
+                    value: env.session.currentOrg?.counts?.totalMembers.map(String.init)
+                )
+                if access.crm {
+                    row(.crm, icon: "rectangle.3.group.fill", color: SettingsPalette.deals, title: "CRM")
+                }
+            }
+            coverRow(.agency, icon: "building.2.crop.circle.fill", color: SettingsPalette.agency, title: "Agency")
         }
     }
 

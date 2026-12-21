@@ -203,7 +203,7 @@ type VendorReconnect struct {
 // caller can reach is scoped by organization.
 type VendorConnectionRepository interface {
 	Create(ctx context.Context, c *models.VendorConnection, createdBy uuid.UUID) error
-	SaveGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, pair *GraphKitWorkspace, label string) (uuid.UUID, error)
+	SaveGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, pair *GraphKitWorkspace, label string, autoAdd bool) (uuid.UUID, error)
 	PendingGraphKitImports(ctx context.Context, orgID uuid.UUID) (map[string]uuid.UUID, error)
 	GraphKitAutoAddExclusions(ctx context.Context, orgID, connectionID uuid.UUID) (map[string]bool, error)
 	List(ctx context.Context, orgID uuid.UUID) ([]models.VendorConnection, error)
@@ -255,7 +255,7 @@ func (r *vendorConnectionRepository) Create(ctx context.Context, c *models.Vendo
 }
 
 // SaveGraphKitLink serializes first links and preserves the workspace's auto-add choice on retries.
-func (r *vendorConnectionRepository) SaveGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, pair *GraphKitWorkspace, label string) (uuid.UUID, error) {
+func (r *vendorConnectionRepository) SaveGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, pair *GraphKitWorkspace, label string, autoAdd bool) (uuid.UUID, error) {
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
 		return uuid.Nil, err
@@ -270,11 +270,11 @@ func (r *vendorConnectionRepository) SaveGraphKitLink(ctx context.Context, orgID
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO mailbox_vendor_connections AS c
 			(id, organization_id, vendor, label, credentials, status, created_by, last_used_at, auto_add)
-			VALUES ($1,$2,'graphkit_account',$3,'','active',$4,now(),true)
+			VALUES ($1,$2,'graphkit_account',$3,'','active',$4,now(),$5)
 			ON CONFLICT (id) DO UPDATE SET label=excluded.label, status='active', last_error='', last_used_at=now(),
 			  created_by=CASE WHEN c.status='invalid' OR c.created_by IS NULL THEN excluded.created_by ELSE c.created_by END,
 			  updated_at=now()
-			WHERE c.organization_id=excluded.organization_id AND c.vendor='graphkit_account'`, accountID, orgID, label, userID)
+			WHERE c.organization_id=excluded.organization_id AND c.vendor='graphkit_account'`, accountID, orgID, label, userID, autoAdd)
 		if err != nil {
 			return uuid.Nil, err
 		}
@@ -306,14 +306,14 @@ func (r *vendorConnectionRepository) SaveGraphKitLink(ctx context.Context, orgID
 			return uuid.Nil, ErrGraphKitWorkspaceConflict
 		}
 	}
-	id, err := saveGraphKitLink(ctx, tx, orgID, userID, label)
+	id, err := saveGraphKitLink(ctx, tx, orgID, userID, label, autoAdd)
 	if err != nil {
 		return uuid.Nil, err
 	}
 	return id, tx.Commit(ctx)
 }
 
-func saveGraphKitLink(ctx context.Context, tx pgx.Tx, orgID, userID uuid.UUID, label string) (uuid.UUID, error) {
+func saveGraphKitLink(ctx context.Context, tx pgx.Tx, orgID, userID uuid.UUID, label string, autoAdd bool) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := tx.QueryRow(ctx, `UPDATE mailbox_vendor_connections
 		SET label = $2, status = 'active', last_error = '', last_used_at = now(), updated_at = now(),
@@ -326,7 +326,7 @@ func saveGraphKitLink(ctx context.Context, tx pgx.Tx, orgID, userID uuid.UUID, l
 		id = uuid.New()
 		_, err = tx.Exec(ctx, `INSERT INTO mailbox_vendor_connections
 			(id, organization_id, vendor, label, credentials, status, created_by, last_used_at, auto_add)
-			VALUES ($1, $2, 'graphkit', $3, '', 'active', $4, now(), true)`, id, orgID, label, userID)
+			VALUES ($1, $2, 'graphkit', $3, '', 'active', $4, now(), $5)`, id, orgID, label, userID, autoAdd)
 	}
 	if err != nil {
 		return uuid.Nil, err

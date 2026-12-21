@@ -7,6 +7,8 @@ Unibox is one inbox for every connected mailbox. You read, sort and reply from a
 
 ![The unibox: folders, mailboxes and labels on the left, the conversation list, and the open thread](/guides/unibox.webp)
 
+On iPhone or iPad, use **Inbox** for conversations and **Workspace tools > Inbox tools** for [drafts, snoozes and scheduled sends](./mobile.mdx#review-a-suggested-reply).
+
 ## Reply to a conversation
 
 <Steps>
@@ -364,6 +366,8 @@ Once sent, the forward shows in the conversation you forwarded from, as the next
 
 ### Pausing their follow-ups
 
+If you heard back elsewhere, choose [Mark as replied](./campaigns.mdx#mark-a-lead-as-replied) on the campaign in the contact panel. Check the contact's name before saving. For a colleague writing from a different address, open the original lead in **Campaigns** if the panel shows someone else.
+
 The contact panel lists every campaign the sender is a lead of, with their status in it and what happens next: the next step and when, the hold and when it lifts, or why the flow ended. A campaign with a step still to send has **Pause**, which opens the same dialog as the campaign's Leads list (until a date, or until you resume them, with an optional note). A held lead has **Resume** instead; for a contact held because they are [copied on another lead's emails](./campaigns.mdx#copying-colleagues-on-one-lead) it asks first, since it starts a second thread to them. Neither appears on a lead whose flow has ended, and both need the **Manage campaigns** permission. See [Out of office and pausing one lead](./campaigns.mdx#out-of-office-and-pausing-one-lead).
 
 The reply composer offers the same thing for the moment you answer. When the recipient still has a follow-up queued, **Pause follow-ups** next to **Schedule** holds them for 3 days, 1 week, 2 weeks, 30 days or until you resume them. When they are a lead of more than one such campaign, the menu lists each one, all ticked, and you untick the ones to leave running (at least one stays ticked). Nothing is paused until the reply is accepted, and a send that fails pauses nothing. A scheduled reply pauses the follow-ups straight away and counts the length from when the reply goes out, so a follow-up cannot overtake it. Undoing or cancelling the reply does not lift the pause, so use **Resume** in the contact panel if you change your mind. A lead already on hold, for example after an away message arrived while you were writing, keeps that hold.
@@ -470,6 +474,22 @@ A new email or a reply to an address on your [suppression list](./unsubscribe.md
 When a send is refused for one of those reasons, it is not sent and the mailbox owner sees an error naming the cause and the limit it reached, so they can send it later or from another mailbox. If Warmbly cannot confirm the email reached the mailbox's sending worker, the error says so; check **Sent** before sending it again. Warmbly never sends that email a second time on its own. If no worker started it within about 30 minutes, it never will: the owner is told it was not sent, and the mailbox sends again.
 
 A send that was interrupted before it was handed to a worker, for example by a restart, is picked up again within a few minutes and goes out once. One that cannot go out within an hour of being sent fails instead, and the owner is told to send it again.
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+- **Images.** Remote images in a received message stay hidden until you tap **Load images**. That loads images for that one message only, and other remote content stays blocked. Loading images can tell the sender you opened the message.
+- **Filing.** Select conversations and choose **Archive**, **Move to Inbox** or **Move to Trash**. Large selections are filed in batches of 500. **Undo** on the confirmation puts them back in the folder they came from.
+- **Quoting.** Replies you write in the mobile app leave out the original message. When you [approve an agent draft](./inbox-agent.mdx#on-iphone-and-ipad), Warmbly can quote the original below your reply.
+- **Reply drafts.** A reply or forward you are writing is kept on this device only, separate from drafts saved in your mailboxes. It does not reach your other devices. If the workspace is paused by its partner, or your role can no longer send, your text stays and can be kept on the device, but nothing sends and AI writing is off.
+- **Pausing their follow-ups.** When a reply answers a campaign, choose **Pause their follow-ups** and a length such as **For 2 weeks**, **For 30 days** or **Until I resume them**, or **Don't pause**. The pause is applied only after the reply is accepted. A campaign that is already paused, finished or ended is left alone.
+- **Booking links.** With Calendly or Cal.com connected under Integrations and a secure (https) booking link saved, **Insert booking link** adds it prefilled for the main recipient.
+- **Length.** A plain message is limited to 4,000 characters. Longer text stays editable so you can shorten it before sending. A formatted message can hold up to 100 KB per part.
+
+Compose can also add this workspace's own [seed inboxes](./placement-tests.mdx#on-iphone-and-ipad) to **To**.
 
 </Fold>
 
