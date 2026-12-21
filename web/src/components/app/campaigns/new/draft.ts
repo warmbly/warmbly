@@ -2,6 +2,7 @@
 // the dialog so the steps, the review and the launch plan read one model.
 
 import type { CreateCampaignInput } from "@/lib/api/client/app/campaigns/createCampaign";
+import { senderAllocation, type SenderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import { htmlToPlain } from "@/components/app/campaigns/sequences/emailPreview";
 import { rampUpInvalid, rampUpPayload, type RampUp } from "@/components/app/campaigns/rampUp";
 
@@ -40,6 +41,7 @@ export type Draft = {
     scheduledAt: string;
     emailTagIds: string[];
     dailyLimit: number;
+    allocation: SenderAllocation;
     rampUp: RampUp;
     stopOnReply: boolean;
     stopOnMeeting: boolean;
@@ -92,6 +94,7 @@ export const initialDraft = (timezone: string): Draft => ({
     scheduledAt: "",
     emailTagIds: [],
     dailyLimit: 50,
+    allocation: senderAllocation(),
     rampUp: { warmup_graduation: true, ramp_enabled: false, ramp_start: 10, ramp_increment: 5, ramp_ceiling: 50 },
     stopOnReply: true,
     stopOnMeeting: true,
@@ -224,6 +227,7 @@ export function toCreateInput(d: Draft, name: string): CreateCampaignInput {
         start_time: d.startTime,
         end_time: d.endTime,
         daily_limit: d.dailyLimit,
+        ...d.allocation,
         ...rampUpPayload(d.rampUp),
         open_tracking: d.openTracking,
         link_tracking: d.linkTracking,

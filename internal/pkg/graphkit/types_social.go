@@ -571,22 +571,24 @@ type ConsentInput struct {
 
 // ActionInput queues one outreach action; only the fields its type takes are sent.
 type ActionInput struct {
-	AccountID      string        `json:"account_id"`
-	Type           string        `json:"type"`
-	Recipient      string        `json:"recipient"`
-	Note           *string       `json:"note,omitempty"`
-	Body           *string       `json:"body,omitempty"`
-	Subject        *string       `json:"subject,omitempty"`
-	Voice          *VoiceInput   `json:"voice,omitempty"`
-	Post           *string       `json:"post,omitempty"`
-	Reaction       *string       `json:"reaction,omitempty"`
-	Comment        *string       `json:"comment,omitempty"`
-	MaxPostAgeDays *int          `json:"max_post_age_days,omitempty"`
-	MaxSkills      *int          `json:"max_skills,omitempty"`
-	Consent        *ConsentInput `json:"consent,omitempty"`
-	NotBefore      *time.Time    `json:"not_before,omitempty"`
-	ExpiresAt      *time.Time    `json:"expires_at,omitempty"`
-	Reference      string        `json:"reference,omitempty"`
+	SourceCampaignID string        `json:"source_campaign_id,omitempty"`
+	FollowUp         bool          `json:"follow_up,omitempty"`
+	AccountID        string        `json:"account_id"`
+	Type             string        `json:"type"`
+	Recipient        string        `json:"recipient"`
+	Note             *string       `json:"note,omitempty"`
+	Body             *string       `json:"body,omitempty"`
+	Subject          *string       `json:"subject,omitempty"`
+	Voice            *VoiceInput   `json:"voice,omitempty"`
+	Post             *string       `json:"post,omitempty"`
+	Reaction         *string       `json:"reaction,omitempty"`
+	Comment          *string       `json:"comment,omitempty"`
+	MaxPostAgeDays   *int          `json:"max_post_age_days,omitempty"`
+	MaxSkills        *int          `json:"max_skills,omitempty"`
+	Consent          *ConsentInput `json:"consent,omitempty"`
+	NotBefore        *time.Time    `json:"not_before,omitempty"`
+	ExpiresAt        *time.Time    `json:"expires_at,omitempty"`
+	Reference        string        `json:"reference,omitempty"`
 }
 
 // ActionRecipient is who an action was for, as resolved.

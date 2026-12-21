@@ -5,6 +5,9 @@ import { Loading } from "@/components/loader";
 import { useCampaign } from "@/hooks/context/campaign";
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
 import { isValidCampaignDailyLimit } from "@/lib/api/models/app/campaigns/Campaign";
+import { sameAllocation, senderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
+import SenderAllocationFields from "@/components/app/campaigns/SenderAllocationFields";
+import { CampaignCapacity } from "@/components/app/campaigns/SenderCapacity";
 import {
     DeliverabilitySection,
     GeneralSection,
@@ -50,6 +53,11 @@ const SECTIONS = [
         description: "Which mailboxes send this campaign — by tag, individually, or both — and the per-mailbox daily cap.",
     },
     {
+        id: "capacity",
+        label: "Shared senders",
+        description: "Set campaign priority and see how a launch or change affects each mailbox today.",
+    },
+    {
         id: "social",
         label: "Social accounts",
         description: "Which LinkedIn, Instagram, WhatsApp, Telegram and Facebook accounts run this campaign's social steps.",
@@ -87,7 +95,7 @@ const SECTIONS = [
     {
         id: "leadflow",
         label: "Lead flow",
-        description: "New-lead throttle, prioritization, and risky-address policy.",
+        description: "New-lead limits and risky-address policy. Due follow-ups take priority across campaigns.",
     },
     {
         id: "ccbcc",
@@ -286,9 +294,7 @@ export default function CampaignPreferences() {
             ...(newData.max_new_leads_per_day !== campaign.max_new_leads_per_day && {
                 max_new_leads_per_day: newData.max_new_leads_per_day,
             }),
-            ...(newData.prioritize_new_leads !== campaign.prioritize_new_leads && {
-                prioritize_new_leads: newData.prioritize_new_leads,
-            }),
+            ...(!sameAllocation(newData, campaign) && senderAllocation(newData)),
             ...(newData.continuous !== campaign.continuous && { continuous: newData.continuous }),
             ...(newData.risky_emails !== campaign.risky_emails && { risky_emails: newData.risky_emails }),
 
@@ -371,6 +377,9 @@ export default function CampaignPreferences() {
                 (async () => {
                     if (Object.keys(data).length > 0) {
                         const saved = await updateCampaign.mutateAsync(data);
+                        if (data.allocation_mode && !sameAllocation(data, saved)) {
+                            throw new Error("The server did not save the sender allocation. Try again in a few minutes.");
+                        }
                         if ((data.max_per_company !== undefined && saved?.max_per_company !== data.max_per_company)
                             || (data.exclude_contacted !== undefined && saved?.exclude_contacted !== data.exclude_contacted)) {
                             throw new Error("The server did not store the outreach limits. Try again in a few minutes.");
@@ -426,6 +435,22 @@ export default function CampaignPreferences() {
                         explicitAccounts={explicitAccounts}
                         setExplicitAccounts={setExplicitAccounts}
                     />
+                );
+            case "capacity":
+                return (
+                    <div className="space-y-5">
+                        <SenderAllocationFields value={senderAllocation(newData)}
+                            onChange={(value) => setNewData((old) => ({ ...old, ...value }))} />
+                        <div className="space-y-2 rounded-md border border-slate-200 p-3">
+                            <h4 className="text-[12.5px] font-medium text-slate-900">If this campaign runs today</h4>
+                            {(accountsDirty || !sameIdSet(newData.email_tags ?? [], campaign.email_tags ?? []) || newData.daily_limit !== campaign.daily_limit
+                                || newData.ramp_enabled !== campaign.ramp_enabled || newData.ramp_start !== campaign.ramp_start
+                                || newData.ramp_increment !== campaign.ramp_increment || newData.ramp_ceiling !== campaign.ramp_ceiling) && (
+                                <p className="text-[11.5px] text-amber-700">Previewing priority and allocation with your saved mailboxes and limits. Save other edits to include them.</p>
+                            )}
+                            <CampaignCapacity campaignId={campaign.id} settings={senderAllocation(newData)} />
+                        </div>
+                    </div>
                 );
             case "social":
                 return <SocialAccountsSection value={socialIds} onChange={setSocialIds} stepChannels={stepChannels} />;

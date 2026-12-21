@@ -65,7 +65,7 @@ func (s *schedulerService) CalculateNextCampaignTime(ctx context.Context, campai
 	}
 
 	// STEP 3: Get campaign progress - find next contact/sequence to send.
-	// Honor the new-lead-per-day cap and the prioritize-new-leads ordering.
+	// Honor the new-lead-per-day cap after due follow-ups.
 	orderField := ""
 	if campaign.ContactOrderField != nil {
 		orderField = *campaign.ContactOrderField
@@ -477,6 +477,20 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 		bound, prefer = nil, nil
 	}
 
+	if pass.shared == nil && campaign.OrganizationID != nil {
+		ids := make([]uuid.UUID, 0, len(accounts))
+		for _, acct := range accounts {
+			ids = append(ids, acct.ID)
+		}
+		books, err := s.senderBooks(ctx, *campaign.OrganizationID, ids, campaign, nil, -1, true)
+		if err != nil {
+			return time.Time{}, nil, uuid.Nil, err
+		}
+		pass.shared = books
+	}
+	denied := false
+	allowances := make(map[uuid.UUID]*repository.SenderAllowance)
+	recheck := time.Now().Add(time.Minute)
 	var candidates []AccountCandidate
 	for _, acct := range accounts {
 		sentToday, err := s.sentTodayFor(ctx, pass, acct.ID)
@@ -533,6 +547,16 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 			continue
 		}
 
+		if book, ok := pass.shared[acct.ID]; ok {
+			allowance, allowed := book.admission(campaign, nextPair.IsNewLead, remaining, time.Now())
+			if !allowed {
+				denied = true
+				gates[acct.ID] = mailboxGate{reason: "shared_sender", paced: true, reopensAt: recheck}
+				continue
+			}
+			allowances[acct.ID] = allowance
+		}
+
 		warmupAgeDays := 0
 		if acct.Warmup != nil {
 			warmupAgeDays = int(time.Since(*acct.Warmup).Hours() / 24)
@@ -568,6 +592,10 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 		candidates = append(candidates, cand)
 	}
 
+	if denied && len(candidates) == 0 {
+		logDecisionOnce("shared_sender", "Waiting for follow-ups or another campaign's share of today's mailbox capacity", nil)
+		return recheck, nil, accounts[0].ID, ErrLeadDeferred
+	}
 	// Every mailbox in the pool was gated on authentication: say so, instead of
 	// falling through to a message about sending windows and daily caps.
 	//
@@ -988,6 +1016,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 	}
 
 	// STEP 15: Randomise the sub-minute component so sends never land on :00.
+	nextPair.Allowance = allowances[account.ID]
 	return scheduledSlot(candidateTime, preview), nextPair, account.ID, nil
 }
 

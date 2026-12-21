@@ -132,6 +132,7 @@ Project an audience against a sender pool before a campaign exists. The campaign
 | `start_date` | string (RFC 3339) | no | When sending begins. Omit for now. |
 | `start_time` | string | no | Daily window start (`HH:MM`). Defaults to `08:00`, the window a new campaign gets. |
 | `end_time` | string | no | Daily window end (`HH:MM`). Defaults to `18:00`. An end at or before the start returns `400`. |
+| `priority`, `allocation_mode`, `allocation_weight`, `reserved_slots` | strings, integers | no | As on create. Unsent values come from the saved campaign. Timeline and finish estimates assume active campaigns continue sharing their scheduled days. |
 | `step_waits` | integer[] | no | Each follow-up's `wait_after` in days (0 to 365), in order. Omit for a single email. At most 30. |
 | `warmup_graduation` | boolean | no | As on create. Defaults to the saved campaign's, else `true`. |
 | `ramp_enabled`, `ramp_start`, `ramp_increment`, `ramp_ceiling` | boolean, integers | no | The ramp schedule to project, as on create. Unsent fields come from the saved campaign, else a new campaign's defaults. A saved campaign's ramp keeps the level it has reached unless one of the numbers changes. |
@@ -234,7 +235,11 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 | `warmup_graduation` | boolean | no | Hold mailboxes whose warmup is running or paused to the reply-earned ceiling in this campaign: `5` a day, plus one a day for each lead who replied in the last seven days. Default `true`. `false` leaves each mailbox's daily cap, `daily_limit` and the ramp. The dashboard sets `false` with `ramp_enabled: true` for **On a schedule**, and both `false` for **Full volume**. See [ramp-up](../../guides/campaigns.mdx#ramp-up). |
 | `esp_match_mode` | string | no | `off`, `prefer`, or `strict`. |
 | `max_new_leads_per_day` | integer | no | New-lead throttle, `0` is unlimited, up to `10000`. |
-| `prioritize_new_leads` | boolean | no | Prefer new leads in each send window. |
+| `priority` | string | no | `high`, `normal` (default) or `low`. Breaks ties and sets automatic weights. |
+| `allocation_mode` | string | no | `smart` (default), `weighted` or `reserved`. Applies to each shared sender. |
+| `allocation_weight` | integer | no | 1 to 100 for weighted sharing. Zero (default) selects 20, 10 or 5 from high, normal or low priority. |
+| `reserved_slots` | integer | no | 0 to 1,000 per sender when capacity allows. Defaults to 0. |
+| `prioritize_new_leads` | boolean | no | Accepted for compatibility. Due follow-ups take precedence. |
 | `entry_delay_minutes` | integer | no | Hold a contact's first email this long after they entered the campaign. `0` (the default) sends it as soon as the schedule and mailbox limits allow; the maximum is `129600` (90 days). Follow-up spacing is unaffected: that is each step's `wait_after`. |
 | `continuous` | boolean | no | Keep running for new leads: out of leads, the campaign stays `active` and waits instead of finishing. Linking a segment, a form or an automation that enrols leads turns it on, and so does starting a campaign whose every lead has finished. Default `false`. |
 | `tracking_domain` | string | no | Campaign-scoped tracking domain (honored only once verified). |
@@ -302,7 +307,7 @@ Patch any subset of campaign fields. Omitted fields are left unchanged. The expl
 
 ### Request body
 
-Every field is optional. Scalar fields use nullable pointers, so any field you send is applied. `timezone` accepts `""` to make the campaign follow the workspace timezone. `start_date` and `end_date` additionally accept an explicit `null` to clear the stored date: a null `start_date` means "start now" and a null `end_date` means "run open-ended". Changing any schedule field (`start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `entry_delay_minutes`) on an active campaign reschedules its next send immediately, so clearing a future start date or shortening the entry delay takes effect right away. Notable fields: `name`, `description`, `status`, `stop_on_reply`, `stop_on_meeting`, `stop_on_company_reply`, `exclude_contacted`, `max_per_company`, `open_tracking`, `link_tracking`, `text_only`, `daily_limit`, `unsubscribe_header`, `risky_emails`, `cc`, `bcc`, `start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `email_tags`, `folders`, `contact_order_by`, `contact_order_dir`, `contact_order_field`, `sender_strategy`, `rotation_mode`, `follow_up_sender`, `ramp_enabled`, `ramp_start`, `ramp_increment`, `ramp_ceiling`, `warmup_graduation`, `esp_match_mode`, `max_new_leads_per_day`, `prioritize_new_leads`, `entry_delay_minutes`, `continuous`, `tracking_domain`, `utm_tracking`, `utm_source`, `utm_medium`, `utm_campaign`.
+Every field is optional. Scalar fields use nullable pointers, so any field you send is applied. `timezone` accepts `""` to make the campaign follow the workspace timezone. `start_date` and `end_date` additionally accept an explicit `null` to clear the stored date: a null `start_date` means "start now" and a null `end_date` means "run open-ended". Changing any schedule field (`start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `entry_delay_minutes`) on an active campaign reschedules its next send immediately, so clearing a future start date or shortening the entry delay takes effect right away. Notable fields: `name`, `description`, `status`, `stop_on_reply`, `stop_on_meeting`, `stop_on_company_reply`, `exclude_contacted`, `max_per_company`, `open_tracking`, `link_tracking`, `text_only`, `daily_limit`, `unsubscribe_header`, `risky_emails`, `cc`, `bcc`, `start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `email_tags`, `folders`, `contact_order_by`, `contact_order_dir`, `contact_order_field`, `sender_strategy`, `rotation_mode`, `follow_up_sender`, `ramp_enabled`, `ramp_start`, `ramp_increment`, `ramp_ceiling`, `warmup_graduation`, `esp_match_mode`, `max_new_leads_per_day`, `priority`, `allocation_mode`, `allocation_weight`, `reserved_slots`, `prioritize_new_leads`, `entry_delay_minutes`, `continuous`, `tracking_domain`, `utm_tracking`, `utm_source`, `utm_medium`, `utm_campaign`.
 
 `entry_delay_minutes` is anchored on when each contact entered the campaign, not on when the campaign started, so a contact enrolled by a linked segment next week waits the same amount from their own arrival. Leads that were in the campaign before the field existed count from the campaign's `created_at`, so turning a delay on never re-delays leads that have been enrolled for weeks.
 
@@ -1585,11 +1590,21 @@ The campaign's leads counted by the timezone their records resolve to, largest f
 
 `timezone` is the campaign's own clock, the one an `unknown` lead is sent on. `resolving` counts leads whose record changed and has not been read again yet, usually for under a minute; they are counted under their previous answer meanwhile. A zone's `country` is empty for `UTC` and fixed offsets (`Etc/GMT-2` is `UTC+2`). An unknown campaign is `404`.
 
+## Sender capacity
+
+`GET /campaigns/sender-capacity` requires `READ_CAMPAIGNS` or the `view_campaigns` workspace permission.
+
+Supply `account_id` for one mailbox, `campaign_id` for a campaign's pool, or both for a mailbox in that pool. With `campaign_id`, the result assumes the campaign is active. Optionally pass `priority`, `allocation_mode`, `allocation_weight` and `reserved_slots` as query parameters to preview a change without saving it. Use `PATCH /campaigns/:id` to save those fields.
+
+The response has a `senders` array. Each sender includes `account_id`, `email`, `daily_cap`, `sent_today`, `remaining`, `warmup_sent`, `reason`, `campaigns` and `queue`. The cap is the mailbox's configured cold cap. Usage includes in-flight reservations and placement sends charged to that cap. The forecast accounts for other limits and lead supply. Each campaign includes its settings, `sent_today`, `expected_today`, `previous_expected_today`, `remaining`, `follow_ups`, `reason` and, when available, `next_at`. Compare the expected totals to see the impact on other campaigns. The queue lists up to ten estimated actions, each with `campaign_id`, `name`, `action` (`follow_up` or `new_lead`) and `at`. Only granted mailboxes and campaigns are visible.
+
+The corresponding MCP tools are `get_sender_capacity`, `get_sender_queue`, `explain_campaign_delivery`, `preview_sender_allocation` and `set_sender_allocation`. See [sharing a mailbox](../../guides/campaigns.mdx#sharing-a-mailbox-across-campaigns).
+
 ## Today's sending plan
 
 `GET /campaigns/:id/send-plan`
 
-What the campaign sends today and every limit that decided it, worked out on the spot through the scheduler's own gates. Nothing is stored and nothing is written. **Scope** `READ_CAMPAIGNS` · **Org permission** `view_campaigns`.
+What the campaign expects to send today and the limits that shaped it. The scheduler refreshes active campaign plans in the background. The `other_campaigns` limit includes shares held for other campaigns. **Scope** `READ_CAMPAIGNS` · **Org permission** `view_campaigns`.
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |

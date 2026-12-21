@@ -24,6 +24,7 @@ import AdvisorStrip from "@/components/app/advisor/AdvisorStrip";
 import {
     XIcon,
     GaugeIcon,
+    ListOrderedIcon,
     MailCheckIcon,
     BarChart3Icon,
     FlameIcon,
@@ -99,6 +100,7 @@ import { PartnerEnablementNote } from "./PartnerEnablement";
 import { mailboxSource } from "@/lib/mailboxSource";
 import UpdateCredentialsDialog from "./UpdateCredentialsDialog";
 import MailboxPlacementTab from "@/components/app/placement/MailboxPlacementTab";
+import { MailboxCapacity } from "@/components/app/campaigns/SenderCapacity";
 import ScrollStrip from "@/components/ui/scroll-strip";
 import EmailEditor from "../EmailEditor";
 import SendingBehaviorTab from "./SendingBehaviorTab";
@@ -400,6 +402,7 @@ function statusTone(status: string) {
 
 const TABS: { key: MailboxTab; label: string; icon: LucideIcon }[] = [
     { key: "overview", label: "Overview", icon: GaugeIcon },
+    { key: "capacity", label: "Capacity & queue", icon: ListOrderedIcon },
     { key: "deliverability", label: "Deliverability", icon: MailCheckIcon },
     { key: "analytics", label: "Analytics", icon: BarChart3Icon },
     { key: "warmup", label: "Warmup", icon: FlameIcon },
@@ -476,7 +479,8 @@ const LOCAL_PARTICIPATION: (keyof Inbox)[] = ["test_mode", "test_send_enabled", 
 function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsumed, canWarmup = true }: { mailbox: Inbox; onClose: () => void; initialTab?: MailboxTab; tabIntentKey?: number; onTabIntentConsumed?: () => void; canWarmup?: boolean }) {
     const [savedTab, setTab] = useBrowseState<MailboxTab>(`emails.mailbox.${mailbox.id}.tab`, "overview", mailboxTab,
         initialTab === undefined ? undefined : { initialOverride: initialTab });
-    const tabs = mailbox.purchased ? PURCHASED_TABS : TABS;
+    const canViewCampaigns = usePermission("VIEW_CAMPAIGNS");
+    const tabs = (mailbox.purchased ? PURCHASED_TABS : TABS).filter((t) => t.key !== "capacity" || canViewCampaigns);
     const tab: MailboxTab = tabs.some((t) => t.key === savedTab) ? savedTab : "overview";
     React.useEffect(() => {
         if (initialTab !== undefined) {
@@ -658,6 +662,7 @@ function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsume
             {/* Body */}
             <div className="flex-1 min-h-0 overflow-y-auto">
                 {tab === "overview" && <OverviewTab status={status.data} loading={status.isPending} mailbox={mailbox} warmup={warmup.data} warmupState={effectiveWarmup} onOpenSignin={() => setTab("settings")} />}
+                {tab === "capacity" && <MailboxCapacity accountId={mailbox.id} />}
                 {tab === "deliverability" && <MailboxPlacementTab mailboxId={mailbox.id} poolHealth={status.data?.warmup_health} />}
                 {tab === "analytics" && <AnalyticsTab warmup={warmup.data} replyTarget={warmupReplyTarget(mailbox.warmup_reply_rate)} loading={warmup.isPending} failed={warmup.isError} retry={() => void warmup.refetch()} />}
                 {tab === "warmup" && <WarmupTab form={form} update={update} status={status.data} mailbox={mailbox} canWarmup={canWarmup} warmup={effectiveWarmup} />}

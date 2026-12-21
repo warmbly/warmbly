@@ -150,6 +150,11 @@ func (s *campaignService) Update(ctx context.Context, orgID, query string, data 
 	// otherwise a cleared or earlier start date only takes effect when the old
 	// slot fires, and the campaign looks stuck until then (issue #171).
 	if (data.TouchesSchedule() || data.TouchesPacing()) && resp != nil && resp.Status == "active" {
+		if s.refreshSocialDemand != nil {
+			if org, e := uuid.Parse(orgID); e == nil {
+				s.refreshSocialDemand(ctx, org)
+			}
+		}
 		s.rescheduleCampaignWakeup(ctx, resp.ID)
 	}
 	return resp, nil
@@ -231,6 +236,10 @@ func (s *campaignService) Delete(ctx context.Context, orgID uuid.UUID, campaignI
 			return nil, errx.ErrNotFound
 		}
 		return nil, errx.InternalError()
+	}
+
+	if s.refreshSocialDemand != nil {
+		s.refreshSocialDemand(ctx, orgID)
 	}
 
 	if s.storage != nil {
@@ -620,6 +629,10 @@ func (s *campaignService) startCampaign(ctx context.Context, orgID uuid.UUID, ca
 		return errx.InternalError()
 	}
 
+	if len(socialChannels) > 0 && s.refreshSocialDemand != nil {
+		s.refreshSocialDemand(ctx, orgID)
+	}
+
 	// A member pressing play on a campaign with nothing left to send means
 	// "run it for the leads to come", never "finish it again": the campaign
 	// goes active and waits (issue #340). A platform-initiated restart keeps
@@ -994,6 +1007,10 @@ func (s *campaignService) StopCampaign(ctx context.Context, orgID uuid.UUID, cam
 		return errx.InternalError()
 	}
 
+	if s.refreshSocialDemand != nil {
+		s.refreshSocialDemand(ctx, orgID)
+	}
+
 	// Log campaign stopped
 	if s.campaignLogRepo != nil {
 		s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
@@ -1323,6 +1340,16 @@ func (s *campaignService) Estimate(ctx context.Context, orgID uuid.UUID, in *mod
 		zone = *in.Timezone
 	}
 	draft := &models.Campaign{OrganizationID: &orgID, DailyLimit: dailyLimit, Days: days, Timezone: zone, StartDate: in.StartDate, StartTime: startTime, EndTime: endTime}
+	draft.Priority, draft.AllocationMode = "normal", "smart"
+	var savedID uuid.UUID
+	if saved != nil {
+		savedID = saved.ID
+		draft.Priority, draft.AllocationMode = saved.Priority, saved.AllocationMode
+		draft.AllocationWeight, draft.ReservedSlots = saved.AllocationWeight, saved.ReservedSlots
+	}
+	if xerr := in.AllocationPatch.Apply(draft); xerr != nil {
+		return nil, xerr
+	}
 	if xerr := estimateRampUp(draft, saved, in); xerr != nil {
 		return nil, xerr
 	}
@@ -1346,7 +1373,7 @@ func (s *campaignService) Estimate(ctx context.Context, orgID uuid.UUID, in *mod
 			return nil, errx.InternalError()
 		}
 		projected, err := planner.ProjectCampaign(ctx, scheduler.CampaignProjectionInput{
-			Campaign: draft, Accounts: accounts, Recipients: out.Recipients, StepWaits: in.StepWaits,
+			Campaign: draft, SavedID: savedID, Accounts: accounts, Recipients: out.Recipients, StepWaits: in.StepWaits,
 			OrgDailyLimit: s.orgDailyLimit(ctx, orgID),
 		})
 		if err != nil {

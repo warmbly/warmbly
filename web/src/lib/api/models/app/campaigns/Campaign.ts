@@ -1,3 +1,4 @@
+import type { SenderAllocation } from "./SenderCapacity";
 
 export function isValidCampaignDailyLimit(value: number, savedValue?: number): boolean {
     return Number.isInteger(value) && ((value >= 3 && value <= 5000) || (value <= 0 && value === savedValue));
@@ -10,7 +11,7 @@ export type FollowUpSender = 'same' | 'same_domain' | 'rotate';
 /** campaign reads the schedule in the campaign's timezone; recipient in each lead's. */
 export type TimezoneMode = 'campaign' | 'recipient';
 
-export default interface Campaign {
+export default interface Campaign extends Partial<SenderAllocation> {
     id: string;
 
     name: string;

@@ -263,6 +263,7 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	// Nothing stale goes out: GraphKit drops the action if it has not run in actionTTL.
 	expires := s.now().Add(actionTTL)
 	in.ExpiresAt = &expires
+	s.attributeStep(ctx, api, req, acct, &in)
 	if err := s.Repo.BeginActionDispatch(ctx, api.source, held, acct); err != nil {
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the social step or sender could not be confirmed", RetryAfter: socialBackoff(held.Attempts)}
 	}
@@ -901,6 +902,7 @@ func (s *Service) SetCampaignAccounts(ctx context.Context, orgID, campaignID uui
 	if !ok {
 		return nil, errx.NewWithIdentifier(errx.NotFound, "not_found", "The campaign, or one of the social accounts, was not found.")
 	}
+	s.RefreshDemand(ctx, orgID)
 	return s.Repo.CampaignAccountIDs(ctx, orgID, campaignID)
 }
 
