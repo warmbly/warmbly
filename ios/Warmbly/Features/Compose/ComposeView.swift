@@ -213,6 +213,10 @@ struct ComposeView: View {
     }
 
     var body: some View {
+        withDraftSync
+    }
+
+    private var composeStack: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 fromRow
@@ -313,142 +317,162 @@ struct ComposeView: View {
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .bottom) { helperBar }
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(store.isSending || isClosing)
-        .sensoryFeedback(.impact(weight: .light), trigger: draftDonePulse)
-        .sheet(isPresented: $showSchedulePicker) {
-            ComposeScheduleSheet(isPresented: $showSchedulePicker, scheduledAt: $scheduledAt) {
-                withAnimation(.snappy) { sendMode = .scheduled }
+    }
+
+    private var withPresentation: some View {
+        composeStack
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .interactiveDismissDisabled(store.isSending || isClosing)
+            .sensoryFeedback(.impact(weight: .light), trigger: draftDonePulse)
+    }
+
+    private var withPickerSheets: some View {
+        withPresentation
+            .sheet(isPresented: $showSchedulePicker) {
+                ComposeScheduleSheet(isPresented: $showSchedulePicker, scheduledAt: $scheduledAt) {
+                    withAnimation(.snappy) { sendMode = .scheduled }
+                }
             }
-        }
-        .sheet(isPresented: $showFromPicker) {
-            ComposeFromPicker(store: store, selection: $fromAccountID, autoTagID: $autoTagID)
-        }
-        .sheet(item: $historyTarget, onDismiss: {
-            // Back to the same draft: the plain body takes focus again with its selection kept.
-            if refocusBody, bodyHTML == nil { bodyFocused = true }
-            refocusBody = false
-        }) { target in
-            ComposeHistorySheet(compose: store, address: target.address,
-                                displayName: historyDisplayName(target.address),
-                                affinity: historyAffinity(target.address))
-        }
-        .sheet(isPresented: $showTemplates) {
-            UniboxTemplatePicker { template in applyTemplate(template) }
-        }
-        .sheet(isPresented: $showSeedPicker) {
-            ComposeSeedPickerSheet(existing: allTo + allCc + allBcc,
-                                   toCount: allTo.count,
-                                   senderAddress: fromAccountID.isEmpty ? nil : selectedCandidate?.email,
-                                   onAdd: addSeeds)
-        }
-        .onChange(of: canSeeds) {
-            // Access, role or workspace changed under the picker: it closes without adding.
-            if !canSeeds { showSeedPicker = false }
-        }
-        .sheet(item: $fillTemplate) { template in
-            TemplateFieldsSheet(template: template, contact: matchedContact, render: { values in
-                try await store.renderTemplate(env.api, id: template.id, values: values)
-            }, onInsert: { rendered in
-                insertTemplate(subject: rendered.subject, html: rendered.bodyHTML, plain: rendered.bodyPlain, name: template.name)
-            }, onInsertUnfilled: {
-                insertTemplate(subject: template.subject, html: template.bodyHTML, plain: template.bodyPlain, name: template.name)
-            })
-        }
-        .confirmationDialog("Discard this draft?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("Discard draft", role: .destructive) { discardDraft() }
-        } message: {
-            Text("The saved copy is deleted. Nothing was sent.")
-        }
-        .confirmationDialog("Close without saving?", isPresented: $confirmUnsavedClose, titleVisibility: .visible) {
-            Button("Close and keep on this device") { dismiss() }
-            Button("Keep editing", role: .cancel) {}
-        } message: {
-            Text(partnerPaused
-                 ? "This workspace is paused, so your latest changes weren't saved to Drafts. They stay in memory on this device (not on disk) and are saved the next time Drafts opens in this workspace after it resumes, until you sign out or the app quits."
-                 : "Warmbly couldn't save your latest changes. They stay in memory on this device (not on disk) and are saved the next time Drafts opens in this workspace, until you sign out or the app quits.")
-        }
-        .confirmationDialog("Send with unfilled fields?", isPresented: $confirmUnresolvedSend, titleVisibility: .visible) {
-            Button("Send as written") { Task { await send() } }
-            Button("Keep editing", role: .cancel) {}
-        } message: {
-            Text("\(unresolvedFields.joined(separator: ", ")) will reach the recipient exactly as typed. Compose sends don't fill template fields.")
-        }
-        .confirmationDialog("Send this email again?", isPresented: $confirmSendAgain, titleVisibility: .visible) {
-            Button("Send as a new email") {
-                store.sendAgainAnyway()
-                if unresolvedFields.isEmpty { Task { await send() } } else { confirmUnresolvedSend = true }
+            .sheet(isPresented: $showFromPicker) {
+                ComposeFromPicker(store: store, selection: $fromAccountID, autoTagID: $autoTagID)
             }
-            Button("Don't send", role: .cancel) {}
-        } message: {
-            Text(store.attempt.outcomeUnknown
-                 ? "Warmbly couldn't confirm whether the last attempt went out. Check Sent first: if it did, the recipient gets this twice."
-                 : "The last attempt may already have gone out, and this email changed since. Sending it now is a new email: if the first went out, the recipient gets both. To check instead, undo your changes and tap Retry.")
-        }
-        .confirmationDialog("Switch to plain text?", isPresented: $confirmPlainMode, titleVisibility: .visible) {
-            Button("Use plain text", role: .destructive) {
-                withAnimation(.snappy) { apply(composerBody.toPlain()) }
+            .sheet(item: $historyTarget, onDismiss: {
+                // Back to the same draft: the plain body takes focus again with its selection kept.
+                if refocusBody, bodyHTML == nil { bodyFocused = true }
+                refocusBody = false
+            }) { target in
+                ComposeHistorySheet(compose: store, address: target.address,
+                                    displayName: historyDisplayName(target.address),
+                                    affinity: historyAffinity(target.address))
             }
-        } message: {
-            Text(plainModeMessage)
-        }
-        .onAppear {
-            store.bind(env.session.workspaceOwner)
-            // Read again before every write, send and AI request, and after the awaits inside them.
-            store.setWriteGate { [weak store = store, env = env] in
-                guard let store, let owner = store.owner, let user = env.session.user, user.id == owner.userID else { return false }
-                return !env.session.restricted && store.belongs(to: env.session.workspaceOwner) && env.session.canAct(.accessUnibox)
+            .sheet(isPresented: $showTemplates) {
+                UniboxTemplatePicker { template in applyTemplate(template) }
             }
-            // A restored draft the server does not have yet is written now.
-            if canWrite, store.hasUnsavedChanges(draftPayload) {
+            .sheet(isPresented: $showSeedPicker) {
+                ComposeSeedPickerSheet(existing: allTo + allCc + allBcc,
+                                       toCount: allTo.count,
+                                       senderAddress: fromAccountID.isEmpty ? nil : selectedCandidate?.email,
+                                       onAdd: addSeeds)
+            }
+            .onChange(of: canSeeds) {
+                // Access, role or workspace changed under the picker: it closes without adding.
+                if !canSeeds { showSeedPicker = false }
+            }
+    }
+
+    private var withConfirmations: some View {
+        withPickerSheets
+            .sheet(item: $fillTemplate) { template in
+                TemplateFieldsSheet(template: template, contact: matchedContact, render: { values in
+                    try await store.renderTemplate(env.api, id: template.id, values: values)
+                }, onInsert: { rendered in
+                    insertTemplate(subject: rendered.subject, html: rendered.bodyHTML, plain: rendered.bodyPlain, name: template.name)
+                }, onInsertUnfilled: {
+                    insertTemplate(subject: template.subject, html: template.bodyHTML, plain: template.bodyPlain, name: template.name)
+                })
+            }
+            .confirmationDialog("Discard this draft?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("Discard draft", role: .destructive) { discardDraft() }
+            } message: {
+                Text("The saved copy is deleted. Nothing was sent.")
+            }
+            .confirmationDialog("Close without saving?", isPresented: $confirmUnsavedClose, titleVisibility: .visible) {
+                Button("Close and keep on this device") { dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text(partnerPaused
+                     ? "This workspace is paused, so your latest changes weren't saved to Drafts. They stay in memory on this device (not on disk) and are saved the next time Drafts opens in this workspace after it resumes, until you sign out or the app quits."
+                     : "Warmbly couldn't save your latest changes. They stay in memory on this device (not on disk) and are saved the next time Drafts opens in this workspace, until you sign out or the app quits.")
+            }
+            .confirmationDialog("Send with unfilled fields?", isPresented: $confirmUnresolvedSend, titleVisibility: .visible) {
+                Button("Send as written") { Task { await send() } }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("\(unresolvedFields.joined(separator: ", ")) will reach the recipient exactly as typed. Compose sends don't fill template fields.")
+            }
+            .confirmationDialog("Send this email again?", isPresented: $confirmSendAgain, titleVisibility: .visible) {
+                Button("Send as a new email") {
+                    store.sendAgainAnyway()
+                    if unresolvedFields.isEmpty { Task { await send() } } else { confirmUnresolvedSend = true }
+                }
+                Button("Don't send", role: .cancel) {}
+            } message: {
+                Text(store.attempt.outcomeUnknown
+                     ? "Warmbly couldn't confirm whether the last attempt went out. Check Sent first: if it did, the recipient gets this twice."
+                     : "The last attempt may already have gone out, and this email changed since. Sending it now is a new email: if the first went out, the recipient gets both. To check instead, undo your changes and tap Retry.")
+            }
+            .confirmationDialog("Switch to plain text?", isPresented: $confirmPlainMode, titleVisibility: .visible) {
+                Button("Use plain text", role: .destructive) {
+                    withAnimation(.snappy) { apply(composerBody.toPlain()) }
+                }
+            } message: {
+                Text(plainModeMessage)
+            }
+    }
+
+    private var withDraftLoad: some View {
+        withConfirmations
+            .onAppear {
+                store.bind(env.session.workspaceOwner)
+                // Read again before every write, send and AI request, and after the awaits inside them.
+                store.setWriteGate { [weak store = store, env = env] in
+                    guard let store, let owner = store.owner, let user = env.session.user, user.id == owner.userID else { return false }
+                    return !env.session.restricted && store.belongs(to: env.session.workspaceOwner) && env.session.canAct(.accessUnibox)
+                }
+                // A restored draft the server does not have yet is written now.
+                if canWrite, store.hasUnsavedChanges(draftPayload) {
+                    store.scheduleAutosave(env.api, payload: draftPayload)
+                } else if partnerPaused, store.hasUnsavedChanges(draftPayload) {
+                    store.suspendWrites()
+                }
+            }
+            .task {
+                // Pins the sign-in; edits an earlier window of this draft held under it are written now.
+                guard await store.attach(env.api, owner: env.session.workspaceOwner),
+                      canWrite, !sentOrDiscarded else { return }
                 store.scheduleAutosave(env.api, payload: draftPayload)
-            } else if partnerPaused, store.hasUnsavedChanges(draftPayload) {
-                store.suspendWrites()
             }
-        }
-        .task {
-            // Pins the sign-in; edits an earlier window of this draft held under it are written now.
-            guard await store.attach(env.api, owner: env.session.workspaceOwner),
-                  canWrite, !sentOrDiscarded else { return }
-            store.scheduleAutosave(env.api, payload: draftPayload)
-        }
-        .task(id: env.session.shellIdentity) { await booking.load(env.api, session: env.session) }
-        .task(id: "\(primaryRecipient)|\(inOwnWorkspace)") {
-            guard canCompose, inOwnWorkspace else { return }
-            // Debounced rescoring as the recipient settles.
-            if store.candidatesLoaded {
-                try? await Task.sleep(for: .milliseconds(400))
+            .task(id: env.session.shellIdentity) { await booking.load(env.api, session: env.session) }
+            .task(id: "\(primaryRecipient)|\(inOwnWorkspace)") {
+                guard canCompose, inOwnWorkspace else { return }
+                // Debounced rescoring as the recipient settles.
+                if store.candidatesLoaded {
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+                guard !Task.isCancelled else { return }
+                await store.loadCandidates(env.api, to: primaryRecipient)
             }
-            guard !Task.isCancelled else { return }
-            await store.loadCandidates(env.api, to: primaryRecipient)
-        }
-        .onChange(of: draftPayload) {
-            guard !sentOrDiscarded, canWrite else { return }
-            store.scheduleAutosave(env.api, payload: draftPayload)
-        }
-        .onChange(of: canWrite) {
-            guard !sentOrDiscarded else { return }
-            if canWrite {
-                // Back in its own workspace or resumed: save the draft again. A send never restarts on its own.
-                if store.hasUnsavedChanges(draftPayload) { store.scheduleAutosave(env.api, payload: draftPayload) }
-            } else if partnerPaused {
-                // Paused while open: a queued draft save does not leave; the text stays here.
-                store.suspendWrites()
-                withAnimation(.snappy) { aiBarVisible = false }
+    }
+
+    private var withDraftSync: some View {
+        withDraftLoad
+            .onChange(of: draftPayload) {
+                guard !sentOrDiscarded, canWrite else { return }
+                store.scheduleAutosave(env.api, payload: draftPayload)
             }
-        }
-        .onChange(of: store.partnerRefusal) {
-            // The server said paused before the cached state did: read the workspace state again.
-            guard let refusal = store.partnerRefusal else { return }
-            env.session.notePartnerRefusal(refusal.code, in: store.owner?.orgID)
-        }
-        .onDisappear {
-            draftTask?.cancel()
-            guard !sentOrDiscarded, canCompose else { return }
-            // Close keeps the draft; what cannot be saved now is held for its own workspace.
-            store.flushOnClose(env.api, payload: draftPayload, signedIn: ownerSignedIn)
-        }
+            .onChange(of: canWrite) {
+                guard !sentOrDiscarded else { return }
+                if canWrite {
+                    // Back in its own workspace or resumed: save the draft again. A send never restarts on its own.
+                    if store.hasUnsavedChanges(draftPayload) { store.scheduleAutosave(env.api, payload: draftPayload) }
+                } else if partnerPaused {
+                    // Paused while open: a queued draft save does not leave; the text stays here.
+                    store.suspendWrites()
+                    withAnimation(.snappy) { aiBarVisible = false }
+                }
+            }
+            .onChange(of: store.partnerRefusal) {
+                // The server said paused before the cached state did: read the workspace state again.
+                guard let refusal = store.partnerRefusal else { return }
+                env.session.notePartnerRefusal(refusal.code, in: store.owner?.orgID)
+            }
+            .onDisappear {
+                draftTask?.cancel()
+                guard !sentOrDiscarded, canCompose else { return }
+                // Close keeps the draft; what cannot be saved now is held for its own workspace.
+                store.flushOnClose(env.api, payload: draftPayload, signedIn: ownerSignedIn)
+            }
     }
 
     /// Close: waits for the save so a failure is said, not swallowed.

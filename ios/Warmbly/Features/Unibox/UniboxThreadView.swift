@@ -113,6 +113,10 @@ struct UniboxThreadView: View {
     private var canAI: Bool { env.session.canAct(.useAI) }
 
     var body: some View {
+        withAlerts
+    }
+
+    private var threadChrome: some View {
         content
             .navigationTitle(store.subject)
             .navigationBarTitleDisplayMode(.inline)
@@ -124,6 +128,10 @@ struct UniboxThreadView: View {
             .onChange(of: canReply) { store.marksSeen = canReply }
             // A conversation reads full height, like Mail; its actions live in the thread.
             .tabBarHidden(true)
+    }
+
+    private var withThreadLoad: some View {
+        threadChrome
             .task(id: env.session.shellIdentity) {
                 // A read-only member reads without marking messages seen for the workspace, like the web.
                 store.marksSeen = canReply
@@ -152,6 +160,10 @@ struct UniboxThreadView: View {
                     }
                 }
             }
+    }
+
+    private var withReadState: some View {
+        withThreadLoad
             .onChange(of: env.realtime.pulse(for: .unibox)) {
                 Task {
                     await store.load(env.api)
@@ -176,6 +188,10 @@ struct UniboxThreadView: View {
                 guard let actionScope else { return }
                 ReplyUndoSend.remember(undoSend, thread: store.thread.key, scope: actionScope)
             }
+    }
+
+    private var withOverlay: some View {
+        withReadState
             .overlay(alignment: .bottom) {
                 VStack(spacing: 8) {
                     if undoSend == nil, !showComposer, canReadInbox, !shownDeviceDrafts.isEmpty {
@@ -203,6 +219,10 @@ struct UniboxThreadView: View {
                 .padding(.bottom, 12)
             }
             .sensoryFeedback(.success, trigger: toastPulse)
+    }
+
+    private var withComposerSheet: some View {
+        withOverlay
             .sheet(isPresented: $showComposer, onDismiss: {
                 restoreSnapshot = nil
                 composerAutoDraft = false
@@ -256,6 +276,10 @@ struct UniboxThreadView: View {
                     }
                 }
             }
+    }
+
+    private var withDraftPrompts: some View {
+        withComposerSheet
             .task(id: deviceDraftLookKey) { await refreshDeviceDrafts() }
             .fullScreenCover(item: $remiePrompt) { launch in
                 AssistantView(page: "unibox", initialPrompt: launch.prompt, resource: presenceKey)
@@ -289,6 +313,10 @@ struct UniboxThreadView: View {
                      ? "Warmbly couldn't confirm whether the last attempt went out. Check the thread first: if it did, the recipient gets this twice."
                      : "The last attempt may already have gone out, and what you're sending changed since. Sending now is a new reply: if the first went out, the recipient gets both.")
             }
+    }
+
+    private var withFilingPrompts: some View {
+        withDraftPrompts
             .confirmationDialog(
                 fileTarget.map { "\($0.verb)?" } ?? "",
                 isPresented: Binding(get: { fileTarget != nil }, set: { if !$0 { fileTarget = nil } }),
@@ -319,6 +347,10 @@ struct UniboxThreadView: View {
                     // The panel is its own sheet; leaving it must not close the thread behind it.
                     .environment(\.closeDetail, nil)
             }
+    }
+
+    private var withAlerts: some View {
+        withFilingPrompts
             .sensoryFeedback(.impact(weight: .light), trigger: snoozed)
             .confirmationDialog(
                 "Cancel scheduled send?",

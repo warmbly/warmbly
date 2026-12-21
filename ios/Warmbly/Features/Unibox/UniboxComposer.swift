@@ -349,6 +349,10 @@ struct UniboxComposer: View {
     }
 
     var body: some View {
+        withSetUp
+    }
+
+    private var replyStack: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 fromRow
@@ -476,172 +480,196 @@ struct UniboxComposer: View {
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .bottom) { helperBar }
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(store.isSending || hasMeaningfulEdits)
-        .sensoryFeedback(.impact(weight: .light), trigger: draftDonePulse)
-        .sensoryFeedback(.selection, trigger: reviewActionPulse)
-        .onDisappear {
-            draftTask?.cancel()
-            if !didSend { onKeepDraft?(messageBody) }
-            // A sheet torn down without Send or Discard (an iPad resize, a swipe) keeps what was typed on this device.
-            autosaveTask?.cancel()
-            if !draftClosed, !didSend { _ = persistDraft() }
-        }
-        .onChange(of: currentReplyDraft) { _, _ in scheduleAutosave() }
-        .task(id: followUpLoadKey) {
-            // Typing settles before the recipient is looked up.
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            await followUps.load(env.api, scope: followUpEligible ? pickerScope : nil, recipient: followUpRecipient,
-                                 threadID: answersOriginalSender ? context.threadID : nil,
-                                 accountID: answersOriginalSender ? context.holderMailboxID : nil)
-        }
-        .onChange(of: followUpRecipient) { _, _ in
-            // A pause is approved for one person; another recipient never inherits it.
-            guard followUpChoice != nil else { return }
-            followUpChoice = nil
-            followUpSelected = []
-            followUpNote = "The recipient changed, so the follow-up pause is off. Choose again if you want it."
-        }
-        .onChange(of: followUps.campaigns) { _, campaigns in
-            // Refreshed campaigns never widen a pause: only the ones chosen and still listed stay chosen.
-            followUpSelected.formIntersection(campaigns.map(\.id))
-            if followUpChoice != nil, followUpSelected.isEmpty {
+    }
+
+    private var withPresentation: some View {
+        replyStack
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .interactiveDismissDisabled(store.isSending || hasMeaningfulEdits)
+            .sensoryFeedback(.impact(weight: .light), trigger: draftDonePulse)
+            .sensoryFeedback(.selection, trigger: reviewActionPulse)
+            .onDisappear {
+                draftTask?.cancel()
+                if !didSend { onKeepDraft?(messageBody) }
+                // A sheet torn down without Send or Discard (an iPad resize, a swipe) keeps what was typed on this device.
+                autosaveTask?.cancel()
+                if !draftClosed, !didSend { _ = persistDraft() }
+            }
+    }
+
+    private var withDraftTracking: some View {
+        withPresentation
+            .onChange(of: currentReplyDraft) { _, _ in scheduleAutosave() }
+            .task(id: followUpLoadKey) {
+                // Typing settles before the recipient is looked up.
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                await followUps.load(env.api, scope: followUpEligible ? pickerScope : nil, recipient: followUpRecipient,
+                                     threadID: answersOriginalSender ? context.threadID : nil,
+                                     accountID: answersOriginalSender ? context.holderMailboxID : nil)
+            }
+            .onChange(of: followUpRecipient) { _, _ in
+                // A pause is approved for one person; another recipient never inherits it.
+                guard followUpChoice != nil else { return }
                 followUpChoice = nil
-                followUpNote = "None of the campaigns you chose has a follow-up queued any more, so the pause is off."
+                followUpSelected = []
+                followUpNote = "The recipient changed, so the follow-up pause is off. Choose again if you want it."
             }
-        }
-        .onChange(of: followUpChoice) { _, choice in
-            if choice == nil { followUpSelected = [] } else { followUpNote = nil }
-        }
-        .onChange(of: draftPhase) { _, _ in scheduleAutosave() }
-        .onChange(of: isGenerating) { _, _ in scheduleAutosave() }
-        .onChange(of: env.session.workspaceOwner) { _, current in
-            // Another member or workspace: nothing pending is written for this one.
-            if current != owner { autosaveTask?.cancel() }
-            // Signed out (even if the same member signs in again) or another account: this sheet never writes again.
-            if current == nil || current?.userID != owner?.userID { sessionLost = true }
-        }
-        .task(id: senderID) {
-            // A From outside the loaded pages (a restored draft, an earlier pick) is read exactly, so it shows as it is.
-            guard let senders, pickerScope != nil, senders.account(senderID) == nil, !senders.holderOnly else { return }
-            await senders.resolve(env.api, ids: [senderID])
-        }
-        .confirmationDialog("This reply may already have been sent", isPresented: $confirmPossibleDuplicate, titleVisibility: .visible) {
-            Button("Send it anyway") {
-                duplicateConfirmed = true
-                requestSend()
-            }
-            Button("Don't send", role: .cancel) {}
-        } message: {
-            Text(sendMarkWarning ?? "")
-        }
-        .confirmationDialog(savedDraftOffer?.conflict == true ? "Replace the saved version?" : "Discard the saved draft?",
-                            isPresented: $confirmSetAsideSaved, titleVisibility: .visible) {
-            Button(savedDraftOffer?.conflict == true ? "Replace saved version" : "Discard saved draft", role: .destructive) {
-                setAsideSavedDraft()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(savedDraftOffer?.conflict == true
-                 ? "The version saved on this device is replaced by what's shown now. It can't be brought back."
-                 : "The draft saved on this device is removed. It can't be brought back.")
-        }
-        .sheet(isPresented: $showSchedulePicker) {
-            ComposeScheduleSheet(isPresented: $showSchedulePicker, scheduledAt: $scheduledAt) {
-                withAnimation(.snappy) { sendMode = .scheduled }
-            }
-        }
-        .sheet(isPresented: $showTemplateBrowser) {
-            UniboxTemplatePicker { template in insertTemplate(template) }
-        }
-        .confirmationDialog("Switch to plain text?", isPresented: $confirmPlainMode, titleVisibility: .visible) {
-            Button("Use plain text", role: .destructive) {
-                withAnimation(.snappy) { apply(composerBody.toPlain()) }
-            }
-        } message: {
-            Text(plainModeMessage)
-        }
-        .confirmationDialog(canSaveOnClose ? "Keep this \(draftNoun)?" : "Discard this \(draftNoun)?", isPresented: $confirmClose, titleVisibility: .visible) {
-            if canSaveOnClose {
-                Button("Save draft on this device") { saveDraftAndClose() }
-            }
-            Button("Discard \(draftNoun)", role: .destructive) { discardReplyAndClose() }
-            Button("Keep editing", role: .cancel) {}
-        } message: {
-            Text(canSaveOnClose
-                 ? "A saved draft stays on this device only, for this account and workspace, until you send or discard it. Nothing was sent."
-                 : savedDraftOffer != nil
-                 ? "What you wrote here isn't saved. The other draft saved on this device stays. Nothing was sent."
-                 : "What you wrote isn't saved anywhere else. Nothing was sent.")
-        }
-        .confirmationDialog("Send this reply again?", isPresented: $confirmSendAgain, titleVisibility: .visible) {
-            Button("Send as a new reply") {
-                store.sendAgainAnyway()
-                requestSend()
-            }
-            Button("Don't send", role: .cancel) {}
-        } message: {
-            Text(store.attempt.outcomeUnknown
-                 ? "Warmbly couldn't confirm whether the last attempt went out. Check the thread first: if it did, the recipient gets this twice."
-                 : "The last attempt may already have gone out, and this reply changed since. Sending it now is a new reply: if the first went out, the recipient gets both. To check instead, put it back as it was and tap Retry.")
-        }
-        .onAppear { if owner == nil { owner = env.session.workspaceOwner } }
-        .task(id: env.session.shellIdentity) { await booking.load(env.api, session: env.session) }
-        .sheet(item: $fillTemplate) { template in
-            TemplateFieldsSheet(template: template, contact: nil, render: { values in
-                try await bound { try await env.api.post("templates/\(template.id)/render", body: TemplateRenderBody(variables: values)) }
-            }, onInsert: { rendered in
-                applyTemplate(html: rendered.bodyHTML, plain: rendered.bodyPlain)
-            }, onInsertUnfilled: {
-                applyTemplate(html: template.bodyHTML, plain: template.bodyPlain)
-            })
-        }
-        .confirmationDialog("Dismiss the agent's draft and send this reply?", isPresented: $confirmDismissAgentDraft, titleVisibility: .visible) {
-            Button("Dismiss draft and send") {
-                agentDismissConfirmed = true
-                requestSend()
-            }
-            if let agentDraft {
-                Button("Restore the drafted recipient and subject") {
-                    withAnimation(.snappy) {
-                        to = [agentDraft.toAddr]
-                        toText = ""
-                        cc = []
-                        ccText = ""
-                        bcc = []
-                        bccText = ""
-                        subject = agentDraft.subject
-                        sendMode = .instant
-                    }
+            .onChange(of: followUps.campaigns) { _, campaigns in
+                // Refreshed campaigns never widen a pause: only the ones chosen and still listed stay chosen.
+                followUpSelected.formIntersection(campaigns.map(\.id))
+                if followUpChoice != nil, followUpSelected.isEmpty {
+                    followUpChoice = nil
+                    followUpNote = "None of the campaigns you chose has a follow-up queued any more, so the pause is off."
                 }
             }
-            Button("Keep editing", role: .cancel) {}
-        } message: {
-            Text("The recipient, copies, subject or timing differ from the inbox agent's draft, so this goes out as a new reply. The draft is dismissed first so it can't also be sent. If the reply then fails, the draft stays dismissed and your text stays here to send again.")
-        }
-        .confirmationDialog("Send with unfilled fields?", isPresented: $confirmUnresolvedSend, titleVisibility: .visible) {
-            Button("Send as written") { Task { await send() } }
-            Button("Keep editing", role: .cancel) {}
-        } message: {
-            Text("\(unresolvedFields.joined(separator: ", ")) will reach the recipient exactly as typed. Replies don't fill template fields.")
-        }
-        .task {
-            if owner == nil { owner = env.session.workspaceOwner }
-            if chosenAddress == nil {
-                chosenAddress = senders?.address(of: senderID) ?? (senderID == context.defaultSenderID ? context.accountEmail : nil)
+            .onChange(of: followUpChoice) { _, choice in
+                if choice == nil { followUpSelected = [] } else { followUpNote = nil }
             }
-            setUpSavedDraft()
-            if identity == nil {
-                let pinned = await env.api.identity
-                if owner == env.session.workspaceOwner { identity = pinned }
+            .onChange(of: draftPhase) { _, _ in scheduleAutosave() }
+            .onChange(of: isGenerating) { _, _ in scheduleAutosave() }
+            .onChange(of: env.session.workspaceOwner) { _, current in
+                // Another member or workspace: nothing pending is written for this one.
+                if current != owner { autosaveTask?.cancel() }
+                // Signed out (even if the same member signs in again) or another account: this sheet never writes again.
+                if current == nil || current?.userID != owner?.userID { sessionLost = true }
             }
-            if autoDraft, canAI, threadDraftID != nil, restore == nil {
-                startDraftReply(instruction: nil)
+            .task(id: senderID) {
+                // A From outside the loaded pages (a restored draft, an earlier pick) is read exactly, so it shows as it is.
+                guard let senders, pickerScope != nil, senders.account(senderID) == nil, !senders.holderOnly else { return }
+                await senders.resolve(env.api, ids: [senderID])
             }
-            if canTemplates { await templates.load(env.api) }
-        }
+    }
+
+    private var withSavedDraftPrompts: some View {
+        withDraftTracking
+            .confirmationDialog("This reply may already have been sent", isPresented: $confirmPossibleDuplicate, titleVisibility: .visible) {
+                Button("Send it anyway") {
+                    duplicateConfirmed = true
+                    requestSend()
+                }
+                Button("Don't send", role: .cancel) {}
+            } message: {
+                Text(sendMarkWarning ?? "")
+            }
+            .confirmationDialog(savedDraftOffer?.conflict == true ? "Replace the saved version?" : "Discard the saved draft?",
+                                isPresented: $confirmSetAsideSaved, titleVisibility: .visible) {
+                Button(savedDraftOffer?.conflict == true ? "Replace saved version" : "Discard saved draft", role: .destructive) {
+                    setAsideSavedDraft()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(savedDraftOffer?.conflict == true
+                     ? "The version saved on this device is replaced by what's shown now. It can't be brought back."
+                     : "The draft saved on this device is removed. It can't be brought back.")
+            }
+            .sheet(isPresented: $showSchedulePicker) {
+                ComposeScheduleSheet(isPresented: $showSchedulePicker, scheduledAt: $scheduledAt) {
+                    withAnimation(.snappy) { sendMode = .scheduled }
+                }
+            }
+            .sheet(isPresented: $showTemplateBrowser) {
+                UniboxTemplatePicker { template in insertTemplate(template) }
+            }
+    }
+
+    private var withClosePrompts: some View {
+        withSavedDraftPrompts
+            .confirmationDialog("Switch to plain text?", isPresented: $confirmPlainMode, titleVisibility: .visible) {
+                Button("Use plain text", role: .destructive) {
+                    withAnimation(.snappy) { apply(composerBody.toPlain()) }
+                }
+            } message: {
+                Text(plainModeMessage)
+            }
+            .confirmationDialog(canSaveOnClose ? "Keep this \(draftNoun)?" : "Discard this \(draftNoun)?", isPresented: $confirmClose, titleVisibility: .visible) {
+                if canSaveOnClose {
+                    Button("Save draft on this device") { saveDraftAndClose() }
+                }
+                Button("Discard \(draftNoun)", role: .destructive) { discardReplyAndClose() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text(canSaveOnClose
+                     ? "A saved draft stays on this device only, for this account and workspace, until you send or discard it. Nothing was sent."
+                     : savedDraftOffer != nil
+                     ? "What you wrote here isn't saved. The other draft saved on this device stays. Nothing was sent."
+                     : "What you wrote isn't saved anywhere else. Nothing was sent.")
+            }
+            .confirmationDialog("Send this reply again?", isPresented: $confirmSendAgain, titleVisibility: .visible) {
+                Button("Send as a new reply") {
+                    store.sendAgainAnyway()
+                    requestSend()
+                }
+                Button("Don't send", role: .cancel) {}
+            } message: {
+                Text(store.attempt.outcomeUnknown
+                     ? "Warmbly couldn't confirm whether the last attempt went out. Check the thread first: if it did, the recipient gets this twice."
+                     : "The last attempt may already have gone out, and this reply changed since. Sending it now is a new reply: if the first went out, the recipient gets both. To check instead, put it back as it was and tap Retry.")
+            }
+            .onAppear { if owner == nil { owner = env.session.workspaceOwner } }
+            .task(id: env.session.shellIdentity) { await booking.load(env.api, session: env.session) }
+    }
+
+    private var withAgentPrompts: some View {
+        withClosePrompts
+            .sheet(item: $fillTemplate) { template in
+                TemplateFieldsSheet(template: template, contact: nil, render: { values in
+                    try await bound { try await env.api.post("templates/\(template.id)/render", body: TemplateRenderBody(variables: values)) }
+                }, onInsert: { rendered in
+                    applyTemplate(html: rendered.bodyHTML, plain: rendered.bodyPlain)
+                }, onInsertUnfilled: {
+                    applyTemplate(html: template.bodyHTML, plain: template.bodyPlain)
+                })
+            }
+            .confirmationDialog("Dismiss the agent's draft and send this reply?", isPresented: $confirmDismissAgentDraft, titleVisibility: .visible) {
+                Button("Dismiss draft and send") {
+                    agentDismissConfirmed = true
+                    requestSend()
+                }
+                if let agentDraft {
+                    Button("Restore the drafted recipient and subject") {
+                        withAnimation(.snappy) {
+                            to = [agentDraft.toAddr]
+                            toText = ""
+                            cc = []
+                            ccText = ""
+                            bcc = []
+                            bccText = ""
+                            subject = agentDraft.subject
+                            sendMode = .instant
+                        }
+                    }
+                }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("The recipient, copies, subject or timing differ from the inbox agent's draft, so this goes out as a new reply. The draft is dismissed first so it can't also be sent. If the reply then fails, the draft stays dismissed and your text stays here to send again.")
+            }
+            .confirmationDialog("Send with unfilled fields?", isPresented: $confirmUnresolvedSend, titleVisibility: .visible) {
+                Button("Send as written") { Task { await send() } }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("\(unresolvedFields.joined(separator: ", ")) will reach the recipient exactly as typed. Replies don't fill template fields.")
+            }
+    }
+
+    private var withSetUp: some View {
+        withAgentPrompts
+            .task {
+                if owner == nil { owner = env.session.workspaceOwner }
+                if chosenAddress == nil {
+                    chosenAddress = senders?.address(of: senderID) ?? (senderID == context.defaultSenderID ? context.accountEmail : nil)
+                }
+                setUpSavedDraft()
+                if identity == nil {
+                    let pinned = await env.api.identity
+                    if owner == env.session.workspaceOwner { identity = pinned }
+                }
+                if autoDraft, canAI, threadDraftID != nil, restore == nil {
+                    startDraftReply(instruction: nil)
+                }
+                if canTemplates { await templates.load(env.api) }
+            }
     }
 
     /// Inserts assistant/template text: replaces an empty draft, appends after
