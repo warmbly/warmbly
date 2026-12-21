@@ -30,6 +30,8 @@ type UniboxService interface {
 	// ForwardSource is the message a forward carries, read without marking it
 	// seen. NotFound when the id names no message in the organization.
 	ForwardSource(ctx context.Context, orgID, id uuid.UUID) (*models.ForwardedMessage, *errx.Error)
+	// CampaignSentCopy is a campaign send's synced Sent copy with its whole body, for a follow-up's quote.
+	CampaignSentCopy(ctx context.Context, orgID, contactID, taskID uuid.UUID) (*models.ForwardedMessage, error)
 	GetByThread(
 		ctx context.Context,
 		orgID, emailID uuid.UUID,

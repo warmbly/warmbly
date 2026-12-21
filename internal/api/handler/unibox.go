@@ -655,6 +655,9 @@ type UniboxReplyRequest struct {
 	// ForwardMessageID makes the send a forward of that stored message, which
 	// goes out under the body and signature.
 	ForwardMessageID string `json:"forward_message_id"`
+	// QuoteMessageID quotes that stored message under the body and signature,
+	// the way mail clients do. Ignored on a forward.
+	QuoteMessageID string `json:"quote_message_id"`
 }
 
 // UniboxReply schedules a reply or forward email from Unibox.
@@ -726,6 +729,30 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 		forward = src
 	}
 
+	var quote *models.ForwardedMessage
+	if req.QuoteMessageID != "" && forward == nil {
+		// Quoting discloses the message too, so it is checked like a forward.
+		if xerr := h.hasAccess(c, models.PermAccessUnibox, models.APIPermReadUnibox); xerr != nil {
+			errx.Handle(c, xerr)
+			return
+		}
+		quoteID, err := uuid.Parse(req.QuoteMessageID)
+		if err != nil {
+			errx.Handle(c, errx.New(errx.BadRequest, "quote_message_id must be a message id"))
+			return
+		}
+		src, xerr := h.UniboxService.ForwardSource(c.Request.Context(), *orgID, quoteID)
+		if xerr != nil {
+			errx.Handle(c, xerr)
+			return
+		}
+		if xerr := mailboxAllowed(c, src.EmailID); xerr != nil {
+			errx.Handle(c, xerr)
+			return
+		}
+		quote = src
+	}
+
 	// The composer only knows the provider thread id, but a thread id is
 	// meaningless outside the sending mailbox: the recipient's client threads
 	// on In-Reply-To/References. Resolve the parent Message-ID here so a reply
@@ -750,6 +777,7 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 		SendMode:    req.SendMode,
 		ScheduledAt: req.ScheduledAt,
 		Forward:     forward,
+		Quote:       quote,
 	}
 	if sendReq.SendMode == "" {
 		sendReq.SendMode = "instant"

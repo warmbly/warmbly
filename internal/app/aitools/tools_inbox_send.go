@@ -26,6 +26,7 @@ func (d Deps) registerInboxSendTools(r *Registry) {
 		Description: "Send a reply into an existing inbox thread from one of your mailboxes. This actually sends email to the recipient. " +
 			"The reply answers the thread's newest message: it goes to that message's sender, or to its outside recipient when one of your mailboxes sent it. " +
 			"The subject is the thread's, taken from the newest message that is not an auto-reply such as an out-of-office, unless subject is given. " +
+			"The message it answers is quoted under the reply, as a mail client does. " +
 			"The sending mailbox is auto-picked (the one already in the conversation) unless account_id is given.",
 		InputSchema: objectSchema(map[string]any{
 			"thread_id":  strProp("The thread to reply within."),
@@ -84,21 +85,33 @@ var errReplyTargetChanged = errors.New("the conversation has a newer message sin
 
 // replyTarget resolves who a reply in threadID goes to, its subject (subject when set),
 // and the Message-ID it answers: the same target draft_reply stores.
-func (d Deps) replyTarget(ctx context.Context, inv Invocation, threadID, subject string) (string, string, string, error) {
+func (d Deps) replyTarget(ctx context.Context, inv Invocation, threadID, subject string) (*repository.ReplyTarget, string, error) {
 	if d.ReplyDrafts == nil {
-		return "", "", "", errReplyNoRecipient
+		return nil, "", errReplyNoRecipient
 	}
 	t, err := d.ReplyDrafts.ReplyTargetForThread(ctx, inv.OrgID, threadID)
 	if errors.Is(err, repository.ErrDraftThreadNotFound) {
-		return "", "", "", errReplyNoRecipient
+		return nil, "", errReplyNoRecipient
 	}
 	if err != nil {
-		return "", "", "", err
+		return nil, "", err
 	}
 	if subject == "" {
 		subject = t.Subject
 	}
-	return t.To, subject, t.InReplyTo, nil
+	return t, subject, nil
+}
+
+// replyQuote is the message a reply answers, quoted under it as a mail client does; nil sends the reply alone.
+func (d Deps) replyQuote(ctx context.Context, orgID, messageID uuid.UUID) *models.ForwardedMessage {
+	if d.Unibox == nil || messageID == uuid.Nil {
+		return nil
+	}
+	src, xerr := d.Unibox.ForwardSource(ctx, orgID, messageID)
+	if xerr != nil {
+		return nil
+	}
+	return src
 }
 
 // previewSendReply resolves the reply's recipient and sender, and pins both in the args the member approves.
@@ -116,10 +129,11 @@ func (d Deps) previewSendReply(ctx context.Context, inv Invocation, args json.Ra
 	if in.Subject, err = replySubjectArg(in.Subject); err != nil {
 		return nil, nil, err
 	}
-	to, subject, _, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
+	target, subject, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
 	if err != nil {
 		return nil, nil, err
 	}
+	to := target.To
 	acct, err := d.resolveSenderAccount(ctx, inv, in.AccountID, "", to)
 	if err != nil {
 		return nil, nil, err
@@ -172,10 +186,11 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 		return "", err
 	}
 
-	to, subject, inReplyTo, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
+	target, subject, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
 	if err != nil {
 		return "", err
 	}
+	to, inReplyTo := target.To, target.InReplyTo
 	if in.ExpectTo != "" && bareEmail(in.ExpectTo) != bareEmail(to) {
 		return "", errReplyTargetChanged
 	}
@@ -195,6 +210,7 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 		BodyPlain: in.Body,
 		ThreadID:  in.ThreadID,
 		SendMode:  "instant",
+		Quote:     d.replyQuote(ctx, inv.OrgID, target.MessageID),
 	}
 	if mailhdr.ValidMessageID(inReplyTo) {
 		sendReq.InReplyTo = []string{inReplyTo}

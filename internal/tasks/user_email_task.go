@@ -283,7 +283,7 @@ func (s *tasksService) trackedSignature(ctx context.Context, taskID uuid.UUID, e
 }
 
 // userEmailBodies assembles what a unibox send puts on the wire: the body, the
-// mailbox signature when it syncs, then the message a forward carries.
+// mailbox signature when it syncs, then the message a forward carries or a reply quotes.
 func userEmailBodies(emailTask *repository.EmailTask, account *models.Email) (bodyHTML, bodyPlain string) {
 	bodyHTML = emailTask.BodyHTML
 	bodyPlain = emailTask.BodyPlain
@@ -301,6 +301,7 @@ func userEmailBodies(emailTask *repository.EmailTask, account *models.Email) (bo
 		}
 	}
 	bodyHTML, bodyPlain = AppendForwarded(bodyHTML, bodyPlain, emailTask.ForwardedHTML, emailTask.ForwardedPlain)
+	bodyHTML, bodyPlain = AppendForwarded(bodyHTML, bodyPlain, emailTask.QuotedHTML, emailTask.QuotedPlain)
 
 	// Signature included, so a stylesheet in either half lands on the elements
 	// it matches. A no-op for a body with no <style>.

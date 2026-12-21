@@ -22,6 +22,7 @@ import {
   MailCheckIcon,
   MoonIcon,
   MoreVerticalIcon,
+  ReplyAllIcon,
   SendIcon,
   TrashIcon,
   UserIcon,
@@ -31,6 +32,8 @@ import {
 import { MessageBubble } from "./MessageBubble";
 import { ReplyComposer, type ReplyMode, type ReplySeed } from "./ReplyComposer";
 import { loadReplyDraft, replyDraftKey } from "@/lib/unibox/replyDraft";
+import { canReplyAll } from "@/lib/unibox/replyRecipients";
+import useUniboxEmail from "@/lib/api/hooks/app/unibox/useUniboxEmail";
 import { useOutboxStore } from "@/hooks/useOutboxStore";
 import AgentDraftCard from "./AgentDraftCard";
 import ResourceViewers from "@/components/app/presence/ResourceViewers";
@@ -165,7 +168,6 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   // `c` labels the open conversation. The key itself is declared in the global
   // shortcut registry; registering the action here is what makes the row live
   // (and shown in the `?` modal) only while a thread is actually open.
-  useShortcutActions(readOnly ? {} : { labelThread: () => setLabelMenuOpen(true) });
 
   // Composer is opt-in. Default: no reply UI mounted. The user has
   // to click Reply (per-message or the footer CTA) before any blank
@@ -200,7 +202,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     if (reopenedFor.current === identity) return;
     reopenedFor.current = identity;
     for (const message of [...msgs].reverse()) {
-      for (const mode of ["reply", "forward"] as const) {
+      for (const mode of ["reply", "reply_all", "forward"] as const) {
         if (loadReplyDraft(replyDraftKey(userId, orgId, threadId, message.id, mode))) {
           openReply(message.id, mode);
           return;
@@ -223,6 +225,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
       body: pendingRestore.body,
       ...(pendingRestore.bodyHtml ? { body_html: pendingRestore.bodyHtml } : {}),
       email_account_id: pendingRestore.emailAccountId,
+      ...(pendingRestore.quoteOff ? { quote_off: true as const } : {}),
     });
   }, [pendingRestore, threadId, openReply]);
 
@@ -303,8 +306,32 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   // target the Reply/Forward bar shows instead of an empty composer slot.
   const replyTarget = replyState
     ? messages.find((m) => m.id === replyState.messageId) ??
-      (replyState.mode === "reply" ? messages[messages.length - 1] : undefined)
+      (replyState.mode !== "forward" ? messages[messages.length - 1] : undefined)
     : undefined;
+
+  // The workspace's own mailboxes: never a reply's recipient, never the thread's contact.
+  const ownAddresses = React.useMemo(
+    () => new Set(accounts.map((a) => a.email?.toLowerCase()).filter((a): a is string => !!a)),
+    [accounts],
+  );
+  // The newest message is open by default, so its envelope is usually cached already.
+  const lastMessage = messages.at(-1);
+  const lastDetail = useUniboxEmail(lastMessage?.id ?? "", !!lastMessage);
+  const lastCanReplyAll = !!lastMessage && canReplyAll(lastMessage, lastDetail.data, ownAddresses);
+  useShortcutActions(
+    readOnly
+      ? {}
+      : {
+          labelThread: () => setLabelMenuOpen(true),
+          ...(lastMessage
+            ? {
+                replyThread: () => openReply(lastMessage.id, "reply"),
+                forwardThread: () => openReply(lastMessage.id, "forward"),
+                ...(lastCanReplyAll ? { replyAllThread: () => openReply(lastMessage.id, "reply_all") } : {}),
+              }
+            : {}),
+        },
+  );
 
   if (q.isPending) {
     return <ThreadSkeleton />;
@@ -369,8 +396,6 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   // such recipient. Headers arrive in all three shapes lib/helper/emailAddress
   // parses; reduce to the bare address so the comparison + the lookup work.
   const mailboxEmail = mailbox?.email?.toLowerCase();
-  const ownAddresses = new Set(accounts.map((a) => a.email?.toLowerCase()).filter(Boolean));
-  if (mailboxEmail) ownAddresses.add(mailboxEmail);
   const isExternal = (addr: string) => {
     const e = bareEmail(addr);
     return !!e && !ownAddresses.has(e.toLowerCase());
@@ -684,7 +709,9 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
                 ? accounts.find((a) => a.id === email.answers_mailbox_id)?.email
                 : undefined
             }
+            ownAddresses={ownAddresses}
             onReply={readOnly ? undefined : () => openReply(email.id, "reply")}
+            onReplyAll={readOnly ? undefined : () => openReply(email.id, "reply_all")}
             onForward={readOnly ? undefined : () => openReply(email.id, "forward")}
           />
         ))}
@@ -741,6 +768,18 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
               <CornerUpLeftIcon className="w-3 h-3" />
               Reply
             </button>
+            {lastCanReplyAll && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (lastMessage) openReply(lastMessage.id, "reply_all");
+                }}
+                className="h-7 px-2 rounded-md border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-900 text-[12px] inline-flex items-center gap-1.5 transition-colors"
+              >
+                <ReplyAllIcon className="w-3 h-3" />
+                Reply all
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

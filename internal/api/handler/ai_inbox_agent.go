@@ -125,6 +125,12 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 	if mailhdr.ValidMessageID(draft.InReplyTo) {
 		sendReq.InReplyTo = []string{draft.InReplyTo}
 	}
+	// Quote the message the draft answers, as a mail client does; unreadable sends the reply alone.
+	if draft.SourceMessageID != nil && h.UniboxService != nil {
+		if src, qerr := h.UniboxService.ForwardSource(c.Request.Context(), *orgID, *draft.SourceMessageID); qerr == nil {
+			sendReq.Quote = src
+		}
+	}
 
 	resp, xerr := h.EmailSendService.SendEmail(c.Request.Context(), userID, *orgID, draft.EmailAccountID, sendReq)
 	if xerr != nil {

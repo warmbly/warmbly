@@ -828,6 +828,12 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// rewritten into a tracked ticket.
 	bodyHTML, bodyPlain = appendOptOut(bodyHTML, bodyPlain, optOut, unsubscribeURL)
 
+	// STEP 12.6: A reply in the thread quotes the email it answers, as a mail client does.
+	// Last, so the quote's links are neither tracked nor credited to this send.
+	if threadParent != nil {
+		bodyHTML, bodyPlain = s.quoteThreadParent(ctx, orgID, contact.ID, threadParent, account, bodyHTML, bodyPlain)
+	}
+
 	// STEP 12.75: Copy any embedded stylesheet onto the elements it matches.
 	// Outlook.com, Yahoo and Gmail's mobile clients drop <style> blocks, so a
 	// design written with classes arrives unstyled without this. Last, so the

@@ -359,6 +359,7 @@ Sends or schedules a reply or a forward from any mailbox in the organization. Th
 | `send_mode` | string | No | `instant` (default), `smart` (next mailbox gap), or `scheduled` (use `scheduled_at`). |
 | `scheduled_at` | string | No | RFC 3339 timestamp. Required when `send_mode` is `scheduled`; must be in the future. |
 | `forward_message_id` | string | No | UUID of a stored message (the `id` from `GET /unibox/:id`) to forward. See [Forwarding a message](#forwarding-a-message). |
+| `quote_message_id` | string | No | UUID of a stored message to quote under the reply, usually the one being answered. Ignored with `forward_message_id`. See [Quoting the message you answer](#quoting-the-message-you-answer). |
 
 ```json
 {
@@ -368,6 +369,7 @@ Sends or schedules a reply or a forward from any mailbox in the organization. Th
   "body_html": "<p>Happy to hop on a call this week.</p>",
   "in_reply_to": ["<CA+abc123@mail.acme.com>"],
   "thread_id": "thread-af83b21",
+  "quote_message_id": "7f8e9d0c-1b2a-4c3d-9e8f-0a1b2c3d4e5f",
   "send_mode": "instant"
 }
 ```
@@ -387,6 +389,18 @@ Instant sends are held for the sender's undo window (5 to 120 seconds, default 3
 A reply to an address on the workspace [suppression list](../../guides/unsubscribe.mdx#the-suppression-list), directly or through its domain, answers `400` with `code: "recipient_suppressed"` and a `message` naming the address, and nothing is queued. A forward is not checked against the list.
 
 Only Gmail has a provider thread handle, and it belongs to the mailbox that holds the thread. So the reply files into the Gmail thread `thread_id` names only when `email_account_id` holds a message in it; a mailbox that already replied into the conversation from outside continues the thread that reply started. Otherwise it goes out with the same In-Reply-To and References headers and the conversation's subject, which keeps it in the same conversation for the recipient, and starts a conversation of its own in the sending mailbox. The queued send still belongs to `thread_id`, so it is listed with that conversation's scheduled sends.
+
+### Quoting the message you answer
+
+Set `quote_message_id` to quote a stored message under the reply, the way mail clients do. Without it the reply carries only what you send in `body_html` and `body_plain`. The message is copied when the request is accepted. What goes out, in both the HTML and the plain-text part:
+
+1. your reply
+2. the sending mailbox's signature, when signature sync is on
+3. an `On <date> <sender> wrote:` line, then the original body: in a blockquote in the HTML part, and as `> ` lines in the plain-text part
+
+The date is written in the sending mailbox's time zone (its own, else the workspace's, else UTC). The original HTML is sanitized and loses Warmbly's open-tracking pixels exactly as a forwarded message does, its links are never rewritten for click tracking, and quoting one of your own tracked sends puts its tracked links back to their real destinations. A message whose full body is not stored is quoted with its preview. A plain-text reply that quotes a message is sent with an HTML part as well, so the quote renders as a blockquote.
+
+Quoting discloses the message, so it is checked like a forward: it takes `READ_UNIBOX` as well as `WRITE_UNIBOX`, an API key restricted to certain mailboxes must be allowed the mailbox the message belongs to, and a `quote_message_id` that names no message in the organization answers `404`. Unlike a forward, a quoted reply is still checked against the [suppression list](../../guides/unsubscribe.mdx#the-suppression-list).
 
 ### Forwarding a message
 
