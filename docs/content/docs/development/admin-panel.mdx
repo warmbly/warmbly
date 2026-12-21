@@ -207,7 +207,7 @@ Reading the Store pages needs `view_organizations`; every action needs `manage_o
 | Page | What it answers |
 |---|---|
 | **Live events** | The event bus as it happens |
-| **Audit log** | Who did what, from where, across the instance |
+| **Audit log** | Who did what, from where, across the instance. A change the instance made on its own, such as moving mailboxes off a worker that stopped responding, is listed under **System** |
 | **Jobs** | Every background loop on the instance with its last run, next run and last error, and a **Run now** that the owning process picks up within about 15 seconds. The backend's and the consumer's loops are in the same list. The next run is stored, so a restart or deploy resumes the schedule instead of starting a fresh interval, a job that came due while the process was down runs shortly after boot, and when several processes host the same job each slot runs once |
 
 ## Instance
