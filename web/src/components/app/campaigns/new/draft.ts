@@ -30,6 +30,8 @@ export type Draft = {
     timezone: string;
     // Read the window in each lead's own timezone instead of the one above.
     recipientTime: boolean;
+    maxPerCompany: number;
+    excludeContacted: boolean;
     days: number;
     startTime: string;
     endTime: string;
@@ -81,6 +83,8 @@ export const initialDraft = (timezone: string): Draft => ({
     emails: [newEmail(0)],
     timezone,
     recipientTime: false,
+    maxPerCompany: 0,
+    excludeContacted: false,
     days: WEEKDAYS_MASK,
     startTime: "08:00",
     endTime: "18:00",
@@ -211,6 +215,8 @@ export function toCreateInput(d: Draft, name: string): CreateCampaignInput {
         name,
         description: d.description.trim(),
         stop_on_reply: d.stopOnReply,
+        max_per_company: d.maxPerCompany,
+        exclude_contacted: d.excludeContacted,
         stop_on_meeting: d.stopOnMeeting,
         timezone: d.timezone,
         timezone_mode: d.recipientTime ? "recipient" : "campaign",

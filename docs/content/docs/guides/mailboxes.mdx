@@ -723,11 +723,13 @@ A missing or stale [Warmbly Cloud](./warmbly-cloud.mdx#safety-and-enforcement) s
 
 Resting only makes sense while the mailbox is in a warmup pool, because pool health is the signal it recovers on. If a resting mailbox leaves its pool (the workspace loses warmup when a trial ends or a plan changes), there is no health signal to wait for, so the mailbox returns on its own three days after its last rest stamp rather than staying out indefinitely. Pausing warmup on the mailbox does not remove it from the pool, so its health keeps being tracked and the normal three days after it lifts still apply.
 
+[Advisor Autopilot](./advisor.mdx#automatic-delivery-optimization) can also apply a temporary campaign cap or pause when you have granted automatic optimization. This limit needs fresh delivery evidence to lift automatically, even if a mailbox leaves the warmup pool.
+
 ### Putting a resting mailbox back yourself
 
 You do not have to wait. A resting mailbox's notice in the drawer has a **Put back into campaigns** button. It lands in `active` unless it is still quarantined or blocked from warmup, in which case it stays resting and the drawer says so: a mailbox the pool has taken out should not send cold mail, and there is no override for that short of the standing lifting. A Warmbly Cloud mailbox whose status is unavailable lands in `active` too; its campaign sends wait for a fresh status instead of keeping it resting.
 
-API keys get the same exit through `POST /emails/:id/release`, which works on a resting mailbox as well as a held one.
+For a temporary Advisor pause or reduction, choose **Remove Advisor limit**. Other sending limits still apply. API keys get the same exit through `POST /emails/:id/release`, which works on a resting mailbox as well as a held one.
 
 It does not rest on the `watch` band. That band is deliberately the one that changes nothing you can feel, and leaving cold rotation is very much something you feel.
 

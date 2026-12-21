@@ -286,7 +286,7 @@ Send `{"thread_ids":["thread-af83b21"],"folder":"archive"}` to file the entire c
 
 `GET /unibox/agent-drafts`
 
-Pass `thread_id` for one conversation. Omit it for up to 100 pending drafts, newest first. The response wraps drafts in a `data` array. When the [inbox agent](../../guides/inbox-agent.mdx) skips a reply, the preview in `GET /unibox/thread` can include `ai_draft_skip_reason`. Both reads require `READ_UNIBOX`.
+Pass `thread_id` for one conversation. Omit it for up to 100 pending drafts, newest first. The response wraps drafts in a `data` array. When the [inbox agent](../../guides/inbox-agent.mdx) skips a reply, the preview in `GET /unibox/thread` can include `ai_draft_skip_reason`. Both reads require `READ_UNIBOX`. When a pending draft has `automatic_reply` set to `interested`, `details` or `meeting`, a workspace rule authorizes queuing it after at least 30 seconds. Use `POST /unibox/agent-drafts/:id/discard` to cancel while pending. Other drafts remain in review.
 
 ## Approve an agent draft
 

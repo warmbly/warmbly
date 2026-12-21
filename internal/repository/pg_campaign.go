@@ -108,6 +108,7 @@ type CampaignRepository interface {
 	// ── Explicit sender pool (feature 1) ────────────────────────────────
 	// GetCampaignSenders returns the campaign's explicit sender rows.
 	GetCampaignSenders(ctx context.Context, campaignID uuid.UUID) ([]models.CampaignSender, error)
+	ReweightSenders(ctx context.Context, orgID, campaignID uuid.UUID, version time.Time, weights map[uuid.UUID]int) *errx.Error
 	// ReplaceCampaignSenders atomically replaces the explicit sender pool
 	// (delete-all + multi-insert in one tx). Every account must belong to the
 	// campaign owner; an empty list clears the pool (the campaign then resolves
@@ -189,7 +190,7 @@ const CAMPAIGN_SELECT = `id, name, description, status,
 		  utm_tracking, utm_source, utm_medium, utm_campaign,
 		  unsubscribe_mode,
 		  continuous, idle_since, stop_on_meeting,
-		  follow_up_sender, timezone_mode, warmup_graduation, review_leads, stop_on_company_reply`
+		  follow_up_sender, timezone_mode, warmup_graduation, review_leads, stop_on_company_reply, exclude_contacted, max_per_company`
 
 func getCampaign(rows db.Scannable, campaign *models.Campaign, extra ...any) error {
 	var dest []any = []any{
@@ -212,6 +213,7 @@ func getCampaign(rows db.Scannable, campaign *models.Campaign, extra ...any) err
 		&campaign.UnsubscribeMode,
 		&campaign.Continuous, &campaign.IdleSince, &campaign.StopOnMeeting,
 		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation, &campaign.ReviewLeads, &campaign.StopOnCompanyReply,
+		&campaign.ExcludeContacted, &campaign.MaxPerCompany,
 	}
 	dest = append(dest, extra...)
 	return rows.Scan(
@@ -238,7 +240,7 @@ const CAMPAIGN_SELECT_FULL = `
 	c.utm_tracking, c.utm_source, c.utm_medium, c.utm_campaign,
 	c.unsubscribe_mode,
 	c.continuous, c.idle_since, c.stop_on_meeting,
-	c.follow_up_sender, c.timezone_mode, c.warmup_graduation, c.review_leads, c.stop_on_company_reply,
+	c.follow_up_sender, c.timezone_mode, c.warmup_graduation, c.review_leads, c.stop_on_company_reply, c.exclude_contacted, c.max_per_company,
 	COALESCE(array_agg(cet.tag_id) FILTER (WHERE cet.tag_id IS NOT NULL), '{}') AS email_tag_ids,
 	COALESCE(array_agg(cec.folder_id) FILTER (WHERE cec.folder_id IS NOT NULL), '{}') AS email_folder_ids
 `
@@ -336,6 +338,28 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 		}
 		if seq.Name == "" {
 			data.Sequences[i].Name = fmt.Sprintf("Step %d", i+1)
+		}
+	}
+	variants := make([]models.CreateCampaignABVariantRequest, 0, len(data.Variants))
+	for _, v := range data.Variants {
+		v.SequenceID = nil // Preserve the legacy campaign-wide scope.
+		variants = append(variants, v)
+	}
+	for i, step := range data.Sequences {
+		if len(step.Variants) == 0 {
+			continue
+		}
+		if step.Kind != "" && step.Kind != "email" {
+			return nil, errx.New(errx.BadRequest, "only email steps can have A/B variants")
+		}
+		names := make(map[string]bool)
+		control := false
+		for _, v := range step.Variants {
+			if v.SequenceID != nil || v.Weight < 1 || v.Weight > 100 || strings.TrimSpace(v.Name) == "" || names[v.Name] || (v.IsControl && control) {
+				return nil, errx.New(errx.BadRequest, fmt.Sprintf("Step %d needs unique variant names, weights from 1 to 100, at most one control and no step_id.", i+1))
+			}
+			names[v.Name] = true
+			control = control || v.IsControl
 		}
 	}
 	for _, v := range data.Variants {
@@ -491,6 +515,13 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 		prioritizeNewLeads = *data.PrioritizeNewLeads
 	}
 	entryDelay := 0
+	maxPerCompany := 0
+	if data.MaxPerCompany != nil {
+		if err := validate.CampaignMaxPerCompany(*data.MaxPerCompany); err != nil {
+			return nil, err
+		}
+		maxPerCompany = *data.MaxPerCompany
+	}
 	if data.EntryDelayMinutes != nil {
 		if err := validate.CampaignEntryDelay(*data.EntryDelayMinutes); err != nil {
 			return nil, err
@@ -545,7 +576,7 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 			utm_tracking, utm_source, utm_medium, utm_campaign,
 			unsubscribe_mode, continuous, entry_delay_minutes,
 			stop_on_meeting, follow_up_sender, timezone_mode, warmup_graduation,
-			stop_on_company_reply,
+			stop_on_company_reply, exclude_contacted, max_per_company,
 			created_at, updated_at
 		) VALUES (
 			gen_random_uuid(), $1, $2, $3, $4,
@@ -560,7 +591,7 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 			$31, $32, $33, $34,
 			$35, $36, $37,
 			$38, $39, $40, $41,
-			$42,
+			$42, $43, $44,
 			NOW(), NOW()
 		)
 		RETURNING %s
@@ -609,6 +640,8 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 		timezoneMode,       // $40
 		warmupGraduation,   // $41
 		data.StopOnCompanyReply != nil && *data.StopOnCompanyReply, // $42
+		data.ExcludeContacted != nil && *data.ExcludeContacted,     // $43
+		maxPerCompany, // $44
 	}
 
 	row := tx.QueryRow(ctx, insertSQL, params...)
@@ -739,6 +772,19 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 				return nil, errx.InternalError()
 			}
 			stepIDs = append(stepIDs, stepID)
+			for _, v := range seq.Variants {
+				v.SequenceID = &stepID
+				if v.BodyPlain != "" && !mailhtml.HasContent(v.BodyHTML) {
+					v.BodyHTML = mailhtml.FromText(v.BodyPlain)
+				}
+				if len(v.Subject) > config.SequenceSubjectLimit {
+					return nil, errx.ErrSequenceSubject
+				}
+				if len(v.BodyPlain) > config.SequenceBodyLimit || len(v.BodyHTML) > config.SequenceBodyLimit {
+					return nil, errx.ErrSequenceBody
+				}
+				variants = append(variants, v)
+			}
 		}
 		if err := connectLinearSequenceTx(ctx, tx, stepIDs); err != nil {
 			return nil, errx.InternalError()
@@ -746,7 +792,7 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 	}
 
 	// A/B variants.
-	for _, v := range data.Variants {
+	for _, v := range variants {
 		weight := v.Weight
 		if weight <= 0 {
 			weight = 100
@@ -762,12 +808,12 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 		variantInsert := `
 			INSERT INTO campaign_ab_variants (
 				campaign_id, name, weight, subject, body_html, body_plain,
-				is_control, is_active, metadata, created_at, updated_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
+				is_control, is_active, metadata, sequence_id, created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
 		`
 		variantParams := []any{
 			campaign.ID, v.Name, weight, v.Subject, v.BodyHTML, v.BodyPlain,
-			v.IsControl, isActive, metaBytes,
+			v.IsControl, isActive, metaBytes, v.SequenceID,
 		}
 		if _, err := tx.Exec(ctx, variantInsert, variantParams...); err != nil {
 			db.CaptureError(err, variantInsert, variantParams, "exec")
@@ -1054,6 +1100,19 @@ func (r *campaignRepository) Update(ctx context.Context, orgID, campaignID strin
 	if data.StopOnMeeting != nil {
 		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", "stop_on_meeting", argPos))
 		args = append(args, *data.StopOnMeeting)
+		argPos++
+	}
+	if data.ExcludeContacted != nil {
+		setClauses = append(setClauses, fmt.Sprintf("exclude_contacted = $%d", argPos))
+		args = append(args, *data.ExcludeContacted)
+		argPos++
+	}
+	if data.MaxPerCompany != nil {
+		if err := validate.CampaignMaxPerCompany(*data.MaxPerCompany); err != nil {
+			return nil, err
+		}
+		setClauses = append(setClauses, fmt.Sprintf("max_per_company = $%d", argPos))
+		args = append(args, *data.MaxPerCompany)
 		argPos++
 	}
 	if data.StopOnCompanyReply != nil {
@@ -1554,6 +1613,7 @@ func (r *campaignRepository) GetByID(ctx context.Context, campaignID uuid.UUID) 
 		&campaign.UnsubscribeMode,
 		&campaign.Continuous, &campaign.IdleSince, &campaign.StopOnMeeting,
 		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation, &campaign.ReviewLeads, &campaign.StopOnCompanyReply,
+		&campaign.ExcludeContacted, &campaign.MaxPerCompany,
 		&campaign.EmailTags, &campaign.Folders,
 	)
 	if err != nil {
@@ -2409,6 +2469,51 @@ func (r *campaignRepository) GetCampaignSenders(ctx context.Context, campaignID 
 		return nil, xerr
 	}
 	return senders, nil
+}
+
+// ReweightSenders never recreates or enables a sender. A concurrent campaign edit
+// or a newly held mailbox invalidates the plan as a whole.
+func (r *campaignRepository) ReweightSenders(ctx context.Context, orgID, campaignID uuid.UUID, version time.Time, weights map[uuid.UUID]int) *errx.Error {
+	tx, err := beginResultTx(ctx, r.DB)
+	if err != nil {
+		return errx.InternalError()
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	changed := errx.New(errx.Conflict, "the campaign or a sender changed, refresh the plan")
+	ids := make([]uuid.UUID, 0, len(weights))
+	values := make([]int, 0, len(weights))
+	for id, weight := range weights {
+		ids = append(ids, id)
+		values = append(values, weight)
+	}
+	update, err := tx.Exec(ctx, `
+        UPDATE campaign_senders cs SET weight = changes.weight
+        FROM unnest($3::uuid[], $4::int[]) AS changes(id, weight)
+        JOIN email_accounts ea ON ea.id = changes.id
+        WHERE cs.campaign_id = $1 AND cs.email_account_id = changes.id AND cs.enabled
+          AND ea.organization_id = $2 AND ea.status = 'active' AND ea.send_lifecycle = 'active' AND ea.advisor_cold_cap IS NULL
+    `, campaignID, orgID, ids, values)
+	if err != nil {
+		return errx.InternalError()
+	}
+	if update.RowsAffected() != int64(len(weights)) {
+		return changed
+	}
+	camp, err := tx.Exec(ctx, `
+        UPDATE campaigns SET updated_at = NOW()
+        WHERE id = $1 AND organization_id = $2 AND updated_at = $3
+          AND status = 'active' AND sender_strategy = 'explicit' AND rotation_mode = 'weighted'
+    `, campaignID, orgID, version)
+	if err != nil {
+		return errx.InternalError()
+	}
+	if camp.RowsAffected() != 1 {
+		return changed
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return errx.InternalError()
+	}
+	return nil
 }
 
 // ReplaceCampaignSenders atomically swaps the explicit sender pool.

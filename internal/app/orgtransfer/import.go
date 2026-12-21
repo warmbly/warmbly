@@ -897,13 +897,15 @@ func cleanArchiveOrgName(org map[string]any) {
 // orgMergeExcluded are the organization columns an archive may never set.
 var orgMergeExcluded = func() map[string]bool {
 	out := map[string]bool{
-		"id":                     true,
-		"owner_user_id":          true,
-		"category":               true,
-		"slug":                   true,
-		"created_at":             true,
-		"deletion_scheduled_at":  true,
-		"deletion_scheduled_for": true,
+		"inbox_reply_authorized_by": true,
+		"inbox_reply_rules":         true,
+		"id":                        true,
+		"owner_user_id":             true,
+		"category":                  true,
+		"slug":                      true,
+		"created_at":                true,
+		"deletion_scheduled_at":     true,
+		"deletion_scheduled_for":    true,
 		// forms_domain itself travels: it is the customer's own name and they
 		// will want it on the destination. The verdict must not, because it
 		// was reached against the SOURCE instance's forms host. Importing it

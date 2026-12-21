@@ -1,8 +1,4 @@
-// Inbox agent draft review (M10). The inbox agent drafts a suggested reply on an
-// inbound human reply and persists it here awaiting a human decision. These
-// endpoints let a person list pending drafts, approve-and-send one (through the
-// normal reply path), or discard it. The agent never sends: approving is the
-// only path that transmits.
+// Inbox agent draft review and manual approval through the normal reply path.
 package handler
 
 import (

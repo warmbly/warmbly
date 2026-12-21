@@ -15,11 +15,7 @@ import (
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
-// Inbox send tools. These are the ONLY tools that transmit mail to a real
-// external recipient, so they are RiskSend: the agent loop always pauses for
-// explicit per-action approval and they can never be pre-approved (always_allow
-// only elevates RiskWrite). They mirror the /unibox/reply and /unibox/compose
-// handlers, including the suppression guard.
+// Pin the send target before automatic execution or review. Both paths enforce suppression.
 func (d Deps) registerInboxSendTools(r *Registry) {
 	r.Register(Tool{
 		Name: "send_reply",
@@ -68,7 +64,8 @@ type sendReplyArgs struct {
 	AccountID string `json:"account_id"`
 	Subject   string `json:"subject,omitempty"`
 	// ExpectTo is pinned at approval; a reply whose recipient has changed since is refused.
-	ExpectTo string `json:"expect_to,omitempty"`
+	ExpectTo      string `json:"expect_to,omitempty"`
+	ExpectMessage string `json:"expect_message,omitempty"`
 }
 
 type composeArgs struct {
@@ -133,12 +130,12 @@ func (d Deps) previewSendReply(ctx context.Context, inv Invocation, args json.Ra
 	if err != nil {
 		return nil, nil, err
 	}
-	to := target.To
+	to, message := target.To, target.InReplyTo
 	acct, err := d.resolveSenderAccount(ctx, inv, in.AccountID, "", to)
 	if err != nil {
 		return nil, nil, err
 	}
-	in.AccountID, in.ExpectTo = acct.ID.String(), to
+	in.AccountID, in.ExpectTo, in.ExpectMessage = acct.ID.String(), to, message
 	pinned, err := json.Marshal(in)
 	if err != nil {
 		return nil, nil, err
@@ -191,7 +188,7 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 		return "", err
 	}
 	to, inReplyTo := target.To, target.InReplyTo
-	if in.ExpectTo != "" && bareEmail(in.ExpectTo) != bareEmail(to) {
+	if (in.ExpectTo != "" && bareEmail(in.ExpectTo) != bareEmail(to)) || (in.ExpectMessage != "" && in.ExpectMessage != inReplyTo) {
 		return "", errReplyTargetChanged
 	}
 	if err := d.assertNotSuppressed(ctx, inv, to); err != nil {

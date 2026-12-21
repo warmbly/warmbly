@@ -453,23 +453,18 @@ func truncateUTF8(s string, n int) string {
 
 func (s *campaignService) StartCampaign(ctx context.Context, orgID uuid.UUID, campaignID string, opts models.StartCampaignOptions) *errx.Error {
 	defer s.forgetCapacity(orgID.String())
-	cID, parseErr := uuid.Parse(campaignID)
-	if parseErr != nil {
-		return errx.ErrUuid
-	}
+	return s.startCampaign(ctx, orgID, campaignID, opts, false)
+}
 
-	// Get campaign
-	campaign, err := s.campaignRepository.GetByID(ctx, cID)
-	if err != nil {
-		return errx.InternalError()
-	}
-	if campaign == nil {
-		return errx.ErrNotFound
-	}
+// ValidateLaunch applies the same checks as a member launch without changing state.
+func (s *campaignService) ValidateLaunch(ctx context.Context, orgID uuid.UUID, campaignID string) *errx.Error {
+	return s.startCampaign(ctx, orgID, campaignID, models.StartCampaignOptions{}, true)
+}
 
-	// Verify it belongs to the org
-	if campaign.OrganizationID == nil || *campaign.OrganizationID != orgID {
-		return errx.ErrNotFound
+func (s *campaignService) startCampaign(ctx context.Context, orgID uuid.UUID, campaignID string, opts models.StartCampaignOptions, validateOnly bool) *errx.Error {
+	campaign, cID, accessErr := s.campaignForOrg(ctx, orgID, campaignID)
+	if accessErr != nil {
+		return accessErr
 	}
 
 	// Verify status allows starting. paused_guardrail is included: an
@@ -589,6 +584,9 @@ func (s *campaignService) StartCampaign(ctx context.Context, orgID uuid.UUID, ca
 		audience, aerr := s.audienceRepo.GetCampaignAudience(ctx, orgID, cID)
 		switch {
 		case aerr != nil:
+			if validateOnly {
+				return errx.InternalError()
+			}
 			// Fail open, but never silently: a transient database error must
 			// not stop a customer launching, and it must not look like the
 			// list passed either.
@@ -611,6 +609,10 @@ func (s *campaignService) StartCampaign(ctx context.Context, orgID uuid.UUID, ca
 	}
 	if activeCampaigns >= maxActive {
 		return errx.New(errx.Forbidden, fmt.Sprintf("You have %d active campaigns, the most this workspace can run at once. Contact us if you need to run more.", maxActive))
+	}
+
+	if validateOnly {
+		return nil
 	}
 
 	// Set status to active
@@ -1087,6 +1089,19 @@ func (s *campaignService) ListCampaignSenders(ctx context.Context, orgID uuid.UU
 	return senders, nil
 }
 
+// ReweightSenders changes only rotation weights. The scheduler reads them on its next turn.
+func (s *campaignService) ReweightSenders(ctx context.Context, orgID, campaignID uuid.UUID, version time.Time, weights map[uuid.UUID]int) *errx.Error {
+	if len(weights) == 0 {
+		return errx.New(errx.BadRequest, "at least one weight must change")
+	}
+	for _, weight := range weights {
+		if xerr := validate.CampaignSenderWeight(weight); xerr != nil {
+			return xerr
+		}
+	}
+	return s.campaignRepository.ReweightSenders(ctx, orgID, campaignID, version, weights)
+}
+
 // ReplaceCampaignSenders atomically replaces the explicit sender pool.
 func (s *campaignService) ReplaceCampaignSenders(ctx context.Context, orgID uuid.UUID, campaignID string, in []models.CampaignSenderInput) ([]models.CampaignSender, *errx.Error) {
 	campaign, cID, xerr := s.campaignForOrg(ctx, orgID, campaignID)
@@ -1525,6 +1540,26 @@ type sendPlanStageTimings struct {
 func (t sendPlanStageTimings) safeDetail(timeout bool) string {
 	return fmt.Sprintf("send plan failed (timeout=%t): lookup=%dms planner=%dms total=%dms",
 		timeout, t.lookup.Milliseconds(), t.planner.Milliseconds(), t.total.Milliseconds())
+}
+
+// LaunchPlan simulates today's email capacity on a copy, keeping the live snapshot untouched.
+func (s *campaignService) LaunchPlan(ctx context.Context, orgID uuid.UUID, campaignID string) (*models.CampaignSendPlan, *errx.Error) {
+	campaign, _, xerr := s.campaignForOrg(ctx, orgID, campaignID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	planner, ok := s.scheduler.(interface {
+		PlanLaunchDay(context.Context, models.Campaign, int) (*models.CampaignSendPlan, error)
+	})
+	if !ok {
+		return nil, errx.New(errx.Internal, "send planning is not available")
+	}
+	plan, err := planner.PlanLaunchDay(ctx, *campaign, s.orgDailyLimit(ctx, orgID))
+	if err != nil {
+		errs.CaptureException(err)
+		return nil, errx.InternalError()
+	}
+	return plan, nil
 }
 
 // SendPlan returns today's send plan for a campaign, serving the background

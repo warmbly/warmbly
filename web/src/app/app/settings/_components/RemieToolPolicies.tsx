@@ -19,10 +19,10 @@ export default function RemieToolPolicies({ canManage }: { canManage: boolean })
     const rows = policies.data?.data ?? [];
 
     function onRevoke(tool: string) {
-        confirm.show(`Make Remie ask before "${toolAction(tool)}" again?`, async () => {
+        confirm.show(`Revoke the individual approval for "${toolAction(tool)}" in Existing permissions mode?`, async () => {
             try {
                 await revoke.mutateAsync(tool);
-                toast.success("Remie will ask again");
+                toast.success("Individual approval revoked");
             } catch (e) {
                 toast.error(buildError(e as AppError));
             }
@@ -33,13 +33,12 @@ export default function RemieToolPolicies({ canManage }: { canManage: boolean })
         <div className="pt-1">
             <div className="text-[12.5px] font-medium text-slate-900">Always allowed actions</div>
             <p className="mb-2 text-[11.5px] leading-relaxed text-slate-500">
-                Actions Remie runs without asking, for everyone in the workspace. Sending, starting things that send, and
-                changing access always ask and never appear here.
+                Individual approvals apply in Existing permissions mode. You can revoke them here.
             </p>
             {policies.isPending ? (
                 <div className="h-10 rounded bg-slate-100 animate-pulse" />
             ) : rows.length === 0 ? (
-                <p className="text-[12px] text-slate-500">Nothing is always allowed. Every change asks first.</p>
+                <p className="text-[12px] text-slate-500">No individual approvals saved.</p>
             ) : (
                 <div className="rounded-md border border-slate-200 overflow-hidden divide-y divide-slate-100 bg-white">
                     {rows.map((p) => (

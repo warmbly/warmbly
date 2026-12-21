@@ -21,6 +21,9 @@ func checkCreateCopy(data *models.CreateCampaign) error {
 	var parts []tmplvars.Part
 	for i, seq := range data.Sequences {
 		parts = append(parts, stepCopy(fmt.Sprintf("step %d", i+1), seq.Subject, seq.BodyHTML, seq.BodyPlain)...)
+		for _, v := range seq.Variants {
+			parts = append(parts, stepCopy(fmt.Sprintf("step %d variant %q", i+1, v.Name), v.Subject, v.BodyHTML, v.BodyPlain)...)
+		}
 	}
 	for _, v := range data.Variants {
 		parts = append(parts, stepCopy(fmt.Sprintf("variant %q", v.Name), v.Subject, v.BodyHTML, v.BodyPlain)...)
@@ -33,6 +36,10 @@ func canonicalizeCreateCopy(data *models.CreateCampaign) {
 	for i := range data.Sequences {
 		seq := &data.Sequences[i]
 		tmplvars.CanonicalizeAll(&seq.Subject, &seq.BodyHTML, &seq.BodyPlain)
+		for j := range seq.Variants {
+			v := &seq.Variants[j]
+			tmplvars.CanonicalizeAll(&v.Subject, &v.BodyHTML, &v.BodyPlain)
+		}
 	}
 	for i := range data.Variants {
 		v := &data.Variants[i]

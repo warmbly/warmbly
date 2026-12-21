@@ -66,6 +66,9 @@ func stagedCap(p *campaignPass, acct models.Email) (stages [5]int, limitedBy str
 	c := p.campaign
 	stages[0] = acct.CampaignLimit
 	limitedBy = capByMailbox
+	if cap := p.lifecycles[acct.ID].AdvisorCap; cap != nil && *cap > 0 && *cap < stages[0] {
+		stages[0], limitedBy = *cap, "advisor_cold_limit"
+	}
 	cur := stages[0]
 	clamp := func(i int, v int, why string) {
 		if v < cur {
@@ -134,6 +137,7 @@ func (s *schedulerService) planMailbox(ctx context.Context, pass *campaignPass, 
 		r = next
 		return delta
 	}
+	d.byHealthPace = step(stages[0])
 	d.byCampaignLimit = step(stages[1])
 	d.byRamp = step(stages[2])
 	d.byGraduation = step(stages[3])
@@ -189,7 +193,7 @@ func (s *schedulerService) planMailbox(ctx context.Context, pass *campaignPass, 
 	if d.health.known {
 		if m := adjustmentFor(d.health.state).volumeMultiplier; m < 1 {
 			next = int(float64(r) * m)
-			d.byHealthPace = r - next
+			d.byHealthPace += r - next
 			r = next
 		}
 	}
@@ -435,6 +439,17 @@ func (s *schedulerService) PlanCampaignDay(ctx context.Context, campaignID uuid.
 	if err != nil {
 		return nil, err
 	}
+	return s.planDay(ctx, campaign, orgDailyLimit)
+}
+
+// PlanLaunchDay runs the planner as if the draft or paused campaign were active.
+func (s *schedulerService) PlanLaunchDay(ctx context.Context, campaign models.Campaign, orgDailyLimit int) (*models.CampaignSendPlan, error) {
+	campaign.Status = "active"
+	return s.planDay(ctx, &campaign, orgDailyLimit)
+}
+
+func (s *schedulerService) planDay(ctx context.Context, campaign *models.Campaign, orgDailyLimit int) (*models.CampaignSendPlan, error) {
+	campaignID := campaign.ID
 	now := time.Now()
 	projectRampLevel(campaign, now, s.rampUsage(ctx, campaign))
 	tz := loadLocation(campaign.ClockTimezone())
