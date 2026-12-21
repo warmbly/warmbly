@@ -1,6 +1,6 @@
-// package twenty provides the small, origin-pinned HTTP transport shared by
+// Package twentyrest provides the small, origin-pinned HTTP transport shared by
 // the Twenty integration and CRM adapter.
-package twenty
+package twentyrest
 
 import (
 	"bytes"
@@ -15,12 +15,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/pkg/safehttp"
 )
 
 const (
-	maxRequestBody  = 1 << 20
-	maxResponseBody = 8 << 20
+	maxRequestBody    = 1 << 20
+	maxResponseBody   = 8 << 20
+	requestsPerWindow = 60
+	limitWindow       = 10 * time.Second
 )
 
 // Origin is an immutable, canonical Twenty API origin. It deliberately cannot
@@ -101,18 +104,25 @@ func (e *Error) Error() string {
 
 // Client sends authenticated requests to one validated Twenty origin.
 type Client struct {
-	origin Origin
-	token  string
-	http   *http.Client
+	origin  Origin
+	token   string
+	http    *http.Client
+	limiter *limiter
 }
 
 // New creates an origin-pinned client. The token is retained only by the
 // client and is never included in errors or logs.
 func New(origin Origin, token string, timeout time.Duration) (*Client, error) {
-	return newWithHTTP(origin, token, timeout, nil)
+	return newWithHTTP(origin, token, timeout, nil, nil)
 }
 
-func newWithHTTP(origin Origin, token string, timeout time.Duration, httpClient *http.Client) (*Client, error) {
+// NewWithCache creates an origin-pinned client with an optional Redis-backed
+// per-workspace rate limiter.
+func NewWithCache(origin Origin, token string, timeout time.Duration, rc *cache.Cache) (*Client, error) {
+	return newWithHTTP(origin, token, timeout, nil, rc)
+}
+
+func newWithHTTP(origin Origin, token string, timeout time.Duration, httpClient *http.Client, rc *cache.Cache) (*Client, error) {
 	if origin.value == "" || strings.TrimSpace(token) == "" {
 		return nil, errors.New("origin and token are required")
 	}
@@ -129,14 +139,57 @@ func newWithHTTP(origin Origin, token string, timeout time.Duration, httpClient 
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	return &Client{origin: origin, token: token, http: &client}, nil
+	return &Client{origin: origin, token: token, http: &client, limiter: newLimiter(rc)}, nil
 }
 
 // NewForTest injects an offline HTTP transport while retaining origin pinning.
 // It is intentionally separate from New so production callers cannot bypass
 // the safe HTTP client defaults accidentally.
 func NewForTest(origin Origin, token string, httpClient *http.Client) (*Client, error) {
-	return newWithHTTP(origin, token, 15*time.Second, httpClient)
+	return newWithHTTP(origin, token, 15*time.Second, httpClient, nil)
+}
+
+type limiter struct {
+	rc *cache.Cache
+}
+
+func newLimiter(rc *cache.Cache) *limiter {
+	if rc == nil {
+		return nil
+	}
+	return &limiter{rc: rc}
+}
+
+func (l *limiter) wait(ctx context.Context, origin string) error {
+	if l == nil || l.rc == nil {
+		return nil
+	}
+	for {
+		slot := time.Now().UnixNano() / int64(limitWindow)
+		key := fmt.Sprintf("twenty:rl:%s:%d", origin, slot)
+		n, err := l.rc.Incr(ctx, key).Result()
+		if err != nil {
+			return nil
+		}
+		if n == 1 {
+			_ = l.rc.Expire(ctx, key, limitWindow+time.Second).Err()
+		}
+		if n <= requestsPerWindow {
+			return nil
+		}
+		next := time.Unix(0, (slot+1)*int64(limitWindow))
+		wait := time.Until(next)
+		if wait <= 0 {
+			wait = 100 * time.Millisecond
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // Do performs one request against a verified relative route. The route must
@@ -144,6 +197,9 @@ func NewForTest(origin Origin, token string, httpClient *http.Client) (*Client, 
 func (c *Client) Do(ctx context.Context, method, route string, query url.Values, input any, output any) error {
 	if c == nil || c.http == nil || c.origin.value == "" {
 		return &Error{Category: CategoryInvalid}
+	}
+	if err := c.limiter.wait(ctx, c.origin.value); err != nil {
+		return &Error{Category: CategoryUnavailable}
 	}
 	path, err := routeURL(c.origin, route, query)
 	if err != nil {

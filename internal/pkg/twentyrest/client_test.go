@@ -1,4 +1,4 @@
-package twenty
+package twentyrest
 
 import (
 	"net/url"
