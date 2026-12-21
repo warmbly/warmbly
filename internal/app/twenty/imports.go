@@ -309,8 +309,8 @@ func (s *Service) StartBackfill(ctx context.Context, orgID uuid.UUID, req *model
 	if err := s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
 		Provider:       provider,
-		Kind:           "backfill",
-		DedupeKey:      "backfill:" + orgID.String(),
+		Kind:           models.CRMJobBackfill,
+		DedupeKey:      "twenty:backfill:" + orgID.String(),
 		Subject:        "Backfill",
 		Payload:        map[string]any{"deals": req.Deals, "tasks": req.Tasks, "notes": req.Notes},
 	}); err != nil {

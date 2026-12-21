@@ -205,7 +205,11 @@ export default function CrmContactCard({
                         <div className="mb-2 flex items-start gap-1.5 rounded-md border border-red-200 bg-red-50/60 px-2 py-1.5">
                             <AlertTriangleIcon className="w-3 h-3 text-red-600 mt-px shrink-0" />
                             <span className="text-[11px] text-red-700 leading-snug">
-                                {crm.id === "pipedrive" ? "Unsubscribed from email in Pipedrive." : "Opted out of email in HubSpot."}
+                                {crm.id === "pipedrive"
+                                    ? "Unsubscribed from email in Pipedrive."
+                                    : crm.id === "twenty"
+                                      ? "Opted out of email in Twenty."
+                                      : "Opted out of email in HubSpot."}
                             </span>
                         </div>
                     )}

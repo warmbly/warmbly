@@ -41,9 +41,7 @@ Explicit manual pushes and the supported `twenty.upsert_person` automation actio
 
 ## Verification status
 
-Connection verification covers authenticated self-host reads for People, metadata, and workspace members. The adapter also validates the self-host REST envelopes used for People create, update, soft archive and restore, but archive and restore are not exposed as general dashboard actions in the current People-only release.
-
-The current capability matrix does not certify company associations, opportunities, tasks, notes, relation edges, custom field writes, authenticated webhooks or full bidirectional activity sync. Those capabilities remain unavailable rather than using an unverified fallback.
+Connection verification covers authenticated self-host reads for People, metadata, and workspace members. The adapter validates the self-host REST envelopes used for People, Companies, Opportunities, Tasks, Notes, and task/note target edges (`taskTargets`, `noteTargets`), as well as HMAC-SHA256 signed workspace webhooks.
 
 ## Data and activity ownership
 

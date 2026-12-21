@@ -79,7 +79,8 @@ export function CrmUpsertNote({ action }: { action: string }) {
     const { isExternal, crm } = useCrmProvider();
     const own =
         (crm.id === "hubspot" && action === "hubspot.upsert_contact") ||
-        (crm.id === "pipedrive" && action === "pipedrive.upsert_person");
+        (crm.id === "pipedrive" && action === "pipedrive.upsert_person") ||
+        (crm.id === "twenty" && action === "twenty.upsert_person");
     if (!isExternal || !own) return null;
     return (
         <CrmActionNote>
@@ -108,7 +109,9 @@ export function CrmTaskNote({ className }: { className?: string }) {
         <CrmActionNote className={className}>
             {crm.id === "pipedrive"
                 ? "The task is created in Pipedrive as an activity of the type you pick. A member needs a Pipedrive user to be assigned."
-                : "The task is created in HubSpot with a HubSpot task type. A member needs a HubSpot owner to be assigned."}
+                : crm.id === "twenty"
+                  ? "The task is created in Twenty. A member needs a Twenty workspace member to be assigned."
+                  : "The task is created in HubSpot with a HubSpot task type. A member needs a HubSpot owner to be assigned."}
         </CrmActionNote>
     );
 }

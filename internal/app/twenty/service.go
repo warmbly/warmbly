@@ -135,19 +135,17 @@ func New(d Deps) *Service {
 func (s *Service) Name() models.CRMProvider                { return provider }
 func (s *Service) Integration() models.IntegrationProvider { return models.IntegrationTwenty }
 
-// Active reports whether Twenty is the workspace's active CRM with an active target.
+// Active reports whether the workspace runs its CRM on Twenty. Target and
+// credential readiness are enforced at write time so a blocked or disconnected
+// target fails closed instead of falling back to Warmbly's native CRM.
 func (s *Service) Active(ctx context.Context, orgID uuid.UUID) bool {
 	row, err := s.settingsRow(ctx, orgID)
-	if err != nil || row == nil || row.Provider != provider || row.ConnectionID == nil {
-		return false
-	}
-	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
-	return err == nil && target != nil && target.State == models.TwentyTargetActive && target.ConnectionID != nil && *target.ConnectionID == *row.ConnectionID
+	return err == nil && row != nil && row.Provider == provider
 }
 
-// activeAuthoritative reads settings directly from the repository (refreshing
-// the in-process cache) so cross-process outbox routing never drops events on a
-// stale 30s cache after another process activates Twenty.
+// activeAuthoritative reads settings and target readiness directly from the
+// repository so cross-process outbox routing never drops events on a stale
+// cache without growing s.settings for unrelated workspaces.
 func (s *Service) activeAuthoritative(ctx context.Context, orgID uuid.UUID) bool {
 	if s == nil || s.d.Repo == nil || orgID == uuid.Nil {
 		return false
@@ -157,7 +155,9 @@ func (s *Service) activeAuthoritative(ctx context.Context, orgID uuid.UUID) bool
 		return false
 	}
 	s.mu.Lock()
-	s.settings[orgID] = cachedSettings{row: row, at: time.Now()}
+	if _, ok := s.settings[orgID]; ok {
+		s.settings[orgID] = cachedSettings{row: row, at: time.Now()}
+	}
 	s.mu.Unlock()
 	if row == nil || row.Provider != provider || row.ConnectionID == nil {
 		return false

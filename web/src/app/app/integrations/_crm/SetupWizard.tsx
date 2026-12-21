@@ -149,7 +149,9 @@ export default function SetupWizard({
     const switched = settings.provider === crm.id;
     // Another supported write-through CRM the workspace runs on now.
     const replacing =
-        settings.provider !== "native" && settings.provider !== crm.id && (settings.provider === "hubspot" || settings.provider === "pipedrive")
+        settings.provider !== "native" &&
+        settings.provider !== crm.id &&
+        (settings.provider === "hubspot" || settings.provider === "pipedrive" || settings.provider === "twenty")
             ? CRM_INFO[settings.provider]
             : null;
     const [connectionId, setConnectionId] = React.useState(

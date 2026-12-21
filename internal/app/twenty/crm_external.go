@@ -41,11 +41,7 @@ func (e *CRMExternal) Active(ctx context.Context, orgID uuid.UUID) bool {
 		return false
 	}
 	row, err := e.repo.GetSettings(ctx, orgID)
-	if err != nil || row == nil || row.Provider != models.CRMProviderTwenty || row.ConnectionID == nil {
-		return false
-	}
-	target, err := e.repo.GetTwentyTarget(ctx, orgID)
-	return err == nil && target != nil && target.State == models.TwentyTargetActive && target.ConnectionID != nil && *target.ConnectionID == *row.ConnectionID
+	return err == nil && row != nil && row.Provider == models.CRMProviderTwenty
 }
 
 func (e *CRMExternal) activeClient(ctx context.Context, orgID uuid.UUID) (*Client, *models.TwentyTargetBinding, *errx.Error) {

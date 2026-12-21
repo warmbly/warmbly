@@ -35,6 +35,7 @@ const labelMap: Record<string, string> = {
     "warmbly-cloud": "Warmbly Cloud",
     "oauth-apps": "OAuth apps",
     "inbox-tagging": "Inbox tagging",
+    twenty: "Twenty",
     hubspot: "HubSpot",
     pipedrive: "Pipedrive",
     salesforce: "Salesforce",
