@@ -40,13 +40,16 @@ type Drainer struct {
 	CRM           repository.CRMRepository
 	Contacts      Contacts
 	Connections   Connections
+	Holds         LeadHolder
 	Realtime      Realtime
 	Cache         *cache.Cache
 	ClientFactory func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error)
 }
 
 func (d *Drainer) external() *CRMExternal {
-	return NewCRMExternalWithCache(d.Repo, d.Connections, d.Cache)
+	ext := NewCRMExternalWithCache(d.Repo, d.Connections, d.Cache)
+	ext.realtime = d.Realtime
+	return ext
 }
 
 func (d *Drainer) pusher() PeoplePusher {
@@ -68,7 +71,7 @@ func (d *Drainer) RunDrainer(ctx context.Context) {
 		case <-t.C:
 			ran := 0
 			for ran < drainPerTick && ctx.Err() == nil {
-				jobs, err := d.Repo.ClaimJobs(ctx, models.CRMProviderTwenty, 1, drainLease)
+				jobs, err := d.Repo.ClaimJobs(ctx, provider, 1, drainLease)
 				if err != nil {
 					log.Warn().Err(err).Msg("twenty: claim drain jobs")
 					break
@@ -99,7 +102,7 @@ func (d *Drainer) runJob(ctx context.Context, job *models.CRMSyncJob) {
 		d.retryOrFailJob(ctx, job, "Twenty settings lookup failed; retrying.")
 		return
 	}
-	if settings == nil || settings.Provider != models.CRMProviderTwenty || settings.ConnectionID == nil {
+	if settings == nil || settings.Provider != provider || settings.ConnectionID == nil {
 		_ = d.Repo.FailJob(ctx, job, "Twenty is no longer this workspace's CRM", nil)
 		return
 	}
@@ -303,7 +306,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 	switch objType {
 	case "person":
 		if evName == "person.deleted" {
-			if err := d.Repo.DeleteContactRecord(ctx, orgID, models.CRMProviderTwenty, extID.String()); err != nil {
+			if err := d.Repo.DeleteContactRecord(ctx, orgID, provider, extID.String()); err != nil {
 				return err
 			}
 			if d.Realtime != nil {
@@ -314,7 +317,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		person, err := client.GetPerson(ctx, extID)
 		if err != nil {
 			if isNotFound(err) {
-				if derr := d.Repo.DeleteContactRecord(ctx, orgID, models.CRMProviderTwenty, extID.String()); derr != nil {
+				if derr := d.Repo.DeleteContactRecord(ctx, orgID, provider, extID.String()); derr != nil {
 					return derr
 				}
 				if d.Realtime != nil {
@@ -331,12 +334,22 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
 			return err
 		}
+		if settings, serr := d.Repo.GetSettings(ctx, orgID); serr == nil && settings != nil {
+			for _, rec := range set.Contacts {
+				if uerr := syncMappedContactFields(ctx, nil, d.Repo, settings, orgID, rec.ContactID, person); uerr != nil {
+					return uerr
+				}
+				if herr := applyPersonExitRules(ctx, d.Holds, settings, rec, person, rec.ContactID); herr != nil {
+					return herr
+				}
+			}
+		}
 		if d.Realtime != nil {
 			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
 		}
 	case "opportunity":
 		if evName == "opportunity.deleted" {
-			if err := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, extID.String()); err != nil {
+			if err := d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectDeal, extID.String()); err != nil {
 				return err
 			}
 			if d.Realtime != nil {
@@ -347,7 +360,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		opp, err := client.GetOpportunity(ctx, extID)
 		if err != nil {
 			if isNotFound(err) {
-				if derr := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, extID.String()); derr != nil {
+				if derr := d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectDeal, extID.String()); derr != nil {
 					return derr
 				}
 				if d.Realtime != nil {
@@ -357,36 +370,62 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 			}
 			return err
 		}
-		pipelineID, err := d.Repo.MirrorPipeline(ctx, orgID, models.CRMProviderTwenty, "twenty:default", "Twenty Pipeline", 0)
+		pipelineID, err := d.Repo.MirrorPipeline(ctx, orgID, provider, "twenty:default", "Twenty Pipeline", 0)
 		if err != nil {
 			return err
 		}
 		stageMap := map[string]uuid.UUID{}
 		for idx, st := range []string{"NEW", "SCREENING", "MEETING", "PROPOSAL", "CUSTOMER"} {
-			if sid, serr := d.Repo.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, st, st, "#64748b", idx, nil); serr == nil && sid != uuid.Nil {
-				stageMap[st] = sid
+			sid, serr := d.Repo.MirrorStage(ctx, orgID, pipelineID, provider, st, st, "#64748b", idx, nil)
+			if serr != nil {
+				return serr
 			}
+			if sid == uuid.Nil {
+				return errors.New("twenty default stage mirror returned nil id")
+			}
+			stageMap[st] = sid
 		}
 		if opp.Stage != "" {
 			if _, ok := stageMap[opp.Stage]; !ok {
-				if sid, serr := d.Repo.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, opp.Stage, opp.Stage, "#64748b", len(stageMap), nil); serr == nil && sid != uuid.Nil {
-					stageMap[opp.Stage] = sid
+				sid, serr := d.Repo.MirrorStage(ctx, orgID, pipelineID, provider, opp.Stage, opp.Stage, "#64748b", len(stageMap), nil)
+				if serr != nil {
+					return serr
 				}
+				if sid == uuid.Nil {
+					return errors.New("twenty custom stage mirror returned nil id")
+				}
+				stageMap[opp.Stage] = sid
 			}
 		}
 		set, err := BuildOpportunityMirrorSet(ctx, d.Repo, orgID, pipelineID, stageMap, []Opportunity{opp})
 		if err != nil {
 			return err
 		}
-		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
-			return err
+		var newContacts []uuid.UUID
+		for _, dl := range set.Deals {
+			_, created, merr := d.Repo.MirrorDealTx(ctx, nil, dl)
+			if merr != nil {
+				return merr
+			}
+			if created && dl.ContactID != nil {
+				newContacts = append(newContacts, *dl.ContactID)
+			}
+		}
+		if len(newContacts) > 0 && d.Holds != nil {
+			if settings, serr := d.Repo.GetSettings(ctx, orgID); serr == nil && settings != nil && settings.Config.ExitRules.DealCreated {
+				for _, cid := range newContacts {
+					if _, herr := d.Holds.HoldLeadEverywhere(ctx, cid, nil, "Opportunity opened in Twenty", "crm"); herr != nil {
+						return herr
+					}
+				}
+			}
 		}
 		if d.Realtime != nil {
 			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"deal"}, "")
 		}
 	case "task":
 		if evName == "task.deleted" {
-			if err := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectTask, extID.String()); err != nil {
+			if err := d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectTask, extID.String()); err != nil {
 				return err
 			}
 			if d.Realtime != nil {
@@ -397,7 +436,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		task, err := client.GetTask(ctx, extID)
 		if err != nil {
 			if isNotFound(err) {
-				if derr := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectTask, extID.String()); derr != nil {
+				if derr := d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectTask, extID.String()); derr != nil {
 					return derr
 				}
 				if d.Realtime != nil {
@@ -420,7 +459,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 	case "note":
 		if evName == "note.deleted" {
-			if err := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectNote, extID.String()); err != nil {
+			if err := d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectNote, extID.String()); err != nil {
 				return err
 			}
 			if d.Realtime != nil {
@@ -431,7 +470,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		note, err := client.GetNote(ctx, extID)
 		if err != nil {
 			if isNotFound(err) {
-				if derr := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectNote, extID.String()); derr != nil {
+				if derr := d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectNote, extID.String()); derr != nil {
 					return derr
 				}
 				if d.Realtime != nil {

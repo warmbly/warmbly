@@ -124,9 +124,11 @@ const (
 // New constructs the Twenty CRM service and its internal puller, drainer, and
 // write-through external adapter.
 func New(d Deps) *Service {
+	ext := NewCRMExternalWithCache(d.Repo, d.Connections, d.Cache)
+	ext.realtime = d.Realtime
 	s := &Service{
 		d:           d,
-		CRMExternal: NewCRMExternalWithCache(d.Repo, d.Connections, d.Cache),
+		CRMExternal: ext,
 		settings:    map[uuid.UUID]cachedSettings{},
 		clients:     map[uuid.UUID]*orgClient{},
 	}
@@ -144,6 +146,7 @@ func New(d Deps) *Service {
 		CRM:         d.CRM,
 		Contacts:    d.Contacts,
 		Connections: d.Connections,
+		Holds:       d.Holds,
 		Realtime:    d.Realtime,
 		Cache:       d.Cache,
 		ClientFactory: func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error) {

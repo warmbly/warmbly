@@ -96,6 +96,58 @@ func (d *Drainer) replyOutcome(ctx context.Context, orgID uuid.UUID, target *mod
 		return nil
 	}
 	cfg := settings.Config.PositiveReply
+	if (cfg.LifecycleStage != "" || cfg.LeadStatus != "") && target != nil && target.ConnectionID != nil {
+		rec, rerr := d.Repo.GetContactRecord(ctx, orgID, contactID, provider)
+		if rerr != nil {
+			return rerr
+		}
+		if rec != nil && rec.ExternalID != "" {
+			if extID, perr := uuid.Parse(rec.ExternalID); perr == nil && extID != uuid.Nil {
+				patch := PersonUpdate{CustomFields: map[string]any{}}
+				if cfg.LifecycleStage != "" {
+					if prop := strings.TrimSpace(settings.Config.FieldMap["lifecycle_stage"]); prop != "" {
+						patch.CustomFields[prop] = cfg.LifecycleStage
+						rec.LifecycleStage = cfg.LifecycleStage
+					}
+				}
+				if cfg.LeadStatus != "" {
+					if prop := strings.TrimSpace(settings.Config.FieldMap["lead_status"]); prop != "" {
+						patch.CustomFields[prop] = cfg.LeadStatus
+						rec.LeadStatus = cfg.LeadStatus
+					}
+				}
+				if len(patch.CustomFields) > 0 {
+					var client *Client
+					if d.ClientFactory != nil {
+						client, err = d.ClientFactory(ctx, orgID, *target.ConnectionID)
+					} else if d.Connections != nil {
+						cfgMap, conn, cerr := d.Connections.ConnectionConfig(ctx, orgID, *target.ConnectionID)
+						if cerr != nil || conn == nil {
+							return cerr
+						}
+						origin, _ := cfgMap["origin"].(string)
+						apiKey, _ := cfgMap["api_key"].(string)
+						client, err = NewClientForWorkspace(origin, apiKey, workspaceBudgetKey(target, *target.ConnectionID), d.Cache)
+					}
+					if err != nil {
+						return err
+					}
+					if client != nil {
+						person, uerr := client.UpdatePerson(ctx, extID, patch)
+						if uerr != nil {
+							return uerr
+						}
+						applyMappedPersonFields(rec, settings, person)
+						rec.SyncedAt = time.Now().UTC()
+						_ = d.Repo.UpsertContactRecord(ctx, rec)
+						if d.Realtime != nil {
+							d.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, contactID.String())
+						}
+					}
+				}
+			}
+		}
+	}
 	if cfg.CreateDeal && cfg.DealPipelineID != nil && cfg.DealStageID != nil && d.CRM != nil {
 		deals, err := d.CRM.GetDealsByContact(ctx, orgID, contactID)
 		if err != nil {

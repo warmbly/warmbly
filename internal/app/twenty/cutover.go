@@ -175,11 +175,11 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 	if len(desired) > 0 && desired[0] != nil {
 		row = desired[0]
 	} else if row == nil {
-		row = &repository.CRMSettingsRow{OrganizationID: orgID, Config: models.DefaultCRMProviderConfigFor(models.CRMProviderTwenty)}
+		row = &repository.CRMSettingsRow{OrganizationID: orgID, Config: models.DefaultCRMProviderConfigFor(provider)}
 	}
 	connID := run.ConnectionID
 	row.OrganizationID = orgID
-	row.Provider = models.CRMProviderTwenty
+	row.Provider = provider
 	row.ConnectionID = &connID
 	if row.SetupCompletedAt == nil {
 		now := time.Now().UTC()

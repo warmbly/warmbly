@@ -73,9 +73,6 @@ type CRMProviderRepository interface {
 	PutTwentyTarget(ctx context.Context, target *models.TwentyTargetBinding) error
 	ActivateTwentyTarget(ctx context.Context, orgID, connectionID uuid.UUID, workspaceID, origin string) (*models.TwentyTargetBinding, error)
 	BlockTwentyTarget(ctx context.Context, orgID uuid.UUID, generation int64) error
-	ListTwentyFieldBindings(ctx context.Context, orgID uuid.UUID) ([]models.TwentyFieldBinding, error)
-	UpsertTwentyFieldBinding(ctx context.Context, binding *models.TwentyFieldBinding) error
-	DeleteTwentyFieldBinding(ctx context.Context, orgID, bindingID uuid.UUID, revision int64) error
 	PrepareTwentyOperation(ctx context.Context, orgID uuid.UUID, generation, configurationRevision int64, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error)
 	AdvanceTwentyOperation(ctx context.Context, orgID, operationID uuid.UUID, generation, configurationRevision int64, from, to models.TwentyOperationState, externalID *uuid.UUID, phase, errorCode string) (bool, error)
 	ClaimTwentyOperation(ctx context.Context, operationID, claimToken uuid.UUID, lease time.Duration) (bool, error)
@@ -83,8 +80,6 @@ type CRMProviderRepository interface {
 	ClaimTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, lease time.Duration) (uuid.UUID, bool, error)
 	SaveTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID) (bool, error)
 	WithTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID, mirror TwentyCheckpointMirror) (bool, error)
-	UpsertTwentyBaseline(ctx context.Context, baseline *models.TwentyFieldBaseline) error
-	ListTwentyBaselines(ctx context.Context, orgID uuid.UUID, generation int64, bindingID, localRecordID uuid.UUID) ([]models.TwentyFieldBaseline, error)
 	CreateTwentyCutoverRun(ctx context.Context, run *models.TwentyCutoverRun) error
 	GetTwentyCutoverRun(ctx context.Context, orgID, runID uuid.UUID) (*models.TwentyCutoverRun, error)
 	GetActiveTwentyCutoverRun(ctx context.Context, orgID uuid.UUID) (*models.TwentyCutoverRun, error)

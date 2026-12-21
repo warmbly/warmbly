@@ -175,7 +175,7 @@ func TestUpdateContactRecordSendsPatchToTwenty(t *testing.T) {
 	repo := &updateContactRepo{
 		settings: &repository.CRMSettingsRow{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ConnectionID:   &connID,
 			Config:         models.CRMProviderConfig{FieldMap: map[string]string{}},
 		},
@@ -188,7 +188,7 @@ func TestUpdateContactRecordSendsPatchToTwenty(t *testing.T) {
 		rec: &models.CRMContactRecord{
 			OrganizationID: orgID,
 			ContactID:      contactID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ExternalID:     extID.String(),
 		},
 	}
@@ -264,7 +264,7 @@ func TestRefreshContactPreservesMappedFields(t *testing.T) {
 	repo := &updateContactRepo{
 		settings: &repository.CRMSettingsRow{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ConnectionID:   &connID,
 			Config: models.CRMProviderConfig{FieldMap: map[string]string{
 				"owner":           "warmblyOwner",
@@ -281,7 +281,7 @@ func TestRefreshContactPreservesMappedFields(t *testing.T) {
 		rec: &models.CRMContactRecord{
 			OrganizationID: orgID,
 			ContactID:      contactID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ExternalID:     extID.String(),
 		},
 	}
@@ -396,7 +396,7 @@ func TestRefreshContactClearsExplicitlyClearedFields(t *testing.T) {
 	repo := &updateContactRepo{
 		settings: &repository.CRMSettingsRow{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ConnectionID:   &connID,
 			Config: models.CRMProviderConfig{FieldMap: map[string]string{
 				"owner":           "warmblyOwner",
@@ -413,7 +413,7 @@ func TestRefreshContactClearsExplicitlyClearedFields(t *testing.T) {
 		rec: &models.CRMContactRecord{
 			OrganizationID:  orgID,
 			ContactID:       contactID,
-			Provider:        models.CRMProviderTwenty,
+			Provider:        provider,
 			ExternalID:      extID.String(),
 			OwnerExternalID: ownerID.String(),
 			LifecycleStage:  "SQL",
@@ -499,7 +499,7 @@ func TestOnEventReadsAuthoritativeSettingsWhenCacheIsStale(t *testing.T) {
 	repo := &onEventRepo{
 		settings: &repository.CRMSettingsRow{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ConnectionID:   &connID,
 		},
 		target: &models.TwentyTargetBinding{
@@ -556,7 +556,7 @@ func TestSelectedClientQueriesTargetOnce(t *testing.T) {
 	repo := &targetCountRepo{
 		settings: &repository.CRMSettingsRow{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ConnectionID:   &connID,
 		},
 		target: &models.TwentyTargetBinding{
@@ -830,7 +830,7 @@ func TestPushDealCreateEnqueuesReconcileOnSyncPending(t *testing.T) {
 	repo := &dealReconcileRepo{
 		settings: &repository.CRMSettingsRow{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ConnectionID:   &connID,
 		},
 		target: &models.TwentyTargetBinding{

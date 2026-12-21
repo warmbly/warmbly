@@ -23,9 +23,6 @@ type TwentyRepository interface {
 	PutTwentyTarget(ctx context.Context, target *models.TwentyTargetBinding) error
 	ActivateTwentyTarget(ctx context.Context, orgID, connectionID uuid.UUID, workspaceID, origin string) (*models.TwentyTargetBinding, error)
 	BlockTwentyTarget(ctx context.Context, orgID uuid.UUID, generation int64) error
-	ListTwentyFieldBindings(ctx context.Context, orgID uuid.UUID) ([]models.TwentyFieldBinding, error)
-	UpsertTwentyFieldBinding(ctx context.Context, binding *models.TwentyFieldBinding) error
-	DeleteTwentyFieldBinding(ctx context.Context, orgID, bindingID uuid.UUID, revision int64) error
 	PrepareTwentyOperation(ctx context.Context, orgID uuid.UUID, generation, configurationRevision int64, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error)
 	AdvanceTwentyOperation(ctx context.Context, orgID, operationID uuid.UUID, generation, configurationRevision int64, from, to models.TwentyOperationState, externalID *uuid.UUID, phase, errorCode string) (bool, error)
 	ClaimTwentyOperation(ctx context.Context, operationID, claimToken uuid.UUID, lease time.Duration) (bool, error)
@@ -33,8 +30,6 @@ type TwentyRepository interface {
 	ClaimTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, lease time.Duration) (uuid.UUID, bool, error)
 	SaveTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID) (bool, error)
 	WithTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID, mirror TwentyCheckpointMirror) (bool, error)
-	UpsertTwentyBaseline(ctx context.Context, baseline *models.TwentyFieldBaseline) error
-	ListTwentyBaselines(ctx context.Context, orgID uuid.UUID, generation int64, bindingID, localRecordID uuid.UUID) ([]models.TwentyFieldBaseline, error)
 
 	// Phase 2 cutover & relation links
 	CreateTwentyCutoverRun(ctx context.Context, run *models.TwentyCutoverRun) error
@@ -123,52 +118,6 @@ func (r *crmProviderRepository) ActivateTwentyTarget(ctx context.Context, orgID,
 func (r *crmProviderRepository) BlockTwentyTarget(ctx context.Context, orgID uuid.UUID, generation int64) error {
 	_, err := r.db.Exec(ctx, `UPDATE twenty_target_bindings SET state = 'blocked', updated_at = NOW()
 		WHERE organization_id = $1 AND generation = $2`, orgID, generation)
-	return err
-}
-
-func (r *crmProviderRepository) ListTwentyFieldBindings(ctx context.Context, orgID uuid.UUID) ([]models.TwentyFieldBinding, error) {
-	rows, err := r.db.Query(ctx, `SELECT id, organization_id, provider_object_id, provider_field_id,
-		local_entity, local_field, provider_type, direction, clear_policy, state, revision, label, api_name, leaf_config, created_at, updated_at
-		FROM twenty_field_bindings WHERE organization_id = $1 ORDER BY local_entity, local_field`, orgID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []models.TwentyFieldBinding
-	for rows.Next() {
-		var b models.TwentyFieldBinding
-		if err := rows.Scan(&b.ID, &b.OrganizationID, &b.ProviderObjectID, &b.ProviderFieldID,
-			&b.LocalEntity, &b.LocalField, &b.ProviderType, &b.Direction, &b.ClearPolicy,
-			&b.State, &b.Revision, &b.Label, &b.APIName, &b.LeafConfig, &b.CreatedAt, &b.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
-}
-
-func (r *crmProviderRepository) UpsertTwentyFieldBinding(ctx context.Context, b *models.TwentyFieldBinding) error {
-	if b == nil || b.OrganizationID == uuid.Nil || b.ProviderObjectID == uuid.Nil || b.ProviderFieldID == uuid.Nil || b.LocalField == "" {
-		return errors.New("invalid Twenty field binding")
-	}
-	_, err := r.db.Exec(ctx, `
-		INSERT INTO twenty_field_bindings
-			(id, organization_id, provider_object_id, provider_field_id, local_entity, local_field, provider_type,
-			 direction, clear_policy, state, revision, label, api_name, leaf_config, created_at, updated_at)
-		VALUES (COALESCE(NULLIF($1, '00000000-0000-0000-0000-000000000000'), gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, ''), NOW(), NOW())
-		ON CONFLICT (organization_id, local_entity, local_field) DO UPDATE SET
-			provider_object_id = EXCLUDED.provider_object_id, provider_field_id = EXCLUDED.provider_field_id,
-			provider_type = EXCLUDED.provider_type, direction = EXCLUDED.direction, clear_policy = EXCLUDED.clear_policy,
-			state = EXCLUDED.state, revision = twenty_field_bindings.revision + 1,
-			label = EXCLUDED.label, api_name = EXCLUDED.api_name, updated_at = NOW()
-		WHERE twenty_field_bindings.revision = $11`,
-		b.ID, b.OrganizationID, b.ProviderObjectID, b.ProviderFieldID, b.LocalEntity, b.LocalField,
-		b.ProviderType, b.Direction, b.ClearPolicy, b.State, b.Revision, b.Label, b.APIName, string(b.LeafConfig))
-	return err
-}
-
-func (r *crmProviderRepository) DeleteTwentyFieldBinding(ctx context.Context, orgID, bindingID uuid.UUID, revision int64) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM twenty_field_bindings WHERE organization_id = $1 AND id = $2 AND revision = $3`, orgID, bindingID, revision)
 	return err
 }
 
@@ -311,48 +260,6 @@ func (r *crmProviderRepository) WithTwentyCheckpoint(ctx context.Context, c *mod
 		return false, err
 	}
 	return updated == 1, nil
-}
-
-func (r *crmProviderRepository) UpsertTwentyBaseline(ctx context.Context, baseline *models.TwentyFieldBaseline) error {
-	if baseline == nil || baseline.OrganizationID == uuid.Nil || baseline.Generation <= 0 || baseline.BindingID == uuid.Nil ||
-		baseline.LocalRecordID == uuid.Nil || baseline.LeafKey == "" || baseline.RemoteID == uuid.Nil || baseline.BindingRevision <= 0 {
-		return errors.New("invalid Twenty baseline")
-	}
-	_, err := r.db.Exec(ctx, `
-		INSERT INTO twenty_field_baselines
-			(organization_id, generation, binding_id, local_record_id, leaf_key, remote_id, binding_revision,
-			 present, is_null, normalized_value, conflict, observed_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($12, NOW()))
-		ON CONFLICT (organization_id, generation, binding_id, local_record_id, leaf_key) DO UPDATE SET
-			remote_id = EXCLUDED.remote_id, binding_revision = EXCLUDED.binding_revision,
-			present = EXCLUDED.present, is_null = EXCLUDED.is_null, normalized_value = EXCLUDED.normalized_value,
-			conflict = EXCLUDED.conflict, observed_at = EXCLUDED.observed_at`,
-		baseline.OrganizationID, baseline.Generation, baseline.BindingID, baseline.LocalRecordID, baseline.LeafKey,
-		baseline.RemoteID, baseline.BindingRevision, baseline.Present, baseline.IsNull, baseline.NormalizedValue,
-		baseline.Conflict, nullableTime(baseline.ObservedAt))
-	return err
-}
-
-func (r *crmProviderRepository) ListTwentyBaselines(ctx context.Context, orgID uuid.UUID, generation int64, bindingID, localRecordID uuid.UUID) ([]models.TwentyFieldBaseline, error) {
-	rows, err := r.db.Query(ctx, `SELECT organization_id, generation, binding_id, local_record_id, leaf_key,
-		remote_id, binding_revision, present, is_null, normalized_value, conflict, observed_at
-		FROM twenty_field_baselines WHERE organization_id = $1 AND generation = $2 AND binding_id = $3 AND local_record_id = $4
-		ORDER BY leaf_key`, orgID, generation, bindingID, localRecordID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []models.TwentyFieldBaseline
-	for rows.Next() {
-		var baseline models.TwentyFieldBaseline
-		if err := rows.Scan(&baseline.OrganizationID, &baseline.Generation, &baseline.BindingID, &baseline.LocalRecordID,
-			&baseline.LeafKey, &baseline.RemoteID, &baseline.BindingRevision, &baseline.Present, &baseline.IsNull,
-			&baseline.NormalizedValue, &baseline.Conflict, &baseline.ObservedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, baseline)
-	}
-	return out, rows.Err()
 }
 
 func (r *crmProviderRepository) CreateTwentyCutoverRun(ctx context.Context, run *models.TwentyCutoverRun) error {

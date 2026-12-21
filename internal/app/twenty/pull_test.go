@@ -79,7 +79,7 @@ func (p *pullPeople) ListPeople(_ context.Context, _ int, after string) (PeopleP
 
 func TestPullOrganizationRefusesInactiveTargetBeforeOpeningConnection(t *testing.T) {
 	orgID, connID := uuid.New(), uuid.New()
-	repo := &pullCRMRepo{settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderTwenty, ConnectionID: &connID}, target: &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetBlocked, Generation: 1}}
+	repo := &pullCRMRepo{settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID}, target: &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetBlocked, Generation: 1}}
 	opened := false
 	p := &Puller{Deps: PullDeps{CRM: repo, Connections: pullConnection{}, ClientFactory: func(string, string) (PeopleLister, error) { opened = true; return nil, nil }}}
 	if err := p.PullOrganization(context.Background(), orgID); err == nil || opened {
@@ -90,7 +90,7 @@ func TestPullOrganizationRefusesInactiveTargetBeforeOpeningConnection(t *testing
 func TestPullOrganizationMirrorsOnlyOrganizationOwnedExactEmailMatches(t *testing.T) {
 	orgID, connID, contactID, remoteID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	repo := &pullCRMRepo{
-		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderTwenty, ConnectionID: &connID},
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
 		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
 		ids:      map[string]uuid.UUID{"ada@example.test": contactID},
 	}
@@ -108,7 +108,7 @@ func TestPullOrganizationMirrorsOnlyOrganizationOwnedExactEmailMatches(t *testin
 
 func TestPullOrganizationStopsAfterBoundedPages(t *testing.T) {
 	orgID, connID := uuid.New(), uuid.New()
-	repo := &pullCRMRepo{settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderTwenty, ConnectionID: &connID}, target: &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1}}
+	repo := &pullCRMRepo{settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID}, target: &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1}}
 	pages := make([]PeoplePage, pullPageLimit)
 	for i := range pages {
 		pages[i].Data.People = []Person{{ID: uuid.New(), Emails: PersonEmails{PrimaryEmail: "a@example.test"}}}

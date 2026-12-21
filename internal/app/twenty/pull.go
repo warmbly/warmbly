@@ -72,7 +72,7 @@ func (p *Puller) PullAll(ctx context.Context) {
 	if p == nil || p.Deps.CRM == nil || p.Deps.Connections == nil {
 		return
 	}
-	rows, err := p.Deps.CRM.ListProviderOrgs(ctx, models.CRMProviderTwenty)
+	rows, err := p.Deps.CRM.ListProviderOrgs(ctx, provider)
 	if err != nil {
 		log.Warn().Err(err).Msg("twenty: list pull workspaces")
 		return
@@ -98,7 +98,7 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	if settings == nil || settings.Provider != models.CRMProviderTwenty || settings.ConnectionID == nil {
+	if settings == nil || settings.Provider != provider || settings.ConnectionID == nil {
 		return nil
 	}
 	target, err := p.Deps.CRM.GetTwentyTarget(ctx, orgID)
@@ -176,7 +176,7 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 			if durable {
 				return err
 			}
-			_ = p.Deps.CRM.SetCursor(ctx, orgID, models.CRMProviderTwenty, "people", nil, "Twenty People read failed")
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, "people", nil, "Twenty People read failed")
 			return err
 		}
 		if len(page.Data.People) == 0 && page.PageInfo.HasNextPage {
@@ -219,17 +219,17 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 				p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
 			}
 			if !page.PageInfo.HasNextPage && checkpoint.CompletedThrough != nil {
-				_ = p.Deps.CRM.SetCursor(ctx, orgID, models.CRMProviderTwenty, "people", checkpoint.CompletedThrough, "")
+				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, "people", checkpoint.CompletedThrough, "")
 			}
 		} else {
 			if err := p.applyPeoplePageTx(ctx, nil, orgID, page.Data.People); err != nil {
-				_ = p.Deps.CRM.SetCursor(ctx, orgID, models.CRMProviderTwenty, "people", nil, "Twenty People mirror failed")
+				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, "people", nil, "Twenty People mirror failed")
 				return err
 			}
 			if len(page.Data.People) > 0 && p.Deps.Realtime != nil {
 				p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
 			}
-			if err := p.Deps.CRM.SetCursor(ctx, orgID, models.CRMProviderTwenty, "people", &now, ""); err != nil {
+			if err := p.Deps.CRM.SetCursor(ctx, orgID, provider, "people", &now, ""); err != nil {
 				return err
 			}
 		}
@@ -307,8 +307,11 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
-		if saveErr != nil || !committed {
+		if saveErr != nil {
 			return saveErr
+		}
+		if !committed {
+			return errors.New("twenty company checkpoint lease was lost")
 		}
 		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
@@ -327,13 +330,13 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 		return err
 	}
 	hadCompletedWindow := cp.CompletedThrough != nil
-	pipelineID, err := p.Deps.CRM.MirrorPipeline(ctx, orgID, models.CRMProviderTwenty, "twenty:default", "Twenty Pipeline", 0)
+	pipelineID, err := p.Deps.CRM.MirrorPipeline(ctx, orgID, provider, "twenty:default", "Twenty Pipeline", 0)
 	if err != nil {
 		return err
 	}
 	stageMap := map[string]uuid.UUID{}
 	for idx, stage := range []string{"NEW", "SCREENING", "MEETING", "PROPOSAL", "CUSTOMER"} {
-		sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, stage, stage, "#64748b", idx, nil)
+		sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, provider, stage, stage, "#64748b", idx, nil)
 		if serr != nil {
 			return serr
 		}
@@ -358,7 +361,7 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 				continue
 			}
 			if _, exists := stageMap[opp.Stage]; !exists {
-				sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, opp.Stage, opp.Stage, "#64748b", len(stageMap), nil)
+				sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, provider, opp.Stage, opp.Stage, "#64748b", len(stageMap), nil)
 				if serr != nil {
 					return serr
 				}
@@ -386,8 +389,11 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 			}
 			return nil
 		})
-		if saveErr != nil || !committed {
+		if saveErr != nil {
 			return saveErr
+		}
+		if !committed {
+			return errors.New("twenty opportunity checkpoint lease was lost")
 		}
 		if hadCompletedWindow && p.Deps.Holds != nil && settings != nil && settings.Config.ExitRules.DealCreated {
 			for _, cid := range newContacts {
@@ -435,8 +441,11 @@ func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
-		if saveErr != nil || !committed {
+		if saveErr != nil {
 			return saveErr
+		}
+		if !committed {
+			return errors.New("twenty note checkpoint lease was lost")
 		}
 		if len(set.Notes) > 0 && p.Deps.Realtime != nil {
 			p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
@@ -477,8 +486,11 @@ func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
-		if saveErr != nil || !committed {
+		if saveErr != nil {
 			return saveErr
+		}
+		if !committed {
+			return errors.New("twenty task checkpoint lease was lost")
 		}
 		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
@@ -525,8 +537,11 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
-		if saveErr != nil || !committed {
+		if saveErr != nil {
 			return saveErr
+		}
+		if !committed {
+			return errors.New("twenty task_target checkpoint lease was lost")
 		}
 		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
@@ -573,8 +588,11 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
-		if saveErr != nil || !committed {
+		if saveErr != nil {
 			return saveErr
+		}
+		if !committed {
+			return errors.New("twenty note_target checkpoint lease was lost")
 		}
 		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
@@ -709,7 +727,7 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 	settings, _ := p.Deps.CRM.GetSettings(ctx, orgID)
 	for _, person := range people {
 		var localID uuid.UUID
-		if link, lerr := p.Deps.CRM.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, "contact", person.ID.String()); lerr == nil && link != nil && link.LocalID != uuid.Nil {
+		if link, lerr := p.Deps.CRM.GetLinkByExternal(ctx, orgID, provider, "contact", person.ID.String()); lerr == nil && link != nil && link.LocalID != uuid.Nil {
 			localID = link.LocalID
 		} else if email := NormalizeEmail(person.Emails.PrimaryEmail); email != "" {
 			localID = localIDs[email]
@@ -720,12 +738,12 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 		rec := &models.CRMContactRecord{
 			OrganizationID:    orgID,
 			ContactID:         localID,
-			Provider:          models.CRMProviderTwenty,
+			Provider:          provider,
 			ExternalID:        person.ID.String(),
 			ExternalUpdatedAt: person.UpdatedAt,
 			SyncedAt:          time.Now().UTC(),
 		}
-		if existing, gerr := p.Deps.CRM.GetContactRecord(ctx, orgID, localID, models.CRMProviderTwenty); gerr == nil && existing != nil {
+		if existing, gerr := p.Deps.CRM.GetContactRecord(ctx, orgID, localID, provider); gerr == nil && existing != nil {
 			rec.OwnerExternalID = existing.OwnerExternalID
 			rec.LifecycleStage = existing.LifecycleStage
 			rec.LeadStatus = existing.LeadStatus
@@ -733,7 +751,7 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 		applyMappedPersonFields(rec, settings, person)
 		extLink := &models.CRMExternalLink{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ObjectType:     "contact",
 			LocalID:        localID,
 			ExternalID:     person.ID.String(),
@@ -803,16 +821,87 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 					}
 				}
 			}
-			if settings.Config.ExitRules.OptedOut && p.Deps.Holds != nil && person.RawFields != nil {
-				if optField := settings.Config.FieldMap["opted_out"]; optField != "" {
-					if b, ok := person.RawFields[optField].(bool); ok && b {
-						if _, herr := p.Deps.Holds.HoldLeadEverywhere(ctx, localID, nil, "Opted out in Twenty", "crm"); herr != nil {
-							return herr
-						}
-					}
-				}
+			if err := applyPersonExitRules(ctx, p.Deps.Holds, settings, rec, person, localID); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
+}
+
+func applyPersonExitRules(ctx context.Context, holds LeadHolder, settings *repository.CRMSettingsRow, rec *models.CRMContactRecord, person Person, localID uuid.UUID) error {
+	if holds == nil || settings == nil || localID == uuid.Nil {
+		return nil
+	}
+	if settings.Config.ExitRules.OptedOut && person.RawFields != nil {
+		if optField := settings.Config.FieldMap["opted_out"]; optField != "" {
+			if b, ok := person.RawFields[optField].(bool); ok && b {
+				if _, err := holds.HoldLeadEverywhere(ctx, localID, nil, "Opted out in Twenty", "crm"); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if len(settings.Config.ExitRules.LifecycleStages) > 0 && rec != nil && strings.TrimSpace(rec.LifecycleStage) != "" {
+		stage := strings.TrimSpace(rec.LifecycleStage)
+		for _, exitStage := range settings.Config.ExitRules.LifecycleStages {
+			if strings.EqualFold(strings.TrimSpace(exitStage), stage) {
+				if _, err := holds.HoldLeadEverywhere(ctx, localID, nil, "Lifecycle stage in Twenty: "+stage, "crm"); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func syncMappedContactFields(ctx context.Context, tx pgx.Tx, crmRepo repository.CRMProviderRepository, settings *repository.CRMSettingsRow, orgID, localID uuid.UUID, person Person) error {
+	if settings == nil || crmRepo == nil || localID == uuid.Nil {
+		return nil
+	}
+	fields := map[string]string{}
+	custom := map[string]string{}
+	for localField, remoteField := range settings.Config.FieldMap {
+		if settings.Config.FieldDirection[localField] == models.CRMFieldPush {
+			continue
+		}
+		var val string
+		var present bool
+		switch strings.ToLower(remoteField) {
+		case "firstname", "name.firstname", "first_name":
+			val, present = strings.TrimSpace(person.Name.FirstName), true
+		case "lastname", "name.lastname", "last_name":
+			val, present = strings.TrimSpace(person.Name.LastName), true
+		case "primaryphonenumber", "phones.primaryphonenumber", "phone":
+			val, present = strings.TrimSpace(person.Phones.PrimaryPhoneNumber), true
+		case "jobtitle", "job_title":
+			val, present = strings.TrimSpace(person.JobTitle), true
+		default:
+			if person.RawFields != nil {
+				if rawVal, ok := person.RawFields[remoteField]; ok {
+					if rawVal == nil {
+						val, present = "", true
+					} else if s, ok := rawVal.(string); ok {
+						val, present = strings.TrimSpace(s), true
+					}
+				}
+			}
+		}
+		if !present {
+			continue
+		}
+		if strings.HasPrefix(localField, "custom:") {
+			custom[strings.TrimPrefix(localField, "custom:")] = val
+		} else if localField == "first_name" || localField == "last_name" || localField == "phone" || localField == "company" {
+			fields[localField] = val
+		}
+	}
+	if len(fields) == 0 && len(custom) == 0 {
+		return nil
+	}
+	if tx != nil {
+		return crmRepo.UpdateContactFieldsTx(ctx, tx, orgID, localID, fields, custom)
+	}
+	return crmRepo.UpdateContactFields(ctx, orgID, localID, fields, custom)
 }

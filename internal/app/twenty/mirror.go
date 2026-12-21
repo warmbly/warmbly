@@ -73,7 +73,7 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 	settings, _ := repo.GetSettings(ctx, orgID)
 	seenLocal := make(map[uuid.UUID]bool, len(people))
 	for _, person := range people {
-		link, _ := repo.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, "contact", person.ID.String())
+		link, _ := repo.GetLinkByExternal(ctx, orgID, provider, "contact", person.ID.String())
 		var localID uuid.UUID
 		if link != nil && link.LocalID != uuid.Nil {
 			localID = link.LocalID
@@ -98,12 +98,12 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 		rec := &models.CRMContactRecord{
 			OrganizationID:    orgID,
 			ContactID:         localID,
-			Provider:          models.CRMProviderTwenty,
+			Provider:          provider,
 			ExternalID:        person.ID.String(),
 			ExternalUpdatedAt: person.UpdatedAt,
 			SyncedAt:          time.Now().UTC(),
 		}
-		if existing, gerr := repo.GetContactRecord(ctx, orgID, localID, models.CRMProviderTwenty); gerr == nil && existing != nil {
+		if existing, gerr := repo.GetContactRecord(ctx, orgID, localID, provider); gerr == nil && existing != nil {
 			rec.OwnerExternalID = existing.OwnerExternalID
 			rec.LifecycleStage = existing.LifecycleStage
 			rec.LeadStatus = existing.LeadStatus
@@ -128,7 +128,7 @@ func BuildCompanyMirrorSet(orgID uuid.UUID, companies []Company) (*MirrorWriteSe
 		}
 		set.CompanyLinks = append(set.CompanyLinks, &models.CRMExternalLink{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ObjectType:     "company",
 			LocalID:        co.ID,
 			ExternalID:     co.ID.String(),
@@ -158,14 +158,14 @@ func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderR
 		}
 		var contactID *uuid.UUID
 		if opp.PointOfContact != nil && *opp.PointOfContact != uuid.Nil {
-			if link, lerr := repo.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, "contact", opp.PointOfContact.String()); lerr == nil && link != nil {
+			if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, "contact", opp.PointOfContact.String()); lerr == nil && link != nil {
 				cid := link.LocalID
 				contactID = &cid
 			}
 		}
 		var assignedTo *uuid.UUID
 		if opp.OwnerID != nil && *opp.OwnerID != uuid.Nil {
-			if uid, uerr := repo.UserForOwner(ctx, orgID, models.CRMProviderTwenty, opp.OwnerID.String()); uerr == nil {
+			if uid, uerr := repo.UserForOwner(ctx, orgID, provider, opp.OwnerID.String()); uerr == nil {
 				assignedTo = uid
 			}
 		}
@@ -187,7 +187,7 @@ func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderR
 		}
 		set.Deals = append(set.Deals, &repository.MirrorDeal{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ExternalID:     opp.ID.String(),
 			PipelineID:     pipelineID,
 			StageID:        stageID,
@@ -217,7 +217,7 @@ func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		}
 		var assignedTo *uuid.UUID
 		if task.AssigneeID != nil && *task.AssigneeID != uuid.Nil {
-			if uid, uerr := repo.UserForOwner(ctx, orgID, models.CRMProviderTwenty, task.AssigneeID.String()); uerr == nil {
+			if uid, uerr := repo.UserForOwner(ctx, orgID, provider, task.AssigneeID.String()); uerr == nil {
 				assignedTo = uid
 			}
 		}
@@ -228,14 +228,14 @@ func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 					switch edge.TargetKind {
 					case "person":
 						if contactID == nil {
-							if link, lerr := repo.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, "contact", edge.TargetRemoteID.String()); lerr == nil && link != nil {
+							if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, "contact", edge.TargetRemoteID.String()); lerr == nil && link != nil {
 								id := link.LocalID
 								contactID = &id
 							}
 						}
 					case "opportunity":
 						if dealID == nil {
-							if link, lerr := repo.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, edge.TargetRemoteID.String()); lerr == nil && link != nil {
+							if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, models.CRMObjectDeal, edge.TargetRemoteID.String()); lerr == nil && link != nil {
 								id := link.LocalID
 								dealID = &id
 							}
@@ -265,7 +265,7 @@ func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		}
 		set.Tasks = append(set.Tasks, &repository.MirrorTask{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ExternalID:     task.ID.String(),
 			ContactID:      contactID,
 			DealID:         dealID,
@@ -309,7 +309,7 @@ func BuildNoteMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 			if edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, "note_target", note.ID); err == nil {
 				for _, edge := range edges {
 					if edge.TargetKind == "person" {
-						if link, lerr := repo.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, "contact", edge.TargetRemoteID.String()); lerr == nil && link != nil {
+						if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, "contact", edge.TargetRemoteID.String()); lerr == nil && link != nil {
 							contactID = link.LocalID
 							break
 						}
@@ -323,7 +323,7 @@ func BuildNoteMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		}
 		set.Notes = append(set.Notes, &repository.MirrorNote{
 			OrganizationID: orgID,
-			Provider:       models.CRMProviderTwenty,
+			Provider:       provider,
 			ExternalID:     note.ID.String(),
 			ContactID:      contactID,
 			UserID:         fallbackActor,
@@ -347,7 +347,7 @@ func ApplyMirrorSet(ctx context.Context, tx pgx.Tx, repo repository.CRMProviderR
 			}
 			if err := repo.UpsertLinkTx(ctx, tx, &models.CRMExternalLink{
 				OrganizationID: orgID,
-				Provider:       models.CRMProviderTwenty,
+				Provider:       provider,
 				ObjectType:     "contact",
 				LocalID:        c.ContactID,
 				ExternalID:     c.ExternalID,
@@ -361,7 +361,7 @@ func ApplyMirrorSet(ctx context.Context, tx pgx.Tx, repo repository.CRMProviderR
 			}
 			if err := repo.UpsertLink(ctx, &models.CRMExternalLink{
 				OrganizationID: orgID,
-				Provider:       models.CRMProviderTwenty,
+				Provider:       provider,
 				ObjectType:     "contact",
 				LocalID:        c.ContactID,
 				ExternalID:     c.ExternalID,
