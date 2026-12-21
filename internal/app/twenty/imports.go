@@ -95,7 +95,7 @@ func (s *Service) Import(ctx context.Context, orgID, userID uuid.UUID, req *mode
 	return &models.CRMImportResult{ImportID: imp.ID, Preview: *preview}, nil
 }
 
-type twentyImportRow struct {
+type importRow struct {
 	id        uuid.UUID
 	email     string
 	firstName string
@@ -105,7 +105,7 @@ type twentyImportRow struct {
 	ownerID   string
 }
 
-func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req *models.CRMImportRequest) ([]twentyImportRow, *models.CRMImportPreview, *errx.Error) {
+func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req *models.CRMImportRequest) ([]importRow, *models.CRMImportPreview, *errx.Error) {
 	if req == nil {
 		return nil, nil, errx.New(errx.BadRequest, "import request is required")
 	}
@@ -122,7 +122,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 		return nil, nil, xerr
 	}
 	settings, _ := s.settingsRow(ctx, orgID)
-	var collected []twentyImportRow
+	var collected []importRow
 	var skipped []models.CRMImportSkip
 	skipCounts := map[string]int{}
 	addSkip := func(reason string) { skipCounts[reason]++ }
@@ -194,7 +194,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 					}
 				}
 			}
-			collected = append(collected, twentyImportRow{
+			collected = append(collected, importRow{
 				id:        person.ID,
 				email:     email,
 				firstName: strings.TrimSpace(person.Name.FirstName),

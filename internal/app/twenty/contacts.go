@@ -15,7 +15,7 @@ import (
 
 func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (*models.CRMContactView, *errx.Error) {
 	if !s.Active(ctx, orgID) {
-		return nil, errTwentyTargetUnavailable
+		return nil, errTargetUnavailable
 	}
 	rec, err := s.d.Repo.GetContactRecord(ctx, orgID, contactID, provider)
 	if err != nil {
@@ -76,7 +76,7 @@ func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID
 	person, gerr := client.GetPerson(ctx, extID)
 	if gerr != nil {
 		if target != nil && target.ConnectionID != nil {
-			markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, gerr)
+			markAuthError(ctx, s.d.Connections, *target.ConnectionID, gerr)
 		}
 		return nil, userError(gerr)
 	}
@@ -108,7 +108,7 @@ func (s *Service) LinkContact(ctx context.Context, orgID, contactID uuid.UUID) (
 	person, err := client.FindPersonByPrimaryEmail(ctx, rows[0].Email)
 	if err != nil {
 		if target != nil && target.ConnectionID != nil {
-			markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
+			markAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
 		}
 		return nil, userError(err)
 	}
@@ -204,7 +204,7 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 	}
 	if gerr != nil {
 		if target != nil && target.ConnectionID != nil {
-			markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, gerr)
+			markAuthError(ctx, s.d.Connections, *target.ConnectionID, gerr)
 		}
 		return nil, userError(gerr)
 	}

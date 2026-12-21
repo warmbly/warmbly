@@ -247,7 +247,7 @@ func (c *Client) Do(ctx context.Context, method, route string, query url.Values,
 	limited := io.LimitReader(resp.Body, maxResponseBody+1)
 	raw, err := io.ReadAll(limited)
 	if err != nil || len(raw) > maxResponseBody {
-		return &Error{Status: resp.StatusCode, Category: CategoryProtocolError}
+		return &Error{Status: resp.StatusCode, Category: CategoryProtocolError, Ambiguous: method != http.MethodGet && method != http.MethodHead}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return responseError(resp)

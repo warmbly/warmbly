@@ -44,6 +44,9 @@ func (r *pullCRMRepo) GetLinkByExternal(context.Context, uuid.UUID, models.CRMPr
 func (r *pullCRMRepo) UpsertLink(context.Context, *models.CRMExternalLink) error {
 	return nil
 }
+func (r *pullCRMRepo) GetContactRecord(context.Context, uuid.UUID, uuid.UUID, models.CRMProvider) (*models.CRMContactRecord, error) {
+	return nil, nil
+}
 func (r *pullCRMRepo) UpdateContactFields(context.Context, uuid.UUID, uuid.UUID, map[string]string, map[string]string) error {
 	return nil
 }

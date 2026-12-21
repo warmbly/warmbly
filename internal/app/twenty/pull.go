@@ -249,9 +249,9 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 		after = page.PageInfo.EndCursor
 	}
 	if durable {
-		return nil
+		return p.pullSecondaryObjects(ctx, orgID, target, settings, client)
 	}
-	return errors.New("Twenty People pull exceeded its page bound")
+	return errors.New("twenty people pull exceeded its page bound")
 }
 
 func (p *Puller) pullSecondaryObjects(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, settings *repository.CRMSettingsRow, lister PeopleLister) error {
@@ -717,16 +717,20 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 		if localID == uuid.Nil {
 			continue
 		}
-		properties := personProperties(person)
 		rec := &models.CRMContactRecord{
 			OrganizationID:    orgID,
 			ContactID:         localID,
 			Provider:          models.CRMProviderTwenty,
 			ExternalID:        person.ID.String(),
-			Properties:        properties,
 			ExternalUpdatedAt: person.UpdatedAt,
 			SyncedAt:          time.Now().UTC(),
 		}
+		if existing, gerr := p.Deps.CRM.GetContactRecord(ctx, orgID, localID, models.CRMProviderTwenty); gerr == nil && existing != nil {
+			rec.OwnerExternalID = existing.OwnerExternalID
+			rec.LifecycleStage = existing.LifecycleStage
+			rec.LeadStatus = existing.LeadStatus
+		}
+		applyMappedPersonFields(rec, settings, person)
 		extLink := &models.CRMExternalLink{
 			OrganizationID: orgID,
 			Provider:       models.CRMProviderTwenty,

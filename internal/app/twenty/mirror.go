@@ -70,6 +70,7 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 	if err != nil {
 		return nil, err
 	}
+	settings, _ := repo.GetSettings(ctx, orgID)
 	seenLocal := make(map[uuid.UUID]bool, len(people))
 	for _, person := range people {
 		link, _ := repo.GetLinkByExternal(ctx, orgID, models.CRMProviderTwenty, "contact", person.ID.String())
@@ -94,15 +95,21 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 			continue
 		}
 		seenLocal[localID] = true
-		set.Contacts = append(set.Contacts, &models.CRMContactRecord{
+		rec := &models.CRMContactRecord{
 			OrganizationID:    orgID,
 			ContactID:         localID,
 			Provider:          models.CRMProviderTwenty,
 			ExternalID:        person.ID.String(),
-			Properties:        personProperties(person),
 			ExternalUpdatedAt: person.UpdatedAt,
 			SyncedAt:          time.Now().UTC(),
-		})
+		}
+		if existing, gerr := repo.GetContactRecord(ctx, orgID, localID, models.CRMProviderTwenty); gerr == nil && existing != nil {
+			rec.OwnerExternalID = existing.OwnerExternalID
+			rec.LifecycleStage = existing.LifecycleStage
+			rec.LeadStatus = existing.LeadStatus
+		}
+		applyMappedPersonFields(rec, settings, person)
+		set.Contacts = append(set.Contacts, rec)
 	}
 	return set, nil
 }

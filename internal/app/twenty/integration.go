@@ -25,18 +25,18 @@ type PeoplePusher struct {
 // explicit push against an active/verified target bound to that connection.
 func (p PeoplePusher) PushContact(ctx context.Context, orgID, connectionID uuid.UUID, contact ContactProjection) (PeopleMutationResult, error) {
 	if p.Repo == nil || p.Connections == nil || orgID == uuid.Nil || connectionID == uuid.Nil {
-		return PeopleMutationResult{}, ErrTwentyScopeRequired
+		return PeopleMutationResult{}, ErrScopeRequired
 	}
 	target, err := p.Repo.GetTwentyTarget(ctx, orgID)
 	if err != nil {
 		return PeopleMutationResult{}, err
 	}
 	if target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != connectionID {
-		return PeopleMutationResult{}, ErrTwentyScopeRequired
+		return PeopleMutationResult{}, ErrScopeRequired
 	}
 	config, conn, err := p.Connections.ConnectionConfig(ctx, orgID, connectionID)
 	if err != nil || conn == nil || conn.OrganizationID != orgID || conn.Provider != models.IntegrationTwenty {
-		return PeopleMutationResult{}, ErrTwentyScopeRequired
+		return PeopleMutationResult{}, ErrScopeRequired
 	}
 	origin, _ := config["origin"].(string)
 	apiKey, _ := config["api_key"].(string)
@@ -60,7 +60,7 @@ func ContactProjectionFromEvent(data map[string]any) (ContactProjection, error) 
 	}
 	primary := strings.TrimSpace(stringValue(data, "email", "primary_email", "contact_email", "invitee_email"))
 	if primary == "" {
-		return ContactProjection{}, ErrTwentyContactEmail
+		return ContactProjection{}, ErrContactEmail
 	}
 	out := ContactProjection{LocalID: localID, PrimaryEmail: primary}
 	out.FirstName = optionalString(data, "first_name", "firstName")

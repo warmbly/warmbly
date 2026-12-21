@@ -253,11 +253,20 @@ func (c *CRMProviderConfig) Validate() error {
 // CRMContactFields are the Warmbly contact fields a provider property can map to.
 var CRMContactFields = []string{"first_name", "last_name", "email", "company", "phone"}
 
+// crmMappedMetaFields are provider-level contact metadata keys (owner, lifecycle
+// stage, lead status, opt-out) that providers with dynamic schemas map via FieldMap.
+var crmMappedMetaFields = []string{"owner", "owner_id", "lifecycle_stage", "lead_status", "opted_out"}
+
 func validCRMField(k string) bool {
 	if strings.HasPrefix(k, "custom:") {
 		return len(k) > len("custom:") && len(k) <= 128
 	}
 	for _, f := range CRMContactFields {
+		if f == k {
+			return true
+		}
+	}
+	for _, f := range crmMappedMetaFields {
 		if f == k {
 			return true
 		}

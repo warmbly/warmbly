@@ -188,13 +188,26 @@ func (s *Service) VerifyWebhook(connID uuid.UUID, tsHeader, sigHeader, nonceHead
 		return false
 	}
 	nonce := strings.TrimSpace(nonceHeader)
-	if nonce != "" && !recentWebhookNonces.accept(connID.String()+":"+nonce, now) {
+	if nonce != "" && !s.acceptWebhookNonce(connID, nonce, now) {
 		return false
 	}
 	return true
 }
 
-type twentyWebhookPayload struct {
+func (s *Service) acceptWebhookNonce(connID uuid.UUID, nonce string, now time.Time) bool {
+	key := connID.String() + ":" + nonce
+	if s != nil && s.d.Cache != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		ok, err := s.d.Cache.SetNX(ctx, "twenty:wh:nonce:"+key, "1", webhookMaxSkew*2).Result()
+		if err == nil {
+			return ok
+		}
+	}
+	return recentWebhookNonces.accept(key, now)
+}
+
+type webhookPayload struct {
 	EventName      string `json:"eventName"`
 	ObjectMetadata struct {
 		NameSingular string `json:"nameSingular"`
@@ -215,7 +228,7 @@ func (s *Service) HandleWebhook(ctx context.Context, connID uuid.UUID, body []by
 	if orgID == uuid.Nil {
 		return false, nil
 	}
-	var ev twentyWebhookPayload
+	var ev webhookPayload
 	if err := json.Unmarshal(body, &ev); err != nil {
 		return true, fmt.Errorf("decode twenty webhook: %w", err)
 	}

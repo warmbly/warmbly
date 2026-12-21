@@ -46,30 +46,30 @@ func (e *CRMExternal) Active(ctx context.Context, orgID uuid.UUID) bool {
 
 func (e *CRMExternal) activeClient(ctx context.Context, orgID uuid.UUID) (*Client, *models.TwentyTargetBinding, *errx.Error) {
 	if e == nil || e.repo == nil || e.conns == nil {
-		return nil, nil, errTwentyTargetUnavailable
+		return nil, nil, errTargetUnavailable
 	}
 	row, err := e.repo.GetSettings(ctx, orgID)
 	if err != nil || row == nil || row.Provider != models.CRMProviderTwenty || row.ConnectionID == nil {
-		return nil, nil, errTwentyTargetUnavailable
+		return nil, nil, errTargetUnavailable
 	}
 	target, err := e.repo.GetTwentyTarget(ctx, orgID)
 	if err != nil || target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *row.ConnectionID {
-		return nil, nil, errTwentyTargetUnavailable
+		return nil, nil, errTargetUnavailable
 	}
 	cfg, conn, err := e.conns.ConnectionConfig(ctx, orgID, *row.ConnectionID)
 	if err != nil || conn == nil || conn.Provider != models.IntegrationTwenty {
-		return nil, nil, errTwentyTargetUnavailable
+		return nil, nil, errTargetUnavailable
 	}
 	origin, _ := cfg["origin"].(string)
 	apiKey, _ := cfg["api_key"].(string)
 	client, err := NewClientForWorkspace(origin, apiKey, workspaceBudgetKey(target, *row.ConnectionID), e.cache)
 	if err != nil {
-		return nil, nil, errTwentyTargetUnavailable
+		return nil, nil, errTargetUnavailable
 	}
 	return client, target, nil
 }
 
-var errTwentySyncPending = errx.NewWithIdentifier(errx.Conflict, "crm_sync_pending", "Twenty write outcome is pending verification; the local record was retained.")
+var errSyncPending = errx.NewWithIdentifier(errx.Conflict, "crm_sync_pending", "Twenty write outcome is pending verification; the local record was retained.")
 
 type externalOpProvider struct{ client *Client }
 
@@ -157,29 +157,29 @@ func (e *CRMExternal) runDurableCreate(ctx context.Context, orgID uuid.UUID, tar
 	}
 	op, err := e.repo.PrepareTwentyOperation(ctx, orgID, target.Generation, rev, kind, localID)
 	if err != nil {
-		return uuid.Nil, errTwentySyncPending
+		return uuid.Nil, errSyncPending
 	}
 	engine := &OperationEngine{Store: e.repo}
 	var remoteID uuid.UUID
 	switch op.State {
 	case models.TwentyOperationCompleted:
 		if op.ExternalID == nil || *op.ExternalID == uuid.Nil {
-			return uuid.Nil, errTwentySyncPending
+			return uuid.Nil, errSyncPending
 		}
 		remoteID = *op.ExternalID
 	case models.TwentyOperationRemoteIdentified:
 		if op.ExternalID == nil || *op.ExternalID == uuid.Nil {
-			return uuid.Nil, errTwentySyncPending
+			return uuid.Nil, errSyncPending
 		}
 		res, ierr := engine.Identify(ctx, op, *op.ExternalID)
 		if ierr != nil || res.RemoteID == nil || *res.RemoteID == uuid.Nil {
-			return uuid.Nil, errTwentySyncPending
+			return uuid.Nil, errSyncPending
 		}
 		remoteID = *res.RemoteID
 	case models.TwentyOperationDispatchedUnknown:
 		res, rerr := engine.Reconcile(ctx, op, externalOpProvider{client: client})
 		if rerr != nil || res == nil || res.RemoteID == nil || *res.RemoteID == uuid.Nil {
-			return uuid.Nil, errTwentySyncPending
+			return uuid.Nil, errSyncPending
 		}
 		remoteID = *res.RemoteID
 	case models.TwentyOperationPrepared:
@@ -188,14 +188,14 @@ func (e *CRMExternal) runDurableCreate(ctx context.Context, orgID uuid.UUID, tar
 			if isDefiniteNonCreate(derr) {
 				return uuid.Nil, userError(derr)
 			}
-			return uuid.Nil, errTwentySyncPending
+			return uuid.Nil, errSyncPending
 		}
 		if res == nil || res.RemoteID == nil || *res.RemoteID == uuid.Nil {
-			return uuid.Nil, errTwentySyncPending
+			return uuid.Nil, errSyncPending
 		}
 		remoteID = *res.RemoteID
 	default:
-		return uuid.Nil, errTwentySyncPending
+		return uuid.Nil, errSyncPending
 	}
 	if err := e.repo.UpsertLink(ctx, &models.CRMExternalLink{
 		OrganizationID: orgID,
@@ -205,7 +205,7 @@ func (e *CRMExternal) runDurableCreate(ctx context.Context, orgID uuid.UUID, tar
 		ExternalID:     remoteID.String(),
 		Meta:           map[string]any{"generation": target.Generation},
 	}); err != nil {
-		return uuid.Nil, errTwentySyncPending
+		return uuid.Nil, errSyncPending
 	}
 	return remoteID, nil
 }
@@ -302,7 +302,7 @@ func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal 
 	}
 	extID, perr := uuid.Parse(link.ExternalID)
 	if perr != nil || extID == uuid.Nil {
-		return nil, errTwentySyncPending
+		return nil, errSyncPending
 	}
 	patch := OpportunityUpdate{Name: upd.Name}
 	if upd.StageID != nil {
@@ -331,7 +331,7 @@ func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal 
 
 func (e *CRMExternal) providerUserError(ctx context.Context, orgID uuid.UUID, err error) *errx.Error {
 	if target, terr := e.repo.GetTwentyTarget(ctx, orgID); terr == nil && target != nil && target.ConnectionID != nil {
-		markTwentyAuthError(ctx, e.conns, *target.ConnectionID, err)
+		markAuthError(ctx, e.conns, *target.ConnectionID, err)
 	}
 	return userError(err)
 }
@@ -391,7 +391,7 @@ func (e *CRMExternal) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task 
 		link, lerr := e.repo.GetLinkByLocal(ctx, orgID, models.CRMProviderTwenty, "contact", *task.ContactID)
 		if lerr != nil {
 			e.enqueueReconcile(ctx, orgID, "task", task.ID)
-			return errTwentySyncPending
+			return errSyncPending
 		}
 		if link != nil {
 			if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
@@ -407,7 +407,7 @@ func (e *CRMExternal) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task 
 					edge, eerr := client.CreateTaskTarget(ctx, TaskTarget{TaskID: createdID, TargetPersonID: &pid})
 					if eerr != nil {
 						e.enqueueReconcile(ctx, orgID, "task", task.ID)
-						return errTwentySyncPending
+						return errSyncPending
 					}
 					if rerr := e.repo.UpsertTwentyRelationLink(ctx, &models.TwentyRelationLink{
 						OrganizationID: orgID,
@@ -420,7 +420,7 @@ func (e *CRMExternal) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task 
 						Owned:          true,
 					}); rerr != nil {
 						e.enqueueReconcile(ctx, orgID, "task", task.ID)
-						return errTwentySyncPending
+						return errSyncPending
 					}
 				}
 			}
@@ -443,7 +443,7 @@ func (e *CRMExternal) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task 
 	}
 	extID, perr := uuid.Parse(link.ExternalID)
 	if perr != nil || extID == uuid.Nil {
-		return errTwentySyncPending
+		return errSyncPending
 	}
 	patch := TaskUpdate{Title: upd.Title}
 	if upd.Description != nil {
@@ -570,7 +570,7 @@ func (e *CRMExternal) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note 
 	link, lerr := e.repo.GetLinkByLocal(ctx, orgID, models.CRMProviderTwenty, "contact", note.ContactID)
 	if lerr != nil {
 		e.enqueueReconcile(ctx, orgID, "note", note.ID)
-		return errTwentySyncPending
+		return errSyncPending
 	}
 	if link != nil {
 		if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
@@ -586,7 +586,7 @@ func (e *CRMExternal) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note 
 				edge, eerr := client.CreateNoteTarget(ctx, NoteTarget{NoteID: createdID, TargetPersonID: &pid})
 				if eerr != nil {
 					e.enqueueReconcile(ctx, orgID, "note", note.ID)
-					return errTwentySyncPending
+					return errSyncPending
 				}
 				if rerr := e.repo.UpsertTwentyRelationLink(ctx, &models.TwentyRelationLink{
 					OrganizationID: orgID,
@@ -599,7 +599,7 @@ func (e *CRMExternal) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note 
 					Owned:          true,
 				}); rerr != nil {
 					e.enqueueReconcile(ctx, orgID, "note", note.ID)
-					return errTwentySyncPending
+					return errSyncPending
 				}
 			}
 		}
@@ -618,7 +618,7 @@ func (e *CRMExternal) PushNoteUpdate(ctx context.Context, orgID, noteID uuid.UUI
 	}
 	extID, perr := uuid.Parse(link.ExternalID)
 	if perr != nil || extID == uuid.Nil {
-		return errTwentySyncPending
+		return errSyncPending
 	}
 	if _, err := client.UpdateNote(ctx, extID, NoteUpdate{Body: &RichTextV2{Markdown: content}}); err != nil {
 		return e.providerUserError(ctx, orgID, err)

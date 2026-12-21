@@ -30,7 +30,7 @@ var (
 )
 
 var (
-	errTwentyTargetUnavailable = errx.NewWithIdentifier(errx.Conflict, "twenty_target_unavailable", "Verify the connected Twenty workspace before selecting it as your CRM.")
+	errTargetUnavailable = errx.NewWithIdentifier(errx.Conflict, "twenty_target_unavailable", "Verify the connected Twenty workspace before selecting it as your CRM.")
 )
 
 // Importer creates a Warmbly contact import draft from a CSV reader.
@@ -58,7 +58,7 @@ type healthMarker interface {
 	MarkConnectionHealth(ctx context.Context, connID uuid.UUID, status models.IntegrationStatus, health models.IntegrationHealth, detail string)
 }
 
-func markTwentyAuthError(ctx context.Context, conns Connections, connID uuid.UUID, err error) {
+func markAuthError(ctx context.Context, conns Connections, connID uuid.UUID, err error) {
 	if conns == nil || connID == uuid.Nil || err == nil {
 		return
 	}
@@ -106,6 +106,7 @@ type orgClient struct {
 	connID       uuid.UUID
 	credDigest   string
 	workspaceKey string
+	lastUsed     time.Time
 }
 
 type cachedSettings struct {
@@ -116,6 +117,8 @@ type cachedSettings struct {
 const (
 	settingsTTL       = 30 * time.Second
 	maxCachedSettings = 1024
+	maxCachedClients  = 256
+	clientIdleTTL     = 15 * time.Minute
 )
 
 // New constructs the Twenty CRM service and its internal puller, drainer, and
@@ -157,12 +160,23 @@ func New(d Deps) *Service {
 func (s *Service) Name() models.CRMProvider                { return provider }
 func (s *Service) Integration() models.IntegrationProvider { return models.IntegrationTwenty }
 
-// Active reports whether the workspace runs its CRM on Twenty. Target and
-// credential readiness are enforced at write time so a blocked or disconnected
-// target fails closed instead of falling back to Warmbly's native CRM.
+// Active reports whether the workspace runs its CRM on Twenty using an
+// authoritative settings read so cross-process switches take effect
+// immediately without falling back to Warmbly's native CRM.
 func (s *Service) Active(ctx context.Context, orgID uuid.UUID) bool {
-	row, err := s.settingsRow(ctx, orgID)
-	return err == nil && row != nil && row.Provider == provider
+	if s == nil || s.d.Repo == nil || orgID == uuid.Nil {
+		return false
+	}
+	row, err := s.d.Repo.GetSettings(ctx, orgID)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	if _, ok := s.settings[orgID]; ok {
+		s.settings[orgID] = cachedSettings{row: row, at: time.Now()}
+	}
+	s.mu.Unlock()
+	return row != nil && row.Provider == provider
 }
 
 // activeAuthoritative reads settings and target readiness directly from the
@@ -273,11 +287,11 @@ func (s *Service) client(ctx context.Context, orgID, connectionID uuid.UUID) (*C
 
 func (s *Service) clientWithTarget(ctx context.Context, orgID, connectionID uuid.UUID, target *models.TwentyTargetBinding) (*Client, *errx.Error) {
 	if s.d.Connections == nil || connectionID == uuid.Nil {
-		return nil, errTwentyTargetUnavailable
+		return nil, errTargetUnavailable
 	}
 	config, conn, err := s.d.Connections.ConnectionConfig(ctx, orgID, connectionID)
 	if err != nil || conn == nil || conn.OrganizationID != orgID || conn.Provider != models.IntegrationTwenty {
-		return nil, errTwentyTargetUnavailable
+		return nil, errTargetUnavailable
 	}
 	origin, _ := config["origin"].(string)
 	apiKey, _ := config["api_key"].(string)
@@ -285,8 +299,10 @@ func (s *Service) clientWithTarget(ctx context.Context, orgID, connectionID uuid
 
 	wsKey := workspaceBudgetKey(target, connectionID)
 
+	now := time.Now()
 	s.mu.Lock()
 	if oc, ok := s.clients[orgID]; ok && oc.connID == connectionID && oc.credDigest == digest && oc.workspaceKey == wsKey && oc.Client != nil {
+		oc.lastUsed = now
 		s.mu.Unlock()
 		return oc.Client, nil
 	}
@@ -297,7 +313,25 @@ func (s *Service) clientWithTarget(ctx context.Context, orgID, connectionID uuid
 		return nil, errx.NewPublic(errx.BadRequest, "The Twenty connection details are invalid.")
 	}
 	s.mu.Lock()
-	s.clients[orgID] = &orgClient{Client: client, connID: connectionID, credDigest: digest, workspaceKey: wsKey}
+	for id, oc := range s.clients {
+		if now.Sub(oc.lastUsed) >= clientIdleTTL {
+			delete(s.clients, id)
+		}
+	}
+	if _, exists := s.clients[orgID]; !exists && len(s.clients) >= maxCachedClients {
+		var oldestID uuid.UUID
+		var oldestAt time.Time
+		for id, oc := range s.clients {
+			if oldestID == uuid.Nil || oc.lastUsed.Before(oldestAt) {
+				oldestID = id
+				oldestAt = oc.lastUsed
+			}
+		}
+		if oldestID != uuid.Nil {
+			delete(s.clients, oldestID)
+		}
+	}
+	s.clients[orgID] = &orgClient{Client: client, connID: connectionID, credDigest: digest, workspaceKey: wsKey, lastUsed: now}
 	s.mu.Unlock()
 	return client, nil
 }
@@ -305,11 +339,11 @@ func (s *Service) clientWithTarget(ctx context.Context, orgID, connectionID uuid
 func (s *Service) selectedClient(ctx context.Context, orgID uuid.UUID) (*Client, *models.TwentyTargetBinding, *errx.Error) {
 	row, err := s.settingsRow(ctx, orgID)
 	if err != nil || row == nil || row.Provider != provider || row.ConnectionID == nil {
-		return nil, nil, errTwentyTargetUnavailable
+		return nil, nil, errTargetUnavailable
 	}
 	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
 	if err != nil || target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *row.ConnectionID {
-		return nil, nil, errTwentyTargetUnavailable
+		return nil, nil, errTargetUnavailable
 	}
 	client, xerr := s.clientWithTarget(ctx, orgID, *row.ConnectionID, target)
 	if xerr != nil {
@@ -319,8 +353,8 @@ func (s *Service) selectedClient(ctx context.Context, orgID uuid.UUID) (*Client,
 }
 
 var (
-	ErrTwentyScopeRequired = errors.New("Twenty organization and target are required")
-	ErrTwentyContactEmail  = errors.New("a valid primary contact email is required")
+	ErrScopeRequired = errors.New("twenty organization and target are required")
+	ErrContactEmail  = errors.New("a valid primary contact email is required")
 )
 
 // ContactProjection is the only local data shape accepted by the standalone
@@ -376,11 +410,11 @@ type PeopleService struct {
 func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, client PeopleClient, contact ContactProjection, configurationRevision int64) (PeopleMutationResult, error) {
 	if orgID == uuid.Nil || target == nil || target.OrganizationID != orgID || target.Generation <= 0 ||
 		target.State != models.TwentyTargetActive || client == nil || s == nil || s.Operations == nil {
-		return PeopleMutationResult{}, ErrTwentyScopeRequired
+		return PeopleMutationResult{}, ErrScopeRequired
 	}
 	wantEmail := NormalizeEmail(contact.PrimaryEmail)
 	if contact.LocalID == uuid.Nil || wantEmail == "" || !strings.Contains(wantEmail, "@") {
-		return PeopleMutationResult{}, ErrTwentyContactEmail
+		return PeopleMutationResult{}, ErrContactEmail
 	}
 	if configurationRevision <= 0 {
 		configurationRevision = 1

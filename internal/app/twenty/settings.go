@@ -99,10 +99,10 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 			return nil, errx.InternalError()
 		}
 		if target == nil || target.ConnectionID == nil || *target.ConnectionID != *row.ConnectionID {
-			return nil, errTwentyTargetUnavailable
+			return nil, errTargetUnavailable
 		}
 		if target.State == models.TwentyTargetBlocked {
-			return nil, errTwentyTargetUnavailable
+			return nil, errTargetUnavailable
 		}
 		if !wasTwenty || target.State == models.TwentyTargetPending {
 			// Route initial activation through CutoverService.Activate so authority
@@ -166,18 +166,18 @@ func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMet
 	page, err := client.ListMetadata(ctx, 200, "")
 	if err != nil {
 		if target != nil && target.ConnectionID != nil {
-			markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
+			markAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
 		}
 		return nil, userError(err)
 	}
 	workspaceID, parseErr := uuid.Parse(target.WorkspaceID)
 	if parseErr != nil || workspaceID == uuid.Nil {
-		return nil, errTwentyTargetUnavailable
+		return nil, errTargetUnavailable
 	}
 	out := &models.CRMMetadata{LifecycleStages: []models.CRMOption{}, LeadStatuses: []models.CRMOption{}, TaskTypes: []models.CRMOption{}, Properties: []models.CRMProperty{}, Pipelines: []models.CRMOption{}}
 	for _, object := range page.Data {
 		if object.WorkspaceID != workspaceID {
-			return nil, errTwentyTargetUnavailable
+			return nil, errTargetUnavailable
 		}
 		for _, field := range object.Fields {
 			if !field.IsActive || field.IsSystem && field.IsUIReadOnly {
@@ -200,7 +200,7 @@ func (s *Service) Owners(ctx context.Context, orgID uuid.UUID) ([]models.CRMOwne
 		page, err := client.ListWorkspaceMembers(ctx, 200, after)
 		if err != nil {
 			if target != nil && target.ConnectionID != nil {
-				markTwentyAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
+				markAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
 			}
 			return nil, userError(err)
 		}
@@ -237,7 +237,7 @@ func (s *Service) MapOwner(ctx context.Context, orgID uuid.UUID, externalID stri
 
 func (s *Service) SyncHealth(ctx context.Context, orgID uuid.UUID) (*models.CRMSyncHealth, *errx.Error) {
 	if !s.Active(ctx, orgID) {
-		return nil, errTwentyTargetUnavailable
+		return nil, errTargetUnavailable
 	}
 	health, err := s.d.Repo.SyncHealth(ctx, orgID, provider)
 	if err != nil {
@@ -264,7 +264,7 @@ func (s *Service) DiscardFailed(ctx context.Context, orgID uuid.UUID, ids []uuid
 
 func (s *Service) SyncNow(ctx context.Context, orgID uuid.UUID) *errx.Error {
 	if !s.Active(ctx, orgID) {
-		return errTwentyTargetUnavailable
+		return errTargetUnavailable
 	}
 	if s.puller == nil {
 		return errx.NewWithIdentifier(errx.Conflict, "crm_sync_scheduled", "Twenty sync runs automatically on the self-hosted consumer.")

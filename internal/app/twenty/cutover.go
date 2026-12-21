@@ -162,7 +162,7 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 		return nil, errx.InternalError()
 	}
 	if target == nil || target.WorkspaceID == "" || target.Origin == "" {
-		return nil, errTwentyTargetUnavailable
+		return nil, errTargetUnavailable
 	}
 	ok, err := c.Repo.UpdateTwentyCutoverRunState(ctx, orgID, runID, models.TwentyCutoverReadyForReview, models.TwentyCutoverPublishing, run.Counts, "")
 	if err != nil {

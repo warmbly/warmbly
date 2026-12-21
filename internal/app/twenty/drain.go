@@ -124,7 +124,7 @@ func (d *Drainer) runJob(ctx context.Context, job *models.CRMSyncJob) {
 		return
 	}
 	if target.ConnectionID != nil {
-		markTwentyAuthError(jctx, d.Connections, *target.ConnectionID, err)
+		markAuthError(jctx, d.Connections, *target.ConnectionID, err)
 	}
 	msg, retry, retryAfter := d.classify(err)
 	if retry && job.Attempts < maxRetries {
@@ -270,7 +270,7 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 	}
 }
 
-func isTwentyNotFound(err error) bool {
+func isNotFound(err error) bool {
 	if errors.Is(err, ErrPersonNotFound) {
 		return true
 	}
@@ -313,7 +313,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		person, err := client.GetPerson(ctx, extID)
 		if err != nil {
-			if isTwentyNotFound(err) {
+			if isNotFound(err) {
 				if derr := d.Repo.DeleteContactRecord(ctx, orgID, models.CRMProviderTwenty, extID.String()); derr != nil {
 					return derr
 				}
@@ -346,7 +346,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		opp, err := client.GetOpportunity(ctx, extID)
 		if err != nil {
-			if isTwentyNotFound(err) {
+			if isNotFound(err) {
 				if derr := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectDeal, extID.String()); derr != nil {
 					return derr
 				}
@@ -396,7 +396,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		task, err := client.GetTask(ctx, extID)
 		if err != nil {
-			if isTwentyNotFound(err) {
+			if isNotFound(err) {
 				if derr := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectTask, extID.String()); derr != nil {
 					return derr
 				}
@@ -430,7 +430,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		note, err := client.GetNote(ctx, extID)
 		if err != nil {
-			if isTwentyNotFound(err) {
+			if isNotFound(err) {
 				if derr := d.Repo.DeleteMirrored(ctx, orgID, models.CRMProviderTwenty, models.CRMObjectNote, extID.String()); derr != nil {
 					return derr
 				}
@@ -454,31 +454,31 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 	case "taskTarget":
 		var parentTaskID uuid.UUID
-		if evName == "taskTarget.deleted" {
+		archiveTaskTarget := func() error {
+			pid, _ := d.Repo.TwentyRelationParentByEdge(ctx, orgID, target.Generation, "task_target", extID)
 			set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
 				Generation: target.Generation, Kind: "task_target", EdgeRemoteID: extID,
 			}}}
 			if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
 				return err
 			}
+			if pid != uuid.Nil {
+				if err := d.reprojectTask(ctx, orgID, target.Generation, client, pid); err != nil {
+					return err
+				}
+			}
 			if d.Realtime != nil {
 				d.Realtime.PublishCRMSynced(ctx, orgID, []string{"task"}, "")
 			}
 			return nil
 		}
+		if evName == "taskTarget.deleted" {
+			return archiveTaskTarget()
+		}
 		tt, err := client.GetTaskTarget(ctx, extID)
 		if err != nil {
-			if isTwentyNotFound(err) {
-				set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
-					Generation: target.Generation, Kind: "task_target", EdgeRemoteID: extID,
-				}}}
-				if derr := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); derr != nil {
-					return derr
-				}
-				if d.Realtime != nil {
-					d.Realtime.PublishCRMSynced(ctx, orgID, []string{"task"}, "")
-				}
-				return nil
+			if isNotFound(err) {
+				return archiveTaskTarget()
 			}
 			return err
 		}
@@ -503,31 +503,31 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 	case "noteTarget":
 		var parentNoteID uuid.UUID
-		if evName == "noteTarget.deleted" {
+		archiveNoteTarget := func() error {
+			pid, _ := d.Repo.TwentyRelationParentByEdge(ctx, orgID, target.Generation, "note_target", extID)
 			set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
 				Generation: target.Generation, Kind: "note_target", EdgeRemoteID: extID,
 			}}}
 			if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
 				return err
 			}
+			if pid != uuid.Nil {
+				if err := d.reprojectNote(ctx, orgID, target.Generation, client, pid); err != nil {
+					return err
+				}
+			}
 			if d.Realtime != nil {
 				d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
 			}
 			return nil
 		}
+		if evName == "noteTarget.deleted" {
+			return archiveNoteTarget()
+		}
 		nt, err := client.GetNoteTarget(ctx, extID)
 		if err != nil {
-			if isTwentyNotFound(err) {
-				set := &MirrorWriteSet{ArchivedEdges: []ArchivedRelationEdge{{
-					Generation: target.Generation, Kind: "note_target", EdgeRemoteID: extID,
-				}}}
-				if derr := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); derr != nil {
-					return derr
-				}
-				if d.Realtime != nil {
-					d.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
-				}
-				return nil
+			if isNotFound(err) {
+				return archiveNoteTarget()
 			}
 			return err
 		}
@@ -560,7 +560,7 @@ func (d *Drainer) reprojectTask(ctx context.Context, orgID uuid.UUID, generation
 	}
 	task, err := client.GetTask(ctx, taskID)
 	if err != nil {
-		if isTwentyNotFound(err) {
+		if isNotFound(err) {
 			return nil
 		}
 		return err
@@ -579,7 +579,7 @@ func (d *Drainer) reprojectNote(ctx context.Context, orgID uuid.UUID, generation
 	}
 	note, err := client.GetNote(ctx, noteID)
 	if err != nil {
-		if isTwentyNotFound(err) {
+		if isNotFound(err) {
 			return nil
 		}
 		return err

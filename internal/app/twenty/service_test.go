@@ -115,7 +115,7 @@ func TestPeopleServiceRequiresActiveScopedTarget(t *testing.T) {
 	orgID := uuid.New()
 	client := &peopleTestClient{}
 	_, err := (&PeopleService{Operations: &peopleTestStore{}}).UpsertPerson(context.Background(), orgID, &models.TwentyTargetBinding{OrganizationID: uuid.New(), Generation: 1, State: models.TwentyTargetActive}, client, ContactProjection{LocalID: uuid.New(), PrimaryEmail: "q@example.test"}, 1)
-	if !errors.Is(err, ErrTwentyScopeRequired) {
+	if !errors.Is(err, ErrScopeRequired) {
 		t.Fatalf("error = %v, want scope refusal", err)
 	}
 }

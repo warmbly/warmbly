@@ -47,6 +47,7 @@ type TwentyRepository interface {
 	UpsertTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, link *models.TwentyRelationLink) error
 	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
+	TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error)
 	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
 }
 
@@ -549,6 +550,21 @@ func (r *crmProviderRepository) archiveTwentyRelationLink(ctx context.Context, e
 		WHERE organization_id = $1 AND generation = $2 AND kind = $3 AND edge_remote_id = $4 AND archived_at IS NULL`,
 		orgID, generation, kind, edgeRemoteID)
 	return err
+}
+
+func (r *crmProviderRepository) TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error) {
+	if orgID == uuid.Nil || generation <= 0 || edgeRemoteID == uuid.Nil {
+		return uuid.Nil, nil
+	}
+	var parentID uuid.UUID
+	err := r.db.QueryRow(ctx, `
+		SELECT parent_remote_id FROM twenty_relation_links
+		WHERE organization_id = $1 AND generation = $2 AND kind = $3 AND edge_remote_id = $4`,
+		orgID, generation, kind, edgeRemoteID).Scan(&parentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
+	return parentID, err
 }
 
 func (r *crmProviderRepository) ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error) {
