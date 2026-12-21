@@ -157,6 +157,10 @@ struct MailboxesRootView: View {
     }
 
     var body: some View {
+        withRemoval
+    }
+
+    private var shell: some View {
         ListDetailShell(
             path: $path,
             openItem: $openAccount,
@@ -184,279 +188,303 @@ struct MailboxesRootView: View {
             MailboxDetailView(account: account, initialTab: isInitial(account) ? detailTab : .overview)
                 .id(account.id)
         }
-        // Centered under both columns: the list column is too narrow for every action.
-        .overlay(alignment: .bottom) {
-            if layout.showsDetail { selectionBar }
-        }
-        .task(id: searchText) { await runSearch() }
-        .task(id: initialMailboxID) { await openInitialMailbox() }
-        // Realtime bursts coalesce and wait out multi-select; a refresh keeps the pages already opened.
-        .task(id: reloadPulse) {
-            guard store.hasLoaded else { return }
-            try? await Task.sleep(for: .milliseconds(600))
-            if Task.isCancelled { return }
-            if store.isSelecting {
-                deferredPulse = true
-            } else {
-                await reload(.refresh)
+    }
+
+    private var withLoadEffects: some View {
+        shell
+            // Centered under both columns: the list column is too narrow for every action.
+            .overlay(alignment: .bottom) {
+                if layout.showsDetail { selectionBar }
             }
-        }
-        .onChange(of: store.isSelecting) { _, selecting in
-            guard !selecting else { return }
-            if deferredPulse {
-                deferredPulse = false
-                Task { await reload(.refresh) }
-            } else {
-                // A status drain paused for the selection picks up where it stopped.
-                store.startDrain(env.api)
-            }
-        }
-        // Granted or withdrawn permissions change what the list may read.
-        .onChange(of: access) { _, _ in
-            // A confirmation was given under the old access; it is asked again.
-            clearPendingConsent()
-            if !access.manage {
-                store.exitSelection()
-                closeBulkSheets()
-            }
-            if !access.analytics, scope.needsAnalytics { scope = .all }
-            // A sort the role can no longer read stops reading pages for it.
-            store.wantsWholeFleet = (scope != .all && !isSearching) || sort != nil
-            Task { await reload() }
-        }
-        // A switch empties the list and any open mailbox before the new workspace's rows arrive.
-        .onChange(of: env.session.workspaceOwner) { _, current in
-            path = []
-            openAccount = nil
-            scope = .all
-            searchText = ""
-            pendingRemove = nil
-            pendingRemoveKind = nil
-            removalPlan = nil
-            clearPendingConsent()
-            reconnecting = nil
-            bulkIDs = []
-            showManageTags = false
-            closeBulkSheets()
-            initialIssue = nil
-            store.reset(for: current)
-            // The new workspace keeps its own sort for this screen, which orders its whole fleet.
-            store.wantsWholeFleet = sort != nil
-            Task {
-                await reload()
-                await openInitialMailbox()
-            }
-        }
-        .onChange(of: scope) { _, _ in
-            store.exitSelection()
-            // Closing the filter stops the background page reads it started, unless a sort still needs them.
-            syncDrain()
-        }
-        .workspaceAction(action)
-        .sheet(isPresented: $showAddressCheck) { MailboxAddressCheckSheet() }
-        .sheet(isPresented: $showAllowance) {
-            MailboxAllowanceSheet(store: store)
-        }
-        .sheet(isPresented: $showBulkEdit) {
-            MailboxBulkEditSheet(accounts: bulkAccounts) { remaining in
-                await finishBulk(remaining)
-            } refresh: {
-                await reload(.refresh)
-                return store.currentRead
-            }
-        }
-        .sheet(item: $bulkRun) { request in
-            MailboxBulkActionSheet(kind: request.kind, accounts: request.accounts) { remaining in
-                await finishBulk(remaining)
-            } refresh: {
-                await reload(.refresh)
-                return store.currentRead
-            }
-        }
-        .sheet(isPresented: $showBulkSignature) {
-            let ids = Set(bulkIDs)
-            MailboxBulkSignatureSheet(mailboxes: store.accounts.filter { ids.contains($0.id) }) {
-                await reload()
-                store.exitSelection()
-            }
-        }
-        .sheet(isPresented: $showStartWarmup) {
-            MailboxWarmupStartSheet(accounts: bulkAccounts) { remaining in
-                await reload()
-                store.keepSelected(remaining)
-            } refresh: {
-                await reload(.refresh)
-                return store.currentRead
-            }
-        }
-        .sheet(isPresented: $showBulkPhoto) {
-            MailboxBulkPhotoSheet(
-                accounts: bulkAccounts,
-                partnerManaged: Set(store.partnerRows.filter { $0.value.managed == true }.map(\.key))
-            ) { remaining in
-                await reload()
-                store.keepSelected(remaining)
-            }
-        }
-        .sheet(item: $reconnecting) { account in
-            MailboxReconnectSheet(account: account) { updated in
-                // Only the reconnected mailbox's own row is shown; the reload settles anything else.
-                if MailboxIdentity(id: account.id, owner: store.owner)?.confirms(updated) == true { store.replace(updated) }
-                Task { await reload() }
-            }
-        }
-        .confirmationDialog(
-            "Stop warmup on \(bulkIDs.count) mailbox\(bulkIDs.count == 1 ? "" : "es")?",
-            isPresented: $confirmBulkStop,
-            titleVisibility: .visible
-        ) {
-            Button("Stop warmup", role: .destructive) { openBulkRun(.stop) }
-        } message: {
-            Text(MailboxWarmupCopy.stopConsent + " A mailbox Warmbly Cloud warms is stopped from Warmbly Cloud instead, so it's listed as refused.")
-        }
-        .confirmationDialog(
-            "Resume warmup on \(bulkIDs.count) mailbox\(bulkIDs.count == 1 ? "" : "es")?",
-            isPresented: $confirmBulkResume,
-            titleVisibility: .visible
-        ) {
-            Button("Resume warmup") { openBulkRun(.resume) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            // Resuming a mailbox that is off starts it, which also turns on receiving.
-            Text(MailboxWarmupCopy.startConsent(fromOff: bulkAccounts.contains { !store.warmup($0).isCloud && $0.isWarmupOff })
-                + " A mailbox Warmbly Cloud warms resumes in Warmbly Cloud.")
-        }
-        .confirmationDialog(
-            pendingWarmup.map { "\($0.verb == "start" ? "Start" : "Resume") warmup on \($0.account.email)?" } ?? "",
-            isPresented: Binding(get: { pendingWarmup != nil }, set: { if !$0 { pendingWarmup = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingWarmup
-        ) { pending in
-            Button(pending.verb == "start" ? "Start warmup" : "Resume warmup") {
-                rowWarmup(pending.account, pending.verb, reviewed: pending.state, tapped: pending.owner)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text(MailboxWarmupCopy.startConsent(fromOff: pending.state == .off))
-        }
-        .confirmationDialog(
-            "Switch off \(bulkIDs.count) mailbox\(bulkIDs.count == 1 ? "" : "es")?",
-            isPresented: $confirmBulkOff,
-            titleVisibility: .visible
-        ) {
-            Button("Switch off", role: .destructive) { openBulkRun(.switchOff) }
-        } message: {
-            Text("Campaign sending, warmup and sync stop until they are switched back on. Nothing is deleted.")
-        }
-        .confirmationDialog(
-            "Switch off \(pendingOff?.email ?? "this mailbox")?",
-            isPresented: Binding(get: { pendingOff != nil }, set: { if !$0 { pendingOff = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingOff
-        ) { account in
-            Button("Switch off", role: .destructive) {
-                rowStatus(account, on: false)
-            }
-        } message: { _ in
-            Text("Campaign sending, warmup and sync stop until you switch it back on. Nothing is deleted.")
-        }
-        .alert("Warmbly", isPresented: Binding(
-            get: { store.actionNotice != nil },
-            set: { if !$0 { store.actionNotice = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(store.actionNotice ?? "")
-        }
-        .sensoryFeedback(.selection, trigger: scope)
-        .sensoryFeedback(.impact(weight: .light), trigger: sidebarOpen)
-        .sensoryFeedback(.impact(weight: .medium), trigger: store.isSelecting)
-        .sensoryFeedback(.impact(weight: .light), trigger: tagApplyPulse)
-        #if DEBUG
-        // Scripted runs open the connect flow (WARMBLY_DEBUG_CONNECT) to see it.
-        .onAppear {
-            if ProcessInfo.processInfo.environment["WARMBLY_DEBUG_CONNECT"] != nil { showConnect = true }
-        }
-        #endif
-        .fullScreenCover(isPresented: $showConnect) {
-            MailboxConnectFlow(onClose: { showConnect = false }, onConnected: { account in
-                store.insert(account)
-            }, onImported: {
-                Task { await reload() }
-            })
-        }
-        .sheet(isPresented: $showManageTags, onDismiss: { Task { await env.session.refreshUser() } }) {
-            // A sheet is its own presentation, so this stack is not nested in the browser's.
-            NavigationStack {
-                WorkspaceGroups(title: "Mailbox tags", noun: "tag", key: "tags", editable: canManageTags)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showManageTags = false } }
-                    }
-            }
-        }
-        .onChange(of: canManageTags) { _, allowed in
-            if !allowed { showManageTags = false }
-        }
-        // A deleted tag's filter clears once no selection rests on it, so the list never sits empty on it.
-        .onChange(of: env.realtime.pulse(for: .me)) { Task { await env.session.refreshUser() } }
-        .onChange(of: liveTagIDs) { _, _ in dropRemovedTagFilter() }
-        .onChange(of: store.isSelecting) { _, _ in dropRemovedTagFilter() }
-        .sheet(item: $bulkTagMode) { mode in
-            MailboxTagPickerSheet(
-                title: mode == .add ? "Add tags" : "Remove tags",
-                confirmLabel: mode == .add ? "Add" : "Remove",
-                requiresSelection: true
-            ) { tagIDs in
-                await applyBulkTags(mode, tagIDs: tagIDs)
-            }
-        }
-        .confirmationDialog(
-            "Remove \(pendingRemove?.email ?? "this mailbox")?",
-            isPresented: Binding(
-                get: { pendingRemove != nil },
-                set: { if !$0 { pendingRemove = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingRemove
-        ) { account in
-            Button("Remove account", role: .destructive) {
-                guard let kind = pendingRemoveKind else { return }
-                action.run({
-                    try await store.deleteAccount(env.api, id: account.id, reviewed: kind)
-                    closeIfRemoved([account.id])
-                }, in: org)
-            }
-        } message: { account in
-            Text(MailboxCloudLink.disconnectText(pendingRemoveKind ?? .local, email: account.email)
-                 + (pendingRemoveKind == .local ? " Switch it off instead if you only want it to stop." : ""))
-        }
-        .confirmationDialog(
-            "Remove \(removalPlan?.kinds.count ?? 0) mailbox\(removalPlan?.kinds.count == 1 ? "" : "es")?",
-            isPresented: $confirmBulkRemove,
-            titleVisibility: .visible,
-            presenting: removalPlan
-        ) { plan in
-            if !plan.kinds.isEmpty {
-                Button("Remove \(plan.kinds.count)", role: .destructive) {
-                    let ids = Set(plan.kinds.keys)
-                    runBulk { _ in try await store.bulkRemove(env.api, reviewed: plan) } after: { closeIfRemoved(ids) }
+            .task(id: searchText) { await runSearch() }
+            .task(id: initialMailboxID) { await openInitialMailbox() }
+            // Realtime bursts coalesce and wait out multi-select; a refresh keeps the pages already opened.
+            .task(id: reloadPulse) {
+                guard store.hasLoaded else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                if Task.isCancelled { return }
+                if store.isSelecting {
+                    deferredPulse = true
+                } else {
+                    await reload(.refresh)
                 }
             }
-            Button("Cancel", role: .cancel) { removalPlan = nil }
-        } message: { plan in
-            Text(removalMessage(plan))
-        }
-        .alert(
-            "Something went wrong",
-            isPresented: Binding(
-                get: { store.actionError != nil },
-                set: { if !$0 { store.actionError = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(store.actionError ?? "")
-        }
+    }
+
+    private var withStateEffects: some View {
+        withLoadEffects
+            .onChange(of: store.isSelecting) { _, selecting in
+                guard !selecting else { return }
+                if deferredPulse {
+                    deferredPulse = false
+                    Task { await reload(.refresh) }
+                } else {
+                    // A status drain paused for the selection picks up where it stopped.
+                    store.startDrain(env.api)
+                }
+            }
+            // Granted or withdrawn permissions change what the list may read.
+            .onChange(of: access) { _, _ in
+                // A confirmation was given under the old access; it is asked again.
+                clearPendingConsent()
+                if !access.manage {
+                    store.exitSelection()
+                    closeBulkSheets()
+                }
+                if !access.analytics, scope.needsAnalytics { scope = .all }
+                // A sort the role can no longer read stops reading pages for it.
+                store.wantsWholeFleet = (scope != .all && !isSearching) || sort != nil
+                Task { await reload() }
+            }
+            // A switch empties the list and any open mailbox before the new workspace's rows arrive.
+            .onChange(of: env.session.workspaceOwner) { _, current in
+                path = []
+                openAccount = nil
+                scope = .all
+                searchText = ""
+                pendingRemove = nil
+                pendingRemoveKind = nil
+                removalPlan = nil
+                clearPendingConsent()
+                reconnecting = nil
+                bulkIDs = []
+                showManageTags = false
+                closeBulkSheets()
+                initialIssue = nil
+                store.reset(for: current)
+                // The new workspace keeps its own sort for this screen, which orders its whole fleet.
+                store.wantsWholeFleet = sort != nil
+                Task {
+                    await reload()
+                    await openInitialMailbox()
+                }
+            }
+            .onChange(of: scope) { _, _ in
+                store.exitSelection()
+                // Closing the filter stops the background page reads it started, unless a sort still needs them.
+                syncDrain()
+            }
+            .workspaceAction(action)
+    }
+
+    private var withBulkSheets: some View {
+        withStateEffects
+            .sheet(isPresented: $showAddressCheck) { MailboxAddressCheckSheet() }
+            .sheet(isPresented: $showAllowance) {
+                MailboxAllowanceSheet(store: store)
+            }
+            .sheet(isPresented: $showBulkEdit) {
+                MailboxBulkEditSheet(accounts: bulkAccounts) { remaining in
+                    await finishBulk(remaining)
+                } refresh: {
+                    await reload(.refresh)
+                    return store.currentRead
+                }
+            }
+            .sheet(item: $bulkRun) { request in
+                MailboxBulkActionSheet(kind: request.kind, accounts: request.accounts) { remaining in
+                    await finishBulk(remaining)
+                } refresh: {
+                    await reload(.refresh)
+                    return store.currentRead
+                }
+            }
+            .sheet(isPresented: $showBulkSignature) {
+                let ids = Set(bulkIDs)
+                MailboxBulkSignatureSheet(mailboxes: store.accounts.filter { ids.contains($0.id) }) {
+                    await reload()
+                    store.exitSelection()
+                }
+            }
+            .sheet(isPresented: $showStartWarmup) {
+                MailboxWarmupStartSheet(accounts: bulkAccounts) { remaining in
+                    await reload()
+                    store.keepSelected(remaining)
+                } refresh: {
+                    await reload(.refresh)
+                    return store.currentRead
+                }
+            }
+            .sheet(isPresented: $showBulkPhoto) {
+                MailboxBulkPhotoSheet(
+                    accounts: bulkAccounts,
+                    partnerManaged: Set(store.partnerRows.filter { $0.value.managed == true }.map(\.key))
+                ) { remaining in
+                    await reload()
+                    store.keepSelected(remaining)
+                }
+            }
+            .sheet(item: $reconnecting) { account in
+                MailboxReconnectSheet(account: account) { updated in
+                    // Only the reconnected mailbox's own row is shown; the reload settles anything else.
+                    if MailboxIdentity(id: account.id, owner: store.owner)?.confirms(updated) == true { store.replace(updated) }
+                    Task { await reload() }
+                }
+            }
+    }
+
+    private var withConfirmations: some View {
+        withBulkSheets
+            .confirmationDialog(
+                "Stop warmup on \(bulkIDs.count) mailbox\(bulkIDs.count == 1 ? "" : "es")?",
+                isPresented: $confirmBulkStop,
+                titleVisibility: .visible
+            ) {
+                Button("Stop warmup", role: .destructive) { openBulkRun(.stop) }
+            } message: {
+                Text(MailboxWarmupCopy.stopConsent + " A mailbox Warmbly Cloud warms is stopped from Warmbly Cloud instead, so it's listed as refused.")
+            }
+            .confirmationDialog(
+                "Resume warmup on \(bulkIDs.count) mailbox\(bulkIDs.count == 1 ? "" : "es")?",
+                isPresented: $confirmBulkResume,
+                titleVisibility: .visible
+            ) {
+                Button("Resume warmup") { openBulkRun(.resume) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                // Resuming a mailbox that is off starts it, which also turns on receiving.
+                Text(MailboxWarmupCopy.startConsent(fromOff: bulkAccounts.contains { !store.warmup($0).isCloud && $0.isWarmupOff })
+                    + " A mailbox Warmbly Cloud warms resumes in Warmbly Cloud.")
+            }
+            .confirmationDialog(
+                pendingWarmup.map { "\($0.verb == "start" ? "Start" : "Resume") warmup on \($0.account.email)?" } ?? "",
+                isPresented: Binding(get: { pendingWarmup != nil }, set: { if !$0 { pendingWarmup = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingWarmup
+            ) { pending in
+                Button(pending.verb == "start" ? "Start warmup" : "Resume warmup") {
+                    rowWarmup(pending.account, pending.verb, reviewed: pending.state, tapped: pending.owner)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { pending in
+                Text(MailboxWarmupCopy.startConsent(fromOff: pending.state == .off))
+            }
+            .confirmationDialog(
+                "Switch off \(bulkIDs.count) mailbox\(bulkIDs.count == 1 ? "" : "es")?",
+                isPresented: $confirmBulkOff,
+                titleVisibility: .visible
+            ) {
+                Button("Switch off", role: .destructive) { openBulkRun(.switchOff) }
+            } message: {
+                Text("Campaign sending, warmup and sync stop until they are switched back on. Nothing is deleted.")
+            }
+            .confirmationDialog(
+                "Switch off \(pendingOff?.email ?? "this mailbox")?",
+                isPresented: Binding(get: { pendingOff != nil }, set: { if !$0 { pendingOff = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingOff
+            ) { account in
+                Button("Switch off", role: .destructive) {
+                    rowStatus(account, on: false)
+                }
+            } message: { _ in
+                Text("Campaign sending, warmup and sync stop until you switch it back on. Nothing is deleted.")
+            }
+            .alert("Warmbly", isPresented: Binding(
+                get: { store.actionNotice != nil },
+                set: { if !$0 { store.actionNotice = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(store.actionNotice ?? "")
+            }
+    }
+
+    private var withConnectAndTags: some View {
+        withConfirmations
+            .sensoryFeedback(.selection, trigger: scope)
+            .sensoryFeedback(.impact(weight: .light), trigger: sidebarOpen)
+            .sensoryFeedback(.impact(weight: .medium), trigger: store.isSelecting)
+            .sensoryFeedback(.impact(weight: .light), trigger: tagApplyPulse)
+            #if DEBUG
+            // Scripted runs open the connect flow (WARMBLY_DEBUG_CONNECT) to see it.
+            .onAppear {
+                if ProcessInfo.processInfo.environment["WARMBLY_DEBUG_CONNECT"] != nil { showConnect = true }
+            }
+            #endif
+            .fullScreenCover(isPresented: $showConnect) {
+                MailboxConnectFlow(onClose: { showConnect = false }, onConnected: { account in
+                    store.insert(account)
+                }, onImported: {
+                    Task { await reload() }
+                })
+            }
+            .sheet(isPresented: $showManageTags, onDismiss: { Task { await env.session.refreshUser() } }) {
+                // A sheet is its own presentation, so this stack is not nested in the browser's.
+                NavigationStack {
+                    WorkspaceGroups(title: "Mailbox tags", noun: "tag", key: "tags", editable: canManageTags)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") { showManageTags = false } }
+                        }
+                }
+            }
+            .onChange(of: canManageTags) { _, allowed in
+                if !allowed { showManageTags = false }
+            }
+            // A deleted tag's filter clears once no selection rests on it, so the list never sits empty on it.
+            .onChange(of: env.realtime.pulse(for: .me)) { Task { await env.session.refreshUser() } }
+            .onChange(of: liveTagIDs) { _, _ in dropRemovedTagFilter() }
+            .onChange(of: store.isSelecting) { _, _ in dropRemovedTagFilter() }
+    }
+
+    private var withRemoval: some View {
+        withConnectAndTags
+            .sheet(item: $bulkTagMode) { mode in
+                MailboxTagPickerSheet(
+                    title: mode == .add ? "Add tags" : "Remove tags",
+                    confirmLabel: mode == .add ? "Add" : "Remove",
+                    requiresSelection: true
+                ) { tagIDs in
+                    await applyBulkTags(mode, tagIDs: tagIDs)
+                }
+            }
+            .confirmationDialog(
+                "Remove \(pendingRemove?.email ?? "this mailbox")?",
+                isPresented: Binding(
+                    get: { pendingRemove != nil },
+                    set: { if !$0 { pendingRemove = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingRemove
+            ) { account in
+                Button("Remove account", role: .destructive) {
+                    guard let kind = pendingRemoveKind else { return }
+                    action.run({
+                        try await store.deleteAccount(env.api, id: account.id, reviewed: kind)
+                        closeIfRemoved([account.id])
+                    }, in: org)
+                }
+            } message: { account in
+                Text(MailboxCloudLink.disconnectText(pendingRemoveKind ?? .local, email: account.email)
+                     + (pendingRemoveKind == .local ? " Switch it off instead if you only want it to stop." : ""))
+            }
+            .confirmationDialog(
+                "Remove \(removalPlan?.kinds.count ?? 0) mailbox\(removalPlan?.kinds.count == 1 ? "" : "es")?",
+                isPresented: $confirmBulkRemove,
+                titleVisibility: .visible,
+                presenting: removalPlan
+            ) { plan in
+                if !plan.kinds.isEmpty {
+                    Button("Remove \(plan.kinds.count)", role: .destructive) {
+                        let ids = Set(plan.kinds.keys)
+                        runBulk { _ in try await store.bulkRemove(env.api, reviewed: plan) } after: { closeIfRemoved(ids) }
+                    }
+                }
+                Button("Cancel", role: .cancel) { removalPlan = nil }
+            } message: { plan in
+                Text(removalMessage(plan))
+            }
+            .alert(
+                "Something went wrong",
+                isPresented: Binding(
+                    get: { store.actionError != nil },
+                    set: { if !$0 { store.actionError = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(store.actionError ?? "")
+            }
     }
 
     // MARK: Main pane

@@ -140,6 +140,32 @@ struct AutomationBuilder: View {
     }
 
     var body: some View {
+        syncConfirmations
+            .workspaceAction(action)
+            .presenceResource(draft.id.map { "automation:\($0)" }, action: canEdit ? "editing" : "viewing")
+            .task {
+                let session = env.session
+                draft.bind(owner: session.workspaceOwner) {
+                    session.canAct(.manageSettings) ? session.workspaceOwner : nil
+                }
+                if canEdit { draft.loadLocal() }
+                await loadConnections()
+            }
+            .onChange(of: env.realtime.pulse(for: .automations)) { pulseChanged() }
+            .onChange(of: env.session.currentOrgID) { leaveScope() }
+            .onChange(of: env.session.workspaceOwner) { if env.session.workspaceOwner == nil { leaveScope() } }
+            .onChange(of: canEdit) { if !canEdit { layoutTask?.cancel(); draft.forgetRecovered() } }
+            .onDisappear { layoutTask?.cancel() }
+            .onChange(of: graph) {
+                trace = [:]
+                // Undo, redo or a teammate's version can remove what was selected or being linked.
+                if let selection, graph.node(selection) == nil { self.selection = nil }
+                if let connecting, graph.node(connecting.source) == nil { self.connecting = nil }
+            }
+    }
+
+    // Keep each modifier chain short enough for Swift to type-check independently.
+    private var layout: some View {
         content
             .navigationTitle(draft.current.name.isEmpty ? (draft.isNew ? "New automation" : "Automation") : draft.current.name)
             .navigationBarTitleDisplayMode(.inline)
@@ -148,10 +174,18 @@ struct AutomationBuilder: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) { banners }
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+    }
+
+    private var presented: some View {
+        layout
             .inspector(isPresented: Binding(get: { regular && inspector && selection != nil }, set: { if !$0 { inspector = false } })) {
                 if let selection { StepInspector(graph: graph, id: selection, trigger: trigger, canEdit: canEdit, perform: perform) }
             }
             .sheet(item: $sheet) { item in sheetContent(item) }
+    }
+
+    private var editConfirmations: some View {
+        presented
             .confirmationDialog(removalTitle, isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
                                 titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
@@ -178,6 +212,10 @@ struct AutomationBuilder: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { Text(enableMessage) }
+    }
+
+    private var syncConfirmations: some View {
+        editConfirmations
             .confirmationDialog("A teammate saved this automation", isPresented: $conflict, titleVisibility: .visible) {
                 Button("Load their version", role: .destructive) {
                     if let remote = draft.remote { draft.reseed(remote) }
@@ -196,34 +234,16 @@ struct AutomationBuilder: View {
                     ? "A teammate saved this automation after these changes were made. Restoring shows your copy; saving it will ask before replacing their version."
                     : "They replace what the editor shows now. Undo brings the current version back.")
             }
-            .workspaceAction(action)
-            .presenceResource(draft.id.map { "automation:\($0)" }, action: canEdit ? "editing" : "viewing")
-            .task {
-                let session = env.session
-                draft.bind(owner: session.workspaceOwner) {
-                    session.canAct(.manageSettings) ? session.workspaceOwner : nil
-                }
-                if canEdit { draft.loadLocal() }
-                await loadConnections()
-            }
-            .onChange(of: env.realtime.pulse(for: .automations)) {
-                let owner = env.session.workspaceOwner
-                Task {
-                    guard let owner else { return }
-                    let updated = await WorkspaceContext.$owner.withValue(owner) { await draft.refresh(env.api) }
-                    if updated, draft.remote == nil { flash("Updated by a teammate.") }
-                }
-            }
-            .onChange(of: env.session.currentOrgID) { leaveScope() }
-            .onChange(of: env.session.workspaceOwner) { if env.session.workspaceOwner == nil { leaveScope() } }
-            .onChange(of: canEdit) { if !canEdit { layoutTask?.cancel(); draft.forgetRecovered() } }
-            .onDisappear { layoutTask?.cancel() }
-            .onChange(of: graph) {
-                trace = [:]
-                // Undo, redo or a teammate's version can remove what was selected or being linked.
-                if let selection, graph.node(selection) == nil { self.selection = nil }
-                if let connecting, graph.node(connecting.source) == nil { self.connecting = nil }
-            }
+    }
+
+    /// Captures the owner before the task so a workspace switch cannot retarget the refresh.
+    private func pulseChanged() {
+        let owner = env.session.workspaceOwner
+        Task {
+            guard let owner else { return }
+            let updated: Bool = await WorkspaceContext.$owner.withValue(owner) { await draft.refresh(env.api) }
+            if updated, draft.remote == nil { flash("Updated by a teammate.") }
+        }
     }
 
     // MARK: Layout

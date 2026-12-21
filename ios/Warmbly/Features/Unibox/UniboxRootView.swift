@@ -83,6 +83,10 @@ struct UniboxRootView: View {
     private var canReadDrafts: Bool { !env.session.restricted && env.session.can(.accessUnibox) }
 
     var body: some View {
+        withComposeSheets
+    }
+
+    private var listShell: some View {
         ListDetailShell(
             path: $path,
             openItem: $openRoute,
@@ -107,189 +111,213 @@ struct UniboxRootView: View {
             destination(route)
                 .environment(\.threadReplyRequest, replyRequest)
         }
-        .environment(\.uniboxThreadFiled, { key, folder in threadFiled(key, folder) })
-        .environment(\.uniboxThreadSeen, { key, unread, scope in
-            Task { await store.applyThreadSeen(key, unread: unread, scope: scope, api: env.api, badges: env.badges) }
-        })
-        .task(id: env.session.shellIdentity) {
-            let scope = await UniboxActionScope.current(env)
-            if scope != actionScope {
-                // Nothing chosen, shown or offered in the last workspace carries into this one.
-                actionScope = scope
-                selectedIDs.removeAll()
-                filingUndo = nil
-                fileRequest = nil
-                snoozeTarget = nil
-                bulkReport = nil
-                labelTarget = nil
-                bulkLabelTarget = nil
-                undoSend = nil
-                showSocial = false
-            }
-            store.bind(scope)
-            // A send cancelled while another workspace was open reopens here, where it was written.
-            if let scope, composeItem == nil, let draft = ComposeUndoSend.takeRecovery(for: scope) {
-                composeItem = ComposeSheetItem(id: UUID().uuidString, draft: draft)
-            }
-            store.includeSentStats = env.session.can(.viewAnalytics)
-            store.readsComposeDrafts = canReadDrafts
-            store.socialEligible = canReadDrafts
-            store.readsSocialStatus = canReadDrafts && env.session.can(.manageEmails)
-            if !canReadDrafts { showSocial = false }
-            store.knownLabels = drawerLabels
-            Task { await rail.load(env.api, scope: scope) }
-            await store.load(env.api, badges: env.badges)
-        }
-        .task(id: store.query) {
-            guard store.hasLoaded else { return }
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
-            withAnimation(.snappy) { selectedIDs.removeAll() }
-            await store.load(env.api, badges: env.badges)
-        }
-        .onChange(of: store.scope) {
-            withAnimation(.snappy) { selectedIDs.removeAll() }
-            filingUndo = nil
-            store.knownLabels = drawerLabels
-            Task { await store.load(env.api, badges: env.badges) }
-        }
-        .onChange(of: store.oldestFirst) {
-            Task { await store.load(env.api, badges: env.badges) }
-        }
-        .onChange(of: env.realtime.pulse(for: .unibox)) {
-            Task {
-                await store.load(env.api, badges: env.badges)
-                // A bulk label change works on the conversations it captured; the selection waits for it.
-                guard bulkLabelTarget == nil else { return }
-                // A selected conversation that left the list cannot be acted on from here, and the member is told.
-                let present = Set(store.messages.map(\.threadKey))
-                let gone = selectedIDs.subtracting(present).count
-                selectedIDs.formIntersection(present)
-                if gone > 0 {
-                    showToast(gone == 1 ? "A selected conversation left this view, so it's no longer selected."
-                        : "\(gone) selected conversations left this view, so they're no longer selected.")
-                }
-            }
-        }
-        .alert("Couldn't finish", isPresented: Binding(
-            get: { store.actionError != nil },
-            set: { if !$0 { store.actionError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(store.actionError ?? "")
-        }
-        .alert("Partly done", isPresented: Binding(
-            get: { bulkReport != nil },
-            set: { if !$0 { bulkReport = nil } }
-        ), presenting: bulkReport) { report in
-            if let retry = report.retry {
-                Button("Retry the rest") { Task { await retry() } }
-            }
-            Button("OK", role: .cancel) {}
-        } message: { report in
-            Text(report.message)
-        }
-        .confirmationDialog(
-            fileRequest.map { "\($0.folder.verb) \($0.keys.count == 1 ? "this conversation" : "\($0.keys.count) conversations")?" } ?? "",
-            isPresented: Binding(get: { fileRequest != nil }, set: { if !$0 { fileRequest = nil } }),
-            titleVisibility: .visible,
-            presenting: fileRequest
-        ) { request in
-            Button(request.folder.verb, role: request.folder == .trash ? .destructive : nil) {
-                Task { await file(request.keys, to: request.folder) }
-            }
-        } message: { request in
-            Text(UniboxFilingCopy.explain(request.folder, count: request.keys.count))
-        }
-        .confirmationDialog(
-            "Snooze until…",
-            isPresented: Binding(get: { snoozeTarget != nil }, set: { if !$0 { snoozeTarget = nil } }),
-            titleVisibility: .visible,
-            presenting: snoozeTarget
-        ) { message in
-            ForEach(Array(UniboxSnoozePreset.allCases.enumerated()), id: \.offset) { _, preset in
-                Button(preset.label) { Task { await snooze([message.threadKey], until: preset.date) } }
-            }
-        } message: { _ in
-            Text("Snoozes are yours: the conversation comes back for you at that time, or sooner when a new reply arrives.")
-        }
-        #if DEBUG
-        // Scripted debug runs can open the drawer (WARMBLY_DEBUG_DRAWER=1).
-        .onAppear {
-            if ProcessInfo.processInfo.environment["WARMBLY_DEBUG_DRAWER"] != nil { openSidebar() }
-        }
-        // WARMBLY_DEBUG_THREAD=1 opens the newest conversation once the list loads.
-        .onChange(of: store.messages.first?.id) {
-            guard path.isEmpty, openRoute == nil, ProcessInfo.processInfo.environment["WARMBLY_DEBUG_THREAD"] != nil,
-                  let first = store.messages.first else { return }
-            open(.thread(threadValue(first), reply: false))
-        }
-        #endif
-        .sensoryFeedback(.impact(weight: .light), trigger: sidebarOpen)
-        .sensoryFeedback(.selection, trigger: selectedIDs.count)
-        .sensoryFeedback(.selection, trigger: store.scope)
-        .sensoryFeedback(.success, trigger: toastPulse)
-        .sheet(item: $labelTarget) { target in
-            UniboxLabelPicker(mode: .standalone(
-                threadKey: target.threadKey,
-                scope: target.scope,
-                initial: target.initial,
-                onConfirmed: { labels in
-                    store.updateLocalLabels(threadKey: target.threadKey, labels: labels, scope: target.scope)
-                }
-            ))
-        }
-        .sheet(item: $bulkLabelTarget) { target in
-            UniboxLabelPicker(mode: .bulk(
-                target,
-                onConfirmed: { key, labels in
-                    store.updateLocalLabels(threadKey: key, labels: labels, scope: target.scope)
-                },
-                onFinished: { run in bulkLabelsFinished(run) }
-            ))
-        }
-        .sheet(item: $composeItem, onDismiss: composeClosed) { item in
-            ComposeView(draft: item.draft) { response, payload in
-                switch response.sendMode {
-                case "smart": showToast("Queued for smart send")
-                case "scheduled": showToast("Scheduled")
-                default:
-                    // Instant sends get a short server-side undo window; ComposeView reports only sends in the workspace on screen.
-                    if let taskID = response.taskID, let scheduledAt = response.scheduledAt, let actionScope,
-                       actionScope.owner == env.session.workspaceOwner {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                            undoSend = ComposeUndoSend(taskID: taskID, scheduledAt: scheduledAt, payload: payload, scope: actionScope)
-                        }
-                    } else {
-                        showToast(response.auto == true ? "Sent from \(response.accountEmail ?? "best mailbox")" : "Sent")
-                    }
-                }
-            }
-            // A conversation opened from the draft's history reports back to this list, in its own scope only.
-            .environment(\.uniboxThreadFiled, { key, folder in
-                guard actionScope?.owner == env.session.workspaceOwner else { return }
-                threadFiled(key, folder)
-            })
+    }
+
+    private var withScopeLoad: some View {
+        listShell
+            .environment(\.uniboxThreadFiled, { key, folder in threadFiled(key, folder) })
             .environment(\.uniboxThreadSeen, { key, unread, scope in
                 Task { await store.applyThreadSeen(key, unread: unread, scope: scope, api: env.api, badges: env.badges) }
             })
-        }
-        .sheet(isPresented: $showSocial, onDismiss: socialClosed) {
-            NavigationStack {
-                SocialInbox()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showSocial = false }
+            .task(id: env.session.shellIdentity) {
+                let scope = await UniboxActionScope.current(env)
+                if scope != actionScope {
+                    // Nothing chosen, shown or offered in the last workspace carries into this one.
+                    actionScope = scope
+                    selectedIDs.removeAll()
+                    filingUndo = nil
+                    fileRequest = nil
+                    snoozeTarget = nil
+                    bulkReport = nil
+                    labelTarget = nil
+                    bulkLabelTarget = nil
+                    undoSend = nil
+                    showSocial = false
+                }
+                store.bind(scope)
+                // A send cancelled while another workspace was open reopens here, where it was written.
+                if let scope, composeItem == nil, let draft = ComposeUndoSend.takeRecovery(for: scope) {
+                    composeItem = ComposeSheetItem(id: UUID().uuidString, draft: draft)
+                }
+                store.includeSentStats = env.session.can(.viewAnalytics)
+                store.readsComposeDrafts = canReadDrafts
+                store.socialEligible = canReadDrafts
+                store.readsSocialStatus = canReadDrafts && env.session.can(.manageEmails)
+                if !canReadDrafts { showSocial = false }
+                store.knownLabels = drawerLabels
+                Task { await rail.load(env.api, scope: scope) }
+                await store.load(env.api, badges: env.badges)
+            }
+    }
+
+    private var withListEffects: some View {
+        withScopeLoad
+            .task(id: store.query) {
+                guard store.hasLoaded else { return }
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                withAnimation(.snappy) { selectedIDs.removeAll() }
+                await store.load(env.api, badges: env.badges)
+            }
+            .onChange(of: store.scope) {
+                withAnimation(.snappy) { selectedIDs.removeAll() }
+                filingUndo = nil
+                store.knownLabels = drawerLabels
+                Task { await store.load(env.api, badges: env.badges) }
+            }
+            .onChange(of: store.oldestFirst) {
+                Task { await store.load(env.api, badges: env.badges) }
+            }
+            .onChange(of: env.realtime.pulse(for: .unibox)) {
+                Task {
+                    await store.load(env.api, badges: env.badges)
+                    // A bulk label change works on the conversations it captured; the selection waits for it.
+                    guard bulkLabelTarget == nil else { return }
+                    // A selected conversation that left the list cannot be acted on from here, and the member is told.
+                    let present = Set(store.messages.map(\.threadKey))
+                    let gone = selectedIDs.subtracting(present).count
+                    selectedIDs.formIntersection(present)
+                    if gone > 0 {
+                        showToast(gone == 1 ? "A selected conversation left this view, so it's no longer selected."
+                            : "\(gone) selected conversations left this view, so they're no longer selected.")
+                    }
+                }
+            }
+    }
+
+    private var withPrompts: some View {
+        withListEffects
+            .alert("Couldn't finish", isPresented: Binding(
+                get: { store.actionError != nil },
+                set: { if !$0 { store.actionError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(store.actionError ?? "")
+            }
+            .alert("Partly done", isPresented: Binding(
+                get: { bulkReport != nil },
+                set: { if !$0 { bulkReport = nil } }
+            ), presenting: bulkReport) { report in
+                if let retry = report.retry {
+                    Button("Retry the rest") { Task { await retry() } }
+                }
+                Button("OK", role: .cancel) {}
+            } message: { report in
+                Text(report.message)
+            }
+            .confirmationDialog(
+                fileRequest.map { "\($0.folder.verb) \($0.keys.count == 1 ? "this conversation" : "\($0.keys.count) conversations")?" } ?? "",
+                isPresented: Binding(get: { fileRequest != nil }, set: { if !$0 { fileRequest = nil } }),
+                titleVisibility: .visible,
+                presenting: fileRequest
+            ) { request in
+                Button(request.folder.verb, role: request.folder == .trash ? .destructive : nil) {
+                    Task { await file(request.keys, to: request.folder) }
+                }
+            } message: { request in
+                Text(UniboxFilingCopy.explain(request.folder, count: request.keys.count))
+            }
+            .confirmationDialog(
+                "Snooze until…",
+                isPresented: Binding(get: { snoozeTarget != nil }, set: { if !$0 { snoozeTarget = nil } }),
+                titleVisibility: .visible,
+                presenting: snoozeTarget
+            ) { message in
+                ForEach(Array(UniboxSnoozePreset.allCases.enumerated()), id: \.offset) { _, preset in
+                    Button(preset.label) { Task { await snooze([message.threadKey], until: preset.date) } }
+                }
+            } message: { _ in
+                Text("Snoozes are yours: the conversation comes back for you at that time, or sooner when a new reply arrives.")
+            }
+    }
+
+    private var withFeedback: some View {
+        withPrompts
+            #if DEBUG
+            // Scripted debug runs can open the drawer (WARMBLY_DEBUG_DRAWER=1).
+            .onAppear {
+                if ProcessInfo.processInfo.environment["WARMBLY_DEBUG_DRAWER"] != nil { openSidebar() }
+            }
+            // WARMBLY_DEBUG_THREAD=1 opens the newest conversation once the list loads.
+            .onChange(of: store.messages.first?.id) {
+                guard path.isEmpty, openRoute == nil, ProcessInfo.processInfo.environment["WARMBLY_DEBUG_THREAD"] != nil,
+                      let first = store.messages.first else { return }
+                open(.thread(threadValue(first), reply: false))
+            }
+            #endif
+            .sensoryFeedback(.impact(weight: .light), trigger: sidebarOpen)
+            .sensoryFeedback(.selection, trigger: selectedIDs.count)
+            .sensoryFeedback(.selection, trigger: store.scope)
+            .sensoryFeedback(.success, trigger: toastPulse)
+    }
+
+    private var withLabelSheets: some View {
+        withFeedback
+            .sheet(item: $labelTarget) { target in
+                UniboxLabelPicker(mode: .standalone(
+                    threadKey: target.threadKey,
+                    scope: target.scope,
+                    initial: target.initial,
+                    onConfirmed: { labels in
+                        store.updateLocalLabels(threadKey: target.threadKey, labels: labels, scope: target.scope)
+                    }
+                ))
+            }
+            .sheet(item: $bulkLabelTarget) { target in
+                UniboxLabelPicker(mode: .bulk(
+                    target,
+                    onConfirmed: { key, labels in
+                        store.updateLocalLabels(threadKey: key, labels: labels, scope: target.scope)
+                    },
+                    onFinished: { run in bulkLabelsFinished(run) }
+                ))
+            }
+    }
+
+    private var withComposeSheets: some View {
+        withLabelSheets
+            .sheet(item: $composeItem, onDismiss: composeClosed) { item in
+                ComposeView(draft: item.draft) { response, payload in
+                    switch response.sendMode {
+                    case "smart": showToast("Queued for smart send")
+                    case "scheduled": showToast("Scheduled")
+                    default:
+                        // Instant sends get a short server-side undo window; ComposeView reports only sends in the workspace on screen.
+                        if let taskID = response.taskID, let scheduledAt = response.scheduledAt, let actionScope,
+                           actionScope.owner == env.session.workspaceOwner {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                undoSend = ComposeUndoSend(taskID: taskID, scheduledAt: scheduledAt, payload: payload, scope: actionScope)
+                            }
+                        } else {
+                            showToast(response.auto == true ? "Sent from \(response.accountEmail ?? "best mailbox")" : "Sent")
                         }
                     }
+                }
+                // A conversation opened from the draft's history reports back to this list, in its own scope only.
+                .environment(\.uniboxThreadFiled, { key, folder in
+                    guard actionScope?.owner == env.session.workspaceOwner else { return }
+                    threadFiled(key, folder)
+                })
+                .environment(\.uniboxThreadSeen, { key, unread, scope in
+                    Task { await store.applyThreadSeen(key, unread: unread, scope: scope, api: env.api, badges: env.badges) }
+                })
             }
-            .presentationSizing(.page)
-        }
-        .onChange(of: canReadDrafts) {
-            // Access lost while it was open: nothing social stays on screen.
-            if !canReadDrafts { showSocial = false }
-        }
+            .sheet(isPresented: $showSocial, onDismiss: socialClosed) {
+                NavigationStack {
+                    SocialInbox()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showSocial = false }
+                            }
+                        }
+                }
+                .presentationSizing(.page)
+            }
+            .onChange(of: canReadDrafts) {
+                // Access lost while it was open: nothing social stays on screen.
+                if !canReadDrafts { showSocial = false }
+            }
     }
 
     /// Back from a compose window: counts and drafts are read again; the list keeps its order and selection.

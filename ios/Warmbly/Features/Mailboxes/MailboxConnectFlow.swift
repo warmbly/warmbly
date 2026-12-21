@@ -199,6 +199,10 @@ struct MailboxConnectFlow: View {
     private static let push = Animation.spring(response: 0.5, dampingFraction: 0.86)
 
     var body: some View {
+        withReviewDialogs
+    }
+
+    private var backdrop: some View {
         ZStack(alignment: .top) {
             WTheme.canvas
                 .ignoresSafeArea()
@@ -206,126 +210,142 @@ struct MailboxConnectFlow: View {
                 .onTapGesture { focused = nil }
             sheet
         }
-        .task {
-            #if DEBUG
-            if applyDebugLaunch() { return }
-            #endif
-            await loadSources()
-        }
-        .task(id: "\(job?.id ?? "")#\(pollAttempt)") { await pollJob() }
-        .task(id: fileOwnerKey) { _ = await bindFileDraft() }
-        // A confirmation shown for one member or workspace never sends for another.
-        .onChange(of: currentOwner) { _, _ in
-            confirmingGrantConnect = false
-            confirmingVendorImport = false
-            confirmingFileImport = false
-            confirmingUnknownRetry = false
-            sourceReview = nil
-            fileReview = nil
-            if let jobScope, jobScope.owner != currentOwner { dropForeignJob() }
-        }
-        .onChange(of: sourceScopeKey) { _, _ in
-            // Only a different member, workspace or server, or lost access, leaves the page; any change re-reads the lists.
-            let held = sourcesScope
-            sourceScopeChanged(leave: held?.userID != env.session.user?.id || held?.orgID != env.session.currentOrgID
-                || held?.origin != APIClient.originKey() || !env.session.canAct(.manageEmails))
-        }
-        .onDisappear { fileDraft.discard() }
-        .sheet(isPresented: $editingColumns) {
-            MailboxImportColumnsSheet(draft: fileDraft) { fileDraft.applyMapping($0) }
-        }
-        .sheet(isPresented: $showSendingDomains) {
-            NavigationStack {
-                SendingDomainsView()
+    }
+
+    private var withLoadEffects: some View {
+        backdrop
+            .task {
+                #if DEBUG
+                if applyDebugLaunch() { return }
+                #endif
+                await loadSources()
+            }
+            .task(id: "\(job?.id ?? "")#\(pollAttempt)") { await pollJob() }
+            .task(id: fileOwnerKey) { _ = await bindFileDraft() }
+            // A confirmation shown for one member or workspace never sends for another.
+            .onChange(of: currentOwner) { _, _ in
+                confirmingGrantConnect = false
+                confirmingVendorImport = false
+                confirmingFileImport = false
+                confirmingUnknownRetry = false
+                sourceReview = nil
+                fileReview = nil
+                if let jobScope, jobScope.owner != currentOwner { dropForeignJob() }
+            }
+            .onChange(of: sourceScopeKey) { _, _ in
+                // Only a different member, workspace or server, or lost access, leaves the page; any change re-reads the lists.
+                let held = sourcesScope
+                sourceScopeChanged(leave: held?.userID != env.session.user?.id || held?.orgID != env.session.currentOrgID
+                    || held?.origin != APIClient.originKey() || !env.session.canAct(.manageEmails))
+            }
+            .onDisappear { fileDraft.discard() }
+    }
+
+    private var withImportSheets: some View {
+        withLoadEffects
+            .sheet(isPresented: $editingColumns) {
+                MailboxImportColumnsSheet(draft: fileDraft) { fileDraft.applyMapping($0) }
+            }
+            .sheet(isPresented: $showSendingDomains) {
+                NavigationStack {
+                    SendingDomainsView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Close") { showSendingDomains = false } }
+                        }
+                }
+            }
+            .sheet(isPresented: $showImports) {
+                NavigationStack {
+                    MailboxImportsView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Close") { showImports = false } }
+                        }
+                }
+            }
+            .confirmationDialog("\(fileImportLabel)?", isPresented: $confirmingFileImport, titleVisibility: .visible, presenting: fileReview) { review in
+                Button(fileImportLabel) { Task { await startFileImport(review) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { review in
+                Text(review.summary)
+            }
+            .confirmationDialog("Start the import again?", isPresented: $confirmingUnknownRetry, titleVisibility: .visible) {
+                Button("Open Imports") { showImports = true }
+                Button("Start a second import", role: .destructive) {
+                    fileDraft.acknowledgeUnknown()
+                    // Only the import last reviewed, and only while the list on screen still makes exactly it.
+                    if let review = fileReview {
+                        Task { await startFileImport(review) }
+                    } else {
+                        Task { await reviewFileImport() }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The last start got no answer, so it may already be running. A second import connects nothing twice, but it updates every mailbox the first one connected.")
+            }
+    }
+
+    private var withLinkSheets: some View {
+        withImportSheets
+            .sheet(isPresented: $showReauth) {
+                ReauthSheet { Task { await sendGrantConnect() } }
+            }
+            .sheet(isPresented: $settingUpGrant) {
+                NavigationStack {
+                    MailboxGrantSetupView(provider: grantProvider, config: grantConfig) { created in
+                        withAnimation(.snappy) {
+                            grants = [created] + (grants ?? []).filter { $0.id != created.id }
+                        }
+                    }
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Close") { showSendingDomains = false } }
-                    }
-            }
-        }
-        .sheet(isPresented: $showImports) {
-            NavigationStack {
-                MailboxImportsView()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Close") { showImports = false } }
-                    }
-            }
-        }
-        .confirmationDialog("\(fileImportLabel)?", isPresented: $confirmingFileImport, titleVisibility: .visible, presenting: fileReview) { review in
-            Button(fileImportLabel) { Task { await startFileImport(review) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { review in
-            Text(review.summary)
-        }
-        .confirmationDialog("Start the import again?", isPresented: $confirmingUnknownRetry, titleVisibility: .visible) {
-            Button("Open Imports") { showImports = true }
-            Button("Start a second import", role: .destructive) {
-                fileDraft.acknowledgeUnknown()
-                // Only the import last reviewed, and only while the list on screen still makes exactly it.
-                if let review = fileReview {
-                    Task { await startFileImport(review) }
-                } else {
-                    Task { await reviewFileImport() }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The last start got no answer, so it may already be running. A second import connects nothing twice, but it updates every mailbox the first one connected.")
-        }
-        .sheet(isPresented: $showReauth) {
-            ReauthSheet { Task { await sendGrantConnect() } }
-        }
-        .sheet(isPresented: $settingUpGrant) {
-            NavigationStack {
-                MailboxGrantSetupView(provider: grantProvider, config: grantConfig) { created in
-                    withAnimation(.snappy) {
-                        grants = [created] + (grants ?? []).filter { $0.id != created.id }
+                        ToolbarItem(placement: .cancellationAction) { Button("Close") { settingUpGrant = false } }
                     }
                 }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { settingUpGrant = false } }
+            }
+            .sheet(item: $confirmingLink) { entry in
+                let relinking = linkRelinking
+                GraphKitLinkConfirmSheet(vendor: entry.label, autoAdd: $linkAutoAdd, current: relinking?.autoAdd, relink: relinking != nil) {
+                    confirmingLink = nil
+                    // The choice, the account it was shown against and that account's setting travel with the approval from here on.
+                    let chosen = linkAutoAdd
+                    Task { await linkVendor(autoAdd: chosen, current: relinking?.autoAdd, relinking: relinking) }
                 }
             }
-        }
-        .sheet(item: $confirmingLink) { entry in
-            let relinking = linkRelinking
-            GraphKitLinkConfirmSheet(vendor: entry.label, autoAdd: $linkAutoAdd, current: relinking?.autoAdd, relink: relinking != nil) {
-                confirmingLink = nil
-                // The choice, the account it was shown against and that account's setting travel with the approval from here on.
-                let chosen = linkAutoAdd
-                Task { await linkVendor(autoAdd: chosen, current: relinking?.autoAdd, relinking: relinking) }
+            .alert("Did you approve Warmbly on GraphKit?", isPresented: Binding(get: { unconfirmedLink != nil }, set: { if !$0 { unconfirmedLink = nil } }),
+                   presenting: unconfirmedLink) { pending in
+                Button("I approved it") {
+                    unconfirmedLink = nil
+                    Task { await finishLink(pending.link, pending.approval) }
+                }
+                Button("Not yet", role: .cancel) { unconfirmedLink = nil }
+            } message: { _ in
+                Text("This server can't hand the answer back to the app. If GraphKit showed that the workspace is linked, Warmbly checks with GraphKit and adds it. Nothing is added otherwise.")
             }
-        }
-        .alert("Did you approve Warmbly on GraphKit?", isPresented: Binding(get: { unconfirmedLink != nil }, set: { if !$0 { unconfirmedLink = nil } }),
-               presenting: unconfirmedLink) { pending in
-            Button("I approved it") {
-                unconfirmedLink = nil
-                Task { await finishLink(pending.link, pending.approval) }
+    }
+
+    private var withReviewDialogs: some View {
+        withLinkSheets
+            .confirmationDialog("Connect \(mailboxes(sourceReview?.request.count ?? 0))?", isPresented: $confirmingGrantConnect,
+                                titleVisibility: .visible, presenting: sourceReview) { review in
+                Button("Connect") { Task { await submitReviewed(review) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { review in
+                Text(review.summary)
             }
-            Button("Not yet", role: .cancel) { unconfirmedLink = nil }
-        } message: { _ in
-            Text("This server can't hand the answer back to the app. If GraphKit showed that the workspace is linked, Warmbly checks with GraphKit and adds it. Nothing is added otherwise.")
-        }
-        .confirmationDialog("Connect \(mailboxes(sourceReview?.request.count ?? 0))?", isPresented: $confirmingGrantConnect,
-                            titleVisibility: .visible, presenting: sourceReview) { review in
-            Button("Connect") { Task { await submitReviewed(review) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { review in
-            Text(review.summary)
-        }
-        .confirmationDialog("Import \(mailboxes(sourceReview?.request.count ?? 0))?", isPresented: $confirmingVendorImport,
-                            titleVisibility: .visible, presenting: sourceReview) { review in
-            Button("Import") { Task { await submitReviewed(review) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { review in
-            Text(review.summary)
-        }
-        .fileImporter(isPresented: $pickingFile, allowedContentTypes: Self.importTypes) { result in
-            readFile(result)
-        }
-        .sensoryFeedback(.impact(weight: .light), trigger: page)
-        .sensoryFeedback(.selection, trigger: chosen) { _, new in new != nil }
-        .sensoryFeedback(.selection, trigger: picked)
-        .sensoryFeedback(.error, trigger: errorPulse)
+            .confirmationDialog("Import \(mailboxes(sourceReview?.request.count ?? 0))?", isPresented: $confirmingVendorImport,
+                                titleVisibility: .visible, presenting: sourceReview) { review in
+                Button("Import") { Task { await submitReviewed(review) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { review in
+                Text(review.summary)
+            }
+            .fileImporter(isPresented: $pickingFile, allowedContentTypes: Self.importTypes) { result in
+                readFile(result)
+            }
+            .sensoryFeedback(.impact(weight: .light), trigger: page)
+            .sensoryFeedback(.selection, trigger: chosen) { _, new in new != nil }
+            .sensoryFeedback(.selection, trigger: picked)
+            .sensoryFeedback(.error, trigger: errorPulse)
     }
 
     // MARK: - Paths
