@@ -53,7 +53,11 @@ import { BottleneckNote, FinishSooner, MailboxMix, SenderList, WarmupNote } from
 import { estimateHeadline, paceLabel, rampStart } from "./estimateText";
 import { htmlToPlain } from "@/components/app/campaigns/sequences/emailPreview";
 import RampUpChoice from "@/components/app/campaigns/RampUpChoice";
+import SenderAllocationFields from "../SenderAllocationFields";
+import { allocationLabel } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import { rampUpMode, rampUpSummary } from "@/components/app/campaigns/rampUp";
+
+const projectionNote = "Timing assumes active campaigns keep sharing these mailboxes. The launch check shows today’s impact.";
 
 export type EstimateState = {
     data: CampaignEstimateResult | undefined;
@@ -582,6 +586,11 @@ export function ScheduleStep({
                 </div>
 
                 <div>
+                    <SectionLabel>Shared senders</SectionLabel>
+                    <SenderAllocationFields value={draft.allocation} onChange={(allocation) => patch({ allocation })} />
+                </div>
+
+                <div>
                     <SectionLabel right={<span className="text-[11px] text-slate-500">{rampUpSummary(draft.rampUp)}</span>}>
                         Ramp-up
                     </SectionLabel>
@@ -758,6 +767,12 @@ export function ReviewStep({
                 : "…",
             warn: !!e && (e.mailboxes === 0 || e.held > 0),
         },
+        {
+            key: "schedule",
+            icon: GaugeIcon,
+            title: "Shared senders",
+            value: allocationLabel(draft.allocation) + " · Due follow-ups first",
+        },
     ];
 
     if (leadRules) rows[0].value += ` · ${leadRules}`;
@@ -790,6 +805,7 @@ export function ReviewStep({
                                     <PaceChip e={e} />
                                 </div>
                                 <p className="text-[12px] text-slate-500 mt-0.5 leading-relaxed">{headline.detail}</p>
+                                <p className="mt-1 text-[11.5px] leading-relaxed text-slate-500">{projectionNote}</p>
                             </div>
                             {estimate.loading && <Loader2Icon className="w-3.5 h-3.5 animate-spin text-slate-300 shrink-0 mt-1" />}
                         </div>
@@ -901,6 +917,7 @@ export function LaunchPlanRail({
                         <BottleneckNote e={e} limit={draft.dailyLimit} />
                         <FinishSooner e={e} tz={tz} />
                         <WarmupNote e={e} />
+                        <p className="text-[11.5px] leading-relaxed text-slate-500">{projectionNote}</p>
                     </>
                 )}
             </div>

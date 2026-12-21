@@ -2292,6 +2292,9 @@ func main() {
 			Replies: advancedService, Campaigns: campaignService, CampaignLogs: campaignLogRepository,
 		})
 		storeService.WireSocial(socialServiceForHandler)
+		if aware, ok := campaignService.(campaign.SocialDemandAware); ok {
+			aware.WireSocialDemand(socialServiceForHandler.RefreshDemand)
+		}
 		aitools.RegisterGraphKitWorkspaceTools(aiToolRegistry, graphKitWorkspaceService)
 		// Social steps in campaigns: queued by the task handler, scheduled without a mailbox when a campaign has none.
 		if aware, ok := tasksService.(tasks.SocialAware); ok {
