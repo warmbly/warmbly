@@ -143,7 +143,7 @@ private struct WarmupArmPlacementView: View {
             LabeledContent("Inbox", value: line(counts?.inbox, of: reported))
             LabeledContent("Tabs", value: line(counts?.tabs, of: reported))
             LabeledContent("Spam", value: line(counts?.spam, of: reported))
-            LabeledContent("Moved out of spam", value: line(counts?.rescued, of: reported))
+            LabeledContent("Confirmed rescues", value: line(counts?.rescued, of: reported))
         }
     }
 

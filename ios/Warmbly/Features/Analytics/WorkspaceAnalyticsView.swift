@@ -847,11 +847,11 @@ struct WarmupPlacementView: View {
             if summary.int("custom") > 0 { ClientReportMetric("Other folders", summary.int("custom")) }
             if summary.int("unconfirmed") > 0 { ClientReportMetric("Not seen 24h after sending", summary.int("unconfirmed")) }
             if summary.int("rescued") > 0 {
-                LabeledContent("Moved out of spam") {
+                LabeledContent("Spam rescues") {
                     Text("\(summary.int("rescue_confirmed")) of \(summary.int("rescued")) confirmed").monospacedDigit()
                 }
                 if summary.int("rescue_failed") + summary.int("rescue_missing") + summary.int("rescue_unreported") > 0 {
-                    Text("\(summary.int("rescue_failed")) refused · \(summary.int("rescue_missing")) gone · \(summary.int("rescue_unreported")) not reported yet")
+                    Text("\(summary.int("rescue_failed")) failed · \(summary.int("rescue_missing")) gone · \(summary.int("rescue_unreported")) not reported yet")
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
