@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -43,7 +44,9 @@ type TwentyRepository interface {
 	UpsertTwentyStageRow(ctx context.Context, row *models.TwentyCutoverStageRow) error
 	ListTwentyStageRows(ctx context.Context, orgID, runID uuid.UUID, objectKind string, limit int) ([]models.TwentyCutoverStageRow, error)
 	UpsertTwentyRelationLink(ctx context.Context, link *models.TwentyRelationLink) error
+	UpsertTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, link *models.TwentyRelationLink) error
 	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
+	ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
 }
 
@@ -490,11 +493,26 @@ func (r *crmProviderRepository) ListTwentyStageRows(ctx context.Context, orgID, 
 	return out, rows.Err()
 }
 
+type twentyExecer interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
 func (r *crmProviderRepository) UpsertTwentyRelationLink(ctx context.Context, link *models.TwentyRelationLink) error {
+	return r.upsertTwentyRelationLink(ctx, r.db, link)
+}
+
+func (r *crmProviderRepository) UpsertTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, link *models.TwentyRelationLink) error {
+	if tx == nil {
+		return r.upsertTwentyRelationLink(ctx, r.db, link)
+	}
+	return r.upsertTwentyRelationLink(ctx, tx, link)
+}
+
+func (r *crmProviderRepository) upsertTwentyRelationLink(ctx context.Context, exec twentyExecer, link *models.TwentyRelationLink) error {
 	if link == nil || link.OrganizationID == uuid.Nil || link.Generation <= 0 || link.ParentRemoteID == uuid.Nil || link.TargetRemoteID == uuid.Nil || link.EdgeRemoteID == uuid.Nil {
 		return errors.New("invalid Twenty relation link")
 	}
-	_, err := r.db.Exec(ctx, `
+	_, err := exec.Exec(ctx, `
 		INSERT INTO twenty_relation_links
 			(organization_id, generation, kind, parent_remote_id, target_kind, target_remote_id, edge_remote_id, owned, archived_at, version_digest)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -512,10 +530,21 @@ func (r *crmProviderRepository) UpsertTwentyRelationLink(ctx context.Context, li
 }
 
 func (r *crmProviderRepository) ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error {
+	return r.archiveTwentyRelationLink(ctx, r.db, orgID, generation, kind, edgeRemoteID)
+}
+
+func (r *crmProviderRepository) ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error {
+	if tx == nil {
+		return r.archiveTwentyRelationLink(ctx, r.db, orgID, generation, kind, edgeRemoteID)
+	}
+	return r.archiveTwentyRelationLink(ctx, tx, orgID, generation, kind, edgeRemoteID)
+}
+
+func (r *crmProviderRepository) archiveTwentyRelationLink(ctx context.Context, exec twentyExecer, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error {
 	if orgID == uuid.Nil || generation <= 0 || edgeRemoteID == uuid.Nil {
 		return errors.New("invalid Twenty relation archive scope")
 	}
-	_, err := r.db.Exec(ctx, `
+	_, err := exec.Exec(ctx, `
 		UPDATE twenty_relation_links SET archived_at = NOW(), updated_at = NOW()
 		WHERE organization_id = $1 AND generation = $2 AND kind = $3 AND edge_remote_id = $4 AND archived_at IS NULL`,
 		orgID, generation, kind, edgeRemoteID)
