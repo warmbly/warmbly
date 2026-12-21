@@ -71,6 +71,11 @@ struct ContactsRootView: View {
     private var drawerCategories: [ContactCategory] { categoryStore.categories }
 
     var body: some View {
+        withSelectionEffects
+    }
+
+    // Keep each modifier chain short enough for Swift to type-check independently.
+    private var shell: some View {
         ListDetailShell(
             path: $path,
             openItem: $openContact,
@@ -96,184 +101,216 @@ struct ContactsRootView: View {
         } detail: { contact in
             detail(contact)
         }
-        .fullScreenCover(isPresented: $showCreate) {
-            ContactAddFlow(store: store, categoryStore: categoryStore) { created in
-                if let first = created.first { open(first) }
+    }
+
+    private var withCreationSheets: some View {
+        shell
+            .fullScreenCover(isPresented: $showCreate) {
+                ContactAddFlow(store: store, categoryStore: categoryStore) { created in
+                    if let first = created.first { open(first) }
+                }
             }
-        }
-        .sheet(isPresented: $showFilters) {
-            ContactFiltersSheet(
-                categories: categoryStore.categories,
-                initial: store.filters,
-                customFieldKeys: store.customFieldKeys,
-                options: criteriaOptions
-            ) { store.applyFilters($0, campaignsAllowed: canPickCampaigns) }
-            .presentationDetents([.large])
-            .task {
-                await criteriaOptions.load(env.api, org: env.session.currentOrgID, segments: true, campaigns: canPickCampaigns)
+            .sheet(isPresented: $showFilters) {
+                ContactFiltersSheet(
+                    categories: categoryStore.categories,
+                    initial: store.filters,
+                    customFieldKeys: store.customFieldKeys,
+                    options: criteriaOptions
+                ) { store.applyFilters($0, campaignsAllowed: canPickCampaigns) }
+                .presentationDetents([.large])
+                .task {
+                    await criteriaOptions.load(env.api, org: env.session.currentOrgID, segments: true, campaigns: canPickCampaigns)
+                }
             }
-        }
-        .onChange(of: canPickCampaigns) { _, allowed in
-            // A member who lost the campaigns role keeps no campaign criteria they can no longer read.
-            if !allowed { store.applyFilters(store.filters, campaignsAllowed: false) }
-        }
-        .sheet(item: $bulkEditTarget) { target in
-            ContactBulkEditSheet(
-                ids: target.selection.contacts,
-                categories: categoryStore.categories,
-                campaigns: canPickCampaigns ? store.campaignOptions : [],
-                loadCampaigns: { if canPickCampaigns { await store.loadCampaignOptions(env.api) } },
-                selection: target.allMatching ? target.selection : nil,
-                count: target.count,
-                onApplied: {
-                    // The sheet sent its own keyed request; the selection is cleared only after it succeeded.
+            .onChange(of: canPickCampaigns) { _, allowed in
+                // A member who lost the campaigns role keeps no campaign criteria they can no longer read.
+                if !allowed { store.applyFilters(store.filters, campaignsAllowed: false) }
+            }
+    }
+
+    private var withEditSheets: some View {
+        withCreationSheets
+            .sheet(item: $bulkEditTarget) { target in
+                ContactBulkEditSheet(
+                    ids: target.selection.contacts,
+                    categories: categoryStore.categories,
+                    campaigns: canPickCampaigns ? store.campaignOptions : [],
+                    loadCampaigns: { if canPickCampaigns { await store.loadCampaignOptions(env.api) } },
+                    selection: target.allMatching ? target.selection : nil,
+                    count: target.count,
+                    onApplied: {
+                        // The sheet sent its own keyed request; the selection is cleared only after it succeeded.
+                        guard env.session.workspaceOwner == target.owner else { return }
+                        store.exitSelection()
+                        await store.load(env.api)
+                    }
+                )
+            }
+            .sheet(item: $editing) { contact in
+                ContactBulkEditSheet(
+                    ids: [contact.id],
+                    categories: categoryStore.categories,
+                    campaigns: canPickCampaigns ? store.campaignOptions : [],
+                    loadCampaigns: { if canPickCampaigns { await store.loadCampaignOptions(env.api) } },
+                    count: 1,
+                    onApplied: { await store.load(env.api) }
+                )
+            }
+            .sheet(item: $researchTarget) { target in
+                ContactBatchResearchSheet(target: target) {
                     guard env.session.workspaceOwner == target.owner else { return }
                     store.exitSelection()
-                    await store.load(env.api)
                 }
-            )
-        }
-        .sheet(item: $editing) { contact in
-            ContactBulkEditSheet(
-                ids: [contact.id],
-                categories: categoryStore.categories,
-                campaigns: canPickCampaigns ? store.campaignOptions : [],
-                loadCampaigns: { if canPickCampaigns { await store.loadCampaignOptions(env.api) } },
-                count: 1,
-                onApplied: { await store.load(env.api) }
-            )
-        }
-        .sheet(item: $researchTarget) { target in
-            ContactBatchResearchSheet(target: target) {
-                guard env.session.workspaceOwner == target.owner else { return }
-                store.exitSelection()
             }
-        }
-        .confirmationDialog(
-            "Delete \(pendingDelete?.displayName ?? "contact")?",
-            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { contact in
-            Button("Delete contact", role: .destructive) {
-                Task {
-                    do {
-                        try await store.delete(env.api, id: contact.id)
-                        closeDeleted([contact.id])
-                    } catch {
-                        actionError = error.localizedDescription
+    }
+
+    private var withSingleConfirmations: some View {
+        withEditSheets
+            .confirmationDialog(
+                "Delete \(pendingDelete?.displayName ?? "contact")?",
+                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingDelete
+            ) { contact in
+                Button("Delete contact", role: .destructive) {
+                    Task {
+                        do {
+                            try await store.delete(env.api, id: contact.id)
+                            closeDeleted([contact.id])
+                        } catch {
+                            actionError = error.localizedDescription
+                        }
                     }
                 }
+            } message: { _ in
+                Text("This removes them from your workspace and every campaign. This can't be undone.")
             }
-        } message: { _ in
-            Text("This removes them from your workspace and every campaign. This can't be undone.")
-        }
-        .confirmationDialog(
-            "Mark \(pendingResubscribe?.displayName ?? "contact") as subscribed?",
-            isPresented: Binding(get: { pendingResubscribe != nil }, set: { if !$0 { pendingResubscribe = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingResubscribe
-        ) { contact in
-            Button("Mark subscribed") { setSubscription(contact, to: true) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Campaigns may email them again. If their address is on the suppression list it stays suppressed and is still skipped.")
-        }
-        .alert("Couldn't update contact", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(actionError ?? "")
-        }
-        .confirmationDialog(
-            pendingBulk.map(bulkTitle) ?? "",
-            isPresented: Binding(get: { pendingBulk != nil }, set: { if !$0 { pendingBulk = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingBulk
-        ) { pending in
-            Button(bulkButton(pending), role: pending.kind == .delete ? .destructive : nil) {
-                if pending.kind == .delete { Task { await runBulk(pending) } } else { submitSubscription(pending) }
+            .confirmationDialog(
+                "Mark \(pendingResubscribe?.displayName ?? "contact") as subscribed?",
+                isPresented: Binding(get: { pendingResubscribe != nil }, set: { if !$0 { pendingResubscribe = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingResubscribe
+            ) { contact in
+                Button("Mark subscribed") { setSubscription(contact, to: true) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Campaigns may email them again. If their address is on the suppression list it stays suppressed and is still skipped.")
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { pending in
-            Text(bulkMessage(pending))
-        }
-        .alert("Warmbly", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(notice ?? "") }
-        .sheet(item: $selectionSheet) { item in
-            ContactSelectionActionSheet(item: item) { accepted in
-                // Ends the selection only after the reviewed request was accepted, in the workspace it was made in.
-                guard env.session.workspaceOwner == item.grant.target.owner else { return }
-                if accepted, store.selectionMode { store.exitSelection() }
+            .alert("Couldn't update contact", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(actionError ?? "")
+            }
+    }
+
+    private var withBulkConfirmation: some View {
+        withSingleConfirmations
+            .confirmationDialog(
+                pendingBulk.map(bulkTitle) ?? "",
+                isPresented: Binding(get: { pendingBulk != nil }, set: { if !$0 { pendingBulk = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingBulk
+            ) { (pending: PendingBulk) in
+                Button(bulkButton(pending), role: pending.kind == .delete ? ButtonRole.destructive : nil) {
+                    if pending.kind == .delete { Task { await runBulk(pending) } } else { submitSubscription(pending) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { (pending: PendingBulk) in
+                Text(bulkMessage(pending))
+            }
+            .alert("Warmbly", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(notice ?? "") }
+    }
+
+    private var withOtherSheets: some View {
+        withBulkConfirmation
+            .sheet(item: $selectionSheet) { item in
+                ContactSelectionActionSheet(item: item) { accepted in
+                    // Ends the selection only after the reviewed request was accepted, in the workspace it was made in.
+                    guard env.session.workspaceOwner == item.grant.target.owner else { return }
+                    if accepted, store.selectionMode { store.exitSelection() }
+                    await store.load(env.api)
+                }
+            }
+            .sheet(item: $tool) { tool in
+                toolSheet(tool)
+            }
+            .sheet(item: $exportGrant) { ContactExportSheet(grant: $0) }
+    }
+
+    private var withLoadEffects: some View {
+        withOtherSheets
+            .task(id: store.query) {
+                // First run loads immediately; subsequent runs debounce typing.
+                if store.hasLoaded {
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
+                guard !Task.isCancelled else { return }
                 await store.load(env.api)
             }
-        }
-        .sheet(item: $tool) { tool in
-            toolSheet(tool)
-        }
-        .sheet(item: $exportGrant) { ContactExportSheet(grant: $0) }
-        .task(id: store.query) {
-            // First run loads immediately; subsequent runs debounce typing.
-            if store.hasLoaded {
-                try? await Task.sleep(for: .milliseconds(350))
+            .task { await categoryStore.load(env.api) }
+            .task { await subscription.capture(env.session) }
+            .onChange(of: env.session.shellIdentity) {
+                pendingBulk = nil
+                rescopeSubscription()
             }
-            guard !Task.isCancelled else { return }
-            await store.load(env.api)
-        }
-        .task { await categoryStore.load(env.api) }
-        .task { await subscription.capture(env.session) }
-        .onChange(of: env.session.shellIdentity) {
-            pendingBulk = nil
-            rescopeSubscription()
-        }
-        .task(id: env.session.currentOrgID) {
-            let org = env.session.currentOrgID
-            if let shown = viewOrg, shown != org {
-                // Nothing chosen in the last workspace (scope, filters, selection, layout) applies here.
-                closeDeleted(Set(store.contacts.map(\.id)))
-                store.resetForWorkspace()
-                criteriaOptions = ContactCriteriaOptions()
-                await store.load(env.api)
-                await categoryStore.load(env.api)
+    }
+
+    private var withWorkspaceEffects: some View {
+        withLoadEffects
+            .task(id: env.session.currentOrgID) {
+                let org = env.session.currentOrgID
+                if let shown = viewOrg, shown != org {
+                    // Nothing chosen in the last workspace (scope, filters, selection, layout) applies here.
+                    closeDeleted(Set(store.contacts.map(\.id)))
+                    store.resetForWorkspace()
+                    criteriaOptions = ContactCriteriaOptions()
+                    await store.load(env.api)
+                    await categoryStore.load(env.api)
+                }
+                viewOrg = org
+                await store.loadView(env.api)
             }
-            viewOrg = org
-            await store.loadView(env.api)
-        }
-        .onChange(of: env.session.workspaceOwner) {
-            // A confirmation asked in one workspace or account never runs in another.
-            pendingBulk = nil
-            rescopeSubscription()
-            bulkEditTarget = nil
-            researchTarget = nil
-            selectionSheet = nil
-        }
-        .onChange(of: store.selectionMode) { _, selecting in
-            if selecting, canEnrich, store.apolloConnections.isEmpty { Task { await store.loadApolloConnections(env.api) } }
-        }
-        .onChange(of: store.scope) {
-            store.exitSelection()
-            Task { await store.load(env.api) }
-        }
-        .onChange(of: store.query) {
-            // "Every match" means the search it was chosen under; a new search starts over.
-            if store.allMatching { store.exitSelection() }
-        }
-        .onChange(of: store.filters) { old, new in
-            store.exitSelection()
-            Task { await store.load(env.api) }
-            if old.wireSort != new.wireSort {
-                Task { await store.saveSort(env.api) }
+            .onChange(of: env.session.workspaceOwner) {
+                // A confirmation asked in one workspace or account never runs in another.
+                pendingBulk = nil
+                rescopeSubscription()
+                bulkEditTarget = nil
+                researchTarget = nil
+                selectionSheet = nil
             }
-        }
-        .onChange(of: pulseKey) {
-            Task { await store.load(env.api) }
-        }
-        .onChange(of: env.realtime.pulse(for: .me)) {
-            Task { await categoryStore.load(env.api) }
-        }
-        .sensoryFeedback(.impact(weight: .light), trigger: sidebarOpen)
-        .sensoryFeedback(.selection, trigger: store.scope)
-        .sensoryFeedback(.impact(weight: .medium), trigger: store.selectionMode)
+    }
+
+    private var withSelectionEffects: some View {
+        withWorkspaceEffects
+            .onChange(of: store.selectionMode) { _, selecting in
+                if selecting, canEnrich, store.apolloConnections.isEmpty { Task { await store.loadApolloConnections(env.api) } }
+            }
+            .onChange(of: store.scope) {
+                store.exitSelection()
+                Task { await store.load(env.api) }
+            }
+            .onChange(of: store.query) {
+                // "Every match" means the search it was chosen under; a new search starts over.
+                if store.allMatching { store.exitSelection() }
+            }
+            .onChange(of: store.filters) { old, new in
+                store.exitSelection()
+                Task { await store.load(env.api) }
+                if old.wireSort != new.wireSort {
+                    Task { await store.saveSort(env.api) }
+                }
+            }
+            .onChange(of: pulseKey) {
+                Task { await store.load(env.api) }
+            }
+            .onChange(of: env.realtime.pulse(for: .me)) {
+                Task { await categoryStore.load(env.api) }
+            }
+            .sensoryFeedback(.impact(weight: .light), trigger: sidebarOpen)
+            .sensoryFeedback(.selection, trigger: store.scope)
+            .sensoryFeedback(.impact(weight: .medium), trigger: store.selectionMode)
     }
 
     // MARK: Main pane
