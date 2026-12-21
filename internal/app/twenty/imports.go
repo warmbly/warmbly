@@ -199,7 +199,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 				email:     email,
 				firstName: strings.TrimSpace(person.Name.FirstName),
 				lastName:  strings.TrimSpace(person.Name.LastName),
-				phone:     strings.TrimSpace(person.Phones.PrimaryPhoneNumber),
+				phone:     formatPersonPhone(person.Phones),
 				jobTitle:  strings.TrimSpace(person.JobTitle),
 				ownerID:   ownerID,
 			})

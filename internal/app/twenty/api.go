@@ -97,12 +97,12 @@ func (p *Person) UnmarshalJSON(data []byte) error {
 // fields stay nested so the request is valid on both cloud and self-hosted REST.
 // ID is supplied only for a durable create reservation.
 type PersonCreate struct {
-	ID        *uuid.UUID   `json:"id,omitempty"`
-	Name      PersonName   `json:"name,omitempty"`
-	Emails    PersonEmails `json:"emails,omitempty"`
-	Phones    PersonPhones `json:"phones,omitempty"`
-	CompanyID *uuid.UUID   `json:"companyId,omitempty"`
-	JobTitle  string       `json:"jobTitle,omitempty"`
+	ID        *uuid.UUID    `json:"id,omitempty"`
+	Name      PersonName    `json:"name,omitempty"`
+	Emails    PersonEmails  `json:"emails,omitempty"`
+	Phones    *PersonPhones `json:"phones,omitempty"`
+	CompanyID *uuid.UUID    `json:"companyId,omitempty"`
+	JobTitle  string        `json:"jobTitle,omitempty"`
 }
 
 type PersonUpdate struct {

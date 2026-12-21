@@ -293,7 +293,7 @@ func personProperties(person Person) map[string]string {
 		"primary_email": NormalizeEmail(person.Emails.PrimaryEmail),
 		"first_name":    person.Name.FirstName,
 		"last_name":     person.Name.LastName,
-		"phone":         person.Phones.PrimaryPhoneNumber,
+		"phone":         formatPersonPhone(person.Phones),
 		"job_title":     person.JobTitle,
 	}
 }

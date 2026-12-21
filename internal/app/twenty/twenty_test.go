@@ -879,3 +879,142 @@ func TestSettingsRowCapsCacheSize(t *testing.T) {
 		t.Fatalf("expected s.settings len <= %d, got %d", maxCachedSettings, n)
 	}
 }
+
+func TestParseAndFormatPersonPhones(t *testing.T) {
+	cases := []struct {
+		raw     string
+		wantOK  bool
+		want    PersonPhones
+		wantFmt string
+	}{
+		{
+			raw:     "+1 (202) 555-0101",
+			wantOK:  true,
+			want:    PersonPhones{PrimaryPhoneNumber: "2025550101", PrimaryPhoneCountryCode: "US", PrimaryPhoneCallingCode: "+1"},
+			wantFmt: "+12025550101",
+		},
+		{
+			raw:     "+44 20 7946 0958",
+			wantOK:  true,
+			want:    PersonPhones{PrimaryPhoneNumber: "2079460958", PrimaryPhoneCountryCode: "GB", PrimaryPhoneCallingCode: "+44"},
+			wantFmt: "+442079460958",
+		},
+		{
+			raw:     "(202) 555-0199",
+			wantOK:  true,
+			want:    PersonPhones{PrimaryPhoneNumber: "2025550199", PrimaryPhoneCountryCode: "US", PrimaryPhoneCallingCode: "+1"},
+			wantFmt: "+12025550199",
+		},
+		{raw: "ext 123", wantOK: false},
+		{raw: "", wantOK: false},
+		{raw: "123", wantOK: false},
+	}
+	for _, tc := range cases {
+		got, ok := parsePersonPhones(tc.raw)
+		if ok != tc.wantOK {
+			t.Fatalf("parsePersonPhones(%q) ok = %v, want %v (got %+v)", tc.raw, ok, tc.wantOK, got)
+		}
+		if !ok {
+			continue
+		}
+		if got.PrimaryPhoneNumber != tc.want.PrimaryPhoneNumber || got.PrimaryPhoneCountryCode != tc.want.PrimaryPhoneCountryCode || got.PrimaryPhoneCallingCode != tc.want.PrimaryPhoneCallingCode {
+			t.Fatalf("parsePersonPhones(%q) = %+v, want %+v", tc.raw, got, tc.want)
+		}
+		if fmtStr := formatPersonPhone(got); fmtStr != tc.wantFmt {
+			t.Fatalf("formatPersonPhone(%+v) = %q, want %q", got, fmtStr, tc.wantFmt)
+		}
+	}
+}
+
+func TestPersonPatchPhoneNormalization(t *testing.T) {
+	samePhone := "+1 202-555-0101"
+	remote := Person{
+		Name:   PersonName{FirstName: "Ada"},
+		Phones: PersonPhones{PrimaryPhoneNumber: "2025550101", PrimaryPhoneCountryCode: "US", PrimaryPhoneCallingCode: "+1"},
+	}
+	if patch := personPatch(ContactProjection{Phone: &samePhone}, remote); patch != nil {
+		t.Fatalf("expected no-op patch for equivalent phone, got %+v", patch)
+	}
+
+	changedPhone := "+44 20 7946 0958"
+	remoteWithAdd := remote
+	remoteWithAdd.Phones.AdditionalPhones = []PersonPhone{{Number: "2025550199", CountryCode: "US", CallingCode: "+1"}}
+	patch := personPatch(ContactProjection{Phone: &changedPhone}, remoteWithAdd)
+	if patch == nil || patch.Phones == nil {
+		t.Fatalf("expected phone patch, got %+v", patch)
+	}
+	if patch.Phones.PrimaryPhoneNumber != "2079460958" || patch.Phones.PrimaryPhoneCountryCode != "GB" || patch.Phones.PrimaryPhoneCallingCode != "+44" {
+		t.Fatalf("unexpected patched phones: %+v", patch.Phones)
+	}
+	if len(patch.Phones.AdditionalPhones) != 1 || patch.Phones.AdditionalPhones[0].Number != "2025550199" {
+		t.Fatalf("expected AdditionalPhones preserved, got %+v", patch.Phones.AdditionalPhones)
+	}
+}
+
+func TestUpsertPersonPhoneValidationHTTP(t *testing.T) {
+	var createdPayloads []map[string]any
+	client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/rest/people"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"people":[]},"pageInfo":{"hasNextPage":false}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/rest/people":
+			raw, _ := io.ReadAll(r.Body)
+			var body map[string]any
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatalf("unmarshal create body: %v", err)
+			}
+			if phones, ok := body["phones"].(map[string]any); ok {
+				cc, _ := phones["primaryPhoneCountryCode"].(string)
+				call, _ := phones["primaryPhoneCallingCode"].(string)
+				if cc == "" || call == "" {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"messages":["primaryPhoneCountryCode must be valid"]}`))
+					return
+				}
+			}
+			createdPayloads = append(createdPayloads, body)
+			id, _ := body["id"].(string)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"data":{"createPerson":{"id":"` + id + `"}}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	orgID := uuid.New()
+
+	// Valid phone populates composite and succeeds with 201.
+	validPhone := "+1 (202) 555-0101"
+	res, err := (&PeopleService{Operations: &peopleTestStore{}}).UpsertPerson(
+		context.Background(),
+		orgID,
+		activeTarget(orgID),
+		client,
+		ContactProjection{LocalID: uuid.New(), PrimaryEmail: "valid@example.test", Phone: &validPhone},
+		1,
+	)
+	if err != nil || res.Action != "created" {
+		t.Fatalf("valid phone UpsertPerson failed: res=%+v err=%v", res, err)
+	}
+
+	// Unparseable phone is omitted cleanly so CreatePerson still succeeds.
+	invalidPhone := "ext 102"
+	res, err = (&PeopleService{Operations: &peopleTestStore{}}).UpsertPerson(
+		context.Background(),
+		orgID,
+		activeTarget(orgID),
+		client,
+		ContactProjection{LocalID: uuid.New(), PrimaryEmail: "invalid@example.test", Phone: &invalidPhone},
+		1,
+	)
+	if err != nil || res.Action != "created" {
+		t.Fatalf("invalid phone UpsertPerson failed: res=%+v err=%v", res, err)
+	}
+	if len(createdPayloads) != 2 {
+		t.Fatalf("expected 2 created payloads, got %d", len(createdPayloads))
+	}
+	if _, hasPhones := createdPayloads[1]["phones"]; hasPhones {
+		t.Fatalf("expected invalid phone to omit phones field, got %+v", createdPayloads[1]["phones"])
+	}
+}

@@ -787,7 +787,7 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 				case "lastname", "name.lastname", "last_name":
 					val, present = strings.TrimSpace(person.Name.LastName), true
 				case "primaryphonenumber", "phones.primaryphonenumber", "phone":
-					val, present = strings.TrimSpace(person.Phones.PrimaryPhoneNumber), true
+					val, present = formatPersonPhone(person.Phones), true
 				case "jobtitle", "job_title":
 					val, present = strings.TrimSpace(person.JobTitle), true
 				default:
@@ -874,7 +874,7 @@ func syncMappedContactFields(ctx context.Context, tx pgx.Tx, crmRepo repository.
 		case "lastname", "name.lastname", "last_name":
 			val, present = strings.TrimSpace(person.Name.LastName), true
 		case "primaryphonenumber", "phones.primaryphonenumber", "phone":
-			val, present = strings.TrimSpace(person.Phones.PrimaryPhoneNumber), true
+			val, present = formatPersonPhone(person.Phones), true
 		case "jobtitle", "job_title":
 			val, present = strings.TrimSpace(person.JobTitle), true
 		default:

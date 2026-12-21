@@ -529,7 +529,9 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 		input.Name = PersonName{FirstName: valueOrEmpty(contact.FirstName), LastName: valueOrEmpty(contact.LastName)}
 	}
 	if contact.Phone != nil {
-		input.Phones = PersonPhones{PrimaryPhoneNumber: strings.TrimSpace(*contact.Phone)}
+		if phones, ok := parsePersonPhones(*contact.Phone); ok {
+			input.Phones = &phones
+		}
 	}
 	if contact.JobTitle != nil {
 		input.JobTitle = strings.TrimSpace(*contact.JobTitle)
@@ -609,11 +611,15 @@ func personPatch(contact ContactProjection, remote Person) *PersonUpdate {
 		patch.Name = &name
 		changed = true
 	}
-	if contact.Phone != nil && strings.TrimSpace(*contact.Phone) != remote.Phones.PrimaryPhoneNumber {
-		phones := remote.Phones
-		phones.PrimaryPhoneNumber = strings.TrimSpace(*contact.Phone)
-		patch.Phones = &phones
-		changed = true
+	if contact.Phone != nil {
+		if parsed, ok := parsePersonPhones(*contact.Phone); ok && !samePersonPhones(parsed, remote.Phones) {
+			phones := remote.Phones
+			phones.PrimaryPhoneNumber = parsed.PrimaryPhoneNumber
+			phones.PrimaryPhoneCountryCode = parsed.PrimaryPhoneCountryCode
+			phones.PrimaryPhoneCallingCode = parsed.PrimaryPhoneCallingCode
+			patch.Phones = &phones
+			changed = true
+		}
 	}
 	if contact.JobTitle != nil && strings.TrimSpace(*contact.JobTitle) != remote.JobTitle {
 		job := strings.TrimSpace(*contact.JobTitle)
