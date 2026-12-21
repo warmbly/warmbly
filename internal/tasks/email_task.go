@@ -322,9 +322,11 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 	var references []string
 	var threadID string
 	var content warmupContent
+	var candidate *repository.WarmupReplyCandidate
 
 	if shouldReply {
-		candidate, replyErr := lineage.ExactWarmupParent(ctx, taskID)
+		var replyErr error
+		candidate, replyErr = lineage.ExactWarmupParent(ctx, taskID)
 		if replyErr != nil {
 			return errx.InternalError()
 		}
@@ -356,7 +358,12 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 	if err := lintDiagnosticContent(subject, emailBody, shouldReply, *account); err != nil {
 		return s.closeWarmupThread(ctx, taskID, account.ID)
 	}
-	if err := lineage.SaveWarmupLineage(ctx, taskID, repository.WarmupLineage{Subject: subject, References: references, ScenarioVersion: content.scenarioVersion, RenderingVersion: content.renderingVersion, MaxTurns: content.maxTurns}); err != nil {
+	// A reply quotes the history it answers, as a mail client does; replies are text only.
+	var quote string
+	if shouldReply && content.bodyHTML == "" {
+		quote = s.warmupQuote(ctx, lineage, taskID, candidate, *account)
+	}
+	if err := lineage.SaveWarmupLineage(ctx, taskID, repository.WarmupLineage{Subject: subject, References: references, ScenarioVersion: content.scenarioVersion, RenderingVersion: content.renderingVersion, MaxTurns: content.maxTurns, QuotedParent: quote != ""}); err != nil {
 		return errx.InternalError()
 	}
 
@@ -367,6 +374,9 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 			return errx.InternalError()
 		}
 		emailBody, content.bodyHTML = models.AppendWarmupFilterTag(emailBody, content.bodyHTML, tag)
+	}
+	if quote != "" {
+		emailBody = strings.TrimRight(emailBody, " \t\r\n") + "\n\n" + quote
 	}
 
 	// Lineage keeps the thread's subject; what goes out reads as a reply.

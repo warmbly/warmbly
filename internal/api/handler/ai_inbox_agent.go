@@ -121,6 +121,12 @@ func (h *Handler) ApproveAgentDraft(c *gin.Context) {
 	if mailhdr.ValidMessageID(draft.InReplyTo) {
 		sendReq.InReplyTo = []string{draft.InReplyTo}
 	}
+	// Quote the answered message only for a caller who could read it in the unibox; otherwise the reply goes alone.
+	if draft.SourceMessageID != nil && h.UniboxService != nil && h.hasAccess(c, models.PermAccessUnibox, models.APIPermReadUnibox) == nil {
+		if src, complete, qerr := h.UniboxService.ReplyQuoteSource(c.Request.Context(), *orgID, *draft.SourceMessageID); qerr == nil && complete && mailboxAllowed(c, src.EmailID) == nil {
+			sendReq.Quote = src
+		}
+	}
 
 	resp, xerr := h.EmailSendService.SendEmail(c.Request.Context(), userID, *orgID, draft.EmailAccountID, sendReq)
 	if xerr != nil {

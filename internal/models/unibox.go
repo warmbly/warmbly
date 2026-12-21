@@ -62,8 +62,10 @@ type ForwardedMessage struct {
 	From     []string
 	To       []string
 	CC       []string
-	Subject  string
-	Date     time.Time
+	// BCC is the original's Bcc where the mailbox recorded it (its Sent copy); never shown in a forward.
+	BCC     []string
+	Subject string
+	Date    time.Time
 	// BodyHTML is the stored HTML, unsanitized; empty when the message has none.
 	BodyHTML string
 	// BodyPlain is the preview snippet when the full body is not stored.

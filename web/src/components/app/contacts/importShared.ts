@@ -116,7 +116,8 @@ const CUSTOM_KEY_RE = /^[A-Za-z0-9_]+(?:[ -]+[A-Za-z0-9_]+)*$/;
 export const CUSTOM_KEY_RULES = "Use letters, numbers, underscores, spaces or dashes.";
 
 export function normalizeCustomKey(key: string): string {
-    return key.trim().split(/\s+/).filter(Boolean).join(" ");
+    // Match Go's strings.Fields, including NEXT LINE and excluding the byte order mark.
+    return key.split(/\p{White_Space}+/u).filter(Boolean).join(" ");
 }
 
 export function isValidCustomKey(key: string): boolean {

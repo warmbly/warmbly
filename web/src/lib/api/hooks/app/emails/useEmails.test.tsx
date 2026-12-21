@@ -32,8 +32,8 @@ describe("mailbox query lifecycle", () => {
         const { result, rerender, unmount } = renderHook(() => useEmails({ query: "", tag: "" }), { wrapper });
         await waitFor(() => expect(result.current.emails.map((r) => r.id)).toEqual(["a-0", "b-0"]));
         expect(getEmails).toHaveBeenCalledTimes(2);
-        expect(getEmails).toHaveBeenNthCalledWith(1, "", null, "", 200);
-        expect(getEmails).toHaveBeenNthCalledWith(2, "", "next", "", 200);
+        expect(getEmails).toHaveBeenNthCalledWith(1, "", null, "", 200, expect.any(AbortSignal));
+        expect(getEmails).toHaveBeenNthCalledWith(2, "", "next", "", 200, expect.any(AbortSignal));
         const first = result.current.emails;
         rerender();
         expect(result.current.emails).toBe(first);

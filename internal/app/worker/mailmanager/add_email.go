@@ -72,6 +72,7 @@ func (m *MailManager) AddWMail(
 	newMail.PreservePending(old)
 	m.Emails[data.ID] = newMail
 	newMail.ExecutorID = m.ExecutorID
+	newMail.OnComplaint = m.OnComplaint
 	m.Unlock()
 
 	return nil
