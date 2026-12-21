@@ -20,19 +20,19 @@ import (
 // deleting pending local rows.
 type CRMExternal struct {
 	repo  repository.CRMProviderRepository
-	conns ConnectionReader
+	conns Connections
 	cache *cache.Cache
 }
 
-func NewCRMExternal(repo repository.CRMProviderRepository, conns ...ConnectionReader) *CRMExternal {
-	var c ConnectionReader
+func NewCRMExternal(repo repository.CRMProviderRepository, conns ...Connections) *CRMExternal {
+	var c Connections
 	if len(conns) > 0 {
 		c = conns[0]
 	}
 	return &CRMExternal{repo: repo, conns: c}
 }
 
-func NewCRMExternalWithCache(repo repository.CRMProviderRepository, conns ConnectionReader, rc *cache.Cache) *CRMExternal {
+func NewCRMExternalWithCache(repo repository.CRMProviderRepository, conns Connections, rc *cache.Cache) *CRMExternal {
 	return &CRMExternal{repo: repo, conns: conns, cache: rc}
 }
 
@@ -41,7 +41,11 @@ func (e *CRMExternal) Active(ctx context.Context, orgID uuid.UUID) bool {
 		return false
 	}
 	row, err := e.repo.GetSettings(ctx, orgID)
-	return err == nil && row != nil && row.Provider == models.CRMProviderTwenty && row.ConnectionID != nil
+	if err != nil || row == nil || row.Provider != models.CRMProviderTwenty || row.ConnectionID == nil {
+		return false
+	}
+	target, err := e.repo.GetTwentyTarget(ctx, orgID)
+	return err == nil && target != nil && target.State == models.TwentyTargetActive && target.ConnectionID != nil && *target.ConnectionID == *row.ConnectionID
 }
 
 func (e *CRMExternal) activeClient(ctx context.Context, orgID uuid.UUID) (*Client, *models.TwentyTargetBinding, *errx.Error) {
@@ -186,7 +190,7 @@ func (e *CRMExternal) runDurableCreate(ctx context.Context, orgID uuid.UUID, tar
 		res, derr := engine.DispatchUnknown(ctx, op, externalOpProvider{client: client}, buildInput(op.ID))
 		if derr != nil {
 			if isDefiniteNonCreate(derr) {
-				return uuid.Nil, providerError(derr)
+				return uuid.Nil, userError(derr)
 			}
 			return uuid.Nil, errTwentySyncPending
 		}
@@ -321,7 +325,7 @@ func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal 
 		}
 	}
 	if _, err := client.UpdateOpportunity(ctx, extID, patch); err != nil {
-		return nil, providerError(err)
+		return nil, userError(err)
 	}
 	return upd, nil
 }
@@ -340,7 +344,7 @@ func (e *CRMExternal) PushDealDelete(ctx context.Context, orgID, dealID uuid.UUI
 		return nil
 	}
 	if err := client.DeleteOpportunity(ctx, extID); err != nil {
-		return providerError(err)
+		return userError(err)
 	}
 	return nil
 }
@@ -475,7 +479,7 @@ func (e *CRMExternal) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task 
 		}
 	}
 	if _, err := client.UpdateTask(ctx, extID, patch); err != nil {
-		return providerError(err)
+		return userError(err)
 	}
 	return nil
 }
@@ -511,7 +515,7 @@ func (e *CRMExternal) PushTasksBulk(ctx context.Context, orgID uuid.UUID, ids []
 		}
 		if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 			if _, uerr := client.UpdateTask(ctx, extID, TaskUpdate{Status: &mapped}); uerr != nil {
-				return providerError(uerr)
+				return userError(uerr)
 			}
 		}
 	}
@@ -533,7 +537,7 @@ func (e *CRMExternal) PushTasksDelete(ctx context.Context, orgID uuid.UUID, ids 
 		}
 		if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 			if derr := client.DeleteTask(ctx, extID); derr != nil {
-				return providerError(derr)
+				return userError(derr)
 			}
 		}
 	}
@@ -611,7 +615,7 @@ func (e *CRMExternal) PushNoteUpdate(ctx context.Context, orgID, noteID uuid.UUI
 		return errTwentySyncPending
 	}
 	if _, err := client.UpdateNote(ctx, extID, NoteUpdate{Body: &RichTextV2{Markdown: content}}); err != nil {
-		return providerError(err)
+		return userError(err)
 	}
 	return nil
 }
@@ -627,7 +631,7 @@ func (e *CRMExternal) PushNoteDelete(ctx context.Context, orgID, noteID uuid.UUI
 	}
 	if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 		if err := client.DeleteNote(ctx, extID); err != nil {
-			return providerError(err)
+			return userError(err)
 		}
 	}
 	return nil
@@ -658,8 +662,15 @@ func (e *CRMExternal) DecoratePipelines(ctx context.Context, orgID uuid.UUID, pi
 		}
 	}
 }
-func (*CRMExternal) PipelinesManaged() *errx.Error { return errTwentyCRMDisabled }
-func (*CRMExternal) TaskTypesManaged() *errx.Error { return errTwentyCRMDisabled }
+func (*CRMExternal) PipelinesManaged() *errx.Error {
+	return errx.NewWithIdentifier(errx.Conflict, "crm_managed_externally",
+		"Pipelines are managed in Twenty. Edit them there and they update here within minutes.")
+}
+
+func (*CRMExternal) TaskTypesManaged() *errx.Error {
+	return errx.NewWithIdentifier(errx.Conflict, "crm_managed_externally",
+		"Task types are managed in Twenty while Twenty is your CRM.")
+}
 
 var _ interface {
 	Active(context.Context, uuid.UUID) bool

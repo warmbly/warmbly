@@ -132,7 +132,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 	for pageNo := 0; pageNo < 3; pageNo++ {
 		page, err := client.QueryPeople(ctx, QueryOptions{Limit: 200, After: after, ViewID: viewID})
 		if err != nil {
-			return nil, nil, providerError(err)
+			return nil, nil, userError(err)
 		}
 		for _, person := range page.Data.People {
 			if total >= maxImportRows {

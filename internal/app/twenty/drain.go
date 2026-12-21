@@ -35,8 +35,8 @@ func (e *errContinue) Error() string { return "continue" }
 type Drainer struct {
 	Repo          repository.CRMProviderRepository
 	CRM           repository.CRMRepository
-	Contacts      ContactReader
-	Connections   ConnectionReader
+	Contacts      Contacts
+	Connections   Connections
 	Realtime      Realtime
 	Cache         *cache.Cache
 	ClientFactory func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error)
@@ -137,7 +137,7 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 	case models.CRMJobPushContact, "push_person":
 		projection, err := ContactProjectionFromEvent(job.Payload)
 		if err != nil && d.Contacts != nil {
-			if cid, perr := uuid.Parse(strVal(job.Payload, "contact_id")); perr == nil && cid != uuid.Nil {
+			if cid, perr := uuid.Parse(str(job.Payload, "contact_id")); perr == nil && cid != uuid.Nil {
 				if rows, xerr := d.Contacts.GetByIDsAndOrganization(ctx, job.OrganizationID, []uuid.UUID{cid}); xerr == nil && len(rows) > 0 {
 					c := rows[0]
 					projection = ContactProjection{LocalID: c.ID, PrimaryEmail: c.Email}
@@ -166,7 +166,7 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if d.CRM == nil {
 			return nil
 		}
-		localID, err := uuid.Parse(firstNonEmpty(strVal(job.Payload, "local_id"), strVal(job.Payload, "deal_id")))
+		localID, err := uuid.Parse(firstNonEmpty(str(job.Payload, "local_id"), str(job.Payload, "deal_id")))
 		if err != nil || localID == uuid.Nil {
 			return errors.New("deal id is required")
 		}
@@ -182,7 +182,7 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if d.CRM == nil {
 			return nil
 		}
-		localID, err := uuid.Parse(firstNonEmpty(strVal(job.Payload, "local_id"), strVal(job.Payload, "task_id")))
+		localID, err := uuid.Parse(firstNonEmpty(str(job.Payload, "local_id"), str(job.Payload, "task_id")))
 		if err != nil || localID == uuid.Nil {
 			return errors.New("task id is required")
 		}
@@ -198,7 +198,7 @@ func (d *Drainer) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if d.CRM == nil {
 			return nil
 		}
-		localID, err := uuid.Parse(firstNonEmpty(strVal(job.Payload, "local_id"), strVal(job.Payload, "note_id")))
+		localID, err := uuid.Parse(firstNonEmpty(str(job.Payload, "local_id"), str(job.Payload, "note_id")))
 		if err != nil || localID == uuid.Nil {
 			return errors.New("note id is required")
 		}
@@ -224,7 +224,7 @@ func isTwentyNotFound(err error) bool {
 }
 
 func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, p map[string]any) error {
-	extID, err := uuid.Parse(strVal(p, "external_id"))
+	extID, err := uuid.Parse(str(p, "external_id"))
 	if err != nil || extID == uuid.Nil {
 		return nil
 	}
@@ -243,8 +243,8 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 	if err != nil {
 		return err
 	}
-	objType := strVal(p, "object_type")
-	evName := strVal(p, "event")
+	objType := str(p, "object_type")
+	evName := str(p, "event")
 	switch objType {
 	case "person":
 		if evName == "person.deleted" {
@@ -310,6 +310,13 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		for idx, st := range []string{"NEW", "SCREENING", "MEETING", "PROPOSAL", "CUSTOMER"} {
 			if sid, serr := d.Repo.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, st, st, "#64748b", idx, nil); serr == nil && sid != uuid.Nil {
 				stageMap[st] = sid
+			}
+		}
+		if opp.Stage != "" {
+			if _, ok := stageMap[opp.Stage]; !ok {
+				if sid, serr := d.Repo.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, opp.Stage, opp.Stage, "#64748b", len(stageMap), nil); serr == nil && sid != uuid.Nil {
+					stageMap[opp.Stage] = sid
+				}
 			}
 		}
 		set, err := BuildOpportunityMirrorSet(ctx, d.Repo, orgID, pipelineID, stageMap, []Opportunity{opp})
@@ -500,7 +507,7 @@ func (d *Drainer) backfill(ctx context.Context, orgID uuid.UUID, p map[string]an
 		if done, _ := p["done_"+k.flag].(bool); done {
 			continue
 		}
-		after, _ := uuid.Parse(strVal(p, "after_"+k.flag))
+		after, _ := uuid.Parse(str(p, "after_"+k.flag))
 		ids, err := d.Repo.UnlinkedNative(ctx, orgID, k.object, after, backfillBatch)
 		if err != nil {
 			return err

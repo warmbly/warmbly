@@ -53,6 +53,10 @@ type pullConnection struct {
 	conn   *models.IntegrationConnection
 }
 
+func (r pullConnection) GetConnection(context.Context, uuid.UUID, uuid.UUID) (*models.IntegrationConnection, error) {
+	return r.conn, nil
+}
+
 func (r pullConnection) ConnectionConfig(context.Context, uuid.UUID, uuid.UUID) (map[string]any, *models.IntegrationConnection, error) {
 	return r.config, r.conn, nil
 }

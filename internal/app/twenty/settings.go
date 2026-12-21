@@ -10,6 +10,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -100,7 +101,7 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 		}
 		if !wasTwenty || target.State == models.TwentyTargetPending {
 			// Route initial activation through CutoverService.Activate so authority
-			// transitions are staged, reviewed, and committed atomically.
+			// transitions and requested settings are committed atomically.
 			cutover := &CutoverService{Repo: s.d.Repo}
 			run, xerr := cutover.Start(ctx, models.TwentySyncScope{
 				OrganizationID:        orgID,
@@ -114,11 +115,10 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 			if ok, merr := cutover.MarkReady(ctx, run); merr != nil || !ok {
 				return nil, errx.InternalError()
 			}
-			if _, xerr := cutover.Activate(ctx, orgID, run.ID, run.ReviewToken); xerr != nil {
+			if _, xerr := cutover.Activate(ctx, orgID, run.ID, run.ReviewToken, row); xerr != nil {
 				return nil, xerr
 			}
-		}
-		if err := s.d.Repo.UpsertSettings(ctx, row); err != nil {
+		} else if err := s.d.Repo.UpsertSettings(ctx, row); err != nil {
 			return nil, errx.InternalError()
 		}
 		s.Forget(orgID)
@@ -147,7 +147,7 @@ func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMet
 	}
 	page, err := client.ListMetadata(ctx, 200, "")
 	if err != nil {
-		return nil, providerError(err)
+		return nil, userError(err)
 	}
 	workspaceID, parseErr := uuid.Parse(target.WorkspaceID)
 	if parseErr != nil || workspaceID == uuid.Nil {
@@ -178,7 +178,7 @@ func (s *Service) Owners(ctx context.Context, orgID uuid.UUID) ([]models.CRMOwne
 	for i := 0; i < 20; i++ {
 		page, err := client.ListWorkspaceMembers(ctx, 200, after)
 		if err != nil {
-			return nil, providerError(err)
+			return nil, userError(err)
 		}
 		for _, member := range page.Data.WorkspaceMembers {
 			owners = append(owners, models.CRMOwner{ExternalID: member.ID.String(), Email: strings.ToLower(strings.TrimSpace(member.UserEmail))})
@@ -246,14 +246,31 @@ func (s *Service) SyncNow(ctx context.Context, orgID uuid.UUID) *errx.Error {
 		return errx.NewWithIdentifier(errx.Conflict, "crm_sync_scheduled", "Twenty sync runs automatically on the self-hosted consumer.")
 	}
 	if err := s.puller.PullOrganization(ctx, orgID); err != nil {
-		return providerError(err)
+		return userError(err)
 	}
 	return nil
 }
 
-func providerError(err error) *errx.Error {
+func userError(err error) *errx.Error {
 	if err == nil {
 		return nil
+	}
+	var xe *errx.Error
+	if errors.As(err, &xe) {
+		return xe
+	}
+	var pe *twentyrest.Error
+	if errors.As(err, &pe) {
+		switch pe.Category {
+		case twentyrest.CategoryUnauthorized, twentyrest.CategoryForbidden:
+			return errx.NewWithIdentifier(errx.Conflict, "crm_reauth_required", "Reconnect Twenty: the API key was revoked or lacks permission.")
+		case twentyrest.CategoryNotFound:
+			return errx.NewWithIdentifier(errx.NotFound, "crm_record_missing", "This record no longer exists in Twenty.")
+		case twentyrest.CategoryValidation, twentyrest.CategoryInvalid:
+			return errx.NewWithIdentifier(errx.Unprocessable, "crm_provider_rejected", "Twenty refused the change.")
+		case twentyrest.CategoryRateLimited, twentyrest.CategoryUnavailable:
+			return errx.NewWithIdentifier(errx.ServiceUnavailable, "crm_unavailable", "Twenty did not answer. Try again in a moment.")
+		}
 	}
 	return errx.NewWithIdentifier(errx.Conflict, "crm_provider_unavailable", "Twenty could not complete that request. Check the connection and try again.")
 }

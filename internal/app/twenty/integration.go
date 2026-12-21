@@ -16,7 +16,7 @@ import (
 // writes. The caller supplies a projected contact, never provider credentials.
 type PeoplePusher struct {
 	Repo        repository.CRMProviderRepository
-	Connections ConnectionReader
+	Connections Connections
 	Cache       *cache.Cache
 }
 

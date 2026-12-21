@@ -43,8 +43,8 @@ type Suppressor interface {
 	IsRecipientSuppressed(ctx context.Context, orgID uuid.UUID, email string) (*models.SuppressedRecipient, error)
 }
 
-// ContactReader reads local Warmbly contacts for ContactView and LinkContact.
-type ContactReader interface {
+// Contacts reads local Warmbly contacts for ContactView and LinkContact.
+type Contacts interface {
 	GetByIDsAndOrganization(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]models.Contact, *errx.Error)
 }
 
@@ -59,7 +59,7 @@ type Deps struct {
 	Repo          repository.CRMProviderRepository
 	CRM           repository.CRMRepository
 	Connections   Connections
-	Contacts      ContactReader
+	Contacts      Contacts
 	Holds         LeadHolder
 	Suppress      Suppressor
 	Importer      Importer

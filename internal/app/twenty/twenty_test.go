@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -507,14 +508,8 @@ func TestOnEventReadsAuthoritativeSettingsWhenCacheIsStale(t *testing.T) {
 	svc.mu.Lock()
 	svc.settings[orgID] = cachedSettings{
 		row: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderNative},
-		at:  svc.settings[orgID].at.Add(0),
+		at:  time.Now(),
 	}
-	// Set timestamp to now so settingsRow would return the stale native row.
-	svc.mu.Unlock()
-	_, _ = svc.settingsRow(context.Background(), orgID) // no-op if already set, ensure fresh `at`
-	svc.mu.Lock()
-	c := svc.settings[orgID]
-	c.at = c.at.Add(0)
 	svc.mu.Unlock()
 
 	svc.OnEvent(context.Background(), orgID, models.WebhookEventCampaignReplyReceived, map[string]any{

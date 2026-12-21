@@ -17,7 +17,7 @@ import (
 // and offline switch-back for Twenty Phase 2 CRM adoption.
 type CutoverService struct {
 	Repo        repository.CRMProviderRepository
-	Connections ConnectionReader
+	Connections Connections
 }
 
 // Start creates a new read-only staging run for the verified Twenty target,
@@ -130,8 +130,10 @@ func (c *CutoverService) MarkReady(ctx context.Context, run *models.TwentyCutove
 }
 
 // Activate commits the prepared run after verifying the review token and
-// checking that incumbent settings have not drifted.
-func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken uuid.UUID) (*models.CRMSettings, *errx.Error) {
+// checking that incumbent settings have not drifted. If desired is non-nil, its
+// config and setup-completion timestamp are persisted atomically in the same
+// cutover transaction.
+func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken uuid.UUID, desired ...*repository.CRMSettingsRow) (*models.CRMSettings, *errx.Error) {
 	if c == nil || c.Repo == nil || orgID == uuid.Nil || runID == uuid.Nil || reviewToken == uuid.Nil {
 		return nil, errx.New(errx.BadRequest, "cutover activation parameters are required")
 	}
@@ -164,14 +166,19 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 		return nil, errx.New(errx.Conflict, "Twenty cutover run was modified concurrently")
 	}
 	row := current
-	if row == nil {
+	if len(desired) > 0 && desired[0] != nil {
+		row = desired[0]
+	} else if row == nil {
 		row = &repository.CRMSettingsRow{OrganizationID: orgID, Config: models.DefaultCRMProviderConfigFor(models.CRMProviderTwenty)}
 	}
 	connID := run.ConnectionID
+	row.OrganizationID = orgID
 	row.Provider = models.CRMProviderTwenty
 	row.ConnectionID = &connID
-	now := time.Now().UTC()
-	row.SetupCompletedAt = &now
+	if row.SetupCompletedAt == nil {
+		now := time.Now().UTC()
+		row.SetupCompletedAt = &now
+	}
 	if _, err := c.Repo.ActivateTwentyCutoverTx(ctx, orgID, runID, connID, target.WorkspaceID, target.Origin, row); err != nil {
 		_, _ = c.Repo.UpdateTwentyCutoverRunState(ctx, orgID, runID, models.TwentyCutoverPublishing, models.TwentyCutoverFailed, run.Counts, err.Error())
 		return nil, errx.InternalError()

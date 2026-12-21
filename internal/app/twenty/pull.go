@@ -21,8 +21,8 @@ const (
 	pullInterval  = 5 * time.Minute
 )
 
-// ConnectionReader opens one organization-owned connection without exposing
-// credential storage to the Twenty package.
+// ConnectionReader is an alias for Connections kept for backwards compatibility
+// inside the package.
 type ConnectionReader interface {
 	ConnectionConfig(context.Context, uuid.UUID, uuid.UUID) (map[string]any, *models.IntegrationConnection, error)
 }
@@ -30,7 +30,7 @@ type ConnectionReader interface {
 // PullDeps contains only the control-plane ports needed by the Twenty mirror.
 type PullDeps struct {
 	CRM         repository.CRMProviderRepository
-	Connections ConnectionReader
+	Connections Connections
 	Holds       LeadHolder
 	Suppress    Suppressor
 	Realtime    Realtime

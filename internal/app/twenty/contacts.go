@@ -67,7 +67,7 @@ func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID
 	}
 	person, gerr := client.GetPerson(ctx, extID)
 	if gerr != nil {
-		return nil, providerError(gerr)
+		return nil, userError(gerr)
 	}
 	settings, _ := s.settingsRow(ctx, orgID)
 	applyMappedPersonFields(rec, settings, person)
@@ -96,7 +96,7 @@ func (s *Service) LinkContact(ctx context.Context, orgID, contactID uuid.UUID) (
 	}
 	person, err := client.FindPersonByPrimaryEmail(ctx, rows[0].Email)
 	if err != nil {
-		return nil, providerError(err)
+		return nil, userError(err)
 	}
 	if person == nil {
 		return &models.CRMContactView{Linked: false, Provider: provider}, nil
@@ -189,7 +189,7 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 		person, gerr = client.GetPerson(ctx, extID)
 	}
 	if gerr != nil {
-		return nil, providerError(gerr)
+		return nil, userError(gerr)
 	}
 	applyMappedPersonFields(rec, settings, person)
 	rec.SyncedAt = time.Now().UTC()
@@ -203,11 +203,12 @@ func (s *Service) EnqueuePush(ctx context.Context, orgID uuid.UUID, objectType s
 	if !s.activeAuthoritative(ctx, orgID) || localID == uuid.Nil {
 		return
 	}
+	dedupe := "twenty:" + objectType + ":" + localID.String()
 	_ = s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
 		Provider:       provider,
 		Kind:           "push_" + objectType,
-		DedupeKey:      "push_" + objectType + ":" + localID.String(),
+		DedupeKey:      dedupe,
 		Subject:        objectType,
 		Payload:        map[string]any{"contact_id": localID.String()},
 	})
