@@ -6,12 +6,13 @@ import (
 	"github.com/google/uuid"
 )
 
-// Write the oldest format that preserves every required credential and sealed original.
+// Write the oldest format that preserves all selected data.
 const (
-	OrgTransferFormatVersionBase          = 1
-	OrgTransferFormatVersionOAuthApps     = 2
-	OrgTransferFormatVersionMailboxBodies = 3
-	OrgTransferFormatVersion              = OrgTransferFormatVersionMailboxBodies
+	OrgTransferFormatVersionBase            = 1
+	OrgTransferFormatVersionOAuthApps       = 2
+	OrgTransferFormatVersionMailboxBodies   = 3
+	OrgTransferFormatVersionExternalReplies = 4
+	OrgTransferFormatVersion                = OrgTransferFormatVersionExternalReplies
 )
 
 // OrgTransferStatus is the lifecycle of one export or import job. Export adds

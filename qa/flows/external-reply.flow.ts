@@ -34,6 +34,29 @@ test("record a reply from a colleague, pause the lead and undo the reply", async
   await expect(recorded).toContainText(note);
   await proof.dwell();
   await proof.shot("external-reply-undo", { caption: "Review the note and undo a reply recorded by mistake" });
+  await page.keyboard.press("Escape");
+  await expect(recorded).toBeHidden();
+
+  // Show the saved record with the viewer preset in the dashboard.
+  await page.route("**/v1/organization", async (route) => {
+    const response = await route.fetch();
+    const orgs = await response.json();
+    for (const membership of orgs.data) {
+      membership.role = "member";
+      membership.permissions = (1 << 10) | (1 << 11) | (1 << 5);
+    }
+    await route.fulfill({ response, json: orgs });
+  });
+  await page.reload();
+  await search.fill("talia.reyes");
+  await lead.getByRole("button", { name: /Replied · Email. View details/ }).click();
+  await expect(recorded).toContainText(note);
+  await expect(recorded.getByRole("button", { name: "Undo reply" })).toHaveCount(0);
+  await proof.shot("external-reply-viewer", { caption: "A read-only teammate can see the saved reply without an undo action" });
+  await page.unroute("**/v1/organization");
+  await page.reload();
+  await search.fill("talia.reyes");
+  await badge.click();
   await recorded.getByRole("button", { name: "Undo reply" }).click();
   await expect(mark).toBeVisible();
   await expect(lead.getByRole("button", { name: "Pause lead", exact: true })).toBeVisible();
