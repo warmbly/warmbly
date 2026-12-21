@@ -9,6 +9,12 @@ description: Operate a running Warmbly instance (hosted or self-hosted) as an ag
 API's JSON response to stdout and exits 1 with a machine-readable error on
 failure, so it is safe to script against.
 
+## Agent tools
+
+When using MCP or the REST tool registry, start with `workspace_context`, `get_agent_permissions` and `load_skill`. Respect paused or blocked actions across interfaces. Check `agent_dry_run` before a write, supply a fresh `agent_request_id` UUID and use `get_operation_status` after a timeout. Compare `estimate_cost` with the requested budget before ordering. For campaigns, use `plan_campaign`, `validate_campaign` and `preview_campaign_batch` before an authorized `launch_campaign`. The raw CLI uses direct API permissions. Never switch to it to evade an agent policy.
+
+For campaign copy, prefer `{{.FirstName}}`, `{{.Company}}`, `{{.Sender.FirstName}}` and the exact custom field name, such as `{{.industry}}`. Use `{{.FirstName | default "there"}}` for a missing name, `{{if .Company}} at {{.Company}}{{end}}` for an optional phrase and `{Hi|Hey}` for equal choices. Preserve existing alternatives like `{{contact.firstName}}`. Use `{{spin:[3]Hi|[1]Hey}}` for weighted choices.
+
 ## Setup
 
 Two environment variables:

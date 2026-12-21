@@ -78,12 +78,24 @@ func expandSpintaxWith(s string, rng *rand.Rand) string {
 // renderLeadCopy renders a step's chosen copy for one lead: merge fields once,
 // then spintax seeded by lead and step. The send path and the preview share it.
 func renderLeadCopy(campaignID, stepID uuid.UUID, contact models.Contact, extra TemplateContext, subject, bodyHTML, bodyPlain string) (string, string, string) {
-	out := []string{
-		expandSpintaxWith(RenderTemplateWith(subject, contact, extra), spintaxRand(campaignID, contact.ID, stepID, "subject")),
-		expandSpintaxWith(RenderHTMLTemplateWith(bodyHTML, contact, extra), spintaxRand(campaignID, contact.ID, stepID, "body")),
-		expandSpintaxWith(RenderTemplateWith(bodyPlain, contact, extra), spintaxRand(campaignID, contact.ID, stepID, "body")),
+	extra.campaignID, extra.stepID = campaignID, stepID
+	return extra.renderPart(subject, contact, "subject", false), extra.renderPart(bodyHTML, contact, "body", true), extra.renderPart(bodyPlain, contact, "body", false)
+}
+
+func (c TemplateContext) renderPart(src string, contact models.Contact, part string, html bool) string {
+	c.part = part
+	render := RenderTemplateWith
+	if html {
+		render = RenderHTMLTemplateWith
 	}
-	return out[0], out[1], out[2]
+	out := render(src, contact, c)
+	if !strings.Contains(out, "|") {
+		return out
+	}
+	if plan, _ := tmplvars.CompileCopy(src); plan != nil {
+		return out
+	}
+	return expandSpintaxWith(out, spintaxRand(c.campaignID, contact.ID, c.stepID, part))
 }
 
 func (s *tasksService) AIBlockIDs(bodyHTML string) []AIBlockRef {
@@ -128,7 +140,11 @@ func (s *tasksService) leadStepCopy(ctx context.Context, orgID, campaignID uuid.
 	}
 	var sel *models.VariantSelection
 	var xerr *errx.Error
-	if peeker, ok := s.advanced.(variantPeeker); ok && peek {
+	if peek {
+		peeker, ok := s.advanced.(variantPeeker)
+		if !ok {
+			return src, errors.New("read-only variant selection unavailable")
+		}
 		sel, xerr = peeker.PeekVariant(ctx, orgID, campaignID, contactID, step.ID, src.subject, src.bodyHTML, src.bodyPlain)
 	} else {
 		sel, xerr = s.advanced.SelectVariant(ctx, orgID, campaignID, contactID, step.ID, src.subject, src.bodyHTML, src.bodyPlain)
@@ -214,6 +230,7 @@ func (s *tasksService) LeadEmails(ctx context.Context, orgID uuid.UUID, campaign
 		}
 		item.Missing = missingFor(values, src.subject, src.bodyHTML, src.bodyPlain)
 
+		extra.problems = &item.Errors
 		subject, bodyHTML, bodyPlain := renderLeadCopy(campaign.ID, step.ID, *contact, extra, src.subject, src.bodyHTML, src.bodyPlain)
 		// A follow-up replying in the thread carries the conversation's subject.
 		if step.ThreadReply && firstSubject != "" {
@@ -391,7 +408,12 @@ func (s *tasksService) WriteLeadAI(ctx context.Context, orgID uuid.UUID, campaig
 		return s.leadReview.SaveLeadAIVariable(ctx, campaign.ID, contact.ID, step.ID, id, text, rewrite)
 	}}
 	extra := templateContext(nil, PreviewUnsubscribeLink)
+	var issues []string
+	extra.problems = &issues
 	subject, bodyHTML, bodyPlain := renderLeadCopy(campaign.ID, step.ID, *contact, extra, src.subject, src.bodyHTML, src.bodyPlain)
+	if len(issues) > 0 {
+		return errx.New(errx.BadRequest, issues[0])
+	}
 	if _, _, _, _, aerr := s.resolveAIVariablesWith(ctx, campaign, contact, step.ID, subject, bodyHTML, bodyPlain, w); aerr != nil {
 		var refusal *credits.AIRefusal
 		switch {

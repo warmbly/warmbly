@@ -443,26 +443,41 @@ func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string
 		db.CaptureError(err, query, nil, "exec")
 		return nil, errx.InternalError()
 	}
-	if row := data.GraphKit; row != nil {
-		// Commit the exact mailbox and its recovery checkpoint together, including for aliases.
-		tag, err := tx.Exec(ctx, `UPDATE mailbox_import_rows r SET email_account_id=$5,account_updated=false
-			FROM mailbox_imports i WHERE i.organization_id=$1 AND i.id=$2 AND i.source='vendor' AND i.vendor='graphkit'
-			AND i.status='running' AND r.import_id=i.id AND r.line=$3 AND r.attempts=$4
-			AND r.status='running' AND r.email_account_id IS NULL AND r.lease_until>clock_timestamp()`,
-			data.OrganizationID, row.ImportID, row.Line, row.Attempt, id)
-		if err != nil {
-			db.CaptureError(err, "", nil, "exec")
-			return nil, errx.InternalError()
-		}
-		if tag.RowsAffected() != 1 {
-			return nil, ErrGraphKitImportChanged
-		}
+	if xerr := checkpointMailboxTx(ctx, tx, data.OrganizationID, data.ImportClaim, id, data.GraphKit != nil); xerr != nil {
+		return nil, xerr
 	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
 		return nil, errx.InternalError()
 	}
 	return r.GetByID(ctx, id)
+}
+
+// Commit a new mailbox and its import checkpoint together, including for grant aliases.
+func checkpointMailboxTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, claim *models.MailboxImportClaim, id uuid.UUID, graphKit bool) *errx.Error {
+	if claim == nil {
+		if graphKit {
+			return ErrGraphKitImportChanged
+		}
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `UPDATE mailbox_import_rows r SET email_account_id=$5, account_updated=false
+		FROM mailbox_imports i WHERE i.organization_id=$1 AND i.id=$2
+		AND (NOT $6::boolean OR (i.source='vendor' AND i.vendor='graphkit'))
+		AND i.status='running' AND r.import_id=i.id AND r.line=$3 AND r.attempts=$4
+		AND r.status='running' AND r.email_account_id IS NULL AND r.lease_until>clock_timestamp()`,
+		orgID, claim.ImportID, claim.Line, claim.Attempt, id, graphKit)
+	if err != nil {
+		db.CaptureError(err, "", nil, "exec")
+		return errx.InternalError()
+	}
+	if tag.RowsAffected() != 1 {
+		if graphKit {
+			return ErrGraphKitImportChanged
+		}
+		return errx.New(errx.Conflict, "The mailbox import is no longer active.")
+	}
+	return nil
 }
 
 // managedExpr is whether the mailbox aliased ea holds a token another instance
@@ -644,12 +659,15 @@ func (r *emailRepository) RelinkDelegated(ctx context.Context, orgID, accountID,
 
 func (r *emailRepository) GetDelegation(ctx context.Context, accountID uuid.UUID) (*models.DelegatedMailbox, *errx.Error) {
 	query := `
-		SELECT id, organization_id, provider, email, domain_grant_id, delegated_subject, status
-		FROM email_accounts
+		SELECT id, organization_id, provider, email, domain_grant_id, delegated_subject, status,
+		       COALESCE((SELECT vc.id FROM mailbox_vendor_connections vc
+		                 WHERE vc.id = ea.vendor_connection_id AND vc.organization_id = ea.organization_id
+		                   AND mailbox_vendor_name(vc.vendor) = 'graphkit'), '00000000-0000-0000-0000-000000000000'::uuid)
+		FROM email_accounts ea
 		WHERE id = $1 AND auth_method = 'delegated' AND domain_grant_id IS NOT NULL AND organization_id IS NOT NULL`
 	var d models.DelegatedMailbox
 	var provider string
-	err := r.transportQueryRow(ctx, query, accountID).Scan(&d.AccountID, &d.OrganizationID, &provider, &d.Email, &d.GrantID, &d.Subject, &d.Status)
+	err := r.transportQueryRow(ctx, query, accountID).Scan(&d.AccountID, &d.OrganizationID, &provider, &d.Email, &d.GrantID, &d.Subject, &d.Status, &d.GraphKitConnectionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -669,7 +687,7 @@ func (r *emailRepository) DomainsOverview(ctx context.Context, orgID uuid.UUID) 
 		       CASE WHEN bool_or(ea.auth_state = 'failing') THEN 'failing'
 		            WHEN bool_or(ea.auth_state = 'passing') THEN 'passing' ELSE 'unknown' END,
 		       bool_or(ea.auth_spf), bool_or(ea.auth_dkim), bool_or(ea.auth_dmarc),
-		       COALESCE(array_agg(DISTINCT vc.vendor) FILTER (WHERE vc.vendor IS NOT NULL), '{}'),
+		       COALESCE(array_agg(DISTINCT mailbox_vendor_name(vc.vendor)) FILTER (WHERE vc.vendor IS NOT NULL), '{}'),
 		       COALESCE(array_agg(DISTINCT vc.id) FILTER (WHERE vc.id IS NOT NULL), '{}')
 		FROM email_accounts ea
 		LEFT JOIN mailbox_vendor_connections vc ON vc.id = ea.vendor_connection_id AND vc.organization_id = ea.organization_id
@@ -1061,8 +1079,8 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 	// be seeded with a random RID, which silently broke segment-aware content
 	// selection because a random tag never matches a real segment.
 	query := withNewMailboxBehavior(`
-		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13)
+		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, warmup_days)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13, $14)
 	`, !data.DisableSendingBehavior)
 
 	params := []any{
@@ -1079,6 +1097,7 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		"",
 		data.MailHost,
 		models.MailAuthOAuth,
+		data.WarmupDays,
 	}
 
 	_, err = tx.Exec(
@@ -1153,7 +1172,7 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		WarmupIncrease:  config.WarmupIncreaseDefault,
 		WarmupStartTime: "08:00",
 		WarmupEndTime:   "20:00",
-		WarmupDays:      0,
+		WarmupDays:      data.WarmupDays,
 
 		CreatedAt: t,
 		UpdatedAt: t,
@@ -1226,8 +1245,8 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 	t := time.Now()
 
 	query := withNewMailboxBehavior(`
-		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, updated_at, created_at, warmup_tag, mail_host, auth_method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13)
+		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, updated_at, created_at, warmup_tag, mail_host, auth_method, warmup_days)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13, $14)
 	`, !data.DisableSendingBehavior)
 	params := []any{
 		id,
@@ -1243,6 +1262,7 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		"",
 		data.MailHost,
 		data.AuthMethod,
+		data.WarmupDays,
 	}
 
 	_, err = tx.Exec(
@@ -1288,6 +1308,9 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		return nil, errx.InternalError()
 	}
 
+	if xerr := checkpointMailboxTx(ctx, tx, data.OrganizationID, data.ImportClaim, id, false); xerr != nil {
+		return nil, xerr
+	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
 		return nil, errx.InternalError()
@@ -1322,7 +1345,7 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		WarmupIncrease:  config.WarmupIncreaseDefault,
 		WarmupStartTime: "08:00",
 		WarmupEndTime:   "20:00",
-		WarmupDays:      0,
+		WarmupDays:      data.WarmupDays,
 
 		CreatedAt: t,
 		UpdatedAt: t,
@@ -1344,7 +1367,7 @@ func (r *emailRepository) Search(ctx context.Context, orgID, search string, curs
 	query := `
 		SELECT
 		 ea.id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-	 	 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail,
 		 ea.auth_state, ea.auth_spf, ea.auth_dkim, ea.auth_dmarc, ea.auth_dmarc_policy, ea.auth_reason, ea.auth_checked_at, ea.auth_failing_since,
 		 ea.warmup, ea.warmup_paused_at, ea.warmup_base,
@@ -1474,7 +1497,7 @@ func (r *emailRepository) Get(ctx context.Context, orgID, emailAccountID string)
 	query := `
 		SELECT
 		ea.id, ea.organization_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail,
 		 ea.auth_state, ea.auth_spf, ea.auth_dkim, ea.auth_dmarc, ea.auth_dmarc_policy, ea.auth_reason, ea.auth_checked_at, ea.auth_failing_since,
 		 ea.warmup, ea.warmup_paused_at, ea.warmup_base,
@@ -1903,7 +1926,7 @@ func (r *emailRepository) Update(ctx context.Context, orgID, emailAccountID stri
 		UPDATE email_accounts
 		SET %s
 		WHERE organization_id = $1 AND id = $2
-		RETURNING id, organization_id, email, name, signature_plain, signature_html, signature_sync, signature_code, send_as_email, provider, mail_host, auth_method, domain_grant_id, vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = email_accounts.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = email_accounts.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = email_accounts.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), avatar_url, status,
+		RETURNING id, organization_id, email, name, signature_plain, signature_html, signature_sync, signature_code, send_as_email, provider, mail_host, auth_method, domain_grant_id, vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = email_accounts.vendor_connection_id AND vc.organization_id=email_accounts.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = email_accounts.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = email_accounts.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), avatar_url, status,
 		          COALESCE(last_synced_at, created_at) AS last_synced_at, last_id, campaign_limit, min_wait_time, reply_to, tracking_domain, tracking_domain_verified, tracking_domain_verified_at, track_direct_mail,
 		          auth_state, auth_spf, auth_dkim, auth_dmarc, auth_dmarc_policy, auth_reason, auth_checked_at, auth_failing_since,
 		          warmup, warmup_paused_at, warmup_base, warmup_max, warmup_increase, warmup_reply_rate, warmup_tag, warmup_pool_type, warmup_top_admitted_at, warmup_top_preference,
@@ -2513,7 +2536,7 @@ func (r *emailRepository) GetByID(ctx context.Context, emailAccountID uuid.UUID)
 		SELECT
 		 ea.transport_generation,
 		 ea.id, ea.user_id, ea.organization_id, ea.worker_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail, ea.warmup, ea.warmup_paused_at, ea.warmup_base,
 		 ea.warmup_max, ea.warmup_increase, ea.warmup_reply_rate, ea.warmup_tag, ea.warmup_pool_type, ea.warmup_top_admitted_at, ea.warmup_top_preference,
 		 ea.warmup_start_time, ea.warmup_end_time, ea.warmup_days, ` + warmupVolumeModeEA + `, ea.test_mode, ea.test_send_enabled, ea.test_receive_enabled, ea.shared_daily_limit, ea.rolling_recipient_limit, ea.warmup_placement, ea.warmup_folder, COALESCE(ea.warmup_retention_days, 0) AS warmup_retention_days, ea.timezone, COALESCE((SELECT o.timezone FROM organizations o WHERE o.id = ea.organization_id), '') AS org_timezone, ea.save_to_sent, ea.relay_folder_moves, ea.external_warmup,
@@ -2652,7 +2675,7 @@ func (r *emailRepository) GetByTags(ctx context.Context, scope AccountScope, tag
 	query := `
 		SELECT DISTINCT ON (ea.id)
 		 ea.id, ea.user_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail, ea.warmup, ea.warmup_paused_at, ea.warmup_base,
 		 ea.warmup_max, ea.warmup_increase, ea.warmup_reply_rate, ea.warmup_tag,
 		 ea.warmup_start_time, ea.warmup_end_time, ea.warmup_days, ` + warmupVolumeModeEA + `, ea.test_mode, ea.test_send_enabled, ea.test_receive_enabled, ea.shared_daily_limit, ea.rolling_recipient_limit, ea.timezone, COALESCE((SELECT o.timezone FROM organizations o WHERE o.id = ea.organization_id), '') AS org_timezone,
@@ -2710,7 +2733,7 @@ func (r *emailRepository) GetAllActiveInScope(ctx context.Context, scope Account
 	query := `
 		SELECT
 		 ea.id, ea.user_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail, ea.warmup, ea.warmup_paused_at, ea.warmup_base,
 		 ea.warmup_max, ea.warmup_increase, ea.warmup_reply_rate, ea.warmup_tag,
 		 ea.warmup_start_time, ea.warmup_end_time, ea.warmup_days, ` + warmupVolumeModeEA + `, ea.test_mode, ea.test_send_enabled, ea.test_receive_enabled, ea.shared_daily_limit, ea.rolling_recipient_limit, ea.timezone, COALESCE((SELECT o.timezone FROM organizations o WHERE o.id = ea.organization_id), '') AS org_timezone,
@@ -2778,7 +2801,7 @@ func (r *emailRepository) GetByCampaignSenders(ctx context.Context, scope Accoun
 	query := `
 		SELECT
 		 ea.id, ea.user_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail, ea.warmup, ea.warmup_paused_at, ea.warmup_base,
 		 ea.warmup_max, ea.warmup_increase, ea.warmup_reply_rate, ea.warmup_tag,
 		 ea.warmup_start_time, ea.warmup_end_time, ea.warmup_days, ` + warmupVolumeModeEA + `, ea.test_mode, ea.test_send_enabled, ea.test_receive_enabled, ea.shared_daily_limit, ea.rolling_recipient_limit, ea.timezone, COALESCE((SELECT o.timezone FROM organizations o WHERE o.id = ea.organization_id), '') AS org_timezone,

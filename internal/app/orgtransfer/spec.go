@@ -294,6 +294,7 @@ var Tables = []Table{
 			"transport_generation", "activated_at",
 			"worker_id", "auth_checked_at", "auth_failing_since", "cold_ramp_started_at",
 			"send_lifecycle", "send_lifecycle_since", "send_lifecycle_reason", "seed_scope",
+			"advisor_cold_cap", "advisor_cold_since", "advisor_cold_reason",
 			"avatar_checked_at", "tracking_domain_verified", "tracking_domain_verified_at",
 			"send_claimed_at", "previous_worker_id", "worker_released_at",
 			"signin_switch_state", "signin_switch_at", "signin_switch_message", "signin_switch_automatic",
@@ -834,7 +835,7 @@ var Tables = []Table{
 	},
 	{
 		Name: "ai_thread_drafts", Group: models.OrgDataGroupAI,
-		Scope: scopeOrg,
+		Scope: scopeOrg, ResetOnImport: []string{"automatic_reply"},
 	},
 	{
 		Name: "compose_drafts", Group: models.OrgDataGroupAI,
@@ -1193,6 +1194,8 @@ var Tables = []Table{
 // with the reason. Kept as data so the docs page and the coverage test both
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
+	"agent_autonomy":                   "Agent grants bind to credentials on this instance.",
+	"agent_operations":                 "Operation keys and budget reservations are instance-local.",
 	"unibox_archive_queue":             "Pending archive events and actions drain on the source instance. Workspace imports must never replay them.",
 	"unibox_thread_updates":            "Pending reply label cleanup and draft refreshes run on the source instance before export.",
 	"graphkit_workspace_connections":   "Workspace access and synchronization belong to this issuer. Reconnect GraphKit on the destination.",
@@ -1216,7 +1219,10 @@ var ExcludedTables = map[string]string{
 	"social_actions":                   "Social actions queued at this instance's GraphKit partner account for campaign steps; the action ids mean nothing at another instance.",
 	"social_contact_state":             "Invitation, connection, reply and Open Profile state between campaign contacts and social accounts connected through this instance's GraphKit partner account; it rebuilds when the destination connects the accounts.",
 	"linkedin_imports":                 "Progress of background LinkedIn imports on this instance. The contacts they created travel with the contacts group.",
-	"organization_partner_referrals":   "The partner-program click and the Dub customer it became belong to this instance's Dub workspace, and commissions keep following the Stripe customer here. The destination has no partner program for it.",
+	"organization_partner_referrals":   "Legacy partner attribution stays with the original instance.",
+	"organization_dub_clicks":          "Legacy click review belongs to the source instance's Dub program.",
+	"organization_tolt_referrals":      "The Tolt customer belongs to this instance's partner program.",
+	"organization_tolt_payments":       "Partner commissions stay with the original Stripe invoices.",
 	"partner_organizations":            "The link to the reseller that manages and bills the workspace names a partner, its keys and its billing on the source instance. An imported workspace is an ordinary one; the reseller links a workspace again through its own API.",
 	"partner_mailboxes":                "Which mailboxes a reseller attached, what it enabled each for and the days it is billed for name a partner and its billing on the source instance. The mailboxes themselves travel; an imported workspace is unmanaged, so nothing holds them.",
 	"partner_connect_links":            "A reseller's single-use connect links name the partner and return to its hosts on the source instance, and open ones are live capabilities. The mailboxes they connected travel.",

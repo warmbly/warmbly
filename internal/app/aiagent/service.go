@@ -446,6 +446,15 @@ func (s *service) Resume(ctx context.Context, inv aitools.Invocation, sessionID 
 	}
 	baseline := len(genMsgs)
 
+	if decision != "deny" {
+		if err := s.registry.BindPolicy(ctx, &inv); err != nil {
+			return errx.New(errx.ServiceUnavailable, err.Error())
+		}
+		if inv.Policy.Paused {
+			return errx.New(errx.Forbidden, "Agent actions are paused. Resume agents before approving this request.")
+		}
+	}
+
 	// The decision binds to one tool call, and only the caller that clears it runs it.
 	pending, cerr := s.repo.ClaimPendingTool(ctx, inv.OrgID, sessionID, toolCallID)
 	if cerr != nil {
@@ -458,7 +467,7 @@ func (s *service) Resume(ctx context.Context, inv aitools.Invocation, sessionID 
 
 	// A workspace policy is set only by a member who manages settings, and never for a tool that always asks.
 	if decision == "always_allow" {
-		if s.alwaysAllowOffered(inv, pending.ToolName, pending.Risk) {
+		if (inv.Policy.Mode == "" || inv.Policy.Mode == "legacy") && pending.AlwaysAllowOffered && s.alwaysAllowOffered(inv, pending.ToolName, pending.Risk) {
 			if perr := s.repo.SetToolPolicy(ctx, inv.OrgID, pending.ToolName, "always_allow", inv.UserID); perr == nil && s.audit != nil {
 				s.audit.LogAction(ctx, inv.OrgID, inv.UserID, models.AuditActionCreate, models.AuditEntityAIToolPolicy, nil, inv.IP, inv.UserAgent, nil, map[string]string{"tool": pending.ToolName})
 			}
@@ -478,6 +487,7 @@ func (s *service) Resume(ctx context.Context, inv aitools.Invocation, sessionID 
 		// Resolve the pending tool from the invocation's full tool set (static
 		// registry tools PLUS dynamic per-org tools like connected MCP servers),
 		// which registry.Call does not cover.
+		inv.Approved = true
 		out, eerr := s.executeTool(ctx, inv, pending.ToolName, pending.Args, emit)
 		if eerr != nil {
 			b, _ := json.Marshal(map[string]string{"error": eerr.Error()})
@@ -512,6 +522,10 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 	chargeCredits := !freeModel
 	sess.Context.FreeModel = freeModel
 
+	inv.Approved = false
+	if err := s.registry.BindPolicy(ctx, &inv); err != nil {
+		return errx.New(errx.ServiceUnavailable, err.Error())
+	}
 	policies, _ := s.repo.GetToolPolicies(ctx, inv.OrgID)
 	if strictApproval(ctx) {
 		policies = nil
@@ -598,10 +612,17 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 			return nil
 		},
 		Approve: func(ctx context.Context, tool generation.ToolDef, call generation.ToolCall) error {
-			if inv.ViaDashboardSession && !inv.IsAPIKey && tool.Risk == generation.RiskWrite && tool.DirectWrite != nil && tool.DirectWrite(ctx, call.Args) {
+			if inv.Policy.Paused {
+				return errors.New("agent actions are paused in Settings > Workspace")
+			}
+			legacy := inv.Policy.Mode == "" || inv.Policy.Mode == "legacy"
+			if t, ok := s.registry.Get(call.Name); ok && !strictApproval(ctx) && !legacy && inv.Automatic(t) {
 				return nil
 			}
-			if s.autoAllowed(policies, tool) {
+			if legacy && inv.ViaDashboardSession && !inv.IsAPIKey && tool.Risk == generation.RiskWrite && tool.DirectWrite != nil && tool.DirectWrite(ctx, call.Args) {
+				return nil
+			}
+			if legacy && s.autoAllowed(policies, tool) {
 				return nil
 			}
 			p := &models.PendingAgentTool{
@@ -612,7 +633,11 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 				Args:       call.Args,
 			}
 			// A send shows its resolved sender and recipients, and runs with exactly those.
-			if preview, pinned, perr := s.registry.PreviewSend(ctx, inv, call.Name, call.Args); perr == nil && preview != nil {
+			preview, pinned, perr := s.registry.PreviewSend(ctx, inv, call.Name, call.Args)
+			if perr != nil {
+				return perr
+			}
+			if preview != nil {
 				p.Preview = preview
 				if len(pinned) > 0 {
 					p.Args = pinned
@@ -620,7 +645,7 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 			}
 			p.ArgsSummary = summarizeArgs(p.Args)
 			p.Arguments, p.ArgumentsTruncated = canonicalArgs(p.Args)
-			p.AlwaysAllowOffered = s.alwaysAllowOffered(inv, call.Name, string(tool.Risk))
+			p.AlwaysAllowOffered = legacy && s.alwaysAllowOffered(inv, call.Name, string(tool.Risk))
 			sess.Context.Pending = p
 			emit(StreamEvent{
 				Type: evApproval, Tool: call.Name, Risk: p.Risk, ToolCallID: call.ID,
@@ -896,7 +921,7 @@ func (s *service) systemPrompt(sess *models.AgentSession, voiceBlock, skillsBloc
 	b.WriteString(`You are Remie, Warmbly's in-product AI assistant. You help the user manage their cold email outreach: mailboxes, warmup, contacts, campaigns, the unified inbox, CRM, and automations. Use the available tools to look things up and take actions; anything the user can do in Warmbly, you can reach through a dedicated tool or the API tools. Be concise and specific.
 
 Rules:
-- Reads, connected GraphKit tools and authorized GraphKit mailbox and social changes run directly. Check the workspace first. Ask in chat when the target, intent or cost is unclear. Only send, spend, disconnect, delete or start warmup when requested. The product handles approvals for other writes.
+- Check workspace_context and get_agent_permissions before acting. Load relevant playbooks with load_skill. Never bypass a blocked operation. Ask in chat when the target, intent or cost is unclear. Only send, spend, disconnect, delete or start warmup when requested. Warmbly handles approval when required.
 - Distinguish drafts, requests waiting for approval, queued work and completed sends. Only report sending when the tool confirms it.
 - When you create a draft campaign or automation, tell the user it is a draft and give them the link to open it.
 - If a tool returns an error, explain it plainly and suggest a next step.

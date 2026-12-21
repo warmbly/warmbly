@@ -270,11 +270,23 @@ func (s *service) importTable(
 			"This instance has no %s table, so those %d rows were skipped.", t.Name, mt.Rows)}, nil
 	}
 	if t.Name == "mailbox_vendor_connections" && ic.rules != nil {
-		err = tx.QueryRow(ctx, `SELECT id::text FROM mailbox_vendor_connections
-			WHERE organization_id=$1 AND vendor='graphkit' AND status='active'
-			ORDER BY created_at,id LIMIT 1`, orgID).Scan(&ic.rules.graphKitLink)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return 0, nil, fmt.Errorf("check destination GraphKit link: %w", err)
+		rows, err := tx.Query(ctx, `SELECT id::text, vendor FROM mailbox_vendor_connections
+			WHERE organization_id=$1 AND mailbox_vendor_name(vendor)='graphkit' AND status='active'`, orgID)
+		if err != nil {
+			return 0, nil, fmt.Errorf("check destination GraphKit links: %w", err)
+		}
+		ic.rules.graphKitLinks = make(map[string]string)
+		for rows.Next() {
+			var id, vendor string
+			if err = rows.Scan(&id, &vendor); err != nil {
+				rows.Close()
+				return 0, nil, err
+			}
+			ic.rules.graphKitLinks[id] = vendor
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return 0, nil, err
 		}
 	}
 
@@ -885,13 +897,15 @@ func cleanArchiveOrgName(org map[string]any) {
 // orgMergeExcluded are the organization columns an archive may never set.
 var orgMergeExcluded = func() map[string]bool {
 	out := map[string]bool{
-		"id":                     true,
-		"owner_user_id":          true,
-		"category":               true,
-		"slug":                   true,
-		"created_at":             true,
-		"deletion_scheduled_at":  true,
-		"deletion_scheduled_for": true,
+		"inbox_reply_authorized_by": true,
+		"inbox_reply_rules":         true,
+		"id":                        true,
+		"owner_user_id":             true,
+		"category":                  true,
+		"slug":                      true,
+		"created_at":                true,
+		"deletion_scheduled_at":     true,
+		"deletion_scheduled_for":    true,
 		// forms_domain itself travels: it is the customer's own name and they
 		// will want it on the destination. The verdict must not, because it
 		// was reached against the SOURCE instance's forms host. Importing it

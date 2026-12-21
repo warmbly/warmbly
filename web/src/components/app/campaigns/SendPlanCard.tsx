@@ -30,7 +30,7 @@ const LIMIT_META: Record<SendLimitKind, LimitMeta> = {
     },
     warmup_graduation: {
         label: "Easing out of warmup",
-        hint: "A mailbox that warmed starts cold at 5 to 20 a day and adds 5 each clean day until it reaches its cap.",
+        hint: "A mailbox that warmed starts cold at 5 a day and adds at most 5 each clean day, as recipients reply, until it reaches its cap.",
         to: "/app/emails",
     },
     workspace_risk: {
@@ -440,6 +440,11 @@ export default function SendPlanCard({ campaignId }: { campaignId: string }) {
                                         const sentTitle = m.sent_by_other_campaigns
                                             ? `${m.sent_today} from this campaign, ${m.sent_by_other_campaigns} from other campaigns`
                                             : `${m.sent_today} from this campaign`;
+                                        const g = m.graduation;
+                                        // -1 days means no full-cap date is known: the ceiling climbs only with confirmed replies.
+                                        const graduation = g
+                                            ? ` · ${g.days_to_full_cap >= 0 ? `${g.days_to_full_cap} clean ${g.days_to_full_cap === 1 ? "day" : "days"} to ${g.mailbox_cap}` : `ramping to ${g.mailbox_cap} as recipients reply`}${g.held ? ", climb paused" : ""}`
+                                            : "";
                                         return (
                                             <div key={m.id} className="py-1.5 flex items-center gap-2 min-w-0">
                                                 <span className="flex-1 min-w-0">
@@ -447,9 +452,7 @@ export default function SendPlanCard({ campaignId }: { campaignId: string }) {
                                                     <span className="block text-[10.5px] text-slate-400 truncate">
                                                         {m.limited_by !== "mailbox_daily_cap" ? `${LIMITED_BY[m.limited_by]} · ` : ""}
                                                         gap {Math.round(m.min_gap_seconds / 60)}m
-                                                        {m.graduation
-                                                            ? ` · ${m.graduation.days_to_full_cap} clean ${m.graduation.days_to_full_cap === 1 ? "day" : "days"} to ${m.graduation.mailbox_cap}${m.graduation.held ? ", climb paused" : ""}`
-                                                            : ""}
+                                                        {graduation}
                                                         {m.health ? ` · warmup ${m.health}` : ""}
                                                         {m.reopens_at ? ` · reopens ${fmtDay(m.reopens_at, plan.timezone)}` : ""}
                                                     </span>

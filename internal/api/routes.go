@@ -165,6 +165,10 @@ func Run(
 	// hostname interesting points here in public DNS.
 	r.GET("/tls/authorize", h.AuthorizeTLSDomain)
 
+	if h.PartnerProgram != nil {
+		r.POST("/partner-click", m.PartnerClickRateLimitMiddleware(), h.PartnerClick)
+	}
+
 	// PostHog reverse proxy. Content blockers drop requests to posthog.com, so
 	// the frontends are pointed here and this forwards them. Public by
 	// necessity: it serves the browser before anyone has signed in. Only
@@ -954,6 +958,7 @@ func Run(
 				mailboxVendors.GET("/:id/reconnect", sourceWrite, h.MailboxVendorReconnectStatus)
 			}
 			// Only the interactive flow returns a browser link.
+			jwtOnly.POST("/emails/vendors/graphkit/link/account", m.RequireOrganization(), m.RequirePermission(models.PermManageEmails), m.RateLimitMiddleware(models.RateLimitWrite), h.StartGraphKitVendorAccount)
 			jwtOnly.POST("/emails/vendors/graphkit/link", m.RequireOrganization(), m.RequirePermission(models.PermManageEmails), m.RateLimitMiddleware(models.RateLimitWrite), h.StartGraphKitVendorLink)
 
 			// Integration OAuth handshake is JWT-only — it writes user-encrypted
@@ -2144,6 +2149,8 @@ func Run(
 				ai.POST("/sessions/:id/approve", useAI, h.AgentApprove)
 
 				// Workspace "always allow" tool policies, listed and revoked by settings managers.
+				ai.GET("/autonomy", m.RequirePermission(models.PermManageSettings), h.AgentAutonomy)
+				ai.PUT("/autonomy", m.RequirePermission(models.PermManageSettings), h.SaveAgentAutonomy)
 				ai.GET("/tool-policies", m.RequirePermission(models.PermManageSettings), h.ListAIToolPolicies)
 				ai.DELETE("/tool-policies/:tool", m.RequirePermission(models.PermManageSettings), h.RevokeAIToolPolicy)
 
@@ -2549,7 +2556,7 @@ func Run(
 		adminRoutes.POST("/store/mailboxes/:id/refresh", middleware.RequireAdminPermission(models.AdminPermManageOrganizations), h.AdminRefreshStoreMailbox)
 		adminRoutes.POST("/store/mailboxes/:id/connect", middleware.RequireAdminPermission(models.AdminPermManageOrganizations), h.AdminConnectStoreMailbox)
 		adminRoutes.POST("/store/mailboxes/:id/cancel", middleware.RequireAdminPermission(models.AdminPermManageOrganizations), h.AdminCancelStoreMailbox)
-		adminRoutes.POST("/store/mailboxes/:id/resume", middleware.RequireAdminPermission(models.AdminPermManageOrganizations), h.AdminResumeStoreMailbox)
+		adminRoutes.POST("/store/mailboxes/:id/resume", middleware.RequireAdminPermission(models.AdminPermManageOrganizations), middleware.RequireFreshAuth(), h.AdminResumeStoreMailbox)
 		adminRoutes.POST("/store/domains/:id/refresh", middleware.RequireAdminPermission(models.AdminPermManageOrganizations), h.AdminRefreshStoreDomain)
 		adminRoutes.POST("/store/domains/:id/renew", middleware.RequireAdminPermission(models.AdminPermManageOrganizations), h.AdminRenewStoreDomain)
 		adminRoutes.PATCH("/store/domains/:id", middleware.RequireAdminPermission(models.AdminPermManageOrganizations), h.AdminPatchStoreDomain)

@@ -57,17 +57,20 @@ func (w *WMail) captureOperationError(err error, operation models.MailTransportO
 	if stopped {
 		return
 	}
+	var mailErr *errx.MailError
+	typed := errors.As(err, &mailErr)
 	if reportable(err) {
-		errs.CaptureException(err,
-			errs.Tag("user_id", w.UserID.String()),
-			errs.Tag("email_id", w.ID.String()),
-		)
+		opts := []errs.Option{errs.Tag("user_id", w.UserID.String()), errs.Tag("email_id", w.ID.String()), errs.Tag("provider", string(w.EmailType))}
+		if typed && mailErr.Code == errx.MailErrorCodeImapUnknown && mailErr.Failure != nil {
+			stage := mailErr.Failure.Stage
+			opts = append(opts, errs.Tag("imap_command", stage), errs.Tag("$exception_fingerprint", "worker:imap:"+string(operation)+":"+stage))
+		}
+		errs.CaptureException(err, opts...)
 	}
 
 	// If the error is a critical mail error (auth, disabled, rate limit), publish
 	// an event so the consumer can mark the account inactive and stop syncing.
-	var mailErr *errx.MailError
-	if !errors.As(err, &mailErr) {
+	if !typed {
 		return
 	}
 

@@ -85,6 +85,8 @@ Open **Accounts** and choose **Add account**. Google and Microsoft each have one
 
 On a self-hosted instance the Microsoft whole-organization method is shown switched off until the operator sets it up; see [whole-domain mailbox connects](../development/whole-domain-connect.mdx).
 
+For a new mailbox connected directly with Google or Microsoft sign-in, an app password or SMTP/IMAP, open **Warmup sending days** before connecting. Choose **Follow sending plan** (the default), **Every day**, **Weekdays** or individual days. The schedule takes effect when you start warmup and leaves campaign days alone. Warmbly remembers your selection after a successful connection for future mailboxes and [imports](./mailbox-import.mdx#settings-for-every-mailbox) in this workspace unless you uncheck **Remember these days**. Reconnecting keeps the existing schedule. For sign-in through a linked Warmbly Cloud workspace, Cloud controls the schedule.
+
 Once you press **Connect**, the connect finishes on the server even if you refresh or close the page: the credentials are checked, and the mailbox is either saved, placed on a worker and added to your list, or not saved at all. It appears in the list on its own when it is done. Pressing **Connect** again meanwhile cannot add the address twice.
 
 <Callout title="Existing Google sign-in mailboxes stay connected">
@@ -151,7 +153,7 @@ The same holds for a server that answers but refuses what Warmbly asked. The dra
 
 Hosting providers that serve many mailboxes from one server (shared hosting and email resellers) often limit how many connections or sign-ins they accept from one address. Every mailbox on a worker sends from that worker's address, so when such a server answers with `421`, refuses sign-in with `454`, or closes the encryption handshake (on STARTTLS or on an SSL/TLS port), Warmbly treats it as a limit on its own address rather than a fault in the mailbox. That worker stops opening sessions to that server for 30 seconds, doubling on each further refusal up to 10 minutes, then spaces new sessions at least 3 seconds apart for the next 30 minutes. Sends that come due meanwhile are held without contacting the server and retried on their own. A held send, or one refused before any recipient was offered, costs the lead none of its send attempts, and a held send raises no mailbox error. The first refusal still shows **Retrying** with a message saying the server is limiting Warmbly's address, and it clears on the next send from that mailbox that goes through. Nothing needs to change on the mailbox. This spacing does not raise any provider limit, and a server that keeps refusing keeps sends held.
 
-With two-factor authentication on, generate an app password in your provider's security settings and use that.
+With two-factor authentication on, generate an app password in your provider's security settings and use that. Some IMAP providers call it an authorization code. If the server rejects that code at sign-in, Warmbly marks the credentials as invalid. Replace the code in the mailbox settings and reconnect.
 
 Warmbly signs in using LOGIN or PLAIN over an established TLS connection, preferring LOGIN when both are offered. Hosted production requires one of these password methods or a supported OAuth connection. Self-hosted and development instances also support CRAM-MD5 when the server offers neither LOGIN nor PLAIN. A server with no supported method is refused with the methods it offers, so you can check whether another submission host or port is needed.
 
@@ -721,11 +723,13 @@ A missing or stale [Warmbly Cloud](./warmbly-cloud.mdx#safety-and-enforcement) s
 
 Resting only makes sense while the mailbox is in a warmup pool, because pool health is the signal it recovers on. If a resting mailbox leaves its pool (the workspace loses warmup when a trial ends or a plan changes), there is no health signal to wait for, so the mailbox returns on its own three days after its last rest stamp rather than staying out indefinitely. Pausing warmup on the mailbox does not remove it from the pool, so its health keeps being tracked and the normal three days after it lifts still apply.
 
+[Advisor Autopilot](./advisor.mdx#automatic-delivery-optimization) can also apply a temporary campaign cap or pause when you have granted automatic optimization. This limit needs fresh delivery evidence to lift automatically, even if a mailbox leaves the warmup pool.
+
 ### Putting a resting mailbox back yourself
 
 You do not have to wait. A resting mailbox's notice in the drawer has a **Put back into campaigns** button. It lands in `active` unless it is still quarantined or blocked from warmup, in which case it stays resting and the drawer says so: a mailbox the pool has taken out should not send cold mail, and there is no override for that short of the standing lifting. A Warmbly Cloud mailbox whose status is unavailable lands in `active` too; its campaign sends wait for a fresh status instead of keeping it resting.
 
-API keys get the same exit through `POST /emails/:id/release`, which works on a resting mailbox as well as a held one.
+For a temporary Advisor pause or reduction, choose **Remove Advisor limit**. Other sending limits still apply. API keys get the same exit through `POST /emails/:id/release`, which works on a resting mailbox as well as a held one.
 
 It does not rest on the `watch` band. That band is deliberately the one that changes nothing you can feel, and leaving cold rotation is very much something you feel.
 

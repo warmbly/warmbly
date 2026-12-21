@@ -7,8 +7,7 @@
 // Tab state (including the unsent composer draft) lives in the store
 // (agentSlice) so tabs survive the panel closing and a background run keeps
 // streaming into its tab while you read another. Reopening a past conversation
-// rehydrates its transcript from the server. Sends never happen from AI: draft
-// artifacts open the real editors.
+// rehydrates its transcript from the server. Draft artifacts open the real editors.
 
 import React from "react";
 import { motion } from "framer-motion";

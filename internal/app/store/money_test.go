@@ -13,6 +13,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // hookAPI is the fake GraphKit with chosen answers put in front of it; a nil hook, or one
@@ -102,7 +103,8 @@ func (h *harness) reserveRun(t *testing.T, key string, rows ...*models.StoreMail
 	for _, m := range rows {
 		list = append(list, *m)
 	}
-	if ran, err := h.repo.ReserveRun(context.Background(), h.org, list, key, *acct.NextBillAnchor, anchorAfter(acct.BillDay, *acct.NextBillAnchor)); err != nil || !ran {
+	run := repository.StoreBillingRun{Anchor: *acct.NextBillAnchor, Next: anchorAfter(acct.BillDay, *acct.NextBillAnchor)}
+	if ran, err := h.repo.ReserveRun(context.Background(), h.org, list, key, run); err != nil || !ran {
 		t.Fatalf("reserve the run: %v, %v", ran, err)
 	}
 }

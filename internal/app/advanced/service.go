@@ -101,6 +101,7 @@ type Service interface {
 
 	ProcessIncomingReply(ctx context.Context, emailAccountID uuid.UUID, msg *models.EmailMessageStoreData) *errx.Error
 	GetABWinnerAnalysis(ctx context.Context, organizationID, campaignID uuid.UUID) (*models.ABWinnerAnalysis, *errx.Error)
+	OptimizeCampaign(ctx context.Context, orgID, campaignID uuid.UUID, stepID *uuid.UUID, apply bool) ([]models.ABStepDecision, *errx.Error)
 	// PromoteStepWinners applies auto_promote_winner to every running step split; returns how many it promoted.
 	PromoteStepWinners(ctx context.Context) (int, *errx.Error)
 
@@ -2642,6 +2643,9 @@ func (s *service) ReplayDeadLetter(ctx context.Context, organizationID, deadLett
 	}
 	if dlq.TaskType != "campaign" || task.TaskType != "campaign" {
 		return errx.New(errx.Conflict, "send dead letters require authoritative outcome evidence and cannot be replayed")
+	}
+	if dlq.Status == "replayed" {
+		return errx.New(errx.Conflict, "dead letter was already replayed")
 	}
 	_, handled, rerr := s.replayCampaignPass(ctx, task)
 	if rerr != nil {

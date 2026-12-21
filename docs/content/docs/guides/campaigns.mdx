@@ -46,7 +46,7 @@ On **Review**, check the finish date, then choose **Launch** or **Save as draft*
 ## Good to know
 
 - Each mailbox sends at most `50` cold emails a day by default, with at least `600` seconds between two sends. A newly connected free Gmail or Outlook.com account starts at `20` a day, `900` seconds apart.
-- A campaign sends only inside its weekly sending windows, in the campaign's timezone.
+- A campaign sends only inside its weekly sending windows, on the campaign clock or each lead's local clock.
 - A lead's follow-ups normally go out from the mailbox that sent their first email. They wait for that mailbox through a provider pause that ends within 45 minutes, and move to another one only when it is held, paused for longer, or gone.
 - Launch checks your list first and refuses one that is known to be largely undeliverable.
 - Nothing sends until the campaign launches. Closing the flow with anything filled in saves a draft.
@@ -443,6 +443,8 @@ When a step's branches are still undecided (`if they open within 3 days`), the p
 
 One lead that cannot be sent right now never holds up the campaign. Each pass walks the queue in order and sends the first lead it can place, so a contact waiting for a same-provider mailbox, for the mailbox their conversation belongs to, or for their own working hours is skipped for that pass while the leads behind them go out. A pass tries up to 200 due leads this way. The campaign only waits when every lead it looked at is waiting, says so once a day in the activity log, and comes back and looks again within fifteen minutes.
 
+If the mailbox needs a server certificate confirmed, a send held before delivery costs the lead no attempt. The campaign activity log keeps the warning and the step returns to the queue. Verify the replacement with the server owner before you [confirm the certificate](./mailboxes.mdx#servers-with-their-own-certificate).
+
 A step counts as sent only once the sending worker has handed it to the mailbox provider. If a mailbox is still reconnecting after a worker restart or upgrade, the unsent step goes back to the queue automatically. This is an informational delay in the recent log, costs no failed-send attempt, and does not appear in **Needs attention**. Historical reconnect retries receive the same presentation only when stored task evidence confirms an internal preparation retry; unverified historical failures remain unchanged. A send the mail provider could not take just then (no answer, a dropped connection, or a request to slow down) is retried automatically and shows in the recent log as a delay, not in **Needs attention**; it still counts as a failed attempt. A send held back before it leaves Warmbly, because its mailbox is paused or held, at its sending limit, or the campaign reached today's limit, is postponed without spending an attempt and also shows as a delay in the recent log. Provider refusals, and a send that has used all its attempts, keep their reasons in **Needs attention**. A mailbox that no running sending worker holds is passed over rather than picked, and a pass that fails for any reason is followed by another about a minute later, so a failure never leaves a campaign's leads queued until it is restarted. After five counted send failures the lead is marked **Failed** and dropped from the campaign, so a mailbox that can never send does not loop forever. A recipient the mail server refuses outright is not retried: it is recorded as a **Bounced** lead straight away and goes through the same bounce handling (suppression, guardrails, webhooks) as a bounce notice. A campaign that finished while a send was still in flight reopens to retry it.
 
 Every sent count counts emails only: the contact's **Sent** total, a lead's sent steps, the campaign's progress and the rates its guardrails judge. Wait, condition and action steps move a lead through the flow but send nothing, so a lead is **Done** once every email step has gone out, however many other steps sit between them.
@@ -472,9 +474,26 @@ A link that already carries one of these keeps the hand-written value; only the 
 
 <Fold>
 
+## Avoid duplicate outreach
+
+In a new campaign, open **Leads**. For an existing campaign, open **Preferences > Deliverability**. Both settings start off and apply only to campaigns where you enable them.
+
+- **Skip leads contacted by other campaigns** checks whether the same contact already received outreach or has a send reserved in another campaign in this workspace. Follow-ups within this campaign can continue.
+- **Maximum leads per company** caps distinct contacts reached across the workspace. Choose `1` to reach one person per company, or `0` to remove the cap. The first eligible leads to reserve a send take the available places. To prefer one founder over another, order the leads before starting.
+
+Warmbly checks the outreach history it has at send time. This includes campaign email and social outreach, including outstanding reservations. Failed reservations, profile visits and withdrawn-invite actions do not count. A previous send outside Warmbly, a deleted history record or a CC address cannot be detected by these checks. A campaign without the settings can still reach another person, so enable them on every campaign that should respect the same limits.
+
+Give colleagues the same `linkedin_company_id` custom field, or the same `company_domain` such as `example.com`. Warmbly uses the first available value in that order, then the work email domain, then the company name. It ignores common personal mail domains when inferring an employer. A lead without a company identifier can still receive outreach. Use one consistent identifier across lists so a domain and a LinkedIn ID for the same company do not count separately.
+
+</Fold>
+
+<Fold>
+
 ## Scheduling
 
-Campaigns send only inside the **weekly sending windows** you define, in the campaign's timezone. Each day is independent, with different hours or several windows per day, set from presets like `Mon-Fri 9-5` or by dragging on the grid (which is Monday-first).
+Campaigns send only inside the **weekly sending windows** you define, in the campaign's timezone by default. Each day is independent, with different hours or several windows per day, set from presets like `Mon-Fri 9-5` or by dragging on the grid (which is Monday-first).
+
+With recipient-local scheduling, one `9am` to `5pm` window works across regions. Set the contact's `timezone` custom field to an IANA zone such as `Asia/Tokyo`. If it is missing, Warmbly tries to infer the lead's location and falls back to the campaign timezone. Mailbox hours and daily caps still apply.
 
 A new campaign follows the workspace timezone, set under **Settings > Profile > Timezones** (which also lists every campaign's and mailbox's timezone, each changeable there in one place), until you give it one of its own on its Schedule tab; while the workspace has no timezone, the wizard starts from your browser's instead. A campaign created through the API without a timezone follows the workspace too and reports the zone in use as `effective_timezone`. Check the zone when a campaign is meant for another region: an `8am` to `6pm` window is read in that zone, so a campaign started in the morning in New York on a London schedule has already used most of its day.
 

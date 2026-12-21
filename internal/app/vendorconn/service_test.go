@@ -91,14 +91,18 @@ func (m *memVendors) Create(_ context.Context, c *models.VendorConnection, _ uui
 	m.conns[c.ID] = &cp
 	return nil
 }
-func (m *memVendors) SaveGraphKitLink(ctx context.Context, orgID, userID uuid.UUID, _ *repository.GraphKitWorkspace, label string) (uuid.UUID, error) {
+func (m *memVendors) SaveGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, _ *repository.GraphKitWorkspace, label string) (uuid.UUID, error) {
 	for _, c := range m.conns {
-		if c.OrganizationID == orgID && c.Vendor == mailvendor.VendorGraphKit {
+		if c.OrganizationID == orgID && c.Vendor == mailvendor.VendorGraphKit && (accountID == uuid.Nil && !c.GraphKitAccount || accountID == c.ID) {
 			c.Label, c.Status, c.LastError = label, "active", ""
 			return c.ID, nil
 		}
 	}
-	c := &models.VendorConnection{ID: uuid.New(), OrganizationID: orgID, Vendor: mailvendor.VendorGraphKit, Label: label, AutoAdd: true}
+	dedicated := accountID != uuid.Nil
+	if !dedicated {
+		accountID = uuid.New()
+	}
+	c := &models.VendorConnection{ID: accountID, GraphKitAccount: dedicated, OrganizationID: orgID, Vendor: mailvendor.VendorGraphKit, Label: label, AutoAdd: true}
 	return c.ID, m.Create(ctx, c, userID)
 }
 
@@ -120,9 +124,9 @@ func (m *memVendors) Get(_ context.Context, org, id uuid.UUID) (*models.VendorCo
 	}
 	return nil, nil
 }
-func (m *memVendors) Delete(_ context.Context, org, id uuid.UUID) (bool, error) {
-	if c, ok := m.conns[id]; ok && c.OrganizationID == org {
-		delete(m.conns, id)
+func (m *memVendors) Delete(_ context.Context, conn *models.VendorConnection) (bool, error) {
+	if c, ok := m.conns[conn.ID]; ok && c.OrganizationID == conn.OrganizationID && (!c.GraphKitAccount || c.UpdatedAt.Equal(conn.UpdatedAt)) {
+		delete(m.conns, conn.ID)
 		return true, nil
 	}
 	return false, nil

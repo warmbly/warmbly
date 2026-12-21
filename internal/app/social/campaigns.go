@@ -196,7 +196,12 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the social connection is unavailable", RetryAfter: noAccountRetry}
 	}
 	held, err := s.Repo.ReserveAction(ctx, api.source, row)
-	if err != nil || held == nil {
+	if err == nil && held == nil {
+		// A different campaign may have reserved this lead or company first.
+		// Leave the step untouched so routing can recheck the limit.
+		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the lead is no longer available for outreach"}
+	}
+	if err != nil {
 		log.Warn().Err(err).Str("campaign_id", req.CampaignID.String()).Msg("social: reserving a campaign step failed")
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not record the step"}
 	}

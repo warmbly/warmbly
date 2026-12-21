@@ -309,6 +309,40 @@ An install from before the portal service keeps working when it is updated: only
 
 Upgrade the backend first and confirm its database migrations complete before upgrading consumers. Consumers wait up to two minutes for the clean migration version required by their embedded code before starting database-dependent work. If the backend is still old or a migration failed, the consumer exits with an actionable schema-readiness error and can retry through the container restart policy. It does not run migrations or ignore missing tables.
 
+The current and previous backend releases can run together during an upgrade or rollback. Upgrade all backend replicas before offering warmup days on direct connections. Both the start and finish of Google or Microsoft sign-in must reach an upgraded backend for the selected days to carry over. Allow ten minutes for outstanding sign-ins to finish before a planned rollback. If either step reached an older backend, check the mailbox’s warmup days afterward. It may follow the sending plan until you edit it.
+
+Upgrade all backend replicas before using [warmup sending days on imports](../guides/mailbox-import.mdx#settings-for-every-mailbox). Each replica runs imports. The previous release preserves saved schedules and preferences but can finish an outstanding import without applying its day choices. Let those imports finish, including pending sign-ins, before a planned rollback.
+
+After an emergency rollback, review affected rows before import history expires. This read-only query shows the requested settings for one workspace. Replace the placeholder with its UUID. A nonempty mapped cell takes precedence. An updated mailbox without a mapped value keeps its schedule unless the batch override is true. Compare with the mailbox's current settings and any later edits before correcting days in **Mailboxes**.
+
+```sql
+SELECT r.import_id, r.line, r.email_account_id, r.status,
+       r.fields ->> (i.settings ->> 'warmup_days_header') AS mapped_days,
+       i.settings ->> 'warmup_days' AS batch_days,
+       i.settings ->> 'update_existing_warmup_days' AS batch_override
+FROM mailbox_imports i JOIN mailbox_import_rows r ON r.import_id = i.id
+WHERE i.organization_id = '<workspace-uuid>'
+  AND i.settings ?| ARRAY['warmup_days', 'warmup_days_header']
+  AND i.settings ->> 'warmup' IS DISTINCT FROM 'false'
+  AND r.status IN ('connected', 'updated')
+ORDER BY i.created_at, r.line;
+```
+
+Migration `000464` adds nullable billing fields and guards pending mailbox resumes at the database, without a backfill. Each metered backend with the store connected uses one direct connection to listen for paid resumes. Mailbox actions use at most four more direct connections per process. If all slots are busy, try the action again in a moment. The current and previous backend releases can run together. An older worker leaves early bills and paid mailbox resumes reserved for an upgraded worker. Allow those operations and any deferred social charges to finish before a planned rollback. Keep the migration in place. If every upgraded backend stops, the outstanding work waits until one returns. A mailbox that reaches its cancellation deadline during that time can end even if a card payment cleared. Check pending resumes before rolling back and restore an upgraded backend promptly if any remain.
+
+Migrations `000462` and `000463` build indexes concurrently on `tasks` and `warmup_tasks` for the hourly warmup safety check. Allow extra time and disk space on instances with a long send history. Writes can continue during indexing. The previous release can run with both indexes in place during a rollback.
+
+An interrupted concurrent build can leave an invalid index with the expected name. Before upgrading consumers, confirm that this query returns two rows with `indisvalid` set to true. If either index is missing or invalid, stop the rollout and investigate the migration logs. Do not force the migration version.
+
+```sql
+SELECT indexrelid::regclass, indisvalid
+FROM pg_index
+WHERE indexrelid IN (
+  to_regclass('idx_tasks_warmup_executor_started'),
+  to_regclass('idx_warmup_tasks_dispatch_started')
+);
+```
+
 ### Unibox forwarding upgrade order
 
 Do not use forwarding to suppressed recipients until every backend handling submissions, queued send callbacks and worker/control-plane authorization has been upgraded, old requests have drained and old replicas have retired. During a mixed-backend rollout, pause Unibox submissions and queued send dispatch: an old backend still refuses these forwards. Existing clients can already submit forwards, so frontend ordering alone is insufficient. Verify old-replica retirement explicitly rather than relying on release completion or one healthy backend. No worker schema change or mailbox reconnect is required. See [send safety](./send-safety.mdx#shared-send-time-admission).

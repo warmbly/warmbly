@@ -44,6 +44,7 @@ type WorkerService struct {
 	mailManager *mailmanager.MailManager
 	// loads holds the mailboxes being loaded, so a republished ADD_EMAIL never dials twice.
 	loads                  sync.Map // uuid.UUID -> *mailboxLoad
+	loadTLSFailures        sync.Map // uuid.UUID -> *errx.MailError
 	pendingSendResults     sync.Map // uuid.UUID -> pendingSendResult
 	pendingFilingDeferrals sync.Map // uuid.UUID -> models.WarmupFilingDeferralRequest
 	unfileableMailboxes    sync.Map // uuid.UUID -> struct{}, logged once per process
@@ -81,6 +82,7 @@ func (s *WorkerService) Init() error {
 		s.mailManager.WireTokenBroker(s.TokenBroker)
 	}
 	s.mailManager.ExecutorID, _ = uuid.Parse(s.ID)
+	s.mailManager.OnComplaint = s.RecordComplaint
 
 	return nil
 }

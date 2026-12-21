@@ -32,6 +32,8 @@ func (s *contactService) CampaignStates(ctx context.Context, orgID, contactID uu
 
 // endedCopy says why a flow is over, keyed by lead status or route exclusion (they share values).
 var endedCopy = map[string]string{
+	"already_contacted":            "Another campaign has contacted this lead or reserved a send",
+	"company_limit":                "This campaign's limit for the company has been reached",
 	models.LeadStatusUnsubscribed:  "Unsubscribed, sending stopped",
 	models.LeadStatusBounced:       "Bounced, sending stopped",
 	models.LeadStatusFailed:        "Dropped after every send attempt failed",

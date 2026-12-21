@@ -6,11 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"math/rand/v2"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/warmbly/warmbly/internal/client/goog"
 	"github.com/warmbly/warmbly/internal/client/msgraph"
 	"github.com/warmbly/warmbly/internal/client/smtpimap/imap"
 	"github.com/warmbly/warmbly/internal/config"
@@ -43,21 +46,65 @@ var imapWatchDials = rate.NewLimiter(rate.Limit(20), 20)
 
 // pushRefusal is a mailbox's last refused channel: which target, when to ask again, when it was reported.
 type pushRefusal struct {
-	target   string
-	retryAt  time.Time
-	reported time.Time
+	target     string
+	generation uuid.UUID
+	retryAt    time.Time
+	reported   time.Time
+	reason     string
 }
 
-// pushRefusals is kept per process, not per WMail, so a rebuilt mailbox neither asks early nor reports again.
+// The process copy also covers workers running without a shared cache.
 var pushRefusals sync.Map // uuid.UUID -> pushRefusal
+
+type cachedPushRefusal struct {
+	RetryAt  time.Time
+	Reported time.Time
+	Reason   string
+}
+
+func (w *WMail) refusalKey(target string) string {
+	return "mailbox:push:refusal:v1:" + w.ID.String() + ":" + w.TransportGeneration.String() + ":" + target
+}
+
+func (w *WMail) pushBackoff(ctx context.Context, target string) pushRefusal {
+	if v, ok := pushRefusals.Load(w.ID); ok {
+		if r := v.(pushRefusal); r.target == target && r.generation == w.TransportGeneration {
+			return r
+		}
+	}
+	// Consult Redis once per target on startup, never on every sync tick.
+	if w.Cache != nil && target != "" && w.push.checkedTarget != target {
+		w.push.checkedTarget = target
+		var saved cachedPushRefusal
+		if w.Cache.GetJSON(ctx, w.refusalKey(target), &saved) == nil {
+			r := pushRefusal{target: target, generation: w.TransportGeneration, retryAt: saved.RetryAt, reported: saved.Reported, reason: saved.Reason}
+			pushRefusals.Store(w.ID, r)
+			return r
+		}
+	}
+	return pushRefusal{}
+}
+
+func pushFailureReason(err error) string {
+	var call *errx.ProviderCallError
+	if !errors.As(err, &call) || call.Mail == nil {
+		return "push"
+	}
+	reason := call.Op + ":" + string(call.Mail.Code)
+	if f := call.Mail.Failure; f != nil {
+		reason += ":" + strconv.Itoa(f.Status) + ":" + f.Cause
+	}
+	return reason
+}
 
 // pushChannel is the provider channel a mailbox holds open, and what the
 // control plane asked for.
 type pushChannel struct {
-	mu    sync.Mutex
-	want  *models.AddWorkerEmailPushData
-	state *models.MailboxPushState
-	renew atomic.Bool
+	checkedTarget string // sync goroutine only
+	mu            sync.Mutex
+	want          *models.AddWorkerEmailPushData
+	state         *models.MailboxPushState
+	renew         atomic.Bool
 	// unsent is set while the control plane has not taken the current state.
 	unsent atomic.Bool
 	// closed is the last channel this worker closed, so a stored copy a consumer never cleared is not adopted.
@@ -100,9 +147,18 @@ func (w *WMail) liveSignal() (bool, time.Time) {
 	}
 	w.push.mu.Lock()
 	defer w.push.mu.Unlock()
-	if s, want := w.push.state, w.push.want; s != nil && want != nil && s.ExpiresAt.After(time.Now()) &&
-		(s.Provider == models.MailboxPushGraph && want.GraphNotificationURL != "" || s.Provider == models.MailboxPushGmail && want.GmailTopic != "") {
-		return true, s.ExpiresAt
+	s, want := w.push.state, w.push.want
+	if s != nil && want != nil && s.ExpiresAt.After(time.Now()) {
+		switch s.Provider {
+		case models.MailboxPushGraph:
+			if want.GraphNotificationURL != "" && (s.Credential == "" || s.Credential == credentialPrint(want.GraphNotificationURL+"\x00"+want.GraphClientState)) {
+				return true, s.ExpiresAt
+			}
+		case models.MailboxPushGmail:
+			if want.GmailTopic != "" && (s.Credential == "" || s.Credential == credentialPrint(want.GmailTopic)) {
+				return true, s.ExpiresAt
+			}
+		}
 	}
 	return false, time.Time{}
 }
@@ -113,6 +169,11 @@ func (w *WMail) signalChanged() {
 	case w.signal <- struct{}{}:
 	default:
 	}
+}
+
+// ImapIdleHeld reports whether the IMAP watcher holds INBOX in IDLE now.
+func (w *WMail) ImapIdleHeld() bool {
+	return w.push.imapIdle.Load()
 }
 
 // setImapIdle records whether IDLE holds INBOX and reports whether it changed.
@@ -126,7 +187,7 @@ func (w *WMail) setImapIdle(held bool) bool {
 
 // pushTarget names the channel the control plane asked for, so a changed topic or endpoint is tried at once.
 func pushTarget(want *models.AddWorkerEmailPushData) string {
-	if want == nil {
+	if want == nil || want.GmailTopic == "" && want.GraphNotificationURL == "" {
 		return ""
 	}
 	return credentialPrint(want.GmailTopic + "\x00" + want.GraphNotificationURL + "\x00" + want.GraphClientState)
@@ -141,6 +202,9 @@ func pushRetryAt(err error, now time.Time) time.Time {
 	}
 	if f := mailErr.Failure; f.Disposition == errx.SendPermanent || f.Disposition == errx.SendAuth {
 		at = now.Add(pushRefusedRetryAfter)
+	}
+	if mailErr.Failure.Cause == goog.WatchTopicMismatch {
+		at = now.Add(pushRetryAfterMax)
 	}
 	if r := mailErr.Failure.RetryAt; r != nil && r.After(at) {
 		at = *r
@@ -172,10 +236,7 @@ func (w *WMail) maintainPush(ctx context.Context) {
 	w.push.mu.Unlock()
 	renew := w.push.renew.Swap(false)
 	target := pushTarget(want)
-	var refusal pushRefusal
-	if v, ok := pushRefusals.Load(w.ID); ok {
-		refusal = v.(pushRefusal)
-	}
+	refusal := w.pushBackoff(ctx, target)
 	if !renew && refusal.target == target && now.Before(refusal.retryAt) {
 		if w.push.unsent.Load() {
 			w.reportPush(state)
@@ -200,19 +261,26 @@ func (w *WMail) maintainPush(ctx context.Context) {
 	}
 	// A mailbox stopping mid-call is not a refusal; a channel it closed on the way is still reported below.
 	if err != nil && ctx.Err() == nil {
-		next := pushRefusal{target: target, retryAt: pushRetryAt(err, now), reported: refusal.reported}
+		next := pushRefusal{target: target, generation: w.TransportGeneration, retryAt: pushRetryAt(err, now), reported: refusal.reported, reason: pushFailureReason(err)}
 		event := log.Debug()
-		if refusal.target != target || now.Sub(refusal.reported) >= pushReportEvery {
+		if refusal.reason != next.reason || now.Sub(refusal.reported) >= pushReportEvery {
 			next.reported = now
 			event = log.Warn()
 			// Workers ship no logs, so this daily report is how an operator sees why push is off.
-			errs.CaptureException(err, errs.Tag("component", "mailbox_push"), errs.Tag("provider", string(w.EmailType)), errs.Tag("email_id", w.ID.String()))
+			errs.CaptureException(err, errs.Tag("component", "mailbox_push"), errs.Tag("provider", string(w.EmailType)), errs.Tag("email_id", w.ID.String()),
+				errs.Tag("$exception_fingerprint", "worker:push:"+string(w.EmailType)+":"+next.reason))
 		}
 		pushRefusals.Store(w.ID, next)
+		if w.Cache != nil && target != "" {
+			_ = w.Cache.SetJSON(ctx, w.refusalKey(target), cachedPushRefusal{RetryAt: next.retryAt, Reported: next.reported, Reason: next.reason}, pushReportEvery)
+		}
 		event.Err(err).Str("email_id", w.ID.String()).Msg("mailbox push channel not opened; polling continues")
 	} else if err == nil && !refusal.reported.IsZero() && !samePush(state, next) {
 		// Only a channel the provider just opened, renewed or closed clears the refusal; a no-op proves nothing.
 		pushRefusals.Delete(w.ID)
+		if w.Cache != nil && target != "" {
+			w.Cache.Del(ctx, w.refusalKey(target))
+		}
 	}
 	// A failed open still reports a channel it closed on the way, and a lost report is sent again next pass.
 	if samePush(state, next) && !w.push.unsent.Load() {
