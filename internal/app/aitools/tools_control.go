@@ -14,6 +14,9 @@ import (
 func (r *Registry) AgentInstructions(ctx context.Context, inv Invocation) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nWorkspace %s. Agent %s. Policy %s. Paused %t. Check get_agent_permissions for the current tool decision. Never use another tool to bypass a restriction.", inv.OrgID, inv.Agent, inv.Policy.Mode, inv.Policy.Paused)
+	if r.Permits(inv, "create_campaign_draft") || r.Permits(inv, "update_campaign_step") {
+		b.WriteString("\n" + skills.CampaignCopyGuidance)
+	}
 	if r.skills == nil || !r.Permits(inv, "load_skill") {
 		return b.String()
 	}

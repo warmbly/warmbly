@@ -117,7 +117,9 @@ The draft answers the thread's newest message. When someone else sent it, the re
 
 ### Writing campaign copy
 
-Campaign names are 3 to 50 bytes and descriptions at most 300, and the tool schemas carry both limits. Use `{{contact.firstName|there}}`, `{{contact.company.name}}`, `{{contact.custom.role}}`, `{{sender.firstName}}` and `{{spin:Hi|Hey}}`. Go template actions with a leading dot still work, including `{{.FirstName}}`, `{{.LastName}}`, `{{.Email}}`, `{{.Company}}`, `{{.Phone}}`, the sending mailbox as `{{.Sender.FirstName}}`, and a contact custom field as `{{.key}}` with the key exactly as stored. Custom field keys are case-sensitive. See [Personalization](../guides/expressions.mdx) for fallbacks, conditions and helpers. Segment conditions take the operator names `GET /segments/fields` lists, and also accept `eq`, `ne`, `ge` and `le`.
+Campaign names are 3 to 50 bytes and descriptions at most 300, and the tool schemas carry both limits. Use Warmbly's Go template syntax for the contact's `{{.FirstName}}`, `{{.LastName}}`, `{{.Email}}`, `{{.Company}}` and `{{.Phone}}`. Use `{{.Sender.FirstName}}` for the sender. Custom keys such as `{{.industry}}` are case-sensitive.
+
+Write `{{.FirstName | default "there"}}` for a fallback, `{{if .Company}} at {{.Company}}{{end}}` for an optional phrase and `{Hi|Hey}` for equal choices. You can also use named paths like `{{contact.firstName}}` and weighted choices like `{{spin:[3]Hi|[1]Hey}}`. See [Personalization](../guides/expressions.mdx) for examples and helpers. Segment conditions take the operator names `GET /segments/fields` lists, and also accept `eq`, `ne`, `ge` and `le`.
 
 ### Create a step split
 
@@ -127,10 +129,10 @@ Include `steps[].variants` in `create_campaign_draft`. Use a unique name per ste
 {
   "name": "Founder introductions",
   "steps": [{
-    "subject": "An idea for {{contact.company.name}}",
-    "body": "Hi {{contact.firstName|there}}, open to a quick chat?",
+    "subject": "An idea{{if .Company}} for {{.Company}}{{end}}",
+    "body": "Hi {{.FirstName | default \"there\"}}, open to a quick chat?",
     "variants": [
-      {"name": "Short opener", "weight": 100, "body_plain": "{{spin:Hey|Hi}} {{contact.firstName|there}}, can I send the details?"}
+      {"name": "Short opener", "weight": 100, "body_plain": "{Hi|Hey} {{.FirstName | default \"there\"}}, can I send the details?"}
     ]
   }]
 }

@@ -121,6 +121,11 @@ func Normalize(src string) (string, error) {
 	if plan != nil {
 		src = plan.Source
 	}
+	return NormalizeFields(src)
+}
+
+// NormalizeFields resolves Go field aliases after copy extensions are expanded.
+func NormalizeFields(src string) (string, error) {
 	w, rewritten, _ := analyze(src)
 	if w == nil {
 		return rewritten, nil // the compiler reports a syntax error itself

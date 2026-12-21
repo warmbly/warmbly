@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -48,6 +49,10 @@ func (h *Handler) agentAPI(c *gin.Context) aitools.APIDispatcher {
 }
 
 func (d *routerDispatcher) Do(ctx context.Context, method, path string, query url.Values, body []byte) (int, []byte, error) {
+	// Agent permissions are dashboard-only, even for a bridge carrying a manager's session.
+	if path == "/ai/autonomy" || strings.HasPrefix(path, "/ai/autonomy/") {
+		return 0, nil, aitools.ErrToolForbidden
+	}
 	u := url.URL{Path: "/v1" + path, RawQuery: query.Encode()}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if err != nil {

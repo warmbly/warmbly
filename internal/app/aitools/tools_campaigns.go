@@ -7,17 +7,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/warmbly/warmbly/internal/app/skills"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/utils/validate"
 )
 
 // mergeVarsHelp is how campaign copy names contact and sender data, for every tool that writes copy.
-const mergeVarsHelp = "Use {{contact.firstName|there}}, {{contact.company.name}}, {{contact.custom.role}}, {{sender.firstName}} and {{spin:Hi|Hey}}. " +
-	"Existing Go template actions also work: {{.FirstName}}, {{.LastName}}, {{.Email}}, {{.Company}}, {{.Phone}}, " +
-	"and the sending mailbox as {{.Sender.FirstName}} or {{.Sender.Name}}. A contact custom field is {{.key}} with the key exactly as stored; keys are case-sensitive. " +
+const mergeVarsHelp = skills.CampaignCopyGuidance +
+	" Other fields include {{.LastName}}, {{.Email}}, {{.Phone}} and {{.Sender.Name}}. Custom keys are case-sensitive. " +
 	"Built-in fields also accept first_name, firstName and firstname spellings, but not other casings such as {{.FIRSTNAME}}. " +
-	"{{.Company | default \"your team\"}} sets a fallback for an empty field. read_doc guides/expressions covers conditions and helpers."
+	"Optional alternatives include {{contact.firstName}} and weighted {{spin:[3]Hi|[1]Hey}}. See read_doc guides/expressions for more helpers."
 
 // campaignNameProp and campaignDescriptionProp carry the bounds validate.CampaignName enforces.
 func campaignNameProp(desc string) map[string]any {

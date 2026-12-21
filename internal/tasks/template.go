@@ -16,6 +16,7 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/tmplfuncs"
 	"github.com/warmbly/warmbly/internal/pkg/tmplvars"
 	"github.com/warmbly/warmbly/internal/pkg/warmpersona"
+	"github.com/warmbly/warmbly/pkg/personalization"
 )
 
 // Conversation represents a warmup conversation for AI generation
@@ -56,19 +57,11 @@ var tmplCache tmplfuncs.Cache
 
 // Standard fields and the typed Sender namespace take precedence over custom fields.
 func buildTemplateData(contact models.Contact, context TemplateContext) map[string]any {
-	data := make(map[string]any, len(contact.CustomFields)+7+tmplvars.AliasCount())
-	for k, v := range contact.CustomFields {
-		data[k] = v
+	fields := personalization.Contact{
+		FirstName: contact.FirstName, LastName: contact.LastName, Email: contact.Email,
+		Company: contact.Company, Phone: contact.Phone, UnsubscribeLink: context.UnsubscribeLink, Custom: contact.CustomFields,
 	}
-	data["FirstName"] = contact.FirstName
-	data["LastName"] = contact.LastName
-	data["Email"] = contact.Email
-	data["Company"] = contact.Company
-	data["Phone"] = contact.Phone
-	data["Sender"] = context.Sender
-	data[UnsubscribeLinkVar] = context.UnsubscribeLink
-	tmplvars.AddAliases(data, contact.CustomFields)
-	return data
+	return fields.Fields(context.Sender)
 }
 
 // normalizeTemplate is the one rewrite every campaign compile goes through.
@@ -126,7 +119,7 @@ func RenderTemplateWith(tmpl string, contact models.Contact, context TemplateCon
 		return fallbackRenderTemplate(tmpl, data)
 	}
 
-	out, err := tmplfuncs.Execute(t, data)
+	out, err := personalization.Execute(t, data)
 	if err != nil {
 		return fallbackRenderTemplate(tmpl, data)
 	}
@@ -168,7 +161,7 @@ func (c TemplateContext) renderCopy(src string, contact models.Contact, data map
 			}
 		}
 	} else if t := compiledTemplate(src); t != nil {
-		if rendered, err := tmplfuncs.Execute(t, data); err == nil {
+		if rendered, err := personalization.Execute(t, data); err == nil {
 			return strings.ReplaceAll(rendered, "<no value>", "")
 		}
 	}

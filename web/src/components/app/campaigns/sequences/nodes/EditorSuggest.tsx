@@ -50,9 +50,9 @@ const CAMPAIGN_HELPERS: Item[] = [
         id: "spin",
         group: "Functions",
         label: "Choose a greeting",
-        hint: "{{spin:…}}",
+        hint: "{Hi|Hey}",
         search: "spin spintax alternatives variation choose greeting",
-        insert: { type: "text", text: "{{spin:Hi|Hey|Hello}}" },
+        insert: { type: "text", text: "{Hi|Hey}" },
     },
     {
         id: "weighted",
@@ -60,7 +60,7 @@ const CAMPAIGN_HELPERS: Item[] = [
         label: "Weighted options",
         hint: "[3] / [1]",
         search: "spin weighted choice options",
-        insert: { type: "text", text: "{{spin:[3]Hi|[1]Hello}}" },
+        insert: { type: "text", text: "{{spin:[3]Hi|[1]Hey}}" },
     },
     {
         id: "expression",
@@ -76,7 +76,7 @@ const CAMPAIGN_HELPERS: Item[] = [
         label: "Reusable snippet",
         hint: "{{use:…}}",
         search: "snippet reusable copy use",
-        insert: { type: "text", text: "{{snippet:hello}}Hello {{contact.firstName|there}}{{/snippet}}{{use:hello}}" },
+        insert: { type: "text", text: '{{snippet:hello}}Hello {{.FirstName | default "there"}}{{/snippet}}{{use:hello}}' },
     },
 ];
 
@@ -152,10 +152,12 @@ export default function EditorSuggest({
     const [trigger, setTrigger] = React.useState<{ from: number; query: string } | null>(null);
     const [active, setActive] = React.useState(0);
 
+    // Only suggest namespaced aliases when the writer starts typing one.
+    const alias = /^(?:contact|sender)\./.test(trigger?.query ?? "");
     const candidates = React.useMemo<Item[]>(() => {
         const campaign = variables.includes(SENDER_VARS[0].token);
-        const fieldToken = (v: { key: string; token: string }) => campaign && v.key !== "UnsubscribeLink" ? buildToken(campaignField(v.key)) : v.token;
-        const customToken = (key: string) => buildToken(campaign && /^[a-zA-Z0-9_]+$/.test(key) ? "contact.custom." + key : key);
+        const fieldToken = (v: { key: string; token: string }) => campaign && alias && v.key !== "UnsubscribeLink" ? buildToken(campaignField(v.key)) : v.token;
+        const customToken = (key: string) => buildToken(campaign && alias && /^[a-zA-Z0-9_]+$/.test(key) ? "contact.custom." + key : key);
         const fields: Item[] = [
             ...STANDARD_VARS.map((v) => ({
                 id: `f:${v.key}`,
@@ -205,7 +207,7 @@ export default function EditorSuggest({
             insert: { type: "chip" as const, token: fieldToken(v) },
         }));
         return [...fields, ...senderFields, ...linkItems, ...formLinks, ...(campaign ? CAMPAIGN_HELPERS : []), ...HELPERS];
-    }, [customKeys, forms, links, variables]);
+    }, [alias, customKeys, forms, links, variables]);
 
     const items = React.useMemo<Item[]>(() => {
         if (!trigger) return [];

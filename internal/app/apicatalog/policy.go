@@ -16,7 +16,6 @@ var blockedAreas = []struct{ prefix, reason string }{
 	{"/webhooks", "use the webhook tools, which keep the signing secret out of the conversation"},
 	{"/graphkit/workspace", "use the GraphKit connection page to link the two workspaces"},
 	{"/graphkit/social-link", "use Settings > Social accounts to link a GraphKit workspace in the browser"},
-	{"/ai/autonomy", "only a workspace manager in the dashboard can change agent permissions"},
 	{"/ai/tools", "this is the tool surface itself"},
 }
 

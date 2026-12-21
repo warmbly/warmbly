@@ -11,13 +11,13 @@ Personalization lets you write one email that comes out tailored for every conta
 
 <Step>
 
-In a campaign step's subject or body, type a merge field such as `{{contact.firstName}}`.
+In a campaign subject or body, type `{{.` to open the field picker. Choose a merge field such as `{{.FirstName}}`.
 
 </Step>
 
 <Step>
 
-Give fields that may be empty a fallback such as `{{contact.firstName|there}}`.
+Give fields that may be empty a fallback such as `{{.FirstName | default "there"}}`.
 
 </Step>
 
@@ -31,15 +31,23 @@ Open the Preview to check it renders as expected, with no leftover `{{...}}` tok
 
 ## Copy shared with GraphKit
 
-Use the same fields in a campaign subject and body. Type `{{contact.` in the email editor to see fields, or search for `spin`, `snippet` or `expression` after the opening braces. Older Go templates and single-brace choices still work. During a rolling upgrade, keep using these older forms until every backend that renders campaigns has been updated. If you need to roll back, pause campaigns using new syntax first. The older renderer preserves the saved source but cannot interpret the new forms.
+Use Warmbly's Go template syntax for campaign copy in both apps. Start a field with a dot. For a custom field, match the saved name and capitalization, as in `{{.industry}}`. The sender's fields start with `.Sender.`.
 
 ```text
-{{spin:Hi|Hey}} {{contact.firstName|there}},
+{Hi|Hey} {{.FirstName | default "there"}},
 
-Who handles hiring at {{contact.company.name|your team}}?
+Who handles hiring{{if .Company}} at {{.Company}}{{end}}?
 
-{{sender.firstName}}
+{{.Sender.FirstName}}
 ```
+
+If the company is missing, the question becomes "Who handles hiring?" The space before "at" is inside the condition, so the question mark stays in place. The greeting uses either "Hi" or "Hey" with equal probability.
+
+## Optional campaign syntax
+
+You can also use named paths like `{{contact.firstName}}` and `{{sender.firstName}}`. Type `{{contact.` or `{{sender.` for these suggestions. To insert a helper, type `{{` and search for `spin`, `snippet` or `expression`.
+
+During a rolling upgrade, use the standard fields and single-brace choices above until all campaign renderers have been updated. Before a rollback, pause campaigns using extensions that the older release cannot render.
 
 | Use | Example |
 | --- | --- |
@@ -52,12 +60,12 @@ Who handles hiring at {{contact.company.name|your team}}?
 
 For an optional field, put the fallback after a pipe as in `{{contact.firstName|there}}`. To show a whole phrase only when the field is present, use `{{if contact.firstName}}Hi {{contact.firstName}}!{{else}}Hello!{{end}}`.
 
-**Spintax.** `{{spin:[3]Hi|[1]Hello}}` makes Hi three times as likely as Hello. An omitted weight is 1. Each weight is a whole number from 1 to 10,000. Choices stay stable for a given campaign, step, contact and message part. HTML and plain text use the same draws when groups occur in the same order. Use the server preview with the real IDs to check delivery. A local editor preview can show the first option instead. Up to 128 groups per part can each have 2 to 32 options and nest 12 levels deep. Escape a separator inside an option with `\|`.
+**Weighted spintax.** `{{spin:[3]Hi|[1]Hey}}` makes Hi three times as likely as Hey. For equal choices, `{{spin:Hi|Hey}}` is another way to write `{Hi|Hey}`. An omitted weight is 1. Each weight is a whole number from 1 to 10,000. Choices stay stable for a given campaign, step, contact and message part. HTML and plain text use the same draws when groups occur in the same order. Use the server preview with the real IDs to check delivery. A local editor preview can show the first option instead. Up to 128 groups per part can each have 2 to 32 options and nest 12 levels deep. Escape a separator inside an option with `\|`.
 
 **Snippets.** Define a piece of copy once in the same subject or body, then insert it wherever you need it. A definition emits nothing. Each part can define 16 named snippets and reference them up to 64 times in total. Use letters, digits and underscores, starting with a letter. Snippets can contain fields and choices. They cannot call another snippet.
 
 ```text
-{{snippet:team}}{{contact.company.name|your team}}{{/snippet}}How is hiring at {{use:team}}?
+{{snippet:team}}{{.Company | default "your team"}}{{/snippet}}How is hiring at {{use:team}}?
 ```
 
 **Expressions.** Use `{{= ... }}` for a Common Expression Language (CEL) formula. This example handles a missing team size and compares a supplied number.
@@ -308,7 +316,7 @@ hasSuffix .contact_email "@acme.com"
 ## Gotchas
 
 - Standard fields are written `{{.FirstName}}`; `first_name`, `firstName` and `firstname` are accepted in campaign copy, other capitalizations are not.
-- Use `{{spin:a|b}}` in campaigns. The older `{a|b}` syntax also works.
+- Use `{Hi|Hey}` for equal choices and `{{spin:[3]Hi|[1]Hey}}` for weighted choices.
 - Always close `{{if}}` with `{{end}}`, and quote text values.
 - If a comparison on a custom field behaves oddly, switch `gt`/`lt` to `gtf`/`ltf`, or wrap the value in `num`.
 - A dotted field nobody filled in renders empty rather than erroring. A bare name that is not a built-in field, like `{{frist_name}}`, is refused when the step is saved; write a custom field with the dot, `{{.city}}`.
