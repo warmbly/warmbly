@@ -797,11 +797,11 @@ final class SessionStore {
             return generation == switchGeneration && account?.id == userID && identity == current
         }
         if let previous {
-            let restored = (try? await WorkspaceContext.$switchTicket.withValue(ticket) {
-                let _: SwitchOrgResponse = try await api.post("organization/switch/\(previous)")
-            }) != nil
+            let restored: SwitchOrgResponse? = try? await WorkspaceContext.$switchTicket.withValue(ticket) {
+                try await api.post("organization/switch/\(previous)")
+            }
             guard await live() else { return }
-            if restored, phase == .ready, previous == currentOrgID {
+            if restored != nil, phase == .ready, previous == currentOrgID {
                 let adopted = await api.commitWorkspaceSwitch(ticket, to: WorkspaceOwner(userID: userID, orgID: previous))
                 guard adopted, await live(), phase == .ready, previous == currentOrgID else { return }
                 // Everything loaded before was discarded, so the open screens load again.
