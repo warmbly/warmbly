@@ -35,11 +35,6 @@ func NewClient(origin, token string) (*Client, error) {
 	return NewClientForWorkspace(origin, token, "", nil)
 }
 
-// NewClientWithCache creates a client with an optional Redis-backed rate limiter.
-func NewClientWithCache(origin, token string, rc *cache.Cache) (*Client, error) {
-	return NewClientForWorkspace(origin, token, "", rc)
-}
-
 // NewClientForWorkspace creates a client scoped to a stable workspace key with
 // an optional Redis-backed rate limiter.
 func NewClientForWorkspace(origin, token, workspaceKey string, rc *cache.Cache) (*Client, error) {

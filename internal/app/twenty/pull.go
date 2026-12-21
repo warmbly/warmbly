@@ -334,9 +334,13 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 	stageMap := map[string]uuid.UUID{}
 	for idx, stage := range []string{"NEW", "SCREENING", "MEETING", "PROPOSAL", "CUSTOMER"} {
 		sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, stage, stage, "#64748b", idx, nil)
-		if serr == nil && sid != uuid.Nil {
-			stageMap[stage] = sid
+		if serr != nil {
+			return serr
 		}
+		if sid == uuid.Nil {
+			return errors.New("Twenty default stage mirror returned nil id")
+		}
+		stageMap[stage] = sid
 	}
 	after := cp.NextCursor
 	for pageNo := 0; pageNo < pullPageLimit; pageNo++ {
@@ -354,9 +358,14 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 				continue
 			}
 			if _, exists := stageMap[opp.Stage]; !exists {
-				if sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, opp.Stage, opp.Stage, "#64748b", len(stageMap), nil); serr == nil && sid != uuid.Nil {
-					stageMap[opp.Stage] = sid
+				sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, models.CRMProviderTwenty, opp.Stage, opp.Stage, "#64748b", len(stageMap), nil)
+				if serr != nil {
+					return serr
 				}
+				if sid == uuid.Nil {
+					return errors.New("Twenty custom stage mirror returned nil id")
+				}
+				stageMap[opp.Stage] = sid
 			}
 		}
 		set, err := BuildOpportunityMirrorSet(ctx, p.Deps.CRM, orgID, pipelineID, stageMap, page.Data)

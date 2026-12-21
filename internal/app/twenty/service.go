@@ -93,7 +93,10 @@ type cachedSettings struct {
 	at  time.Time
 }
 
-const settingsTTL = 30 * time.Second
+const (
+	settingsTTL       = 30 * time.Second
+	maxCachedSettings = 1024
+)
 
 // New constructs the Twenty CRM service and its internal puller, drainer, and
 // write-through external adapter.
@@ -207,6 +210,20 @@ func (s *Service) settingsRow(ctx context.Context, orgID uuid.UUID) (*repository
 		return nil, err
 	}
 	s.mu.Lock()
+	if _, exists := s.settings[orgID]; !exists && len(s.settings) >= maxCachedSettings {
+		now := time.Now()
+		for id, c := range s.settings {
+			if now.Sub(c.at) >= settingsTTL {
+				delete(s.settings, id)
+			}
+		}
+		if len(s.settings) >= maxCachedSettings {
+			for id := range s.settings {
+				delete(s.settings, id)
+				break
+			}
+		}
+	}
 	s.settings[orgID] = cachedSettings{row: row, at: time.Now()}
 	s.mu.Unlock()
 	return row, nil

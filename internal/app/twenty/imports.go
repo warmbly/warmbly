@@ -30,6 +30,7 @@ func (s *Service) Lists(ctx context.Context, orgID uuid.UUID, query, _ string, _
 		out = append(out, models.CRMList{
 			ExternalID: allPeopleListID,
 			Name:       allPeopleListName,
+			Size:       -1,
 		})
 	}
 	var personMetaID uuid.UUID
@@ -53,6 +54,7 @@ func (s *Service) Lists(ctx context.Context, orgID uuid.UUID, query, _ string, _
 				out = append(out, models.CRMList{
 					ExternalID: v.ID.String(),
 					Name:       v.Name,
+					Size:       -1,
 				})
 			}
 		}

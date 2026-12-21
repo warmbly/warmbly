@@ -64,6 +64,7 @@ export const ACTION_VISUAL: Record<string, { Icon: typeof TagIcon; tint: string;
     "clay.send_row": { Icon: SendIcon, tint: "text-violet-600", bg: "bg-violet-50", desc: "Add the event as a row in a Clay table." },
     "hubspot.upsert_contact": { Icon: BriefcaseIcon, tint: "text-orange-600", bg: "bg-orange-50" },
     "pipedrive.upsert_person": { Icon: BriefcaseIcon, tint: "text-slate-700", bg: "bg-slate-100" },
+    "twenty.upsert_person": { Icon: BriefcaseIcon, tint: "text-slate-700", bg: "bg-slate-100" },
     "salesforce.upsert_contact": { Icon: BriefcaseIcon, tint: "text-sky-600", bg: "bg-sky-50" },
     "close.upsert_lead": { Icon: BriefcaseIcon, tint: "text-emerald-600", bg: "bg-emerald-50" },
 };

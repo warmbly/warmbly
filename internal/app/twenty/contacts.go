@@ -203,16 +203,24 @@ func (s *Service) EnqueuePush(ctx context.Context, orgID uuid.UUID, objectType s
 	if !s.activeAuthoritative(ctx, orgID) || localID == uuid.Nil {
 		return
 	}
-	payloadKey := "local_id"
-	if objectType == "contact" || objectType == "person" {
-		payloadKey = "contact_id"
+	var kind, payloadKey string
+	switch objectType {
+	case models.CRMObjectDeal:
+		kind, payloadKey = models.CRMJobPushDeal, "local_id"
+	case models.CRMObjectTask:
+		kind, payloadKey = models.CRMJobPushTask, "local_id"
+	case models.CRMObjectNote:
+		kind, payloadKey = models.CRMJobPushNote, "local_id"
+	case "contact", "person":
+		kind, payloadKey = models.CRMJobPushContact, "contact_id"
+	default:
+		return
 	}
-	dedupe := "twenty:" + objectType + ":" + localID.String()
 	_ = s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
 		Provider:       provider,
-		Kind:           "push_" + objectType,
-		DedupeKey:      dedupe,
+		Kind:           kind,
+		DedupeKey:      "twenty:" + objectType + ":" + localID.String(),
 		Subject:        objectType,
 		Payload:        map[string]any{payloadKey: localID.String()},
 	})

@@ -66,6 +66,7 @@ export default function CrmSettings({
 }) {
     const crm = usePageCrm();
     const pd = crm.id === "pipedrive";
+    const tw = crm.id === "twenty";
     const queryClient = useQueryClient();
     const confirm = useConfirm();
     const canManage = usePermission("MANAGE_SETTINGS");
@@ -280,7 +281,7 @@ export default function CrmSettings({
                             <p className="text-[11.5px] text-amber-700">{errMessage(metadata.error, `Could not read your ${crm.name} ${crm.words.properties}.`)}</p>
                         )}
                         <Card
-                            title={pd ? "People and fields" : "Contacts and fields"}
+                            title={pd || tw ? "People and fields" : "Contacts and fields"}
                             description={`How Warmbly contacts and ${crm.name} ${crm.words.contacts} stay in step.`}
                             badge={<CrmBadge provider={crm.id} />}
                         >
@@ -304,19 +305,30 @@ export default function CrmSettings({
                             <OwnersTable disabled={disabled} />
                         </Card>
 
-                        <Card
-                            title="Activity"
-                            description={
-                                pd
-                                    ? "Which Warmbly events are logged as activities on the Pipedrive person."
-                                    : "Which Warmbly events are logged on the HubSpot contact timeline."
-                            }
-                        >
-                            <ActivityEditor config={draft} patch={patch} disabled={disabled} />
-                            <div className="pt-4 border-t border-slate-100">
-                                <WarmblyPropertiesEditor config={draft} patch={patch} disabled={disabled} />
-                            </div>
-                        </Card>
+                        {tw ? (
+                            <Card
+                                title="Activity"
+                                description="Email and calendar activity stay with Twenty's native integrations."
+                            >
+                                <p className="text-[12px] text-slate-600 leading-relaxed">
+                                    Warmbly mirrors People, Companies, Opportunities, Tasks and Notes without creating synthetic timeline notes.
+                                </p>
+                            </Card>
+                        ) : (
+                            <Card
+                                title="Activity"
+                                description={
+                                    pd
+                                        ? "Which Warmbly events are logged as activities on the Pipedrive person."
+                                        : "Which Warmbly events are logged on the HubSpot contact timeline."
+                                }
+                            >
+                                <ActivityEditor config={draft} patch={patch} disabled={disabled} />
+                                <div className="pt-4 border-t border-slate-100">
+                                    <WarmblyPropertiesEditor config={draft} patch={patch} disabled={disabled} />
+                                </div>
+                            </Card>
+                        )}
 
                         <Card title="Rules" description={`What a good reply does in ${crm.name}, and when ${crm.name} should stop a campaign.`}>
                             <div className="space-y-3">
@@ -348,7 +360,9 @@ export default function CrmSettings({
                                 description={
                                     pd
                                         ? "Extra Pipedrive fields shown on contacts and inbox threads, next to Owner, Label and Organization."
-                                        : "Extra HubSpot properties shown on contacts and inbox threads, next to Owner, Lifecycle stage and Lead status."
+                                        : tw
+                                          ? "Extra Twenty fields shown on contacts and inbox threads, next to Owner, Stage and Company."
+                                          : "Extra HubSpot properties shown on contacts and inbox threads, next to Owner, Lifecycle stage and Lead status."
                                 }
                             >
                                 <DisplayPropertiesEditor

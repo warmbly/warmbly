@@ -242,9 +242,6 @@ func (e *CRMExternal) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal 
 	}
 	stageName, xerr := e.resolveStageName(ctx, orgID, deal.StageID)
 	if xerr != nil {
-		if xerr != nil && xerr.Identifier == "crm_sync_pending" {
-			e.enqueueReconcile(ctx, orgID, "deal", deal.ID)
-		}
 		return xerr
 	}
 	var contactPtr *uuid.UUID
@@ -282,7 +279,13 @@ func (e *CRMExternal) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal 
 		}
 		return input
 	})
-	return xerr
+	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" {
+			e.enqueueReconcile(ctx, orgID, "deal", deal.ID)
+		}
+		return xerr
+	}
+	return nil
 }
 
 func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal *models.Deal, upd *models.UpdateDeal) (*models.UpdateDeal, *errx.Error) {

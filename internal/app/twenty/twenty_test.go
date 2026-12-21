@@ -3,6 +3,7 @@ package twenty
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -150,7 +151,7 @@ func TestUpdateContactRecordSendsPatchToTwenty(t *testing.T) {
 		t.Fatalf("unexpected test server URL: %s", srv.URL)
 	}
 
-	// Point NewClientWithCache at a test server by validating PersonUpdate.MarshalJSON directly
+	// Point NewClientForWorkspace at a test server by validating PersonUpdate.MarshalJSON directly
 	// and exercising UpdateContactRecord's patch assembly against a live origin-pinned client.
 	u := PersonUpdate{
 		CustomFields: map[string]any{
@@ -641,10 +642,12 @@ func TestCutoverActivateRejectsConcurrentSettingsUpdate(t *testing.T) {
 
 type pullOppRepo struct {
 	repository.CRMProviderRepository
-	cp           *models.TwentyPullCheckpoint
-	pipelineID   uuid.UUID
-	mirroredStgs []string
-	mirroredDeal *repository.MirrorDeal
+	cp              *models.TwentyPullCheckpoint
+	pipelineID      uuid.UUID
+	mirroredStgs    []string
+	mirroredDeal    *repository.MirrorDeal
+	stageErr        error
+	checkpointCalls int
 }
 
 func (r *pullOppRepo) GetTwentyCheckpoint(context.Context, uuid.UUID, int64, string) (*models.TwentyPullCheckpoint, error) {
@@ -661,6 +664,7 @@ func (r *pullOppRepo) SaveTwentyCheckpoint(_ context.Context, cp *models.TwentyP
 }
 
 func (r *pullOppRepo) WithTwentyCheckpoint(_ context.Context, cp *models.TwentyPullCheckpoint, _ uuid.UUID, mirror repository.TwentyCheckpointMirror) (bool, error) {
+	r.checkpointCalls++
 	if err := mirror(context.Background(), nil); err != nil {
 		return false, err
 	}
@@ -673,6 +677,9 @@ func (r *pullOppRepo) MirrorPipeline(context.Context, uuid.UUID, models.CRMProvi
 }
 
 func (r *pullOppRepo) MirrorStage(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ models.CRMProvider, extID, _ string, _ string, _ int, _ map[string]any) (uuid.UUID, error) {
+	if r.stageErr != nil && extID == "QUALIFIED" {
+		return uuid.Nil, r.stageErr
+	}
 	r.mirroredStgs = append(r.mirroredStgs, extID)
 	return uuid.New(), nil
 }
@@ -742,5 +749,129 @@ func TestPullOpportunitiesMirrorsCustomStagesAndUsesWindowFilter(t *testing.T) {
 	}
 	if repo.mirroredDeal == nil || repo.mirroredDeal.StageID == uuid.Nil {
 		t.Fatalf("expected mirrored deal with resolved stage ID, got %+v", repo.mirroredDeal)
+	}
+}
+
+func TestPullOpportunitiesAbortsCheckpointOnMirrorStageError(t *testing.T) {
+	orgID := uuid.New()
+	oppID := uuid.New()
+	pipelineID := uuid.New()
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"opportunities":[{"id":"`+oppID.String()+`","name":"Custom Deal","stage":"QUALIFIED"}]},"pageInfo":{"hasNextPage":false},"errors":[]}`)
+	}))
+	defer srv.Close()
+
+	origin, _ := twentyrest.ParseOrigin("https://127.0.0.1")
+	testClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			clone.URL.Host = strings.TrimPrefix(srv.URL, "https://")
+			return srv.Client().Transport.RoundTrip(clone)
+		}),
+	}
+	rest, _ := twentyrest.NewForTest(origin, "secret", testClient)
+	client := &Client{rest: rest}
+
+	repo := &pullOppRepo{pipelineID: pipelineID, stageErr: errors.New("db unavailable")}
+	puller := &Puller{Deps: PullDeps{CRM: repo, Checkpoints: repo}}
+	target := &models.TwentyTargetBinding{
+		OrganizationID:        orgID,
+		Generation:            1,
+		ConfigurationRevision: 1,
+		State:                 models.TwentyTargetActive,
+	}
+	if err := puller.pullOpportunities(context.Background(), orgID, target, nil, client); err == nil {
+		t.Fatal("expected pullOpportunities to fail when MirrorStage fails")
+	}
+	if repo.checkpointCalls != 0 {
+		t.Fatalf("expected checkpoint not to advance on MirrorStage failure, got %d calls", repo.checkpointCalls)
+	}
+}
+
+type dealReconcileRepo struct {
+	repository.CRMProviderRepository
+	settings *repository.CRMSettingsRow
+	target   *models.TwentyTargetBinding
+	enqueued []*models.CRMSyncJob
+}
+
+func (r *dealReconcileRepo) GetSettings(context.Context, uuid.UUID) (*repository.CRMSettingsRow, error) {
+	return r.settings, nil
+}
+
+func (r *dealReconcileRepo) GetTwentyTarget(context.Context, uuid.UUID) (*models.TwentyTargetBinding, error) {
+	return r.target, nil
+}
+
+func (r *dealReconcileRepo) GetLinkByLocal(context.Context, uuid.UUID, models.CRMProvider, string, uuid.UUID) (*models.CRMExternalLink, error) {
+	return &models.CRMExternalLink{ExternalID: "NEW"}, nil
+}
+
+func (r *dealReconcileRepo) PrepareTwentyOperation(context.Context, uuid.UUID, int64, int64, string, uuid.UUID) (*models.TwentyOperation, error) {
+	return nil, errors.New("operation store busy")
+}
+
+func (r *dealReconcileRepo) EnqueueJob(_ context.Context, job *models.CRMSyncJob) error {
+	r.enqueued = append(r.enqueued, job)
+	return nil
+}
+
+func TestPushDealCreateEnqueuesReconcileOnSyncPending(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	dealID := uuid.New()
+	stageID := uuid.New()
+	repo := &dealReconcileRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       models.CRMProviderTwenty,
+			ConnectionID:   &connID,
+		},
+		target: &models.TwentyTargetBinding{
+			OrganizationID: orgID,
+			ConnectionID:   &connID,
+			State:          models.TwentyTargetActive,
+			Generation:     1,
+		},
+	}
+	conns := &updateContactConns{
+		origin: "https://crm.example.test",
+		conn: &models.IntegrationConnection{
+			ID:             connID,
+			OrganizationID: orgID,
+			Provider:       models.IntegrationTwenty,
+		},
+	}
+	ext := NewCRMExternal(repo, conns)
+	xerr := ext.PushDealCreate(context.Background(), orgID, &models.Deal{
+		ID:      dealID,
+		Name:    "Acme Deal",
+		StageID: stageID,
+	})
+	if xerr == nil || xerr.Identifier != "crm_sync_pending" {
+		t.Fatalf("expected crm_sync_pending error, got %v", xerr)
+	}
+	if len(repo.enqueued) != 1 || repo.enqueued[0].Kind != models.CRMJobPushDeal || repo.enqueued[0].DedupeKey != "twenty:reconcile:deal:"+dealID.String() {
+		t.Fatalf("expected deal reconcile job enqueued, got %+v", repo.enqueued)
+	}
+}
+
+func TestSettingsRowCapsCacheSize(t *testing.T) {
+	repo := &onEventRepo{
+		settings: &repository.CRMSettingsRow{Provider: models.CRMProviderNative},
+	}
+	svc := New(Deps{Repo: repo})
+	for i := 0; i < maxCachedSettings+20; i++ {
+		if _, err := svc.settingsRow(context.Background(), uuid.New()); err != nil {
+			t.Fatalf("settingsRow failed: %v", err)
+		}
+	}
+	svc.mu.Lock()
+	n := len(svc.settings)
+	svc.mu.Unlock()
+	if n > maxCachedSettings {
+		t.Fatalf("expected s.settings len <= %d, got %d", maxCachedSettings, n)
 	}
 }

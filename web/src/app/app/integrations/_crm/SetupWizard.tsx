@@ -63,7 +63,8 @@ type StepKey = "switch" | "contacts" | "people" | "activity" | "rules";
 
 function steps(crm: CrmInfo): { key: StepKey; label: string; title: string; description: string }[] {
     const pd = crm.id === "pipedrive";
-    return [
+    const tw = crm.id === "twenty";
+    const list: { key: StepKey; label: string; title: string; description: string }[] = [
         {
             key: "switch",
             label: crm.name,
@@ -72,8 +73,8 @@ function steps(crm: CrmInfo): { key: StepKey; label: string; title: string; desc
         },
         {
             key: "contacts",
-            label: pd ? "People" : "Contacts",
-            title: pd ? "People and fields" : "Contacts and fields",
+            label: pd || tw ? "People" : "Contacts",
+            title: pd || tw ? "People and fields" : "Contacts and fields",
             description: `How Warmbly contacts and ${crm.name} ${crm.words.contacts} stay in step.`,
         },
         {
@@ -82,23 +83,24 @@ function steps(crm: CrmInfo): { key: StepKey; label: string; title: string; desc
             title: "Match your team",
             description: `${crm.name} users are matched to workspace members by email, so owners and assignees line up on both sides.`,
         },
-        {
+    ];
+    if (!tw) {
+        list.push({
             key: "activity",
             label: "Activity",
             title: `What shows up in ${crm.name}`,
             description: pd
                 ? "Choose which Warmbly events are logged as activities on the Pipedrive person."
-                : crm.id === "twenty"
-                    ? "Twenty keeps email and calendar activity natively; choose how Warmbly mirrors People and CRM records."
-                    : "Choose which Warmbly events are logged on the HubSpot contact timeline.",
-        },
-        {
-            key: "rules",
-            label: "Rules",
-            title: "Rules",
-            description: `What a good reply does in ${crm.name}, and when ${crm.name} should stop a campaign.`,
-        },
-    ];
+                : "Choose which Warmbly events are logged on the HubSpot contact timeline.",
+        });
+    }
+    list.push({
+        key: "rules",
+        label: "Rules",
+        title: "Rules",
+        description: `What a good reply does in ${crm.name}, and when ${crm.name} should stop a campaign.`,
+    });
+    return list;
 }
 
 const CHANGES: Record<ExternalCrm, string[]> = {

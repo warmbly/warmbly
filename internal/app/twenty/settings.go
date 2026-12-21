@@ -45,6 +45,11 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 	if err != nil {
 		return nil, errx.InternalError()
 	}
+	var baselineUpdated *time.Time
+	if row != nil {
+		u := row.UpdatedAt
+		baselineUpdated = &u
+	}
 	wasTwenty := row != nil && row.Provider == provider
 	if row == nil {
 		row = &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderNative, Config: models.DefaultCRMProviderConfigFor(provider)}
@@ -112,6 +117,9 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 			if xerr != nil {
 				return nil, xerr
 			}
+			if !sameSettingsTimestamp(baselineUpdated, run.StartingSettingsUpdated) {
+				return nil, errx.New(errx.Conflict, "CRM settings changed concurrently; please retry")
+			}
 			if ok, merr := cutover.MarkReady(ctx, run); merr != nil || !ok {
 				return nil, errx.InternalError()
 			}
@@ -138,6 +146,16 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 		s.Forget(orgID)
 	}
 	return s.Settings(ctx, orgID)
+}
+
+func sameSettingsTimestamp(a, b *time.Time) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Equal(*b)
 }
 
 func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMetadata, *errx.Error) {
