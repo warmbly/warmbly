@@ -51,8 +51,8 @@ export function replyRecipients(
     if (fromSelf) {
         // A follow-up to your own message: back to whoever it went to.
         to = uniqueExcept(originalTo, skip);
-        // Reply all moves anyone else copied into To; only a note to yourself goes back to you.
-        const copied = mode === "reply_all" ? uniqueExcept(originalCc, skip) : [];
+        // Anyone else copied moves into To; only a note that reached nobody else goes back to you.
+        const copied = uniqueExcept(originalCc, skip);
         if (to.length === 0) to = copied.length ? copied : uniqueExcept(originalTo.length ? originalTo : from, new Set());
     } else {
         const answerTo = uniqueExcept(replyTo, skip);
