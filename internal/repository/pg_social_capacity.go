@@ -2,11 +2,13 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
@@ -39,21 +41,69 @@ func (r *socialRepository) DemandOrganizations(ctx context.Context, after uuid.U
 	return ids, rows.Err()
 }
 
-// SocialDemandGeneration gives all replicas the same clock before they start
-// reading campaigns. Workspaces without live social accounts need no refresh.
-func (r *socialRepository) SocialDemandGeneration(ctx context.Context, org uuid.UUID) (int64, error) {
-	var now time.Time
-	var live bool
-	err := r.db.QueryRow(ctx, `SELECT clock_timestamp(), EXISTS(
- SELECT 1 FROM social_accounts WHERE organization_id=$1 AND removed_at IS NULL)`, org).Scan(&now, &live)
-	if err != nil || !live {
-		return 0, err
+type socialDemandSnapshotKey struct{}
+
+func (r *socialRepository) demandReader(ctx context.Context) sendResultDB {
+	if tx, ok := ctx.Value(socialDemandSnapshotKey{}).(pgx.Tx); ok {
+		return tx
 	}
-	return now.UnixMicro(), nil
+	return r.db
+}
+
+// WithSocialDemandSnapshot orders snapshot capture across replicas without holding a lock during collection.
+func (r *socialRepository) WithSocialDemandSnapshot(ctx context.Context, org uuid.UUID, collect func(context.Context, int64) error) error {
+	pool, err := r.db.SessionLocks()
+	if err != nil {
+		return err
+	}
+	if pool == nil {
+		pool = r.db.Pool
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	var unlocked bool
+	defer func() {
+		if unlocked {
+			conn.Release()
+			return
+		}
+		// If lock ownership is uncertain, close the session instead of returning it to the pool.
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = conn.Hijack().Close(closeCtx)
+	}()
+
+	// A lock taken inside the first SELECT would let a waiter capture an older snapshot before it waits.
+	key := "social-demand:" + org.String()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, key); err != nil {
+		return err
+	}
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var captured time.Time
+	var live bool
+	err = tx.QueryRow(ctx, `SELECT statement_timestamp(), pg_advisory_unlock(hashtextextended($1, 0)), EXISTS(
+ SELECT 1 FROM social_accounts WHERE organization_id=$2 AND removed_at IS NULL)`, key, org).Scan(&captured, &unlocked, &live)
+	if err != nil || !live {
+		return err
+	}
+	if !unlocked {
+		return errors.New("social demand snapshot lost its workspace lock")
+	}
+	if err := collect(context.WithValue(ctx, socialDemandSnapshotKey{}, tx), captured.UnixMicro()); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *socialRepository) DemandCampaigns(ctx context.Context, org, preview uuid.UUID) ([]models.Campaign, error) {
-	rows, err := r.db.Query(ctx, `SELECT `+CAMPAIGN_SELECT+` FROM campaigns
+	rows, err := r.demandReader(ctx).Query(ctx, `SELECT `+CAMPAIGN_SELECT+` FROM campaigns
  WHERE organization_id=$1 AND (($2='00000000-0000-0000-0000-000000000000'::uuid AND status='active') OR id=$2)
  AND EXISTS(SELECT 1 FROM campaign_social_accounts cs JOIN social_accounts sa ON sa.id=cs.social_account_id
  WHERE cs.campaign_id=campaigns.id AND sa.organization_id=$1 AND sa.removed_at IS NULL)
@@ -78,7 +128,8 @@ func (r *socialRepository) DemandCampaigns(ctx context.Context, org, preview uui
 // the campaign's priority and allocation until the last request finishes.
 func (r *socialRepository) SocialDemand(ctx context.Context, org, campaign, previewAccount uuid.UUID, until time.Time) (map[SocialDemandGroup]int, error) {
 	groups := map[SocialDemandGroup]int{}
-	accepted, err := r.db.Query(ctx, `SELECT DISTINCT a.channel, a.type, a.social_account_id
+	q := r.demandReader(ctx)
+	accepted, err := q.Query(ctx, `SELECT DISTINCT a.channel, a.type, a.social_account_id
  FROM social_actions a
  WHERE a.organization_id=$1 AND a.campaign_id=$2 AND a.status IN ('queued','running') AND a.social_account_id IS NOT NULL`, org, campaign)
 	if err != nil {
@@ -95,7 +146,7 @@ func (r *socialRepository) SocialDemand(ctx context.Context, org, campaign, prev
 	if err := accepted.Err(); err != nil {
 		return nil, err
 	}
-	steps, err := r.db.Query(ctx, `SELECT id, action->'social'->>'channel',action->'social'->>'action'
+	steps, err := q.Query(ctx, `SELECT id, action->'social'->>'channel',action->'social'->>'action'
  FROM sequences WHERE campaign_id=$1 AND organization_id=$2 AND kind='action' AND action->>'type'='social'
  AND action->'social'->>'channel' IS NOT NULL AND action->'social'->>'action' IS NOT NULL`, campaign, org)
 	if err != nil {
@@ -121,8 +172,7 @@ func (r *socialRepository) SocialDemand(ctx context.Context, org, campaign, prev
 	if err := steps.Err(); err != nil || len(targets) == 0 {
 		return groups, err
 	}
-	progress := campaignProgressRepository{db: r.db.Pool}
-	router, err := progress.loadRouter(ctx, campaign)
+	router, err := loadCampaignRouter(ctx, q, campaign)
 	if err != nil || router == nil {
 		return groups, err
 	}
@@ -151,7 +201,7 @@ func (r *socialRepository) SocialDemand(ctx context.Context, org, campaign, prev
  JOIN social_accounts sa ON sa.id=b.social_account_id AND sa.organization_id=$3 AND sa.removed_at IS NULL
  AND sa.channel=b.channel
  ORDER BY b.channel,b.rank,b.at)`
-	rows, err := r.db.Query(ctx, routedLeadsQuery(extra, " AND outreach.organization_id=$3 AND c.organization_id=$3"), campaign, config.CampaignSendMaxAttempts, org)
+	rows, err := q.Query(ctx, routedLeadsQuery(extra, " AND outreach.organization_id=$3 AND c.organization_id=$3"), campaign, config.CampaignSendMaxAttempts, org)
 	if err != nil {
 		return nil, err
 	}

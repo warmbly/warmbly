@@ -118,6 +118,8 @@ Before launching, compare the estimate for your saved campaign with the changes 
 
 While invitations are paused, Warmbly assigns no new invites to that sender. Queued and running invitations keep their campaign’s priority, weight and reserved slots even if you remove the step. Open forecasts refresh when you or a teammate resume invites. If updates overlap, estimates can briefly show the previous split until Warmbly recalculates it. GraphKit checks the pause before sending each invitation.
 
+Very large workspaces may see only queued actions for some senders. A refresh can include 500 campaign and action combinations per sender and 10,000 across the workspace, up to 1 MiB. Warmbly includes complete sender forecasts, smallest first. If one does not fit, Warmbly clears its previous estimate and continues refreshing the others. Sending limits still apply.
+
 ## Consent
 
 WhatsApp, Telegram and Facebook only reach people who agreed to hear from you. Before a social step on one of them runs for a contact, the contact needs a consent basis recorded on that channel:

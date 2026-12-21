@@ -572,8 +572,8 @@ type ConsentInput struct {
 
 // ActionInput queues one outreach action; only the fields its type takes are sent.
 type ActionInput struct {
-	SourceCampaignID string        `json:"source_campaign_id,omitempty"`
-	FollowUp         bool          `json:"follow_up,omitempty"`
+	SourceCampaignID string        `json:"-"`
+	FollowUp         bool          `json:"-"`
 	AccountID        string        `json:"account_id"`
 	Type             string        `json:"type"`
 	Recipient        string        `json:"recipient"`

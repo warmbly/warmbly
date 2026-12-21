@@ -95,7 +95,11 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 		if (a.index < 0) != (b.index < 0) {
 			return cmp.Compare(b.index, a.index)
 		}
-		// At the same instant, fit constrained recipients before wildcards.
+		// A wildcard can use another provider. Leave scarce matching slots for
+		// constrained leads even when their window opens later in the day.
+		if (a.provider == "") != (b.provider == "") {
+			return cmp.Compare(b.provider, a.provider)
+		}
 		return cmp.Or(a.at.Compare(b.at), cmp.Compare(b.provider, a.provider), cmp.Compare(a.index, b.index), cmp.Compare(a.loc.String(), b.loc.String()))
 	})
 	remaining := plan.ExpectedRemaining

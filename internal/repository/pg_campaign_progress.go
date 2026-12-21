@@ -2295,7 +2295,11 @@ type routeResult struct {
 // position, and precomputes the reply-flow step set for route-aware
 // stop_on_reply. Returns nil when the campaign has no steps.
 func (r *campaignProgressRepository) loadRouter(ctx context.Context, campaignID uuid.UUID) (*campaignRouter, error) {
-	srows, err := resultDB(ctx, r.db).Query(ctx, `SELECT id, conditions, wait_after, kind, action FROM sequences WHERE campaign_id = $1 ORDER BY position ASC, created_at ASC`, campaignID)
+	return loadCampaignRouter(ctx, resultDB(ctx, r.db), campaignID)
+}
+
+func loadCampaignRouter(ctx context.Context, q sendResultDB, campaignID uuid.UUID) (*campaignRouter, error) {
+	srows, err := q.Query(ctx, `SELECT id, conditions, wait_after, kind, action FROM sequences WHERE campaign_id = $1 ORDER BY position ASC, created_at ASC`, campaignID)
 	if err != nil {
 		return nil, err
 	}
@@ -2338,7 +2342,7 @@ func (r *campaignProgressRepository) loadRouter(ctx context.Context, campaignID 
 	// reply branch's path (its actions AND any follow-up emails) runs to
 	// completion. Compute the reply-flow step set once and load the flag.
 	var entryDelayMinutes int
-	if serr := resultDB(ctx, r.db).QueryRow(ctx,
+	if serr := q.QueryRow(ctx,
 		`SELECT stop_on_reply, stop_on_meeting, entry_delay_minutes, created_at FROM campaigns WHERE id = $1`,
 		campaignID).Scan(&cr.stopOnReply, &cr.stopOnMeeting, &entryDelayMinutes, &cr.campaignCreatedAt); serr != nil {
 		return nil, serr

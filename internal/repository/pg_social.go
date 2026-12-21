@@ -284,7 +284,7 @@ func scanSocialAccount(row pgx.Row, extra ...any) (*models.SocialAccount, error)
 }
 
 func (r *socialRepository) accounts(ctx context.Context, query string, args ...any) ([]models.SocialAccount, error) {
-	rows, err := r.db.Query(ctx, query, args...)
+	rows, err := r.demandReader(ctx).Query(ctx, query, args...)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
 		return nil, err

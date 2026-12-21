@@ -262,27 +262,17 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	// Nothing stale goes out: GraphKit drops the action if it has not run in actionTTL.
 	expires := s.now().Add(actionTTL)
 	in.ExpiresAt = &expires
-	s.attributeStep(ctx, api, req, acct, &in)
+	s.attributeStep(ctx, req, acct, &in)
 	if err := s.Repo.BeginActionDispatch(ctx, api.source, held, acct); err != nil {
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the social step or sender could not be confirmed", RetryAfter: socialBackoff(held.Attempts)}
 	}
 	key := "wb:so:" + strings.TrimPrefix(ref, "wb:")
 	act, err := api.CreateAction(ctx, ext(req.OrganizationID), in, key)
-	if in.SourceCampaignID != "" && unsupportedStepAttributes(err) {
-		// A rolling rollback can send this request to an older GraphKit after a
-		// successful probe. Only an explicit decoder rejection proves nothing
-		// was queued. GraphKit caches that 400 against the original key.
-		s.mu.Lock()
-		if s.capacity[acct.ID].source == api.source {
-			delete(s.capacity, acct.ID)
-		}
-		s.mu.Unlock()
-		in.SourceCampaignID, in.FollowUp = "", false
-		act, err = api.CreateAction(ctx, ext(req.OrganizationID), in, key+":legacy")
-	}
 	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeIdempotencyConflict {
 		if act, err = graphkit.ActionByReference(ctx, api, ext(req.OrganizationID), ref); err == nil && act == nil {
-			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "GraphKit is still taking the step", RetryAfter: socialBackoff(held.Attempts)}
+			// A conflict alone cannot prove rejection. Use the same backoff and
+			// expiry as a lost response, without dispatching with another key.
+			return s.attemptFailed(ctx, held, &step, errors.New("social step not yet visible"))
 		}
 		if err != nil {
 			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not check the original social step", RetryAfter: socialBackoff(held.Attempts)}
@@ -295,20 +285,6 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 		return s.attemptFailed(ctx, held, &step, err)
 	}
 	return s.confirmStep(ctx, held, &step, act, acct)
-}
-
-func unsupportedStepAttributes(err error) bool {
-	ge, ok := graphkit.AsError(err)
-	if !ok || ge.Status != http.StatusBadRequest || ge.Code != graphkit.CodeInvalidRequest {
-		return false
-	}
-	var detail struct {
-		Field string `json:"field"`
-	}
-	if json.Unmarshal(ge.Details, &detail) != nil || (detail.Field != "source_campaign_id" && detail.Field != "follow_up") {
-		return false
-	}
-	return ge.Message == fmt.Sprintf("Unknown field %q.", detail.Field)
 }
 
 func (s *Service) confirmStep(ctx context.Context, held *models.SocialActionRow, step *models.SocialStep, act *graphkit.Action, acct *models.SocialAccount) models.SocialStepOutcome {
