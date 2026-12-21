@@ -27,6 +27,16 @@ struct ComposeView: View {
     @State private var bccText = ""
     @State private var subject: String
     @State private var messageBody: String
+    /// The HTML part; nil while the body is plain text only (web parity: `ComposerBody.html`).
+    @State private var bodyHTML: String?
+    @State private var preDraftHTML: String?
+    @State private var booking = ComposeBookingLink()
+    @State private var showSeedPicker = false
+    /// The seed addresses the last "Add to To" put in To, for its Undo.
+    @State private var seedUndo: [String]?
+    @State private var confirmPlainMode = false
+    @State private var confirmDiscard = false
+    @State private var showTemplates = false
     @State private var showCcBcc: Bool
     /// Selected sender id; empty means Auto (backend picks the best mailbox).
     @State private var fromAccountID: String
@@ -39,6 +49,13 @@ struct ComposeView: View {
     @State private var showFromPicker = false
     /// Send succeeded: skip the close-flush so the deleted draft stays gone.
     @State private var sentOrDiscarded = false
+    /// A close or discard waiting on the server.
+    @State private var isClosing = false
+    @State private var confirmUnsavedClose = false
+    @State private var confirmUnresolvedSend = false
+    @State private var confirmSendAgain = false
+    /// A template with fields, waiting for the member to fill them in or insert it as written.
+    @State private var fillTemplate: EmailTemplate?
 
     /// Grounded AI draft flow: request lifecycle, the clarifying-question
     /// phase, and the body snapshot restored on Discard/Retry.
@@ -75,6 +92,17 @@ struct ComposeView: View {
 
     @State private var editingSelection: EditingSelection?
 
+    /// History with the first recipient, frozen to the address it was opened for.
+    private struct HistoryTarget: Identifiable {
+        var address: String
+        var id: String { address }
+    }
+
+    @State private var historyTarget: HistoryTarget?
+    /// The plain body had focus when history opened, so it gets it back on return.
+    @State private var refocusBody = false
+    @FocusState private var bodyFocused: Bool
+
     init(draft: ComposeDraft? = nil, prefillTo: [String] = [], onSent: @escaping (ComposeSendResponse, ComposeDraftPayload) -> Void = { _, _ in }) {
         self.draft = draft
         self.onSent = onSent
@@ -84,11 +112,15 @@ struct ComposeView: View {
         _bcc = State(initialValue: draft?.bcc ?? [])
         _subject = State(initialValue: draft?.subject ?? "")
         _messageBody = State(initialValue: draft?.body ?? "")
+        _bodyHTML = State(initialValue: draft?.bodyHTML.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
         _showCcBcc = State(initialValue: !(draft?.cc ?? []).isEmpty || !(draft?.bcc ?? []).isEmpty)
         _fromAccountID = State(initialValue: draft?.emailAccountID ?? "")
     }
 
-    private var canAI: Bool { env.session.can(.useAI) }
+    /// AI spends workspace credit, so it follows the action gate (off while a partner pauses the workspace).
+    private var canAI: Bool { canWrite && env.session.canAct(.useAI) }
+    /// `/generation/edit` also requires managing campaigns, and rewrites work on the plain body.
+    private var canRewrite: Bool { canAI && !env.session.restricted && env.session.canAct(.manageCampaigns) && bodyHTML == nil }
 
     private var allTo: [String] { to + parse(toText) }
     private var allCc: [String] { cc + parse(ccText) }
@@ -97,11 +129,75 @@ struct ComposeView: View {
     /// First recipient; drives candidate scoring and AI grounding.
     private var primaryRecipient: String { allTo.first ?? "" }
 
+    /// Compose, its drafts and its candidates are not on a restricted member's routes.
+    private var canCompose: Bool { !env.session.restricted && env.session.can(.accessUnibox) }
+    /// The workspace open now is the one this window was opened in.
+    private var inOwnWorkspace: Bool { store.belongs(to: env.session.workspaceOwner) }
+    /// Server writes from this window: sends, AI, and remote draft saves and deletes.
+    private var canWrite: Bool { canCompose && inOwnWorkspace && ownerSignedIn && env.session.canAct(.accessUnibox) }
+    /// The open workspace is this window's and its reseller paused it.
+    private var partnerPaused: Bool { canCompose && inOwnWorkspace && ComposePause.partner(env.session) != nil }
+
+    /// The first recipient as a bare address a history read can be scoped to.
+    private var historyAddress: String? {
+        guard canCompose, inOwnWorkspace else { return nil }
+        return ComposeHistoryStore.scopedAddress(primaryRecipient)
+    }
+
     private var canSend: Bool {
-        !allTo.isEmpty
+        canWrite
+            && !allTo.isEmpty
             && !subject.trimmingCharacters(in: .whitespaces).isEmpty
-            && !messageBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && composerBody.hasContent
+            && !composerBody.blocksSend
+            && !subjectTooLong
             && !store.isSending
+            // A draft still typing in, or a rewrite on its way, would send half a body.
+            && draftPhase != .generating
+            && !isRewriting
+    }
+
+    /// The drafts endpoint keeps subjects up to 1,000 UTF-8 bytes.
+    private var subjectTooLong: Bool { subject.utf8.count > ComposerBody.subjectByteLimit }
+
+    /// The member still signed in as the one this window belongs to; a teardown by sign-out keeps nothing.
+    private var ownerSignedIn: Bool {
+        guard let owner = store.owner, let user = env.session.user else { return false }
+        return user.id == owner.userID
+    }
+
+    /// The body as the web composer holds it; the plain part is synced while it matches the HTML.
+    private var composerBody: ComposerBody {
+        guard let html = bodyHTML else { return ComposerBody(plain: messageBody) }
+        let text = messageBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ComposerBody(plain: messageBody, html: html, sync: text.isEmpty || text == EmailPlainText.outreach(html: html))
+    }
+
+    private func apply(_ next: ComposerBody) {
+        messageBody = next.plain
+        bodyHTML = next.html
+    }
+
+    private var htmlBinding: Binding<String> {
+        Binding(get: { bodyHTML ?? "" }, set: { bodyHTML = $0 })
+    }
+
+    /// The image library is a workspace registry; a restricted member does not reach it.
+    private var canUseImageLibrary: Bool { inOwnWorkspace && !env.session.restricted && env.session.can(.viewCampaigns) }
+    /// Templates are a workspace registry a restricted member does not reach.
+    private var canTemplates: Bool { inOwnWorkspace && !env.session.restricted && env.session.can(.viewCampaigns) }
+    /// The booking link read for this window's workspace, while the member may still use it.
+    private var bookingURL: String? {
+        inOwnWorkspace ? booking.link(for: nil, session: env.session) : nil
+    }
+    /// The workspace's own seed inboxes may be added to To while this window's workspace is open and the member reads them.
+    private var canSeeds: Bool {
+        canCompose && inOwnWorkspace && ownerSignedIn && ComposeSeeds.allowed(env.session) && !store.isSending
+    }
+    /// The seeds the last add put in To that are still there.
+    private var seedUndoLive: [String] {
+        guard let seedUndo else { return [] }
+        return seedUndo.filter { added in to.contains { $0.caseInsensitiveCompare(added) == .orderedSame } }
     }
 
     private var draftPayload: ComposeDraftPayload {
@@ -111,7 +207,8 @@ struct ComposeView: View {
             cc: allCc,
             bcc: allBcc,
             subject: subject,
-            body: messageBody
+            body: messageBody,
+            bodyHTML: bodyHTML ?? ""
         )
     }
 
@@ -121,6 +218,20 @@ struct ComposeView: View {
                 fromRow
                 hairline
                 RecipientField(label: "To", addresses: $to, text: $toText) {
+                    if canSeeds {
+                        Button {
+                            showSeedPicker = true
+                        } label: {
+                            Image(systemName: "tray.2")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Add seed inboxes")
+                        .accessibilityHint("Choose this workspace's seed inboxes to add to To")
+                    }
                     if !showCcBcc {
                         Button {
                             withAnimation(.snappy) { showCcBcc = true }
@@ -145,12 +256,29 @@ struct ComposeView: View {
                     .padding(.horizontal, 16)
                     .frame(minHeight: 46)
                 hairline
-                if let suppression = store.suppression, !primaryRecipient.isEmpty {
+                if store.owner != nil, !inOwnWorkspace {
+                    workspaceBanner
+                    hairline
+                }
+                if partnerPaused {
+                    pauseBanner
+                    hairline
+                }
+                if let suppression = store.suppression, !primaryRecipient.isEmpty,
+                   store.candidatesAddress == primaryRecipient {
                     suppressionBanner(suppression)
+                    hairline
+                }
+                if !unresolvedFields.isEmpty {
+                    fieldsBanner
                     hairline
                 }
                 if sendMode != .instant {
                     scheduleBanner
+                    hairline
+                }
+                if !seedUndoLive.isEmpty {
+                    ComposeSeedAddedBanner(count: seedUndoLive.count) { undoSeeds() }
                     hairline
                 }
                 if let error = store.errorMessage {
@@ -162,6 +290,22 @@ struct ComposeView: View {
                         .padding(.vertical, 8)
                     hairline
                 }
+                if let status = store.attempt.status {
+                    // Unknown: only a new send is left, after confirming. Otherwise the unchanged retry asks for the first answer.
+                    ComposeLimitBanner(text: status, actionTitle: store.attempt.outcomeUnknown ? "Send as new" : "Retry",
+                                       action: { if store.attempt.outcomeUnknown { confirmSendAgain = true } else { requestSend() } })
+                    hairline
+                }
+                if let problem = composerBody.limitProblem {
+                    ComposeLimitBanner(text: problem, actionTitle: composerBody.overPlainLimit && !composerBody.tooLong ? "Use formatting" : nil) {
+                        withAnimation(.snappy) { apply(composerBody.toHTML()) }
+                    }
+                    hairline
+                }
+                if subjectTooLong {
+                    ComposeLimitBanner(text: "The subject is over 1,000 bytes, the most a draft keeps. Shorten it to send or save.", actionTitle: nil) {}
+                    hairline
+                }
                 editor
             }
             .background(Color(.systemBackground))
@@ -171,7 +315,7 @@ struct ComposeView: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(store.isSending)
+        .interactiveDismissDisabled(store.isSending || isClosing)
         .sensoryFeedback(.impact(weight: .light), trigger: draftDonePulse)
         .sheet(isPresented: $showSchedulePicker) {
             ComposeScheduleSheet(isPresented: $showSchedulePicker, scheduledAt: $scheduledAt) {
@@ -181,7 +325,97 @@ struct ComposeView: View {
         .sheet(isPresented: $showFromPicker) {
             ComposeFromPicker(store: store, selection: $fromAccountID, autoTagID: $autoTagID)
         }
-        .task(id: primaryRecipient) {
+        .sheet(item: $historyTarget, onDismiss: {
+            // Back to the same draft: the plain body takes focus again with its selection kept.
+            if refocusBody, bodyHTML == nil { bodyFocused = true }
+            refocusBody = false
+        }) { target in
+            ComposeHistorySheet(compose: store, address: target.address,
+                                displayName: historyDisplayName(target.address),
+                                affinity: historyAffinity(target.address))
+        }
+        .sheet(isPresented: $showTemplates) {
+            UniboxTemplatePicker { template in applyTemplate(template) }
+        }
+        .sheet(isPresented: $showSeedPicker) {
+            ComposeSeedPickerSheet(existing: allTo + allCc + allBcc,
+                                   toCount: allTo.count,
+                                   senderAddress: fromAccountID.isEmpty ? nil : selectedCandidate?.email,
+                                   onAdd: addSeeds)
+        }
+        .onChange(of: canSeeds) {
+            // Access, role or workspace changed under the picker: it closes without adding.
+            if !canSeeds { showSeedPicker = false }
+        }
+        .sheet(item: $fillTemplate) { template in
+            TemplateFieldsSheet(template: template, contact: matchedContact, render: { values in
+                try await store.renderTemplate(env.api, id: template.id, values: values)
+            }, onInsert: { rendered in
+                insertTemplate(subject: rendered.subject, html: rendered.bodyHTML, plain: rendered.bodyPlain, name: template.name)
+            }, onInsertUnfilled: {
+                insertTemplate(subject: template.subject, html: template.bodyHTML, plain: template.bodyPlain, name: template.name)
+            })
+        }
+        .confirmationDialog("Discard this draft?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard draft", role: .destructive) { discardDraft() }
+        } message: {
+            Text("The saved copy is deleted. Nothing was sent.")
+        }
+        .confirmationDialog("Close without saving?", isPresented: $confirmUnsavedClose, titleVisibility: .visible) {
+            Button("Close and keep on this device") { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text(partnerPaused
+                 ? "This workspace is paused, so your latest changes weren't saved to Drafts. They stay in memory on this device (not on disk) and are saved the next time Drafts opens in this workspace after it resumes, until you sign out or the app quits."
+                 : "Warmbly couldn't save your latest changes. They stay in memory on this device (not on disk) and are saved the next time Drafts opens in this workspace, until you sign out or the app quits.")
+        }
+        .confirmationDialog("Send with unfilled fields?", isPresented: $confirmUnresolvedSend, titleVisibility: .visible) {
+            Button("Send as written") { Task { await send() } }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("\(unresolvedFields.joined(separator: ", ")) will reach the recipient exactly as typed. Compose sends don't fill template fields.")
+        }
+        .confirmationDialog("Send this email again?", isPresented: $confirmSendAgain, titleVisibility: .visible) {
+            Button("Send as a new email") {
+                store.sendAgainAnyway()
+                if unresolvedFields.isEmpty { Task { await send() } } else { confirmUnresolvedSend = true }
+            }
+            Button("Don't send", role: .cancel) {}
+        } message: {
+            Text(store.attempt.outcomeUnknown
+                 ? "Warmbly couldn't confirm whether the last attempt went out. Check Sent first: if it did, the recipient gets this twice."
+                 : "The last attempt may already have gone out, and this email changed since. Sending it now is a new email: if the first went out, the recipient gets both. To check instead, undo your changes and tap Retry.")
+        }
+        .confirmationDialog("Switch to plain text?", isPresented: $confirmPlainMode, titleVisibility: .visible) {
+            Button("Use plain text", role: .destructive) {
+                withAnimation(.snappy) { apply(composerBody.toPlain()) }
+            }
+        } message: {
+            Text(plainModeMessage)
+        }
+        .onAppear {
+            store.bind(env.session.workspaceOwner)
+            // Read again before every write, send and AI request, and after the awaits inside them.
+            store.setWriteGate { [weak store = store, env = env] in
+                guard let store, let owner = store.owner, let user = env.session.user, user.id == owner.userID else { return false }
+                return !env.session.restricted && store.belongs(to: env.session.workspaceOwner) && env.session.canAct(.accessUnibox)
+            }
+            // A restored draft the server does not have yet is written now.
+            if canWrite, store.hasUnsavedChanges(draftPayload) {
+                store.scheduleAutosave(env.api, payload: draftPayload)
+            } else if partnerPaused, store.hasUnsavedChanges(draftPayload) {
+                store.suspendWrites()
+            }
+        }
+        .task {
+            // Pins the sign-in; edits an earlier window of this draft held under it are written now.
+            guard await store.attach(env.api, owner: env.session.workspaceOwner),
+                  canWrite, !sentOrDiscarded else { return }
+            store.scheduleAutosave(env.api, payload: draftPayload)
+        }
+        .task(id: env.session.shellIdentity) { await booking.load(env.api, session: env.session) }
+        .task(id: "\(primaryRecipient)|\(inOwnWorkspace)") {
+            guard canCompose, inOwnWorkspace else { return }
             // Debounced rescoring as the recipient settles.
             if store.candidatesLoaded {
                 try? await Task.sleep(for: .milliseconds(400))
@@ -190,15 +424,159 @@ struct ComposeView: View {
             await store.loadCandidates(env.api, to: primaryRecipient)
         }
         .onChange(of: draftPayload) {
-            guard !sentOrDiscarded else { return }
+            guard !sentOrDiscarded, canWrite else { return }
             store.scheduleAutosave(env.api, payload: draftPayload)
+        }
+        .onChange(of: canWrite) {
+            guard !sentOrDiscarded else { return }
+            if canWrite {
+                // Back in its own workspace or resumed: save the draft again. A send never restarts on its own.
+                if store.hasUnsavedChanges(draftPayload) { store.scheduleAutosave(env.api, payload: draftPayload) }
+            } else if partnerPaused {
+                // Paused while open: a queued draft save does not leave; the text stays here.
+                store.suspendWrites()
+                withAnimation(.snappy) { aiBarVisible = false }
+            }
+        }
+        .onChange(of: store.partnerRefusal) {
+            // The server said paused before the cached state did: read the workspace state again.
+            guard let refusal = store.partnerRefusal else { return }
+            env.session.notePartnerRefusal(refusal.code, in: store.owner?.orgID)
         }
         .onDisappear {
             draftTask?.cancel()
-            guard !sentOrDiscarded else { return }
-            // Close keeps the draft: flush the pending edit immediately.
-            store.flush(env.api, payload: draftPayload)
+            guard !sentOrDiscarded, canCompose else { return }
+            // Close keeps the draft; what cannot be saved now is held for its own workspace.
+            store.flushOnClose(env.api, payload: draftPayload, signedIn: ownerSignedIn)
         }
+    }
+
+    /// Close: waits for the save so a failure is said, not swallowed.
+    private func close() {
+        guard canCompose, !sentOrDiscarded, store.hasUnsavedChanges(draftPayload) else {
+            dismiss()
+            return
+        }
+        // Another workspace open, or this one paused: the edits are held on this device instead.
+        guard canWrite else {
+            confirmUnsavedClose = true
+            return
+        }
+        isClosing = true
+        Task {
+            let saved = await store.flush(env.api, payload: draftPayload)
+            isClosing = false
+            if saved { dismiss() } else { confirmUnsavedClose = true }
+        }
+    }
+
+    private func discardDraft() {
+        guard canWrite else {
+            store.setError(partnerPaused ? ComposePause.composerNotice(env.session) : "Switch back to this draft's workspace to discard it.")
+            return
+        }
+        draftTask?.cancel()
+        isClosing = true
+        Task {
+            let gone = await store.discard(env.api)
+            isClosing = false
+            if gone {
+                sentOrDiscarded = true
+                dismiss()
+            } else {
+                store.reopen()
+                store.setError("The saved copy couldn't be deleted. Check your connection and try again.")
+            }
+        }
+    }
+
+    private var workspaceBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "rectangle.2.swap")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(WTheme.negative)
+            Text("This email belongs to another workspace. Switch back to send or save it.")
+                .font(.footnote)
+                .foregroundStyle(WTheme.negative)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 40)
+    }
+
+    private var pauseBanner: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "pause.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Tone.amber.color)
+                .accessibilityHidden(true)
+            Text(ComposePause.composerNotice(env.session))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 40)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: History
+
+    private func openHistory() {
+        guard let address = historyAddress else { return }
+        refocusBody = bodyFocused
+        historyTarget = HistoryTarget(address: address)
+    }
+
+    /// The contact's name, only for a member who may read contacts and only for this exact address.
+    private func historyDisplayName(_ address: String) -> String? {
+        guard !env.session.restricted, env.session.can(.viewContacts),
+              let contact = matchedContact, contact.email?.lowercased() == address else { return nil }
+        let name = contact.displayName
+        return name.lowercased() == address ? nil : name
+    }
+
+    /// The mailbox with the most past messages to this address, from the scoring of this same address.
+    private func historyAffinity(_ address: String) -> String? {
+        guard store.candidatesAddress.lowercased() == address else { return nil }
+        let top = store.candidates.filter { ($0.historyMessages ?? 0) > 0 }
+            .max { ($0.historyMessages ?? 0) < ($1.historyMessages ?? 0) }
+        return top.map { "Usually from \($0.email)" }
+    }
+
+    // MARK: Template fields
+
+    /// `{{...}}` tokens still in the subject or body; compose sends them as typed.
+    private var unresolvedFields: [String] {
+        let text = [subject, bodyHTML ?? messageBody].joined(separator: "\n")
+        guard text.contains("{{") else { return [] }
+        return TemplateVariables.tokens(in: text).map { "{{\($0)}}" }
+    }
+
+    /// The contact the server matched to the exact address typed, offered only on request.
+    private var matchedContact: Contact? {
+        guard let contact = store.contact, store.candidatesAddress == primaryRecipient,
+              let email = contact.email, email.caseInsensitiveCompare(primaryRecipient) == .orderedSame else { return nil }
+        return contact
+    }
+
+    private var fieldsBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "curlybraces")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Tone.amber.color)
+            Text("Unfilled \(unresolvedFields.count == 1 ? "field" : "fields"): \(unresolvedFields.joined(separator: ", ")). They are sent as typed.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 40)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Toolbar
@@ -206,22 +584,42 @@ struct ComposeView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
+            if isClosing {
+                ProgressView()
+            } else {
+                Button {
+                    close()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .accessibilityLabel("Close")
             }
-            .accessibilityLabel("Close")
         }
         ToolbarItem(placement: .principal) {
             VStack(spacing: 0) {
                 Text("New email")
                     .font(.headline)
-                if store.saveState != .idle {
+                switch store.saveState {
+                case .idle:
+                    EmptyView()
+                case .saving, .saved:
                     Text(store.saveState == .saving ? "Saving…" : "Saved")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .contentTransition(.opacity)
+                case let .failed(message):
+                    Button {
+                        guard canWrite else { return }
+                        store.retrySave(env.api, payload: draftPayload)
+                    } label: {
+                        Text(canWrite ? "\(message) Retry" : message)
+                            .font(.caption2)
+                            .foregroundStyle(WTheme.negative)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canWrite)
+                    .accessibilityHint(canWrite ? "Saves the draft again" : "")
                 }
             }
         }
@@ -230,11 +628,12 @@ struct ComposeView: View {
                 ProgressView()
             } else {
                 Button {
-                    Task { await send() }
+                    requestSend()
                 } label: {
                     Image(systemName: sendMode == .scheduled ? "clock.badge.checkmark" : "paperplane.fill")
                 }
                 .disabled(!canSend)
+                .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel(sendMode == .instant ? "Send" : sendMode == .smart ? "Queue" : "Schedule")
             }
             Menu {
@@ -260,13 +659,46 @@ struct ComposeView: View {
                         Label("Write with AI", systemImage: "sparkles")
                     }
                 }
+                Button {
+                    toggleFormatting()
+                } label: {
+                    Label(bodyHTML == nil ? "Use formatting" : "Use plain text",
+                          systemImage: bodyHTML == nil ? "textformat" : "text.alignleft")
+                }
+                if canTemplates {
+                    Button {
+                        showTemplates = true
+                    } label: {
+                        Label("Templates", systemImage: "doc.on.doc")
+                    }
+                }
+                if bookingURL != nil {
+                    Button {
+                        insertBookingLink()
+                    } label: {
+                        Label("Insert booking link", systemImage: "calendar.badge.plus")
+                    }
+                }
+                if canSeeds {
+                    Button {
+                        showSeedPicker = true
+                    } label: {
+                        Label("Add seed inboxes", systemImage: "tray.2")
+                    }
+                }
+                if historyAddress != nil {
+                    Button {
+                        openHistory()
+                    } label: {
+                        Label("History with recipient", systemImage: "clock.arrow.circlepath")
+                    }
+                }
                 Button(role: .destructive) {
-                    sentOrDiscarded = true
-                    Task { await store.deleteDraft(env.api) }
-                    dismiss()
+                    confirmDiscard = true
                 } label: {
                     Label("Discard draft", systemImage: "trash")
                 }
+                .disabled(!canWrite)
             } label: {
                 Image(systemName: "ellipsis")
             }
@@ -385,8 +817,43 @@ struct ComposeView: View {
 
     // MARK: Editor
 
+    @ViewBuilder
     private var editor: some View {
+        if bodyHTML != nil {
+            ScrollView {
+                NativeEmailEditor(
+                    plain: $messageBody,
+                    html: htmlBinding,
+                    title: "Message",
+                    style: .inline,
+                    showLibrary: canUseImageLibrary,
+                    htmlLimit: ComposerBody.partByteLimit,
+                    plainLimit: ComposerBody.partByteLimit,
+                    placeholder: "Compose email",
+                    toPlain: { EmailPlainText.outreach(html: $0) },
+                    onInterrupted: { plain, html in
+                        // Built from the arguments: during a teardown this view's state may no longer update.
+                        var payload = draftPayload
+                        payload.body = plain
+                        payload.bodyHTML = html
+                        messageBody = plain
+                        bodyHTML = html
+                        guard canCompose, !sentOrDiscarded else { return }
+                        store.keepInterrupted(env.api, payload: payload, signedIn: ownerSignedIn)
+                    }
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        } else {
+            plainEditor
+        }
+    }
+
+    private var plainEditor: some View {
         TextEditor(text: $messageBody, selection: $selection)
+            .focused($bodyFocused)
             .font(.body)
             .scrollContentBackground(.hidden)
             .padding(.horizontal, 11)
@@ -402,11 +869,108 @@ struct ComposeView: View {
                         .allowsHitTesting(false)
                 }
             }
-            .onChange(of: messageBody) {
-                if messageBody.count > ComposeStore.bodyLimit {
-                    messageBody = String(messageBody.prefix(ComposeStore.bodyLimit))
-                }
-            }
+    }
+
+    // MARK: Body helpers
+
+    /// Says what plain text keeps, and when the result needs shortening before it can be sent.
+    private var plainModeMessage: String {
+        let next = composerBody.toPlain()
+        guard next.overPlainLimit else { return "Formatting, links and images are removed. All the text is kept." }
+        return "Formatting, links and images are removed. All the text is kept, but at \(next.plainLength.formatted()) characters "
+            + "it's over the \(ComposerBody.plainLimit.formatted()) plain-text limit, so it needs shortening before it can be sent."
+    }
+
+    /// Formatting on keeps the typed text; formatting off asks first when it would drop markup.
+    private func toggleFormatting() {
+        if bodyHTML == nil {
+            selection = nil
+            aiUndo = nil
+            withAnimation(.snappy) { apply(composerBody.toHTML()) }
+        } else if composerBody.hasContent {
+            confirmPlainMode = true
+        } else {
+            withAnimation(.snappy) { apply(composerBody.toPlain()) }
+        }
+    }
+
+    /// Appends the workspace's scheduling link, prefilled with the first recipient, like the web.
+    private func insertBookingLink() {
+        guard inOwnWorkspace,
+              let link = booking.link(for: primaryRecipient.isEmpty ? nil : primaryRecipient, session: env.session) else { return }
+        aiUndo = nil
+        withAnimation(.snappy) { apply(composerBody.appending(link)) }
+        draftDonePulse += 1
+    }
+
+    /// Adds confirmed seeds to To after rechecking member, workspace, server and access, refusing duplicates and overflow past the cap.
+    private func addSeeds(_ emails: [String], scope: ComposeSeedScope) -> String? {
+        guard canSeeds,
+              env.session.workspaceOwner == WorkspaceOwner(userID: scope.userID, orgID: scope.orgID),
+              APIClient.originKey() == scope.origin else {
+            return "Your access or workspace changed, so nothing was added."
+        }
+        var taken = Set((allTo + allCc + allBcc).map { UniboxAddress.bare($0).lowercased() })
+        if !fromAccountID.isEmpty, let sender = selectedCandidate?.email { taken.insert(sender.lowercased()) }
+        var fresh: [String] = []
+        for email in emails where ComposeEmailAddress.isValid(email) && taken.insert(email.lowercased()).inserted {
+            fresh.append(email)
+        }
+        guard fresh.count == emails.count else {
+            return "Some of these are already on this email or are the sender now. Review the pick and add again."
+        }
+        guard allTo.count + fresh.count <= ComposeSeedPickerSheet.fieldLimit else {
+            return "To holds at most \(ComposeSeedPickerSheet.fieldLimit) addresses and has \(allTo.count). Deselect \(allTo.count + fresh.count - ComposeSeedPickerSheet.fieldLimit) to add the rest."
+        }
+        // Typed-but-uncommitted text stays in the field untouched; the seeds join the committed chips.
+        withAnimation(.snappy) { to.append(contentsOf: fresh) }
+        seedUndo = fresh
+        return nil
+    }
+
+    /// Removes exactly the addresses the last seed add put in To, leaving everything else as it is now.
+    private func undoSeeds() {
+        let added = Set(seedUndoLive.map { $0.lowercased() })
+        seedUndo = nil
+        withAnimation(.snappy) { to.removeAll { added.contains($0.lowercased()) } }
+    }
+
+    /// A template with `{{.Field}}` tokens opens the fill-in sheet first, since compose sends don't render them.
+    private func applyTemplate(_ template: EmailTemplate) {
+        if draftPhase != .idle {
+            store.setError("Keep or discard the AI draft before adding a template.")
+            return
+        }
+        guard canTemplates else { return }
+        if template.mergeFields.isEmpty {
+            insertTemplate(subject: template.subject, html: template.bodyHTML, plain: template.bodyPlain, name: template.name)
+        } else {
+            fillTemplate = template
+        }
+    }
+
+    /// Empty body: the template replaces it; otherwise it goes below. Its subject only fills an empty subject.
+    private func insertTemplate(subject templateSubject: String?, html: String?, plain: String?, name: String) {
+        guard inOwnWorkspace else { return }
+        let next = composerBody.applying(templateHTML: html, templatePlain: plain)
+        if next.tooLong {
+            store.setError("\"\(name)\" is too long to add to this email.")
+            return
+        }
+        aiUndo = nil
+        selection = nil
+        withAnimation(.snappy) { apply(next) }
+        if let templateSubject, !templateSubject.isEmpty,
+           subject.trimmingCharacters(in: .whitespaces).isEmpty {
+            subject = templateSubject
+        }
+    }
+
+    private func restorePreDraft() {
+        if let preDraftBody {
+            messageBody = preDraftBody
+            bodyHTML = preDraftHTML
+        }
     }
 
     // MARK: Helper bar
@@ -450,14 +1014,50 @@ struct ComposeView: View {
                 .buttonStyle(TapScaleStyle())
                 .transition(.opacity)
             }
+            Button {
+                toggleFormatting()
+            } label: {
+                Image(systemName: bodyHTML == nil ? "textformat" : "text.alignleft")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(bodyHTML == nil ? Color.secondary : WTheme.accent)
+                    .frame(minWidth: 32, minHeight: 32)
+            }
+            .buttonStyle(TapScaleStyle())
+            .accessibilityLabel(bodyHTML == nil ? "Use formatting" : "Use plain text")
+            if bookingURL != nil {
+                Button {
+                    insertBookingLink()
+                } label: {
+                    Image(systemName: "calendar.badge.plus")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 32, minHeight: 32)
+                }
+                .buttonStyle(TapScaleStyle())
+                .accessibilityLabel("Insert booking link")
+            }
+            if historyAddress != nil {
+                Button {
+                    openHistory()
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 32, minHeight: 32)
+                }
+                .buttonStyle(TapScaleStyle())
+                .accessibilityLabel("History with recipient")
+                .accessibilityHint("Shows past conversations with the first recipient. Your draft stays open.")
+            }
             Spacer(minLength: 0)
             if isRewriting {
                 ProgressView().controlSize(.small)
             } else {
-                Text("\(messageBody.count) / \(ComposeStore.bodyLimit)")
+                Text(composerBody.sizeLabel)
                     .font(.caption2)
                     .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(composerBody.blocksSend ? WTheme.negative : Color.secondary)
+                    .accessibilityLabel(composerBody.sizeAccessibilityLabel)
             }
         }
         .padding(.horizontal, 16)
@@ -477,19 +1077,21 @@ struct ComposeView: View {
     /// highlighted, and quick rewrites of the whole body otherwise.
     private var aiMenu: some View {
         Menu {
-            Button {
-                startAIDraft(instruction: nil)
-            } label: {
-                Label("Write this email for me", systemImage: "sparkles")
-            }
-            Button {
-                withAnimation(.snappy) { aiBarVisible = true }
-            } label: {
-                Label("Write from instructions", systemImage: "square.and.pencil")
+            Section(WorkspaceAICost.menuHeader(env.session.aiMetered, rewritesNeedText: bodyHTML != nil)) {
+                Button {
+                    startAIDraft(instruction: nil)
+                } label: {
+                    Label("Write this email for me", systemImage: "sparkles")
+                }
+                Button {
+                    withAnimation(.snappy) { aiBarVisible = true }
+                } label: {
+                    Label("Write from instructions", systemImage: "square.and.pencil")
+                }
             }
             // Capture the range at menu build: opening the menu can drop the
             // editor's focus and clear the live selection state.
-            if let range = selectedTextRange {
+            if canRewrite, let range = selectedTextRange {
                 Section("Selected text") {
                     ForEach(AISelectionAction.allCases) { action in
                         Button(action.label) {
@@ -501,7 +1103,7 @@ struct ComposeView: View {
                         withAnimation(.snappy) { aiBarVisible = true }
                     }
                 }
-            } else if !messageBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            } else if canRewrite, !messageBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Section("Rewrite draft") {
                     Button("Improve writing") {
                         Task { await rewriteDraft("Improve the writing of this email; keep the meaning and roughly the same length") }
@@ -780,11 +1382,8 @@ struct ComposeView: View {
         let subjectLine = subject.trimmingCharacters(in: .whitespaces)
         let contextBlock = subjectLine.isEmpty ? original : "Subject: \(subjectLine)\n\n\(original)"
         do {
-            let response: AIWriteResponse = try await env.api.post(
-                "generation/edit",
-                body: AIEditRequest(text: fragment, instruction: instruction, context: contextBlock, tone: nil),
-                idempotent: true
-            )
+            let request = AIEditRequest(text: fragment, instruction: instruction, context: contextBlock, tone: nil)
+            let response: AIWriteResponse = try await store.run { try await env.api.post("generation/edit", body: request, idempotent: true) }
             guard messageBody == original else {
                 store.setError("The draft changed while AI was working. Try again.")
                 return false
@@ -807,7 +1406,10 @@ struct ComposeView: View {
         guard draftPhase == .idle || draftPhase == .question else { return }
         if draftPhase == .idle { baseInstruction = instruction }
         selection = nil
-        preDraftBody = preDraftBody ?? messageBody
+        if preDraftBody == nil {
+            preDraftBody = messageBody
+            preDraftHTML = bodyHTML
+        }
         withAnimation(.snappy) {
             aiBarVisible = false
             adjustOpen = false
@@ -884,6 +1486,11 @@ struct ComposeView: View {
     /// Types the draft into the body: ~5ms/char in frame-sized chunks, capped
     /// at ~1.2s total; instant under reduce-motion.
     private func revealDraft(_ text: String) async {
+        // A formatted body takes the draft as new paragraphs, in one step.
+        if bodyHTML != nil {
+            apply(composerBody.appending(text))
+            return
+        }
         let trimmed = messageBody.trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = trimmed.isEmpty ? "" : messageBody + "\n\n"
         if reduceMotion {
@@ -909,7 +1516,7 @@ struct ComposeView: View {
     private func cancelAIDraft() {
         draftTask?.cancel()
         draftTask = nil
-        if let preDraftBody { messageBody = preDraftBody }
+        restorePreDraft()
         preDraftBody = nil
         draftUsage = nil
         draftGrounding = nil
@@ -929,7 +1536,7 @@ struct ComposeView: View {
     }
 
     private func discardAIDraft() {
-        if let preDraftBody { messageBody = preDraftBody }
+        restorePreDraft()
         preDraftBody = nil
         draftUsage = nil
         draftGrounding = nil
@@ -940,7 +1547,7 @@ struct ComposeView: View {
     }
 
     private func retryAIDraft() {
-        if let preDraftBody { messageBody = preDraftBody }
+        restorePreDraft()
         withAnimation(.snappy) { draftPhase = .idle }
         startAIDraft(instruction: baseInstruction)
     }
@@ -949,7 +1556,7 @@ struct ComposeView: View {
         let instruction = adjustText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !instruction.isEmpty else { return }
         adjustText = ""
-        if let preDraftBody { messageBody = preDraftBody }
+        restorePreDraft()
         withAnimation(.snappy) {
             draftPhase = .idle
             adjustOpen = false
@@ -968,16 +1575,8 @@ struct ComposeView: View {
         defer { isRewriting = false }
         let subjectLine = subject.trimmingCharacters(in: .whitespaces)
         do {
-            let response: AIWriteResponse = try await env.api.post(
-                "generation/edit",
-                body: AIEditRequest(
-                    text: original,
-                    instruction: instruction,
-                    context: subjectLine.isEmpty ? nil : "Subject: \(subjectLine)",
-                    tone: nil
-                ),
-                idempotent: true
-            )
+            let request = AIEditRequest(text: original, instruction: instruction, context: subjectLine.isEmpty ? nil : "Subject: \(subjectLine)", tone: nil)
+            let response: AIWriteResponse = try await store.run { try await env.api.post("generation/edit", body: request, idempotent: true) }
             guard messageBody == original else {
                 store.setError("The draft changed while AI was working. Try again.")
                 return
@@ -993,10 +1592,14 @@ struct ComposeView: View {
     }
 
     private func handleAIError(_ error: Error) {
+        if case ComposeError.paused = error {
+            store.setError(partnerPaused ? ComposePause.composerNotice(env.session) : error.localizedDescription)
+            return
+        }
         if let apiError = error as? APIError {
             switch apiError {
             case let .server(status, _) where status == 402:
-                store.setError("The workspace balance is too low for AI. Add money on the web.")
+                store.setError("AI writing is paused: the workspace AI balance is used up.")
             case .rateLimited:
                 store.setError("AI usage limit reached, try again later.")
             default:
@@ -1009,7 +1612,18 @@ struct ComposeView: View {
 
     // MARK: Send
 
+    /// Send button and Cmd-Return: one path, so a shortcut never skips a confirmation.
+    private func requestSend() {
+        guard canSend else { return }
+        if unresolvedFields.isEmpty {
+            Task { await send() }
+        } else {
+            confirmUnresolvedSend = true
+        }
+    }
+
     private func send() async {
+        let parts = composerBody.outgoing
         let request = ComposeSendRequest(
             emailAccountID: fromAccountID,
             fromTagID: fromAccountID.isEmpty ? autoTagID : nil,
@@ -1017,29 +1631,40 @@ struct ComposeView: View {
             cc: allCc.isEmpty ? nil : allCc,
             bcc: allBcc.isEmpty ? nil : allBcc,
             subject: subject.trimmingCharacters(in: .whitespaces),
-            bodyHTML: htmlBody,
-            bodyPlain: messageBody,
+            bodyHTML: parts.html,
+            bodyPlain: parts.plain,
             sendMode: sendMode.rawValue,
             scheduledAt: sendMode == .scheduled ? scheduledAt : nil
         )
+        guard canSend else { return }
+        // A changed email after an attempt that may have gone out is a new email: the member chooses it.
+        guard !store.needsConfirmation(request) else {
+            confirmSendAgain = true
+            return
+        }
+        draftTask?.cancel()
         do {
             let sentPayload = draftPayload
             let response = try await store.send(env.api, request: request)
             sentOrDiscarded = true
-            onSent(response, sentPayload)
+            // Undo and toasts belong to the workspace it went out in; a switch since then shows neither.
+            if inOwnWorkspace { onSent(response, sentPayload) }
             dismiss()
+        } catch ComposeError.alreadySending {
+            return
+        } catch ComposeError.paused {
+            // Refused before anything left: the text stays, and nothing resends when the pause lifts.
+            guard inOwnWorkspace else { return }
+            store.setError(partnerPaused ? ComposePause.composerNotice(env.session) : ComposeError.paused.localizedDescription)
         } catch {
+            // A switch or sign-out while it ran: this window shows nothing more for it.
+            guard inOwnWorkspace else { return }
             store.setError(error.localizedDescription)
+            // Edits made while it was sending are saved now that the draft is open again.
+            if canWrite, store.hasUnsavedChanges(draftPayload) {
+                store.scheduleAutosave(env.api, payload: draftPayload)
+            }
         }
-    }
-
-    /// `body_html` is the plaintext with newlines turned into `<br />` (web parity).
-    private var htmlBody: String {
-        messageBody
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\n", with: "<br />")
     }
 
     private func parse(_ raw: String) -> [String] {
@@ -1181,7 +1806,7 @@ struct ComposeFromPicker: View {
         .task {
             // Tag membership comes from the account directory; the picker
             // degrades to search-only when the member can't read it.
-            await store.loadAccountTags(env.api)
+            await store.loadAccountTags(env.api, allowed: env.session.can(.viewCampaigns))
         }
     }
 
@@ -1312,5 +1937,38 @@ extension Image {
             .withTintColor(UIColor(tint), renderingMode: .alwaysOriginal)
         else { return Image(systemName: "circle.fill") }
         return Image(uiImage: dot)
+    }
+}
+
+// MARK: - Limit banner
+
+/// A size or delivery problem stated under the fields, with the one action that fixes it when there is one.
+struct ComposeLimitBanner: View {
+    let text: String
+    let actionTitle: String?
+    let action: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(WTheme.negative)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(WTheme.negative)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let actionTitle {
+                Button(actionTitle, action: action)
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .frame(minHeight: 40)
+        .accessibilityElement(children: .contain)
     }
 }

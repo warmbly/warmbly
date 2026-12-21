@@ -945,7 +945,7 @@ Auth: **Scope** `INTEGRATIONS` · **Org permission** `manage_settings`.
 
 `POST /automations/:id/test`
 
-Runs the automation against sample (or provided) data without side effects and returns the walked trace plus per-action previews (the builder's "Test" button).
+Runs the automation against sample (or provided) data without side effects and returns the walked trace plus per-action previews (the builder's "Test" button). AI steps and Ask AI conditions are the exception: they call the model for real, so a test that reaches one can use the workspace's AI allowance.
 
 Auth: **Scope** `INTEGRATIONS` (or session with **Org permission** `manage_settings` or `use_integrations`).
 
@@ -960,12 +960,18 @@ The body is optional. When omitted, the server builds a sample event from the tr
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `data` | object | No | Sample event payload to evaluate the flow against. |
+| `skip_node_ids` | string[] | No | Action nodes switched off for this test. Each is recorded as `skipped` in the trace and never previewed or run. |
+| `expected_updated_at` | string | No | The automation's `updated_at` as you read it, RFC 3339. The test runs only while the saved automation is still that revision, and otherwise answers `409` `automation_changed` before any step runs or any AI allowance is used. Omitted or `null` runs without the check. |
 
 ```json
 {
-  "data": { "email": "lead@acme.com", "intent": "positive" }
+  "data": { "email": "lead@acme.com", "intent": "positive" },
+  "skip_node_ids": ["a2"],
+  "expected_updated_at": "2026-12-18T09:30:12.418Z"
 }
 ```
+
+An empty body still runs on a server-built sample. A body that is not valid JSON, or an `expected_updated_at` that is not RFC 3339, answers `400` `bad_request` and runs nothing. A server that predates `expected_updated_at` ignores it and runs the test unguarded.
 
 ### Response
 

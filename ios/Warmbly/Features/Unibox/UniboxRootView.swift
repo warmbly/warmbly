@@ -11,10 +11,12 @@ struct UniboxRootView: View {
     @State private var rail = UniboxRailStore()
     @State private var path: [UniboxRoute] = []
     @State private var sidebarOpen = false
+    /// Selected conversations by thread key, so a new message in one does not drop it from the selection.
     @State private var selectedIDs: Set<String> = []
-    /// Row whose labels are being edited from the context menu.
-    @State private var labelTarget: UniboxMessage?
-    @State private var showBulkLabels = false
+    /// Row whose labels are being edited from the context menu, with the scope it was read under.
+    @State private var labelTarget: RowLabelTarget?
+    /// The conversations a bulk label change was opened for.
+    @State private var bulkLabelTarget: UniboxBulkLabelTarget?
     @State private var toast: String?
     @State private var toastPulse = 0
     @State private var composeItem: ComposeSheetItem?
@@ -26,13 +28,59 @@ struct UniboxRootView: View {
     @State private var layout = SplitMetrics.stacked
     /// Bumped when Reply is chosen for the thread already open in the detail column.
     @State private var replyRequest = 0
+    /// The member, workspace, sign-in and server the list was read under.
+    @State private var actionScope: UniboxActionScope?
+    /// Filing that waits on a confirmation (Trash always, and any selection of more than one).
+    @State private var fileRequest: FileRequest?
+    /// A conversation picked for snoozing from a swipe.
+    @State private var snoozeTarget: UniboxMessage?
+    /// The last filing, while it can still be put back where it came from.
+    @State private var filingUndo: FilingUndo?
+    /// A bulk action that partly failed: what happened, and a retry of only what was not done.
+    @State private var bulkReport: BulkReport?
+    /// Bumped when a compose window closes, so an open Drafts list reads again in place.
+    @State private var draftsReload = 0
+    /// Social conversations, opened over the inbox so the list and any open thread stay put.
+    @State private var showSocial = false
 
     private static let sidebarWidth: CGFloat = 320
 
+    private struct FileRequest: Identifiable {
+        let keys: [String]
+        let folder: UniboxFilingFolder
+        var id: String { folder.rawValue + keys.joined(separator: ",") }
+    }
+
+    private struct FilingUndo: Equatable {
+        let keys: [String]
+        let from: UniboxFilingFolder
+        let to: UniboxFilingFolder
+        let scope: UniboxActionScope
+        let stamp: Int
+    }
+
+    private struct RowLabelTarget: Identifiable {
+        let threadKey: String
+        let initial: [UniboxLabel]
+        let scope: UniboxActionScope
+        var id: String { threadKey }
+    }
+
+    private struct BulkReport: Identifiable {
+        let id = UUID()
+        let message: String
+        let retry: (() async -> Void)?
+    }
+
     private var inSelectionMode: Bool { !selectedIDs.isEmpty }
-    private var canAct: Bool { env.session.can(.accessUnibox) }
-    /// Compose sends need the unibox plus mailbox send rights (server gate).
-    private var canCompose: Bool { canAct && env.session.can(.manageEmails) }
+    /// The selected conversations in list order.
+    private var selectedKeys: [String] { store.messages.map(\.threadKey).filter(selectedIDs.contains) }
+    private var sourceFolder: UniboxFilingFolder? { UniboxFilingFolder.source(of: store.scope) }
+    private var canAct: Bool { env.session.canAct(.accessUnibox) }
+    /// `POST /unibox/compose` needs unibox write access; a restricted member only answers held threads (server and web gate).
+    private var canCompose: Bool { canAct && !env.session.restricted }
+    /// Drafts can be opened and read by any unrestricted inbox member, even while writes are paused.
+    private var canReadDrafts: Bool { !env.session.restricted && env.session.can(.accessUnibox) }
 
     var body: some View {
         ListDetailShell(
@@ -59,23 +107,112 @@ struct UniboxRootView: View {
             destination(route)
                 .environment(\.threadReplyRequest, replyRequest)
         }
-        .task(id: store.query) {
-            store.includeSentStats = env.session.can(.viewAnalytics)
-            store.knownLabels = drawerLabels
-            if store.hasLoaded {
-                try? await Task.sleep(for: .milliseconds(350))
+        .environment(\.uniboxThreadFiled, { key, folder in threadFiled(key, folder) })
+        .environment(\.uniboxThreadSeen, { key, unread, scope in
+            Task { await store.applyThreadSeen(key, unread: unread, scope: scope, api: env.api, badges: env.badges) }
+        })
+        .task(id: env.session.shellIdentity) {
+            let scope = await UniboxActionScope.current(env)
+            if scope != actionScope {
+                // Nothing chosen, shown or offered in the last workspace carries into this one.
+                actionScope = scope
+                selectedIDs.removeAll()
+                filingUndo = nil
+                fileRequest = nil
+                snoozeTarget = nil
+                bulkReport = nil
+                labelTarget = nil
+                bulkLabelTarget = nil
+                undoSend = nil
+                showSocial = false
             }
+            store.bind(scope)
+            // A send cancelled while another workspace was open reopens here, where it was written.
+            if let scope, composeItem == nil, let draft = ComposeUndoSend.takeRecovery(for: scope) {
+                composeItem = ComposeSheetItem(id: UUID().uuidString, draft: draft)
+            }
+            store.includeSentStats = env.session.can(.viewAnalytics)
+            store.readsComposeDrafts = canReadDrafts
+            store.socialEligible = canReadDrafts
+            store.readsSocialStatus = canReadDrafts && env.session.can(.manageEmails)
+            if !canReadDrafts { showSocial = false }
+            store.knownLabels = drawerLabels
+            Task { await rail.load(env.api, scope: scope) }
+            await store.load(env.api, badges: env.badges)
+        }
+        .task(id: store.query) {
+            guard store.hasLoaded else { return }
+            try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
-            Task { await rail.load(env.api, owner: "\(env.session.user?.id ?? ""):\(env.session.currentOrgID ?? "")") }
+            withAnimation(.snappy) { selectedIDs.removeAll() }
             await store.load(env.api, badges: env.badges)
         }
         .onChange(of: store.scope) {
             withAnimation(.snappy) { selectedIDs.removeAll() }
+            filingUndo = nil
             store.knownLabels = drawerLabels
             Task { await store.load(env.api, badges: env.badges) }
         }
-        .onChange(of: env.realtime.pulse(for: .unibox)) {
+        .onChange(of: store.oldestFirst) {
             Task { await store.load(env.api, badges: env.badges) }
+        }
+        .onChange(of: env.realtime.pulse(for: .unibox)) {
+            Task {
+                await store.load(env.api, badges: env.badges)
+                // A bulk label change works on the conversations it captured; the selection waits for it.
+                guard bulkLabelTarget == nil else { return }
+                // A selected conversation that left the list cannot be acted on from here, and the member is told.
+                let present = Set(store.messages.map(\.threadKey))
+                let gone = selectedIDs.subtracting(present).count
+                selectedIDs.formIntersection(present)
+                if gone > 0 {
+                    showToast(gone == 1 ? "A selected conversation left this view, so it's no longer selected."
+                        : "\(gone) selected conversations left this view, so they're no longer selected.")
+                }
+            }
+        }
+        .alert("Couldn't finish", isPresented: Binding(
+            get: { store.actionError != nil },
+            set: { if !$0 { store.actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.actionError ?? "")
+        }
+        .alert("Partly done", isPresented: Binding(
+            get: { bulkReport != nil },
+            set: { if !$0 { bulkReport = nil } }
+        ), presenting: bulkReport) { report in
+            if let retry = report.retry {
+                Button("Retry the rest") { Task { await retry() } }
+            }
+            Button("OK", role: .cancel) {}
+        } message: { report in
+            Text(report.message)
+        }
+        .confirmationDialog(
+            fileRequest.map { "\($0.folder.verb) \($0.keys.count == 1 ? "this conversation" : "\($0.keys.count) conversations")?" } ?? "",
+            isPresented: Binding(get: { fileRequest != nil }, set: { if !$0 { fileRequest = nil } }),
+            titleVisibility: .visible,
+            presenting: fileRequest
+        ) { request in
+            Button(request.folder.verb, role: request.folder == .trash ? .destructive : nil) {
+                Task { await file(request.keys, to: request.folder) }
+            }
+        } message: { request in
+            Text(UniboxFilingCopy.explain(request.folder, count: request.keys.count))
+        }
+        .confirmationDialog(
+            "Snooze until…",
+            isPresented: Binding(get: { snoozeTarget != nil }, set: { if !$0 { snoozeTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: snoozeTarget
+        ) { message in
+            ForEach(Array(UniboxSnoozePreset.allCases.enumerated()), id: \.offset) { _, preset in
+                Button(preset.label) { Task { await snooze([message.threadKey], until: preset.date) } }
+            }
+        } message: { _ in
+            Text("Snoozes are yours: the conversation comes back for you at that time, or sooner when a new reply arrives.")
         }
         #if DEBUG
         // Scripted debug runs can open the drawer (WARMBLY_DEBUG_DRAWER=1).
@@ -93,36 +230,82 @@ struct UniboxRootView: View {
         .sensoryFeedback(.selection, trigger: selectedIDs.count)
         .sensoryFeedback(.selection, trigger: store.scope)
         .sensoryFeedback(.success, trigger: toastPulse)
-        .sheet(item: $labelTarget) { message in
+        .sheet(item: $labelTarget) { target in
             UniboxLabelPicker(mode: .standalone(
-                threadKey: message.threadKey,
-                initial: message.labels ?? [],
-                onChanged: { labels in
-                    store.updateLocalLabels(threadKey: message.threadKey, labels: labels)
+                threadKey: target.threadKey,
+                scope: target.scope,
+                initial: target.initial,
+                onConfirmed: { labels in
+                    store.updateLocalLabels(threadKey: target.threadKey, labels: labels, scope: target.scope)
                 }
             ))
         }
-        .sheet(isPresented: $showBulkLabels) {
-            UniboxLabelPicker(mode: .bulk(count: selectedIDs.count, onApply: { ids in
-                await bulkLabel(ids)
-            }))
+        .sheet(item: $bulkLabelTarget) { target in
+            UniboxLabelPicker(mode: .bulk(
+                target,
+                onConfirmed: { key, labels in
+                    store.updateLocalLabels(threadKey: key, labels: labels, scope: target.scope)
+                },
+                onFinished: { run in bulkLabelsFinished(run) }
+            ))
         }
-        .sheet(item: $composeItem) { item in
+        .sheet(item: $composeItem, onDismiss: composeClosed) { item in
             ComposeView(draft: item.draft) { response, payload in
                 switch response.sendMode {
                 case "smart": showToast("Queued for smart send")
                 case "scheduled": showToast("Scheduled")
                 default:
-                    // Instant sends queue a short undo window server-side.
-                    if let taskID = response.taskID, let scheduledAt = response.scheduledAt {
+                    // Instant sends get a short server-side undo window; ComposeView reports only sends in the workspace on screen.
+                    if let taskID = response.taskID, let scheduledAt = response.scheduledAt, let actionScope,
+                       actionScope.owner == env.session.workspaceOwner {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                            undoSend = ComposeUndoSend(taskID: taskID, scheduledAt: scheduledAt, payload: payload)
+                            undoSend = ComposeUndoSend(taskID: taskID, scheduledAt: scheduledAt, payload: payload, scope: actionScope)
                         }
                     } else {
                         showToast(response.auto == true ? "Sent from \(response.accountEmail ?? "best mailbox")" : "Sent")
                     }
                 }
             }
+            // A conversation opened from the draft's history reports back to this list, in its own scope only.
+            .environment(\.uniboxThreadFiled, { key, folder in
+                guard actionScope?.owner == env.session.workspaceOwner else { return }
+                threadFiled(key, folder)
+            })
+            .environment(\.uniboxThreadSeen, { key, unread, scope in
+                Task { await store.applyThreadSeen(key, unread: unread, scope: scope, api: env.api, badges: env.badges) }
+            })
+        }
+        .sheet(isPresented: $showSocial, onDismiss: socialClosed) {
+            NavigationStack {
+                SocialInbox()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showSocial = false }
+                        }
+                    }
+            }
+            .presentationSizing(.page)
+        }
+        .onChange(of: canReadDrafts) {
+            // Access lost while it was open: nothing social stays on screen.
+            if !canReadDrafts { showSocial = false }
+        }
+    }
+
+    /// Back from a compose window: counts and drafts are read again; the list keeps its order and selection.
+    private func composeClosed() {
+        draftsReload += 1
+        Task {
+            await store.refreshOverview(env.api, badges: env.badges)
+            await store.loadComposeDrafts(env.api)
+        }
+    }
+
+    /// Back from social conversations: their unread count is read again without reloading the mail list.
+    private func socialClosed() {
+        Task {
+            await store.refreshOverview(env.api, badges: env.badges)
+            await store.loadSocialStatus(env.api, force: true)
         }
     }
 
@@ -131,12 +314,13 @@ struct UniboxRootView: View {
     @ViewBuilder
     private func destination(_ route: UniboxRoute) -> some View {
         switch route {
-        case let .thread(thread, reply): UniboxThreadView(thread: thread, openComposerOnAppear: reply)
+        // Keyed by conversation and mailbox, so the detail column never reuses another thread's screen state.
+        case let .thread(thread, reply): UniboxThreadView(thread: thread, openComposerOnAppear: reply).id(thread)
         case .scheduled: UniboxScheduledView()
         case .drafts:
-            ComposeDraftsView { draft in
+            ComposeDraftsView(onOpen: { draft in
                 composeItem = ComposeSheetItem(id: draft.id, draft: draft)
-            }
+            }, reloadToken: draftsReload)
         }
     }
 
@@ -187,6 +371,10 @@ struct UniboxRootView: View {
                         .padding(.horizontal, 16)
                         .frame(height: 38)
                         .background(WTheme.ink, in: Capsule())
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if let filingUndo {
+                    filingUndoBar(filingUndo)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let undoSend {
@@ -260,6 +448,7 @@ struct UniboxRootView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
             .accessibilityLabel("Exit selection")
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -274,43 +463,23 @@ struct UniboxRootView: View {
 
             Spacer()
 
-            Button {
-                Task { await bulkMarkSeen(true) }
-            } label: {
-                Image(systemName: "envelope.open")
-                    .font(.system(size: 16, weight: .medium))
-                    .frame(width: 40, height: 38)
-                    .contentShape(Rectangle())
+            let primary: UniboxFilingFolder = sourceFolder == .archive || sourceFolder == .trash ? .inbox : .archive
+            barButton(primary.symbol, primary.verb) {
+                requestFile(selectedKeys, to: primary)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Mark read")
+            .keyboardShortcut("a", modifiers: [.control, .command])
 
-            Button {
-                showBulkLabels = true
-            } label: {
-                Image(systemName: "tag")
-                    .font(.system(size: 16, weight: .medium))
-                    .frame(width: 40, height: 38)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Label selected")
-
-            Menu {
-                ForEach(Array(UniboxSnoozePreset.allCases.enumerated()), id: \.offset) { _, preset in
-                    Button {
-                        Task { await bulkSnooze(until: preset.date) }
-                    } label: {
-                        Label(preset.label, systemImage: "moon.zzz")
-                    }
+            if sourceFolder != .trash {
+                barButton("trash", "Move selected to Trash") {
+                    requestFile(selectedKeys, to: .trash)
                 }
-            } label: {
-                Image(systemName: "moon.zzz")
-                    .font(.system(size: 16, weight: .medium))
-                    .frame(width: 40, height: 38)
-                    .contentShape(Rectangle())
+                .keyboardShortcut(.delete, modifiers: .command)
             }
-            .accessibilityLabel("Snooze selected")
+
+            barButton("envelope.open", "Mark read") {
+                Task { await bulkMarkSeen(true) }
+            }
+            .keyboardShortcut("u", modifiers: [.shift, .command])
 
             Menu {
                 Button {
@@ -319,18 +488,50 @@ struct UniboxRootView: View {
                     Label("Mark as unread", systemImage: "envelope.badge")
                 }
                 Button {
-                    withAnimation(.snappy) { selectedIDs = Set(store.messages.map(\.id)) }
+                    openBulkLabels()
                 } label: {
-                    Label("Select all", systemImage: "checklist")
+                    Label("Labels…", systemImage: "tag")
+                }
+                if store.scope == .snoozed {
+                    Button {
+                        Task { await unsnooze(selectedKeys) }
+                    } label: {
+                        Label("Unsnooze", systemImage: "bell")
+                    }
+                } else {
+                    Menu {
+                        ForEach(Array(UniboxSnoozePreset.allCases.enumerated()), id: \.offset) { _, preset in
+                            Button(preset.label) { Task { await snooze(selectedKeys, until: preset.date) } }
+                        }
+                    } label: {
+                        Label("Snooze", systemImage: "moon.zzz")
+                    }
+                }
+                Section {
+                    ForEach(UniboxFilingFolder.allCases.filter { $0 != primary && $0 != .trash && $0 != sourceFolder }, id: \.self) { folder in
+                        Button {
+                            requestFile(selectedKeys, to: folder)
+                        } label: {
+                            Label(folder.verb, systemImage: folder.symbol)
+                        }
+                    }
+                }
+                Section {
+                    Button {
+                        withAnimation(.snappy) { selectedIDs = Set(store.messages.map(\.threadKey)) }
+                    } label: {
+                        Label(store.hasMore ? "Select all loaded (\(store.messages.count))" : "Select all", systemImage: "checklist")
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 16, weight: .medium))
-                    .frame(width: 40, height: 38)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("More actions")
         }
+        .disabled(!canAct)
         .foregroundStyle(WTheme.ink)
         .padding(.horizontal, 12)
         .frame(height: 54)
@@ -338,19 +539,50 @@ struct UniboxRootView: View {
         .overlay(alignment: .bottom) { Hairline() }
     }
 
-    /// Under the search field while searching: how many results matched.
+    private func barButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    /// Under the search field: how many results matched, and the order the list reads in.
     @ViewBuilder
     private var scopeCaption: some View {
-        if store.isSearching, store.hasLoaded {
-            Text("\(store.messages.count)\(store.hasMore ? "+" : "") \(store.messages.count == 1 ? "result" : "results")")
-                .font(.system(size: 13.5, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(WTheme.inkSecondary)
-                .contentTransition(.numericText())
-                .padding(.horizontal, 20)
-                .padding(.top, 4)
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        if store.hasLoaded, store.isSearching || store.oldestFirst || !store.messages.isEmpty {
+            HStack(spacing: 8) {
+                if store.isSearching {
+                    Text("\(store.messages.count)\(store.hasMore ? "+" : "") \(store.messages.count == 1 ? "result" : "results")")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(WTheme.inkSecondary)
+                        .contentTransition(.numericText())
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("Order", selection: Bindable(store).oldestFirst) {
+                        Text("Newest first").tag(false)
+                        Text("Oldest first").tag(true)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(store.oldestFirst ? "Oldest first" : "Newest first")
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Sort order")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 2)
+            .padding(.bottom, 2)
         }
     }
 
@@ -361,8 +593,10 @@ struct UniboxRootView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 hintChip("from:")
+                hintChip("with:")
                 hintChip("subject:")
                 hintChip("is:unread")
+                hintChip("is:read")
                 hintChip("is:snoozed")
                 hintChip("is:awaiting")
                 hintChip("is:uncategorized")
@@ -414,7 +648,20 @@ struct UniboxRootView: View {
                 ForEach(store.messages) { message in
                     row(message)
                 }
-                if store.hasMore {
+                if store.hasMore, let error = store.loadMoreError {
+                    VStack(spacing: 8) {
+                        Text("Couldn't load more. \(error)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(WTheme.inkSecondary)
+                            .multilineTextAlignment(.center)
+                        Button("Try again") { Task { await store.loadMore(env.api) } }
+                            .buttonStyle(OutlineButtonStyle(size: .small))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(WTheme.canvas)
+                } else if store.hasMore {
                     HStack(spacing: 8) {
                         Spacer()
                         ProgressView().controlSize(.small)
@@ -460,8 +707,18 @@ struct UniboxRootView: View {
     @ViewBuilder
     private var emptyState: some View {
         let searching = !store.query.trimmingCharacters(in: .whitespaces).isEmpty
-        if searching {
-            EmptyStateView(title: "No matches", message: "Try a different search.")
+        if let notice = store.filterNotice {
+            EmptyStateView(title: "Nothing to show", message: notice, symbol: "line.3.horizontal.decrease.circle",
+                           ctaTitle: searching ? "Clear search" : "Open the inbox") {
+                if searching { store.query = "" } else { store.scope = .inbox }
+            }
+        } else if searching {
+            EmptyStateView(title: "No matches",
+                           message: "Nothing in \(store.scope.title) matches. Search reads subjects, previews, bodies and people.",
+                           symbol: "magnifyingglass",
+                           ctaTitle: store.scope == .all ? "Clear search" : "Search all mail") {
+                if store.scope == .all { store.query = "" } else { store.scope = .all }
+            }
         } else {
             switch store.scope {
             case .unread:
@@ -479,7 +736,9 @@ struct UniboxRootView: View {
     // MARK: Row
 
     private func row(_ message: UniboxMessage) -> some View {
-        let selected = selectedIDs.contains(message.id)
+        let selected = selectedIDs.contains(message.threadKey)
+        let busy = store.busyThreads.contains(message.threadKey)
+        let primary: UniboxFilingFolder = sourceFolder == .archive || sourceFolder == .trash ? .inbox : .archive
         let viewers = env.realtime.presence.viewers(of: "thread:\(message.threadKey)", excluding: env.session.user?.id)
         return Button {
             if inSelectionMode {
@@ -502,26 +761,52 @@ struct UniboxRootView: View {
                     Label("Reply", systemImage: "arrowshape.turn.up.left")
                 }
                 Button {
-                    Task { await store.markSeen(env.api, ids: [message.id], seen: message.isUnread) }
+                    Task { await setSeen([message.threadKey], seen: message.isUnread) }
                 } label: {
                     Label(
                         message.isUnread ? "Mark as read" : "Mark as unread",
                         systemImage: message.isUnread ? "envelope.open" : "envelope.badge"
                     )
                 }
-                Menu {
-                    ForEach(Array(UniboxSnoozePreset.allCases.enumerated()), id: \.offset) { _, preset in
-                        Button(preset.label) {
-                            Task { await snooze(message, until: preset.date) }
-                        }
+                if store.scope == .snoozed {
+                    Button {
+                        Task { await unsnooze([message.threadKey]) }
+                    } label: {
+                        Label("Unsnooze", systemImage: "bell")
                     }
-                } label: {
-                    Label("Snooze", systemImage: "moon.zzz")
+                } else {
+                    Menu {
+                        ForEach(Array(UniboxSnoozePreset.allCases.enumerated()), id: \.offset) { _, preset in
+                            Button(preset.label) {
+                                Task { await snooze([message.threadKey], until: preset.date) }
+                            }
+                        }
+                    } label: {
+                        Label("Snooze", systemImage: "moon.zzz")
+                    }
                 }
                 Button {
-                    labelTarget = message
+                    if let actionScope {
+                        labelTarget = RowLabelTarget(threadKey: message.threadKey, initial: message.labels ?? [], scope: actionScope)
+                    }
                 } label: {
                     Label("Labels…", systemImage: "tag")
+                }
+                Section {
+                    ForEach(UniboxFilingFolder.allCases.filter { $0 != .trash && $0 != sourceFolder }, id: \.self) { folder in
+                        Button {
+                            requestFile([message.threadKey], to: folder)
+                        } label: {
+                            Label(folder.verb, systemImage: folder.symbol)
+                        }
+                    }
+                    if sourceFolder != .trash {
+                        Button(role: .destructive) {
+                            requestFile([message.threadKey], to: .trash)
+                        } label: {
+                            Label(UniboxFilingFolder.trash.verb, systemImage: UniboxFilingFolder.trash.symbol)
+                        }
+                    }
                 }
                 Button {
                     toggleSelection(message)
@@ -531,9 +816,9 @@ struct UniboxRootView: View {
             }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if canAct {
+            if canAct, !busy {
                 Button {
-                    Task { await store.markSeen(env.api, ids: [message.id], seen: message.isUnread) }
+                    Task { await setSeen([message.threadKey], seen: message.isUnread) }
                 } label: {
                     Label(
                         message.isUnread ? "Read" : "Unread",
@@ -544,10 +829,39 @@ struct UniboxRootView: View {
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if canAct {
-                snoozeActions(message)
+            if canAct, !busy {
+                if sourceFolder != .trash {
+                    Button {
+                        requestFile([message.threadKey], to: .trash)
+                    } label: {
+                        Label("Trash", systemImage: "trash")
+                    }
+                    .tint(WTheme.negative)
+                }
+                Button {
+                    requestFile([message.threadKey], to: primary)
+                } label: {
+                    Label(primary == .inbox ? "Inbox" : "Archive", systemImage: primary.symbol)
+                }
+                .tint(WTheme.accentDeep)
+                if store.scope == .snoozed {
+                    Button {
+                        Task { await unsnooze([message.threadKey]) }
+                    } label: {
+                        Label("Unsnooze", systemImage: "bell")
+                    }
+                    .tint(WTheme.accent)
+                } else {
+                    Button {
+                        snoozeTarget = message
+                    } label: {
+                        Label("Snooze", systemImage: "moon.zzz")
+                    }
+                    .tint(WTheme.warning)
+                }
             }
         }
+        .opacity(busy ? 0.55 : 1)
     }
 
     /// True when the thread's latest message went out from one of the org's
@@ -661,6 +975,7 @@ struct UniboxRootView: View {
             if canAct { toggleSelection(message) }
         }
         .accessibilityLabel(selected ? "Deselect conversation" : "Select conversation")
+        .accessibilityAddTraits(canAct ? .isButton : [])
     }
 
     private func liveDot(replying: Bool) -> some View {
@@ -698,27 +1013,6 @@ struct UniboxRootView: View {
         .padding(.top, 2)
     }
 
-    @ViewBuilder
-    private func snoozeActions(_ message: UniboxMessage) -> some View {
-        if store.scope == .snoozed {
-            Button {
-                Task { await unsnooze(message) }
-            } label: {
-                Label("Unsnooze", systemImage: "bell")
-            }
-            .tint(WTheme.accent)
-        } else {
-            ForEach(Array(UniboxSnoozePreset.allCases.enumerated()), id: \.offset) { _, preset in
-                Button {
-                    Task { await snooze(message, until: preset.date) }
-                } label: {
-                    Label(preset.label, systemImage: "moon.zzz")
-                }
-                .tint(WTheme.warning)
-            }
-        }
-    }
-
     // MARK: Drawer
 
     /// Every session category, in position order, carrying the overview's
@@ -746,8 +1040,9 @@ struct UniboxRootView: View {
             selection: store.scope,
             topInset: topInset,
             revealed: revealed,
-            canCompose: canCompose,
-            canMarkRead: canAct
+            canReadDrafts: canReadDrafts,
+            // Marking a whole folder read changes it for everyone, so a restricted member only reads.
+            canMarkRead: canAct && !env.session.restricted
         ) { scope in
             withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { store.scope = scope }
             // Let the highlight capsule slide to the tapped row before closing.
@@ -761,6 +1056,9 @@ struct UniboxRootView: View {
         } onDrafts: {
             closeSidebar()
             open(.drafts)
+        } onSocial: {
+            closeSidebar()
+            showSocial = true
         }
     }
 
@@ -780,64 +1078,186 @@ struct UniboxRootView: View {
 
     private func toggleSelection(_ message: UniboxMessage) {
         withAnimation(.snappy) {
-            if selectedIDs.contains(message.id) {
-                selectedIDs.remove(message.id)
+            if selectedIDs.contains(message.threadKey) {
+                selectedIDs.remove(message.threadKey)
             } else {
-                selectedIDs.insert(message.id)
+                selectedIDs.insert(message.threadKey)
             }
         }
     }
 
+    /// A toast when everything went through, otherwise an alert offering to retry only what failed.
+    private func report(_ result: UniboxBulkResult, action: String, retry: @escaping ([String]) async -> Void) {
+        if result.failed {
+            let remaining = result.remaining
+            bulkReport = BulkReport(message: result.summary(action),
+                                    retry: remaining.isEmpty ? nil : { await retry(remaining) })
+        } else if result.done.count > 1 {
+            showToast(result.summary(action))
+        }
+    }
+
+    private func setSeen(_ keys: [String], seen: Bool) async {
+        let result = await store.setSeen(env.api, threadKeys: keys, seen: seen, badges: env.badges)
+        report(result, action: seen ? "Marked read" : "Marked unread") { await setSeen($0, seen: seen) }
+    }
+
+    /// Read state is per conversation: every message in each selected thread, not only its newest.
     private func bulkMarkSeen(_ seen: Bool) async {
-        let ids = Array(selectedIDs)
+        let keys = selectedKeys
+        guard !keys.isEmpty else { return }
         withAnimation(.snappy) { selectedIDs.removeAll() }
-        await store.markSeen(env.api, ids: ids, seen: seen)
+        await setSeen(keys, seen: seen)
+    }
+
+    /// Trash asks first, and so does any change to more than one conversation; one archive or move goes at once.
+    private func requestFile(_ keys: [String], to folder: UniboxFilingFolder) {
+        guard canAct, !keys.isEmpty else { return }
+        if folder == .trash || keys.count > 1 {
+            fileRequest = FileRequest(keys: keys, folder: folder)
+        } else {
+            Task { await file(keys, to: folder) }
+        }
+    }
+
+    private func file(_ keys: [String], to folder: UniboxFilingFolder) async {
+        let from = sourceFolder
+        let next = nextRoute(afterRemoving: keys, filedTo: folder)
+        withAnimation(.snappy) { selectedIDs.subtract(keys) }
+        let result = await store.file(env.api, threadKeys: keys, folder: folder, badges: env.badges)
+        guard !result.done.isEmpty else {
+            report(result, action: folder.done) { await file($0, to: folder) }
+            return
+        }
+        leaveFiled(result.done, next: next, filedTo: folder)
+        if result.failed {
+            report(result, action: folder.done) { await file($0, to: folder) }
+        } else {
+            offerUndo(result.done, from: from, to: folder)
+        }
+    }
+
+    /// A conversation filed from its own screen: drop it here, open the next one beside the list, offer Undo.
+    private func threadFiled(_ key: String, _ folder: UniboxFilingFolder) {
+        let next = nextRoute(afterRemoving: [key], filedTo: folder)
+        if !folder.stillShown(in: store.scope) { store.removeLocal(threadKey: key) }
+        selectedIDs.remove(key)
+        leaveFiled([key], next: next, filedTo: folder)
+        offerUndo([key], from: sourceFolder, to: folder)
+        Task { await store.refreshOverview(env.api, badges: env.badges) }
+    }
+
+    /// On a wide window the conversation below the filed one opens, like Mail; on a phone the list stays.
+    private func nextRoute(afterRemoving keys: [String], filedTo folder: UniboxFilingFolder) -> UniboxRoute? {
+        guard layout.showsDetail, !folder.stillShown(in: store.scope),
+              case let .thread(open, _) = openRoute, keys.contains(open.key),
+              let index = store.messages.firstIndex(where: { $0.threadKey == open.key }) else { return nil }
+        let rest = store.messages.enumerated().filter { !keys.contains($0.element.threadKey) }
+        let after = rest.first { $0.offset > index } ?? rest.last { $0.offset < index }
+        return after.map { .thread(threadValue($0.element), reply: false) }
+    }
+
+    private func leaveFiled(_ keys: [String], next: UniboxRoute?, filedTo folder: UniboxFilingFolder) {
+        guard case let .thread(open, _) = openRoute, keys.contains(open.key), !folder.stillShown(in: store.scope) else { return }
+        openRoute = next
+    }
+
+    /// Undo is offered only when the list names the folder the conversations came from.
+    private func offerUndo(_ keys: [String], from: UniboxFilingFolder?, to folder: UniboxFilingFolder) {
+        guard let from, from != folder, let actionScope else {
+            showToast(keys.count == 1 ? folder.done : "\(folder.done): \(keys.count) conversations")
+            return
+        }
+        toastPulse += 1
+        let undo = FilingUndo(keys: keys, from: from, to: folder, scope: actionScope, stamp: toastPulse)
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { filingUndo = undo }
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            if filingUndo == undo { withAnimation(.snappy) { filingUndo = nil } }
+        }
+    }
+
+    private func filingUndoBar(_ undo: FilingUndo) -> some View {
+        HStack(spacing: 12) {
+            Text(undo.keys.count == 1 ? undo.to.done : "\(undo.to.done): \(undo.keys.count)")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(WTheme.inkInverse)
+            Button("Undo") {
+                withAnimation(.snappy) { filingUndo = nil }
+                Task { await undoFiling(undo) }
+            }
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(WTheme.accent)
+            .frame(minHeight: 38)
+            .keyboardShortcut("z", modifiers: .command)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 38)
+        .background(WTheme.ink, in: Capsule())
+    }
+
+    /// Files the same conversations back where they were, in the workspace they were filed in.
+    private func undoFiling(_ undo: FilingUndo) async {
+        guard undo.scope == actionScope, await undo.scope.isCurrent(env) else {
+            showToast("That change belongs to another workspace, so it wasn't undone.")
+            return
+        }
+        let result = await store.file(env.api, threadKeys: undo.keys, folder: undo.from, badges: env.badges)
+        if result.failed {
+            report(result, action: "Undo") { await file($0, to: undo.from) }
+        } else {
+            showToast("Moved back to \(UniboxRail.folderTitle(undo.from.rawValue))")
+        }
         await store.load(env.api, badges: env.badges)
     }
 
-    /// Applies the picked labels on top of each selected thread's existing
-    /// set (union), one PUT per thread, then reports once.
-    private func bulkLabel(_ categoryIDs: [String]) async {
-        guard !categoryIDs.isEmpty else { return }
-        let targets = store.messages.filter { selectedIDs.contains($0.id) }
-        withAnimation(.snappy) { selectedIDs.removeAll() }
-        var labeled = 0
-        for message in targets {
-            let union = Set((message.labels ?? []).map(\.id)).union(categoryIDs)
-            if (try? await store.setThreadLabels(
-                env.api, threadKey: message.threadKey, categoryIDs: Array(union)
-            )) != nil {
-                labeled += 1
-            }
-        }
-        await store.loadOverview(env.api)
-        showToast("Labeled \(labeled) conversation\(labeled == 1 ? "" : "s")")
+    /// Fixes the conversations, count and scope at opening; later selection changes don't move them.
+    private func openBulkLabels() {
+        let keys = selectedKeys
+        guard canAct, let actionScope, !keys.isEmpty else { return }
+        bulkLabelTarget = UniboxBulkLabelTarget(keys: keys, scope: actionScope)
     }
 
-    /// Cancels the queued instant send and reopens the composer pre-filled
-    /// with what was about to go out. 404 means the send already fired.
+    /// Settled conversations leave the selection; ones not changed or not confirmed stay selected to retry.
+    private func bulkLabelsFinished(_ run: UniboxBulkLabelRun) {
+        guard run.target.scope == actionScope else { return }
+        let settled = run.settled.filter { !run.unresolved.contains($0) }
+        withAnimation(.snappy) { selectedIDs.subtract(settled) }
+        Task { await store.refreshOverview(env.api, badges: env.badges) }
+        if run.unresolved.isEmpty, !settled.isEmpty {
+            showToast("Labels updated on \(settled.count) conversation\(settled.count == 1 ? "" : "s")")
+        } else if !run.unresolved.isEmpty {
+            let n = run.unresolved.count
+            showToast("\(n) conversation\(n == 1 ? " wasn't" : "s weren't") labeled and \(n == 1 ? "stays" : "stay") selected")
+        }
+    }
+
+    /// Cancels the queued send and reopens the composer prefilled, only for the same member, workspace, sign-in and server; 404 means it went.
     private func undoComposeSend(_ undo: ComposeUndoSend) async {
-        do {
-            let _: EmptyBody = try await env.api.delete("unibox/scheduled/\(undo.taskID)")
+        guard await undo.scope.isCurrent(env), undo.scope == actionScope else {
             withAnimation(.snappy) { undoSend = nil }
-            composeItem = ComposeSheetItem(
-                id: UUID().uuidString,
-                draft: ComposeDraft(
-                    id: UUID().uuidString.lowercased(),
-                    emailAccountID: undo.payload.emailAccountID,
-                    to: undo.payload.to,
-                    cc: undo.payload.cc,
-                    bcc: undo.payload.bcc,
-                    subject: undo.payload.subject,
-                    body: undo.payload.body
-                )
-            )
+            showToast("That email belongs to another workspace, so it can't be undone here.")
+            return
+        }
+        do {
+            let _: EmptyBody = try await undo.scope.run { try await env.api.delete("unibox/scheduled/\(undo.taskID)") }
+            // Cancelled; reopen it only where it was written. Elsewhere, it is kept for that workspace.
+            guard await undo.scope.isCurrent(env), undo.scope == actionScope else {
+                ComposeUndoSend.keepRecovery(undo)
+                return
+            }
+            withAnimation(.snappy) { undoSend = nil }
+            composeItem = ComposeSheetItem(id: UUID().uuidString, draft: undo.restoredDraft)
         } catch APIError.server(let status, _) where status == 404 {
+            guard undo.scope == actionScope else { return }
             withAnimation(.snappy) { undoSend = nil }
             showToast("Already sent")
+        } catch let scopeError as RequestScopeError {
+            withAnimation(.snappy) { undoSend = nil }
+            showToast(scopeError.localizedDescription)
         } catch {
             // Keep the banner so the user can retry within the window.
-            showToast(error.localizedDescription)
+            showToast("Couldn't undo. \(error.localizedDescription)")
         }
     }
 
@@ -852,32 +1272,28 @@ struct UniboxRootView: View {
         }
     }
 
-    private func bulkSnooze(until: Date) async {
-        let targets = store.messages.filter { selectedIDs.contains($0.id) }
-        withAnimation(.snappy) { selectedIDs.removeAll() }
-        for message in targets {
-            try? await store.snooze(env.api, threadKey: message.threadKey, until: until)
-            dropLocal(message.threadKey)
+    private func snooze(_ keys: [String], until: Date) async {
+        guard !keys.isEmpty else { return }
+        let next = nextRoute(afterRemoving: keys, filedTo: .archive)
+        withAnimation(.snappy) { selectedIDs.subtract(keys) }
+        let result = await store.snooze(env.api, threadKeys: keys, until: until, badges: env.badges)
+        if !result.done.isEmpty, case let .thread(open, _) = openRoute, result.done.contains(open.key) { openRoute = next }
+        if result.failed {
+            report(result, action: "Snoozed") { await snooze($0, until: until) }
+        } else if !result.done.isEmpty {
+            showToast(result.done.count == 1 ? "Snoozed" : "Snoozed \(result.done.count) conversations")
         }
-        await store.loadOverview(env.api)
     }
 
-    private func snooze(_ message: UniboxMessage, until: Date) async {
-        try? await store.snooze(env.api, threadKey: message.threadKey, until: until)
-        dropLocal(message.threadKey)
-        await store.loadOverview(env.api)
-    }
-
-    private func unsnooze(_ message: UniboxMessage) async {
-        try? await store.unsnooze(env.api, threadKey: message.threadKey)
-        dropLocal(message.threadKey)
-        await store.loadOverview(env.api)
-    }
-
-    /// Drops a thread from the list and from the detail column if it is open there.
-    private func dropLocal(_ threadKey: String) {
-        store.removeLocal(threadKey: threadKey)
-        if case let .thread(thread, _) = openRoute, thread.key == threadKey { openRoute = nil }
+    private func unsnooze(_ keys: [String]) async {
+        guard !keys.isEmpty else { return }
+        withAnimation(.snappy) { selectedIDs.subtract(keys) }
+        let result = await store.unsnooze(env.api, threadKeys: keys, badges: env.badges)
+        if result.failed {
+            report(result, action: "Unsnoozed") { await unsnooze($0) }
+        } else if !result.done.isEmpty {
+            showToast(result.done.count == 1 ? "Back in the inbox" : "Unsnoozed \(result.done.count) conversations")
+        }
     }
 
     private func threadValue(_ message: UniboxMessage) -> UniboxThread {
@@ -906,9 +1322,42 @@ struct ComposeSheetItem: Identifiable {
 }
 
 /// An instant compose send waiting out its undo window: the queued task, the
-/// moment it fires, and the payload to restore into a composer on undo.
+/// moment it fires, the payload to restore into a composer on undo, and who sent it where.
 struct ComposeUndoSend {
     let taskID: String
     let scheduledAt: Date
     let payload: ComposeDraftPayload
+    let scope: UniboxActionScope
+
+    /// The composer a cancelled send reopens as, exactly as it was sent (tokens and mailbox choice included).
+    var restoredDraft: ComposeDraft {
+        ComposeDraft(
+            id: UUID().uuidString.lowercased(),
+            emailAccountID: payload.emailAccountID,
+            to: payload.to,
+            cc: payload.cc,
+            bcc: payload.bcc,
+            subject: payload.subject,
+            body: payload.body,
+            bodyHTML: payload.bodyHTML.isEmpty ? nil : payload.bodyHTML
+        )
+    }
+
+    /// Sends cancelled after the screen moved to another workspace, reopened when the list is back in theirs.
+    @MainActor private static var recoveries: [(scope: UniboxActionScope, draft: ComposeDraft, until: Date)] = []
+
+    @MainActor static func keepRecovery(_ undo: ComposeUndoSend) {
+        recoveries.append((scope: undo.scope, draft: undo.restoredDraft, until: Date.now.addingTimeInterval(3600)))
+    }
+
+    /// The oldest cancelled send kept for `scope`; everything from another sign-in, member or server is dropped.
+    @MainActor static func takeRecovery(for scope: UniboxActionScope) -> ComposeDraft? {
+        let now = Date.now
+        recoveries.removeAll { entry in
+            entry.until <= now || entry.scope.identity != scope.identity || entry.scope.origin != scope.origin
+                || entry.scope.owner.userID != scope.owner.userID
+        }
+        guard let index = recoveries.firstIndex(where: { $0.scope == scope }) else { return nil }
+        return recoveries.remove(at: index).draft
+    }
 }

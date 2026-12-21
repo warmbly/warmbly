@@ -5,150 +5,606 @@ import Charts
 // analytics store the hub's performance section reads. Each page: SkeletonRows
 // on first load, stale data during reloads, ErrorStateView on failure,
 // EmptyStateView when empty, and a reload on the relevant realtime pulse.
-// Heavy editing (writing steps, assigning senders) is a web-dashboard job;
-// those pages carry a WebHandoffBanner instead of half an editor.
 
 // MARK: - Analytics store (hub performance section)
 
+/// What the overview was read for. Numbers never cross from one key to another.
+struct CampaignOverviewKey: Equatable {
+    let campaignID: String
+    /// The configured server (`APIClient.originKey()`).
+    let origin: String
+    /// Member, workspace, role, grants and scope (`SessionStore.shellIdentity`).
+    let shell: String
+    let owner: WorkspaceOwner?
+    /// `GET /analytics/campaigns/:id[/daily]` needs view_analytics and is scope-aware.
+    let analytics: Bool
+    /// The lead counts come from `POST /contacts/search`: view_contacts and full access.
+    let leads: Bool
+}
+
+/// One independently loaded overview part; a value with an issue is the last report kept through a transient failure.
+struct CampaignOverviewSection<Value> {
+    var value: Value?
+    var issue: String?
+    var loading = false
+    /// False when the member may not read it; never shown as zero.
+    var allowed = true
+
+    /// Settled: read, failed, or not readable.
+    var settled: Bool { !allowed || value != nil || issue != nil }
+}
+
+/// A window of whole UTC days, both ends included.
+struct CampaignTrendWindow: Equatable, Sendable {
+    var from: Date
+    var to: Date
+
+    /// The longest custom window the trend draws.
+    static let maxDays = 366
+
+    var dayCount: Int {
+        (CampaignDay.utc.dateComponents([.day], from: from, to: to).day ?? 0) + 1
+    }
+
+    /// "Sep 1 – Sep 27, 2026", the year on both ends when they differ.
+    var label: String {
+        let utc = TimeZone(identifier: "UTC") ?? .gmt
+        let sameYear = CampaignDay.utc.component(.year, from: from) == CampaignDay.utc.component(.year, from: to)
+        let style = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: utc)
+        let short = Date.FormatStyle(timeZone: utc).month(.abbreviated).day()
+        if from == to { return from.formatted(style) }
+        return "\(from.formatted(sameYear ? short : style)) – \(to.formatted(style))"
+    }
+
+    /// Why a custom window can't be read, or nil when it can.
+    var problem: String? {
+        if from > to { return "The first day is after the last day." }
+        if to > CampaignDay.today() { return "The last day can't be after today." }
+        if dayCount > Self.maxDays { return "Pick a window of at most \(Self.maxDays) days." }
+        return nil
+    }
+}
+
+/// One period's figures, all read from the same sends so they agree with each other and the web; lead progress is current state, read separately.
 @MainActor
 @Observable
 final class CampaignOverviewStore {
-    private(set) var analytics: CampaignAnalytics?
-    /// The last 90 UTC days, continuous; the trend picker slices it.
-    private(set) var days: [TrendDay] = []
-    private(set) var leadCounts: CampaignLeadCounts?
-    private(set) var isLoading = false
-    private(set) var errorMessage: String?
-    private(set) var hasLoaded = false
+    /// The period every figure below was asked for; starts on the remembered preset, else all time.
+    private(set) var period: CampaignPeriod = .preset(CampaignPeriodPreset.stored())
+    private(set) var summary = CampaignOverviewSection<CampaignPeriodReport>()
+    private(set) var daily = CampaignOverviewSection<CampaignDailySeries>()
+    private(set) var leads = CampaignOverviewSection<CampaignLeadCounts>()
+    /// The server ignored the dates asked for, so its numbers aren't shown under them.
+    private(set) var periodUnconfirmed = false
+    /// Why there is no daily chart for this period, when it isn't a failure a retry fixes.
+    private(set) var dailyUnavailable: String?
 
-    func load(_ api: APIClient, campaignID: String) async {
-        isLoading = true
-        if !hasLoaded { errorMessage = nil }
-        let today = TrendDay.utc.startOfDay(for: .now)
-        let from = TrendDay.utc.date(byAdding: .day, value: -89, to: today)!
-        async let summaryTask: CampaignAnalytics = api.get("analytics/campaigns/\(campaignID)")
-        async let dailyTask: CampaignDailyPage? = try? api.get(
-            "analytics/campaigns/\(campaignID)/daily",
-            query: ["from": TrendDay.key.string(from: from), "to": TrendDay.key.string(from: today)]
-        )
-        async let countsTask = CampaignsStore.leadCounts(api, campaignID: campaignID)
-        do {
-            let result = try await summaryTask
-            let dailyPage = await dailyTask
-            let counts = await countsTask
-            var values: [String: TrendDay] = [:]
-            for day in dailyPage?.data ?? [] {
-                guard let raw = day.date else { continue }
-                values[String(raw.prefix(10))] = TrendDay(
-                    date: .now,
-                    sent: day.sent ?? 0,
-                    opens: day.opens ?? 0,
-                    clicks: day.clicks ?? 0,
-                    replies: day.replies ?? 0
-                )
-            }
-            withAnimation(.snappy) {
-                analytics = result
-                days = TrendDay.lastDays(90, values: values)
-                if let counts { leadCounts = counts }
-            }
-            errorMessage = nil
-            hasLoaded = true
-        } catch {
-            if !hasLoaded { errorMessage = error.localizedDescription }
+    private(set) var key: CampaignOverviewKey?
+    @ObservationIgnored private var scope: CampaignWriteScope?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var periodGeneration = 0
+    /// The period read running now, so a burst of refreshes asks once and then once more.
+    @ObservationIgnored private var inFlight: String?
+    @ObservationIgnored private var again = false
+
+    var analytics: CampaignAnalytics? { summary.value?.analytics }
+    var leadCounts: CampaignLeadCounts? { leads.value }
+    /// The headline numbers have settled, so they count up once.
+    var hasLoaded: Bool { summary.settled }
+
+    /// The figures' days have moved on: a preset past UTC midnight, or all time read before today.
+    var isOutdated: Bool {
+        guard let report = summary.value, case .preset = period else { return false }
+        let today = CampaignDay.today()
+        if period.isAllTime { return report.covered.map { $0.to < today } ?? false }
+        return report.asked != period.window(today: today)
+    }
+
+    nonisolated private static func bound<T: Sendable>(_ scope: CampaignWriteScope, _ body: @Sendable () async throws -> T) async throws -> T {
+        try await WorkspaceContext.$identity.withValue(scope.identity) {
+            try await WorkspaceContext.$owner.withValue(scope.owner) { try await body() }
         }
-        isLoading = false
+    }
+
+    /// Reads each permitted section independently; a new campaign or context starts clean, the same one keeps its figures through a transient failure.
+    func load(_ api: APIClient, campaignID: String, session: SessionStore) async {
+        let access = CampaignAccess(session: session)
+        let key = CampaignOverviewKey(campaignID: campaignID, origin: APIClient.originKey(), shell: session.shellIdentity,
+                                      owner: session.workspaceOwner, analytics: access.readAnalytics, leads: access.readLeads)
+        guard let owner = key.owner else {
+            forget()
+            return
+        }
+        generation += 1
+        let gen = generation
+        let identity = await api.identity
+        guard gen == generation, key.owner == session.workspaceOwner, key.shell == session.shellIdentity,
+              key.origin == APIClient.originKey() else { return }
+        let scope = CampaignWriteScope(owner: owner, identity: identity)
+        if key != self.key || scope != self.scope {
+            reset()
+            self.key = key
+            self.scope = scope
+        }
+        summary.allowed = key.analytics
+        daily.allowed = key.analytics
+        leads.allowed = key.leads
+        async let p: Void = key.analytics ? loadPeriod(api) : ()
+        async let l: Void = key.leads ? loadLeads(api, scope: scope, campaignID: campaignID, gen: gen) : ()
+        _ = await (p, l)
+    }
+
+    /// Reads the campaign again only when its period's days have moved on (UTC midnight, back from background).
+    func refreshIfOutdated(_ api: APIClient, campaignID: String, session: SessionStore) async {
+        guard isOutdated else { return }
+        await load(api, campaignID: campaignID, session: session)
+    }
+
+    /// An explicit retry always asks again, even over a read already running.
+    func retry(_ api: APIClient, campaignID: String, session: SessionStore) async {
+        inFlight = nil
+        again = false
+        await load(api, campaignID: campaignID, session: session)
+    }
+
+    /// Reads every figure for another period. Presets are remembered; a custom range is not.
+    func select(_ period: CampaignPeriod, api: APIClient) async {
+        guard period != self.period else { return }
+        if case let .preset(preset) = period { CampaignPeriodPreset.remember(preset) }
+        self.period = period
+        inFlight = nil
+        again = false
+        await loadPeriod(api)
+    }
+
+    /// Drops everything, for a sign-out or a workspace the campaign is not in.
+    func forget() {
+        generation += 1
+        reset()
+        key = nil
+        scope = nil
+    }
+
+    private func reset() {
+        periodGeneration += 1
+        inFlight = nil
+        again = false
+        summary = .init()
+        daily = .init()
+        leads = .init()
+        periodUnconfirmed = false
+        dailyUnavailable = nil
+    }
+
+    // MARK: Period reads
+
+    private func loadPeriod(_ api: APIClient) async {
+        guard let key, let scope, key.analytics else { return }
+        let period = self.period
+        let asked = period.window(today: CampaignDay.today())
+        let signature = "\(period.id)|\(asked.map { CampaignDay.string($0.from) + "_" + CampaignDay.string($0.to) } ?? "all")"
+        if inFlight == signature {
+            again = true
+            return
+        }
+        periodGeneration += 1
+        let gen = periodGeneration
+        inFlight = signature
+        // Another period's or yesterday's numbers never sit under this one's label.
+        if let shown = summary.value, shown.period != period || shown.asked != asked {
+            summary.value = nil
+            summary.issue = nil
+        }
+        if let shown = daily.value, shown.period != period || (asked != nil && shown.window != asked) {
+            daily.value = nil
+            daily.issue = nil
+        }
+        periodUnconfirmed = false
+        dailyUnavailable = nil
+        summary.loading = true
+        daily.loading = true
+        if let asked {
+            async let s: Void = readSummary(api, key: key, scope: scope, period: period, asked: asked, gen: gen)
+            async let d: Void = readDaily(api, key: key, scope: scope, period: period, window: asked, gen: gen)
+            _ = await (s, d)
+        } else {
+            await readSummary(api, key: key, scope: scope, period: period, asked: nil, gen: gen)
+            if isCurrent(gen, key: key, scope: scope, period: period) {
+                if let covered = summary.value?.covered, summary.value?.period == period {
+                    if covered.dayCount > CampaignDailySeries.maxDays {
+                        daily.value = nil
+                        dailyUnavailable = "All time spans \(covered.dayCount.formatted()) days, more than the chart draws. Pick a shorter period to see it day by day."
+                    } else {
+                        await readDaily(api, key: key, scope: scope, period: period, window: covered, gen: gen)
+                    }
+                } else if summary.value != nil {
+                    daily.value = nil
+                    dailyUnavailable = "This server didn't say which days all time covers, so there is no daily chart. Pick a period to see one."
+                } else if summary.issue != nil {
+                    daily.issue = nil
+                    daily.value = nil
+                }
+            }
+        }
+
+        guard isCurrent(gen, key: key, scope: scope, period: period) else { return }
+        summary.loading = false
+        daily.loading = false
+        inFlight = nil
+        if again {
+            again = false
+            await loadPeriod(api)
+        }
+    }
+
+    /// The answer still belongs on screen: same read, campaign, server, member, access, sign-in and period.
+    private func isCurrent(_ gen: Int, key: CampaignOverviewKey, scope: CampaignWriteScope, period: CampaignPeriod) -> Bool {
+        gen == periodGeneration && key == self.key && scope == self.scope && period == self.period
+            && key.origin == APIClient.originKey()
+    }
+
+    private func readSummary(_ api: APIClient, key: CampaignOverviewKey, scope: CampaignWriteScope, period: CampaignPeriod,
+                             asked: CampaignTrendWindow?, gen: Int) async {
+        let id = key.campaignID
+        var query: [String: String?] = [:]
+        if let asked {
+            query["from"] = CampaignDay.string(asked.from)
+            query["to"] = CampaignDay.string(asked.to)
+        }
+        let sentQuery = query
+        do {
+            let result: CampaignAnalytics = try await Self.bound(scope) {
+                try await api.get("analytics/campaigns/\(id)", query: sentQuery)
+            }
+            guard isCurrent(gen, key: key, scope: scope, period: period) else { return }
+            guard let answered = result.campaignID, answered.caseInsensitiveCompare(id) == .orderedSame else {
+                summary.value = nil
+                summary.issue = "The server answered for a different campaign."
+                return
+            }
+            let resolved = result.dateRange?.window
+            if let asked, resolved != asked {
+                // An older server ignores the dates; what it sent is all time, not this period.
+                summary.value = nil
+                summary.issue = "This server didn't confirm these dates, so its numbers aren't shown under them."
+                periodUnconfirmed = true
+                return
+            }
+            let report = CampaignPeriodReport(period: period, asked: asked, covered: asked ?? resolved, analytics: result, readAt: .now)
+            withAnimation(.snappy) { summary.value = report }
+            summary.issue = nil
+        } catch {
+            guard isCurrent(gen, key: key, scope: scope, period: period) else { return }
+            Self.fail(&summary, error)
+        }
+    }
+
+    private func readDaily(_ api: APIClient, key: CampaignOverviewKey, scope: CampaignWriteScope, period: CampaignPeriod,
+                           window: CampaignTrendWindow, gen: Int) async {
+        let id = key.campaignID
+        let query: [String: String?] = ["from": CampaignDay.string(window.from), "to": CampaignDay.string(window.to)]
+        do {
+            let page: CampaignDailyPage = try await Self.bound(scope) {
+                try await api.get("analytics/campaigns/\(id)/daily", query: query)
+            }
+            guard isCurrent(gen, key: key, scope: scope, period: period) else { return }
+            switch CampaignDailySeries.points(page, window: window) {
+            case let .success(points):
+                withAnimation(.snappy) {
+                    daily.value = CampaignDailySeries(period: period, window: window, days: points, readAt: .now)
+                }
+                daily.issue = nil
+            case let .failure(problem):
+                daily.value = nil
+                daily.issue = problem.message
+            }
+        } catch {
+            guard isCurrent(gen, key: key, scope: scope, period: period) else { return }
+            Self.fail(&daily, error)
+        }
+    }
+
+    // MARK: Lead counts (lifetime)
+
+    private func loadLeads(_ api: APIClient, scope: CampaignWriteScope, campaignID: String, gen: Int) async {
+        leads.loading = true
+        do {
+            let counts = try await Self.bound(scope) { try await CampaignsStore.fetchLeadCounts(api, campaignID: campaignID) }
+            guard gen == generation else { return }
+            if let counts {
+                withAnimation(.snappy) { leads.value = counts }
+                leads.issue = nil
+            } else if leads.value == nil {
+                leads.issue = "The lead counts didn't come back."
+            }
+        } catch {
+            guard gen == generation else { return }
+            Self.fail(&leads, error)
+        }
+        leads.loading = false
+    }
+
+    /// A transient failure keeps the same report with its issue; a refusal clears it.
+    private static func fail<Value>(_ section: inout CampaignOverviewSection<Value>, _ error: Error) {
+        switch CampaignReadFailure.classify(error) {
+        case .silent:
+            return
+        case .transient:
+            section.issue = section.value == nil
+                ? error.localizedDescription
+                : "Couldn't refresh, showing the last numbers read. \(error.localizedDescription)"
+        case .revoked:
+            section.value = nil
+            if case let .server(status, _)? = error as? APIError, status == 403 {
+                section.allowed = false
+                section.issue = nil
+            } else {
+                section.issue = error.localizedDescription
+            }
+        }
     }
 }
 
-/// How many days the campaign trend shows.
-enum CampaignTrendRange: Int, CaseIterable, Identifiable {
-    case week = 7
-    case fortnight = 14
-    case month = 30
-    case quarter = 90
+// MARK: - Period picker
 
-    var id: Int { rawValue }
-    var label: String { "\(rawValue)d" }
-    var caption: String { "Last \(rawValue) days" }
+/// The single period control (presets, all time, custom) above every figure it governs, with the covered days beneath.
+struct CampaignPeriodHeader: View {
+    @Environment(AppEnvironment.self) private var env
+    let store: CampaignOverviewStore
+    @State private var pickingCustom = false
+
+    private var period: CampaignPeriod { store.period }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    EyebrowLabel("Performance")
+                    Spacer(minLength: 8)
+                    menu
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    EyebrowLabel("Performance")
+                    menu
+                }
+            }
+            Text(caption)
+                .font(.system(size: 12.5))
+                .foregroundStyle(WTheme.inkTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            if store.periodUnconfirmed, !period.isAllTime {
+                Button("Show all time instead") { Task { await store.select(.preset(.all), api: env.api) } }
+                    .font(.system(size: 13, weight: .semibold))
+                    .buttonStyle(.borderless)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: period.id)
+        .sheet(isPresented: $pickingCustom) {
+            CampaignTrendWindowSheet(initial: customSeed) { chosen in
+                Task { await store.select(.custom(chosen), api: env.api) }
+            }
+        }
+    }
+
+    private var menu: some View {
+        Menu {
+            Picker("Period", selection: Binding(
+                get: { () -> CampaignPeriodPreset? in
+                    if case let .preset(preset) = period { return preset }
+                    return nil
+                },
+                set: { chosen in if let chosen { Task { await store.select(.preset(chosen), api: env.api) } } }
+            )) {
+                ForEach(CampaignPeriodPreset.allCases) { preset in
+                    Text(preset.label).tag(Optional(preset))
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button { pickingCustom = true } label: {
+                if case let .custom(window) = period {
+                    Label("Custom range, \(window.label)", systemImage: "checkmark")
+                } else {
+                    Label("Custom range…", systemImage: "calendar")
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 12, weight: .medium))
+                Text(menuTitle)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .font(.system(size: 13.5, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(WTheme.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(WTheme.fill, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .accessibilityLabel("Period")
+        .accessibilityValue(accessibilityValue)
+        .accessibilityHint("Every figure in this section covers the period you pick.")
+    }
+
+    private var menuTitle: String {
+        switch period {
+        case let .preset(preset): preset.label
+        case let .custom(window): window.label
+        }
+    }
+
+    private var accessibilityValue: String {
+        if case let .custom(window) = period { return "Custom range, \(window.label), UTC" }
+        return period.name
+    }
+
+    /// The days the numbers cover as the server confirmed them, and what the cohort counting means.
+    private var caption: String {
+        let cohort = "Counts the emails sent on these UTC days, with every open, click and reply they earned, even after the period ended."
+        guard let report = store.summary.value, report.period == period else {
+            if store.summary.loading { return "Reading \(period.isAllTime ? "all time" : period.window(today: CampaignDay.today())?.label ?? period.name)…" }
+            return cohort
+        }
+        guard let covered = report.covered else {
+            return "All time. This server didn't say which days that covers."
+        }
+        let days = period.isAllTime ? "All time, \(covered.label) (UTC)." : "\(covered.label) (UTC)."
+        return "\(days) \(cohort)"
+    }
+
+    /// The window on screen now, to prefill a custom one.
+    private var customSeed: CampaignTrendWindow {
+        let today = CampaignDay.today()
+        if case let .custom(window) = period { return window }
+        if let window = period.window(today: today) { return window }
+        if let covered = store.summary.value?.covered, covered.dayCount <= CampaignTrendWindow.maxDays { return covered }
+        return CampaignTrendWindow(from: CampaignDay.adding(-29, to: today) ?? today, to: today)
+    }
 }
 
-/// The campaign's sends, opens and replies over a range you pick, in the same
-/// scrubbable chart as Home. The range is remembered on the device.
+// MARK: - Daily trend
+
+/// Daily sends, opens, clicks, replies and positive replies for exactly the selected period's days.
 struct CampaignTrendSection: View {
-    let days: [TrendDay]
+    @Environment(AppEnvironment.self) private var env
+    let store: CampaignOverviewStore
     var shown: Bool
 
-    @AppStorage("campaign.trend.range") private var rangeRaw = CampaignTrendRange.fortnight.rawValue
-    @Namespace private var pill
-
-    private var range: CampaignTrendRange { CampaignTrendRange(rawValue: rangeRaw) ?? .fortnight }
-    private var visible: [TrendDay] { Array(days.suffix(range.rawValue)) }
-    private var isQuiet: Bool { days.allSatisfy { $0.sent == 0 && $0.opens == 0 && $0.replies == 0 } }
+    private var section: CampaignOverviewSection<CampaignDailySeries> { store.daily }
+    /// Only the series read for the period on screen.
+    private var series: CampaignDailySeries? {
+        guard let value = section.value, value.period == store.period else { return nil }
+        return value
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                EyebrowLabel("Activity")
-                Spacer()
-                if !isQuiet { picker }
-            }
-            if isQuiet {
-                quiet
-            } else {
-                TrendChart(days: visible, shown: shown, caption: range.caption)
-            }
-        }
-        .sensoryFeedback(.selection, trigger: rangeRaw)
-    }
-
-    private var picker: some View {
-        HStack(spacing: 2) {
-            ForEach(CampaignTrendRange.allCases) { option in
-                let active = option == range
-                Button {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { rangeRaw = option.rawValue }
-                } label: {
-                    Text(option.label)
-                        .font(.system(size: 13, weight: active ? .semibold : .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(active ? WTheme.ink : WTheme.inkTertiary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background {
-                            if active {
-                                Capsule()
-                                    .fill(WTheme.raised)
-                                    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
-                                    .matchedGeometryEffect(id: "range", in: pill)
-                            }
-                        }
-                        .contentShape(Capsule())
+            EyebrowLabel("Activity")
+            if let series {
+                // Quiet only when every count on every day is a known zero; a missing count is never read as none.
+                if series.days.allSatisfy({ day in CampaignDailyMetric.allCases.allSatisfy { $0.value(day) == 0 } }) {
+                    quiet(store.period.isAllTime ? "Sends, opens and replies chart here once the first emails go out."
+                                                 : "Nothing was sent from \(series.window.label).")
+                } else {
+                    CampaignTrendChart(days: series.days, shown: shown, caption: "\(series.window.label) · UTC")
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
+                if let issue = section.issue { issueLine(issue) }
+            } else if let reason = store.dailyUnavailable {
+                Text(reason)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+            } else if let issue = section.issue {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Activity couldn't be read. \(issue)")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(WTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Retry") { Task { await retry() } }
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .buttonStyle(.borderless)
+                }
+                .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+            } else if store.summary.issue != nil, store.period.isAllTime {
+                Text("Activity loads once the campaign's numbers do.")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 150)
+                    .accessibilityLabel("Loading activity")
             }
         }
-        .padding(2)
-        .background(WTheme.fill, in: Capsule())
     }
 
-    private var quiet: some View {
+    private func retry() async {
+        guard let id = store.key?.campaignID else { return }
+        await store.retry(env.api, campaignID: id, session: env.session)
+    }
+
+    private func issueLine(_ issue: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(issue)
+                .font(.system(size: 12.5))
+                .foregroundStyle(WTheme.inkTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Retry") { Task { await retry() } }
+                .font(.system(size: 12.5, weight: .semibold))
+                .buttonStyle(.borderless)
+        }
+    }
+
+    private func quiet(_ message: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: "chart.line.uptrend.xyaxis")
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(WTheme.inkTertiary)
-            Text("Sends, opens and replies chart here once the first emails go out.")
+                .accessibilityHidden(true)
+            Text(message)
                 .font(.system(size: 14))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(WTheme.inkSecondary)
+                .padding(.horizontal, 16)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 150)
+        .frame(minHeight: 150)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(WTheme.hairlineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
         )
+    }
+}
+
+/// Picks a custom window of whole UTC days, explaining why one can't be used rather than only disabling Apply.
+private struct CampaignTrendWindowSheet: View {
+    let apply: (CampaignTrendWindow) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var from: Date
+    @State private var to: Date
+
+    init(initial: CampaignTrendWindow, apply: @escaping (CampaignTrendWindow) -> Void) {
+        self.apply = apply
+        _from = State(initialValue: initial.from)
+        _to = State(initialValue: initial.to)
+    }
+
+    private var chosen: CampaignTrendWindow {
+        CampaignTrendWindow(from: CampaignDay.utc.startOfDay(for: from), to: CampaignDay.utc.startOfDay(for: to))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("From", selection: $from, in: ...Date.now, displayedComponents: .date)
+                    DatePicker("To", selection: $to, in: ...Date.now, displayedComponents: .date)
+                } footer: {
+                    Text(chosen.problem ?? "\(chosen.dayCount.formatted()) day\(chosen.dayCount == 1 ? "" : "s"), in UTC, the calendar the server counts sends in.")
+                        .foregroundStyle(chosen.problem == nil ? WTheme.inkSecondary : WTheme.negative)
+                }
+                .environment(\.timeZone, TimeZone(identifier: "UTC") ?? .gmt)
+            }
+            .navigationTitle("Custom range")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") {
+                        apply(chosen)
+                        dismiss()
+                    }
+                    .disabled(chosen.problem != nil)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -161,31 +617,69 @@ final class CampaignStepsStore {
     private(set) var isLoading = false
     private(set) var errorMessage: String?
     private(set) var hasLoaded = false
+    /// A refresh failed while older rows stay on screen.
+    private(set) var refreshError: String?
+    /// The campaign the rows belong to; another one starts empty.
+    private var loadedCampaign: String?
+    /// Only the latest started read may write, so a late overlapping answer never replaces a fresher one.
+    private var generation = 0
 
     func load(_ api: APIClient, campaignID: String) async {
+        if loadedCampaign != campaignID {
+            loadedCampaign = campaignID
+            steps = []
+            hasLoaded = false
+            refreshError = nil
+        }
+        generation += 1
+        let mine = generation
         isLoading = true
         if !hasLoaded { errorMessage = nil }
+        defer { if mine == generation { isLoading = false } }
         do {
             // GET /campaigns/:id/steps returns a raw JSON array (no envelope).
             let result: [CampaignStep] = try await api.get("campaigns/\(campaignID)/steps")
+            guard mine == generation, loadedCampaign == campaignID else { return }
             withAnimation(.snappy) {
                 steps = result.sorted { ($0.position ?? 0) < ($1.position ?? 0) }
             }
             errorMessage = nil
+            refreshError = nil
             hasLoaded = true
         } catch {
-            if !hasLoaded { errorMessage = error.localizedDescription }
+            guard mine == generation, loadedCampaign == campaignID, !(error is CancellationError) else { return }
+            if case APIError.server(let status, _) = error, status == 403 || status == 404 {
+                // Access was revoked or the campaign is gone: rows it can no longer read are not kept.
+                steps = []
+                hasLoaded = false
+                refreshError = nil
+                errorMessage = error.localizedDescription
+            } else if hasLoaded {
+                refreshError = error.localizedDescription
+            } else {
+                errorMessage = error.localizedDescription
+            }
         }
-        isLoading = false
     }
 }
 
 /// The sequence as a task timeline: a hairline rail with numbered nodes,
-/// each step a hairline card that opens the read-only step viewer.
+/// each card opens an editor for managers or a preview for readers.
 struct CampaignSequencePage: View {
     @Environment(AppEnvironment.self) private var env
     let campaignID: String
     let store: CampaignStepsStore
+    /// The campaign as its screen has it, for the server's order lock and status; nil leaves the server to decide.
+    var detail: CampaignDetailStore? = nil
+
+    private var access: CampaignAccess { CampaignAccess(session: env.session) }
+
+    /// Why a reorder would be refused right now, or nil when it may go through.
+    private var reorderBlock: String? { detail?.campaign.reorderBlock(store.steps) }
+
+    private func canEdit(_ step: CampaignStep) -> Bool {
+        access.editSteps && (!access.restricted || step.scopeEditable)
+    }
 
     var body: some View {
         Group {
@@ -198,7 +692,7 @@ struct CampaignSequencePage: View {
             } else if store.steps.isEmpty {
                 EmptyStateView(
                     title: "No steps yet",
-                    message: "Write the sequence in Warmbly on the web; every step shows up here.",
+                    message: access.editSteps ? "Tap + to write your first step." : "This campaign has no steps yet.",
                     symbol: "list.number"
                 )
             } else {
@@ -206,10 +700,43 @@ struct CampaignSequencePage: View {
                     VStack(alignment: .leading, spacing: 0) {
                         header
                             .padding(.bottom, 18)
+                        if let refreshError = store.refreshError {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Label {
+                                    Text("Couldn't refresh, so these steps may be out of date. \(refreshError)")
+                                        .fixedSize(horizontal: false, vertical: true)
+                                } icon: {
+                                    Image(systemName: "exclamationmark.triangle")
+                                }
+                                Spacer(minLength: 0)
+                                Button("Retry") { Task { await store.load(env.api, campaignID: campaignID) } }
+                                    .disabled(store.isLoading)
+                            }
+                            .font(.system(size: 13))
+                            .foregroundStyle(WTheme.inkSecondary)
+                            .padding(.bottom, 16)
+                        }
+                        if access.editSteps, store.steps.count > 1, let reason = reorderBlock {
+                            Label {
+                                Text(reason)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                Image(systemName: "lock")
+                            }
+                            .font(.system(size: 13))
+                            .foregroundStyle(WTheme.inkSecondary)
+                            .padding(.bottom, 16)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Order locked. \(reason)")
+                        }
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(store.steps.enumerated()), id: \.element.id) { index, step in
                                 NavigationLink {
-                                    CampaignStepReader(step: step, all: store.steps)
+                                    if canEdit(step) {
+                                        CampaignStepEditor(campaignID: campaignID, store: store, step: step)
+                                    } else {
+                                        CampaignStepReader(step: step, all: store.steps)
+                                    }
                                 } label: {
                                     CampaignStepRow(
                                         step: step,
@@ -221,8 +748,6 @@ struct CampaignSequencePage: View {
                                 .buttonStyle(TapScaleStyle())
                             }
                         }
-                        WebHandoffBanner(text: "Writing and rearranging steps needs the full sequence editor. Open this campaign in Warmbly on the web to edit it.")
-                            .padding(.top, 22)
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
@@ -233,6 +758,27 @@ struct CampaignSequencePage: View {
         }
         .background(WTheme.canvas)
         .navigationTitle("Sequence")
+        .toolbar {
+            if store.hasLoaded {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !store.steps.isEmpty {
+                        NavigationLink {
+                            CampaignSequenceCanvas(campaignID: campaignID, store: store)
+                        } label: { Label("Canvas", systemImage: "point.3.connected.trianglepath.dotted") }
+                    }
+                    if access.editSteps, store.steps.count > 1, reorderBlock == nil {
+                        NavigationLink {
+                            CampaignStepOrder(campaignID: campaignID, store: store, detail: detail)
+                        } label: { Label("Reorder", systemImage: "arrow.up.arrow.down") }
+                    }
+                    if access.editSteps {
+                        NavigationLink {
+                            CampaignStepEditor(campaignID: campaignID, store: store)
+                        } label: { Label("Add step", systemImage: "plus") }
+                    }
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .task { if !store.hasLoaded { await store.load(env.api, campaignID: campaignID) } }
         .onChange(of: env.realtime.pulse(for: .campaigns)) {
@@ -550,7 +1096,7 @@ struct CampaignStepReader: View {
                 Hairline()
                 if step.isEmail {
                     if step.bodyHTML?.isEmpty == false || step.bodyPlain?.isEmpty == false {
-                        UniboxWebView(html: step.bodyHTML, plain: step.bodyPlain, height: $bodyHeight)
+                        UniboxWebView(html: step.bodyHTML, plain: step.bodyPlain, height: $bodyHeight, isPreview: true)
                             .frame(height: bodyHeight)
                     } else {
                         Text("This step has no body yet.")
@@ -603,14 +1149,12 @@ struct CampaignStepReader: View {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .strokeBorder(WTheme.hairlineStrong, lineWidth: 1)
                         )
-                        Text("If no branch matches, the contact continues to the next step.")
+                        Text("If no route matches, the sequence stops.")
                             .font(.system(size: 12.5))
                             .foregroundStyle(WTheme.inkTertiary)
                     }
                     .padding(.top, 4)
                 }
-                WebHandoffBanner(text: "Edit this step in the sequence editor in Warmbly on the web.")
-                    .padding(.top, 6)
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
@@ -640,11 +1184,23 @@ final class CampaignSendersStore {
         do {
             let page: CampaignSendersPage = try await api.get("campaigns/\(campaignID)/senders")
             let list = page.data ?? []
-            // Resolve account ids to addresses; best-effort, never blocks the list.
+            // Resolve account ids to addresses page by page until every sender is named; best-effort.
             var lookup: [String: CampaignSenderAccount] = [:]
-            if !list.isEmpty,
-               let accounts: CampaignSenderAccountsPage = try? await api.get("emails", query: ["limit": "200"]) {
-                for account in accounts.data ?? [] { lookup[account.id] = account }
+            var wanted = Set(list.map(\.emailAccountID))
+            var cursor: String?
+            var pages = 0
+            while !wanted.isEmpty, pages < 50 {
+                var query: [String: String?] = ["limit": "200"]
+                if let cursor { query["cursor"] = cursor }
+                guard let accounts: CampaignSenderAccountsPage = try? await api.get("emails", query: query) else { break }
+                for account in accounts.data ?? [] where wanted.contains(account.id) {
+                    lookup[account.id] = account
+                    wanted.remove(account.id)
+                }
+                pages += 1
+                guard let next = accounts.pagination?.nextCursor, !next.isEmpty, next != cursor,
+                      accounts.pagination?.hasMore != false else { break }
+                cursor = next
             }
             withAnimation(.snappy) {
                 senders = list
@@ -661,8 +1217,9 @@ final class CampaignSendersStore {
 
 struct CampaignSendersPageView: View {
     @Environment(AppEnvironment.self) private var env
-    let campaign: Campaign
+    let detail: CampaignDetailStore
     let store: CampaignSendersStore
+    private var campaign: Campaign { detail.campaign }
 
     private var strategyLine: String {
         campaign.senderStrategy == "tags"
@@ -682,8 +1239,8 @@ struct CampaignSendersPageView: View {
                 EmptyStateView(
                     title: "No senders assigned",
                     message: campaign.senderStrategy == "tags"
-                        ? "This campaign sends from tagged mailboxes. Assign tags on the web dashboard."
-                        : "Assign sender mailboxes on the web dashboard.",
+                        ? "This campaign uses mailbox tags. With no tags, every active mailbox is eligible."
+                        : "Choose mailboxes in Manage senders.",
                     symbol: "tray.full"
                 )
             } else {
@@ -706,10 +1263,6 @@ struct CampaignSendersPageView: View {
                             .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
                             .alignmentGuide(.listRowSeparatorLeading) { _ in 68 }
                     }
-                    WebHandoffBanner(text: "Assigning mailboxes, tags and rotation weights happens in the campaign preferences in Warmbly on the web.")
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(WTheme.canvas)
-                        .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 24, trailing: 20))
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -718,6 +1271,13 @@ struct CampaignSendersPageView: View {
         }
         .background(WTheme.canvas)
         .navigationTitle("Senders")
+        .toolbar {
+            if CampaignAccess(session: env.session).editSenders, store.hasLoaded {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink("Manage senders") { CampaignSenderEditor(detail: detail, store: store) }
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .task { if !store.hasLoaded { await store.load(env.api, campaignID: campaign.id) } }
         .onChange(of: env.realtime.pulse(for: .emailAccounts)) {

@@ -88,7 +88,7 @@ type AIDraftRepository interface {
 	// RecoverFailedApproval restores the draft unless a newer verdict has ruled it out.
 	RecoverFailedApproval(ctx context.Context, orgID, id uuid.UUID) (*models.UniboxThreadRef, error)
 	// A restricted approval requires the sending mailbox and the entire conversation.
-	ClaimDraftForApproval(ctx context.Context, orgID, id uuid.UUID, allowed []uuid.UUID) (*models.AIThreadDraft, error)
+	ClaimDraftForApproval(ctx context.Context, orgID, id uuid.UUID, allowed []uuid.UUID, expectedSubject *string) (*models.AIThreadDraft, error)
 	// UpsertPendingDraftForThread writes a reply draft for the org's newest inbound
 	// message on the thread: it replaces the body of the thread's pending draft, or
 	// inserts a pending one filled like the inbox agent's. Approved and discarded
@@ -338,7 +338,7 @@ func (r *aiDraftRepository) SetDraftStatus(ctx context.Context, orgID, id uuid.U
 	return tag.RowsAffected() > 0, nil
 }
 
-func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id uuid.UUID, allowed []uuid.UUID) (*models.AIThreadDraft, error) {
+func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id uuid.UUID, allowed []uuid.UUID, expectedSubject *string) (*models.AIThreadDraft, error) {
 	restricted := allowed != nil
 	if !restricted {
 		allowed = []uuid.UUID{}
@@ -353,7 +353,8 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 			WHERE ea.organization_id = $2
 			  AND (m.thread_id = d.thread_id OR (m.thread_id = '' AND m.id::text = d.thread_id))
 		  )))
-		RETURNING `+aiDraftCols, id, orgID, restricted, allowed), &d)
+		  AND ($5::text IS NULL OR d.subject = $5::text)
+		RETURNING `+aiDraftCols, id, orgID, restricted, allowed, expectedSubject), &d)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

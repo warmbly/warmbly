@@ -405,6 +405,42 @@ This is the safe default response to a bad signal: stop sending rather than keep
 
 </Fold>
 
+## On iPhone and iPad
+
+The [iOS app](./mobile.mdx) uses the same contacts and permissions as the dashboard.
+
+### Add contacts
+
+Tap **Add contacts** and choose **Add one contact**, **Paste a list** or **Import a file**. A single contact can carry a name, company, phone, custom fields and one social profile. A pasted list or file adds up to 1,000 rows from UTF-8 CSV or TSV of up to 2 MB with up to 100 columns. A larger file is refused rather than cut short, so use **More > Import and export** for big lists, spreadsheets and social profile columns. An address that is already a contact updates that contact instead of adding a second one.
+
+Under **Organize**, you can label the new contacts and put them in a segment or campaign. Started from a segment or campaign, they join it. A running campaign can email them in its next sending window, so you confirm before anything is added.
+
+In an [Inbox](./unibox.mdx) conversation whose address matches no contact, **Add as contact** saves that one address with the name you check. Nothing else is set.
+
+### Imports
+
+**Contact data** lists **Your unfinished imports**, **Drafts without an uploader** and the workspace's **Import history**. Imports belong to the workspace, so the history shows every member's started runs. A draft has imported nothing yet and is removed 24 hours after its file was uploaded. Edits to it save to the server. If a teammate uploaded the draft, the app asks before you open it, because your changes replace theirs. If an upload gets no answer, check the imports listed before you upload the file again.
+
+While mapping, you can filter to unmapped columns, search headings, destinations and values, and pick one of your existing custom fields. **Keep as custom fields** lists the ignored columns it would add and changes only those. **Preview contacts** shows the first rows as contacts. It is not a check of the whole file. On a finished import, filter the failed rows by line number, email or reason. The filter only searches the rows listed, and the download always has every failed row.
+
+### One contact
+
+A contact's page shows where it **Came from** and when it was **First seen**, when Warmbly knows. **Social profiles** holds a handle on LinkedIn, Facebook, Instagram, WhatsApp or Telegram with the consent you actually hold for that channel. Changing a handle clears the consent recorded for the old one. **Deals** lists the contact's deals and tasks, and you can complete or reopen a task there. **Contact tools** opens verification, segments, research, social activity and the **Connected CRM** record when HubSpot or Pipedrive is the workspace CRM. Editing a Warmbly contact is separate from editing that linked CRM record.
+
+**Timeline** has the same search, nine event groups and optional first and last day as the dashboard's **Activity** tab. Both days count, in your device's time zone. The filters search the events already loaded, so with a narrow filter the app reads up to about 250 events looking for matches, then waits for **Load more**. The count says how many of the loaded events match. The filters stay while you switch between the contact's tabs and are cleared when you leave the contact. With Inbox access, an expanded **Email sent** row offers **View sent email**, the same read-only copy the **Emails** tab opens. When the workspace's plan doesn't include the inbox, both tabs say so instead of opening it.
+
+**Book a call** appears when the workspace has a secure Calendly or Cal.com booking link. Choose a page and check what is sent with it. The contact's name, email and contact ID go to the booking provider when you open the page.
+
+### Select, change and export
+
+Tick rows, or choose **Matching** to act on every contact the search matches when the action runs, minus any you untick. A selection by search covers up to 250,000 contacts, and the number can move as data changes. From the selection you can include contacts in a segment, push up to 500 to a connected CRM, verify addresses, mark them deliverable or undeliverable, research them, or enrich up to 5,000 with [Apollo](./apollo.mdx). Each action shows what changes and any cost before it starts. If Warmbly doesn't answer, sending the same request again asks for the first answer instead of repeating the change.
+
+**Export** writes CSV, XLSX or JSON for the selected rows, the current filter or every contact, up to 50,000 per file. Social handle and consent columns are optional and off by default. An empty consent column means none was recorded, and exporting never records consent. Lead status and engagement columns appear only when the export covers exactly one campaign's leads.
+
+### Tasks
+
+The **Tasks** page links to the full task list with its search and scope applied. There you can filter, sort, open the summary and choose **List** or **By due date**. By due date sorts the loaded tasks into **Overdue**, **Today**, **Tomorrow**, **This week**, **Later** and **No due date** by calendar day in your device's time zone, with a count on each group. A finished task from an earlier day sits under **Overdue** without the overdue mark. Only loaded tasks are grouped, so **Load more** places the rest. While selecting, each group can tick or untick its loaded tasks and shows how many of them are selected. It never reaches tasks that aren't loaded, and a group that would pass the 1,000 tasks you can tick one by one changes nothing. Use **Select all N matching** for more.
+
 ## Where to go next
 
 <Cards>

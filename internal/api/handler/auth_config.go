@@ -64,6 +64,9 @@ type DeploymentAuthConfig struct {
 	// walkthrough; mailboxes already on Google sign-in are unaffected.
 	GmailOAuthConnect bool `json:"gmail_oauth_connect"`
 
+	// NativeOAuthReturn is whether mailbox, admin grant, integration and Slack OAuth flows honour ?return=native (warmbly://).
+	NativeOAuthReturn bool `json:"native_oauth_return"`
+
 	// BillingEnabled mirrors the backend feature gate exactly: false when
 	// BILLING_PROVIDER=none, in which case every feature is unlocked and the
 	// dashboard must not present the org as being on a trial or free tier.
@@ -147,6 +150,8 @@ func (h *Handler) AuthConfig(c *gin.Context) {
 		ProviderLabels:    h.AuthService.FederatedProviderLabels(),
 		SelfHosted:        config.SelfHosted(),
 		GmailOAuthConnect: config.GoogleOAuthConnect(),
+		// A native start stores no origin, so its callback resolves only through the primary dashboard origin.
+		NativeOAuthReturn: config.PrimaryDashboardOrigin() != "",
 		BillingEnabled:    config.BillingProvider() != "none",
 		SetupRequired:     h.BootstrapService != nil && h.BootstrapService.Required(c.Request.Context()),
 		InvitesRequired:   registration == config.RegistrationInviteOnly,

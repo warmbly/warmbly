@@ -23,7 +23,7 @@ Each row shows the time, who it is with, the meeting name and location, its sour
 | Completed | It happened |
 | No-show | The invitee did not attend |
 
-Row actions: **Add to your calendar** (a Google Calendar template or an `.ics` download, built locally with no calendar connection needed), **Join call**, **Reschedule** and **Cancel** for provider-booked calls, and **Delete** for manual ones.
+Row actions: **Add to your calendar** (a Google Calendar template or an `.ics` download, built locally with no calendar connection needed), **Join call**, **Reschedule** and **Cancel** for a provider-booked call when the scheduler supplied those links, and **Delete** for manual ones.
 
 <Callout type="info" title="Reschedule and cancel happen on the provider">
 For auto-booked calls those buttons hand off to Calendly or Cal.com. Warmbly does not move the call itself; it reflects the change when the webhook returns.
@@ -83,6 +83,20 @@ A booked meeting ends the contact's cold sequence in every campaign that has **S
 ## Automations
 
 Meeting events drive [Automations](./automations.mdx): **booked**, **rescheduled**, and **canceled** are notification triggers (Slack, Discord, Zapier, Make, n8n), while **booked** and **canceled** are also CRM triggers (HubSpot, Salesforce, Pipedrive, Close). So one flow can post "Meeting booked" to Slack and upsert the contact into your CRM every time a prospect books. A workspace in [HubSpot mode](./hubspot.mdx) or [Pipedrive mode](./pipedrive.mdx) needs no automation for this: each booking is logged as a meeting on the contact and its open deals.
+
+## On iPhone and iPad
+
+In the [iOS app](./mobile.mdx), open **CRM > Meetings** to see what's upcoming, today and past. **Record a meeting** logs a call by hand. A meeting logged in Warmbly can be deleted there, which tells nobody and changes no calendar. A booked call is rescheduled or canceled through the scheduler's own links when it supplied them.
+
+From a meeting, choose how to add it to a calendar. Each choice asks first and says what leaves the app:
+
+- **Add to Calendar** opens the system calendar editor on this device.
+- **Save calendar file** saves an `.ics` file. It isn't in a calendar until you open it there.
+- **Google Calendar draft** opens Google Calendar, and the event is added only if you save it there.
+
+A meeting with no end time becomes a 30 minute event. Warmbly doesn't update the calendar copy if the meeting changes later.
+
+**Book a call** on a contact needs a secure Calendly or Cal.com booking link. After you choose a page, the contact's name, email and contact ID are sent with it, so the booking can be attributed. **Insert booking link** in the composer adds a link prefilled with the primary recipient's email only.
 
 ## Related
 

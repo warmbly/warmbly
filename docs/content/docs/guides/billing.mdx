@@ -7,6 +7,8 @@ Each owner's first hosted workspace starts with a 14-day [free trial](#the-free-
 
 ![Settings > Billing: the plan card, usage against limits, and the subscription actions](/guides/billing.webp)
 
+Billing in the iOS app is read-only. See [Billing on iPhone and iPad](#billing-on-iphone-and-ipad).
+
 ## Upgrade your plan
 
 <Steps>
@@ -238,5 +240,30 @@ An offer is a decision by Warmbly's operators on this instance, so it does not t
 ## Self-hosted deployments
 
 A self-hosted instance running without a billing provider has every feature unlocked and no billing page. Warmbly Cloud plans are hosted only: Warmbly Cloud no longer links new self-hosted instances, and an instance [linked earlier](./warmbly-cloud.mdx) keeps its connection while its Cloud workspace stays subscribed. For the hosted warmup pool, use a workspace on [app.warmbly.com](https://app.warmbly.com).
+
+</Fold>
+
+<Fold>
+
+## Billing on iPhone and iPad
+
+In the [iOS app](./mobile.mdx), open **Billing** under **More** on iPhone or in the **Settings** sidebar on iPad. Everything there is read-only. Plan changes, payment details, purchases, adding money and automatic reload settings stay in the web dashboard, with the people who manage billing.
+
+What you see depends on the workspace and your access. Every row except the last needs **Manage billing**.
+
+| Who | What the app shows |
+| --- | --- |
+| The owner of a workspace Warmbly bills | Plan, trial and renewal, limits and features, balance, AI spend, balance activity, spend limits and invoices |
+| A billing manager who is not the owner | Balance, AI spend, balance activity, spend limits and invoices |
+| A billing manager in an agency client workspace | The workspace's own balance and the agency's contribution. Plan and invoices belong to the agency |
+| A billing manager in a workspace billed by a reseller | Who bills the workspace and whether they paused it. Its money is not shown |
+| A billing manager on a server with billing turned off | A note that there is no plan, trial or balance. Plans don't limit features there, but your role, the server's settings and the providers it has configured still decide what you can use |
+| A member without **Manage billing** | No billing details |
+
+**Balance activity** lists what drew on the balance and what was added, newest first. Tap a line to see what it ran for, such as the member, campaign, contact or AI model, the input and output tokens and the quantity, when the server provides them. Small amounts can show up to six decimal places. A minus is what the balance paid. AI spend can be viewed over 7, 30 or 90 days, by feature or by model, with an estimate of how long the balance lasts at the current rate.
+
+**Invoices** lists the newest 24. Open one for its details, then choose **View PDF** to fetch the document from the payment provider. Links inside the PDF don't open in the app. Choose **Save to Files** to keep a copy. A saved copy is yours to protect. An unpaid invoice is settled outside the app.
+
+When AI use isn't metered on a server, the app says so and shows no AI charges. AI tools, AI steps and conditions in automations, enrichment, lead searches and placement tests can still draw on an existing balance where usage is metered, which can set off an automatic reload a billing manager already turned on. Third-party providers you connect bill you under their own terms.
 
 </Fold>

@@ -68,6 +68,9 @@ struct AnalyticsMiniStat: View {
                 .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value == "–" ? "Not available" : value)
     }
 }
 
@@ -88,217 +91,92 @@ struct AnalyticsSectionError: View {
     }
 }
 
-// MARK: - Deliverability
+/// A section that has nothing to show because its read failed: why, and a retry where one can help.
+struct AnalyticsFailureCard: View {
+    let failure: AnalyticsFailure
+    /// "the overview", "deliverability": what could not be read.
+    let what: String
+    var retry: (() async -> Void)?
 
-/// The workspace's sending reputation: a score, the three rates that move
-/// it against their safe ranges, how replies read, and who is suppressed.
-struct AnalyticsDeliverabilityPage: View {
-    let store: AnalyticsStore
-    var shown: Bool
+    @State private var retrying = false
 
     var body: some View {
-        if let summary = store.deliverability {
-            VStack(alignment: .leading, spacing: 16) {
-                scoreCard(summary).reveal(shown, 0)
-                rangesCard(summary).reveal(shown, 1)
-                if intentTotal(summary) > 0 {
-                    intentCard(summary).reveal(shown, 2)
-                }
-                suppressionCard(summary).reveal(shown, 3)
-                if let mailboxes = summary.byMailbox, !mailboxes.isEmpty {
-                    mailboxCard(mailboxes).reveal(shown, 4)
-                }
-            }
-        } else if let error = store.deliverabilityError {
-            AnalyticsSectionError(text: error).coverCard()
-        } else {
-            AnalyticsLoadingCards()
-        }
-    }
-
-    // MARK: Score
-
-    private func scoreCard(_ summary: DeliverabilitySummary) -> some View {
-        let tone = AnalyticsToneMap.band(summary.band)
-        let score = summary.score ?? (summary.band == "healthy" ? 100 : 0)
-        return HStack(spacing: 18) {
-            SweepRing(fraction: Double(score) / 100, color: tone.color, shown: shown, lineWidth: 11) {
-                VStack(spacing: -2) {
-                    CountUpText(value: shown ? Double(score) : 0, format: { "\(Int($0.rounded()))" })
-                        .font(.system(size: 34, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(WTheme.ink)
-                        .animation(.easeOut(duration: 1.1).delay(0.15), value: shown)
-                    Text("of 100")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(WTheme.inkTertiary)
-                }
-            }
-            .frame(width: 116, height: 116)
-            VStack(alignment: .leading, spacing: 6) {
-                StatusPill(text: AnalyticsToneMap.bandLabel(summary.band), tone: tone)
-                Text(headline(summary.band))
-                    .font(.system(size: 17, weight: .semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            Label {
+                Text(failure.isNoAccess ? "Your access doesn't include \(what)" : "\(failure.title): \(what)")
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(WTheme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text((summary.emailsSent ?? 0) > 0 ? "Read from \(WFormat.compact(summary.emailsSent ?? 0)) emails sent" : "Nothing sent in this period to judge")
-                    .font(.system(size: 13.5))
-                    .monospacedDigit()
+            } icon: {
+                Image(systemName: failure.symbol)
+                    .foregroundStyle(failure.isNoAccess ? WTheme.inkSecondary : WTheme.negative)
+            }
+            Text(failure.message)
+                .font(.system(size: 14))
+                .foregroundStyle(WTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if failure.retriable, let retry {
+                Button {
+                    Task {
+                        retrying = true
+                        await retry()
+                        retrying = false
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if retrying { ProgressView().controlSize(.small) }
+                        Text("Try again").font(.system(size: 15, weight: .semibold))
+                    }
+                    .frame(minHeight: 44)
+                }
+                .disabled(retrying)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .coverCard()
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Shown above numbers kept from an earlier answer to the same question after a later read failed.
+struct AnalyticsStaleNotice: View {
+    let failure: AnalyticsFailure
+    let loadedAt: Date?
+    var retry: (() async -> Void)?
+
+    @State private var retrying = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "clock.badge.exclamationmark")
+                .foregroundStyle(WTheme.warning)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(loadedAt.map { "Showing numbers from \(WFormat.ago($0)) ago" } ?? "Showing earlier numbers")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(WTheme.ink)
+                Text("They couldn't be refreshed: \(failure.message)")
+                    .font(.system(size: 13))
                     .foregroundStyle(WTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            if failure.retriable, let retry {
+                Button {
+                    Task {
+                        retrying = true
+                        await retry()
+                        retrying = false
+                    }
+                } label: {
+                    if retrying { ProgressView().controlSize(.small) } else { Text("Retry").font(.system(size: 14, weight: .semibold)) }
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .disabled(retrying)
+            }
         }
-        .coverCard()
+        .padding(14)
+        .background(Tone.amber.background, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
-    }
-
-    private func headline(_ band: String?) -> String {
-        switch band {
-        case "healthy": "Your mail is landing well"
-        case "warning": "Worth keeping an eye on"
-        case "quarantine": "Sending is at risk"
-        case "blocked": "Sending is paused"
-        default: "Send a few emails to see this"
-        }
-    }
-
-    // MARK: Ranges
-
-    private func rangesCard(_ summary: DeliverabilitySummary) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            CardTitle("Inside the safe range", caption: "The rates mailbox providers judge you on")
-            RateGauge(
-                label: "Bounce rate", value: summary.bounceRate ?? 0,
-                watch: 2, risk: 5, note: "Keep under 2%", shown: shown, delay: 0.2
-            )
-            RateGauge(
-                label: "Complaint rate", value: summary.complaintRate ?? 0,
-                watch: 0.03, risk: 0.10, note: "Keep under 0.03%", shown: shown, delay: 0.3
-            )
-            if let spam = summary.spamPlacementRate {
-                RateGauge(
-                    label: "Landed in spam", value: spam,
-                    watch: 10, risk: 20, note: "Keep under 10%", shown: shown, delay: 0.4
-                )
-            } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "tray.full")
-                        .font(.system(size: 13))
-                        .foregroundStyle(WTheme.inkTertiary)
-                    Text("Spam placement shows once warmup has enough deliveries to read.")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(WTheme.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .coverCard()
-    }
-
-    // MARK: Intent
-
-    private func intentTotal(_ summary: DeliverabilitySummary) -> Int {
-        intents(summary).reduce(0) { $0 + $1.count }
-    }
-
-    private func intents(_ summary: DeliverabilitySummary) -> [(label: String, count: Int, color: Color)] {
-        [
-            ("Interested", summary.intentPositive ?? 0, WTheme.positive),
-            ("Question", summary.intentQuestion ?? 0, WTheme.accent),
-            ("Neutral", summary.intentNeutral ?? 0, WTheme.special),
-            ("Out of office", summary.intentOutOfOffice ?? 0, WTheme.paused),
-            ("Not interested", summary.intentNegative ?? 0, WTheme.negative),
-            ("Automated", summary.intentAutomated ?? 0, WTheme.hairlineStrong),
-        ]
-    }
-
-    private func intentCard(_ summary: DeliverabilitySummary) -> some View {
-        let rows = intents(summary).filter { $0.count > 0 }
-        let total = max(1, rows.reduce(0) { $0 + $1.count })
-        return VStack(alignment: .leading, spacing: 16) {
-            CardTitle("How people replied", caption: "\(total) \(total == 1 ? "reply" : "replies"), read for intent")
-            GeometryReader { proxy in
-                HStack(spacing: 3) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        let width = max(6, (proxy.size.width - CGFloat(rows.count - 1) * 3) * CGFloat(row.count) / CGFloat(total))
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(row.color)
-                            .frame(width: shown ? width : 0)
-                            .animation(.spring(response: 0.8, dampingFraction: 0.82).delay(0.2 + Double(index) * 0.07), value: shown)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(height: 14)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 10) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: 7) {
-                        RoundedRectangle(cornerRadius: 2.5).fill(row.color).frame(width: 9, height: 9)
-                        Text(row.label)
-                            .font(.system(size: 14))
-                            .foregroundStyle(WTheme.inkSecondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("\(row.count)")
-                            .font(.system(size: 14, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(WTheme.ink)
-                    }
-                }
-            }
-        }
-        .coverCard()
-    }
-
-    // MARK: Suppression
-
-    private func suppressionCard(_ summary: DeliverabilitySummary) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            CardTitle("Kept off your lists", caption: "Addresses Warmbly will not email again")
-            HStack(spacing: 0) {
-                AnalyticsMiniStat(label: "Suppressed", value: AnalyticsFmt.count(summary.suppressedRecipients))
-                AnalyticsMiniStat(label: "Unsubscribed", value: AnalyticsFmt.count(summary.unsubscribeCount))
-                AnalyticsMiniStat(
-                    label: "Complaints",
-                    value: AnalyticsFmt.count(summary.complaintCount),
-                    tone: (summary.complaintCount ?? 0) > 0 ? .rose : nil
-                )
-            }
-            if let pending = summary.dlqPending, pending > 0 {
-                Label("\(pending) events waiting to retry", systemImage: "clock.arrow.circlepath")
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(WTheme.warning)
-            }
-        }
-        .coverCard()
-    }
-
-    // MARK: Mailboxes
-
-    private func mailboxCard(_ rows: [AnalyticsDeliverabilityMailbox]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            CardTitle("By mailbox").padding(.bottom, 8)
-            ForEach(Array(rows.prefix(8).enumerated()), id: \.element.id) { index, row in
-                if index > 0 { Hairline().padding(.leading, 50) }
-                HStack(spacing: 12) {
-                    store.mailboxAvatar(id: row.id, email: row.email, size: 36)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(row.email ?? "Mailbox")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(WTheme.ink)
-                            .lineLimit(1)
-                        Text("\(WFormat.compact(row.sent ?? 0)) sent  ·  \(AnalyticsFmt.rate(row.bounceRate)) bounced")
-                            .font(.system(size: 13))
-                            .monospacedDigit()
-                            .foregroundStyle(WTheme.inkSecondary)
-                    }
-                    Spacer()
-                    StatusPill(text: AnalyticsToneMap.bandLabel(row.band), tone: AnalyticsToneMap.band(row.band))
-                }
-                .padding(.vertical, 9)
-            }
-        }
-        .coverCard()
     }
 }
 
@@ -365,16 +243,23 @@ struct RateGauge: View {
 struct AnalyticsWarmupPage: View {
     let store: AnalyticsStore
     var shown: Bool
+    var retry: () async -> Void = {}
 
     @State private var selectedDay: Int?
 
     var body: some View {
-        if let summary = store.warmup?.summary {
+        let slot = store.warmupSlot
+        if let summary = slot.value?.summary {
             VStack(alignment: .leading, spacing: 16) {
+                if let failure = slot.failure {
+                    AnalyticsStaleNotice(failure: failure, loadedAt: slot.loadedAt, retry: retry)
+                }
                 heroCard(summary).reveal(shown, 0)
-                if (summary.totalSent ?? 0) > 0 {
+                if (summary.totalSent ?? 0) > 0 || (summary.totalReceived ?? 0) > 0 {
                     dailyCard.reveal(shown, 1)
                 }
+                // Placement and ramps come from mailbox health, read separately; say so when that read is partial or failed.
+                accountsNote
                 if !placements.isEmpty {
                     placementCard.reveal(shown, 2)
                 }
@@ -382,10 +267,56 @@ struct AnalyticsWarmupPage: View {
                     rampCard.reveal(shown, 3)
                 }
             }
-        } else if let error = store.warmupError {
-            AnalyticsSectionError(text: error).coverCard()
+        } else if let failure = slot.failure {
+            AnalyticsFailureCard(failure: failure, what: "warmup", retry: retry)
+        } else if slot.value != nil, !slot.loading {
+            missingSummaryCard
         } else {
             AnalyticsLoadingCards()
+        }
+    }
+
+    @State private var retrying = false
+
+    /// The read succeeded without a summary, so there is nothing to show yet and a retry may help.
+    private var missingSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label {
+                Text("Warmup totals weren't included")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(WTheme.ink)
+            } icon: {
+                Image(systemName: "questionmark.circle").foregroundStyle(WTheme.inkSecondary)
+            }
+            Text("The server answered without a warmup summary for this period. Nothing is shown rather than zeros.")
+                .font(.system(size: 14))
+                .foregroundStyle(WTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                Task {
+                    retrying = true
+                    await retry()
+                    retrying = false
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if retrying { ProgressView().controlSize(.small) }
+                    Text("Try again").font(.system(size: 15, weight: .semibold))
+                }
+                .frame(minHeight: 44)
+            }
+            .disabled(retrying)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .coverCard()
+    }
+
+    @ViewBuilder
+    private var accountsNote: some View {
+        if let failure = store.accountsSlot.failure, store.accountsSlot.value == nil {
+            AnalyticsSectionError(text: "Per-mailbox placement and ramps couldn't load: \(failure.message)").coverCard()
+        } else if !store.accountsExtent.isComplete {
+            AnalyticsSectionError(text: "Per-mailbox cards cover the first \(store.accounts.count.formatted()) mailboxes. Load the rest from Mailboxes.").coverCard()
         }
     }
 
@@ -393,6 +324,11 @@ struct AnalyticsWarmupPage: View {
 
     private func heroCard(_ summary: AnalyticsWarmupSummary) -> some View {
         let progress = (summary.targetProgress ?? 0) / 100
+        // Progress is over days that had a plan; with none, or no reported progress, there is nothing to measure against.
+        let planned = (store.warmup?.dailyStats ?? []).contains { ($0.targetVolume ?? 0) > 0 } && summary.targetProgress != nil
+        let sent = (summary.totalSent ?? 0) > 0
+        let ringLabel = planned ? "\(Int((progress * 100).rounded())) percent of the planned volume sent"
+            : summary.targetProgress == nil ? "Progress against the plan wasn't reported" : "No planned volume in this period"
         return VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -405,19 +341,32 @@ struct AnalyticsWarmupPage: View {
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(WTheme.inkSecondary)
                     }
-                    CountUpText(value: shown ? Double(summary.totalSent ?? 0) : 0, format: { Int($0.rounded()).formatted() })
-                        .font(.system(size: 40, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(WTheme.ink)
-                        .animation(.easeOut(duration: 1.2), value: shown)
-                    Text("over \(summary.daysActive ?? 0) active \((summary.daysActive ?? 0) == 1 ? "day" : "days")")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(WTheme.inkTertiary)
+                    if let total = summary.totalSent {
+                        CountUpText(value: shown ? Double(total) : 0, format: { Int($0.rounded()).formatted() })
+                            .font(.system(size: 40, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(WTheme.ink)
+                            .animation(.easeOut(duration: 1.2), value: shown)
+                    } else {
+                        Text("–")
+                            .font(.system(size: 40, weight: .semibold, design: .rounded))
+                            .foregroundStyle(WTheme.inkTertiary)
+                            .accessibilityLabel("Not reported")
+                    }
+                    if let days = summary.daysActive {
+                        Text("over \(days) active \(days == 1 ? "day" : "days")")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(WTheme.inkTertiary)
+                    } else {
+                        Text("Active days not reported")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(WTheme.inkTertiary)
+                    }
                 }
                 Spacer(minLength: 8)
-                SweepRing(fraction: progress, color: Tone.orange.color, shown: shown, lineWidth: 9) {
+                SweepRing(fraction: planned ? min(1, progress) : 0, color: Tone.orange.color, shown: shown, lineWidth: 9) {
                     VStack(spacing: -1) {
-                        Text("\(Int((progress * 100).rounded()))%")
+                        Text(planned ? "\(Int((progress * 100).rounded()))%" : "–")
                             .font(.system(size: 20, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(WTheme.ink)
@@ -427,13 +376,20 @@ struct AnalyticsWarmupPage: View {
                     }
                 }
                 .frame(width: 96, height: 96)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(ringLabel)
             }
             Hairline()
             HStack(spacing: 0) {
-                AnalyticsMiniStat(label: "Replies", value: AnalyticsFmt.count(summary.totalReplied))
-                AnalyticsMiniStat(label: "Reply rate", value: AnalyticsFmt.rate(summary.replyRate))
-                AnalyticsMiniStat(label: "A day", value: String(format: "%.0f", summary.averageDaily ?? 0))
+                AnalyticsMiniStat(label: "Received", value: AnalyticsFmt.reported(summary.totalReceived))
+                AnalyticsMiniStat(label: "Replies", value: AnalyticsFmt.reported(summary.totalReplied))
+                AnalyticsMiniStat(label: "Reply rate", value: sent ? AnalyticsFmt.rate(summary.replyRate) : "–")
+                AnalyticsMiniStat(label: "A day", value: (summary.daysActive ?? 0) > 0 ? summary.averageDaily.map { String(format: "%.0f", $0) } ?? "–" : "–")
             }
+            Text("Received is warmup mail partners sent this workspace that its mailboxes verifiably got. Progress is sends on planned days over the planned volume.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(WTheme.inkTertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .coverCard()
     }
@@ -571,6 +527,8 @@ struct AnalyticsWarmupPage: View {
             (placement?.spam ?? 0, WTheme.negative),
         ]
         let rate = placement?.inboxRate ?? 0
+        // Below the sample floor the server withholds the rate; a 0% there would read as everything in spam.
+        let rated = placement?.inboxRate != nil
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(account.email ?? "Mailbox")
@@ -578,11 +536,11 @@ struct AnalyticsWarmupPage: View {
                     .foregroundStyle(WTheme.ink)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Text(String(format: "%.0f%%", rate))
+                Text(rated ? AnalyticsFmt.rate(rate) : "Collecting")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(rate >= 90 ? WTheme.positive : rate >= 80 ? WTheme.warning : WTheme.negative)
-                Text("inbox")
+                    .foregroundStyle(!rated ? WTheme.inkSecondary : rate >= 90 ? WTheme.positive : rate >= 80 ? WTheme.warning : WTheme.negative)
+                Text(rated ? "inbox" : "\(placement?.minSample ?? 20) needed")
                     .font(.system(size: 12.5))
                     .foregroundStyle(WTheme.inkTertiary)
             }
@@ -665,15 +623,18 @@ struct AnalyticsWarmupPage: View {
 struct AnalyticsAccountsPage: View {
     let store: AnalyticsStore
     var shown: Bool
+    var retry: () async -> Void = {}
+    var loadMore: () async -> Void = {}
 
     #if DEBUG
     @State private var debugOpen = false
     #endif
 
     var body: some View {
-        if store.accounts.isEmpty, let error = store.accountsError {
-            AnalyticsSectionError(text: error).coverCard()
-        } else if store.accounts.isEmpty, store.isLoading {
+        let slot = store.accountsSlot
+        if slot.value == nil, let failure = slot.failure {
+            AnalyticsFailureCard(failure: failure, what: "mailbox health", retry: retry)
+        } else if slot.value == nil {
             AnalyticsLoadingCards()
         } else if store.accounts.isEmpty {
             CoverEmptyState(
@@ -683,8 +644,12 @@ struct AnalyticsAccountsPage: View {
             )
         } else {
             VStack(alignment: .leading, spacing: 16) {
+                if let failure = slot.failure {
+                    AnalyticsStaleNotice(failure: failure, loadedAt: slot.loadedAt, retry: retry)
+                }
                 summaryCard.reveal(shown, 0)
                 listCard.reveal(shown, 1)
+                extentFooter
             }
             #if DEBUG
             .navigationDestination(isPresented: $debugOpen) {
@@ -708,6 +673,47 @@ struct AnalyticsAccountsPage: View {
         let scores = store.accounts.compactMap { $0.health?.score }
         guard !scores.isEmpty else { return 0 }
         return scores.reduce(0, +) / scores.count
+    }
+
+    @State private var loadingMore = false
+
+    /// A partial list says how partial it is, and offers the rest when the server gave a way to it.
+    @ViewBuilder
+    private var extentFooter: some View {
+        switch store.accountsExtent {
+        case .complete:
+            EmptyView()
+        case .more:
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Showing the first \(store.accounts.count.formatted()) mailboxes. Counts and the average above cover only these.")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let failure = store.moreAccountsFailure {
+                    Text("Couldn't load more: \(failure.message)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(WTheme.negative)
+                }
+                Button {
+                    Task {
+                        loadingMore = true
+                        await loadMore()
+                        loadingMore = false
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if store.loadingMoreAccounts { ProgressView().controlSize(.small) }
+                        Text("Load more mailboxes").font(.system(size: 15, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(store.loadingMoreAccounts || loadingMore)
+            }
+            .coverCard()
+        case let .broken(reason):
+            AnalyticsSectionError(text: "Showing \(store.accounts.count.formatted()) mailboxes, which may not be all of them. \(reason)")
+                .coverCard()
+        }
     }
 
     private var summaryCard: some View {
@@ -736,7 +742,7 @@ struct AnalyticsAccountsPage: View {
                             .font(.system(size: 15))
                             .foregroundStyle(WTheme.inkTertiary)
                     }
-                    Text("across \(store.accounts.count) \(store.accounts.count == 1 ? "mailbox" : "mailboxes")")
+                    Text("across \(store.accounts.count)\(store.accountsExtent.isComplete ? "" : " loaded") \(store.accounts.count == 1 ? "mailbox" : "mailboxes")")
                         .font(.system(size: 13.5))
                         .foregroundStyle(WTheme.inkTertiary)
                 }

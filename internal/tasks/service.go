@@ -51,7 +51,8 @@ type TasksService interface {
 
 	// Test email and preview support. Both are org-scoped: the mailbox has to
 	// belong to orgID, and the contact (optional) is resolved by the caller.
-	SendTestEmail(ctx context.Context, orgID uuid.UUID, accountID uuid.UUID, recipient string, campaign *models.Campaign, sequence *models.Sequence, contact *models.Contact) *errx.Error
+	// expectedAttachments, when non-nil, is the exact set of attachment ids the caller reviewed; nil sends unguarded.
+	SendTestEmail(ctx context.Context, orgID uuid.UUID, accountID uuid.UUID, recipient string, campaign *models.Campaign, sequence *models.Sequence, contact *models.Contact, expectedAttachments *[]uuid.UUID) *errx.Error
 	PreviewEmail(ctx context.Context, orgID uuid.UUID, in EmailPreviewInput) *EmailPreview
 	GetCampaignSequences(ctx context.Context, campaignID uuid.UUID) ([]models.Sequence, error)
 

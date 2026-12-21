@@ -4,115 +4,77 @@ import SwiftUI
 // Codable models for the More tab. Field names mirror the Go json tags exactly;
 // nothing here relies on snake_case conversion.
 
-// MARK: - Team
+// MARK: - Personal invitations
 
-/// Hydrated role chip on members and invitations (`roles: [{id,name,color}]`).
-struct MoreRoleChip: Codable, Identifiable, Sendable, Hashable {
-    var id: String
-    var name: String?
-    var color: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id, name, color
-    }
-}
-
-/// Row of `GET organization/members`.
-struct TeamMember: Codable, Identifiable, Sendable {
+/// Row of `GET invitations`: a workspace inviting the signed-in account's email.
+struct PersonalInvitation: Codable, Identifiable, Sendable {
     var id: String
     var organizationID: String?
-    var userID: String
-    var role: String?
-    var roleID: String?
-    var roles: [MoreRoleChip]?
-    var permissions: UInt16?
-    var invitedBy: String?
-    var invitedAt: Date?
-    var acceptedAt: Date?
-    var user: User?
-    var email: String?
-    var name: String?
-
-    enum CodingKeys: String, CodingKey {
-        case id, role, roles, permissions, user, email, name
-        case organizationID = "organization_id"
-        case userID = "user_id"
-        case roleID = "role_id"
-        case invitedBy = "invited_by"
-        case invitedAt = "invited_at"
-        case acceptedAt = "accepted_at"
-    }
-
-    var isOwner: Bool { role == "owner" }
-
-    var displayName: String {
-        if let name, !name.isEmpty { return name }
-        if let user { return user.displayName }
-        return email ?? "Member"
-    }
-
-    var displayEmail: String {
-        user?.email ?? email ?? ""
-    }
-}
-
-/// Row of `GET organization/roles`.
-struct TeamRole: Codable, Identifiable, Sendable {
-    var id: String
-    var organizationID: String?
-    var name: String?
-    var description: String?
-    var color: String?
-    var permissions: UInt16?
-    var memberCount: Int?
-    var createdAt: Date?
-    var updatedAt: Date?
-
-    enum CodingKeys: String, CodingKey {
-        case id, name, description, color, permissions
-        case organizationID = "organization_id"
-        case memberCount = "member_count"
-        case createdAt = "created_at"
-        case updatedAt = "updated_at"
-    }
-}
-
-/// Row of `GET organization/invitations`.
-struct TeamInvitation: Codable, Identifiable, Sendable {
-    var id: String
-    var organizationID: String?
+    var organizationName: String?
+    var organization: Organization?
     var email: String?
     var role: String?
-    var roleID: String?
-    var roles: [MoreRoleChip]?
-    var permissions: UInt16?
-    var invitedBy: String?
+    var roles: [Chip]?
+    var access: Access?
     var expiresAt: Date?
     var createdAt: Date?
+    var expired: Bool?
+    var invitedByUser: User?
+
+    struct Chip: Codable, Sendable, Hashable {
+        var id: String?
+        var name: String?
+        var color: String?
+    }
+
+    /// Only the scope is read; a restricted invitation shares selected items.
+    struct Access: Codable, Sendable {
+        var scope: String?
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, email, role, roles, permissions
+        case id, email, role, roles, access, organization, expired
         case organizationID = "organization_id"
-        case roleID = "role_id"
-        case invitedBy = "invited_by"
+        case organizationName = "organization_name"
         case expiresAt = "expires_at"
         case createdAt = "created_at"
+        case invitedByUser = "invited_by_user"
     }
+
+    var workspaceName: String {
+        if let organizationName, !organizationName.isEmpty { return organizationName }
+        return organization?.name ?? "A workspace"
+    }
+
+    var isExpired: Bool {
+        if expired == true { return true }
+        return expiresAt.map { $0 < .now } ?? false
+    }
+
+    var isRestricted: Bool { access?.scope == "restricted" }
 }
 
-struct MoreInviteBody: Encodable {
-    var email: String
-    var roleIDs: [String]
+struct PersonalInvitationList: Decodable, Sendable {
+    var data: [PersonalInvitation]
+
+    init(from decoder: Decoder) throws {
+        if let rows = try? decoder.singleValueContainer().decode([PersonalInvitation].self) {
+            data = rows
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        data = try container.decodeIfPresent([PersonalInvitation].self, forKey: .data) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey { case data }
+}
+
+struct PersonalInvitationAcceptBody: Encodable {
+    var invitationID: String
 
     enum CodingKeys: String, CodingKey {
-        case email
-        case roleIDs = "role_ids"
+        case invitationID = "invitation_id"
     }
-}
-
-struct MoreInviteResponse: Codable, Sendable {
-    var message: String?
-    var invitation: TeamInvitation?
 }
 
 // MARK: - Sessions and security
@@ -174,16 +136,6 @@ struct MoreProfileBody: Encodable {
     enum CodingKeys: String, CodingKey {
         case firstName = "first_name"
         case lastName = "last_name"
-    }
-}
-
-struct MorePasswordBody: Encodable {
-    var currentPassword: String
-    var newPassword: String
-
-    enum CodingKeys: String, CodingKey {
-        case currentPassword = "current_password"
-        case newPassword = "new_password"
     }
 }
 
@@ -278,19 +230,7 @@ struct NotificationPreferences: Codable, Sendable {
                 decoded[key.stringValue] = pref
             }
         }
-        // Older servers omit these categories; seed the backend defaults.
-        if decoded["billing_alert"] == nil {
-            decoded["billing_alert"] = MoreCategoryPref(
-                enabled: true,
-                channels: MoreChannelPrefs(inApp: true, email: true, slack: false, push: true)
-            )
-        }
-        if decoded["team_activity"] == nil {
-            decoded["team_activity"] = MoreCategoryPref(
-                enabled: true,
-                channels: MoreChannelPrefs(inApp: true, email: false, slack: false, push: true)
-            )
-        }
+        // A category the server did not return is not offered, so no default is ever written over it.
         categories = decoded
         emailDigestMinutes = window
     }
@@ -332,12 +272,41 @@ struct MorePreferencesBody: Encodable {
     var preferences: NotificationPreferences
 }
 
+/// Only changed preferences; since v0.8.0 the server merges the PUT, so nil fields are omitted and kept.
+struct MorePreferencesPatch: Encodable, Sendable {
+    var categories: [String: MoreCategoryPref] = [:]
+    var emailDigestMinutes: Int?
+
+    private struct Key: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: Key.self)
+        for (key, pref) in categories {
+            try container.encode(pref, forKey: Key(stringValue: key))
+        }
+        if let emailDigestMinutes {
+            try container.encode(emailDigestMinutes, forKey: Key(stringValue: NotificationPreferences.emailWindowKey))
+        }
+    }
+}
+
+struct MorePreferencesPatchBody: Encodable, Sendable {
+    var preferences: MorePreferencesPatch
+}
+
 // MARK: - Billing
 
 struct MorePlan: Codable, Sendable {
     var id: String?
     var name: String?
     var price: Double?
+    /// What the plan's yearly Stripe price charges a year; nil when the plan is monthly only.
+    var priceYearly: Double?
     var discountedPrice: Double?
     var duration: String?
     var dailyEmails: Int?
@@ -349,9 +318,14 @@ struct MorePlan: Codable, Sendable {
     var dedicatedWorkers: Int?
     var savings: Double?
     var isPublic: Bool?
+    var stripePriceID: String?
+    var stripePriceIDYearly: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, price, duration, savings
+        case priceYearly = "price_yearly"
+        case stripePriceID = "stripe_price_id"
+        case stripePriceIDYearly = "stripe_price_id_yearly"
         case discountedPrice = "discounted_price"
         case dailyEmails = "daily_emails"
         case maxContacts = "max_contacts"
@@ -418,7 +392,7 @@ struct CreditBalance: Codable, Sendable {
     }
 }
 
-/// `GET subscription/credits/usage`, in dollars when the backend sends them.
+/// `GET subscription/credits/usage?days=N` in dollars, UTC windows; a nil limit is unset or an older server.
 struct CreditUsage: Codable, Sendable {
     var spentToday: Int?
     var spentWeek: Int?
@@ -426,16 +400,24 @@ struct CreditUsage: Codable, Sendable {
     var spentTodayUSD: Double?
     var spentWeekUSD: Double?
     var spentMonthUSD: Double?
+    var limitDailyUSD: Double?
+    var limitWeeklyUSD: Double?
+    var limitMonthlyUSD: Double?
+    /// AI paid from added money this month, after the included usage; nil from a server before it.
+    var aiFromBalanceMonthUSD: Double?
     var series: [Point]?
     var byReason: [Bucket]?
+    /// Nil from a server before the model breakdown, which is not the same as no use.
+    var byModel: [Bucket]?
 
     struct Point: Codable, Sendable {
         var date: String
         var credits: Int?
         var amountUSD: Double?
+        var tokens: Int64?
 
         enum CodingKeys: String, CodingKey {
-            case date, credits
+            case date, credits, tokens
             case amountUSD = "amount_usd"
         }
     }
@@ -445,9 +427,10 @@ struct CreditUsage: Codable, Sendable {
         var credits: Int?
         var amountUSD: Double?
         var count: Int?
+        var tokens: Int64?
 
         enum CodingKeys: String, CodingKey {
-            case key, credits, count
+            case key, credits, count, tokens
             case amountUSD = "amount_usd"
         }
     }
@@ -460,31 +443,12 @@ struct CreditUsage: Codable, Sendable {
         case spentTodayUSD = "spent_today_usd"
         case spentWeekUSD = "spent_week_usd"
         case spentMonthUSD = "spent_month_usd"
+        case limitDailyUSD = "limit_daily_usd"
+        case limitWeeklyUSD = "limit_weekly_usd"
+        case limitMonthlyUSD = "limit_monthly_usd"
+        case aiFromBalanceMonthUSD = "ai_from_balance_month_usd"
         case byReason = "by_reason"
-    }
-}
-
-/// `GET subscription/balance`: read here only for the automatic reload state,
-/// which is changed on the web. A backend from before the balance has no route.
-struct BalanceInfo: Codable, Sendable {
-    var unlimited: Bool?
-    var autoReload: AutoReload?
-
-    struct AutoReload: Codable, Sendable {
-        var enabled: Bool?
-        var amountUSD: Double?
-        var thresholdUSD: Double?
-
-        enum CodingKeys: String, CodingKey {
-            case enabled
-            case amountUSD = "amount_usd"
-            case thresholdUSD = "threshold_usd"
-        }
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case unlimited
-        case autoReload = "auto_reload"
+        case byModel = "by_model"
     }
 }
 
@@ -493,6 +457,8 @@ struct SubscriptionInfo: Codable, Sendable {
     var id: String?
     var organizationID: String?
     var planID: String?
+    /// The Stripe price being charged; the plan's yearly price id on a yearly subscription.
+    var stripePriceID: String?
     var status: String?
     var currentPeriodStart: Date?
     var currentPeriodEnd: Date?
@@ -503,9 +469,15 @@ struct SubscriptionInfo: Codable, Sendable {
     var freeTrialEndsAt: Date?
     var isEnterprise: Bool?
     var plan: MorePlan?
+    /// Set when Warmbly support holds the workspace on a plan by hand.
+    var managedReason: String?
+    var managedUntil: Date?
+    /// True when an operator granted the plan rather than Stripe billing it.
+    var managed: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, status, plan
+        case id, status, plan, managed
+        case stripePriceID = "stripe_price_id"
         case organizationID = "organization_id"
         case planID = "plan_id"
         case currentPeriodStart = "current_period_start"
@@ -516,6 +488,8 @@ struct SubscriptionInfo: Codable, Sendable {
         case trialEnd = "trial_end"
         case freeTrialEndsAt = "free_trial_ends_at"
         case isEnterprise = "is_enterprise"
+        case managedReason = "managed_reason"
+        case managedUntil = "managed_until"
     }
 }
 

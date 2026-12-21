@@ -52,6 +52,10 @@ From the draft box you can:
 
 Each thread holds at most one pending draft at a time, and once you approve or discard it the draft is resolved. Sending or scheduling any other reply on the thread resolves it too, whether it goes from the unibox, Remie, Slack, an MCP client or the API: a reply that carries the draft's text marks it sent, and any other reply discards it. The thread then gets a new draft when the next reply arrives.
 
+### On iPhone and iPad
+
+Open **Workspace tools > Inbox tools > Agent drafts**. Each draft shows its recipient. Choose **Send** and confirm **Send to** the address shown, or **Edit and send** to change the text first. **Discard** removes the draft, and **Open conversation** shows the thread. An approved draft sends as plain text, up to 8,000 characters. If a newer version of the draft arrives while you edit, your edits are kept and **Use the newer version** replaces them.
+
 [Remie](./ai-assistant.mdx) and a connected [MCP client](../api/mcp.mdx) can write a draft too, with `draft_reply`. It lands in the same places, is reviewed the same way, and replaces the thread's pending draft if there is one. Such a draft answers the thread's newest message: a reply goes to its sender, and a follow-up after one of your own messages goes to the person that message was written to, never to your own mailbox. Its subject is the thread's, skipping an auto-reply such as an out-of-office, unless the draft sets its own.
 
 ## What the draft is grounded in

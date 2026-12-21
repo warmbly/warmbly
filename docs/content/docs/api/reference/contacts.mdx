@@ -516,6 +516,8 @@ Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
 Stores a draft's in-progress mapping and options (the same body as [start](#start-an-import)) without checking them, so a client can autosave and pick the draft up again later; `GET` returns them in `options`, with the draft's `preview`. They are checked when the import is started. Returns the import; `409` once it has started. Saving the same body again is harmless.
 
+The body can also carry `expected_updated_at`, the import's `updated_at` as you last read it (RFC 3339). The draft is then saved only while it is still at that revision, and otherwise answers `409` `contact_import_draft_changed`, so one device does not overwrite another's mapping. Each save returns the new `updated_at` to send next time. Omitted or `null` saves without the check, a value that is not RFC 3339 answers `400`, and the field is never stored with the options. A server that predates it ignores the field.
+
 ### Analyze an import
 
 `POST /contacts/imports/:id/analyze`
@@ -550,6 +552,8 @@ Every row lands in exactly one of `new`, `existing`, `duplicates_in_file`, `inva
 Auth: **Scope** `BULK_CONTACTS` · **Org permission** `manage_contacts`
 
 The body is the commit's [`options`](#options-fields) object as JSON. Returns the import in `queued` status. Starting an import that has already started returns it unchanged, so a retried request never runs the file twice. A cancelled import is a `409`. When `has_header` is true, the mapping is remembered for the next file with the same headers.
+
+As with saving, an optional `expected_updated_at` starts the import only while the draft is still at that revision, and answers `409` `contact_import_draft_changed` otherwise. Once the import has started, a guarded retry returns it only when it runs exactly the options sent, and answers `contact_import_draft_changed` otherwise, so reload it before starting again. Without the field the start behaves as above. A server that predates it ignores the field.
 
 ### Get an import
 
