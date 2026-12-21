@@ -2447,6 +2447,9 @@ func main() {
 		if cloudLinkService != nil {
 			tasksService.SetCloudLink(cloudLinkService)
 		}
+		if uniboxService != nil {
+			tasksService.SetSentCopies(uniboxService)
+		}
 		// {{form_link:...}} markers in campaign copy resolve to per-recipient
 		// personalized form URLs at send time.
 		tasksService.SetFormLinks(formService)

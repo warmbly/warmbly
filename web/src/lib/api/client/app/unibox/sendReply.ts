@@ -12,6 +12,8 @@ export interface SendUniboxReplyRequest {
     thread_id?: string
     /** Forwards this stored message: the server attaches it under the body and signature. */
     forward_message_id?: string
+    /** Quotes this stored message under the body and signature. Ignored on a forward. */
+    quote_message_id?: string
     // "instant" → send right away
     // "smart"   → next slot picked by the per-mailbox scheduler
     // "scheduled" → use scheduled_at verbatim (must be future)

@@ -5,6 +5,7 @@
 // app store. No persistence: a reload just means the emails send.
 
 import { create } from "zustand";
+import type { ReplyMode } from "@/lib/unibox/replyDraft";
 import type { ComposeDraft } from "@/lib/api/client/app/unibox/composeDrafts";
 
 // Everything needed to reopen the thread's reply composer exactly as it
@@ -12,7 +13,7 @@ import type { ComposeDraft } from "@/lib/api/client/app/unibox/composeDrafts";
 export interface OutboxReplyPayload {
     threadId: string;
     messageId: string;
-    mode: "reply" | "forward";
+    mode: ReplyMode;
     to: string[];
     cc: string[];
     bcc: string[];
@@ -22,6 +23,8 @@ export interface OutboxReplyPayload {
     bodyHtml?: string;
     /** The mailbox the reply was queued from, restored with it. */
     emailAccountId: string;
+    /** Set when the reply left out the quoted message. */
+    quoteOff?: true;
 }
 
 export interface OutboxEntry {
