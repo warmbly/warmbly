@@ -197,11 +197,18 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
     setReplySeed(null);
   }, [threadId]);
 
+  const pending = useOutboxStore((s) => s.pendingReplyRestore);
+  const restore = pending?.threadId === threadId && userId && orgId &&
+    pending.draftKey === replyDraftKey(userId, orgId, threadId, pending.messageId, pending.mode)
+    ? pending : null;
+  const restoreTarget = restore && q.data?.data.find((m) =>
+    m.id === restore.messageId && (restore.mode === "forward" || !m.exclude_from_reply));
+
   // Restore once on arrival, including drafts targeting an older message.
   const reopenedFor = React.useRef<string | null>(null);
   React.useEffect(() => {
     const msgs = q.data?.data ?? [];
-    if (!msgs.length || !userId || !orgId) return;
+    if (!msgs.length || !userId || !orgId || restore) return;
     const identity = JSON.stringify([userId, orgId, threadId]);
     if (reopenedFor.current === identity) return;
     if (!incomplete || replyState) reopenedFor.current = identity;
@@ -216,25 +223,15 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
         }
       }
     }
-  }, [threadId, q.data, userId, orgId, incomplete, replyState, openReply]);
+  }, [threadId, q.data, userId, orgId, incomplete, replyState, openReply, restore]);
 
-  // A cancelled undo-send reply for this thread reopens the composer with
-  // the exact content that was about to go out.
-  const pendingRestore = useOutboxStore((s) => s.pendingReplyRestore);
+  // Undo must wait for the user to load the page containing this exact message.
   React.useEffect(() => {
-    if (!pendingRestore || pendingRestore.threadId !== threadId) return;
+    if (!restore || !q.data || readOnly || (!restoreTarget && incomplete)) return;
     useOutboxStore.getState().setReplyRestore(null);
-    openReply(pendingRestore.messageId, pendingRestore.mode, {
-      to: pendingRestore.to,
-      cc: pendingRestore.cc,
-      bcc: pendingRestore.bcc,
-      subject: pendingRestore.subject,
-      body: pendingRestore.body,
-      ...(pendingRestore.bodyHtml ? { body_html: pendingRestore.bodyHtml } : {}),
-      email_account_id: pendingRestore.emailAccountId,
-      ...(pendingRestore.quoteOff ? { quote_off: true as const } : {}),
-    });
-  }, [pendingRestore, threadId, openReply]);
+    if (restoreTarget) openReply(restore.messageId, restore.mode, restore.draft);
+    else toast.error("The original message is no longer available. Your reply couldn’t be reopened.");
+  }, [restore, restoreTarget, q.data, readOnly, incomplete, openReply]);
 
   // Collaboration: claim this thread while it's open so teammates see
   // "X is viewing" (and "replying" once a composer is mounted) instead of
@@ -687,6 +684,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
           <span role="status">
             {q.isFetching ? "Loading messages…" : q.isError || !q.hasNextPage
               ? "Couldn’t load the rest of the conversation."
+              : restore && !restoreTarget ? "Load newer messages to return to your cancelled reply."
               : "This conversation has newer messages."}
           </span>
           <button

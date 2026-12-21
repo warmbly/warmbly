@@ -5,6 +5,8 @@ export default async function getEmail(id: string, signal?: AbortSignal): Promis
     return await Request<UniboxEmailDetail>({
         method: "GET",
         url: `/unibox/${id}`,
+        // The reader orders read and unread writes through PATCH /unibox/seen.
+        params: { mark_seen: false },
         authorization: true,
         signal,
     })

@@ -27,6 +27,8 @@ export default function useMarkSeen() {
     const queryClient = useQueryClient();
 
     return useMutation({
+        // Keep a later explicit unread behind the reader's writes, even after it unmounts.
+        scope: { id: "unibox-seen" },
         mutationFn: ({ ids, folder, seen, threadIds }: MarkSeenInput) =>
             markSeen({ ids, threadIds, folder, seen }),
         // Patch stable lists in place so opening a thread keeps the reader's scroll position.
@@ -101,7 +103,7 @@ export default function useMarkSeen() {
             // sent copies a row may be showing, so both re-read the lists.
             if (folder) queryClient.invalidateQueries({ queryKey: ["unibox"] });
             else if (!seen) {
-                // A body GET marks the message read server-side.
+                // Message bodies are immutable and older servers mark them read on GET.
                 queryClient.invalidateQueries({
                     queryKey: ["unibox"],
                     predicate: (query) => query.queryKey[1] !== "email",

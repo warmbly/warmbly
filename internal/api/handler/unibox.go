@@ -372,7 +372,7 @@ func (h *Handler) GetUniboxEmail(c *gin.Context) {
 	}
 
 	get := h.UniboxService.GetByID
-	if middleware.IsScopeRestricted(c) {
+	if middleware.IsScopeRestricted(c) || c.Query("mark_seen") == "false" {
 		get = h.UniboxService.Peek
 	}
 	resp, xerr := get(c.Request.Context(), orgID, mid)

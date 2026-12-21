@@ -55,11 +55,21 @@ test("filter email conversations by campaign", async ({ page, proof }) => {
   if (!match) throw new Error("Wait for a two-message Agency partnerships conversation to sync in All mail.");
   // Use real cursor pages with one message each and interrupt the first continuation.
   let interrupt = true;
-  const reads: { email_ids: string[]; thread_ids: string[] }[] = [];
+  const reads: { email_ids: string[]; thread_ids: string[]; seen: boolean }[] = [];
+  const completedReads = new Set<string>();
+  const bodyReads: URL[] = [];
   page.on("request", (request) => {
-    if (request.method() === "PATCH" && new URL(request.url()).pathname === "/v1/unibox/seen") {
+    const url = new URL(request.url());
+    if (request.method() === "GET" && /^\/v1\/unibox\/[a-f0-9-]{36}$/.test(url.pathname)) bodyReads.push(url);
+    if (request.method() === "PATCH" && url.pathname === "/v1/unibox/seen") {
       reads.push(request.postDataJSON());
     }
+  });
+  page.on("response", (response) => {
+    const request = response.request();
+    if (request.method() !== "PATCH" || new URL(response.url()).pathname !== "/v1/unibox/seen" || !response.ok()) return;
+    const payload = request.postDataJSON();
+    if (payload.seen) for (const id of payload.email_ids) completedReads.add(id);
   });
   await page.route("**/v1/unibox/thread?*", async (route) => {
     const url = new URL(route.request().url());
@@ -104,26 +114,52 @@ test("filter email conversations by campaign", async ({ page, proof }) => {
   const answer = await second;
   await expect(articles).toHaveCount(2);
   await expect(retry).toBeHidden();
-  if (!answer.seen) await expect.poll(() => reads.flatMap((r) => r.email_ids)).toContain(answer.id);
+  for (const message of [original, answer]) {
+    if (!message.seen) await expect.poll(() => completedReads.has(message.id)).toBe(true);
+  }
   expect(reads.every((r) => !r.thread_ids.length)).toBe(true);
 
-  const markedUnread = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === "/v1/unibox/seen" && response.request().postDataJSON().seen === false);
-  await page.getByRole("button", { name: "Mark as unread", exact: true }).click();
+  const unreadResponse = () => page.waitForResponse((response) =>
+    response.request().method() === "PATCH" && new URL(response.url()).pathname === "/v1/unibox/seen" &&
+    response.request().postDataJSON().seen === false);
+  const markUnread = page.getByRole("button", { name: "Mark as unread", exact: true });
+  const markedUnread = unreadResponse();
+  await markUnread.click();
   expect((await markedUnread).ok()).toBe(true);
   await expect(articles).toHaveCount(0);
   reads.length = 0;
+  completedReads.clear();
   await conversation.click();
   await expect(loadNewer).toBeVisible();
   await expect(articles).toHaveCount(1);
   await expect(footerReply).toBeHidden();
   await proof.shot("campaign-reopen", { caption: "Opening the conversation again keeps its newer reply unread" });
   expect(reads).toHaveLength(0);
+  // Hold a real read in flight while the sender immediately marks it unread.
+  let releaseRead!: () => void;
+  const held = new Promise<void>((resolve) => { releaseRead = resolve; });
+  await page.route("**/v1/unibox/seen", async (route) => {
+    if (route.request().postDataJSON().seen) await held;
+    await route.continue();
+  }, { times: 1 });
   const newer = threadPage(true);
   await loadNewer.click();
   expect(await newer).toMatchObject({ id: answer.id, seen: false });
   await expect.poll(() => reads.flatMap((r) => r.email_ids)).toContain(answer.id);
   expect(reads.every((r) => !r.thread_ids.length)).toBe(true);
+  const queuedUnread = unreadResponse();
+  await markUnread.click();
+  await expect(articles).toHaveCount(0);
+  expect(reads.every((r) => r.seen)).toBe(true);
+  releaseRead();
+  expect((await queuedUnread).ok()).toBe(true);
+  expect(completedReads.has(answer.id)).toBe(true);
+  completedReads.clear();
+  await conversation.click();
+  const afterRace = threadPage(true);
+  await loadNewer.click();
+  expect(await afterRace).toMatchObject({ id: answer.id, seen: false });
+  await expect.poll(() => completedReads.has(answer.id)).toBe(true);
   const reply = page.getByRole("article").getByRole("button", { name: "Reply to this message", exact: true });
   const preview = page.getByRole("region", { name: "Quoted history" });
   const close = page.getByRole("button", { name: "Close composer, keeping the draft" });
@@ -133,6 +169,8 @@ test("filter email conversations by campaign", async ({ page, proof }) => {
   await expand.click();
   await expect(preview).toContainText(answer.from_addr[0]);
   await expect(preview).toContainText(original.from_addr[0]);
+  expect(bodyReads.some((url) => url.pathname.endsWith(answer.id))).toBe(true);
+  expect(bodyReads.every((url) => url.searchParams.get("mark_seen") === "false")).toBe(true);
   await proof.shot("campaign-history", { caption: "The reply quotes both the incoming email and the campaign message it answered" });
   await close.click();
   await expect(close).toBeHidden();
@@ -150,14 +188,41 @@ test("filter email conversations by campaign", async ({ page, proof }) => {
   await cc.fill("claire.dubois@sunrise.test");
   await cc.press("Enter");
   const note = "I’ve copied Claire so she can follow our partnership conversation.";
-  await page.getByRole("textbox", { name: "Reply", exact: true }).fill(note);
+  const editor = page.getByRole("textbox", { name: "Reply", exact: true });
+  await editor.fill(note);
+  const sendHistory = page.getByRole("button", { name: "Send with history", exact: true });
+  await editor.press("Control+Enter");
+  await expect(sendHistory).toBeFocused();
+  await page.getByRole("button", { name: "Quote only this message" }).click();
+  const replyResponse = () => page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/v1/unibox/reply" && response.request().method() === "POST");
+  const singleQuote = replyResponse();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const single = await singleQuote;
+  expect(single.ok()).toBe(true);
+  expect(single.request().postDataJSON().quote_message_id).toBe(answer.id);
+  expect(single.request().postDataJSON()).not.toHaveProperty("quote_history_ids");
+  await expect(close).toBeHidden();
+  await page.getByRole("button", { name: "Close conversation", exact: true }).click();
+  await expect(articles).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByText("Load newer messages to return to your cancelled reply.")).toBeVisible();
+  await expect(editor).toBeHidden();
+  await proof.shot("campaign-undo", { caption: "Undo saves the reply until you load the message it answers" });
+  await page.reload();
+  await loadNewer.click();
+  await expect(editor).toHaveValue(note);
+  await expect(page.getByRole("button", { name: "Remove claire.dubois@sunrise.test" })).toBeVisible();
+  const addHistory = page.getByRole("button", { name: "Include 1 earlier message", exact: true });
+  await expect(addHistory).toBeVisible();
+  await expect(sendHistory).toBeHidden();
+  await addHistory.click();
   await expect(expand).toHaveText("All recipients will see 2 quoted messages");
   await expand.click();
   await expect(preview).toContainText(original.from_addr[0]);
   await proof.shot("campaign-cc", { caption: "Claire receives the earlier campaign email along with this reply" });
-  const queued = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === "/v1/unibox/reply" && response.request().method() === "POST");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const queued = replyResponse();
+  await sendHistory.click();
   const response = await queued;
   expect(response.ok()).toBe(true);
   expect(response.request().postDataJSON()).toMatchObject({

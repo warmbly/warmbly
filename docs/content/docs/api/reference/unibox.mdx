@@ -291,7 +291,7 @@ Marks messages as read or unread, org-wide: an explicit batch of up to 500 messa
 
 Marking a conversation read reads every message in it. Marking one unread marks only its newest received message unread (one outside spam and trash when there is one). If it has no received message, its newest sent copy turns unread instead; otherwise sent copies stay read. Drafts are never marked unread. Explicit `email_ids` and `folder` sweeps never mark sent or draft copies unread.
 
-The change is also carried out to the mailbox itself, so a message marked read here stops showing as unread in Gmail, Outlook or an IMAP mailbox. Opening a message with `GET /unibox/:id` marks it read the same way, relay included. Only messages whose state actually changed are relayed, and the relay is best-effort: it happens after the response, on the worker holding the mailbox, and a mailbox that is unplaced at that moment keeps its own read state until something changes it again. [Filing a conversation](../../guides/unibox.mdx#filing-in-the-mailbox-too) is relayed the same way.
+The change is also carried out to the mailbox itself, so a message marked read here stops showing as unread in Gmail, Outlook or an IMAP mailbox. By default, opening a message with `GET /unibox/:id` marks it read the same way, relay included. Use `mark_seen=false` to fetch the body without changing the read state. Only messages whose state actually changed are relayed, and the relay is best-effort: it happens after the response, on the worker holding the mailbox, and a mailbox that is unplaced at that moment keeps its own read state until something changes it again. [Filing a conversation](../../guides/unibox.mdx#filing-in-the-mailbox-too) is relayed the same way.
 
 ### Request body
 
@@ -572,6 +572,9 @@ Returns a single message by its UUID, including the full envelope and body. Auth
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
 | `id` | path | string | UUID of the message. |
+| `mark_seen` | query | boolean | Defaults to `true`. Set to `false` to leave the read state unchanged. Members restricted to selected resources always read without changing it. |
+
+During a rolling upgrade, older servers ignore `mark_seen`. Wait for all API servers to upgrade before relying on read-only body requests.
 
 ### Response
 

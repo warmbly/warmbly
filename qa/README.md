@@ -159,10 +159,12 @@ conversations' order and read states, so record before changing their flags.
 Run `pnpm proof unibox-campaign-reply` on `sandbox` once an Agency partnerships
 send and its reply have both synced. It filters All mail, requests one message
 per page and simulates a failed continuation until the reader retries. It
-marks the reply unread and reopens the conversation to confirm the reply stays
-unread until the next page loads. It then previews the exchange and copies a
-colleague on replies to that conversation and the seeded Northwind email.
-Both sends stay in the local sandbox.
+marks the reply unread after a completed read and again during a delayed read.
+Reopening preserves the unread reply until the next page loads. The walkthrough
+also cancels a reply after closing the conversation, reloads before reaching its
+page and recovers the draft with just the selected quote. It adds earlier history
+and copies a colleague on this reply and the seeded Northwind email. Both sends
+stay in the local sandbox.
 
 Run `pnpm proof unibox-message-size` on `lite` after the filter walkthrough.
 The flow adds synthetic long headers and a wide quoted table to the short

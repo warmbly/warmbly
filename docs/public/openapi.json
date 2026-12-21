@@ -12469,7 +12469,7 @@
       "get": {
         "operationId": "unibox_get",
         "summary": "Get a message by id",
-        "description": "A single message by its UUID, including the full envelope and body.",
+        "description": "A single message by its UUID, including the full envelope and body. By default the read marks the message seen. A member restricted to selected resources always reads without changing the shared read state.",
         "tags": [
           "unibox"
         ],
@@ -12487,6 +12487,15 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "mark_seen",
+            "in": "query",
+            "description": "Set to false to fetch the body without marking the message read.",
+            "schema": {
+              "type": "boolean",
+              "default": true
             }
           }
         ],
