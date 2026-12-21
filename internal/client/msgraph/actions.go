@@ -208,7 +208,15 @@ const (
 // so a continuation can never send the bearer token anywhere else.
 func graphContinuation(raw json.RawMessage) (string, bool) {
 	var link string
-	if json.Unmarshal(raw, &link) != nil || link == "" || strings.TrimSpace(link) != link {
+	if json.Unmarshal(raw, &link) != nil {
+		return "", false
+	}
+	return pinnedGraphLink(link)
+}
+
+// pinnedGraphLink is the same rule for a link already decoded.
+func pinnedGraphLink(link string) (string, bool) {
+	if link == "" || strings.TrimSpace(link) != link {
 		return "", false
 	}
 	u, err := url.Parse(link)
@@ -217,6 +225,9 @@ func graphContinuation(raw json.RawMessage) (string, bool) {
 	}
 	return link, true
 }
+
+// errUnpinnedLink stops a walk whose next page is not on Graph's own root.
+var errUnpinnedLink = errors.New("msgraph: a page link does not point at Graph's own root")
 
 var errMessageLookupIncomplete = errx.MError(errx.MailErrorWarning, errx.MailErrorCodeServerUnreachable, "The message lookup could not establish a complete identity or confirmed absence. Retry later.", errx.MailErrorResolveMethodRetry)
 

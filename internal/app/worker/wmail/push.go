@@ -171,6 +171,11 @@ func (w *WMail) signalChanged() {
 	}
 }
 
+// ImapIdleHeld reports whether the IMAP watcher holds INBOX in IDLE now.
+func (w *WMail) ImapIdleHeld() bool {
+	return w.push.imapIdle.Load()
+}
+
 // setImapIdle records whether IDLE holds INBOX and reports whether it changed.
 func (w *WMail) setImapIdle(held bool) bool {
 	if w.push.imapIdle.Swap(held) == held {

@@ -93,17 +93,27 @@ func (c *Client) fetchHistory(ctx context.Context, lastHistoryID uint64) (uint64
 					complete = false
 				}
 			}
+			// A record that names no message has nothing to act on.
 			for _, m := range h.MessagesDeleted {
+				if m.Message == nil {
+					continue
+				}
 				if err := c.OnMessageRemove(ctx, m.Message.Id); err != nil {
 					return checkpoint, err
 				}
 			}
 			for _, m := range h.LabelsAdded {
+				if m.Message == nil {
+					continue
+				}
 				if err := c.OnLabelAdd(ctx, m.Message.Id, m.LabelIds, m.Message.LabelIds); err != nil {
 					return checkpoint, err
 				}
 			}
 			for _, m := range h.LabelsRemoved {
+				if m.Message == nil {
+					continue
+				}
 				if err := c.OnLabelRemove(ctx, m.Message.Id, m.LabelIds, m.Message.LabelIds); err != nil {
 					return checkpoint, err
 				}
