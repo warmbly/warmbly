@@ -61,6 +61,7 @@ func (s *uniboxService) forwardSource(ctx context.Context, orgID, id uuid.UUID) 
 		From:     msg.FromAddr,
 		To:       msg.ToAddr,
 		CC:       msg.CC,
+		BCC:      msg.BCC,
 		Subject:  msg.Subject,
 		Date:     msg.SentDate,
 	}

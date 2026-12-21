@@ -307,6 +307,12 @@ func (s *service) Transcript(ctx context.Context, inv aitools.Invocation, sessio
 			p.Arguments, p.ArgumentsTruncated = canonicalArgs(p.Args)
 		}
 		p.AlwaysAllowOffered = s.alwaysAllowOffered(inv, p.ToolName, p.Risk)
+		// A quoted inbox message is shown only to a reader who could open it in the unibox.
+		if owner != inv.UserID && p.Preview != nil && !canReadUnibox(inv) {
+			pv := *p.Preview
+			pv.Quoted, pv.QuotedHTML = "", ""
+			p.Preview = &pv
+		}
 		pending = &p
 	}
 	return hydrateTranscript(msgs), pending, nil
@@ -1071,4 +1077,12 @@ func summarize(tool, result string) string {
 		}
 	}
 	return truncateRunesTitle(result, 120)
+}
+
+// canReadUnibox reports whether the caller may read inbox messages.
+func canReadUnibox(inv aitools.Invocation) bool {
+	if inv.IsAPIKey {
+		return models.HasAPIPermission(inv.APIPerms, models.APIPermReadUnibox) && (!inv.ActsForMember || inv.OrgPerms.HasPermission(models.PermAccessUnibox))
+	}
+	return inv.OrgPerms.HasPermission(models.PermAccessUnibox)
 }

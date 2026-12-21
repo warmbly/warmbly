@@ -131,10 +131,10 @@ func warmupTurnText(conv Conversation, c *repository.WarmupReplyCandidate, turn 
 	return GenerateConversationReplyEmail(conv, sender, turn.Turn)
 }
 
-// reachedAll reports whether every recipient was on the original's To or Cc, so a quote never reaches someone new.
+// reachedAll reports whether every recipient was on the original's To, Cc or Bcc, so a quote never reaches someone new.
 func reachedAll(src *models.ForwardedMessage, recipients []string) bool {
 	reached := map[string]bool{}
-	for _, a := range append(append([]string{}, src.To...), src.CC...) {
+	for _, a := range append(append(append([]string{}, src.To...), src.CC...), src.BCC...) {
 		reached[strings.ToLower(mailhdr.Bare(a))] = true
 	}
 	for _, a := range recipients {

@@ -216,8 +216,9 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const [cc, setCc] = React.useState<string[]>(restored?.cc ?? addressed.cc);
     const [bcc, setBcc] = React.useState<string[]>(restored?.bcc ?? []);
     const [showCc, setShowCc] = React.useState((restored?.cc ?? addressed.cc).length > 0);
-    // Recipients follow the envelope as it loads, until the sender changes them.
-    const autoAddressed = React.useRef<string | null>(restored ? null : addressedKey);
+    // Recipients follow the envelope as it loads, until the sender changes them; a draft saved with the automatic guesses keeps following it.
+    const restoredKey = restored ? JSON.stringify({ to: restored.to ?? addressed.to, cc: restored.cc ?? addressed.cc }) : addressedKey;
+    const autoAddressed = React.useRef<string | null>(restoredKey === addressedKey ? addressedKey : null);
     const recipientsNow = React.useRef({ to, cc });
     recipientsNow.current = { to, cc };
     React.useEffect(() => {
@@ -412,10 +413,10 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     // A forward's note is optional: the forwarded message is the content.
     const hasBody = React.useMemo(() => bodyHasContent(bodyState.value), [bodyState.value]);
     const hasContent = hasBody || mode === "forward";
-    // Recipients come from the full envelope (Reply-To, Cc); a restored draft keeps its own.
-    const awaitingEnvelope = isReply && !restored && replyDetail.isPending;
+    // Recipients come from the full envelope (Reply-To, Cc), restored drafts included.
+    const awaitingEnvelope = isReply && replyDetail.isPending;
     // A failed load leaves From-based guesses; they send only once the sender retries or edits them.
-    const envelopeFailed = isReply && !restored && replyDetail.isError && JSON.stringify({ to, cc }) === addressedKey;
+    const envelopeFailed = isReply && replyDetail.isError && JSON.stringify({ to, cc }) === addressedKey;
     const canSend =
         hasContent &&
         !awaitingEnvelope &&
