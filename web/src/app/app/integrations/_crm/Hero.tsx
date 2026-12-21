@@ -105,7 +105,7 @@ const TWENTY_POINTS = [
     },
 ];
 
-export default function Hero() {
+export default function Hero({ onConnect }: { onConnect?: () => void }) {
     const navigate = useNavigate();
     const crm = usePageCrm();
     const POINTS = crm.id === "pipedrive" ? PIPEDRIVE_POINTS : crm.id === "twenty" ? TWENTY_POINTS : HUBSPOT_POINTS;
@@ -118,6 +118,10 @@ export default function Hero() {
 
     function connect() {
         if (crm.id === "twenty") {
+            if (onConnect) {
+                onConnect();
+                return;
+            }
             void navigate({ to: "/app/integrations/$", params: { _splat: "twenty" }, search: { connect: "1" } });
             return;
         }

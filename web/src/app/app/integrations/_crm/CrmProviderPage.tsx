@@ -2,7 +2,8 @@
 // does and a Connect button. Connected but not the CRM yet (or setup
 // unfinished): the setup wizard. Its mode: health and every setting, editable.
 
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { Loader2Icon } from "lucide-react";
 
 import { CRM_INFO, type ExternalCrm } from "@/components/app/crm/crmProviders";
@@ -11,6 +12,7 @@ import useCrmSettings from "@/lib/api/hooks/app/crm/provider/useCrmSettings";
 import useIntegrationCatalog from "@/lib/api/hooks/app/integrations/useIntegrationCatalog";
 import useIntegrationConnections from "@/lib/api/hooks/app/integrations/useIntegrationConnections";
 
+import ConnectDialog from "../_components/ConnectDialog";
 import { CrmPageContext } from "./context";
 import CrmSettings from "./CrmSettings";
 import Hero from "./Hero";
@@ -22,8 +24,10 @@ export default function CrmProviderPage({ provider }: { provider: ExternalCrm })
     const settings = useCrmSettings();
     const connections = useIntegrationConnections();
     const catalog = useIntegrationCatalog();
+    const [connectOpen, setConnectOpen] = useState(false);
 
     const mine = (connections.data?.connections ?? []).filter((c) => c.provider === provider);
+    const entry = catalog.data?.catalog.find((e) => e.provider === provider);
     const s = settings.data;
 
     let body: ReactNode;
@@ -46,19 +50,41 @@ export default function CrmProviderPage({ provider }: { provider: ExternalCrm })
             <CrmSettings
                 settings={s}
                 connection={mine.find((c) => c.id === s.connection_id)}
-                entry={catalog.data?.catalog.find((e) => e.provider === provider)}
+                entry={entry}
             />
         );
     } else if (mine.length > 0 || s.provider === provider) {
         // Keyed by provider so a page switch never reuses the other's draft.
         body = <SetupWizard key={provider} settings={s} connections={mine} />;
     } else {
-        body = <Hero />;
+        body = <Hero onConnect={() => setConnectOpen(true)} />;
     }
 
     return (
         <CrmPageContext.Provider value={crm}>
-            <Page>{body}</Page>
+            <Page>
+                {body}
+                <AnimatePresence>
+                    {connectOpen && entry && (
+                        <ConnectDialog
+                            key={entry.provider}
+                            entry={entry}
+                            existing={mine}
+                            onClose={() => setConnectOpen(false)}
+                            onConnected={() => {
+                                setConnectOpen(false);
+                                void connections.refetch();
+                                void settings.refetch();
+                            }}
+                            onSetup={() => {
+                                setConnectOpen(false);
+                                void connections.refetch();
+                                void settings.refetch();
+                            }}
+                        />
+                    )}
+                </AnimatePresence>
+            </Page>
         </CrmPageContext.Provider>
     );
 }

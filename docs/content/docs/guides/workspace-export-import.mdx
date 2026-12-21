@@ -256,7 +256,7 @@ Some things belong to an instance rather than to a workspace, so they are not ap
 | Send plan snapshots | A campaign's precomputed "today's sending plan" is worked out from the campaign, its leads, its mailboxes and the instance's own limits, which all travel. The destination works it out again in the background, so a plan for today is current where the campaign now lives rather than a copy of what the source instance expected |
 | HubSpot sync queue and pull checkpoints | Writes queued for [HubSpot](./hubspot.mdx) and the record of how far each pull had read belong to the instance doing the work. The destination logs its own activity from the move onward and starts its own pull, which reads HubSpot afresh |
 | Twenty operation ledger and pull checkpoints | Ambiguous Twenty writes, leases, opaque cursors and retry progress belong to the source instance. The destination starts a fresh verified pull and requires unresolved provider outcomes to be settled before the move |
-| Twenty field baselines | Confirmed values for the supported People field bindings travel with the workspace so the destination can detect one-sided edits and surface two-sided conflicts instead of overwriting either side |
+| Twenty field baselines | Confirmed values for the supported People field bindings travel with the workspace alongside the field bindings |
 
 An import runs as one transaction. If anything fails, nothing lands and the workspace is untouched.
 

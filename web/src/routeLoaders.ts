@@ -99,6 +99,7 @@ import { apiKeyAnalyticsQuery } from "./lib/api/hooks/app/api-keys/useAPIKeyAnal
 import { automationsQuery } from "./lib/api/hooks/app/automations/useAutomations";
 import { automationQuery } from "./lib/api/hooks/app/automations/useAutomation";
 import { integrationConnectionsQuery } from "./lib/api/hooks/app/integrations/useIntegrationConnections";
+import { crmSettingsQuery } from "./lib/api/hooks/app/crm/provider/useCrmSettings";
 import { graphKitConnectionQuery } from "./lib/api/hooks/app/social/useGraphKitConnection";
 import { integrationCatalogQuery } from "./lib/api/hooks/app/integrations/useIntegrationCatalog";
 import { auditLogsQuery } from "./lib/api/hooks/app/audit/useAuditLogs";
@@ -382,6 +383,12 @@ export const integrationsLoader = pageLoader((qc) => {
         qc.prefetchQuery(graphKitConnectionQuery(orgId)),
     ];
 });
+
+export const crmProviderLoader = pageLoader((qc) => [
+    qc.prefetchQuery(crmSettingsQuery),
+    qc.prefetchQuery(integrationConnectionsQuery),
+    qc.prefetchQuery(integrationCatalogQuery),
+]);
 
 export const automationsLoader = pageLoader((qc) => [
     qc.prefetchQuery(automationsQuery),

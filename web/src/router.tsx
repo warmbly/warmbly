@@ -419,9 +419,9 @@ const integrationsRoute = createRoute({
 });
 const integrationsIndex = createRoute({ getParentRoute: () => integrationsRoute, path: "/" });
 const integrationsSplat = createRoute({ getParentRoute: () => integrationsRoute, path: "$" });
-const twentyRoute = dash(appRoute, "integrations/twenty", dashboardPages.twenty, "Twenty");
-const hubspotRoute = dash(appRoute, "integrations/hubspot", dashboardPages.hubspot, "HubSpot");
-const pipedriveRoute = dash(appRoute, "integrations/pipedrive", dashboardPages.pipedrive, "Pipedrive");
+const twentyRoute = dash(appRoute, "integrations/twenty", dashboardPages.twenty, "Twenty", loaders.crmProviderLoader);
+const hubspotRoute = dash(appRoute, "integrations/hubspot", dashboardPages.hubspot, "HubSpot", loaders.crmProviderLoader);
+const pipedriveRoute = dash(appRoute, "integrations/pipedrive", dashboardPages.pipedrive, "Pipedrive", loaders.crmProviderLoader);
 const salesforceRoute = dash(appRoute, "integrations/salesforce/$id", dashboardPages.salesforce, "Salesforce");
 const companyEnrichRoute = dash(appRoute, "integrations/companyenrich/$id", dashboardPages.companyenrich, "CompanyEnrich", loaders.companyEnrichLoader);
 const apolloRoute = dash(appRoute, "integrations/apollo/$id", dashboardPages.apollo, "Apollo", loaders.apolloLoader);
