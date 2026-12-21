@@ -232,10 +232,22 @@ func (s *service) CreateSession(ctx context.Context, orgID, userID uuid.UUID, pa
 }
 
 func (s *service) ListSessions(ctx context.Context, orgID, userID uuid.UUID, limit int, beforeCreatedAt time.Time, beforeID uuid.UUID) ([]models.AgentSession, error) {
+	var sessions []models.AgentSession
+	var err error
 	if s.sharedHistory(ctx, orgID) {
-		return s.repo.ListSessionsOrg(ctx, orgID, limit, beforeCreatedAt, beforeID)
+		sessions, err = s.repo.ListSessionsOrg(ctx, orgID, limit, beforeCreatedAt, beforeID)
+	} else {
+		sessions, err = s.repo.ListSessions(ctx, orgID, userID, limit, beforeCreatedAt, beforeID)
 	}
-	return s.repo.ListSessions(ctx, orgID, userID, limit, beforeCreatedAt, beforeID)
+	// A quoted inbox message is read only through the transcript, which checks the reader's unibox access.
+	for i := range sessions {
+		if p := sessions[i].Context.Pending; p != nil && p.Preview != nil {
+			pv := *p.Preview
+			pv.Quoted, pv.QuotedHTML = "", ""
+			p.Preview = &pv
+		}
+	}
+	return sessions, err
 }
 
 func (s *service) GetSession(ctx context.Context, orgID, userID, sessionID uuid.UUID) (*models.AgentSession, error) {
@@ -307,6 +319,12 @@ func (s *service) Transcript(ctx context.Context, inv aitools.Invocation, sessio
 			p.Arguments, p.ArgumentsTruncated = canonicalArgs(p.Args)
 		}
 		p.AlwaysAllowOffered = s.alwaysAllowOffered(inv, p.ToolName, p.Risk)
+		// A quoted inbox message is shown only to a reader who can open it in the unibox now, its owner included.
+		if p.Preview != nil && !canReadUnibox(inv) {
+			pv := *p.Preview
+			pv.Quoted, pv.QuotedHTML = "", ""
+			p.Preview = &pv
+		}
 		pending = &p
 	}
 	return hydrateTranscript(msgs), pending, nil
@@ -1071,4 +1089,12 @@ func summarize(tool, result string) string {
 		}
 	}
 	return truncateRunesTitle(result, 120)
+}
+
+// canReadUnibox reports whether the caller may read inbox messages.
+func canReadUnibox(inv aitools.Invocation) bool {
+	if inv.IsAPIKey {
+		return models.HasAPIPermission(inv.APIPerms, models.APIPermReadUnibox) && (!inv.ActsForMember || inv.OrgPerms.HasPermission(models.PermAccessUnibox))
+	}
+	return inv.OrgPerms.HasPermission(models.PermAccessUnibox)
 }

@@ -117,6 +117,8 @@ type StuckDispatch struct {
 // handle and is what makes the follow-up land in the same thread in the
 // SENDER's mailbox (Gmail, empty elsewhere).
 type ThreadParent struct {
+	// TaskID is the parent send's task, which finds its synced Sent copy for the follow-up's quote.
+	TaskID    uuid.UUID
 	MessageID string
 	ThreadID  string
 	// SenderID is the mailbox that sent the parent. A provider thread handle
@@ -860,7 +862,7 @@ const threadParentScan = 50
 // recorded it, and walked from the steps only for sends from before they did.
 func (r *campaignProgressRepository) ThreadParentForLead(ctx context.Context, campaignID, contactID uuid.UUID) (*ThreadParent, error) {
 	rows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT t.message_id, t.thread_id, t.email_account_id, ct.subject,
+		SELECT t.id, t.message_id, t.thread_id, t.email_account_id, ct.subject,
 		       s.id IS NOT NULL, COALESCE(s.subject, ''), COALESCE(s.thread_reply, true)
 		FROM campaign_tasks ct
 		JOIN tasks t ON t.id = ct.task_id
@@ -884,14 +886,14 @@ func (r *campaignProgressRepository) ThreadParentForLead(ctx context.Context, ca
 		var (
 			messageID, threadID, stepSubject string
 			sentSubject                      *string
-			senderID                         uuid.UUID
+			taskID, senderID                 uuid.UUID
 			stepKnown, threadReply           bool
 		)
-		if err := rows.Scan(&messageID, &threadID, &senderID, &sentSubject, &stepKnown, &stepSubject, &threadReply); err != nil {
+		if err := rows.Scan(&taskID, &messageID, &threadID, &senderID, &sentSubject, &stepKnown, &stepSubject, &threadReply); err != nil {
 			return nil, err
 		}
 		if parent == nil {
-			parent = &ThreadParent{MessageID: messageID, ThreadID: threadID, SenderID: senderID}
+			parent = &ThreadParent{TaskID: taskID, MessageID: messageID, ThreadID: threadID, SenderID: senderID}
 		}
 		// The conversation is every send back to the step that opened it.
 		if !chainDone {

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import { promisify } from "node:util";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,6 +13,11 @@ import { configuredSources, dashboardCspPlugin, inlineHashes, noncePlaceholder, 
 import { dashboardCsp, mailPreviewCsp } from "../securityHeaders";
 
 const directory = process.cwd();
+
+// Vite names an emitted page relative to the real path of its root, so a root behind a symlink (macOS tmpdir) fails the build.
+function realTemporaryDirectory(prefix: string): string {
+    return realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+}
 
 describe("dashboard CSP", () => {
     it("allows configured images but not arbitrary remote hosts on dashboard routes", () => {
@@ -41,7 +46,7 @@ describe("dashboard CSP", () => {
     });
 
     it("serves final Vite HTML with a matching fresh nonce for concurrent requests", async () => {
-        const temporary = mkdtempSync(path.join(tmpdir(), "warmbly-csp-dev-"));
+        const temporary = realTemporaryDirectory("warmbly-csp-dev-");
         const server = await createServer({ root: temporary, configFile: false, html: { cspNonce: noncePlaceholder }, plugins: [dashboardCspPlugin({})], server: { host: "127.0.0.1", port: 0 }, logLevel: "silent" });
         try {
             writeFileSync(path.join(temporary, "index.html"), '<html><head><script>window.theme="dark";</script><style>body { margin: 0; }</style></head><body></body></html>');
@@ -68,7 +73,7 @@ describe("dashboard CSP", () => {
     });
 
     it("generates hashes from Vite's final HTML asset", async () => {
-        const temporary = mkdtempSync(path.join(tmpdir(), "warmbly-csp-build-"));
+        const temporary = realTemporaryDirectory("warmbly-csp-build-");
         try {
             writeFileSync(path.join(temporary, "index.html"), '<html><head><script>window.theme="dark";</script><style>body { margin: 0; }</style></head><body></body></html>');
             await build({ root: temporary, configFile: false, plugins: [dashboardCspPlugin({ VITE_API_URL: "https://built-api.test" })], logLevel: "silent" });
@@ -127,7 +132,7 @@ describe("dashboard CSP", () => {
     });
 
     it("renders the same hashes and origins into Pages and nginx deployment output", () => {
-        const temporary = mkdtempSync(path.join(tmpdir(), "warmbly-csp-"));
+        const temporary = realTemporaryDirectory("warmbly-csp-");
         try {
             const html = readFileSync(path.join(directory, "index.html"), "utf8");
             const scripts = inlineHashes(html, "script");
@@ -158,7 +163,7 @@ describe("dashboard CSP", () => {
     });
 
     it("discovers legacy realtime configuration before rendering static CSP and retries backend readiness", async () => {
-        const temporary = mkdtempSync(path.join(tmpdir(), "warmbly-csp-discovery-"));
+        const temporary = realTemporaryDirectory("warmbly-csp-discovery-");
         let requests = 0;
         let payload = JSON.stringify({ websocket_url: "wss://ws.selfhost.test/socket/websocket?token=never-in-csp" });
         let status = 200;

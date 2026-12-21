@@ -27,8 +27,8 @@ func (c *callLog) MoveToFolder(_ context.Context, src, dst string, uid uint32) (
 	return true, nil
 }
 
-func (c *callLog) RemoveFromSpam(_ context.Context, src, inbox string, uid uint32) error {
-	c.calls = append(c.calls, fmt.Sprintf("rescue %s>%s %d", src, inbox, uid))
+func (c *callLog) RemoveFromSpam(_ context.Context, src, inbox string, uid, uidValidity uint32) error {
+	c.calls = append(c.calls, fmt.Sprintf("rescue %s>%s %d generation %d", src, inbox, uid, uidValidity))
 	return nil
 }
 
@@ -68,7 +68,7 @@ func TestImapWarmupMarksNotJunkBeforeLeavingJunk(t *testing.T) {
 	})
 	t.Run("rescued to the inbox", func(t *testing.T) {
 		got := runImap(t, "Junk", models.WarmupPlacementInbox, models.WarmupActionRescueFromSpam)
-		want := []string{"not_junk Junk 41", "rescue Junk>INBOX 41"}
+		want := []string{"rescue Junk>INBOX 41 generation 2"}
 		if !slices.Equal(got, want) {
 			t.Errorf("calls = %v, want %v", got, want)
 		}

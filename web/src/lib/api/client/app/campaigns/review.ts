@@ -21,6 +21,7 @@ export async function getCampaignReviewLeads(
     filter: ReviewLeadsFilter,
     cursor: string | null,
     limit = 50,
+    signal?: AbortSignal,
 ): Promise<ReviewLeadsPage> {
     const params = new URLSearchParams({ status: filter.status, limit: String(limit) });
     if (filter.missing) params.set("missing", filter.missing);
@@ -30,6 +31,7 @@ export async function getCampaignReviewLeads(
         method: "GET",
         url: `/campaigns/${campaignId}/review/leads?${params.toString()}`,
         authorization: true,
+        signal,
     });
 }
 

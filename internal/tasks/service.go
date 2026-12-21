@@ -96,6 +96,8 @@ type TasksService interface {
 	// SetCloudLink wires the self-hosted side of the warmup pool link: a
 	// mailbox the cloud warms gets no local warmup chain.
 	SetCloudLink(r CloudLinkReader)
+	// SetSentCopies wires the synced Sent copies a threaded follow-up quotes; nil sends follow-ups unquoted.
+	SetSentCopies(r SentCopyReader)
 
 	// SetFormLinks wires the minter that resolves {{form_link:...}} markers
 	// into per-recipient form URLs. Nil-safe: markers drop with a warning.
@@ -104,6 +106,11 @@ type TasksService interface {
 	// task fails cleanly.
 	SetPlacement(repo repository.PlacementRepository)
 	HandlePlacementTask(task *proto.ProcessTask) *errx.Error
+}
+
+// SentCopyReader reads a campaign send's synced Sent copy with its whole body, nil when there is none.
+type SentCopyReader interface {
+	CampaignSentCopy(ctx context.Context, orgID, contactID, taskID uuid.UUID) (*models.ForwardedMessage, error)
 }
 
 // CloudLinkReader reports whether Warmbly Cloud warms a mailbox.
@@ -190,6 +197,8 @@ type tasksService struct {
 	domainAuth DomainAuthPolicy
 	// cloudLink is nil on instances that are not linked to Warmbly Cloud.
 	cloudLink CloudLinkReader
+	// sentCopies is what a threaded follow-up quotes; nil sends it unquoted.
+	sentCopies SentCopyReader
 
 	// unsubLinks builds the per-recipient unsubscribe addresses. Nil or
 	// disabled means no link can be minted: the List-Unsubscribe header is
@@ -308,6 +317,10 @@ func (s *tasksService) SetFormLinks(m FormLinkMinter) {
 
 func (s *tasksService) SetCloudLink(r CloudLinkReader) {
 	s.cloudLink = r
+}
+
+func (s *tasksService) SetSentCopies(r SentCopyReader) {
+	s.sentCopies = r
 }
 
 // domainAuthBlocked reports whether this mailbox may not send because its

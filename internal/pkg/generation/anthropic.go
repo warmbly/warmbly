@@ -110,9 +110,12 @@ func NewAnthropicClient(cfg ProviderConfig) *AnthropicClient {
 		apiKey:     cfg.AnthropicAPIKey,
 		modelTrial: firstNonEmpty(cfg.AnthropicModelTrial, ModelWritingFree),
 		modelPaid:  firstNonEmpty(cfg.AnthropicModelPaid, ModelWritingPaid),
-		http:       &http.Client{Timeout: 60 * time.Second},
+		http:       &http.Client{Timeout: 60 * time.Second, CheckRedirect: stayOnAnthropic},
 	}
 }
+
+// stayOnAnthropic returns a redirect as the answer, so the API key is only ever sent to the Anthropic API.
+func stayOnAnthropic(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 type anthropicMessage struct {
 	Role    string `json:"role"`

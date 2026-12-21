@@ -283,24 +283,25 @@ func (s *tasksService) trackedSignature(ctx context.Context, taskID uuid.UUID, e
 }
 
 // userEmailBodies assembles what a unibox send puts on the wire: the body, the
-// mailbox signature when it syncs, then the message a forward carries.
+// mailbox signature when it syncs, then the message a forward carries or a reply quotes.
 func userEmailBodies(emailTask *repository.EmailTask, account *models.Email) (bodyHTML, bodyPlain string) {
 	bodyHTML = emailTask.BodyHTML
 	bodyPlain = emailTask.BodyPlain
-	forwarding := emailTask.ForwardedHTML != "" || emailTask.ForwardedPlain != ""
+	carries := emailTask.ForwardedHTML != "" || emailTask.ForwardedPlain != "" || emailTask.QuotedHTML != "" || emailTask.QuotedPlain != ""
 
 	if account.SignatureSync {
-		// A forward is signed even with no note, above the message it carries.
-		if bodyHTML != "" || forwarding {
+		// A forward or quoted reply is signed even with no note, above the message it carries.
+		if bodyHTML != "" || carries {
 			bodyHTML = AddSignature(bodyHTML, account.SignatureHTML, true)
 		}
 		if bodyPlain != "" {
 			bodyPlain = AddSignature(bodyPlain, account.SignaturePlain, false)
-		} else if forwarding {
+		} else if carries {
 			bodyPlain = strings.TrimLeft(AddSignature("", account.SignaturePlain, false), "\n")
 		}
 	}
 	bodyHTML, bodyPlain = AppendForwarded(bodyHTML, bodyPlain, emailTask.ForwardedHTML, emailTask.ForwardedPlain)
+	bodyHTML, bodyPlain = AppendForwarded(bodyHTML, bodyPlain, emailTask.QuotedHTML, emailTask.QuotedPlain)
 
 	// Signature included, so a stylesheet in either half lands on the elements
 	// it matches. A no-op for a body with no <style>.

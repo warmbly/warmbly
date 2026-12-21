@@ -1,4 +1,4 @@
-export type ReplyMode = "reply" | "forward";
+export type ReplyMode = "reply" | "reply_all" | "forward";
 
 export interface ReplySeed {
     to: string[];
@@ -10,6 +10,10 @@ export interface ReplySeed {
     body_html?: string;
     /** The sending mailbox when the draft chose one; absent means the thread's own. */
     email_account_id?: string;
+    /** Set only when the reply leaves out the quoted message. */
+    quote_off?: true;
+    /** Set while To and Cc are still the guess made before the message's envelope loaded. */
+    recipients_unresolved?: true;
 }
 
 export function replyDraftKey(userId: string, orgId: string, threadId: string, messageId: string, mode: ReplyMode): string {
@@ -36,6 +40,8 @@ export function loadReplyDraft(key: string): ReplySeed | null {
             ...(typeof d.email_account_id === "string" && d.email_account_id
                 ? { email_account_id: d.email_account_id }
                 : {}),
+            ...(d.quote_off === true ? { quote_off: true as const } : {}),
+            ...(d.recipients_unresolved === true ? { recipients_unresolved: true as const } : {}),
         };
     } catch {
         return null;

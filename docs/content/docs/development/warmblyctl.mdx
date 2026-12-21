@@ -707,7 +707,7 @@ docker compose -p warmbly exec backend warmblyctl partner key --partner graphkit
 Everything in this section talks to the public REST API with an API key, so it runs from anywhere: your laptop, a CI job, an agent's sandbox. It needs no database access and works against the hosted service and self-hosted instances alike.
 
 ```bash
-export WARMBLY_API_KEY=wmbly_...                       # Settings > API keys
+export WARMBLY_API_KEY=wmbly_...                       # Resources > API Keys
 export WARMBLY_API_URL=https://api.your-instance.com  # omit for the hosted service
 
 warmblyctl me                 # who the key is, and its scopes

@@ -236,8 +236,8 @@ export const placementBatchSendersQuery = (id: string, opts: PlacementBatchSende
         string | null
     >({
         queryKey: [...PLACEMENT_KEY, "batch", id, "senders", opts.sort, opts.status, opts.q, limit],
-        queryFn: ({ pageParam }) =>
-            listPlacementBatchSenders(id, { cursor: pageParam, limit, sort: opts.sort, status: opts.status, q: opts.q }),
+        queryFn: ({ pageParam, signal }) =>
+            listPlacementBatchSenders(id, { cursor: pageParam, limit, sort: opts.sort, status: opts.status, q: opts.q }, signal),
         initialPageParam: null,
         getNextPageParam: (last) => (last.pagination.has_more ? last.pagination.next_cursor : undefined),
     });
