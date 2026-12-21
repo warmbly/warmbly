@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -25,6 +26,9 @@ func (s *Service) Settings(ctx context.Context, orgID uuid.UUID) (*models.CRMSet
 		return out, nil
 	}
 	out.Provider, out.ConnectionID, out.Config, out.SetupCompletedAt, out.UpdatedAt = row.Provider, row.ConnectionID, row.Config, row.SetupCompletedAt, row.UpdatedAt
+	if out.Provider == models.CRMProviderNative && !out.Config.BelongsTo(provider) {
+		out.Config = models.DefaultCRMProviderConfigFor(provider)
+	}
 	if target, targetErr := s.d.Repo.GetTwentyTarget(ctx, orgID); targetErr == nil {
 		out.TwentyTarget = target
 	}
@@ -60,6 +64,8 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 		}
 		row.Config = *upd.Config
 		row.Config.For = provider
+	} else if !row.Config.BelongsTo(provider) {
+		row.Config = models.DefaultCRMProviderConfigFor(provider)
 	}
 	if upd.Provider != nil {
 		switch *upd.Provider {
@@ -131,6 +137,9 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 		}
 		s.Forget(orgID)
 		s.EnsureWebhooks(ctx, orgID, *row.ConnectionID, client)
+		if !wasTwenty && s.puller != nil {
+			go s.initialPull(orgID)
+		}
 	} else {
 		target, terr := s.d.Repo.GetTwentyTarget(ctx, orgID)
 		if terr != nil {
@@ -148,6 +157,24 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 	return s.Settings(ctx, orgID)
 }
 
+func (s *Service) initialPull(orgID uuid.UUID) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error().Interface("panic", r).Str("org_id", orgID.String()).Msg("twenty: initial pull panicked")
+		}
+	}()
+	key := "pull:" + orgID.String()
+	if !s.claim(ctx, key, 10*time.Minute) {
+		return
+	}
+	defer s.release(context.Background(), key)
+	if err := s.puller.PullOrganization(ctx, orgID); err != nil {
+		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: initial pull failed")
+	}
+}
+
 func sameSettingsTimestamp(a, b *time.Time) bool {
 	if a == nil && b == nil {
 		return true
@@ -159,22 +186,28 @@ func sameSettingsTimestamp(a, b *time.Time) bool {
 }
 
 func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMetadata, *errx.Error) {
-	client, target, xerr := s.selectedClient(ctx, orgID)
+	o, xerr := s.mustResolve(ctx, orgID)
 	if xerr != nil {
 		return nil, xerr
 	}
-	page, err := client.ListMetadata(ctx, 200, "")
+	page, err := o.Client.ListMetadata(ctx, 200, "")
 	if err != nil {
-		if target != nil && target.ConnectionID != nil {
-			markAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
-		}
-		return nil, userError(err)
+		return nil, userErrorWithAuth(ctx, s.d.Connections, o.Target.ConnectionID, err)
 	}
-	workspaceID, parseErr := uuid.Parse(target.WorkspaceID)
+	workspaceID, parseErr := uuid.Parse(o.Target.WorkspaceID)
 	if parseErr != nil || workspaceID == uuid.Nil {
 		return nil, errTargetUnavailable
 	}
 	out := &models.CRMMetadata{LifecycleStages: []models.CRMOption{}, LeadStatuses: []models.CRMOption{}, TaskTypes: []models.CRMOption{}, Properties: []models.CRMProperty{}, Pipelines: []models.CRMOption{}}
+	if s.d.CRM != nil {
+		if pipes, perr := s.d.CRM.ListPipelines(ctx, orgID); perr == nil {
+			for _, p := range pipes {
+				out.Pipelines = append(out.Pipelines, models.CRMOption{Value: p.ID.String(), Label: p.Name})
+			}
+		}
+	}
+	lifecycleField := strings.TrimSpace(o.Config.FieldMap["lifecycle_stage"])
+	leadStatusField := strings.TrimSpace(o.Config.FieldMap["lead_status"])
 	for _, object := range page.Data {
 		if object.WorkspaceID != workspaceID {
 			return nil, errTargetUnavailable
@@ -184,9 +217,36 @@ func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMet
 				continue
 			}
 			out.Properties = append(out.Properties, models.CRMProperty{Name: field.Name, Label: field.LabelOrName(), Type: strings.ToLower(field.Type), GroupName: object.LabelSingular, ReadOnly: field.IsUIReadOnly})
+			if strings.EqualFold(object.NameSingular, kindPerson) && len(field.Options) > 0 {
+				if lifecycleField != "" && field.Name == lifecycleField {
+					out.LifecycleStages = metadataFieldOptions(field.Options)
+				}
+				if leadStatusField != "" && field.Name == leadStatusField {
+					out.LeadStatuses = metadataFieldOptions(field.Options)
+				}
+			}
 		}
 	}
 	return out, nil
+}
+
+func metadataFieldOptions(opts []MetadataOption) []models.CRMOption {
+	out := make([]models.CRMOption, 0, len(opts))
+	for _, opt := range opts {
+		if opt.IsActive != nil && !*opt.IsActive {
+			continue
+		}
+		val := strings.TrimSpace(opt.Value)
+		if val == "" {
+			continue
+		}
+		lbl := strings.TrimSpace(opt.Label)
+		if lbl == "" {
+			lbl = val
+		}
+		out = append(out, models.CRMOption{Value: val, Label: lbl})
+	}
+	return out
 }
 
 func (s *Service) Owners(ctx context.Context, orgID uuid.UUID) ([]models.CRMOwner, *errx.Error) {
@@ -199,13 +259,15 @@ func (s *Service) Owners(ctx context.Context, orgID uuid.UUID) ([]models.CRMOwne
 	for i := 0; i < 20; i++ {
 		page, err := client.ListWorkspaceMembers(ctx, 200, after)
 		if err != nil {
-			if target != nil && target.ConnectionID != nil {
-				markAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
-			}
-			return nil, userError(err)
+			return nil, userErrorWithAuth(ctx, s.d.Connections, target.ConnectionID, err)
 		}
 		for _, member := range page.Data.WorkspaceMembers {
-			owners = append(owners, models.CRMOwner{ExternalID: member.ID.String(), Email: strings.ToLower(strings.TrimSpace(member.UserEmail))})
+			owners = append(owners, models.CRMOwner{
+				ExternalID: member.ID.String(),
+				Email:      strings.ToLower(strings.TrimSpace(member.UserEmail)),
+				FirstName:  strings.TrimSpace(member.Name.FirstName),
+				LastName:   strings.TrimSpace(member.Name.LastName),
+			})
 		}
 		if !page.PageInfo.HasNextPage {
 			break
@@ -236,8 +298,8 @@ func (s *Service) MapOwner(ctx context.Context, orgID uuid.UUID, externalID stri
 }
 
 func (s *Service) SyncHealth(ctx context.Context, orgID uuid.UUID) (*models.CRMSyncHealth, *errx.Error) {
-	if !s.Active(ctx, orgID) {
-		return nil, errTargetUnavailable
+	if _, _, xerr := s.selectedClient(ctx, orgID); xerr != nil {
+		return nil, xerr
 	}
 	health, err := s.d.Repo.SyncHealth(ctx, orgID, provider)
 	if err != nil {
@@ -263,12 +325,17 @@ func (s *Service) DiscardFailed(ctx context.Context, orgID uuid.UUID, ids []uuid
 }
 
 func (s *Service) SyncNow(ctx context.Context, orgID uuid.UUID) *errx.Error {
-	if !s.Active(ctx, orgID) {
-		return errTargetUnavailable
+	if _, _, xerr := s.selectedClient(ctx, orgID); xerr != nil {
+		return xerr
 	}
 	if s.puller == nil {
 		return errx.NewWithIdentifier(errx.Conflict, "crm_sync_scheduled", "Twenty sync runs automatically on the self-hosted consumer.")
 	}
+	key := "pull:" + orgID.String()
+	if !s.claim(ctx, key, 4*time.Minute) {
+		return errx.NewWithIdentifier(errx.TooManyRequests, "crm_sync_running", "A sync just started. It finishes in a minute or two.")
+	}
+	defer s.release(context.Background(), key)
 	if err := s.puller.PullOrganization(ctx, orgID); err != nil {
 		return userError(err)
 	}

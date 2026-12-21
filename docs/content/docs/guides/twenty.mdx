@@ -45,7 +45,7 @@ Connection verification covers authenticated self-host reads for People, metadat
 
 ## Data and activity ownership
 
-The connection stores the origin and encrypted key. The organization-owned target pin, explicit field bindings, People mirror links, and confirmed field baselines travel with workspace data. Pull cursors, leases, ambiguous operation ledgers and provider retry state are instance-local and are not exported.
+The connection stores the origin and encrypted key. The organization-owned target pin, CRM settings (including `field_map` field mappings), relation edge links, and People mirror links travel with workspace data. Pull cursors, leases, ambiguous operation ledgers and provider retry state are instance-local and are not exported.
 
 Warmbly does not turn sends, replies, opens, clicks, bounces, unsubscribes, bookings, email activities, calendar events or timeline entries into synthetic Twenty Notes. Twenty's native email and calendar integrations own those records.
 

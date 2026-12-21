@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -46,6 +47,9 @@ func (r *pullCRMRepo) UpsertLink(context.Context, *models.CRMExternalLink) error
 }
 func (r *pullCRMRepo) GetContactRecord(context.Context, uuid.UUID, uuid.UUID, models.CRMProvider) (*models.CRMContactRecord, error) {
 	return nil, nil
+}
+func (r *pullCRMRepo) GetContactRecordsByIDsTx(context.Context, pgx.Tx, uuid.UUID, models.CRMProvider, []uuid.UUID) (map[uuid.UUID]*models.CRMContactRecord, error) {
+	return map[uuid.UUID]*models.CRMContactRecord{}, nil
 }
 func (r *pullCRMRepo) UpdateContactFields(context.Context, uuid.UUID, uuid.UUID, map[string]string, map[string]string) error {
 	return nil

@@ -116,8 +116,14 @@ func (s *Service) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 		}
 	}
 	var roleID *uuid.UUID
-	if roles, rerr := client.ListRoleIDs(ctx); rerr == nil && len(roles) > 0 {
-		id := roles[0]
+	if roles, rerr := client.ListRoles(ctx); rerr == nil && len(roles) > 0 {
+		id := roles[0].ID
+		for _, r := range roles {
+			if strings.EqualFold(strings.TrimSpace(r.Label), "Admin") {
+				id = r.ID
+				break
+			}
+		}
 		roleID = &id
 	}
 	if _, err := client.CreateWebhook(ctx, WebhookCreate{
@@ -184,7 +190,9 @@ func (s *Service) VerifyWebhook(connID uuid.UUID, tsHeader, sigHeader, nonceHead
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(strings.TrimSpace(tsHeader) + ":" + string(rawBody)))
 	expected := hex.EncodeToString(mac.Sum(nil))
-	if !hmac.Equal([]byte(strings.ToLower(strings.TrimSpace(sigHeader))), []byte(expected)) {
+	sig := strings.ToLower(strings.TrimSpace(sigHeader))
+	sig = strings.TrimPrefix(sig, "sha256=")
+	if !hmac.Equal([]byte(sig), []byte(expected)) {
 		return false
 	}
 	nonce := strings.TrimSpace(nonceHeader)
@@ -239,11 +247,15 @@ func (s *Service) HandleWebhook(ctx context.Context, connID uuid.UUID, body []by
 	if objectType == "" || ev.Record.ID == "" {
 		return true, nil
 	}
+	dedupePrefix := "twenty:refresh:"
+	if strings.HasSuffix(ev.EventName, ".deleted") {
+		dedupePrefix = "twenty:delete:"
+	}
 	if err := s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
 		Provider:       provider,
 		Kind:           models.CRMJobRefreshObject,
-		DedupeKey:      "twenty:refresh:" + objectType + ":" + ev.Record.ID,
+		DedupeKey:      dedupePrefix + objectType + ":" + ev.Record.ID,
 		Subject:        objectType + " " + ev.Record.ID,
 		Payload:        map[string]any{"object_type": objectType, "external_id": ev.Record.ID, "event": ev.EventName},
 	}); err != nil {

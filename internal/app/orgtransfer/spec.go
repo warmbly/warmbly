@@ -777,12 +777,12 @@ var Tables = []Table{
 	{
 		Name: "twenty_field_bindings", Group: models.OrgDataGroupAutomations,
 		Scope: scopeOrg,
-		Note:  "Explicit Twenty schema mappings travel with the CRM settings and are revalidated against the destination workspace schema; provider UUIDs are never trusted without that revalidation.",
+		Note:  "Legacy/dormant Twenty field binding table retained for schema compatibility; active field mappings live in crm_settings.config.field_map.",
 	},
 	{
 		Name: "twenty_field_baselines", Group: models.OrgDataGroupAutomations,
 		Scope: scopeOrg,
-		Note:  "Confirmed Twenty field values travel with their bindings so two-sided edits remain conflict-aware after an organization transfer.",
+		Note:  "Legacy/dormant Twenty field baseline table retained for schema compatibility alongside twenty_field_bindings.",
 	},
 	{
 		Name: "twenty_relation_links", Group: models.OrgDataGroupAutomations,

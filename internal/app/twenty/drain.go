@@ -334,6 +334,12 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
 			return err
 		}
+		if person.DeletedAt != nil {
+			if d.Realtime != nil {
+				d.Realtime.PublishCRMSynced(ctx, orgID, []string{kindContact}, "")
+			}
+			return nil
+		}
 		if settings, serr := d.Repo.GetSettings(ctx, orgID); serr == nil && settings != nil {
 			for _, rec := range set.Contacts {
 				if uerr := syncMappedContactFields(ctx, nil, d.Repo, settings, orgID, rec.ContactID, person); uerr != nil {
@@ -381,7 +387,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 				return serr
 			}
 			if sid == uuid.Nil {
-				return errors.New("twenty default stage mirror returned nil id")
+				return errors.New("Twenty default stage mirror returned nil id")
 			}
 			stageMap[st] = sid
 		}
@@ -392,7 +398,7 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 					return serr
 				}
 				if sid == uuid.Nil {
-					return errors.New("twenty custom stage mirror returned nil id")
+					return errors.New("Twenty custom stage mirror returned nil id")
 				}
 				stageMap[opp.Stage] = sid
 			}
@@ -409,6 +415,11 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 			}
 			if created && dl.ContactID != nil {
 				newContacts = append(newContacts, *dl.ContactID)
+			}
+		}
+		for _, delID := range set.DeletedDeals {
+			if derr := d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectDeal, delID); derr != nil {
+				return derr
 			}
 		}
 		if len(newContacts) > 0 && d.Holds != nil {

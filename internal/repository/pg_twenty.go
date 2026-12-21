@@ -42,6 +42,7 @@ type TwentyRepository interface {
 	UpsertTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, link *models.TwentyRelationLink) error
 	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
+	ArchiveStaleTwentyRelationLinksTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, keepEdgeIDs []uuid.UUID) error
 	TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error)
 	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
 }
@@ -456,6 +457,29 @@ func (r *crmProviderRepository) archiveTwentyRelationLink(ctx context.Context, e
 		UPDATE twenty_relation_links SET archived_at = NOW(), updated_at = NOW()
 		WHERE organization_id = $1 AND generation = $2 AND kind = $3 AND edge_remote_id = $4 AND archived_at IS NULL`,
 		orgID, generation, kind, edgeRemoteID)
+	return err
+}
+
+func (r *crmProviderRepository) ArchiveStaleTwentyRelationLinksTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, keepEdgeIDs []uuid.UUID) error {
+	if orgID == uuid.Nil || generation <= 0 || kind == "" {
+		return errors.New("invalid Twenty relation archive scope")
+	}
+	exec := twentyExecer(r.db)
+	if tx != nil {
+		exec = tx
+	}
+	if len(keepEdgeIDs) == 0 {
+		_, err := exec.Exec(ctx, `
+			UPDATE twenty_relation_links SET archived_at = NOW(), updated_at = NOW()
+			WHERE organization_id = $1 AND generation = $2 AND kind = $3 AND archived_at IS NULL`,
+			orgID, generation, kind)
+		return err
+	}
+	_, err := exec.Exec(ctx, `
+		UPDATE twenty_relation_links SET archived_at = NOW(), updated_at = NOW()
+		WHERE organization_id = $1 AND generation = $2 AND kind = $3 AND archived_at IS NULL
+		  AND NOT (edge_remote_id = ANY($4))`,
+		orgID, generation, kind, keepEdgeIDs)
 	return err
 }
 

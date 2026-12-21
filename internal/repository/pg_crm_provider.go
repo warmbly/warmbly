@@ -36,6 +36,7 @@ type CRMProviderRepository interface {
 	DeleteLinkByLocal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, localID uuid.UUID) error
 
 	GetContactRecord(ctx context.Context, orgID, contactID uuid.UUID, provider models.CRMProvider) (*models.CRMContactRecord, error)
+	GetContactRecordsByIDsTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, contactIDs []uuid.UUID) (map[uuid.UUID]*models.CRMContactRecord, error)
 	GetContactRecordByExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) (*models.CRMContactRecord, error)
 	UpsertContactRecord(ctx context.Context, rec *models.CRMContactRecord) error
 	UpsertContactRecordTx(ctx context.Context, tx pgx.Tx, rec *models.CRMContactRecord) error
@@ -92,6 +93,7 @@ type CRMProviderRepository interface {
 	UpsertTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, link *models.TwentyRelationLink) error
 	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
+	ArchiveStaleTwentyRelationLinksTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, keepEdgeIDs []uuid.UUID) error
 	TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error)
 	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
 
@@ -506,6 +508,36 @@ func (r *crmProviderRepository) GetContactRecord(ctx context.Context, orgID, con
 		return nil, nil
 	}
 	return rec, err
+}
+
+func (r *crmProviderRepository) GetContactRecordsByIDsTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, contactIDs []uuid.UUID) (map[uuid.UUID]*models.CRMContactRecord, error) {
+	out := make(map[uuid.UUID]*models.CRMContactRecord, len(contactIDs))
+	if len(contactIDs) == 0 {
+		return out, nil
+	}
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	const query = `SELECT ` + contactRecordCols + ` FROM crm_contact_records
+		WHERE organization_id = $1 AND provider = $2 AND contact_id = ANY($3)`
+	if tx != nil {
+		rows, err = tx.Query(ctx, query, orgID, provider, contactIDs)
+	} else {
+		rows, err = r.db.Query(ctx, query, orgID, provider, contactIDs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		rec, err := scanContactRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[rec.ContactID] = rec
+	}
+	return out, rows.Err()
 }
 
 func (r *crmProviderRepository) GetContactRecordByExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) (*models.CRMContactRecord, error) {

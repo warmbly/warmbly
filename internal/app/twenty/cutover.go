@@ -26,12 +26,25 @@ func (c *CutoverService) Start(ctx context.Context, scope models.TwentySyncScope
 	if c == nil || c.Repo == nil || scope.OrganizationID == uuid.Nil || scope.ConnectionID == uuid.Nil || scope.Generation <= 0 {
 		return nil, errx.New(errx.BadRequest, "incomplete Twenty cutover scope")
 	}
-	if active, err := c.Repo.GetActiveTwentyCutoverRun(ctx, scope.OrganizationID); err == nil && active != nil {
-		return active, nil
-	}
 	settings, err := c.Repo.GetSettings(ctx, scope.OrganizationID)
 	if err != nil {
 		return nil, errx.InternalError()
+	}
+	var currentUpdated *time.Time
+	if settings != nil {
+		u := settings.UpdatedAt
+		currentUpdated = &u
+	}
+	if active, err := c.Repo.GetActiveTwentyCutoverRun(ctx, scope.OrganizationID); err == nil && active != nil {
+		if active.State == models.TwentyCutoverStaging &&
+			(active.ConnectionID != scope.ConnectionID ||
+				active.Generation != scope.Generation ||
+				!sameSettingsTimestamp(currentUpdated, active.StartingSettingsUpdated)) {
+			_, _ = c.Repo.UpdateTwentyCutoverRunState(ctx, scope.OrganizationID, active.ID,
+				models.TwentyCutoverStaging, models.TwentyCutoverCancelled, active.Counts, "superseded by newer cutover start")
+		} else {
+			return active, nil
+		}
 	}
 	startingProvider := models.CRMProviderNative
 	var startingConn *uuid.UUID
@@ -99,7 +112,7 @@ func (c *CutoverService) StagePeoplePage(ctx context.Context, run *models.Twenty
 		if err := c.Repo.UpsertTwentyStageRow(ctx, &models.TwentyCutoverStageRow{
 			OrganizationID:    run.OrganizationID,
 			RunID:             run.ID,
-			ObjectKind:        "person",
+			ObjectKind:        kindPerson,
 			ProviderID:        p.ID,
 			ProviderUpdatedAt: p.UpdatedAt,
 			VersionDigest:     VersionDigest(p),

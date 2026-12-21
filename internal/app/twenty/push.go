@@ -94,21 +94,21 @@ type externalOpProvider struct{ client *Client }
 
 func (p externalOpProvider) Create(ctx context.Context, kind string, input any) (uuid.UUID, error) {
 	switch kind {
-	case "opportunity":
+	case kindOpportunity:
 		in, ok := input.(OpportunityCreate)
 		if !ok {
 			return uuid.Nil, errors.New("invalid opportunity create input")
 		}
 		out, err := p.client.CreateOpportunity(ctx, in)
 		return out.ID, err
-	case "task":
+	case kindTask:
 		in, ok := input.(TaskCreate)
 		if !ok {
 			return uuid.Nil, errors.New("invalid task create input")
 		}
 		out, err := p.client.CreateTask(ctx, in)
 		return out.ID, err
-	case "note":
+	case kindNote:
 		in, ok := input.(NoteCreate)
 		if !ok {
 			return uuid.Nil, errors.New("invalid note create input")
@@ -127,15 +127,15 @@ func (p externalOpProvider) FindByOperation(ctx context.Context, kind string, op
 	var err error
 	var id uuid.UUID
 	switch kind {
-	case "opportunity":
+	case kindOpportunity:
 		var out Opportunity
 		out, err = p.client.GetOpportunity(ctx, opID)
 		id = out.ID
-	case "task":
+	case kindTask:
 		var out Task
 		out, err = p.client.GetTask(ctx, opID)
 		id = out.ID
-	case "note":
+	case kindNote:
 		var out Note
 		out, err = p.client.GetNote(ctx, opID)
 		id = out.ID
@@ -169,7 +169,7 @@ func (e *CRMExternal) resolveStageName(ctx context.Context, orgID, stageID uuid.
 	return link.ExternalID, nil
 }
 
-func (e *CRMExternal) runDurableCreate(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, client *Client, kind, linkType string, localID uuid.UUID, buildInput func(opID uuid.UUID) any) (uuid.UUID, *errx.Error) {
+func (e *CRMExternal) runDurableCreate(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, client *Client, kind, linkType string, localID uuid.UUID, extraMeta map[string]any, buildInput func(opID uuid.UUID) any) (uuid.UUID, *errx.Error) {
 	rev := target.ConfigurationRevision
 	if rev <= 0 {
 		rev = 1
@@ -216,13 +216,17 @@ func (e *CRMExternal) runDurableCreate(ctx context.Context, orgID uuid.UUID, tar
 	default:
 		return uuid.Nil, errSyncPending
 	}
+	meta := map[string]any{"generation": target.Generation}
+	for k, v := range extraMeta {
+		meta[k] = v
+	}
 	if err := e.repo.UpsertLink(ctx, &models.CRMExternalLink{
 		OrganizationID: orgID,
 		Provider:       provider,
 		ObjectType:     linkType,
 		LocalID:        localID,
 		ExternalID:     remoteID.String(),
-		Meta:           map[string]any{"generation": target.Generation},
+		Meta:           meta,
 	}); err != nil {
 		return uuid.Nil, errSyncPending
 	}
@@ -235,9 +239,9 @@ func (e *CRMExternal) enqueueReconcile(ctx context.Context, orgID uuid.UUID, kin
 	}
 	jobKind := models.CRMJobPushDeal
 	switch kind {
-	case "task":
+	case kindTask:
 		jobKind = models.CRMJobPushTask
-	case "note":
+	case kindNote:
 		jobKind = models.CRMJobPushNote
 	}
 	_ = e.repo.EnqueueJob(ctx, &models.CRMSyncJob{
@@ -263,9 +267,11 @@ func (e *CRMExternal) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal 
 	if xerr != nil {
 		return xerr
 	}
+	extraMeta := map[string]any{}
 	var contactPtr *uuid.UUID
 	if deal.ContactID != nil {
-		if link, _ := e.repo.GetLinkByLocal(ctx, orgID, provider, "contact", *deal.ContactID); link != nil {
+		extraMeta["contact_id"] = deal.ContactID.String()
+		if link, _ := e.repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *deal.ContactID); link != nil {
 			if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
 				contactPtr = &pid
 			}
@@ -274,12 +280,13 @@ func (e *CRMExternal) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal 
 	var ownerPtr *uuid.UUID
 	if deal.AssignedTo != nil {
 		if ext, _ := e.repo.OwnerForUser(ctx, orgID, provider, *deal.AssignedTo); ext != "" {
+			extraMeta["owner"] = ext
 			if oid, oerr := uuid.Parse(ext); oerr == nil && oid != uuid.Nil {
 				ownerPtr = &oid
 			}
 		}
 	}
-	_, xerr = e.runDurableCreate(ctx, orgID, target, client, "opportunity", models.CRMObjectDeal, deal.ID, func(opID uuid.UUID) any {
+	_, xerr = e.runDurableCreate(ctx, orgID, target, client, kindOpportunity, models.CRMObjectDeal, deal.ID, extraMeta, func(opID uuid.UUID) any {
 		input := OpportunityCreate{
 			ID:             &opID,
 			Name:           deal.Name,
@@ -287,9 +294,12 @@ func (e *CRMExternal) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal 
 			PointOfContact: contactPtr,
 			OwnerID:        ownerPtr,
 		}
+		if deal.ExpectedCloseDate != nil {
+			input.CloseDate = deal.ExpectedCloseDate.UTC().Format("2006-01-02")
+		}
 		if deal.Value != nil {
 			if micros, merr := MajorToMicros(*deal.Value); merr == nil {
-				code := deal.Currency
+				code := strings.ToUpper(strings.TrimSpace(deal.Currency))
 				if len(code) != 3 {
 					code = "USD"
 				}
@@ -344,6 +354,15 @@ func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal 
 		if upd.ContactID != nil {
 			merged.ContactID = upd.ContactID
 		}
+		if upd.ExpectedCloseDate != nil {
+			merged.ExpectedCloseDate = upd.ExpectedCloseDate
+		}
+		if upd.LostReason != nil {
+			merged.LostReason = upd.LostReason
+		}
+		if upd.Status != nil {
+			merged.Status = models.DealStatus(*upd.Status)
+		}
 		if xerr := e.PushDealCreate(ctx, orgID, &merged); xerr != nil {
 			return nil, xerr
 		}
@@ -363,9 +382,33 @@ func (e *CRMExternal) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal 
 			patch.Stage = &stageName
 		}
 	}
+	if upd.ExpectedCloseDate != nil {
+		cd := upd.ExpectedCloseDate.UTC().Format("2006-01-02")
+		patch.CloseDate = &cd
+	}
+	if upd.AssignedTo != nil {
+		ext, oerr := e.repo.OwnerForUser(ctx, orgID, provider, *upd.AssignedTo)
+		if oerr != nil {
+			return nil, errx.InternalError()
+		}
+		if ext == "" {
+			return nil, errx.NewWithIdentifier(errx.BadRequest, "crm_owner_unmapped",
+				"That member is not a Twenty user yet. Match them to a Twenty member in Integrations > Twenty.")
+		}
+		oid, perr := uuid.Parse(ext)
+		if perr != nil || oid == uuid.Nil {
+			return nil, errx.NewWithIdentifier(errx.BadRequest, "crm_owner_unmapped",
+				"That member is not a Twenty user yet. Match them to a Twenty member in Integrations > Twenty.")
+		}
+		patch.OwnerID = &oid
+	}
 	if upd.Value != nil {
 		if micros, merr := MajorToMicros(*upd.Value); merr == nil {
 			code := deal.Currency
+			if upd.Currency != nil {
+				code = *upd.Currency
+			}
+			code = strings.ToUpper(strings.TrimSpace(code))
 			if len(code) != 3 {
 				code = "USD"
 			}
@@ -406,7 +449,8 @@ func (e *CRMExternal) PushDealDelete(ctx context.Context, orgID, dealID uuid.UUI
 	if err := client.DeleteOpportunity(ctx, extID); err != nil {
 		return e.providerUserError(ctx, target.ConnectionID, err)
 	}
-	e.notify(ctx, orgID, "", "deal")
+	cid := linkMetaString(link, "contact_id")
+	e.notify(ctx, orgID, cid, "deal")
 	return nil
 }
 
@@ -418,15 +462,17 @@ func (e *CRMExternal) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task 
 	if xerr != nil {
 		return xerr
 	}
+	extraMeta := map[string]any{}
 	var assigneePtr *uuid.UUID
 	if task.AssignedTo != nil {
 		if ext, _ := e.repo.OwnerForUser(ctx, orgID, provider, *task.AssignedTo); ext != "" {
+			extraMeta["owner"] = ext
 			if oid, oerr := uuid.Parse(ext); oerr == nil && oid != uuid.Nil {
 				assigneePtr = &oid
 			}
 		}
 	}
-	createdID, xerr := e.runDurableCreate(ctx, orgID, target, client, "task", models.CRMObjectTask, task.ID, func(opID uuid.UUID) any {
+	createdID, xerr := e.runDurableCreate(ctx, orgID, target, client, kindTask, models.CRMObjectTask, task.ID, extraMeta, func(opID uuid.UUID) any {
 		input := TaskCreate{ID: &opID, Title: task.Title, Status: "TODO", AssigneeID: assigneePtr}
 		if task.Description != nil {
 			input.Body = &RichTextV2{Markdown: *task.Description}
@@ -438,22 +484,22 @@ func (e *CRMExternal) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task 
 	})
 	if xerr != nil {
 		if xerr.Identifier == "crm_sync_pending" {
-			e.enqueueReconcile(ctx, orgID, "task", task.ID)
+			e.enqueueReconcile(ctx, orgID, kindTask, task.ID)
 		}
 		return xerr
 	}
 	if task.ContactID != nil {
-		link, lerr := e.repo.GetLinkByLocal(ctx, orgID, provider, "contact", *task.ContactID)
+		link, lerr := e.repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *task.ContactID)
 		if lerr != nil {
-			e.enqueueReconcile(ctx, orgID, "task", task.ID)
+			e.enqueueReconcile(ctx, orgID, kindTask, task.ID)
 			return errSyncPending
 		}
 		if link != nil {
 			if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
-				existing, _ := e.repo.ListTwentyRelationLinks(ctx, orgID, target.Generation, "task_target", createdID)
+				existing, _ := e.repo.ListTwentyRelationLinks(ctx, orgID, target.Generation, kindTaskTarget, createdID)
 				alreadyLinked := false
 				for _, rel := range existing {
-					if rel.TargetKind == "person" && rel.TargetRemoteID == pid {
+					if rel.TargetKind == kindPerson && rel.TargetRemoteID == pid {
 						alreadyLinked = true
 						break
 					}
@@ -461,20 +507,20 @@ func (e *CRMExternal) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task 
 				if !alreadyLinked {
 					edge, eerr := client.CreateTaskTarget(ctx, TaskTarget{TaskID: createdID, TargetPersonID: &pid})
 					if eerr != nil {
-						e.enqueueReconcile(ctx, orgID, "task", task.ID)
+						e.enqueueReconcile(ctx, orgID, kindTask, task.ID)
 						return errSyncPending
 					}
 					if rerr := e.repo.UpsertTwentyRelationLink(ctx, &models.TwentyRelationLink{
 						OrganizationID: orgID,
 						Generation:     target.Generation,
-						Kind:           "task_target",
+						Kind:           kindTaskTarget,
 						ParentRemoteID: createdID,
-						TargetKind:     "person",
+						TargetKind:     kindPerson,
 						TargetRemoteID: pid,
 						EdgeRemoteID:   edge.ID,
 						Owned:          true,
 					}); rerr != nil {
-						e.enqueueReconcile(ctx, orgID, "task", task.ID)
+						e.enqueueReconcile(ctx, orgID, kindTask, task.ID)
 						return errSyncPending
 					}
 				}
@@ -485,7 +531,7 @@ func (e *CRMExternal) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task 
 	if task.ContactID != nil {
 		cid = task.ContactID.String()
 	}
-	e.notify(ctx, orgID, cid, "task")
+	e.notify(ctx, orgID, cid, kindTask)
 	return nil
 }
 
@@ -515,6 +561,12 @@ func (e *CRMExternal) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task 
 		if upd.AssignedTo != nil {
 			merged.AssignedTo = upd.AssignedTo
 		}
+		if upd.Status != nil {
+			merged.Status = models.CRMTaskStatus(*upd.Status)
+		}
+		if upd.Priority != nil {
+			merged.Priority = models.CRMTaskPriority(*upd.Priority)
+		}
 		return e.PushTaskCreate(ctx, orgID, &merged)
 	}
 	extID, perr := uuid.Parse(link.ExternalID)
@@ -535,11 +587,13 @@ func (e *CRMExternal) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task 
 			return errx.InternalError()
 		}
 		if ext == "" {
-			return errx.New(errx.BadRequest, "selected assignee is not mapped to a Twenty member")
+			return errx.NewWithIdentifier(errx.BadRequest, "crm_owner_unmapped",
+				"That member is not a Twenty user yet. Match them to a Twenty member in Integrations > Twenty.")
 		}
 		oid, perr := uuid.Parse(ext)
 		if perr != nil || oid == uuid.Nil {
-			return errx.New(errx.BadRequest, "selected assignee is not mapped to a Twenty member")
+			return errx.NewWithIdentifier(errx.BadRequest, "crm_owner_unmapped",
+				"That member is not a Twenty user yet. Match them to a Twenty member in Integrations > Twenty.")
 		}
 		patch.AssigneeID = &oid
 	}
@@ -567,7 +621,7 @@ func (e *CRMExternal) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task 
 	if task.ContactID != nil {
 		cid = task.ContactID.String()
 	}
-	e.notify(ctx, orgID, cid, "task")
+	e.notify(ctx, orgID, cid, kindTask)
 	return nil
 }
 
@@ -606,7 +660,7 @@ func (e *CRMExternal) PushTasksBulk(ctx context.Context, orgID uuid.UUID, ids []
 			}
 		}
 	}
-	e.notify(ctx, orgID, "", "task")
+	e.notify(ctx, orgID, "", kindTask)
 	return nil
 }
 
@@ -629,7 +683,7 @@ func (e *CRMExternal) PushTasksDelete(ctx context.Context, orgID uuid.UUID, ids 
 			}
 		}
 	}
-	e.notify(ctx, orgID, "", "task")
+	e.notify(ctx, orgID, "", kindTask)
 	return nil
 }
 
@@ -641,26 +695,30 @@ func (e *CRMExternal) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note 
 	if xerr != nil {
 		return xerr
 	}
-	createdID, xerr := e.runDurableCreate(ctx, orgID, target, client, "note", models.CRMObjectNote, note.ID, func(opID uuid.UUID) any {
+	extraMeta := map[string]any{}
+	if note.ContactID != uuid.Nil {
+		extraMeta["contact_id"] = note.ContactID.String()
+	}
+	createdID, xerr := e.runDurableCreate(ctx, orgID, target, client, kindNote, models.CRMObjectNote, note.ID, extraMeta, func(opID uuid.UUID) any {
 		return NoteCreate{ID: &opID, Title: "Note", Body: &RichTextV2{Markdown: note.Content}}
 	})
 	if xerr != nil {
 		if xerr.Identifier == "crm_sync_pending" {
-			e.enqueueReconcile(ctx, orgID, "note", note.ID)
+			e.enqueueReconcile(ctx, orgID, kindNote, note.ID)
 		}
 		return xerr
 	}
-	link, lerr := e.repo.GetLinkByLocal(ctx, orgID, provider, "contact", note.ContactID)
+	link, lerr := e.repo.GetLinkByLocal(ctx, orgID, provider, kindContact, note.ContactID)
 	if lerr != nil {
-		e.enqueueReconcile(ctx, orgID, "note", note.ID)
+		e.enqueueReconcile(ctx, orgID, kindNote, note.ID)
 		return errSyncPending
 	}
 	if link != nil {
 		if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
-			existing, _ := e.repo.ListTwentyRelationLinks(ctx, orgID, target.Generation, "note_target", createdID)
+			existing, _ := e.repo.ListTwentyRelationLinks(ctx, orgID, target.Generation, kindNoteTarget, createdID)
 			alreadyLinked := false
 			for _, rel := range existing {
-				if rel.TargetKind == "person" && rel.TargetRemoteID == pid {
+				if rel.TargetKind == kindPerson && rel.TargetRemoteID == pid {
 					alreadyLinked = true
 					break
 				}
@@ -668,26 +726,26 @@ func (e *CRMExternal) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note 
 			if !alreadyLinked {
 				edge, eerr := client.CreateNoteTarget(ctx, NoteTarget{NoteID: createdID, TargetPersonID: &pid})
 				if eerr != nil {
-					e.enqueueReconcile(ctx, orgID, "note", note.ID)
+					e.enqueueReconcile(ctx, orgID, kindNote, note.ID)
 					return errSyncPending
 				}
 				if rerr := e.repo.UpsertTwentyRelationLink(ctx, &models.TwentyRelationLink{
 					OrganizationID: orgID,
 					Generation:     target.Generation,
-					Kind:           "note_target",
+					Kind:           kindNoteTarget,
 					ParentRemoteID: createdID,
-					TargetKind:     "person",
+					TargetKind:     kindPerson,
 					TargetRemoteID: pid,
 					EdgeRemoteID:   edge.ID,
 					Owned:          true,
 				}); rerr != nil {
-					e.enqueueReconcile(ctx, orgID, "note", note.ID)
+					e.enqueueReconcile(ctx, orgID, kindNote, note.ID)
 					return errSyncPending
 				}
 			}
 		}
 	}
-	e.notify(ctx, orgID, note.ContactID.String(), "note")
+	e.notify(ctx, orgID, note.ContactID.String(), kindNote)
 	return nil
 }
 
@@ -707,7 +765,7 @@ func (e *CRMExternal) PushNoteUpdate(ctx context.Context, orgID, noteID uuid.UUI
 	if _, err := client.UpdateNote(ctx, extID, NoteUpdate{Body: &RichTextV2{Markdown: content}}); err != nil {
 		return e.providerUserError(ctx, target.ConnectionID, err)
 	}
-	e.notify(ctx, orgID, "", "note")
+	e.notify(ctx, orgID, linkMetaString(link, "contact_id"), kindNote)
 	return nil
 }
 
@@ -725,10 +783,35 @@ func (e *CRMExternal) PushNoteDelete(ctx context.Context, orgID, noteID uuid.UUI
 			return e.providerUserError(ctx, target.ConnectionID, err)
 		}
 	}
-	e.notify(ctx, orgID, "", "note")
+	e.notify(ctx, orgID, linkMetaString(link, "contact_id"), kindNote)
 	return nil
 }
 func (*CRMExternal) TaskTypes(context.Context, uuid.UUID) []models.CRMTaskType { return nil }
+
+func linkMetaString(l *models.CRMExternalLink, key string) string {
+	if l == nil || l.Meta == nil {
+		return ""
+	}
+	v, _ := l.Meta[key].(string)
+	return strings.TrimSpace(v)
+}
+
+func (e *CRMExternal) ownerNames(ctx context.Context, orgID uuid.UUID) map[string]string {
+	out := map[string]string{}
+	if e == nil || e.repo == nil {
+		return out
+	}
+	owners, err := e.repo.ListOwners(ctx, orgID, provider)
+	if err != nil {
+		return out
+	}
+	for _, o := range owners {
+		if name := o.DisplayName(); o.ExternalID != "" && name != "" {
+			out[o.ExternalID] = name
+		}
+	}
+	return out
+}
 
 func (e *CRMExternal) DecorateDeals(ctx context.Context, orgID uuid.UUID, deals []models.Deal) {
 	if e == nil || e.repo == nil || len(deals) == 0 {
@@ -743,6 +826,7 @@ func (e *CRMExternal) DecorateDeals(ctx context.Context, orgID uuid.UUID, deals 
 		return
 	}
 	origin := e.targetOrigin(ctx, orgID)
+	ownerNames := e.ownerNames(ctx, orgID)
 	for i := range deals {
 		if l, ok := links[deals[i].ID]; ok {
 			ref := &models.CRMExternalRef{
@@ -752,6 +836,11 @@ func (e *CRMExternal) DecorateDeals(ctx context.Context, orgID uuid.UUID, deals 
 			}
 			if origin != "" {
 				ref.URL = origin + "/object/opportunity/" + l.ExternalID
+			}
+			if deals[i].AssignedTo == nil {
+				if extOwner := linkMetaString(&l, "owner"); extOwner != "" {
+					ref.OwnerName = ownerNames[extOwner]
+				}
 			}
 			deals[i].External = ref
 		}
@@ -771,6 +860,7 @@ func (e *CRMExternal) DecorateTasks(ctx context.Context, orgID uuid.UUID, tasks 
 		return
 	}
 	origin := e.targetOrigin(ctx, orgID)
+	ownerNames := e.ownerNames(ctx, orgID)
 	for i := range tasks {
 		if l, ok := links[tasks[i].ID]; ok {
 			ref := &models.CRMExternalRef{
@@ -780,6 +870,11 @@ func (e *CRMExternal) DecorateTasks(ctx context.Context, orgID uuid.UUID, tasks 
 			}
 			if origin != "" {
 				ref.URL = origin + "/object/task/" + l.ExternalID
+			}
+			if tasks[i].AssignedTo == nil {
+				if extOwner := linkMetaString(&l, "owner"); extOwner != "" {
+					ref.OwnerName = ownerNames[extOwner]
+				}
 			}
 			tasks[i].External = ref
 		}

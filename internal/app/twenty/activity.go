@@ -38,7 +38,7 @@ func (s *Service) OnEvent(ctx context.Context, orgID uuid.UUID, eventType models
 		if _, err := uuid.Parse(cidStr); err != nil {
 			return
 		}
-		if !s.activeAuthoritative(ctx, orgID) {
+		if !s.authoritativeProviderSelected(ctx, orgID) {
 			return
 		}
 		dedupe := "twenty:outcome:" + cidStr
@@ -71,7 +71,7 @@ func (s *Service) OnEvent(ctx context.Context, orgID uuid.UUID, eventType models
 		if _, err := uuid.Parse(id); err != nil {
 			return
 		}
-		if !s.activeAuthoritative(ctx, orgID) {
+		if !s.authoritativeProviderSelected(ctx, orgID) {
 			return
 		}
 		_ = s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
@@ -135,6 +135,7 @@ func (d *Drainer) replyOutcome(ctx context.Context, orgID uuid.UUID, target *mod
 					if client != nil {
 						person, uerr := client.UpdatePerson(ctx, extID, patch)
 						if uerr != nil {
+							markAuthError(ctx, d.Connections, *target.ConnectionID, uerr)
 							return uerr
 						}
 						applyMappedPersonFields(rec, settings, person)

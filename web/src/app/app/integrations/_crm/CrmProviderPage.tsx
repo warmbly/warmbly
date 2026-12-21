@@ -51,6 +51,7 @@ export default function CrmProviderPage({ provider }: { provider: ExternalCrm })
                 settings={s}
                 connection={mine.find((c) => c.id === s.connection_id)}
                 entry={entry}
+                onReconnect={() => setConnectOpen(true)}
             />
         );
     } else if (mine.length > 0 || s.provider === provider) {

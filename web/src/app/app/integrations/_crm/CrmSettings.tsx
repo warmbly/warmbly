@@ -59,10 +59,12 @@ export default function CrmSettings({
     settings,
     connection,
     entry,
+    onReconnect,
 }: {
     settings: CRMSettings;
     connection?: IntegrationConnection;
     entry?: IntegrationCatalogEntry;
+    onReconnect?: () => void;
 }) {
     const crm = usePageCrm();
     const pd = crm.id === "pipedrive";
@@ -127,6 +129,10 @@ export default function CrmSettings({
 
     async function reconnect() {
         if (crm.id === "twenty") {
+            if (onReconnect) {
+                onReconnect();
+                return;
+            }
             toast("Use Integrations → Twenty → Connect to replace your API key.");
             return;
         }

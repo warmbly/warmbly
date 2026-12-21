@@ -27,16 +27,20 @@ type ArchivedRelationEdge struct {
 }
 
 type MirrorWriteSet struct {
-	Contacts      []*models.CRMContactRecord
-	CompanyLinks  []*models.CRMExternalLink
-	Deals         []*repository.MirrorDeal
-	Tasks         []*repository.MirrorTask
-	Notes         []*repository.MirrorNote
-	RelationLinks []*models.TwentyRelationLink
-	ArchivedEdges []ArchivedRelationEdge
-	Skipped       int64
-	Conflicts     int64
-	Deferred      int64
+	Contacts        []*models.CRMContactRecord
+	DeletedContacts []string
+	CompanyLinks    []*models.CRMExternalLink
+	Deals           []*repository.MirrorDeal
+	DeletedDeals    []string
+	Tasks           []*repository.MirrorTask
+	DeletedTasks    []string
+	Notes           []*repository.MirrorNote
+	DeletedNotes    []string
+	RelationLinks   []*models.TwentyRelationLink
+	ArchivedEdges   []ArchivedRelationEdge
+	Skipped         int64
+	Conflicts       int64
+	Deferred        int64
 }
 
 // VersionDigest produces a deterministic SHA-256 digest of a normalized record
@@ -71,9 +75,19 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 		return nil, err
 	}
 	settings, _ := repo.GetSettings(ctx, orgID)
+	type resolvedPerson struct {
+		person  Person
+		localID uuid.UUID
+	}
+	resolved := make([]resolvedPerson, 0, len(people))
+	matchedIDs := make([]uuid.UUID, 0, len(people))
 	seenLocal := make(map[uuid.UUID]bool, len(people))
 	for _, person := range people {
-		link, _ := repo.GetLinkByExternal(ctx, orgID, provider, "contact", person.ID.String())
+		if person.DeletedAt != nil {
+			set.DeletedContacts = append(set.DeletedContacts, person.ID.String())
+			continue
+		}
+		link, _ := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, person.ID.String())
 		var localID uuid.UUID
 		if link != nil && link.LocalID != uuid.Nil {
 			localID = link.LocalID
@@ -95,20 +109,28 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 			continue
 		}
 		seenLocal[localID] = true
+		resolved = append(resolved, resolvedPerson{person: person, localID: localID})
+		matchedIDs = append(matchedIDs, localID)
+	}
+	existingByID, err := repo.GetContactRecordsByIDsTx(ctx, nil, orgID, provider, matchedIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range resolved {
 		rec := &models.CRMContactRecord{
 			OrganizationID:    orgID,
-			ContactID:         localID,
+			ContactID:         item.localID,
 			Provider:          provider,
-			ExternalID:        person.ID.String(),
-			ExternalUpdatedAt: person.UpdatedAt,
+			ExternalID:        item.person.ID.String(),
+			ExternalUpdatedAt: item.person.UpdatedAt,
 			SyncedAt:          time.Now().UTC(),
 		}
-		if existing, gerr := repo.GetContactRecord(ctx, orgID, localID, provider); gerr == nil && existing != nil {
+		if existing := existingByID[item.localID]; existing != nil {
 			rec.OwnerExternalID = existing.OwnerExternalID
 			rec.LifecycleStage = existing.LifecycleStage
 			rec.LeadStatus = existing.LeadStatus
 		}
-		applyMappedPersonFields(rec, settings, person)
+		applyMappedPersonFields(rec, settings, item.person)
 		set.Contacts = append(set.Contacts, rec)
 	}
 	return set, nil
@@ -151,6 +173,10 @@ func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderR
 		if opp.ID == uuid.Nil {
 			return nil, errors.New("Twenty Opportunity page contains a nil id")
 		}
+		if opp.DeletedAt != nil {
+			set.DeletedDeals = append(set.DeletedDeals, opp.ID.String())
+			continue
+		}
 		stageID, ok := stageMap[opp.Stage]
 		if !ok || stageID == uuid.Nil {
 			set.Skipped++
@@ -158,7 +184,7 @@ func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderR
 		}
 		var contactID *uuid.UUID
 		if opp.PointOfContact != nil && *opp.PointOfContact != uuid.Nil {
-			if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, "contact", opp.PointOfContact.String()); lerr == nil && link != nil {
+			if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, opp.PointOfContact.String()); lerr == nil && link != nil {
 				cid := link.LocalID
 				contactID = &cid
 			}
@@ -185,6 +211,10 @@ func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderR
 				closeDate = &utc
 			}
 		}
+		status := models.DealStatusOpen
+		if strings.EqualFold(strings.TrimSpace(opp.Stage), "CUSTOMER") {
+			status = models.DealStatusWon
+		}
 		set.Deals = append(set.Deals, &repository.MirrorDeal{
 			OrganizationID: orgID,
 			Provider:       provider,
@@ -195,7 +225,7 @@ func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderR
 			Name:           strings.TrimSpace(opp.Name),
 			Value:          val,
 			Currency:       currency,
-			Status:         models.DealStatusOpen,
+			Status:         status,
 			CloseDate:      closeDate,
 			AssignedTo:     assignedTo,
 			CreatedAt:      opp.CreatedAt,
@@ -215,6 +245,10 @@ func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		if task.ID == uuid.Nil {
 			return nil, errors.New("Twenty Task page contains a nil id")
 		}
+		if task.DeletedAt != nil {
+			set.DeletedTasks = append(set.DeletedTasks, task.ID.String())
+			continue
+		}
 		var assignedTo *uuid.UUID
 		if task.AssigneeID != nil && *task.AssigneeID != uuid.Nil {
 			if uid, uerr := repo.UserForOwner(ctx, orgID, provider, task.AssigneeID.String()); uerr == nil {
@@ -223,17 +257,17 @@ func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		}
 		var contactID, dealID *uuid.UUID
 		if twRepo != nil && generation > 0 {
-			if edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, "task_target", task.ID); err == nil {
+			if edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, kindTaskTarget, task.ID); err == nil {
 				for _, edge := range edges {
 					switch edge.TargetKind {
-					case "person":
+					case kindPerson:
 						if contactID == nil {
-							if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, "contact", edge.TargetRemoteID.String()); lerr == nil && link != nil {
+							if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, edge.TargetRemoteID.String()); lerr == nil && link != nil {
 								id := link.LocalID
 								contactID = &id
 							}
 						}
-					case "opportunity":
+					case kindOpportunity:
 						if dealID == nil {
 							if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, models.CRMObjectDeal, edge.TargetRemoteID.String()); lerr == nil && link != nil {
 								id := link.LocalID
@@ -292,6 +326,10 @@ func BuildNoteMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		if note.ID == uuid.Nil {
 			return nil, errors.New("Twenty Note page contains a nil id")
 		}
+		if note.DeletedAt != nil {
+			set.DeletedNotes = append(set.DeletedNotes, note.ID.String())
+			continue
+		}
 		content := strings.TrimSpace(note.Title)
 		if note.Body != nil && strings.TrimSpace(note.Body.Markdown) != "" {
 			if content != "" {
@@ -306,10 +344,10 @@ func BuildNoteMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		}
 		var contactID uuid.UUID
 		if twRepo != nil {
-			if edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, "note_target", note.ID); err == nil {
+			if edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, kindNoteTarget, note.ID); err == nil {
 				for _, edge := range edges {
-					if edge.TargetKind == "person" {
-						if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, "contact", edge.TargetRemoteID.String()); lerr == nil && link != nil {
+					if edge.TargetKind == kindPerson {
+						if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, edge.TargetRemoteID.String()); lerr == nil && link != nil {
 							contactID = link.LocalID
 							break
 						}
@@ -348,7 +386,7 @@ func ApplyMirrorSet(ctx context.Context, tx pgx.Tx, repo repository.CRMProviderR
 			if err := repo.UpsertLinkTx(ctx, tx, &models.CRMExternalLink{
 				OrganizationID: orgID,
 				Provider:       provider,
-				ObjectType:     "contact",
+				ObjectType:     kindContact,
 				LocalID:        c.ContactID,
 				ExternalID:     c.ExternalID,
 				SyncedAt:       c.SyncedAt,
@@ -362,7 +400,7 @@ func ApplyMirrorSet(ctx context.Context, tx pgx.Tx, repo repository.CRMProviderR
 			if err := repo.UpsertLink(ctx, &models.CRMExternalLink{
 				OrganizationID: orgID,
 				Provider:       provider,
-				ObjectType:     "contact",
+				ObjectType:     kindContact,
 				LocalID:        c.ContactID,
 				ExternalID:     c.ExternalID,
 				SyncedAt:       c.SyncedAt,
@@ -392,6 +430,26 @@ func ApplyMirrorSet(ctx context.Context, tx pgx.Tx, repo repository.CRMProviderR
 	}
 	for _, n := range set.Notes {
 		if _, _, err := repo.MirrorNoteTx(ctx, tx, n); err != nil {
+			return err
+		}
+	}
+	for _, extID := range set.DeletedContacts {
+		if err := repo.DeleteContactRecord(ctx, orgID, provider, extID); err != nil {
+			return err
+		}
+	}
+	for _, extID := range set.DeletedDeals {
+		if err := repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectDeal, extID); err != nil {
+			return err
+		}
+	}
+	for _, extID := range set.DeletedTasks {
+		if err := repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectTask, extID); err != nil {
+			return err
+		}
+	}
+	for _, extID := range set.DeletedNotes {
+		if err := repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectNote, extID); err != nil {
 			return err
 		}
 	}

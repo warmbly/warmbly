@@ -15,8 +15,8 @@ import (
 )
 
 func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (*models.CRMContactView, *errx.Error) {
-	if !s.Active(ctx, orgID) {
-		return nil, errTargetUnavailable
+	if _, xerr := s.mustResolve(ctx, orgID); xerr != nil {
+		return nil, xerr
 	}
 	rec, err := s.d.Repo.GetContactRecord(ctx, orgID, contactID, provider)
 	if err != nil {
@@ -76,10 +76,7 @@ func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID
 	}
 	person, gerr := client.GetPerson(ctx, extID)
 	if gerr != nil {
-		if target != nil && target.ConnectionID != nil {
-			markAuthError(ctx, s.d.Connections, *target.ConnectionID, gerr)
-		}
-		return nil, userError(gerr)
+		return nil, userErrorWithAuth(ctx, s.d.Connections, target.ConnectionID, gerr)
 	}
 	settings, _ := s.settingsRow(ctx, orgID)
 	applyMappedPersonFields(rec, settings, person)
@@ -108,10 +105,7 @@ func (s *Service) LinkContact(ctx context.Context, orgID, contactID uuid.UUID) (
 	}
 	person, err := client.FindPersonByPrimaryEmail(ctx, rows[0].Email)
 	if err != nil {
-		if target != nil && target.ConnectionID != nil {
-			markAuthError(ctx, s.d.Connections, *target.ConnectionID, err)
-		}
-		return nil, userError(err)
+		return nil, userErrorWithAuth(ctx, s.d.Connections, target.ConnectionID, err)
 	}
 	if person == nil {
 		return &models.CRMContactView{Linked: false, Provider: provider}, nil
@@ -131,7 +125,7 @@ func (s *Service) LinkContact(ctx context.Context, orgID, contactID uuid.UUID) (
 	if err := s.d.Repo.UpsertLink(ctx, &models.CRMExternalLink{
 		OrganizationID: orgID,
 		Provider:       provider,
-		ObjectType:     "contact",
+		ObjectType:     kindContact,
 		LocalID:        contactID,
 		ExternalID:     person.ID.String(),
 	}); err != nil {
@@ -204,10 +198,7 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 		person, gerr = client.GetPerson(ctx, extID)
 	}
 	if gerr != nil {
-		if target != nil && target.ConnectionID != nil {
-			markAuthError(ctx, s.d.Connections, *target.ConnectionID, gerr)
-		}
-		return nil, userError(gerr)
+		return nil, userErrorWithAuth(ctx, s.d.Connections, target.ConnectionID, gerr)
 	}
 	applyMappedPersonFields(rec, settings, person)
 	rec.SyncedAt = time.Now().UTC()
@@ -218,7 +209,7 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 }
 
 func (s *Service) EnqueuePush(ctx context.Context, orgID uuid.UUID, objectType string, localID uuid.UUID) {
-	if !s.activeAuthoritative(ctx, orgID) || localID == uuid.Nil {
+	if !s.authoritativeProviderSelected(ctx, orgID) || localID == uuid.Nil {
 		return
 	}
 	var kind, payloadKey string
@@ -229,7 +220,7 @@ func (s *Service) EnqueuePush(ctx context.Context, orgID uuid.UUID, objectType s
 		kind, payloadKey = models.CRMJobPushTask, "local_id"
 	case models.CRMObjectNote:
 		kind, payloadKey = models.CRMJobPushNote, "local_id"
-	case "contact", "person":
+	case kindContact, kindPerson:
 		kind, payloadKey = models.CRMJobPushContact, "contact_id"
 	default:
 		return
@@ -370,7 +361,7 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 	// 1. Check existing link before scanning or creating.
 	var remote *Person
 	if s.Links != nil {
-		link, lerr := s.Links.GetLinkByLocal(ctx, orgID, models.CRMProviderTwenty, "contact", contact.LocalID)
+		link, lerr := s.Links.GetLinkByLocal(ctx, orgID, models.CRMProviderTwenty, kindContact, contact.LocalID)
 		if lerr != nil {
 			return PeopleMutationResult{}, lerr
 		}
@@ -427,7 +418,7 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 
 	// 3. Confirmed absence: consult/prepare durable operation ledger.
 	engine := &OperationEngine{Store: s.Operations}
-	op, err := s.Operations.PrepareTwentyOperation(ctx, orgID, target.Generation, configurationRevision, "person", contact.LocalID)
+	op, err := s.Operations.PrepareTwentyOperation(ctx, orgID, target.Generation, configurationRevision, kindPerson, contact.LocalID)
 	if err != nil {
 		return PeopleMutationResult{}, err
 	}
@@ -500,7 +491,7 @@ func (s *PeopleService) saveLink(ctx context.Context, orgID, localID, remoteID u
 	return s.Links.UpsertLink(ctx, &models.CRMExternalLink{
 		OrganizationID: orgID,
 		Provider:       models.CRMProviderTwenty,
-		ObjectType:     "contact",
+		ObjectType:     kindContact,
 		LocalID:        localID,
 		ExternalID:     remoteID.String(),
 	})
@@ -521,7 +512,7 @@ func (p peopleOperationProvider) Create(ctx context.Context, _ string, input any
 }
 
 func (p peopleOperationProvider) FindByOperation(ctx context.Context, objectKind string, operationID uuid.UUID) (uuid.UUID, bool, error) {
-	if objectKind != "person" || operationID == uuid.Nil {
+	if objectKind != kindPerson || operationID == uuid.Nil {
 		return uuid.Nil, false, errors.New("invalid Twenty person recovery identity")
 	}
 	person, err := p.client.GetPerson(ctx, operationID)

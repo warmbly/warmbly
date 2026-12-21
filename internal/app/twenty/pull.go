@@ -67,6 +67,21 @@ func (p *Puller) RunPuller(ctx context.Context) {
 	}
 }
 
+func (p *Puller) claim(ctx context.Context, key string, ttl time.Duration) bool {
+	if p == nil || p.Deps.Cache == nil {
+		return true
+	}
+	ok, err := p.Deps.Cache.SetNX(ctx, "twenty:lock:"+key, "1", ttl).Result()
+	return err == nil && ok
+}
+
+func (p *Puller) release(ctx context.Context, key string) {
+	if p == nil || p.Deps.Cache == nil {
+		return
+	}
+	_ = p.Deps.Cache.Del(ctx, "twenty:lock:"+key).Err()
+}
+
 // PullAll runs one bounded pass. Failures are isolated to their workspace.
 func (p *Puller) PullAll(ctx context.Context) {
 	if p == nil || p.Deps.CRM == nil || p.Deps.Connections == nil {
@@ -81,9 +96,25 @@ func (p *Puller) PullAll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := p.PullOrganization(ctx, row.OrganizationID); err != nil {
-			log.Warn().Err(err).Str("organization_id", row.OrganizationID.String()).Msg("twenty: pull people")
+		p.pullOrgIsolated(ctx, row.OrganizationID)
+	}
+}
+
+func (p *Puller) pullOrgIsolated(ctx context.Context, orgID uuid.UUID) {
+	key := "pull:" + orgID.String()
+	if !p.claim(ctx, key, 4*time.Minute) {
+		return
+	}
+	defer p.release(context.Background(), key)
+	octx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error().Interface("panic", r).Str("organization_id", orgID.String()).Msg("twenty: pull panicked")
 		}
+	}()
+	if err := p.PullOrganization(octx, orgID); err != nil {
+		log.Warn().Err(err).Str("organization_id", orgID.String()).Msg("twenty: pull failed")
 	}
 }
 
@@ -173,9 +204,6 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 			page, err = client.ListPeople(ctx, pullPageSize, after)
 		}
 		if err != nil {
-			if durable {
-				return err
-			}
 			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, "people", nil, "Twenty People read failed")
 			return err
 		}
@@ -210,6 +238,7 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 				return p.applyPeoplePageTx(mctx, tx, orgID, page.Data.People)
 			})
 			if saveErr != nil {
+				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, "people", nil, "Twenty People mirror failed")
 				return saveErr
 			}
 			if !ok {
@@ -251,7 +280,7 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 	if durable {
 		return p.pullSecondaryObjects(ctx, orgID, target, settings, client)
 	}
-	return errors.New("twenty people pull exceeded its page bound")
+	return errors.New("Twenty people pull exceeded its page bound")
 }
 
 func (p *Puller) pullSecondaryObjects(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, settings *repository.CRMSettingsRow, lister PeopleLister) error {
@@ -281,7 +310,7 @@ func (p *Puller) pullSecondaryObjects(ctx context.Context, orgID uuid.UUID, targ
 }
 
 func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, c *Client) error {
-	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, "company")
+	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, kindCompany)
 	if err != nil || !ok {
 		return err
 	}
@@ -297,9 +326,17 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 			OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]",
 		})
 		if err != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindCompany, nil, "Twenty Company read failed")
 			return err
 		}
-		set, err := BuildCompanyMirrorSet(orgID, page.Data)
+		activeCompanies := make([]Company, 0, len(page.Data))
+		for _, co := range page.Data {
+			if co.DeletedAt != nil {
+				continue
+			}
+			activeCompanies = append(activeCompanies, co)
+		}
+		set, err := BuildCompanyMirrorSet(orgID, activeCompanies)
 		if err != nil {
 			return err
 		}
@@ -308,12 +345,19 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
 		if saveErr != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindCompany, nil, "Twenty Company mirror failed")
 			return saveErr
 		}
 		if !committed {
-			return errors.New("twenty company checkpoint lease was lost")
+			return errors.New("Twenty company checkpoint lease was lost")
 		}
-		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
+		if !page.PageInfo.HasNextPage {
+			if cp.CompletedThrough != nil {
+				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindCompany, cp.CompletedThrough, "")
+			}
+			return nil
+		}
+		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
 		}
 		after = page.PageInfo.EndCursor
@@ -322,7 +366,7 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 }
 
 func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, settings *repository.CRMSettingsRow, c *Client) error {
-	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, "opportunity")
+	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, kindOpportunity)
 	if err != nil || !ok {
 		return err
 	}
@@ -354,10 +398,11 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 			OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]",
 		})
 		if err != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindOpportunity, nil, "Twenty Opportunity read failed")
 			return err
 		}
 		for _, opp := range page.Data {
-			if opp.Stage == "" {
+			if opp.DeletedAt != nil || opp.Stage == "" {
 				continue
 			}
 			if _, exists := stageMap[opp.Stage]; !exists {
@@ -387,13 +432,19 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 					newContacts = append(newContacts, *d.ContactID)
 				}
 			}
+			for _, extID := range set.DeletedDeals {
+				if derr := p.Deps.CRM.DeleteMirrored(mctx, orgID, provider, models.CRMObjectDeal, extID); derr != nil {
+					return derr
+				}
+			}
 			return nil
 		})
 		if saveErr != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindOpportunity, nil, "Twenty Opportunity mirror failed")
 			return saveErr
 		}
 		if !committed {
-			return errors.New("twenty opportunity checkpoint lease was lost")
+			return errors.New("Twenty opportunity checkpoint lease was lost")
 		}
 		if hadCompletedWindow && p.Deps.Holds != nil && settings != nil && settings.Config.ExitRules.DealCreated {
 			for _, cid := range newContacts {
@@ -402,10 +453,16 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 				}
 			}
 		}
-		if len(set.Deals) > 0 && p.Deps.Realtime != nil {
+		if (len(set.Deals) > 0 || len(set.DeletedDeals) > 0) && p.Deps.Realtime != nil {
 			p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"deal", "pipeline"}, "")
 		}
-		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
+		if !page.PageInfo.HasNextPage {
+			if cp.CompletedThrough != nil {
+				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindOpportunity, cp.CompletedThrough, "")
+			}
+			return nil
+		}
+		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
 		}
 		after = page.PageInfo.EndCursor
@@ -414,7 +471,7 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 }
 
 func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, c *Client) error {
-	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, "note")
+	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, kindNote)
 	if err != nil || !ok {
 		return err
 	}
@@ -431,6 +488,7 @@ func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.
 			OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]",
 		})
 		if err != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindNote, nil, "Twenty Note read failed")
 			return err
 		}
 		set, err := BuildNoteMirrorSet(ctx, p.Deps.CRM, p.Deps.Checkpoints, orgID, target.Generation, actor, page.Data)
@@ -442,15 +500,22 @@ func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
 		if saveErr != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindNote, nil, "Twenty Note mirror failed")
 			return saveErr
 		}
 		if !committed {
-			return errors.New("twenty note checkpoint lease was lost")
+			return errors.New("Twenty note checkpoint lease was lost")
 		}
-		if len(set.Notes) > 0 && p.Deps.Realtime != nil {
-			p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"note"}, "")
+		if (len(set.Notes) > 0 || len(set.DeletedNotes) > 0) && p.Deps.Realtime != nil {
+			p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{kindNote}, "")
 		}
-		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
+		if !page.PageInfo.HasNextPage {
+			if cp.CompletedThrough != nil {
+				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindNote, cp.CompletedThrough, "")
+			}
+			return nil
+		}
+		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
 		}
 		after = page.PageInfo.EndCursor
@@ -459,7 +524,7 @@ func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.
 }
 
 func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, c *Client) error {
-	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, "task")
+	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, kindTask)
 	if err != nil || !ok {
 		return err
 	}
@@ -476,6 +541,7 @@ func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.
 			OrderBy: "updatedAt[AscNullsFirst],id[AscNullsFirst]",
 		})
 		if err != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindTask, nil, "Twenty Task read failed")
 			return err
 		}
 		set, err := BuildTaskMirrorSet(ctx, p.Deps.CRM, p.Deps.Checkpoints, orgID, target.Generation, actor, page.Data)
@@ -487,12 +553,22 @@ func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
 		})
 		if saveErr != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindTask, nil, "Twenty Task mirror failed")
 			return saveErr
 		}
 		if !committed {
-			return errors.New("twenty task checkpoint lease was lost")
+			return errors.New("Twenty task checkpoint lease was lost")
 		}
-		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
+		if (len(set.Tasks) > 0 || len(set.DeletedTasks) > 0) && p.Deps.Realtime != nil {
+			p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{kindTask}, "")
+		}
+		if !page.PageInfo.HasNextPage {
+			if cp.CompletedThrough != nil {
+				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindTask, cp.CompletedThrough, "")
+			}
+			return nil
+		}
+		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
 		}
 		after = page.PageInfo.EndCursor
@@ -501,14 +577,17 @@ func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.
 }
 
 func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, c *Client) error {
-	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, "task_target")
+	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, kindTaskTarget)
 	if err != nil || !ok {
 		return err
 	}
 	after := cp.NextCursor
+	fullScan := after == ""
+	var seenEdges []uuid.UUID
 	for pageNo := 0; pageNo < pullPageLimit; pageNo++ {
 		page, err := c.QueryTaskTargets(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "id[AscNullsFirst]"})
 		if err != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindTaskTarget, nil, "Twenty task_target read failed")
 			return err
 		}
 		set := &MirrorWriteSet{}
@@ -517,10 +596,13 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 			if tt.ID == uuid.Nil || tt.TaskID == uuid.Nil || tid == uuid.Nil {
 				continue
 			}
+			if fullScan {
+				seenEdges = append(seenEdges, tt.ID)
+			}
 			set.RelationLinks = append(set.RelationLinks, &models.TwentyRelationLink{
 				OrganizationID: orgID,
 				Generation:     target.Generation,
-				Kind:           "task_target",
+				Kind:           kindTaskTarget,
 				ParentRemoteID: tt.TaskID,
 				TargetKind:     tkind,
 				TargetRemoteID: tid,
@@ -535,15 +617,28 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 			cp.CompletedThrough = &now
 		}
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
-			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
+			if err := ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set); err != nil {
+				return err
+			}
+			if fullScan && !page.PageInfo.HasNextPage {
+				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindTaskTarget, seenEdges)
+			}
+			return nil
 		})
 		if saveErr != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindTaskTarget, nil, "Twenty task_target mirror failed")
 			return saveErr
 		}
 		if !committed {
-			return errors.New("twenty task_target checkpoint lease was lost")
+			return errors.New("Twenty task_target checkpoint lease was lost")
 		}
-		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
+		if !page.PageInfo.HasNextPage {
+			if cp.CompletedThrough != nil {
+				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindTaskTarget, cp.CompletedThrough, "")
+			}
+			return nil
+		}
+		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
 		}
 		after = page.PageInfo.EndCursor
@@ -552,14 +647,17 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 }
 
 func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, c *Client) error {
-	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, "note_target")
+	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, kindNoteTarget)
 	if err != nil || !ok {
 		return err
 	}
 	after := cp.NextCursor
+	fullScan := after == ""
+	var seenEdges []uuid.UUID
 	for pageNo := 0; pageNo < pullPageLimit; pageNo++ {
 		page, err := c.QueryNoteTargets(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "id[AscNullsFirst]"})
 		if err != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindNoteTarget, nil, "Twenty note_target read failed")
 			return err
 		}
 		set := &MirrorWriteSet{}
@@ -568,10 +666,13 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 			if nt.ID == uuid.Nil || nt.NoteID == uuid.Nil || tid == uuid.Nil {
 				continue
 			}
+			if fullScan {
+				seenEdges = append(seenEdges, nt.ID)
+			}
 			set.RelationLinks = append(set.RelationLinks, &models.TwentyRelationLink{
 				OrganizationID: orgID,
 				Generation:     target.Generation,
-				Kind:           "note_target",
+				Kind:           kindNoteTarget,
 				ParentRemoteID: nt.NoteID,
 				TargetKind:     tkind,
 				TargetRemoteID: tid,
@@ -586,15 +687,28 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 			cp.CompletedThrough = &now
 		}
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
-			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
+			if err := ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set); err != nil {
+				return err
+			}
+			if fullScan && !page.PageInfo.HasNextPage {
+				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindNoteTarget, seenEdges)
+			}
+			return nil
 		})
 		if saveErr != nil {
+			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindNoteTarget, nil, "Twenty note_target mirror failed")
 			return saveErr
 		}
 		if !committed {
-			return errors.New("twenty note_target checkpoint lease was lost")
+			return errors.New("Twenty note_target checkpoint lease was lost")
 		}
-		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
+		if !page.PageInfo.HasNextPage {
+			if cp.CompletedThrough != nil {
+				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindNoteTarget, cp.CompletedThrough, "")
+			}
+			return nil
+		}
+		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil
 		}
 		after = page.PageInfo.EndCursor
@@ -716,8 +830,10 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 		if person.ID == uuid.Nil {
 			return errors.New("Twenty People page contains a nil person id")
 		}
-		if e := NormalizeEmail(person.Emails.PrimaryEmail); e != "" {
-			emails = append(emails, e)
+		if person.DeletedAt == nil {
+			if e := NormalizeEmail(person.Emails.PrimaryEmail); e != "" {
+				emails = append(emails, e)
+			}
 		}
 	}
 	localIDs, err := p.Deps.CRM.ContactIDsByEmail(ctx, orgID, emails)
@@ -725,9 +841,21 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 		return err
 	}
 	settings, _ := p.Deps.CRM.GetSettings(ctx, orgID)
+	type resolvedPerson struct {
+		person  Person
+		localID uuid.UUID
+	}
+	resolved := make([]resolvedPerson, 0, len(people))
+	matchedIDs := make([]uuid.UUID, 0, len(people))
 	for _, person := range people {
+		if person.DeletedAt != nil {
+			if derr := p.Deps.CRM.DeleteContactRecord(ctx, orgID, provider, person.ID.String()); derr != nil {
+				return derr
+			}
+			continue
+		}
 		var localID uuid.UUID
-		if link, lerr := p.Deps.CRM.GetLinkByExternal(ctx, orgID, provider, "contact", person.ID.String()); lerr == nil && link != nil && link.LocalID != uuid.Nil {
+		if link, lerr := p.Deps.CRM.GetLinkByExternal(ctx, orgID, provider, kindContact, person.ID.String()); lerr == nil && link != nil && link.LocalID != uuid.Nil {
 			localID = link.LocalID
 		} else if email := NormalizeEmail(person.Emails.PrimaryEmail); email != "" {
 			localID = localIDs[email]
@@ -735,6 +863,16 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 		if localID == uuid.Nil {
 			continue
 		}
+		resolved = append(resolved, resolvedPerson{person: person, localID: localID})
+		matchedIDs = append(matchedIDs, localID)
+	}
+	existingByID, err := p.Deps.CRM.GetContactRecordsByIDsTx(ctx, tx, orgID, provider, matchedIDs)
+	if err != nil {
+		return err
+	}
+	for _, item := range resolved {
+		person := item.person
+		localID := item.localID
 		rec := &models.CRMContactRecord{
 			OrganizationID:    orgID,
 			ContactID:         localID,
@@ -743,7 +881,7 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 			ExternalUpdatedAt: person.UpdatedAt,
 			SyncedAt:          time.Now().UTC(),
 		}
-		if existing, gerr := p.Deps.CRM.GetContactRecord(ctx, orgID, localID, provider); gerr == nil && existing != nil {
+		if existing := existingByID[localID]; existing != nil {
 			rec.OwnerExternalID = existing.OwnerExternalID
 			rec.LifecycleStage = existing.LifecycleStage
 			rec.LeadStatus = existing.LeadStatus
@@ -752,7 +890,7 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 		extLink := &models.CRMExternalLink{
 			OrganizationID: orgID,
 			Provider:       provider,
-			ObjectType:     "contact",
+			ObjectType:     kindContact,
 			LocalID:        localID,
 			ExternalID:     person.ID.String(),
 			SyncedAt:       time.Now().UTC(),

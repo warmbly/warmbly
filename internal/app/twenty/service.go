@@ -26,6 +26,7 @@ const provider = models.CRMProviderTwenty
 // Twenty object and relation kind identifiers used across checkpoints,
 // operation ledgers, webhooks, and relation-edge storage.
 const (
+	kindContact     = "contact"
 	kindPerson      = "person"
 	kindCompany     = "company"
 	kindOpportunity = "opportunity"
@@ -82,6 +83,24 @@ func markAuthError(ctx context.Context, conns Connections, connID uuid.UUID, err
 		hm.MarkConnectionHealth(ctx, connID, models.IntegrationStatusReauthRequired, models.IntegrationHealthDown,
 			"Twenty refused the API key or a permission is missing: reconnect required")
 	}
+}
+
+func userErrorWithAuth(ctx context.Context, conns Connections, connID *uuid.UUID, err error) *errx.Error {
+	if connID != nil && *connID != uuid.Nil {
+		markAuthError(ctx, conns, *connID, err)
+	}
+	return userError(err)
+}
+
+type org struct {
+	ID          uuid.UUID
+	ConnID      uuid.UUID
+	Origin      string
+	WorkspaceID string
+	Config      models.CRMProviderConfig
+	Target      *models.TwentyTargetBinding
+	Client      *Client
+	Settings    *repository.CRMSettingsRow
 }
 
 // Deps are the Service's collaborators.
@@ -193,10 +212,10 @@ func (s *Service) Active(ctx context.Context, orgID uuid.UUID) bool {
 	return row != nil && row.Provider == provider
 }
 
-// activeAuthoritative reads settings and target readiness directly from the
-// repository so cross-process outbox routing never drops events on a stale
-// cache without growing s.settings for unrelated workspaces.
-func (s *Service) activeAuthoritative(ctx context.Context, orgID uuid.UUID) bool {
+// authoritativeProviderSelected reads settings directly from the repository so
+// outbox/push routing continues queuing jobs when Twenty is selected even if the
+// target is temporarily blocked (to be retried after reconnect).
+func (s *Service) authoritativeProviderSelected(ctx context.Context, orgID uuid.UUID) bool {
 	if s == nil || s.d.Repo == nil || orgID == uuid.Nil {
 		return false
 	}
@@ -209,11 +228,7 @@ func (s *Service) activeAuthoritative(ctx context.Context, orgID uuid.UUID) bool
 		s.settings[orgID] = cachedSettings{row: row, at: time.Now()}
 	}
 	s.mu.Unlock()
-	if row == nil || row.Provider != provider || row.ConnectionID == nil {
-		return false
-	}
-	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
-	return err == nil && target != nil && target.State == models.TwentyTargetActive && target.ConnectionID != nil && *target.ConnectionID == *row.ConnectionID
+	return row != nil && row.Provider == provider && row.ConnectionID != nil
 }
 
 // Forget drops this process's cached view of the workspace's mode and client.
@@ -350,18 +365,71 @@ func (s *Service) clientWithTarget(ctx context.Context, orgID, connectionID uuid
 	return client, nil
 }
 
-func (s *Service) selectedClient(ctx context.Context, orgID uuid.UUID) (*Client, *models.TwentyTargetBinding, *errx.Error) {
+func (s *Service) resolve(ctx context.Context, orgID uuid.UUID) (*org, error) {
+	if s == nil || s.d.Repo == nil || orgID == uuid.Nil {
+		return nil, errx.NewWithIdentifier(errx.Conflict, "crm_not_connected", "Twenty is not connected.")
+	}
 	row, err := s.settingsRow(ctx, orgID)
-	if err != nil || row == nil || row.Provider != provider || row.ConnectionID == nil {
-		return nil, nil, errTargetUnavailable
+	if err != nil {
+		return nil, err
+	}
+	if row == nil || row.Provider != provider || row.ConnectionID == nil {
+		return nil, errx.NewWithIdentifier(errx.Conflict, "crm_not_connected", "Twenty is not connected.")
 	}
 	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
-	if err != nil || target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *row.ConnectionID {
-		return nil, nil, errTargetUnavailable
+	if err != nil {
+		return nil, err
+	}
+	if target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *row.ConnectionID {
+		return nil, errTargetUnavailable
 	}
 	client, xerr := s.clientWithTarget(ctx, orgID, *row.ConnectionID, target)
 	if xerr != nil {
+		return nil, xerr
+	}
+	return &org{
+		ID:          orgID,
+		ConnID:      *row.ConnectionID,
+		Origin:      strings.TrimRight(strings.TrimSpace(target.Origin), "/"),
+		WorkspaceID: target.WorkspaceID,
+		Config:      row.Config,
+		Target:      target,
+		Client:      client,
+		Settings:    row,
+	}, nil
+}
+
+func (s *Service) mustResolve(ctx context.Context, orgID uuid.UUID) (*org, *errx.Error) {
+	o, err := s.resolve(ctx, orgID)
+	if err == nil {
+		return o, nil
+	}
+	var xe *errx.Error
+	if errors.As(err, &xe) {
+		return nil, xe
+	}
+	return nil, errx.InternalError()
+}
+
+func (s *Service) selectedClient(ctx context.Context, orgID uuid.UUID) (*Client, *models.TwentyTargetBinding, *errx.Error) {
+	o, xerr := s.mustResolve(ctx, orgID)
+	if xerr != nil {
 		return nil, nil, xerr
 	}
-	return client, target, nil
+	return o.Client, o.Target, nil
+}
+
+func (s *Service) claim(ctx context.Context, key string, ttl time.Duration) bool {
+	if s == nil || s.d.Cache == nil {
+		return true
+	}
+	ok, err := s.d.Cache.SetNX(ctx, "twenty:lock:"+key, "1", ttl).Result()
+	return err == nil && ok
+}
+
+func (s *Service) release(ctx context.Context, key string) {
+	if s == nil || s.d.Cache == nil {
+		return
+	}
+	_ = s.d.Cache.Del(ctx, "twenty:lock:"+key).Err()
 }

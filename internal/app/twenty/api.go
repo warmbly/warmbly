@@ -582,11 +582,17 @@ func (c *Client) DeleteWebhook(ctx context.Context, id uuid.UUID) error {
 	return c.rest.Do(ctx, "DELETE", verifiedRESTPrefix+"/metadata/webhooks/"+id.String(), nil, nil, nil)
 }
 
-// ListRoleIDs queries Twenty's metadata GraphQL endpoint for workspace role IDs.
-func (c *Client) ListRoleIDs(ctx context.Context) ([]uuid.UUID, error) {
+// WorkspaceRole describes a Twenty workspace role returned by metadata GraphQL.
+type WorkspaceRole struct {
+	ID    uuid.UUID `json:"id"`
+	Label string    `json:"label"`
+}
+
+// ListRoles queries Twenty's metadata GraphQL endpoint for workspace roles.
+func (c *Client) ListRoles(ctx context.Context) ([]WorkspaceRole, error) {
 	var raw json.RawMessage
 	if err := c.rest.Do(ctx, "POST", "/metadata", nil, map[string]any{
-		"query": `query { getRoles { id } }`,
+		"query": `query { getRoles { id label } }`,
 	}, &raw); err != nil {
 		return nil, err
 	}
@@ -595,19 +601,30 @@ func (c *Client) ListRoleIDs(ctx context.Context) ([]uuid.UUID, error) {
 	}
 	var env struct {
 		Data *struct {
-			GetRoles []struct {
-				ID uuid.UUID `json:"id"`
-			} `json:"getRoles"`
+			GetRoles []WorkspaceRole `json:"getRoles"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil || env.Data == nil || env.Data.GetRoles == nil {
 		return nil, errors.New("Twenty role response did not contain data.getRoles")
 	}
-	out := make([]uuid.UUID, 0, len(env.Data.GetRoles))
+	out := make([]WorkspaceRole, 0, len(env.Data.GetRoles))
 	for _, r := range env.Data.GetRoles {
 		if r.ID != uuid.Nil {
-			out = append(out, r.ID)
+			out = append(out, r)
 		}
+	}
+	return out, nil
+}
+
+// ListRoleIDs queries Twenty's metadata GraphQL endpoint for workspace role IDs.
+func (c *Client) ListRoleIDs(ctx context.Context) ([]uuid.UUID, error) {
+	roles, err := c.ListRoles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]uuid.UUID, 0, len(roles))
+	for _, r := range roles {
+		out = append(out, r.ID)
 	}
 	return out, nil
 }

@@ -697,6 +697,10 @@ func (r *pullOppRepo) MirrorDealTx(_ context.Context, _ pgx.Tx, d *repository.Mi
 	return uuid.New(), true, nil
 }
 
+func (r *pullOppRepo) SetCursor(context.Context, uuid.UUID, models.CRMProvider, string, *time.Time, string) error {
+	return nil
+}
+
 func TestPullOpportunitiesMirrorsCustomStagesAndUsesWindowFilter(t *testing.T) {
 	orgID := uuid.New()
 	oppID := uuid.New()
@@ -1017,4 +1021,500 @@ func TestUpsertPersonPhoneValidationHTTP(t *testing.T) {
 	if _, hasPhones := createdPayloads[1]["phones"]; hasPhones {
 		t.Fatalf("expected invalid phone to omit phones field, got %+v", createdPayloads[1]["phones"])
 	}
+}
+
+type auditBatchRepo struct {
+	repository.CRMProviderRepository
+	settings        *repository.CRMSettingsRow
+	target          *models.TwentyTargetBinding
+	idsByEmail      map[string]uuid.UUID
+	batchRecords    map[uuid.UUID]*models.CRMContactRecord
+	batchCalls      int
+	singleCalls     int
+	upsertedRecords []*models.CRMContactRecord
+	deletedRecords  []string
+	deletedMirrored []string
+	archivedStale   [][]uuid.UUID
+	enqueuedJobs    []*models.CRMSyncJob
+	cutoverRun      *models.TwentyCutoverRun
+	cancelledRunID  uuid.UUID
+	createdRun      *models.TwentyCutoverRun
+	linksByLocal    map[uuid.UUID]*models.CRMExternalLink
+	owners          []models.CRMOwner
+	ownerByUser     map[uuid.UUID]string
+}
+
+func (r *auditBatchRepo) GetSettings(context.Context, uuid.UUID) (*repository.CRMSettingsRow, error) {
+	return r.settings, nil
+}
+func (r *auditBatchRepo) GetTwentyTarget(context.Context, uuid.UUID) (*models.TwentyTargetBinding, error) {
+	return r.target, nil
+}
+func (r *auditBatchRepo) ContactIDsByEmail(context.Context, uuid.UUID, []string) (map[string]uuid.UUID, error) {
+	return r.idsByEmail, nil
+}
+func (r *auditBatchRepo) GetLinkByExternal(context.Context, uuid.UUID, models.CRMProvider, string, string) (*models.CRMExternalLink, error) {
+	return nil, nil
+}
+func (r *auditBatchRepo) GetContactRecord(context.Context, uuid.UUID, uuid.UUID, models.CRMProvider) (*models.CRMContactRecord, error) {
+	r.singleCalls++
+	return nil, nil
+}
+func (r *auditBatchRepo) GetContactRecordsByIDsTx(_ context.Context, _ pgx.Tx, _ uuid.UUID, _ models.CRMProvider, ids []uuid.UUID) (map[uuid.UUID]*models.CRMContactRecord, error) {
+	r.batchCalls++
+	out := make(map[uuid.UUID]*models.CRMContactRecord, len(ids))
+	for _, id := range ids {
+		if rec, ok := r.batchRecords[id]; ok {
+			out[id] = rec
+		}
+	}
+	return out, nil
+}
+func (r *auditBatchRepo) UpsertContactRecord(_ context.Context, rec *models.CRMContactRecord) error {
+	r.upsertedRecords = append(r.upsertedRecords, rec)
+	return nil
+}
+func (r *auditBatchRepo) UpsertContactRecordTx(_ context.Context, _ pgx.Tx, rec *models.CRMContactRecord) error {
+	r.upsertedRecords = append(r.upsertedRecords, rec)
+	return nil
+}
+func (r *auditBatchRepo) UpsertLink(context.Context, *models.CRMExternalLink) error {
+	return nil
+}
+func (r *auditBatchRepo) UpsertLinkTx(context.Context, pgx.Tx, *models.CRMExternalLink) error {
+	return nil
+}
+func (r *auditBatchRepo) UpdateContactFields(context.Context, uuid.UUID, uuid.UUID, map[string]string, map[string]string) error {
+	return nil
+}
+func (r *auditBatchRepo) UpdateContactFieldsTx(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, map[string]string, map[string]string) error {
+	return nil
+}
+func (r *auditBatchRepo) DeleteContactRecord(_ context.Context, _ uuid.UUID, _ models.CRMProvider, extID string) error {
+	r.deletedRecords = append(r.deletedRecords, extID)
+	return nil
+}
+func (r *auditBatchRepo) DeleteMirrored(_ context.Context, _ uuid.UUID, _ models.CRMProvider, objType, extID string) error {
+	r.deletedMirrored = append(r.deletedMirrored, objType+":"+extID)
+	return nil
+}
+func (r *auditBatchRepo) EnqueueJob(_ context.Context, job *models.CRMSyncJob) error {
+	r.enqueuedJobs = append(r.enqueuedJobs, job)
+	return nil
+}
+func (r *auditBatchRepo) OrgForConnection(context.Context, models.CRMProvider, uuid.UUID) (uuid.UUID, error) {
+	if r.settings != nil {
+		return r.settings.OrganizationID, nil
+	}
+	return uuid.Nil, nil
+}
+func (r *auditBatchRepo) GetActiveTwentyCutoverRun(context.Context, uuid.UUID) (*models.TwentyCutoverRun, error) {
+	return r.cutoverRun, nil
+}
+func (r *auditBatchRepo) UpdateTwentyCutoverRunState(_ context.Context, _ uuid.UUID, runID uuid.UUID, _ models.TwentyCutoverState, to models.TwentyCutoverState, _ map[string]int64, _ string) (bool, error) {
+	if to == models.TwentyCutoverCancelled {
+		r.cancelledRunID = runID
+	}
+	return true, nil
+}
+func (r *auditBatchRepo) CreateTwentyCutoverRun(_ context.Context, run *models.TwentyCutoverRun) error {
+	r.createdRun = run
+	return nil
+}
+func (r *auditBatchRepo) GetTwentyCheckpoint(context.Context, uuid.UUID, int64, string) (*models.TwentyPullCheckpoint, error) {
+	return nil, nil
+}
+func (r *auditBatchRepo) ClaimTwentyCheckpoint(context.Context, *models.TwentyPullCheckpoint, time.Duration) (uuid.UUID, bool, error) {
+	return uuid.New(), true, nil
+}
+func (r *auditBatchRepo) WithTwentyCheckpoint(_ context.Context, _ *models.TwentyPullCheckpoint, _ uuid.UUID, mirror repository.TwentyCheckpointMirror) (bool, error) {
+	if err := mirror(context.Background(), nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+func (r *auditBatchRepo) UpsertTwentyRelationLinkTx(context.Context, pgx.Tx, *models.TwentyRelationLink) error {
+	return nil
+}
+func (r *auditBatchRepo) ArchiveStaleTwentyRelationLinksTx(_ context.Context, _ pgx.Tx, _ uuid.UUID, _ int64, _ string, keep []uuid.UUID) error {
+	r.archivedStale = append(r.archivedStale, keep)
+	return nil
+}
+func (r *auditBatchRepo) SetCursor(context.Context, uuid.UUID, models.CRMProvider, string, *time.Time, string) error {
+	return nil
+}
+func (r *auditBatchRepo) GetLinkByLocal(_ context.Context, _ uuid.UUID, _ models.CRMProvider, _ string, id uuid.UUID) (*models.CRMExternalLink, error) {
+	if r.linksByLocal != nil {
+		return r.linksByLocal[id], nil
+	}
+	return nil, nil
+}
+func (r *auditBatchRepo) LinksForLocal(_ context.Context, _ uuid.UUID, _ models.CRMProvider, _ string, ids []uuid.UUID) (map[uuid.UUID]models.CRMExternalLink, error) {
+	out := map[uuid.UUID]models.CRMExternalLink{}
+	for _, id := range ids {
+		if l := r.linksByLocal[id]; l != nil {
+			out[id] = *l
+		}
+	}
+	return out, nil
+}
+func (r *auditBatchRepo) ListOwners(context.Context, uuid.UUID, models.CRMProvider) ([]models.CRMOwner, error) {
+	return r.owners, nil
+}
+func (r *auditBatchRepo) OwnerForUser(_ context.Context, _ uuid.UUID, _ models.CRMProvider, uid uuid.UUID) (string, error) {
+	return r.ownerByUser[uid], nil
+}
+
+type auditHealthConn struct {
+	config       map[string]any
+	conn         *models.IntegrationConnection
+	markedStatus models.IntegrationStatus
+}
+
+func (c *auditHealthConn) GetConnection(context.Context, uuid.UUID, uuid.UUID) (*models.IntegrationConnection, error) {
+	return c.conn, nil
+}
+func (c *auditHealthConn) ConnectionConfig(context.Context, uuid.UUID, uuid.UUID) (map[string]any, *models.IntegrationConnection, error) {
+	return c.config, c.conn, nil
+}
+func (c *auditHealthConn) MarkConnectionHealth(_ context.Context, _ uuid.UUID, status models.IntegrationStatus, _ models.IntegrationHealth, _ string) {
+	c.markedStatus = status
+}
+
+type auditRealtime struct {
+	calls []string
+}
+
+func (r *auditRealtime) PublishCRMSynced(_ context.Context, _ uuid.UUID, objects []string, contactID string) {
+	r.calls = append(r.calls, strings.Join(objects, ",")+":"+contactID)
+}
+
+func newTestTwentyClient(t *testing.T, handler http.HandlerFunc) *Client {
+	t.Helper()
+	srv := httptest.NewTLSServer(handler)
+	t.Cleanup(srv.Close)
+	origin, err := twentyrest.ParseOrigin("https://127.0.0.1")
+	if err != nil {
+		t.Fatalf("ParseOrigin failed: %v", err)
+	}
+	testClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			clone.URL.Host = strings.TrimPrefix(srv.URL, "https://")
+			return srv.Client().Transport.RoundTrip(clone)
+		}),
+	}
+	rest, err := twentyrest.NewForTest(origin, "secret", testClient)
+	if err != nil {
+		t.Fatalf("NewForTest failed: %v", err)
+	}
+	return &Client{rest: rest}
+}
+
+func TestApplyPeoplePageTxBatchesContactRecords(t *testing.T) {
+	orgID := uuid.New()
+	c1 := uuid.New()
+	c2 := uuid.New()
+	repo := &auditBatchRepo{
+		idsByEmail: map[string]uuid.UUID{"a@example.test": c1, "b@example.test": c2},
+		batchRecords: map[uuid.UUID]*models.CRMContactRecord{
+			c1: {ContactID: c1, OwnerExternalID: "owner-1", LifecycleStage: "SQL", LeadStatus: "OPEN"},
+			c2: {ContactID: c2, OwnerExternalID: "owner-2", LifecycleStage: "MQL", LeadStatus: "NEW"},
+		},
+	}
+	p := &Puller{Deps: PullDeps{CRM: repo}}
+	people := []Person{
+		{ID: uuid.New(), Emails: PersonEmails{PrimaryEmail: "a@example.test"}},
+		{ID: uuid.New(), Emails: PersonEmails{PrimaryEmail: "b@example.test"}},
+	}
+	if err := p.applyPeoplePageTx(context.Background(), nil, orgID, people); err != nil {
+		t.Fatalf("applyPeoplePageTx failed: %v", err)
+	}
+	if repo.batchCalls != 1 || repo.singleCalls != 0 {
+		t.Fatalf("expected 1 batch call and 0 single calls, got batch=%d single=%d", repo.batchCalls, repo.singleCalls)
+	}
+	if len(repo.upsertedRecords) != 2 || repo.upsertedRecords[0].OwnerExternalID != "owner-1" || repo.upsertedRecords[1].LifecycleStage != "MQL" {
+		t.Fatalf("expected existing mapped metadata preserved, got %+v", repo.upsertedRecords)
+	}
+}
+
+func TestRefreshFromWebhookPersonPreservesMappedFields(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	localID := uuid.New()
+	extID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       provider,
+			ConnectionID:   &connID,
+			Config:         models.CRMProviderConfig{For: provider, FieldMap: map[string]string{"lead_status": "warmblyStatus"}},
+		},
+		idsByEmail: map[string]uuid.UUID{"ada@example.test": localID},
+		batchRecords: map[uuid.UUID]*models.CRMContactRecord{
+			localID: {ContactID: localID, OwnerExternalID: "owner-keep", LifecycleStage: "SQL", LeadStatus: "OLD"},
+		},
+	}
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"person":{"id":"`+extID.String()+`","emails":{"primaryEmail":"ada@example.test"},"warmblyStatus":"INTERESTED"}},"errors":[]}`)
+	})
+	d := &Drainer{
+		Repo: repo,
+		ClientFactory: func(context.Context, uuid.UUID, uuid.UUID) (*Client, error) {
+			return client, nil
+		},
+	}
+	target := &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, Generation: 1, State: models.TwentyTargetActive}
+	if err := d.refreshFromWebhook(context.Background(), orgID, target, map[string]any{
+		"object_type": "person",
+		"external_id": extID.String(),
+		"event":       "person.updated",
+	}); err != nil {
+		t.Fatalf("refreshFromWebhook failed: %v", err)
+	}
+	if len(repo.upsertedRecords) != 1 {
+		t.Fatalf("expected 1 upserted record, got %d", len(repo.upsertedRecords))
+	}
+	got := repo.upsertedRecords[0]
+	if got.OwnerExternalID != "owner-keep" || got.LifecycleStage != "SQL" || got.LeadStatus != "INTERESTED" {
+		t.Fatalf("unexpected preserved/updated fields: %+v", got)
+	}
+}
+
+func TestPullAndWebhookHandleDeletedAt(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	personID := uuid.New()
+	oppID := uuid.New()
+	now := time.Now().UTC()
+
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+	}
+	p := &Puller{Deps: PullDeps{CRM: repo}}
+	if err := p.applyPeoplePageTx(context.Background(), nil, orgID, []Person{{ID: personID, DeletedAt: &now}}); err != nil {
+		t.Fatalf("applyPeoplePageTx DeletedAt failed: %v", err)
+	}
+	if len(repo.deletedRecords) != 1 || repo.deletedRecords[0] != personID.String() {
+		t.Fatalf("expected DeleteContactRecord for DeletedAt person, got %+v", repo.deletedRecords)
+	}
+
+	set, err := BuildOpportunityMirrorSet(context.Background(), repo, orgID, uuid.New(), map[string]uuid.UUID{"NEW": uuid.New()}, []Opportunity{
+		{ID: oppID, Name: "Gone", Stage: "NEW", DeletedAt: &now},
+	})
+	if err != nil {
+		t.Fatalf("BuildOpportunityMirrorSet failed: %v", err)
+	}
+	if len(set.Deals) != 0 || len(set.DeletedDeals) != 1 || set.DeletedDeals[0] != oppID.String() {
+		t.Fatalf("expected DeletedDeals to contain %s, got %+v", oppID, set)
+	}
+}
+
+func TestHandleWebhookDeleteNotDroppedByPendingRefresh(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	recID := uuid.New().String()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+	}
+	svc := New(Deps{Repo: repo})
+	if _, err := svc.HandleWebhook(context.Background(), connID, []byte(`{"eventName":"person.updated","objectMetadata":{"nameSingular":"person"},"record":{"id":"`+recID+`"}}`)); err != nil {
+		t.Fatalf("HandleWebhook update failed: %v", err)
+	}
+	if _, err := svc.HandleWebhook(context.Background(), connID, []byte(`{"eventName":"person.deleted","objectMetadata":{"nameSingular":"person"},"record":{"id":"`+recID+`"}}`)); err != nil {
+		t.Fatalf("HandleWebhook delete failed: %v", err)
+	}
+	if len(repo.enqueuedJobs) != 2 {
+		t.Fatalf("expected 2 jobs enqueued, got %d", len(repo.enqueuedJobs))
+	}
+	if repo.enqueuedJobs[0].DedupeKey == repo.enqueuedJobs[1].DedupeKey {
+		t.Fatalf("expected distinct dedupe keys for refresh vs delete, both were %q", repo.enqueuedJobs[0].DedupeKey)
+	}
+}
+
+func TestActiveAndOnEventDuringBlockedTarget(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	contactID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetBlocked, Generation: 1},
+	}
+	svc := New(Deps{Repo: repo, Connections: &auditHealthConn{}})
+	if !svc.Active(context.Background(), orgID) {
+		t.Fatal("expected Service.Active to remain true when provider is twenty and target is blocked")
+	}
+	svc.OnEvent(context.Background(), orgID, models.WebhookEventCampaignReplyReceived, map[string]any{
+		"intent":     string(models.ReplyIntentPositive),
+		"contact_id": contactID.String(),
+	})
+	if len(repo.enqueuedJobs) != 1 {
+		t.Fatalf("expected OnEvent to enqueue job while blocked, got %d", len(repo.enqueuedJobs))
+	}
+	if _, xerr := svc.SyncHealth(context.Background(), orgID); xerr == nil || xerr.Identifier != errTargetUnavailable.Identifier {
+		t.Fatalf("expected SyncHealth to return errTargetUnavailable, got %v", xerr)
+	}
+	if xerr := svc.SyncNow(context.Background(), orgID); xerr == nil || xerr.Identifier != errTargetUnavailable.Identifier {
+		t.Fatalf("expected SyncNow to return errTargetUnavailable, got %v", xerr)
+	}
+	if _, xerr := svc.ContactView(context.Background(), orgID, contactID); xerr == nil || xerr.Identifier != errTargetUnavailable.Identifier {
+		t.Fatalf("expected ContactView to return errTargetUnavailable, got %v", xerr)
+	}
+}
+
+func TestCutoverStartCancelsStaleStagingRun(t *testing.T) {
+	orgID := uuid.New()
+	oldConn := uuid.New()
+	newConn := uuid.New()
+	staleID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderNative, UpdatedAt: time.Now().UTC()},
+		cutoverRun: &models.TwentyCutoverRun{
+			ID:           staleID,
+			ConnectionID: oldConn,
+			Generation:   1,
+			State:        models.TwentyCutoverStaging,
+		},
+	}
+	cutover := &CutoverService{Repo: repo}
+	run, xerr := cutover.Start(context.Background(), models.TwentySyncScope{
+		OrganizationID: orgID,
+		ConnectionID:   newConn,
+		Generation:     2,
+	})
+	if xerr != nil {
+		t.Fatalf("CutoverService.Start failed: %v", xerr)
+	}
+	if repo.cancelledRunID != staleID || run == nil || run.ID == staleID {
+		t.Fatalf("expected stale run %s cancelled and new run created, cancelled=%s run=%+v", staleID, repo.cancelledRunID, run)
+	}
+}
+
+func TestPullTaskTargetsArchivesDeletedEdgesOnFullScan(t *testing.T) {
+	orgID := uuid.New()
+	edge1 := uuid.New()
+	taskID := uuid.New()
+	personID := uuid.New()
+	repo := &auditBatchRepo{}
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"taskTargets":[{"id":"`+edge1.String()+`","taskId":"`+taskID.String()+`","targetPersonId":"`+personID.String()+`"}]},"pageInfo":{"hasNextPage":false},"errors":[]}`)
+	})
+	p := &Puller{Deps: PullDeps{CRM: repo, Checkpoints: repo}}
+	target := &models.TwentyTargetBinding{OrganizationID: orgID, Generation: 3, State: models.TwentyTargetActive}
+	if err := p.pullTaskTargets(context.Background(), orgID, target, client); err != nil {
+		t.Fatalf("pullTaskTargets failed: %v", err)
+	}
+	if len(repo.archivedStale) != 1 || len(repo.archivedStale[0]) != 1 || repo.archivedStale[0][0] != edge1 {
+		t.Fatalf("expected ArchiveStaleTwentyRelationLinksTx called with [%s], got %+v", edge1, repo.archivedStale)
+	}
+}
+
+func TestReplyOutcomeMarksAuthError(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	contactID := uuid.New()
+	extID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       provider,
+			ConnectionID:   &connID,
+			Config: models.CRMProviderConfig{
+				For:           provider,
+				FieldMap:      map[string]string{"lifecycle_stage": "stageField"},
+				PositiveReply: models.CRMReplyOutcome{LifecycleStage: "SQL"},
+			},
+		},
+		batchRecords: map[uuid.UUID]*models.CRMContactRecord{
+			contactID: {ContactID: contactID, ExternalID: extID.String()},
+		},
+	}
+	conns := &auditHealthConn{}
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"messages":["invalid token"]}`)
+	})
+	d := &Drainer{
+		Repo:        repo,
+		Connections: conns,
+		ClientFactory: func(context.Context, uuid.UUID, uuid.UUID) (*Client, error) {
+			return client, nil
+		},
+	}
+	// Make GetContactRecord return the record for replyOutcome.
+	repo2 := &struct {
+		*auditBatchRepo
+		rec *models.CRMContactRecord
+	}{
+		auditBatchRepo: repo,
+		rec:            &models.CRMContactRecord{ContactID: contactID, ExternalID: extID.String()},
+	}
+	_ = repo2
+	// Use updateContactRepo-style override via custom wrapper:
+	authRepo := &replyOutcomeAuthRepo{auditBatchRepo: repo, rec: &models.CRMContactRecord{ContactID: contactID, ExternalID: extID.String()}}
+	d.Repo = authRepo
+	target := &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, Generation: 1, State: models.TwentyTargetActive}
+	err := d.replyOutcome(context.Background(), orgID, target, map[string]any{"contact_id": contactID.String()})
+	if err == nil {
+		t.Fatal("expected replyOutcome to fail on 401")
+	}
+	if conns.markedStatus != models.IntegrationStatusReauthRequired {
+		t.Fatalf("expected IntegrationStatusReauthRequired, got %q", conns.markedStatus)
+	}
+}
+
+type replyOutcomeAuthRepo struct {
+	*auditBatchRepo
+	rec *models.CRMContactRecord
+}
+
+func (r *replyOutcomeAuthRepo) GetContactRecord(context.Context, uuid.UUID, uuid.UUID, models.CRMProvider) (*models.CRMContactRecord, error) {
+	return r.rec, nil
+}
+
+func TestPushDealUpdateAndDecorateParity(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	dealID := uuid.New()
+	extDealID := uuid.New()
+	unmappedUser := uuid.New()
+	contactID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, Origin: "https://twenty.example.test", State: models.TwentyTargetActive},
+		linksByLocal: map[uuid.UUID]*models.CRMExternalLink{
+			dealID: {
+				LocalID:    dealID,
+				ExternalID: extDealID.String(),
+				Meta:       map[string]any{"owner": "owner-1", "contact_id": contactID.String()},
+			},
+		},
+		owners: []models.CRMOwner{{ExternalID: "owner-1", FirstName: "Ada", LastName: "Lovelace"}},
+	}
+	rt := &auditRealtime{}
+	ext := NewCRMExternal(repo, &auditHealthConn{
+		config: map[string]any{"origin": "https://twenty.example.test", "api_key": "secret"},
+		conn:   &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty},
+	})
+	ext.realtime = rt
+
+	deal := &models.Deal{ID: dealID, OrganizationID: orgID, Currency: "USD"}
+	_, xerr := ext.PushDealUpdate(context.Background(), orgID, deal, &models.UpdateDeal{AssignedTo: &unmappedUser})
+	if xerr == nil || xerr.Identifier != "crm_owner_unmapped" {
+		t.Fatalf("expected crm_owner_unmapped, got %v", xerr)
+	}
+
+	deals := []models.Deal{{ID: dealID}}
+	ext.DecorateDeals(context.Background(), orgID, deals)
+	if deals[0].External == nil || deals[0].External.OwnerName != "Ada Lovelace" {
+		t.Fatalf("expected OwnerName Ada Lovelace on DecorateDeals, got %+v", deals[0].External)
+	}
+
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"deleteOpportunity":{"id":"`+extDealID.String()+`"}},"errors":[]}`)
+	})
+	_ = client
 }
