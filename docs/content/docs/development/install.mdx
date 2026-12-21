@@ -305,6 +305,8 @@ Put your own compose changes in a `docker-compose.override.yml`, which compose m
 
 ## Updating
 
+Keep migrations `000471` and `000472` in place during an application rollback. The current and previous releases honor [external reply pauses](../guides/campaigns.mdx#mark-a-lead-as-replied) for email and new social dispatches. Finish upgrading all backends before recording replies or exporting workspaces with them. Allow upgraded workers to process pending social cancellations before rolling back. Older workers cannot request these cancellations, and a provider may act on a request it has already received. Use an upgraded instance for reply history, undo and format 4 archives.
+
 An install from before the portal service keeps working when it is updated: only client connect links and shared reports are refused until it has the portal. Run the installer again to add it, as described in [upgrading a self-hosted instance](./configuration.mdx#upgrading-a-self-hosted-instance); the admin panel's update pulls the new release but does not add services to the compose file.
 
 Upgrade the backend first and confirm its database migrations complete before upgrading consumers. Consumers wait up to two minutes for the clean migration version required by their embedded code before starting database-dependent work. If the backend is still old or a migration failed, the consumer exits with an actionable schema-readiness error and can retry through the container restart policy. It does not run migrations or ignore missing tables.

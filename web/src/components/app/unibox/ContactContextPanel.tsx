@@ -48,7 +48,7 @@ import type ContactCampaignState from "@/lib/api/models/app/contacts/ContactCamp
 import type MiniCampaign from "@/lib/api/models/app/campaigns/MiniCampaign";
 import { holdSummary } from "@/lib/api/models/app/contacts/Contact";
 import { CC_RESUME_CONFIRM, leadCanBePaused } from "@/lib/leadHold";
-import { usePermission } from "@/hooks/usePermission";
+import { useWriteGuard } from "@/hooks/usePermission";
 import ExternalReplyButton from "@/components/app/contacts/ExternalReplyButton";
 import { PauseLeadButton, ResumeLeadButton } from "@/components/app/contacts/LeadHoldButtons";
 import LeadStatusPill from "@/components/app/contacts/LeadStatusPill";
@@ -344,7 +344,7 @@ function CampaignsSection({
     fallback: MiniCampaign[];
 }) {
     const statesQ = useContactCampaignStates(contactId);
-    const canWrite = usePermission("MANAGE_CAMPAIGNS");
+    const canWrite = useWriteGuard("MANAGE_CAMPAIGNS").allowed;
     const states = statesQ.data?.data;
 
     // The contact's own campaign list stands in until the per-campaign state loads.

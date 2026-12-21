@@ -166,6 +166,9 @@ func (s *service) ImportFrom(
 		}
 		entry, ok := entries[dataPath(t.Name)]
 		if !ok {
+			if t.Name == "campaign_external_replies" || t.Name == "campaign_leads" {
+				return nil, fmt.Errorf("the archive is missing %s", t.Name)
+			}
 			if t.Name == mailboxBodiesTable {
 				return nil, errors.New("the archive is missing its original inbox messages")
 			}
