@@ -85,6 +85,8 @@ function toUniboxEmail(m: UniboxThreadMessage): UniboxEmail {
     from: m.from_addr?.[0] ?? "",
     to: m.to_addr?.[0] ?? "",
     recipients: m.to_addr ?? [],
+    cc: m.cc,
+    reply_to: m.reply_to,
     subject: m.subject,
     snippet: m.snippet,
     date: new Date(m.internal_date),
@@ -313,7 +315,8 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   const ownAddresses = React.useMemo(() => mailboxAddresses(accounts), [accounts]);
   const lastMessage = messages.filter((m) => !m.exclude_from_reply).at(-1);
   const forwardTarget = messages.at(-1);
-  const lastDetail = useUniboxEmail(lastMessage?.id ?? "", !!lastMessage);
+  // Observe the envelope an expanded bubble loaded, without opening a collapsed message.
+  const lastDetail = useUniboxEmail(lastMessage?.id ?? "", false);
   const lastCanReplyAll = !!lastMessage && canReplyAll(lastMessage, lastDetail.data, ownAddresses);
   // Registered here so `c`, `r`, `a` and `f` are live (and listed in `?`) only while a thread is open.
   useShortcutActions(

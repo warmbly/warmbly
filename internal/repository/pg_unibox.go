@@ -48,6 +48,7 @@ type UniboxRepository interface {
 	// is built from (emails/<ownerID>/<id>), so the body still resolves under
 	// the owner even when a different teammate opens it.
 	GetByIDForOrg(ctx context.Context, orgID, id uuid.UUID) (*models.EmailMessageStoreData, uuid.UUID, error)
+	ReplyParentID(ctx context.Context, orgID uuid.UUID, child *models.ForwardedMessage) (uuid.UUID, error)
 	ContactSentMessageID(ctx context.Context, orgID uuid.UUID, lookup models.ContactEmailLookup) (uuid.UUID, error)
 	GetByThread(ctx context.Context, orgID, emailID uuid.UUID, threadID string, limit int, cursor string) (*models.MailSearchResult, error)
 	// GetByThreadWithin is GetByThread held to the allowed mailboxes before paging; nil allows every mailbox.
@@ -719,6 +720,52 @@ const replyParentIDsSQL = `ARRAY(
 	WHERE btrim(parent.raw, '<> ') <> ''
 )`
 
+const excludeFromReplySQL = `(ue.filed_forward OR ue.folder = 'drafts' OR ue.provider_folder = 'drafts'
+	OR COALESCE('\Draft' = ANY(ue.flags), false))`
+
+func directParentHeader(inReplyTo []string) string {
+	for i := len(inReplyTo) - 1; i >= 0; i-- {
+		id := strings.TrimSpace(inReplyTo[i])
+		if id == "" {
+			continue
+		}
+		if mailhdr.ValidMessageID(id) {
+			return strings.Trim(id, "<>")
+		}
+		break
+	}
+	return ""
+}
+
+// ReplyParentID resolves one unambiguous earlier message independently of thread pagination.
+func (r *uniboxRepository) ReplyParentID(ctx context.Context, orgID uuid.UUID, child *models.ForwardedMessage) (uuid.UUID, error) {
+	header := directParentHeader(child.InReplyTo)
+	if header == "" {
+		return uuid.Nil, nil
+	}
+	const q = `
+		WITH eligible AS NOT MATERIALIZED (
+			SELECT ue.id, ue.internal_date, ue.message_id
+			FROM unibox_emails ue
+			JOIN email_accounts a ON a.id = ue.email_id AND a.organization_id = $1
+			WHERE ue.email_id = $2 AND ue.thread_id = $3 AND NOT ` + excludeFromReplySQL + `
+		)
+		SELECT p.id
+		FROM eligible c
+		JOIN eligible p ON (p.internal_date, p.id) < (c.internal_date, c.id)
+		WHERE c.id = $4 AND btrim(p.message_id, E' \t\r\n') IN ($5, '<' || $5 || '>')
+		LIMIT 2`
+	rows, err := r.db.Query(ctx, q, orgID, child.EmailID, child.ThreadID, child.ID, header)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	id, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[uuid.UUID])
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, pgx.ErrTooManyRows) {
+		return uuid.Nil, nil
+	}
+	return id, err
+}
+
 // A reply can send from a different mailbox, but its quoted history stays in the source mailbox.
 func (r *uniboxRepository) annotateThreadReplies(ctx context.Context, orgID uuid.UUID, emails []models.EmailMessageStoreDataPreview) error {
 	if len(emails) == 0 {
@@ -730,8 +777,7 @@ func (r *uniboxRepository) annotateThreadReplies(ctx context.Context, orgID uuid
 	}
 	const q = `
 		SELECT ue.id, answered.email_account_id, ue.message_id, ue.in_reply_to,
-		       ue.filed_forward OR ue.folder = 'drafts' OR ue.provider_folder = 'drafts'
-		          OR COALESCE('\Draft' = ANY(ue.flags), false) AS excluded
+		       ue.cc, ue.reply_to, ` + excludeFromReplySQL + ` AS excluded
 		FROM unibox_emails ue
 		LEFT JOIN LATERAL (
 			SELECT t.email_account_id
@@ -755,13 +801,15 @@ func (r *uniboxRepository) annotateThreadReplies(ctx context.Context, orgID uuid
 		sender    *uuid.UUID
 		messageID string
 		inReplyTo []string
+		cc        []string
+		replyTo   []string
 		excluded  bool
 	}
 	byID := make(map[uuid.UUID]headers, len(emails))
 	for rows.Next() {
 		var id uuid.UUID
 		var h headers
-		if err := rows.Scan(&id, &h.sender, &h.messageID, &h.inReplyTo, &h.excluded); err != nil {
+		if err := rows.Scan(&id, &h.sender, &h.messageID, &h.inReplyTo, &h.cc, &h.replyTo, &h.excluded); err != nil {
 			return err
 		}
 		byID[id] = h
@@ -783,15 +831,9 @@ func (r *uniboxRepository) annotateThreadReplies(ctx context.Context, orgID uuid
 		if m.ExcludeFromReply {
 			continue
 		}
-		for j := len(h.inReplyTo) - 1; j >= 0; j-- {
-			parent := strings.TrimSpace(h.inReplyTo[j])
-			if parent == "" {
-				continue
-			}
-			if id := earlier[messageKey{m.EmailID, strings.Trim(parent, "<>")}]; id != uuid.Nil && mailhdr.ValidMessageID(parent) {
-				m.ReplyParentID = &id
-			}
-			break
+		m.CC, m.ReplyTo = h.cc, h.replyTo
+		if id := earlier[messageKey{m.EmailID, directParentHeader(h.inReplyTo)}]; id != uuid.Nil {
+			m.ReplyParentID = &id
 		}
 		if mailhdr.ValidMessageID(h.messageID) {
 			m.MessageID = strings.TrimSpace(h.messageID)

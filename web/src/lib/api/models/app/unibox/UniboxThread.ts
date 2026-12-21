@@ -6,6 +6,8 @@ export interface UniboxThreadMessage {
     thread_id: string
     from_addr: string[]
     to_addr: string[]
+    cc?: string[]
+    reply_to?: string[]
     subject: string
     snippet: string
     internal_date: Date

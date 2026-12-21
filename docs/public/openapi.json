@@ -11553,7 +11553,7 @@
       "get": {
         "operationId": "unibox_get_thread",
         "summary": "Get a thread",
-        "description": "Message previews in one conversation, oldest first. Use GET /unibox/{id} for the body. Without an email_id the page covers all accessible mailboxes. Reply parent links stay within one mailbox and page.",
+        "description": "Message previews in one conversation, oldest first. Use GET /unibox/{id} for the body. Without an email_id the page covers all accessible mailboxes. Reply-eligible previews include Cc and Reply-To when present. Reply parent links stay within one mailbox and page.",
         "tags": [
           "unibox"
         ],
@@ -12558,7 +12558,7 @@
       "get": {
         "operationId": "unibox_get_reply_history",
         "summary": "Preview reply history",
-        "description": "Read the additional quoted messages for a reply without changing read state. Requires READ_UNIBOX and access to the source mailbox. Use the ordered message IDs as quote_history_ids on POST /unibox/reply.",
+        "description": "Follow direct reply links from the selected message across thread pages without changing read state. Requires READ_UNIBOX and access to the source mailbox. Use the ordered message IDs as quote_history_ids on POST /unibox/reply.",
         "tags": [
           "unibox"
         ],
@@ -88390,6 +88390,20 @@
                 "message_id": {
                   "type": "string",
                   "description": "RFC Message-ID to use as the reply header when present."
+                },
+                "cc": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Cc recipients on a reply-eligible thread preview, if present."
+                },
+                "reply_to": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Reply-To addresses on a reply-eligible thread preview, if present."
                 },
                 "reply_parent_id": {
                   "type": "string",

@@ -238,6 +238,9 @@ type EmailMessageStoreDataPreview struct {
 	// Thread reads provide the wire ID and the directly linked earlier message in this mailbox.
 	MessageID     string     `json:"message_id,omitempty"`
 	ReplyParentID *uuid.UUID `json:"reply_parent_id,omitempty"`
+	// Reply all can use the envelope without opening a collapsed message.
+	CC      []string `json:"cc,omitempty"`
+	ReplyTo []string `json:"reply_to,omitempty"`
 	// Drafts and forwards filed into a conversation are not part of its reply chain.
 	ExcludeFromReply bool `json:"exclude_from_reply,omitempty"`
 

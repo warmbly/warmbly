@@ -69,30 +69,39 @@ func HistoryText(plain, bodyHTML string) (string, bool) {
 	if plainQuoteMarker.MatchString(plain) {
 		return plain, true
 	}
-	rendered, quoted := mailhtml.PlainTextWithQuote(bodyHTML)
+	rendered, quotes := mailhtml.PlainTextWithQuote(bodyHTML)
 	if plain == "" {
-		return rendered, quoted != "" || plainQuoteMarker.MatchString(rendered)
+		return rendered, len(quotes) > 0 || plainQuoteMarker.MatchString(rendered)
 	}
-	if quoted == "" {
+	if len(quotes) == 0 {
 		return plain, false
 	}
-	return appendMissingHistory(plain, quoted), true
+	return appendMissingHistory(plain, quotes), true
 }
 
-func appendMissingHistory(plain, quoted string) string {
+func appendMissingHistory(plain string, quotes []string) string {
 	// Some providers flatten quoted text without a prefix in the plain alternative.
 	flat := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
-	if strings.Contains(flat(plain), flat(quoted)) {
-		return plain
-	}
-	first, _, _ := strings.Cut(quoted, "\n")
+	original := flat(plain)
 	lines := "\n" + strings.ReplaceAll(plain, "\r\n", "\n")
-	if at := strings.LastIndex(lines, "\n"+first); at >= 0 {
-		if rest, ok := strings.CutPrefix(quoted, lines[at+1:]+"\n"); ok {
-			quoted = strings.TrimSpace(rest)
+	seen := make(map[string]bool)
+	var missing strings.Builder
+	for _, block := range quotes {
+		key := flat(block)
+		if seen[key] || strings.Contains(original, key) {
+			continue
 		}
+		seen[key] = true
+		first, _, _ := strings.Cut(block, "\n")
+		if at := strings.LastIndex(lines, "\n"+first); at >= 0 {
+			if rest, ok := strings.CutPrefix(block, lines[at+1:]+"\n"); ok {
+				block = strings.TrimSpace(rest)
+			}
+		}
+		missing.WriteString("\n\n")
+		missing.WriteString(block)
 	}
-	return plain + "\n\n" + quoted
+	return plain + missing.String()
 }
 
 // Parent is the text of an earlier message missing from the quoted body.

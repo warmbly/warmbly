@@ -174,7 +174,7 @@ Returns message previews for a single conversation, oldest first, with cursor pa
 
 Fetch the full body of a message in `data` with `GET /unibox/:id`. The optional `answers_mailbox_id` identifies the sending mailbox when the reply reached a different [shared reply inbox](../../guides/mailboxes.mdx#a-shared-reply-inbox).
 
-For a reply, pass the selected row's RFC `message_id` in `in_reply_to` when available. The optional `reply_parent_id` is the stored UUID of the direct parent on this page, in the same mailbox and thread. A draft or a forward filed into the thread has `exclude_from_reply: true`. Leave these messages out of quoted history.
+For a reply, pass the selected row's RFC `message_id` in `in_reply_to` when available. The optional `cc` and `reply_to` arrays let you prepare Reply all without opening the message. The optional `reply_parent_id` is the stored UUID of the direct parent on this page, in the same mailbox and thread. A draft or a forward filed into the thread has `exclude_from_reply: true`. Leave these messages out of quoted history.
 
 ### Response
 
@@ -557,7 +557,7 @@ Cancels a pending scheduled send from any of the organization's mailboxes (for a
 
 Use the stored message UUID as `id`. This read requires `READ_UNIBOX`, the `access_unibox` organization permission and access to the source mailbox. It leaves the read state of every message unchanged.
 
-The response contains a `messages` array of earlier messages in the same mailbox and thread, nearest parent first. Each entry has `id`, `from`, `date` and `body_plain`. The selected message is separate. A message that already quotes the exchange needs no extra parents, so the array is empty.
+The response contains a `messages` array of earlier messages in the same mailbox and thread, nearest parent first. Warmbly follows direct reply links from the selected message across thread pages, even when its preview has no `reply_parent_id`. Each entry has `id`, `from`, `date` and `body_plain`. The selected message is separate. A message that already quotes the exchange needs no extra parents, so the array is empty.
 
 The optional `notice` is `limited` at 11 additional messages or 48,000 bytes of added text, `unlinked` when the parent cannot be matched or `unavailable` when a stored body cannot be read. An unavailable selected body returns an empty array with `unavailable`.
 

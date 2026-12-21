@@ -27,28 +27,21 @@ func (s *uniboxService) ReplyHistory(ctx context.Context, orgID uuid.UUID, sourc
 		return out
 	}
 
-	thread, err := s.uniboxRepository.GetByThread(ctx, orgID, source.EmailID, source.ThreadID, ThreadLimitMax, "")
-	if err != nil {
-		errs.CaptureException(err)
-		out.Notice = "unavailable"
-		return out
-	}
-	parents := make(map[uuid.UUID]uuid.UUID, len(thread.Data))
-	for _, row := range thread.Data {
-		if row.ReplyParentID != nil && !row.ExcludeFromReply && row.EmailID == source.EmailID && row.ThreadID == source.ThreadID {
-			parents[row.ID] = *row.ReplyParentID
-		}
-	}
 	remaining := maxHistoryBytes
-	id := source.ID
+	child := source
 	for {
-		parent, linked := parents[id]
-		if !linked {
-			out.Notice = "unlinked"
-			break
-		}
 		if len(out.Messages) == MaxReplyParents || remaining <= len("…") {
 			out.Notice = "limited"
+			break
+		}
+		parent, err := s.uniboxRepository.ReplyParentID(ctx, orgID, child)
+		if err != nil {
+			errs.CaptureException(err)
+			out.Notice = "unavailable"
+			break
+		}
+		if parent == uuid.Nil {
+			out.Notice = "unlinked"
 			break
 		}
 		msg, complete, xerr := s.ReplyQuoteSource(ctx, orgID, parent)
@@ -83,7 +76,7 @@ func (s *uniboxService) ReplyHistory(ctx context.Context, orgID uuid.UUID, sourc
 		if quoted || out.Notice != "" || strings.TrimSpace(strings.Join(msg.InReplyTo, "")) == "" {
 			break
 		}
-		id = parent
+		child = msg
 	}
 	return out
 }

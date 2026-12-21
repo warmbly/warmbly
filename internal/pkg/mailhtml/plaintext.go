@@ -48,18 +48,18 @@ func ToPlainText(body string) string {
 	return text
 }
 
-// PlainTextWithQuote also returns the visible history in mail-client quote blocks.
-func PlainTextWithQuote(body string) (text, quote string) {
+// PlainTextWithQuote keeps separate quote blocks apart when a reply answers inline.
+func PlainTextWithQuote(body string) (text string, quotes []string) {
 	return renderPlainText(body, true)
 }
 
-func renderPlainText(body string, trackQuote bool) (text, quote string) {
+func renderPlainText(body string, trackQuote bool) (text string, quotes []string) {
 	if strings.TrimSpace(body) == "" {
-		return "", ""
+		return "", nil
 	}
 	doc, err := html.Parse(strings.NewReader(body))
 	if err != nil {
-		return collapseText(body), ""
+		return collapseText(body), nil
 	}
 	w := &textWriter{}
 	var history quotedText
@@ -75,21 +75,18 @@ func renderPlainText(body string, trackQuote bool) (text, quote string) {
 	if history.tail {
 		history.append(text[history.start:])
 	}
-	return strings.TrimSpace(text), history.String()
+	return strings.TrimSpace(text), history.blocks
 }
 
 type quotedText struct {
-	strings.Builder
-	start int
-	tail  bool
+	blocks []string
+	start  int
+	tail   bool
 }
 
 func (q *quotedText) append(body string) {
 	if body = strings.TrimSpace(body); body != "" {
-		if q.Len() > 0 {
-			q.WriteString("\n\n")
-		}
-		q.WriteString(body)
+		q.blocks = append(q.blocks, body)
 	}
 }
 

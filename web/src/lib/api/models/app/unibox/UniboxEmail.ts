@@ -6,6 +6,9 @@ export default interface UniboxEmail {
   to: string;
   /** Every To recipient as the header carried them; `to` is the first. */
   recipients?: string[];
+  /** Thread previews can offer Reply all without opening the message. */
+  cc?: string[];
+  reply_to?: string[];
   subject: string;
   date: Date;
   is_seen: boolean;

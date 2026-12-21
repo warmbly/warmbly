@@ -52,9 +52,9 @@ export function replyRecipients(
     if (mode === "forward") return { to: [], cc: [] };
 
     const from = addresses(detail?.from?.length ? detail.from : email.from ? [email.from] : []);
-    const replyTo = addresses(detail?.ReplyTo);
+    const replyTo = addresses(detail?.ReplyTo ?? email.reply_to);
     const originalTo = addresses(detail?.to?.length ? detail.to : email.recipients?.length ? email.recipients : email.to ? [email.to] : []);
-    const originalCc = addresses(detail?.cc);
+    const originalCc = addresses(detail?.cc ?? email.cc);
     const skip = new Set(own);
     const fromSelf = from.length > 0 && from.every((a) => own.has(a.toLowerCase()));
 
