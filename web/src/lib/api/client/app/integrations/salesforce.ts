@@ -59,12 +59,13 @@ export async function getSalesforceMetadata(id: string): Promise<SalesforceMetad
     });
 }
 
-export async function searchSalesforceUsers(id: string, q: string): Promise<SalesforceUser[]> {
+export async function searchSalesforceUsers(id: string, q: string, signal?: AbortSignal): Promise<SalesforceUser[]> {
     const body = await Request<{ data: SalesforceUser[] }>({
         method: "GET",
         url: `${base(id)}/users`,
         params: { q },
         authorization: true,
+        signal,
     });
     return body?.data ?? [];
 }
@@ -79,12 +80,13 @@ export async function listSalesforceListViews(id: string, object: "Lead" | "Cont
     return body?.data ?? [];
 }
 
-export async function searchSalesforceCampaigns(id: string, q: string): Promise<SalesforceCampaign[]> {
+export async function searchSalesforceCampaigns(id: string, q: string, signal?: AbortSignal): Promise<SalesforceCampaign[]> {
     const body = await Request<{ data: SalesforceCampaign[] }>({
         method: "GET",
         url: `${base(id)}/campaigns`,
         params: { q },
         authorization: true,
+        signal,
     });
     return body?.data ?? [];
 }

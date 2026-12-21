@@ -913,6 +913,7 @@ const (
 var OfferedFilterTypes = []SearchContactsFilterType{
 	SearchContactsFilterTypeEqual, SearchContactsFilterTypeContains,
 	SearchContactsFilterTypeStartsWith, SearchContactsFilterTypeEndsWith,
+	SearchContactsFilterTypeNotEqual, SearchContactsFilterTypeNotContains,
 }
 
 type SearchContactsFilter struct {

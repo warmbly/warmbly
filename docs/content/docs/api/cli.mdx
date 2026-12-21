@@ -218,6 +218,8 @@ warmbly campaign list --template '{{range .data}}{{.name}}{{"\n"}}{{end}}'
 
 `--all` walks the cursor on any list command and merges every page into one response.
 
+`warmbly status` reads every page of mailboxes and campaigns the same way, so its counts cover the whole workspace. When a list could not be read to the end, the section says its figures are partial, and `--json` keeps `has_more` set on that list; `pagination.total` there is the number of rows read.
+
 ## Sending real mail
 
 Anything that puts mail on the wire asks first, and refuses rather than sending when there is no terminal to ask on:
