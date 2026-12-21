@@ -37,6 +37,15 @@ func (s *userService) SaveUser(ctx context.Context, user *models.User) *errx.Err
 	return nil
 }
 
+// ForgetUser drops the cached copy, so the next read loads the account from the database.
+func (s *userService) ForgetUser(ctx context.Context, userID uuid.UUID) *errx.Error {
+	if err := s.cache.Del(ctx, getUserKey(userID)).Err(); err != nil {
+		errs.CaptureException(err)
+		return errx.InternalError()
+	}
+	return nil
+}
+
 func (s *userService) getUser(ctx context.Context, userID uuid.UUID) (*models.User, *errx.Error) {
 	data, err := s.cache.Get(ctx, getUserKey(userID)).Bytes()
 	if err != nil {
