@@ -22,8 +22,8 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
-// CRM mode: which CRM the workspace runs on (Warmbly's own, HubSpot or
-// Pipedrive), and the connected side of it.
+// CRM mode: which CRM the workspace runs on (Warmbly's own, HubSpot,
+// Pipedrive or Twenty), and the connected side of it.
 
 func (h *Handler) crmReady(c *gin.Context) (uuid.UUID, bool) {
 	orgID := middleware.GetOrganizationID(c)

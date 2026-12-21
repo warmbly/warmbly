@@ -380,7 +380,7 @@ type Handler struct {
 	// Pipedrive runs a workspace's CRM on Pipedrive when it chooses so.
 	Pipedrive *pipedrive.Service
 	// Twenty runs a workspace's CRM on self-hosted Twenty when selected.
-	Twenty *twenty.CRMMode
+	Twenty *twenty.Service
 	// CRMModes routes the CRM mode endpoints to the CRM a workspace runs on.
 	CRMModes *crmmode.Registry
 
