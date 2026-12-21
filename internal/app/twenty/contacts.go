@@ -235,15 +235,25 @@ func applyMappedPersonFields(rec *models.CRMContactRecord, settings *repository.
 			}
 			return ""
 		}
-		if v := readMapped("owner", "owner_id"); v != "" {
-			rec.OwnerExternalID = v
+		applyMapped := func(dst *string, keys ...string) {
+			if v := readMapped(keys...); v != "" {
+				*dst = v
+				return
+			}
+			for _, k := range keys {
+				prop := strings.TrimSpace(settings.Config.FieldMap[k])
+				if prop == "" {
+					continue
+				}
+				if _, present := person.RawFields[prop]; present {
+					*dst = ""
+					return
+				}
+			}
 		}
-		if v := readMapped("lifecycle_stage"); v != "" {
-			rec.LifecycleStage = v
-		}
-		if v := readMapped("lead_status"); v != "" {
-			rec.LeadStatus = v
-		}
+		applyMapped(&rec.OwnerExternalID, "owner", "owner_id")
+		applyMapped(&rec.LifecycleStage, "lifecycle_stage")
+		applyMapped(&rec.LeadStatus, "lead_status")
 	}
 	rec.Properties = props
 }

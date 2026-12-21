@@ -370,6 +370,86 @@ func TestDrainerWiredWithClientFactory(t *testing.T) {
 	}
 }
 
+func TestRefreshContactClearsExplicitlyClearedFields(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	contactID := uuid.New()
+	extID := uuid.New()
+	ownerID := uuid.New()
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// warmblyStage is explicitly null, warmblyStatus is explicitly empty, warmblyOwner is omitted.
+		_, _ = io.WriteString(w, `{"data":{"person":{"id":"`+extID.String()+`","name":{"firstName":"Ada"},"emails":{"primaryEmail":"ada@example.test"},"warmblyStage":null,"warmblyStatus":""}},"errors":[]}`)
+	}))
+	defer srv.Close()
+
+	repo := &updateContactRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       models.CRMProviderTwenty,
+			ConnectionID:   &connID,
+			Config: models.CRMProviderConfig{FieldMap: map[string]string{
+				"owner":           "warmblyOwner",
+				"lifecycle_stage": "warmblyStage",
+				"lead_status":     "warmblyStatus",
+			}},
+		},
+		target: &models.TwentyTargetBinding{
+			OrganizationID: orgID,
+			ConnectionID:   &connID,
+			State:          models.TwentyTargetActive,
+			Generation:     1,
+		},
+		rec: &models.CRMContactRecord{
+			OrganizationID:  orgID,
+			ContactID:       contactID,
+			Provider:        models.CRMProviderTwenty,
+			ExternalID:      extID.String(),
+			OwnerExternalID: ownerID.String(),
+			LifecycleStage:  "SQL",
+			LeadStatus:      "interested",
+		},
+	}
+	conns := &updateContactConns{
+		origin: "https://crm.example.test",
+		conn: &models.IntegrationConnection{
+			ID:             connID,
+			OrganizationID: orgID,
+			Provider:       models.IntegrationTwenty,
+		},
+	}
+	svc := New(Deps{Repo: repo, Connections: conns})
+	origin, _ := twentyrest.ParseOrigin("https://127.0.0.1")
+	testClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			clone.URL.Host = strings.TrimPrefix(srv.URL, "https://")
+			return srv.Client().Transport.RoundTrip(clone)
+		}),
+	}
+	rest, _ := twentyrest.NewForTest(origin, "secret", testClient)
+	svc.clients[orgID] = &orgClient{
+		Client:     &Client{rest: rest},
+		connID:     connID,
+		credDigest: credentialDigest("https://crm.example.test", "secret"),
+	}
+
+	view, xerr := svc.RefreshContact(context.Background(), orgID, contactID)
+	if xerr != nil {
+		t.Fatalf("RefreshContact failed: %v", xerr)
+	}
+	if view.LifecycleStage != nil {
+		t.Fatalf("expected explicitly null lifecycle_stage to be cleared, got %+v", view.LifecycleStage)
+	}
+	if view.LeadStatus != nil {
+		t.Fatalf("expected explicitly empty lead_status to be cleared, got %+v", view.LeadStatus)
+	}
+	if view.Owner == nil || view.Owner.ExternalID != ownerID.String() {
+		t.Fatalf("expected absent owner field to remain unchanged, got %+v", view.Owner)
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {

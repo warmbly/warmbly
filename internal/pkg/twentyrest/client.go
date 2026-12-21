@@ -185,14 +185,8 @@ func (l *limiter) wait(ctx context.Context, origin, workspaceKey string) error {
 	for {
 		slot := time.Now().UnixNano() / int64(limitWindow)
 		key := limiterKey(origin, workspaceKey, slot)
-		n, err := l.rc.Incr(ctx, key).Result()
-		if err != nil {
-			return nil
-		}
-		if n == 1 {
-			_ = l.rc.Expire(ctx, key, limitWindow+time.Second).Err()
-		}
-		if n <= requestsPerWindow {
+		allowed, err := l.rc.ReserveAttempt(ctx, key, requestsPerWindow, limitWindow+time.Second)
+		if err != nil || allowed {
 			return nil
 		}
 		next := time.Unix(0, (slot+1)*int64(limitWindow))
