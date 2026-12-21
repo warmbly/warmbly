@@ -414,9 +414,12 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const hasContent = hasBody || mode === "forward";
     // Recipients come from the full envelope (Reply-To, Cc); a restored draft keeps its own.
     const awaitingEnvelope = isReply && !restored && replyDetail.isPending;
+    // A failed load leaves From-based guesses; they send only once the sender retries or edits them.
+    const envelopeFailed = isReply && !restored && replyDetail.isError && JSON.stringify({ to, cc }) === addressedKey;
     const canSend =
         hasContent &&
         !awaitingEnvelope &&
+        !envelopeFailed &&
         !htmlTooLong &&
         to.length > 0 &&
         to.every(looksLikeEmail) &&
@@ -428,6 +431,10 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
         if (!canSend && !isSending) {
             if (awaitingEnvelope) {
                 toast.error("Still loading who the message went to");
+                return;
+            }
+            if (envelopeFailed) {
+                toast.error("Couldn't load who the message went to. Retry, or check the recipients");
                 return;
             }
             if (!hasContent) {
@@ -744,6 +751,33 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                     )}
                 </HeaderRow>
                 <AnimatePresence initial={false}>
+                    {envelopeFailed && (
+                        <motion.div
+                            key="envelope"
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: "auto", opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            className="overflow-hidden"
+                        >
+                            <div
+                                role="status"
+                                className="px-4 py-1.5 flex items-start gap-1.5 border-b border-amber-100 bg-amber-50/60 text-[11px] text-amber-800"
+                            >
+                                <InfoIcon className="w-3 h-3 mt-px shrink-0 text-amber-600" />
+                                <span className="min-w-0 flex-1 leading-snug">
+                                    Couldn't load who the message went to, so Reply-To and Cc may be missing. Retry, or edit the recipients to send as they are.
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => void replyDetail.refetch()}
+                                    className="shrink-0 font-medium text-amber-900 underline underline-offset-2 hover:text-amber-950"
+                                >
+                                    Retry
+                                </button>
+                            </div>
+                        </motion.div>
+                    )}
                     {senderProblem && (
                         <motion.div
                             key="inactive"
@@ -838,7 +872,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                     id="reply-body"
                     state={bodyState}
                     onSend={() => {
-                        if (canSend) handleInstant();
+                        if (canSend || awaitingEnvelope || envelopeFailed) handleInstant();
                     }}
                     onEscape={closeKeepingDraft}
                     className="px-4 py-2.5"
@@ -857,7 +891,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                 onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                         e.preventDefault();
-                        if (canSend) handleInstant();
+                        if (canSend || awaitingEnvelope || envelopeFailed) handleInstant();
                     } else if (e.key === "Escape") {
                         e.preventDefault();
                         e.stopPropagation();
@@ -967,7 +1001,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                     type="button"
                     onClick={handleInstant}
                     disabled={!canSend}
-                    title={awaitingEnvelope ? "Loading who the message went to" : undefined}
+                    title={awaitingEnvelope ? "Loading who the message went to" : envelopeFailed ? "Couldn't load who the message went to" : undefined}
                     className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                     {isSending || awaitingEnvelope ? (
