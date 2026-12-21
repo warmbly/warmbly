@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -20,6 +21,7 @@ import (
 type CRMExternal struct {
 	repo  repository.CRMProviderRepository
 	conns ConnectionReader
+	cache *cache.Cache
 }
 
 func NewCRMExternal(repo repository.CRMProviderRepository, conns ...ConnectionReader) *CRMExternal {
@@ -28,6 +30,10 @@ func NewCRMExternal(repo repository.CRMProviderRepository, conns ...ConnectionRe
 		c = conns[0]
 	}
 	return &CRMExternal{repo: repo, conns: c}
+}
+
+func NewCRMExternalWithCache(repo repository.CRMProviderRepository, conns ConnectionReader, rc *cache.Cache) *CRMExternal {
+	return &CRMExternal{repo: repo, conns: conns, cache: rc}
 }
 
 func (e *CRMExternal) Active(ctx context.Context, orgID uuid.UUID) bool {
@@ -56,7 +62,7 @@ func (e *CRMExternal) activeClient(ctx context.Context, orgID uuid.UUID) (*Clien
 	}
 	origin, _ := cfg["origin"].(string)
 	apiKey, _ := cfg["api_key"].(string)
-	client, err := NewClient(origin, apiKey)
+	client, err := NewClientForWorkspace(origin, apiKey, row.ConnectionID.String(), e.cache)
 	if err != nil {
 		return nil, nil, errTwentyTargetUnavailable
 	}

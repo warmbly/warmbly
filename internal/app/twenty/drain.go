@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
+	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/idlepoll"
 	"github.com/warmbly/warmbly/internal/pkg/twentyrest"
@@ -32,11 +33,13 @@ func (e *errContinue) Error() string { return "continue" }
 
 // Drainer processes queued Twenty CRM sync jobs in the consumer process.
 type Drainer struct {
-	Repo        repository.CRMProviderRepository
-	CRM         repository.CRMRepository
-	Contacts    ContactReader
-	Connections ConnectionReader
-	Realtime    Realtime
+	Repo          repository.CRMProviderRepository
+	CRM           repository.CRMRepository
+	Contacts      ContactReader
+	Connections   ConnectionReader
+	Realtime      Realtime
+	Cache         *cache.Cache
+	ClientFactory func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error)
 }
 
 // RunDrainer claims and executes Twenty CRM sync jobs until ctx is canceled.
@@ -218,13 +221,18 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 	if err != nil || extID == uuid.Nil {
 		return nil
 	}
-	cfg, conn, err := d.Connections.ConnectionConfig(ctx, orgID, *target.ConnectionID)
-	if err != nil || conn == nil {
-		return err
+	var client *Client
+	if d.ClientFactory != nil {
+		client, err = d.ClientFactory(ctx, orgID, *target.ConnectionID)
+	} else {
+		cfg, conn, cerr := d.Connections.ConnectionConfig(ctx, orgID, *target.ConnectionID)
+		if cerr != nil || conn == nil {
+			return cerr
+		}
+		origin, _ := cfg["origin"].(string)
+		apiKey, _ := cfg["api_key"].(string)
+		client, err = NewClientForWorkspace(origin, apiKey, target.ConnectionID.String(), d.Cache)
 	}
-	origin, _ := cfg["origin"].(string)
-	apiKey, _ := cfg["api_key"].(string)
-	client, err := NewClient(origin, apiKey)
 	if err != nil {
 		return err
 	}

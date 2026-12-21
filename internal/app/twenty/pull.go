@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
 
+	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -33,6 +34,7 @@ type PullDeps struct {
 	Holds       LeadHolder
 	Suppress    Suppressor
 	Realtime    Realtime
+	Cache       *cache.Cache
 	// Checkpoints is the durable continuation store used by production pulls.
 	// It is optional so offline adapter tests can use the legacy bounded seam.
 	Checkpoints repository.TwentyRepository
@@ -123,8 +125,10 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 	apiKey, _ := config["api_key"].(string)
 	factory := p.Deps.ClientFactory
 	if factory == nil {
+		wsKey := settings.ConnectionID.String()
+		rc := p.Deps.Cache
 		factory = func(origin, token string) (PeopleLister, error) {
-			return NewClient(origin, token)
+			return NewClientForWorkspace(origin, token, wsKey, rc)
 		}
 	}
 	client, err := factory(origin, apiKey)

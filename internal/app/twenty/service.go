@@ -2,6 +2,8 @@ package twenty
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -82,7 +84,8 @@ type Service struct {
 
 type orgClient struct {
 	*Client
-	connID uuid.UUID
+	connID     uuid.UUID
+	credDigest string
 }
 
 type cachedSettings struct {
@@ -97,7 +100,7 @@ const settingsTTL = 30 * time.Second
 func New(d Deps) *Service {
 	s := &Service{
 		d:           d,
-		CRMExternal: NewCRMExternal(d.Repo, d.Connections),
+		CRMExternal: NewCRMExternalWithCache(d.Repo, d.Connections, d.Cache),
 		settings:    map[uuid.UUID]cachedSettings{},
 		clients:     map[uuid.UUID]*orgClient{},
 	}
@@ -108,6 +111,7 @@ func New(d Deps) *Service {
 		Suppress:    d.Suppress,
 		Realtime:    d.Realtime,
 		Checkpoints: d.Repo,
+		Cache:       d.Cache,
 	}}
 	s.drainer = &Drainer{
 		Repo:        d.Repo,
@@ -115,6 +119,14 @@ func New(d Deps) *Service {
 		Contacts:    d.Contacts,
 		Connections: d.Connections,
 		Realtime:    d.Realtime,
+		Cache:       d.Cache,
+		ClientFactory: func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error) {
+			client, xerr := s.client(ctx, orgID, connID)
+			if xerr != nil {
+				return nil, xerr
+			}
+			return client, nil
+		},
 	}
 	return s
 }
@@ -145,7 +157,7 @@ func (s *Service) Forget(orgID uuid.UUID) {
 
 // PeoplePusher returns the narrow integration boundary for explicit People writes.
 func (s *Service) PeoplePusher() PeoplePusher {
-	return PeoplePusher{Repo: s.d.Repo, Connections: s.d.Connections}
+	return PeoplePusher{Repo: s.d.Repo, Connections: s.d.Connections, Cache: s.d.Cache}
 }
 
 // RunDrainer runs the Twenty outbox drainer loop.
@@ -179,29 +191,36 @@ func (s *Service) settingsRow(ctx context.Context, orgID uuid.UUID) (*repository
 	return row, nil
 }
 
+func credentialDigest(origin, apiKey string) string {
+	sum := sha256.Sum256([]byte(origin + "\x00" + apiKey))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *Service) client(ctx context.Context, orgID, connectionID uuid.UUID) (*Client, *errx.Error) {
 	if s.d.Connections == nil || connectionID == uuid.Nil {
 		return nil, errTwentyTargetUnavailable
 	}
-	s.mu.Lock()
-	if oc, ok := s.clients[orgID]; ok && oc.connID == connectionID && oc.Client != nil {
-		s.mu.Unlock()
-		return oc.Client, nil
-	}
-	s.mu.Unlock()
-
 	config, conn, err := s.d.Connections.ConnectionConfig(ctx, orgID, connectionID)
 	if err != nil || conn == nil || conn.OrganizationID != orgID || conn.Provider != models.IntegrationTwenty {
 		return nil, errTwentyTargetUnavailable
 	}
 	origin, _ := config["origin"].(string)
 	apiKey, _ := config["api_key"].(string)
-	client, err := NewClientWithCache(origin, apiKey, s.d.Cache)
+	digest := credentialDigest(origin, apiKey)
+
+	s.mu.Lock()
+	if oc, ok := s.clients[orgID]; ok && oc.connID == connectionID && oc.credDigest == digest && oc.Client != nil {
+		s.mu.Unlock()
+		return oc.Client, nil
+	}
+	s.mu.Unlock()
+
+	client, err := NewClientForWorkspace(origin, apiKey, connectionID.String(), s.d.Cache)
 	if err != nil {
 		return nil, errx.NewPublic(errx.BadRequest, "The Twenty connection details are invalid.")
 	}
 	s.mu.Lock()
-	s.clients[orgID] = &orgClient{Client: client, connID: connectionID}
+	s.clients[orgID] = &orgClient{Client: client, connID: connectionID, credDigest: digest}
 	s.mu.Unlock()
 	return client, nil
 }

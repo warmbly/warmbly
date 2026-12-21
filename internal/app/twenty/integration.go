@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -16,6 +17,7 @@ import (
 type PeoplePusher struct {
 	Repo        repository.CRMProviderRepository
 	Connections ConnectionReader
+	Cache       *cache.Cache
 }
 
 // PushContact executes an explicit People write against a verified Twenty
@@ -38,7 +40,7 @@ func (p PeoplePusher) PushContact(ctx context.Context, orgID, connectionID uuid.
 	}
 	origin, _ := config["origin"].(string)
 	apiKey, _ := config["api_key"].(string)
-	client, err := NewClient(origin, apiKey)
+	client, err := NewClientForWorkspace(origin, apiKey, connectionID.String(), p.Cache)
 	if err != nil {
 		return PeopleMutationResult{}, err
 	}

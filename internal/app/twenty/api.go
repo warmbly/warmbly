@@ -32,16 +32,22 @@ type Client struct {
 // NewClient creates a client using the verified self-host route profile. The
 // origin and token must come from the organization-owned connection.
 func NewClient(origin, token string) (*Client, error) {
-	return NewClientWithCache(origin, token, nil)
+	return NewClientForWorkspace(origin, token, "", nil)
 }
 
 // NewClientWithCache creates a client with an optional Redis-backed rate limiter.
 func NewClientWithCache(origin, token string, rc *cache.Cache) (*Client, error) {
+	return NewClientForWorkspace(origin, token, "", rc)
+}
+
+// NewClientForWorkspace creates a client scoped to a stable workspace key with
+// an optional Redis-backed rate limiter.
+func NewClientForWorkspace(origin, token, workspaceKey string, rc *cache.Cache) (*Client, error) {
 	o, err := twentyrest.ParseOrigin(origin)
 	if err != nil {
 		return nil, err
 	}
-	rest, err := twentyrest.NewWithCache(o, token, 15*time.Second, rc)
+	rest, err := twentyrest.NewForWorkspace(o, token, workspaceKey, 15*time.Second, rc)
 	if err != nil {
 		return nil, err
 	}

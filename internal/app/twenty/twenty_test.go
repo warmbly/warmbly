@@ -111,6 +111,7 @@ func (r *updateContactRepo) UpsertContactRecord(_ context.Context, rec *models.C
 
 type updateContactConns struct {
 	origin string
+	apiKey string
 	conn   *models.IntegrationConnection
 }
 
@@ -119,7 +120,11 @@ func (c *updateContactConns) GetConnection(context.Context, uuid.UUID, uuid.UUID
 }
 
 func (c *updateContactConns) ConnectionConfig(context.Context, uuid.UUID, uuid.UUID) (map[string]any, *models.IntegrationConnection, error) {
-	return map[string]any{"origin": c.origin, "api_key": "secret"}, c.conn, nil
+	key := c.apiKey
+	if key == "" {
+		key = "secret"
+	}
+	return map[string]any{"origin": c.origin, "api_key": key}, c.conn, nil
 }
 
 func TestUpdateContactRecordSendsPatchToTwenty(t *testing.T) {
@@ -206,7 +211,8 @@ func TestUpdateContactRecordSendsPatchToTwenty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewForTest failed: %v", err)
 	}
-	svc.clients[orgID] = &orgClient{Client: &Client{rest: rest}, connID: connID}
+	digest := credentialDigest("https://crm.example.test", "secret")
+	svc.clients[orgID] = &orgClient{Client: &Client{rest: rest}, connID: connID, credDigest: digest}
 
 	stage := "SQL"
 	status := "interested"
@@ -217,7 +223,7 @@ func TestUpdateContactRecordSendsPatchToTwenty(t *testing.T) {
 	repo.settings.Config.FieldMap["lifecycle_stage"] = "warmblyStage"
 	repo.settings.Config.FieldMap["lead_status"] = "warmblyStatus"
 	svc.Forget(orgID)
-	svc.clients[orgID] = &orgClient{Client: &Client{rest: rest}, connID: connID}
+	svc.clients[orgID] = &orgClient{Client: &Client{rest: rest}, connID: connID, credDigest: digest}
 
 	view, xerr := svc.UpdateContactRecord(context.Background(), orgID, contactID, &models.UpdateCRMContact{
 		LifecycleStage: &stage,
@@ -231,6 +237,136 @@ func TestUpdateContactRecordSendsPatchToTwenty(t *testing.T) {
 	}
 	if view.LifecycleStage == nil || view.LifecycleStage.Value != "SQL" || view.LeadStatus == nil || view.LeadStatus.Value != "interested" {
 		t.Fatalf("expected updated lifecycle/status in ContactView, got %+v", view)
+	}
+}
+
+func TestRefreshContactPreservesMappedFields(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	contactID := uuid.New()
+	extID := uuid.New()
+	ownerID := uuid.New()
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"person":{"id":"`+extID.String()+`","name":{"firstName":"Ada"},"emails":{"primaryEmail":"ada@example.test"},"warmblyOwner":"`+ownerID.String()+`","warmblyStage":"SQL","warmblyStatus":"interested"}},"errors":[]}`)
+	}))
+	defer srv.Close()
+
+	repo := &updateContactRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       models.CRMProviderTwenty,
+			ConnectionID:   &connID,
+			Config: models.CRMProviderConfig{FieldMap: map[string]string{
+				"owner":           "warmblyOwner",
+				"lifecycle_stage": "warmblyStage",
+				"lead_status":     "warmblyStatus",
+			}},
+		},
+		target: &models.TwentyTargetBinding{
+			OrganizationID: orgID,
+			ConnectionID:   &connID,
+			State:          models.TwentyTargetActive,
+			Generation:     1,
+		},
+		rec: &models.CRMContactRecord{
+			OrganizationID: orgID,
+			ContactID:      contactID,
+			Provider:       models.CRMProviderTwenty,
+			ExternalID:     extID.String(),
+		},
+	}
+	conns := &updateContactConns{
+		origin: "https://crm.example.test",
+		conn: &models.IntegrationConnection{
+			ID:             connID,
+			OrganizationID: orgID,
+			Provider:       models.IntegrationTwenty,
+		},
+	}
+	svc := New(Deps{Repo: repo, Connections: conns})
+	origin, _ := twentyrest.ParseOrigin("https://127.0.0.1")
+	testClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			clone.URL.Host = strings.TrimPrefix(srv.URL, "https://")
+			return srv.Client().Transport.RoundTrip(clone)
+		}),
+	}
+	rest, _ := twentyrest.NewForTest(origin, "secret", testClient)
+	svc.clients[orgID] = &orgClient{
+		Client:     &Client{rest: rest},
+		connID:     connID,
+		credDigest: credentialDigest("https://crm.example.test", "secret"),
+	}
+
+	view, xerr := svc.RefreshContact(context.Background(), orgID, contactID)
+	if xerr != nil {
+		t.Fatalf("RefreshContact failed: %v", xerr)
+	}
+	if view.Owner == nil || view.Owner.ExternalID != ownerID.String() {
+		t.Fatalf("expected owner %s preserved in ContactView, got %+v", ownerID, view.Owner)
+	}
+	if view.LifecycleStage == nil || view.LifecycleStage.Value != "SQL" {
+		t.Fatalf("expected lifecycle_stage SQL preserved, got %+v", view.LifecycleStage)
+	}
+	if view.LeadStatus == nil || view.LeadStatus.Value != "interested" {
+		t.Fatalf("expected lead_status interested preserved, got %+v", view.LeadStatus)
+	}
+}
+
+func TestServiceClientRefreshesOnAPIKeyRotation(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	conns := &updateContactConns{
+		origin: "https://crm.example.test",
+		apiKey: "key-v1",
+		conn: &models.IntegrationConnection{
+			ID:             connID,
+			OrganizationID: orgID,
+			Provider:       models.IntegrationTwenty,
+		},
+	}
+	svc := New(Deps{Connections: conns})
+	c1, xerr := svc.client(context.Background(), orgID, connID)
+	if xerr != nil {
+		t.Fatalf("first client failed: %v", xerr)
+	}
+	c1Again, xerr := svc.client(context.Background(), orgID, connID)
+	if xerr != nil || c1Again != c1 {
+		t.Fatalf("expected cached client reuse when key is unchanged")
+	}
+
+	conns.apiKey = "key-v2"
+	c2, xerr := svc.client(context.Background(), orgID, connID)
+	if xerr != nil {
+		t.Fatalf("rotated client failed: %v", xerr)
+	}
+	if c2 == c1 {
+		t.Fatal("expected new client after API key rotation")
+	}
+}
+
+func TestDrainerWiredWithClientFactory(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	conns := &updateContactConns{
+		origin: "https://crm.example.test",
+		apiKey: "key-v1",
+		conn: &models.IntegrationConnection{
+			ID:             connID,
+			OrganizationID: orgID,
+			Provider:       models.IntegrationTwenty,
+		},
+	}
+	svc := New(Deps{Connections: conns})
+	if svc.drainer == nil || svc.drainer.ClientFactory == nil {
+		t.Fatal("expected Service.New to wire Drainer.ClientFactory")
+	}
+	c, err := svc.drainer.ClientFactory(context.Background(), orgID, connID)
+	if err != nil || c == nil {
+		t.Fatalf("Drainer.ClientFactory failed: err=%v c=%v", err, c)
 	}
 }
 

@@ -2,6 +2,7 @@ package twenty
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (*models.CRMContactView, *errx.Error) {
@@ -67,15 +69,11 @@ func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID
 	if gerr != nil {
 		return nil, providerError(gerr)
 	}
-	props := personProperties(person)
-	if err := s.d.Repo.UpsertContactRecord(ctx, &models.CRMContactRecord{
-		OrganizationID: orgID,
-		ContactID:      contactID,
-		Provider:       provider,
-		ExternalID:     person.ID.String(),
-		Properties:     props,
-		SyncedAt:       time.Now().UTC(),
-	}); err != nil {
+	settings, _ := s.settingsRow(ctx, orgID)
+	applyMappedPersonFields(rec, settings, person)
+	rec.ExternalID = person.ID.String()
+	rec.SyncedAt = time.Now().UTC()
+	if err := s.d.Repo.UpsertContactRecord(ctx, rec); err != nil {
 		return nil, errx.InternalError()
 	}
 	return s.ContactView(ctx, orgID, contactID)
@@ -103,14 +101,16 @@ func (s *Service) LinkContact(ctx context.Context, orgID, contactID uuid.UUID) (
 	if person == nil {
 		return &models.CRMContactView{Linked: false, Provider: provider}, nil
 	}
-	if err := s.d.Repo.UpsertContactRecord(ctx, &models.CRMContactRecord{
+	settings, _ := s.settingsRow(ctx, orgID)
+	rec := &models.CRMContactRecord{
 		OrganizationID: orgID,
 		ContactID:      contactID,
 		Provider:       provider,
 		ExternalID:     person.ID.String(),
-		Properties:     personProperties(*person),
 		SyncedAt:       time.Now().UTC(),
-	}); err != nil {
+	}
+	applyMappedPersonFields(rec, settings, *person)
+	if err := s.d.Repo.UpsertContactRecord(ctx, rec); err != nil {
 		return nil, errx.InternalError()
 	}
 	if err := s.d.Repo.UpsertLink(ctx, &models.CRMExternalLink{
@@ -191,7 +191,7 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 	if gerr != nil {
 		return nil, providerError(gerr)
 	}
-	rec.Properties = personProperties(person)
+	applyMappedPersonFields(rec, settings, person)
 	rec.SyncedAt = time.Now().UTC()
 	if err := s.d.Repo.UpsertContactRecord(ctx, rec); err != nil {
 		return nil, errx.InternalError()
@@ -211,6 +211,41 @@ func (s *Service) EnqueuePush(ctx context.Context, orgID uuid.UUID, objectType s
 		Subject:        objectType,
 		Payload:        map[string]any{"contact_id": localID.String()},
 	})
+}
+
+func applyMappedPersonFields(rec *models.CRMContactRecord, settings *repository.CRMSettingsRow, person Person) {
+	if rec == nil {
+		return
+	}
+	props := personProperties(person)
+	if settings != nil && len(settings.Config.FieldMap) > 0 && len(person.RawFields) > 0 {
+		readMapped := func(keys ...string) string {
+			for _, k := range keys {
+				prop := strings.TrimSpace(settings.Config.FieldMap[k])
+				if prop == "" {
+					continue
+				}
+				if raw, ok := person.RawFields[prop]; ok && raw != nil {
+					val := strings.TrimSpace(fmt.Sprint(raw))
+					if val != "" && val != "<nil>" {
+						props[prop] = val
+						return val
+					}
+				}
+			}
+			return ""
+		}
+		if v := readMapped("owner", "owner_id"); v != "" {
+			rec.OwnerExternalID = v
+		}
+		if v := readMapped("lifecycle_stage"); v != "" {
+			rec.LifecycleStage = v
+		}
+		if v := readMapped("lead_status"); v != "" {
+			rec.LeadStatus = v
+		}
+	}
+	rec.Properties = props
 }
 
 func personProperties(person Person) map[string]string {
