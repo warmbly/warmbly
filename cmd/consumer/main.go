@@ -409,40 +409,35 @@ func main() {
 		ClientSecret: strings.TrimSpace(os.Getenv("PIPEDRIVE_OAUTH_CLIENT_SECRET")),
 	})
 	twentyRepo := repository.NewCRMProviderRepository(primaryDB.Pool)
-	twentyCRMMode := twenty.NewCRMMode(twentyRepo, integrationServiceC)
 	twentyAuthSecret := os.Getenv("AUTH_SECRET")
 	if authCfg, aerr := cfg.LoadAuthConfig(ctx); aerr == nil && authCfg != nil && authCfg.AuthSecret != "" {
 		twentyAuthSecret = authCfg.AuthSecret
 	}
-	twentyCRMMode.SetWebhookConfig(config.BackendPublicURL(), twentyAuthSecret)
-	crmModes := crmmode.New(twentyRepo, integrationServiceC, hubspotService, pipedriveService, twentyCRMMode)
-	integrationServiceC.SetTwentyPeoplePusher(twenty.PeoplePusher{Repo: twentyRepo, Connections: integrationServiceC})
+	twentyService := twenty.New(twenty.Deps{
+		Repo:          twentyRepo,
+		CRM:           crmRepo,
+		Connections:   integrationServiceC,
+		Contacts:      contactRepo,
+		Holds:         campaignProgressRepo,
+		Suppress:      advancedRepo,
+		Realtime:      streamingPublisher,
+		Cache:         redisCache,
+		PublicURL:     config.BackendPublicURL(),
+		WebhookSecret: twentyAuthSecret,
+	})
+	crmModes := crmmode.New(twentyRepo, integrationServiceC, hubspotService, pipedriveService, twentyService)
+	integrationServiceC.SetTwentyPeoplePusher(twentyService.PeoplePusher())
 	webhookService.WireRecordSink(hubspotService.OnEvent)
 	webhookService.WireRecordSink(pipedriveService.OnEvent)
-	webhookService.WireRecordSink(twentyCRMMode.OnEvent)
+	webhookService.WireRecordSink(twentyService.OnEvent)
 	advancedService.WireCRMOutbox(crmModes)
 	integrationServiceC.SetCRMModeCheck(crmModes.Mode)
 	go hubspotService.RunDrainer(ctx)
 	go hubspotService.RunPuller(ctx)
 	go pipedriveService.RunDrainer(ctx)
 	go pipedriveService.RunPuller(ctx)
-	twentyPuller := &twenty.Puller{Deps: twenty.PullDeps{
-		CRM:         twentyRepo,
-		Connections: integrationServiceC,
-		Holds:       campaignProgressRepo,
-		Suppress:    advancedRepo,
-		Realtime:    streamingPublisher,
-		Checkpoints: twentyRepo,
-	}}
-	twentyDrainer := &twenty.Drainer{
-		Repo:        twentyRepo,
-		CRM:         crmRepo,
-		Contacts:    contactRepo,
-		Connections: integrationServiceC,
-		Realtime:    streamingPublisher,
-	}
-	go twentyDrainer.RunDrainer(ctx)
-	go twentyPuller.RunPuller(ctx)
+	go twentyService.RunDrainer(ctx)
+	go twentyService.RunPuller(ctx)
 	// Replies, bounces, opens and clicks teach verification what real mail
 	// showed about each address.
 	verificationEvidence := emailverifyapp.NewEvidence(repository.NewVerificationEvidenceRepository(primaryDB))

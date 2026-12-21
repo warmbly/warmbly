@@ -239,7 +239,7 @@ func main() {
 	var toolMigrations toolmigrate.API
 	var hubspotService *hubspot.Service
 	var pipedriveService *pipedrive.Service
-	var twentyCRMMode *twenty.CRMMode
+	var twentyService *twenty.Service
 	var crmModes *crmmode.Registry
 	var delegationService *delegation.Service
 	var vendorConnService *vendorconn.Service
@@ -2854,28 +2854,29 @@ func main() {
 			ClientSecret: strings.TrimSpace(os.Getenv("PIPEDRIVE_OAUTH_CLIENT_SECRET")),
 		})
 		twentyRepo := repository.NewCRMProviderRepository(primaryDB.Pool)
-		twentyCRMMode = twenty.NewCRMMode(twentyRepo, integrationServiceForHandler)
-		twentyCRMMode.SetImportDeps(contactRepostory, twentyImporter(contactImportService), advancedRepository)
-		twentyCRMMode.SetWebhookConfig(config.BackendPublicURL(), authCfg.AuthSecret)
-		twentyPuller := &twenty.Puller{Deps: twenty.PullDeps{
-			CRM:         twentyRepo,
-			Checkpoints: twentyRepo,
-			Connections: integrationServiceForHandler,
-			Holds:       campaignProgressRepository,
-			Suppress:    advancedRepository,
-			Realtime:    streamingPublisher,
-		}}
-		twentyCRMMode.SetPuller(twentyPuller.PullOrganization)
+		twentyService = twenty.New(twenty.Deps{
+			Repo:          twentyRepo,
+			CRM:           crmRepository,
+			Connections:   integrationServiceForHandler,
+			Contacts:      contactRepostory,
+			Holds:         campaignProgressRepository,
+			Suppress:      advancedRepository,
+			Importer:      twentyImporter(contactImportService),
+			Realtime:      streamingPublisher,
+			Cache:         cache,
+			PublicURL:     config.BackendPublicURL(),
+			WebhookSecret: authCfg.AuthSecret,
+		})
 		crmModes = crmmode.New(twentyRepo, integrationServiceForHandler,
-			hubspotService, pipedriveService, twentyCRMMode)
-		integrationServiceForHandler.SetTwentyPeoplePusher(twenty.PeoplePusher{Repo: twentyRepo, Connections: integrationServiceForHandler})
+			hubspotService, pipedriveService, twentyService)
+		integrationServiceForHandler.SetTwentyPeoplePusher(twentyService.PeoplePusher())
 		crmService.AddExternal(hubspotService)
 		crmService.AddExternal(pipedriveService)
-		crmService.AddExternal(twenty.NewCRMExternal(twentyRepo, integrationServiceForHandler))
+		crmService.AddExternal(twentyService)
 		integrationServiceForHandler.SetCRMModeCheck(crmModes.Mode)
 		webhookServiceForHandler.WireRecordSink(hubspotService.OnEvent)
 		webhookServiceForHandler.WireRecordSink(pipedriveService.OnEvent)
-		webhookServiceForHandler.WireRecordSink(twentyCRMMode.OnEvent)
+		webhookServiceForHandler.WireRecordSink(twentyService.OnEvent)
 
 		autoReplies := inboxagent.Delivery{
 			Queue: repository.AutomaticReplies{DB: primaryDB.Pool}, Orgs: organizationRepoForHandler,
@@ -3158,7 +3159,7 @@ func main() {
 		CRMService: crmService,
 		HubSpot:    hubspotService,
 		Pipedrive:  pipedriveService,
-		Twenty:     twentyCRMMode,
+		Twenty:     twentyService,
 		CRMModes:   crmModes,
 
 		// Teams
