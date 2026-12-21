@@ -123,5 +123,9 @@ func Untrack(ctx context.Context, htmlBody, plain string, destination func(ctx c
 		htmlBody = strings.ReplaceAll(htmlBody, ticket, html.EscapeString(to))
 		plain = strings.ReplaceAll(plain, ticket, to)
 	}
+	// A destination that is itself a ticket would still credit a click to a send.
+	if complete && clickTicket.MatchString(htmlBody+"\n"+plain) {
+		complete = false
+	}
 	return htmlBody, plain, complete
 }
