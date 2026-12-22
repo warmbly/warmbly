@@ -382,7 +382,7 @@ func (s *Service) RemoveAccount(ctx context.Context, orgID, id uuid.UUID) (*mode
 	if got, err := s.Repo.GetAccount(ctx, orgID, a.ID); err == nil && got != nil {
 		a = got
 	}
-	if a.RemovedAt != nil && a.PaidThrough != nil && a.PaidThrough.AddDate(0, -1, 0).After(*a.RemovedAt) {
+	if a.RemovedAt != nil && a.PaidThrough != nil && shiftMonth(*a.PaidThrough, -1).After(*a.RemovedAt) {
 		s.refundUnstartedMonth(ctx, a)
 	}
 	return a, nil

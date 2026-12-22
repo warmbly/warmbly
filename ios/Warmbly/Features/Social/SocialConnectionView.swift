@@ -172,9 +172,16 @@ private struct SocialSignInSteps: View {
     @State private var action = WorkspaceAction()
 
     private var path: String { "social/connections/\(session.recordID)" }
-    private var status: String { session.text("status") }
+    // Older backends may return provider success while the first billing period is still pending.
+    private static func awaitingAccount(_ row: WorkspaceDocument) -> Bool {
+        guard row.text("kind") == "connect", row.text("status") == "succeeded" else { return false }
+        let account = row.object("account"), billing = account.object("billing")
+        return account.isEmpty || (billing.text("mode") == "store" && billing.text("paid_through").isEmpty)
+    }
+
+    private var status: String { Self.awaitingAccount(session) ? "checkpoint" : session.text("status") }
     private var checkpoint: WorkspaceDocument { session.object("checkpoint") }
-    private var kind: String { checkpoint.text("type") }
+    private var kind: String { Self.awaitingAccount(session) ? "loading" : checkpoint.text("type") }
     private var live: Bool { ["checkpoint", "sign_in"].contains(status) }
 
     var body: some View {
@@ -220,7 +227,7 @@ private struct SocialSignInSteps: View {
                     guard env.session.workspaceOwner == owner else { return }
                     guard !action.busy else { continue }
                     update(next)
-                    if next.text("status") != "checkpoint" { return }
+                    if next.text("status") != "checkpoint" && !Self.awaitingAccount(next) { return }
                 } catch { return }
             }
         }
@@ -271,7 +278,7 @@ private struct SocialSignInSteps: View {
         case "pairing_code":
             Text(checkpoint.text("pairing_code")).font(.title.monospaced()).textSelection(.enabled)
         case "loading", "app_approval":
-            ProgressView(kind == "loading" ? "Waiting for the network" : "Approve sign-in in the network’s app")
+            ProgressView(kind == "loading" ? "Finishing your connection" : "Approve sign-in in the network’s app")
         case "choose_method", "choose_contract", "encrypted_history":
             let choices = checkpoint.rows("choices").map { ($0.recordID, $0.text("label", $0.recordID)) }
             WorkspaceFields(data: $answer, fields: [.init("choice", "Choose", .options(choices))])

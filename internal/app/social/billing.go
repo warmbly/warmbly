@@ -52,7 +52,19 @@ func (s *Service) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string,
 	if err != nil {
 		return 0, err
 	}
-	return s.Repo.ReserveSeats(ctx, orgID, key, *price, dueBefore, retryBefore)
+	result, err := s.Repo.ReserveSeats(ctx, orgID, key, *price, dueBefore, retryBefore)
+	if err != nil {
+		return 0, err
+	}
+	s.PublishCoveredSeats(ctx, result.Covered)
+	return result.Pending, nil
+}
+
+// Covered seats commit at reservation time and never reach SettleSeats.
+func (s *Service) PublishCoveredSeats(ctx context.Context, seats []models.SocialAccount) {
+	for i := range seats {
+		s.publishAccount(ctx, &seats[i])
+	}
 }
 
 // SeatBatch implements store.Social.
@@ -276,7 +288,7 @@ func (s *Service) refundUnstartedMonth(ctx context.Context, a *models.SocialAcco
 	ctx = context.WithoutCancel(ctx)
 	paid := *a.PaidKey
 	if _, err := s.Credits.RefundStore(ctx, a.OrganizationID, paid, "", paid+":refund:social:removed:"+a.ID.String(), a.PaidMicros,
-		"Refund · Social account · "+accountName(a)+" · "+store.MonthLabel(a.PaidThrough.AddDate(0, -1, 0))); err != nil {
+		"Refund · Social account · "+accountName(a)+" · "+store.MonthLabel(shiftMonth(*a.PaidThrough, -1))); err != nil {
 		log.Error().Err(err).Str("account_id", a.ID.String()).Msg("social: refunding a removed seat's unstarted month failed; the reconcile pass retries")
 		return
 	}

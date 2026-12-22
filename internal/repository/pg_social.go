@@ -53,7 +53,7 @@ type SocialRepository interface {
 	OrgsWithSeats(ctx context.Context, limit int) ([]uuid.UUID, error)
 	PendingSeatKeys(ctx context.Context, orgID uuid.UUID, reservedBefore time.Time) ([]string, error)
 	// ReserveSeats reserves under key, at price, the seats due before dueBefore and the unpaid ones last tried before retryBefore.
-	ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error)
+	ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (BillingReservation, error)
 	SeatsByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error)
 	// SettleSeats moves the live seats under key a month on; it returns them.
 	SettleSeats(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error)
@@ -486,20 +486,47 @@ func (r *socialRepository) PendingSeatKeys(ctx context.Context, orgID uuid.UUID,
 	return out, rows.Err()
 }
 
-// A newly covered unpaid seat can recover without waiting for the next paid retry.
-const reservableSocialSeats = `organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL
-		AND (deferred_paid_through = paid_through OR (billing_failures = 0 AND paid_through < $2)
-			OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $3
-				OR id = (SELECT f.id FROM first_social_seat($1) f, social_billing_plan($1) p WHERE p.includes_account))))`
+const reservableSocialSeats = `organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL`
 
-// The cover_social_renewal trigger renews the included account outside the payment batch on both releases.
-const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $4, pending_charge_micros = $5,
+const socialPaymentDue = `(deferred_paid_through = paid_through OR (billing_failures = 0 AND paid_through < $2)
+		OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $3)))`
+
+// A recent failure can recover early only for free. With no authorized price the trigger must cover it or skip it.
+const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $4,
+		pending_charge_micros = CASE WHEN ` + socialPaymentDue + ` THEN $5::bigint END,
 		monthly_retail_micros = $5, deferred_paid_through = NULL, ` + reserveBillingTime + `, updated_at = now()
-		WHERE ` + reservableSocialSeats
+		WHERE ` + reservableSocialSeats + ` AND (` + socialPaymentDue + ` OR (billing_failures > 0
+			AND id = (SELECT f.id FROM first_social_seat($1) f, social_billing_plan($1) p WHERE p.includes_account)))
+		RETURNING id, channel, status, pending_charge_key IS NOT DISTINCT FROM $4`
 
-func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error) {
-	n, err := r.affected(ctx, reserveSocialSeats, orgID, dueBefore, retryBefore, key, price, false)
-	return int(n), err
+type seatQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func reserveSeats(ctx context.Context, q seatQuerier, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time, early bool) (BillingReservation, error) {
+	rows, err := q.Query(ctx, reserveSocialSeats, orgID, dueBefore, retryBefore, key, price, early)
+	if err != nil {
+		return BillingReservation{}, err
+	}
+	defer rows.Close()
+	var result BillingReservation
+	for rows.Next() {
+		var pending bool
+		seat := models.SocialAccount{OrganizationID: orgID}
+		if err := rows.Scan(&seat.ID, &seat.Channel, &seat.Status, &pending); err != nil {
+			return BillingReservation{}, err
+		}
+		if pending {
+			result.Pending++
+		} else {
+			result.Covered = append(result.Covered, seat)
+		}
+	}
+	return result, rows.Err()
+}
+
+func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (BillingReservation, error) {
+	return reserveSeats(ctx, r.db, orgID, key, price, dueBefore, retryBefore, false)
 }
 
 func (r *socialRepository) SeatsByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error) {

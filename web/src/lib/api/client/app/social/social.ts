@@ -83,6 +83,7 @@ export async function createConnection(body: CreateConnection, idempotencyKey: s
         url: "/social/connections",
         data: body,
         headers: idem(idempotencyKey),
+        timeout: 60_000,
         authorization: true,
     });
 }

@@ -214,8 +214,9 @@ the flow looks for reads "Set up an agency" only then. Run `QA_BILLING=1 pnpm pr
 tab's cards, on the same stack: `QA_BILLING=1 pnpm proof plans-popup`.
 
 To capture the included social account, start the billing stack with `GRAPHKIT_API_URL=fake`. Use a fresh
-Business workspace as described below, with the tour complete and no social accounts. The flow connects
-one simulated LinkedIn account and stops at the price for a second account, before payment.
+Business workspace as described below, with the tour complete and no social accounts. The flow drops the
+first local response, delays its replay, then resumes the same simulated LinkedIn sign-in. It stops at
+the price for a second account, before payment.
 
 ```bash
 QA_BILLING=1 QA_BUSINESS_SOCIAL=1 pnpm proof 'flows/(social|plans-popup).flow.ts' -g 'Business covers one social account|the plan chooser popup'

@@ -26,6 +26,12 @@ type StoreBillingRun struct {
 	SeatsDueBefore, RetryBefore time.Time
 }
 
+// Pending counts items in the payment batch. Covered seats have already renewed and only need a dashboard update.
+type BillingReservation struct {
+	Pending int
+	Covered []models.SocialAccount
+}
+
 // StoreRepository holds the domains and mailboxes workspaces buy. Every read
 // and write a workspace drives is scoped by organization_id; only the sweeps
 // read across workspaces, and each row they return carries its own.
@@ -160,7 +166,7 @@ type StoreRepository interface {
 	// batch and still paid through what the listing read, so a month is never reserved twice.
 	ReserveMailboxCharge(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string) (int64, error)
 	// ReserveRun advances the billing date and reserves the entire bill atomically.
-	ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run StoreBillingRun) (reserved bool, err error)
+	ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run StoreBillingRun) (BillingReservation, error)
 	MailboxesByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.StoreMailbox, error)
 	// PendingChargeKeys are the workspace's batches reserved before reservedBefore and not finished.
 	PendingChargeKeys(ctx context.Context, orgID uuid.UUID, reservedBefore time.Time) ([]string, error)
@@ -1051,57 +1057,61 @@ func (r *storeRepository) ReserveMailboxCharge(ctx context.Context, orgID uuid.U
 	return r.affected(ctx, reserveMailboxes, orgID, ids, paid, key, prices, strings.HasPrefix(key, models.MailboxResumePrefix))
 }
 
-func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run StoreBillingRun) (bool, error) {
+func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run StoreBillingRun) (BillingReservation, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return false, err
+		return BillingReservation{}, err
 	}
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `UPDATE store_accounts SET next_bill_anchor = $3, updated_at = now()
 		WHERE organization_id = $1 AND next_bill_anchor = $2`, orgID, run.Anchor, run.Next)
 	if err != nil {
-		return false, err
+		return BillingReservation{}, err
 	}
 	if tag.RowsAffected() == 0 {
-		return false, nil
+		return BillingReservation{}, nil
 	}
 	if run.Early {
 		// Read a fresh snapshot after locking the same account row as UpsertAutoReload.
 		var enabled bool
 		if err := tx.QueryRow(ctx, `SELECT `+storeAutoReloadEnabled, orgID).Scan(&enabled); err != nil || enabled {
-			return false, err
+			return BillingReservation{}, err
 		}
 	}
-	var reserved int64
+	var result BillingReservation
 	if len(rows) > 0 {
 		ids, paid, prices := reservation(rows)
 		tag, err = tx.Exec(ctx, reserveMailboxes+` AND `+storeMailboxKeptAt("statement_timestamp()"), orgID, ids, paid, key, prices, run.Early)
 		if err != nil {
-			return false, err
+			return BillingReservation{}, err
 		}
-		reserved = tag.RowsAffected()
+		result.Pending = int(tag.RowsAffected())
 	}
-	if run.Early && reserved == 0 {
-		return false, nil
+	if run.Early && result.Pending == 0 {
+		return BillingReservation{}, nil
 	}
 	if run.SeatPriceErr != nil {
 		// Only seats eligible for this reservation need a current price.
-		tag, err = tx.Exec(ctx, `UPDATE social_accounts SET deferred_paid_through = paid_through WHERE `+reservableSocialSeats,
+		tag, err = tx.Exec(ctx, `UPDATE social_accounts SET deferred_paid_through = paid_through WHERE `+reservableSocialSeats+` AND `+socialPaymentDue,
 			orgID, run.SeatsDueBefore, run.RetryBefore)
 		if err != nil {
-			return false, err
+			return BillingReservation{}, err
 		}
-		if tag.RowsAffected() > 0 && reserved == 0 {
-			return false, run.SeatPriceErr
+		if tag.RowsAffected() > 0 && result.Pending == 0 {
+			return BillingReservation{}, run.SeatPriceErr
 		}
 	} else if run.SeatPrice != nil {
-		tag, err = tx.Exec(ctx, reserveSocialSeats, orgID, run.SeatsDueBefore, run.RetryBefore, key, *run.SeatPrice, run.Early)
+		seats, err := reserveSeats(ctx, tx, orgID, key, *run.SeatPrice, run.SeatsDueBefore, run.RetryBefore, run.Early)
 		if err != nil {
-			return false, err
+			return BillingReservation{}, err
 		}
-		reserved += tag.RowsAffected()
+		result.Pending += seats.Pending
+		result.Covered = seats.Covered
 	}
-	return reserved > 0, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return BillingReservation{}, err
+	}
+	return result, nil
 }
 
 func (r *storeRepository) MailboxesByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.StoreMailbox, error) {

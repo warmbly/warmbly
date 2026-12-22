@@ -1,6 +1,6 @@
 // Connecting (or reconnecting) a social account: channel, price, the automation acknowledgement, the channel's sign-in,
 // whatever it asks next, and the connected account. Realtime moves the session on; a waiting checkpoint also re-reads.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Link } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
@@ -41,6 +41,7 @@ import {
     useSocialChannels,
 } from "@/lib/api/hooks/app/social/useSocial";
 import { useAddPaymentMethod } from "@/lib/api/hooks/app/subscription/useBalance";
+import type { AppError } from "@/lib/api/client/normalizeError";
 import type { ChannelSpec, ConnectCheckpoint, ConnectChoice, ConnectSession, SignIn, SocialAccount, SocialChannel, SocialStatus } from "@/lib/api/models/app/social/Social";
 import { balanceLine, paymentPlan } from "@/lib/buy/checkout";
 import { cardLabel, fmtMicros, fmtMonthly } from "@/lib/buy/money";
@@ -79,12 +80,16 @@ function stepOf(s: ConnectSession | undefined, signingIn: boolean): Step | null 
 
 export default function ConnectDialog({
     open,
+    hidden,
+    onHide,
     onClose,
     status,
     reconnect,
     initialChannel,
 }: {
     open: boolean;
+    hidden?: boolean;
+    onHide: () => void;
     onClose: () => void;
     status: SocialStatus | undefined;
     /** The account being reconnected; a reconnect is never charged and skips the channel and the price. */
@@ -107,10 +112,21 @@ export default function ConnectDialog({
     const [signingIn, setSigningIn] = useState(false);
     const [idemKey, setIdemKey] = useState(() => crypto.randomUUID());
     const [dirty, setDirty] = useState(false);
+    const [slow, setSlow] = useState(false);
+    const attemptStarted = useRef(0);
     const create = useCreateConnection();
     const { reset: resetCreate } = create;
 
-    // A fresh dialog every time it opens.
+    useEffect(() => {
+        if (!create.isPending) {
+            setSlow(false);
+            return;
+        }
+        const timer = window.setTimeout(() => setSlow(true), 15_000);
+        return () => window.clearTimeout(timer);
+    }, [create.isPending]);
+
+    // Hiding keeps the mutation observer and its eventual session attached to this attempt.
     useEffect(() => {
         if (!open) return;
         resetCreate();
@@ -148,8 +164,16 @@ export default function ConnectDialog({
     };
 
     const live = !!session.data && !TERMINAL.has(session.data.status);
+    const failure = create.error as Partial<AppError> | null;
+    const unknown = failure?.code === "idempotency_outcome_unknown";
+    const uncertain = create.isError && (unknown || failure?.reason === "idempotency_in_progress" || failure?.error === "Network Error" || (failure?.status ?? 0) >= 500);
+    const canHide = (create.isPending && slow) || uncertain;
 
     const requestClose = () => {
+        if (canHide) {
+            onHide();
+            return;
+        }
         if (live && sessionId) {
             confirm.show(
                 "Stop connecting this account? You can start again at any time.",
@@ -189,20 +213,35 @@ export default function ConnectDialog({
                 : null;
 
     const acceptsCharge = !free && due !== null && due > 0;
+    const connected = (r: { session: ConnectSession; charged_micros: number }) => {
+        setCharged(r.charged_micros);
+        setSessionId(r.session.id);
+        go(stepOf(r.session, false) ?? "sign_in");
+    };
     const startSession = (accept = acceptsCharge) => {
         if (!channel) return;
         const key = accept === acceptsCharge ? idemKey : crypto.randomUUID();
         if (key !== idemKey) setIdemKey(key);
+        attemptStarted.current = Date.now();
         create.mutate(
             { body: { channel, account_id: accountId, timezone: localTimezone(), accept, acknowledged: true }, idempotencyKey: key },
-            {
-                onSuccess: (r) => {
-                    setCharged(r.charged_micros);
-                    setSessionId(r.session.id);
-                    go(stepOf(r.session, false) ?? "sign_in");
-                },
-            },
+            { onSuccess: connected },
         );
+    };
+
+    const finishAttempt = () => confirm.show(
+        "Warmbly couldn’t confirm whether this connection started. Check Social accounts and Billing before starting another one.",
+        onClose,
+        undefined,
+        { title: "Close this attempt?", confirmLabel: "Close attempt" },
+    );
+    const retryAttempt = () => {
+        // Never replay an expired sign-in as a new purchase.
+        if (!create.variables || Date.now() - attemptStarted.current >= 20 * 60_000) {
+            finishAttempt();
+            return;
+        }
+        create.mutate(create.variables, { onSuccess: connected });
     };
 
     const title = channel ? `${accountId ? "Reconnect" : "Connect"} ${name}` : "Connect a social account";
@@ -237,6 +276,15 @@ export default function ConnectDialog({
                 <button type="button" disabled={!!priceBlocker || quote.isPending || quote.isFetching} onClick={() => go("ack")} className={primary}>
                     Continue <ArrowRightIcon className="w-3.5 h-3.5" />
                 </button>
+            </>
+        );
+    } else if (step === "ack" && canHide) {
+        footer = (
+            <>
+                <button type="button" onClick={onHide} className={secondary}>Hide for now</button>
+                {uncertain && <button type="button" className={primary} onClick={unknown ? finishAttempt : retryAttempt}>
+                    {unknown ? "Close attempt" : "Check again"}
+                </button>}
             </>
         );
     } else if (step === "ack") {
@@ -308,8 +356,8 @@ export default function ConnectDialog({
 
     return (
         <LeadDialog
-            open={open}
-            onClose={create.isPending ? undefined : requestClose}
+            open={open && !hidden}
+            onClose={create.isPending && !slow ? undefined : requestClose}
             icon={channel ? <ChannelMark channel={channel} className="w-3.5 h-3.5" /> : <QrCodeIcon className="w-3.5 h-3.5 text-slate-500" />}
             eyebrow={eyebrow}
             title={title}
@@ -362,7 +410,16 @@ export default function ConnectDialog({
                                 partnerBlocked={partnerBlocked}
                             />
                         )}
-                        {step === "ack" && (
+                        {step === "ack" && canHide && (
+                            <Notice tone={uncertain ? "error" : "info"}>
+                                {unknown
+                                    ? "Warmbly couldn’t confirm whether this connection started. Check Social accounts and Billing before trying again."
+                                    : uncertain
+                                      ? "The connection may already have started. Check again to retry the same request, or hide this window to check Social accounts and Billing."
+                                      : "This is taking longer than usual. You can hide this window and return to the same connection from Social accounts."}
+                            </Notice>
+                        )}
+                        {step === "ack" && !canHide && (
                             <AckStep
                                 name={name}
                                 spec={spec}
@@ -1042,8 +1099,8 @@ function CheckpointStep({
     if (type === "loading") {
         return (
             <div className="space-y-3">
-                <Heading icon={SmartphoneIcon} title={`${name} is getting ready`}>
-                    {name} is preparing the linked session. This takes a few seconds and moves on by itself.
+                <Heading icon={SmartphoneIcon} title={`Finishing your ${name} connection`}>
+                    This window will update when the account is ready. You don’t need to sign in again.
                 </Heading>
                 <Waiting>Preparing</Waiting>
                 {errorLine}

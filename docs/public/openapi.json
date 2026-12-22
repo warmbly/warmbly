@@ -91174,6 +91174,7 @@
       },
       "SocialConnectSession": {
         "type": "object",
+        "description": "A loading checkpoint requires no answer. Poll the session while Warmbly finishes connecting the account and records its first billing period. A new managed account is ready when status is succeeded and billing.paid_through is set on the account.",
         "properties": {
           "id": {
             "type": "string"

@@ -491,6 +491,11 @@ func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession,
 	if channel == "" {
 		channel = row.Channel
 	}
+	// Both clients poll a loading checkpoint without submitting credentials again.
+	if !settled {
+		return &ConnectSession{ID: gs.ID, Kind: gs.Kind, Channel: channel, Method: row.Method, Status: graphkit.ConnectCheckpoint,
+			Checkpoint: &graphkit.Checkpoint{Type: graphkit.CheckpointLoading}, ExpiresAt: gs.ExpiresAt, CreatedAt: gs.CreatedAt}, nil
+	}
 	return &ConnectSession{ID: gs.ID, Kind: gs.Kind, Channel: channel, Method: row.Method, Status: gs.Status, Checkpoint: gs.Checkpoint,
 		CanResend: gs.CanResend, Account: s.accountView(ctx, acct), Error: gs.Error, ExpiresAt: gs.ExpiresAt, CreatedAt: gs.CreatedAt}, nil
 }
@@ -512,7 +517,7 @@ func (s *Service) startSeat(ctx context.Context, row *models.SocialConnectSessio
 	}
 	// The month starts now (a paid month that already ran out is behind it), so it never lands in the past.
 	start := s.now()
-	through := addMonth(start)
+	through := shiftMonth(start, 1)
 	var paidKey *string
 	var paid models.Micro
 	if row.ChargeKey != nil && row.ChargedMicros > 0 {
@@ -558,10 +563,10 @@ func (s *Service) refundSession(ctx context.Context, row *models.SocialConnectSe
 	row.RefundedAt = &t
 }
 
-// addMonth is one calendar month on, clamped to the month's last day like Postgres's interval '1 month'.
-func addMonth(t time.Time) time.Time {
+// Match Postgres interval arithmetic at short months for both renewals and refund cutoffs.
+func shiftMonth(t time.Time, months int) time.Time {
 	y, m, d := t.Date()
-	first := time.Date(y, m+1, 1, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+	first := time.Date(y, m+time.Month(months), 1, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
 	last := first.AddDate(0, 1, -1).Day()
 	return first.AddDate(0, 0, min(d, last)-1)
 }

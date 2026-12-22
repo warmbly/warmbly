@@ -1,3 +1,9 @@
+-- A removal can be dated before a prepaid month even if it acquires the row after a covered renewal.
+ALTER TABLE public.social_accounts
+    ADD COLUMN prior_paid_key text,
+    ADD COLUMN prior_paid_micros bigint,
+    ADD COLUMN prior_paid_through timestamptz;
+
 -- Quotes and both versions of the billing worker use the same effective subscription and Business variants.
 CREATE FUNCTION public.social_billing_plan(org uuid)
 RETURNS TABLE(plan_id uuid, includes_account boolean) LANGUAGE sql STABLE AS $$
@@ -36,11 +42,19 @@ CREATE FUNCTION public.cover_social_renewal() RETURNS trigger LANGUAGE plpgsql A
 BEGIN
     IF NOT public.lock_social_allowance(OLD.organization_id)
        OR OLD.id IS DISTINCT FROM (SELECT id FROM public.first_social_seat(OLD.organization_id)) THEN
+        -- During the retry cooldown the caller supplies no authorized price.
+        IF NEW.pending_charge_micros IS NULL THEN
+            RETURN NULL;
+        END IF;
         RETURN NEW;
     END IF;
-    -- Preserve the charge reference until a prepaid month is no longer refundable on removal.
-    IF OLD.paid_key IS NOT NULL AND OLD.paid_micros > 0 AND OLD.paid_through - interval '1 month' > statement_timestamp() THEN
-        RETURN NULL;
+    IF OLD.paid_key IS NOT NULL AND OLD.paid_micros > 0 THEN
+        IF OLD.paid_through - interval '1 month' > statement_timestamp() THEN
+            RETURN NULL;
+        END IF;
+        NEW.prior_paid_key := OLD.paid_key;
+        NEW.prior_paid_micros := OLD.paid_micros;
+        NEW.prior_paid_through := OLD.paid_through;
     END IF;
     NEW.pending_charge_key := NULL;
     NEW.pending_charge_micros := 0;
@@ -61,6 +75,25 @@ CREATE TRIGGER cover_social_renewal BEFORE UPDATE OF pending_charge_key ON publi
     FOR EACH ROW WHEN (OLD.pending_charge_key IS NULL AND NEW.pending_charge_key IS NOT NULL
         AND OLD.billing_mode = 'store' AND OLD.removed_at IS NULL AND OLD.paid_through IS NOT NULL)
     EXECUTE FUNCTION public.cover_social_renewal();
+
+-- Both releases refund from the original paid fields, including on a later reconciliation pass.
+CREATE FUNCTION public.resolve_social_prepayment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.removed_at < OLD.prior_paid_through - interval '1 month' AND NEW.paid_key IS NULL THEN
+        NEW.paid_key := OLD.prior_paid_key;
+        NEW.paid_micros := OLD.prior_paid_micros;
+        NEW.paid_through := OLD.prior_paid_through;
+    END IF;
+    NEW.prior_paid_key := NULL;
+    NEW.prior_paid_micros := NULL;
+    NEW.prior_paid_through := NULL;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER resolve_social_prepayment BEFORE UPDATE OF removed_at, paid_key ON public.social_accounts
+    FOR EACH ROW WHEN (OLD.prior_paid_key IS NOT NULL AND (NEW.removed_at IS NOT NULL OR NEW.paid_key IS NOT NULL))
+    EXECUTE FUNCTION public.resolve_social_prepayment();
 
 CREATE FUNCTION public.guard_social_connection() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
