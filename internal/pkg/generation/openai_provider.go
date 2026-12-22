@@ -145,7 +145,7 @@ type oaiRequest struct {
 	Tools               []oaiTool         `json:"tools,omitempty"`
 	ToolChoice          string            `json:"tool_choice,omitempty"`
 	Temperature         *float64          `json:"temperature,omitempty"`
-	Stream              bool              `json:"stream,omitempty"`
+	Stream              bool              `json:"stream"`
 	StreamOptions       *oaiStreamOptions `json:"stream_options,omitempty"`
 	ReasoningEffort     string            `json:"reasoning_effort,omitempty"`
 }
@@ -282,16 +282,15 @@ func (p *openAIProvider) complete(ctx context.Context, model string, maxTokens i
 		if err != nil {
 			return nil, err
 		}
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		var parsed oaiResponse
-		if err := json.Unmarshal(raw, &parsed); err != nil {
-			return nil, fmt.Errorf("openai: decode response: %w", err)
-		}
+
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			resp.Body.Close()
+			if rerr != nil {
+				return nil, rerr
+			}
+			var parsed oaiResponse
+			_ = json.Unmarshal(raw, &parsed)
 			if resp.StatusCode == http.StatusBadRequest && attempt < maxParamAdaptations && p.adaptParams(parsed.Error) {
 				continue
 			}
@@ -299,6 +298,23 @@ func (p *openAIProvider) complete(ctx context.Context, model string, maxTokens i
 				return nil, fmt.Errorf("openai: %s: %s", parsed.Error.Type, parsed.Error.Message)
 			}
 			return nil, fmt.Errorf("openai: unexpected status %d", resp.StatusCode)
+		}
+
+		// Some OpenAI-compatible proxies answer with SSE even when stream=false.
+		if ct := resp.Header.Get("Content-Type"); strings.Contains(strings.ToLower(ct), "text/event-stream") {
+			out, serr := p.readStream(resp.Body, nil)
+			resp.Body.Close()
+			return out, serr
+		}
+
+		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		resp.Body.Close()
+		if rerr != nil {
+			return nil, rerr
+		}
+		var parsed oaiResponse
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return nil, fmt.Errorf("openai: decode response: %w", err)
 		}
 		if len(parsed.Choices) == 0 {
 			return nil, errors.New("openai: empty completion")
