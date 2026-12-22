@@ -84,7 +84,10 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 	if err != nil {
 		return nil, err
 	}
-	settings, _ := repo.GetSettings(ctx, orgID)
+	settings, err := repo.GetSettings(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
 	type resolvedPerson struct {
 		person  Person
 		localID uuid.UUID

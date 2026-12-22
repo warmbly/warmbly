@@ -398,6 +398,10 @@ func (d Deps) updateDeal(ctx context.Context, inv Invocation, args json.RawMessa
 	userID := inv.UserID
 	deal, xerr := d.CRM.UpdateDeal(ctx, inv.OrgID, did, &userID, upd)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && deal != nil {
+			d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMDeal, &did, map[string]string{"sync_pending": "true"})
+			return jsonResult(map[string]any{"deal": deal, "sync_pending": true})
+		}
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMDeal, &did, nil)
@@ -423,6 +427,10 @@ func (d Deps) moveDealStage(ctx context.Context, inv Invocation, args json.RawMe
 	userID := inv.UserID
 	deal, xerr := d.CRM.UpdateDeal(ctx, inv.OrgID, did, &userID, &models.UpdateDeal{StageID: &sid})
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && deal != nil {
+			d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMDeal, &did, map[string]string{"sync_pending": "true"})
+			return jsonResult(map[string]any{"deal": deal, "sync_pending": true})
+		}
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMDeal, &did, nil)
@@ -533,6 +541,10 @@ func (d Deps) applyTaskUpdate(ctx context.Context, inv Invocation, taskID uuid.U
 	userID := inv.UserID
 	task, xerr := d.CRM.UpdateCRMTask(ctx, inv.OrgID, taskID, &userID, upd)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && task != nil {
+			d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMTask, &taskID, map[string]string{"sync_pending": "true"})
+			return jsonResult(map[string]any{"task": task, "sync_pending": true})
+		}
 		return "", fromErrx(xerr)
 	}
 	d.logAudit(ctx, inv, models.AuditActionUpdate, models.AuditEntityCRMTask, &taskID, nil)
