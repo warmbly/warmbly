@@ -316,15 +316,12 @@ export function useSocialAccountAction() {
         onSuccess: (a, { action }) => {
             if (a && typeof a === "object" && "id" in a) patchAccountInCache(qc, a.id, () => a);
             if (action === "resync") toast.success("Refreshing this account.");
-            if (action === "resume-invites") {
-                // Unbound invitations are redistributed across the campaign's senders.
-                void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity"] });
-                toast.success("LinkedIn invites resumed.");
-            }
+            if (action === "resume-invites") toast.success("LinkedIn invites resumed.");
         },
-        onSettled: (_d, _e, { id }) => {
+        onSettled: () => {
             void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "accounts"] });
-            void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity", id] });
+            // Changing sender availability redistributes unbound work across the campaign's senders.
+            void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity"] });
         },
     });
 }
