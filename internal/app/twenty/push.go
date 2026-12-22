@@ -169,7 +169,9 @@ func (s *Service) enqueueReconcile(ctx context.Context, orgID uuid.UUID, kind st
 	case kindNote:
 		jobKind = models.CRMJobPushNote
 	}
-	_ = s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_ = s.d.Repo.EnqueueJob(rctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
 		Provider:       provider,
 		Kind:           jobKind,
@@ -178,6 +180,59 @@ func (s *Service) enqueueReconcile(ctx context.Context, orgID uuid.UUID, kind st
 		Payload:        map[string]any{"object_kind": kind, "local_id": localID.String()},
 		NextAttemptAt:  time.Now().Add(15 * time.Second),
 	})
+}
+
+// resolveMissingLinkBeforeDelete prevents deleting local records while a
+// durable create may have succeeded remotely without yet writing the external link.
+func (s *Service) resolveMissingLinkBeforeDelete(ctx context.Context, client *Client, target *models.TwentyTargetBinding, orgID uuid.UUID, opKind, linkType string, localID uuid.UUID) (*models.CRMExternalLink, *errx.Error) {
+	op, err := s.d.Repo.FindLatestTwentyOperation(ctx, orgID, opKind, localID)
+	if err != nil {
+		return nil, errx.InternalError()
+	}
+	if op == nil {
+		return nil, nil
+	}
+	switch op.State {
+	case models.TwentyOperationPrepared, models.TwentyOperationNeedsReview:
+		if op.ExternalID == nil || *op.ExternalID == uuid.Nil {
+			return nil, nil
+		}
+		return &models.CRMExternalLink{
+			OrganizationID: orgID,
+			Provider:       provider,
+			ObjectType:     linkType,
+			LocalID:        localID,
+			ExternalID:     op.ExternalID.String(),
+		}, nil
+	case models.TwentyOperationCompleted, models.TwentyOperationRemoteIdentified:
+		if op.ExternalID == nil || *op.ExternalID == uuid.Nil {
+			return nil, errSyncPending
+		}
+		return &models.CRMExternalLink{
+			OrganizationID: orgID,
+			Provider:       provider,
+			ObjectType:     linkType,
+			LocalID:        localID,
+			ExternalID:     op.ExternalID.String(),
+		}, nil
+	case models.TwentyOperationDispatchedUnknown:
+		engine := &OperationEngine{Store: s.d.Repo}
+		res, rerr := engine.Reconcile(ctx, op, externalOpProvider{client: client})
+		if rerr == nil && res != nil && res.RemoteID != nil && *res.RemoteID != uuid.Nil {
+			return &models.CRMExternalLink{
+				OrganizationID: orgID,
+				Provider:       provider,
+				ObjectType:     linkType,
+				LocalID:        localID,
+				ExternalID:     res.RemoteID.String(),
+			}, nil
+		}
+		if errors.Is(rerr, ErrOperationNeedsReview) && (res == nil || res.RemoteID == nil || *res.RemoteID == uuid.Nil) {
+			return nil, nil
+		}
+		return nil, errSyncPending
+	}
+	return nil, nil
 }
 
 func (s *Service) ensureTaskTargetLink(ctx context.Context, orgID uuid.UUID, generation int64, taskRemoteID, targetRemoteID uuid.UUID, targetKind string, client *Client) error {
@@ -347,7 +402,11 @@ func (s *Service) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal *mod
 			patch.Stage = &st
 			hasPatch = true
 		case models.DealStatusOpen:
-			if deal.Status != models.DealStatusOpen {
+			opp, gerr := client.GetOpportunity(ctx, extID)
+			if gerr != nil {
+				return nil, userErrorWithAuth(ctx, s.d.Connections, target.ConnectionID, gerr)
+			}
+			if strings.EqualFold(strings.TrimSpace(opp.Stage), "CUSTOMER") || deal.Status != models.DealStatusOpen {
 				st := "NEW"
 				patch.Stage = &st
 				hasPatch = true
@@ -433,7 +492,14 @@ func (s *Service) PushDealDelete(ctx context.Context, orgID, dealID uuid.UUID) *
 		return errx.InternalError()
 	}
 	if link == nil {
-		return nil
+		var derr *errx.Error
+		link, derr = s.resolveMissingLinkBeforeDelete(ctx, client, target, orgID, kindOpportunity, models.CRMObjectDeal, dealID)
+		if derr != nil {
+			return derr
+		}
+		if link == nil {
+			return nil
+		}
 	}
 	extID, perr := uuid.Parse(link.ExternalID)
 	if perr != nil || extID == uuid.Nil {
@@ -682,7 +748,14 @@ func (s *Service) PushTasksDelete(ctx context.Context, orgID uuid.UUID, ids []uu
 			return errx.InternalError()
 		}
 		if link == nil {
-			continue
+			var derr *errx.Error
+			link, derr = s.resolveMissingLinkBeforeDelete(ctx, client, target, orgID, kindTask, models.CRMObjectTask, id)
+			if derr != nil {
+				return derr
+			}
+			if link == nil {
+				continue
+			}
 		}
 		if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 			if derr := client.DeleteTask(ctx, extID); derr != nil {
@@ -787,7 +860,14 @@ func (s *Service) PushNoteDelete(ctx context.Context, orgID, noteID uuid.UUID) *
 		return errx.InternalError()
 	}
 	if link == nil {
-		return nil
+		var derr *errx.Error
+		link, derr = s.resolveMissingLinkBeforeDelete(ctx, client, target, orgID, kindNote, models.CRMObjectNote, noteID)
+		if derr != nil {
+			return derr
+		}
+		if link == nil {
+			return nil
+		}
 	}
 	if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {
 		if err := client.DeleteNote(ctx, extID); err != nil {

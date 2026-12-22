@@ -11,6 +11,7 @@ import { Page } from "@/components/layout/Page";
 import useCrmSettings from "@/lib/api/hooks/app/crm/provider/useCrmSettings";
 import useIntegrationCatalog from "@/lib/api/hooks/app/integrations/useIntegrationCatalog";
 import useIntegrationConnections from "@/lib/api/hooks/app/integrations/useIntegrationConnections";
+import type { IntegrationConnection } from "@/lib/api/models/app/integrations/Integration";
 
 import ConnectDialog from "../_components/ConnectDialog";
 import { CrmPageContext } from "./context";
@@ -25,6 +26,7 @@ export default function CrmProviderPage({ provider }: { provider: ExternalCrm })
     const connections = useIntegrationConnections();
     const catalog = useIntegrationCatalog();
     const [connectOpen, setConnectOpen] = useState(false);
+    const [reconnectTarget, setReconnectTarget] = useState<IntegrationConnection | undefined>(undefined);
 
     const mine = (connections.data?.connections ?? []).filter((c) => c.provider === provider);
     const entry = catalog.data?.catalog.find((e) => e.provider === provider);
@@ -46,12 +48,16 @@ export default function CrmProviderPage({ provider }: { provider: ExternalCrm })
             </div>
         );
     } else if (s.provider === provider && s.setup_completed_at) {
+        const activeConn = mine.find((c) => c.id === s.connection_id);
         body = (
             <CrmSettings
                 settings={s}
-                connection={mine.find((c) => c.id === s.connection_id)}
+                connection={activeConn}
                 entry={entry}
-                onReconnect={() => setConnectOpen(true)}
+                onReconnect={() => {
+                    setReconnectTarget(activeConn ?? mine[0]);
+                    setConnectOpen(true);
+                }}
             />
         );
     } else if (mine.length > 0 || s.provider === provider) {
@@ -68,17 +74,23 @@ export default function CrmProviderPage({ provider }: { provider: ExternalCrm })
                 <AnimatePresence>
                     {connectOpen && entry && (
                         <ConnectDialog
-                            key={entry.provider}
+                            key={`${entry.provider}:${reconnectTarget?.id ?? "new"}`}
                             entry={entry}
                             existing={mine}
-                            onClose={() => setConnectOpen(false)}
+                            replacing={reconnectTarget}
+                            onClose={() => {
+                                setConnectOpen(false);
+                                setReconnectTarget(undefined);
+                            }}
                             onConnected={() => {
                                 setConnectOpen(false);
+                                setReconnectTarget(undefined);
                                 void connections.refetch();
                                 void settings.refetch();
                             }}
                             onSetup={() => {
                                 setConnectOpen(false);
+                                setReconnectTarget(undefined);
                                 void connections.refetch();
                                 void settings.refetch();
                             }}

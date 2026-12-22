@@ -77,8 +77,10 @@ type CRMProviderRepository interface {
 	ActivateTwentyTarget(ctx context.Context, orgID, connectionID uuid.UUID, workspaceID, origin string) (*models.TwentyTargetBinding, error)
 	BlockTwentyTarget(ctx context.Context, orgID uuid.UUID, generation int64) error
 	PrepareTwentyOperation(ctx context.Context, orgID uuid.UUID, generation, configurationRevision int64, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error)
+	FindLatestTwentyOperation(ctx context.Context, orgID uuid.UUID, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error)
 	AdvanceTwentyOperation(ctx context.Context, orgID, operationID uuid.UUID, generation, configurationRevision int64, from, to models.TwentyOperationState, externalID *uuid.UUID, phase, errorCode string) (bool, error)
 	ClaimTwentyOperation(ctx context.Context, operationID, claimToken uuid.UUID, lease time.Duration) (bool, error)
+	ReleaseTwentyOperationClaim(ctx context.Context, operationID, claimToken uuid.UUID) error
 	GetTwentyCheckpoint(ctx context.Context, orgID uuid.UUID, generation int64, objectKind string) (*models.TwentyPullCheckpoint, error)
 	ClaimTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, lease time.Duration) (uuid.UUID, bool, error)
 	SaveTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID) (bool, error)
@@ -87,7 +89,7 @@ type CRMProviderRepository interface {
 	GetTwentyCutoverRun(ctx context.Context, orgID, runID uuid.UUID) (*models.TwentyCutoverRun, error)
 	GetActiveTwentyCutoverRun(ctx context.Context, orgID uuid.UUID) (*models.TwentyCutoverRun, error)
 	UpdateTwentyCutoverRunState(ctx context.Context, orgID, runID uuid.UUID, from, to models.TwentyCutoverState, counts map[string]int64, lastErr string) (bool, error)
-	ActivateTwentyCutoverTx(ctx context.Context, orgID, runID, connectionID uuid.UUID, workspaceID, origin string, settings *CRMSettingsRow) (*models.TwentyTargetBinding, error)
+	ActivateTwentyCutoverTx(ctx context.Context, orgID, runID, connectionID uuid.UUID, workspaceID, origin string, expectedSettingsUpdated *time.Time, settings *CRMSettingsRow) (*models.TwentyTargetBinding, error)
 	SwitchTwentyToNativeTx(ctx context.Context, orgID uuid.UUID, generation int64, settings *CRMSettingsRow) error
 	UpsertTwentyStageRow(ctx context.Context, row *models.TwentyCutoverStageRow) error
 	ListTwentyStageRows(ctx context.Context, orgID, runID uuid.UUID, objectKind string, limit int) ([]models.TwentyCutoverStageRow, error)
@@ -96,6 +98,7 @@ type CRMProviderRepository interface {
 	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveStaleTwentyRelationLinksTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, keepEdgeIDs []uuid.UUID) error
+	ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, orgID uuid.UUID, generation int64, kind string, before time.Time) error
 	TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error)
 	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
 

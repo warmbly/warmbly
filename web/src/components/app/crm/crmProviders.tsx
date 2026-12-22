@@ -130,7 +130,7 @@ export const CRM_INFO: Record<ExternalCrm, CrmInfo> = {
             amount: "Amount",
             closeDate: "Close date",
         },
-        wonLostAreStages: false,
+        wonLostAreStages: true,
     },
 };
 

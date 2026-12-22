@@ -177,13 +177,6 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 	if target == nil || target.WorkspaceID == "" || target.Origin == "" {
 		return nil, errTargetUnavailable
 	}
-	ok, err := c.Repo.UpdateTwentyCutoverRunState(ctx, orgID, runID, models.TwentyCutoverReadyForReview, models.TwentyCutoverPublishing, run.Counts, "")
-	if err != nil {
-		return nil, errx.InternalError()
-	}
-	if !ok {
-		return nil, errx.New(errx.Conflict, "Twenty cutover run was modified concurrently")
-	}
 	row := current
 	if len(desired) > 0 && desired[0] != nil {
 		row = desired[0]
@@ -194,9 +187,8 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 	row.OrganizationID = orgID
 	row.Provider = provider
 	row.ConnectionID = &connID
-	if _, err := c.Repo.ActivateTwentyCutoverTx(ctx, orgID, runID, connID, target.WorkspaceID, target.Origin, row); err != nil {
-		_, _ = c.Repo.UpdateTwentyCutoverRunState(ctx, orgID, runID, models.TwentyCutoverPublishing, models.TwentyCutoverFailed, run.Counts, err.Error())
-		return nil, errx.InternalError()
+	if _, err := c.Repo.ActivateTwentyCutoverTx(ctx, orgID, runID, connID, target.WorkspaceID, target.Origin, run.StartingSettingsUpdated, row); err != nil {
+		return nil, errx.New(errx.Conflict, "Twenty cutover activation could not be completed")
 	}
 	return &models.CRMSettings{
 		OrganizationID:   orgID,

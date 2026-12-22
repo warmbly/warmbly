@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -31,6 +32,14 @@ func (s *peopleTestStore) AdvanceTwentyOperation(_ context.Context, _ uuid.UUID,
 	s.operation.ExternalID = externalID
 	s.states = append(s.states, to)
 	return true, nil
+}
+
+func (s *peopleTestStore) ClaimTwentyOperation(context.Context, uuid.UUID, uuid.UUID, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (s *peopleTestStore) ReleaseTwentyOperationClaim(context.Context, uuid.UUID, uuid.UUID) error {
+	return nil
 }
 
 type peopleTestClient struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -22,6 +23,8 @@ var (
 type OperationStore interface {
 	PrepareTwentyOperation(context.Context, uuid.UUID, int64, int64, string, uuid.UUID) (*models.TwentyOperation, error)
 	AdvanceTwentyOperation(context.Context, uuid.UUID, uuid.UUID, int64, int64, models.TwentyOperationState, models.TwentyOperationState, *uuid.UUID, string, string) (bool, error)
+	ClaimTwentyOperation(context.Context, uuid.UUID, uuid.UUID, time.Duration) (bool, error)
+	ReleaseTwentyOperationClaim(context.Context, uuid.UUID, uuid.UUID) error
 }
 
 // OperationProvider is deliberately smaller than Client. Reconciliation reads
@@ -69,6 +72,15 @@ func (e *OperationEngine) DispatchUnknown(ctx context.Context, op *models.Twenty
 	if op.State != models.TwentyOperationPrepared {
 		return operationResult(op), ErrOperationNeedsReview
 	}
+	claimToken := uuid.New()
+	claimed, cerr := e.Store.ClaimTwentyOperation(ctx, op.ID, claimToken, 45*time.Second)
+	if cerr != nil {
+		return nil, cerr
+	}
+	if !claimed {
+		return operationResult(op), ErrOperationNeedsReview
+	}
+	defer func() { _ = e.Store.ReleaseTwentyOperationClaim(context.Background(), op.ID, claimToken) }()
 	ok, err := e.Store.AdvanceTwentyOperation(ctx, op.OrganizationID, op.ID, op.Generation, op.ConfigurationRev,
 		op.State, models.TwentyOperationDispatchedUnknown, nil, "dispatch", "")
 	if err != nil {
@@ -142,6 +154,15 @@ func (e *OperationEngine) Reconcile(ctx context.Context, op *models.TwentyOperat
 	if op.ID == uuid.Nil {
 		return operationResult(op), ErrOperationNeedsReview
 	}
+	claimToken := uuid.New()
+	claimed, cerr := e.Store.ClaimTwentyOperation(ctx, op.ID, claimToken, 45*time.Second)
+	if cerr != nil {
+		return nil, cerr
+	}
+	if !claimed {
+		return operationResult(op), ErrOperationNeedsReview
+	}
+	defer func() { _ = e.Store.ReleaseTwentyOperationClaim(context.Background(), op.ID, claimToken) }()
 	remoteID, found, err := provider.FindByOperation(ctx, op.ObjectKind, op.ID)
 	if err != nil {
 		return operationResult(op), err

@@ -106,10 +106,21 @@ const BASE_FIELDS: Record<string, string> = {
     email: "Email",
     company: "Company",
     phone: "Phone",
+    lifecycle_stage: "Lifecycle stage",
+    lead_status: "Lead status",
+    opted_out: "Opted out",
+    owner: "Owner",
 };
 
 // The Warmbly contact fields a CRM property can map to (email is the match key).
 export const MAPPABLE_FIELDS = ["first_name", "last_name", "company", "phone"];
+
+export function mappableFieldsFor(provider: string): string[] {
+    if (provider === "twenty") {
+        return ["first_name", "last_name", "company", "phone", "lifecycle_stage", "lead_status", "opted_out", "owner"];
+    }
+    return MAPPABLE_FIELDS;
+}
 
 export function warmblyFieldLabel(key: string): string {
     if (key.startsWith("custom:")) return key.slice("custom:".length);

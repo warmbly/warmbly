@@ -33,6 +33,7 @@ import { Page, PageTopbar, TopbarAction } from "@/components/layout/Page";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import ScrollStrip from "@/components/ui/scroll-strip";
 import HelpLink from "@/components/shared/HelpLink";
+import useCrmSettings from "@/lib/api/hooks/app/crm/provider/useCrmSettings";
 import { useCommunityApps } from "@/lib/api/hooks/app/integrations/useCommunityApps";
 import useIntegrationCatalog from "@/lib/api/hooks/app/integrations/useIntegrationCatalog";
 import useIntegrationConnections from "@/lib/api/hooks/app/integrations/useIntegrationConnections";
@@ -151,6 +152,7 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
         return m;
     }, [liveConnections]);
 
+    const crmSettings = useCrmSettings();
     const builtins = React.useMemo(() => catalog.map(builtinItem), [catalog]);
     const communityItems = React.useMemo(() => community.map(communityItem), [community]);
     const graphKit = useGraphKitConnection();
@@ -209,10 +211,18 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
     }
 
     // Dedicated provider pages own connection setup and status instead of the
-    // generic drawer. Twenty's page owns its People sync boundary.
+    // generic drawer. Allow managing/disconnecting inactive Twenty connections in
+    // the generic drawer when Twenty is not yet the active workspace CRM.
     function manage(c: IntegrationConnection) {
-        if (DEDICATED_HOMES.has(c.provider)) go(`${STORE_BASE}/${c.provider}`);
-        else setManageTarget(c);
+        if (DEDICATED_HOMES.has(c.provider)) {
+            if (c.provider === "twenty" && crmSettings.data?.provider !== "twenty") {
+                setManageTarget(c);
+                return;
+            }
+            go(`${STORE_BASE}/${c.provider}`);
+        } else {
+            setManageTarget(c);
+        }
     }
 
     function openItem(item: StoreItem) {

@@ -202,6 +202,7 @@ const secondaryBtn =
 export default function ConnectDialog({
     entry,
     existing,
+    replacing,
     onClose,
     onConnected,
     onSetup,
@@ -209,6 +210,8 @@ export default function ConnectDialog({
     entry: IntegrationCatalogEntry;
     // This provider's connections in the workspace.
     existing: IntegrationConnection[];
+    // When reconnecting an existing credential connection, preserve its label so it replaces in place.
+    replacing?: IntegrationConnection;
     onClose: () => void;
     onConnected: (c: IntegrationConnection) => void;
     // The connected screen's main button, or an inbound URL that must be shown now.
@@ -219,7 +222,7 @@ export default function ConnectDialog({
     const startOAuth = useStartIntegrationOAuth();
     const finishOAuth = useFinishIntegrationOAuth();
 
-    const [phase, setPhase] = React.useState<Phase>("overview");
+    const [phase, setPhase] = React.useState<Phase>(replacing ? "credentials" : "overview");
     const [direction, setDirection] = React.useState<1 | -1>(1);
     const [config, setConfig] = React.useState<Record<string, string>>({});
     const [busy, setBusy] = React.useState(false);
@@ -310,7 +313,8 @@ export default function ConnectDialog({
         setBusy(true);
         setError(null);
         try {
-            const conn = await connect.mutateAsync({ provider: entry.provider, label: freeLabel(entry.name, existing), config });
+            const label = replacing?.label || freeLabel(entry.name, existing);
+            const conn = await connect.mutateAsync({ provider: entry.provider, label, config });
             if (alive.current) finish(conn);
         } catch (err: unknown) {
             if (alive.current) setError(errMessage(err) ?? `Could not connect ${entry.name}.`);

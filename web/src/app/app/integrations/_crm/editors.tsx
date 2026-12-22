@@ -29,8 +29,8 @@ import { useProviderPipelines } from "./hooks";
 import { MultiPicker, SearchSelect } from "./pickers";
 import {
     type ConfigPatch,
-    MAPPABLE_FIELDS,
     directionOptions,
+    mappableFieldsFor,
     errMessage,
     humanize,
     warmblyFieldLabel,
@@ -158,7 +158,7 @@ export function FieldMappingTable({
     );
     const rows = Object.entries(config.field_map).filter(([k]) => k !== "email");
     const available: SelectOption[] = [
-        ...MAPPABLE_FIELDS.filter((f) => !(f in config.field_map)).map((f) => ({ value: f, label: warmblyFieldLabel(f), group: "Contact" })),
+        ...mappableFieldsFor(crm.id).filter((f) => !(f in config.field_map)).map((f) => ({ value: f, label: warmblyFieldLabel(f), group: "Contact" })),
         ...customKeys
             .filter((k) => !(`custom:${k}` in config.field_map))
             .map((k) => ({ value: `custom:${k}`, label: k, group: "Custom fields" })),

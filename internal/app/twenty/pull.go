@@ -471,7 +471,14 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 		if hadCompletedWindow && p.Deps.Holds != nil && settings != nil && settings.Config.ExitRules.DealCreated {
 			for _, cid := range newContacts {
 				if _, herr := p.Deps.Holds.HoldLeadEverywhere(ctx, cid, nil, "Opportunity opened in Twenty", "crm"); herr != nil {
-					return herr
+					_ = p.Deps.CRM.EnqueueJob(ctx, &models.CRMSyncJob{
+						OrganizationID: orgID,
+						Provider:       provider,
+						Kind:           "hold_lead_deal_created",
+						DedupeKey:      "twenty:hold:deal:" + cid.String(),
+						Subject:        "Hold lead after Twenty opportunity",
+						Payload:        map[string]any{"contact_id": cid.String(), "reason": "Opportunity opened in Twenty"},
+					})
 				}
 			}
 		}
@@ -519,6 +526,17 @@ func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.
 		set, err := BuildNoteMirrorSet(ctx, p.Deps.CRM, p.Deps.Checkpoints, orgID, target.Generation, actor, page.Data)
 		if err != nil {
 			return err
+		}
+		for _, deferredNoteID := range set.DeferredNotes {
+			_ = p.Deps.CRM.EnqueueJob(ctx, &models.CRMSyncJob{
+				OrganizationID: orgID,
+				Provider:       provider,
+				Kind:           models.CRMJobRefreshObject,
+				DedupeKey:      "twenty:refresh:note:" + deferredNoteID.String(),
+				Subject:        "Hydrate deferred note " + deferredNoteID.String(),
+				Payload:        map[string]any{"object_type": kindNote, "external_id": deferredNoteID.String(), "event": "note.updated"},
+				NextAttemptAt:  time.Now().Add(30 * time.Second),
+			})
 		}
 		advanceCheckpointWindow(cp, page.PageInfo)
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
@@ -613,8 +631,15 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 		defer p.releaseKindLease(orgID, target.Generation, kindTaskTarget, lease)
 	}
 	after := cp.NextCursor
-	fullScan := after == ""
 	var seenEdges []uuid.UUID
+	var scanStart *time.Time
+	if after == "" {
+		now := time.Now().UTC()
+		scanStart = &now
+		cp.WindowLower = scanStart
+	} else {
+		scanStart = cp.WindowLower
+	}
 	for pageNo := 0; pageNo < edgePullPageLimit; pageNo++ {
 		page, err := c.QueryTaskTargets(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "id[AscNullsFirst]"})
 		if err != nil {
@@ -627,9 +652,7 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 			if tt.ID == uuid.Nil || tt.TaskID == uuid.Nil || tid == uuid.Nil {
 				continue
 			}
-			if fullScan {
-				seenEdges = append(seenEdges, tt.ID)
-			}
+			seenEdges = append(seenEdges, tt.ID)
 			set.RelationLinks = append(set.RelationLinks, &models.TwentyRelationLink{
 				OrganizationID: orgID,
 				Generation:     target.Generation,
@@ -646,12 +669,13 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 		if !page.PageInfo.HasNextPage {
 			cp.NextCursor = ""
 			cp.CompletedThrough = &now
+			cp.WindowLower = nil
 		}
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			if err := ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set); err != nil {
 				return err
 			}
-			if fullScan && !page.PageInfo.HasNextPage {
+			if !page.PageInfo.HasNextPage && scanStart != nil && len(seenEdges) > 0 && pageNo == 0 && after == "" {
 				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindTaskTarget, seenEdges)
 			}
 			return nil
@@ -664,6 +688,12 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 			return errors.New("Twenty task_target checkpoint lease was lost")
 		}
 		if !page.PageInfo.HasNextPage {
+			if scanStart != nil && (pageNo > 0 || after != "") {
+				// Multi-page or multi-pass scan finished: archive only edges not updated since scanStart.
+				if aerr := p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksBeforeTx(ctx, orgID, target.Generation, kindTaskTarget, *scanStart); aerr != nil {
+					return aerr
+				}
+			}
 			if cp.CompletedThrough != nil {
 				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindTaskTarget, cp.CompletedThrough, "")
 			}
@@ -686,8 +716,15 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 		defer p.releaseKindLease(orgID, target.Generation, kindNoteTarget, lease)
 	}
 	after := cp.NextCursor
-	fullScan := after == ""
 	var seenEdges []uuid.UUID
+	var scanStart *time.Time
+	if after == "" {
+		now := time.Now().UTC()
+		scanStart = &now
+		cp.WindowLower = scanStart
+	} else {
+		scanStart = cp.WindowLower
+	}
 	for pageNo := 0; pageNo < edgePullPageLimit; pageNo++ {
 		page, err := c.QueryNoteTargets(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "id[AscNullsFirst]"})
 		if err != nil {
@@ -700,9 +737,7 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 			if nt.ID == uuid.Nil || nt.NoteID == uuid.Nil || tid == uuid.Nil {
 				continue
 			}
-			if fullScan {
-				seenEdges = append(seenEdges, nt.ID)
-			}
+			seenEdges = append(seenEdges, nt.ID)
 			set.RelationLinks = append(set.RelationLinks, &models.TwentyRelationLink{
 				OrganizationID: orgID,
 				Generation:     target.Generation,
@@ -719,12 +754,13 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 		if !page.PageInfo.HasNextPage {
 			cp.NextCursor = ""
 			cp.CompletedThrough = &now
+			cp.WindowLower = nil
 		}
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			if err := ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set); err != nil {
 				return err
 			}
-			if fullScan && !page.PageInfo.HasNextPage {
+			if !page.PageInfo.HasNextPage && scanStart != nil && len(seenEdges) > 0 && pageNo == 0 && after == "" {
 				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindNoteTarget, seenEdges)
 			}
 			return nil
@@ -737,6 +773,11 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 			return errors.New("Twenty note_target checkpoint lease was lost")
 		}
 		if !page.PageInfo.HasNextPage {
+			if scanStart != nil && (pageNo > 0 || after != "") {
+				if aerr := p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksBeforeTx(ctx, orgID, target.Generation, kindNoteTarget, *scanStart); aerr != nil {
+					return aerr
+				}
+			}
 			if cp.CompletedThrough != nil {
 				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindNoteTarget, cp.CompletedThrough, "")
 			}
@@ -893,7 +934,10 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 	if err != nil {
 		return err
 	}
-	settings, _ := p.Deps.CRM.GetSettings(ctx, orgID)
+	settings, err := p.Deps.CRM.GetSettings(ctx, orgID)
+	if err != nil {
+		return err
+	}
 	type resolvedPerson struct {
 		person  Person
 		localID uuid.UUID

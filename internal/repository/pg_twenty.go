@@ -24,8 +24,10 @@ type TwentyRepository interface {
 	ActivateTwentyTarget(ctx context.Context, orgID, connectionID uuid.UUID, workspaceID, origin string) (*models.TwentyTargetBinding, error)
 	BlockTwentyTarget(ctx context.Context, orgID uuid.UUID, generation int64) error
 	PrepareTwentyOperation(ctx context.Context, orgID uuid.UUID, generation, configurationRevision int64, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error)
+	FindLatestTwentyOperation(ctx context.Context, orgID uuid.UUID, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error)
 	AdvanceTwentyOperation(ctx context.Context, orgID, operationID uuid.UUID, generation, configurationRevision int64, from, to models.TwentyOperationState, externalID *uuid.UUID, phase, errorCode string) (bool, error)
 	ClaimTwentyOperation(ctx context.Context, operationID, claimToken uuid.UUID, lease time.Duration) (bool, error)
+	ReleaseTwentyOperationClaim(ctx context.Context, operationID, claimToken uuid.UUID) error
 	GetTwentyCheckpoint(ctx context.Context, orgID uuid.UUID, generation int64, objectKind string) (*models.TwentyPullCheckpoint, error)
 	ClaimTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, lease time.Duration) (uuid.UUID, bool, error)
 	SaveTwentyCheckpoint(ctx context.Context, checkpoint *models.TwentyPullCheckpoint, leaseToken uuid.UUID) (bool, error)
@@ -43,6 +45,7 @@ type TwentyRepository interface {
 	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveStaleTwentyRelationLinksTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, keepEdgeIDs []uuid.UUID) error
+	ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, orgID uuid.UUID, generation int64, kind string, before time.Time) error
 	TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error)
 	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
 }
@@ -126,8 +129,27 @@ func (r *crmProviderRepository) PrepareTwentyOperation(ctx context.Context, orgI
 	if orgID == uuid.Nil || generation <= 0 || configurationRevision <= 0 || localOperationID == uuid.Nil || objectKind == "" {
 		return nil, errors.New("invalid Twenty operation")
 	}
-	var op models.TwentyOperation
+	// Preserve in-flight or completed operation identity across same-target
+	// credential rotations that bump generation.
+	var existing models.TwentyOperation
 	err := r.db.QueryRow(ctx, `
+		SELECT id, organization_id, generation, configuration_revision, object_kind, local_operation_id, state,
+			external_id, phase, last_error_code, created_at, updated_at
+		FROM twenty_operation_ledger
+		WHERE organization_id = $1 AND object_kind = $2 AND local_operation_id = $3
+		  AND state IN ('dispatched_unknown', 'remote_identified', 'completed', 'needs_review')
+		ORDER BY generation DESC
+		LIMIT 1`, orgID, objectKind, localOperationID).
+		Scan(&existing.ID, &existing.OrganizationID, &existing.Generation, &existing.ConfigurationRev, &existing.ObjectKind, &existing.LocalOperationID,
+			&existing.State, &existing.ExternalID, &existing.Phase, &existing.LastErrorCode, &existing.CreatedAt, &existing.UpdatedAt)
+	if err == nil {
+		return &existing, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	var op models.TwentyOperation
+	err = r.db.QueryRow(ctx, `
 		INSERT INTO twenty_operation_ledger (organization_id, generation, configuration_revision, object_kind, local_operation_id, state)
 		VALUES ($1, $2, $3, $4, $5, 'prepared')
 		ON CONFLICT (organization_id, generation, object_kind, local_operation_id)
@@ -137,6 +159,29 @@ func (r *crmProviderRepository) PrepareTwentyOperation(ctx context.Context, orgI
 		Scan(&op.ID, &op.OrganizationID, &op.Generation, &op.ConfigurationRev, &op.ObjectKind, &op.LocalOperationID,
 			&op.State, &op.ExternalID, &op.Phase, &op.LastErrorCode, &op.CreatedAt, &op.UpdatedAt)
 	return &op, err
+}
+
+func (r *crmProviderRepository) FindLatestTwentyOperation(ctx context.Context, orgID uuid.UUID, objectKind string, localOperationID uuid.UUID) (*models.TwentyOperation, error) {
+	if orgID == uuid.Nil || localOperationID == uuid.Nil || objectKind == "" {
+		return nil, nil
+	}
+	var op models.TwentyOperation
+	err := r.db.QueryRow(ctx, `
+		SELECT id, organization_id, generation, configuration_revision, object_kind, local_operation_id, state,
+			external_id, phase, last_error_code, created_at, updated_at
+		FROM twenty_operation_ledger
+		WHERE organization_id = $1 AND object_kind = $2 AND local_operation_id = $3
+		ORDER BY generation DESC
+		LIMIT 1`, orgID, objectKind, localOperationID).
+		Scan(&op.ID, &op.OrganizationID, &op.Generation, &op.ConfigurationRev, &op.ObjectKind, &op.LocalOperationID,
+			&op.State, &op.ExternalID, &op.Phase, &op.LastErrorCode, &op.CreatedAt, &op.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &op, nil
 }
 
 func (r *crmProviderRepository) AdvanceTwentyOperation(ctx context.Context, orgID, operationID uuid.UUID, generation, configurationRevision int64, from, to models.TwentyOperationState, externalID *uuid.UUID, phase, errorCode string) (bool, error) {
@@ -163,6 +208,16 @@ func (r *crmProviderRepository) ClaimTwentyOperation(ctx context.Context, operat
 		SET claim_token = $2, claim_expires_at = NOW() + make_interval(secs => $3), updated_at = NOW()
 		WHERE id = $1 AND (claim_token IS NULL OR claim_expires_at IS NULL OR claim_expires_at <= NOW())`, operationID, claimToken, lease.Seconds())
 	return tag.RowsAffected() == 1, err
+}
+
+func (r *crmProviderRepository) ReleaseTwentyOperationClaim(ctx context.Context, operationID, claimToken uuid.UUID) error {
+	if operationID == uuid.Nil || claimToken == uuid.Nil {
+		return nil
+	}
+	_, err := r.db.Exec(ctx, `UPDATE twenty_operation_ledger
+		SET claim_token = NULL, claim_expires_at = NULL, updated_at = NOW()
+		WHERE id = $1 AND claim_token = $2`, operationID, claimToken)
+	return err
 }
 
 func (r *crmProviderRepository) GetTwentyCheckpoint(ctx context.Context, orgID uuid.UUID, generation int64, objectKind string) (*models.TwentyPullCheckpoint, error) {
@@ -501,6 +556,18 @@ func (r *crmProviderRepository) ArchiveStaleTwentyRelationLinksTx(ctx context.Co
 	return err
 }
 
+func (r *crmProviderRepository) ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, orgID uuid.UUID, generation int64, kind string, before time.Time) error {
+	if orgID == uuid.Nil || generation <= 0 || kind == "" || before.IsZero() {
+		return errors.New("invalid Twenty relation archive scope")
+	}
+	_, err := r.db.Exec(ctx, `
+		UPDATE twenty_relation_links SET archived_at = NOW(), updated_at = NOW()
+		WHERE organization_id = $1 AND generation = $2 AND kind = $3 AND archived_at IS NULL
+		  AND updated_at < $4`,
+		orgID, generation, kind, before.UTC())
+	return err
+}
+
 func (r *crmProviderRepository) TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error) {
 	if orgID == uuid.Nil || generation <= 0 || edgeRemoteID == uuid.Nil {
 		return uuid.Nil, nil
@@ -542,8 +609,9 @@ func (r *crmProviderRepository) ListTwentyRelationLinks(ctx context.Context, org
 }
 
 // ActivateTwentyCutoverTx atomically activates the Twenty target, marks the
-// cutover run activated, and writes crm_settings in one transaction.
-func (r *crmProviderRepository) ActivateTwentyCutoverTx(ctx context.Context, orgID, runID, connectionID uuid.UUID, workspaceID, origin string, settings *CRMSettingsRow) (*models.TwentyTargetBinding, error) {
+// cutover run activated, and writes crm_settings in one transaction while
+// verifying the incumbent crm_settings timestamp has not drifted.
+func (r *crmProviderRepository) ActivateTwentyCutoverTx(ctx context.Context, orgID, runID, connectionID uuid.UUID, workspaceID, origin string, expectedSettingsUpdated *time.Time, settings *CRMSettingsRow) (*models.TwentyTargetBinding, error) {
 	if orgID == uuid.Nil || runID == uuid.Nil || connectionID == uuid.Nil || workspaceID == "" || origin == "" || settings == nil {
 		return nil, errors.New("incomplete Twenty cutover activation")
 	}
@@ -552,6 +620,18 @@ func (r *crmProviderRepository) ActivateTwentyCutoverTx(ctx context.Context, org
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var currentUpdated time.Time
+	err = tx.QueryRow(ctx, `SELECT updated_at FROM crm_settings WHERE organization_id = $1 FOR UPDATE`, orgID).Scan(&currentUpdated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if expectedSettingsUpdated != nil {
+			return nil, errors.New("CRM settings changed during Twenty cutover review")
+		}
+	} else if err != nil {
+		return nil, err
+	} else if expectedSettingsUpdated == nil || !currentUpdated.Equal(*expectedSettingsUpdated) {
+		return nil, errors.New("CRM settings changed during Twenty cutover review")
+	}
 
 	var target models.TwentyTargetBinding
 	err = tx.QueryRow(ctx, `
@@ -581,14 +661,14 @@ func (r *crmProviderRepository) ActivateTwentyCutoverTx(ctx context.Context, org
 
 	tag, err := tx.Exec(ctx, `
 		UPDATE twenty_cutover_runs
-		SET state = $4, updated_at = NOW()
-		WHERE organization_id = $1 AND id = $2 AND state IN ($3, $4)`,
-		orgID, runID, models.TwentyCutoverPublishing, models.TwentyCutoverActivated)
+		SET state = $5, updated_at = NOW()
+		WHERE organization_id = $1 AND id = $2 AND state IN ($3, $4, $5)`,
+		orgID, runID, models.TwentyCutoverReadyForReview, models.TwentyCutoverPublishing, models.TwentyCutoverActivated)
 	if err != nil {
 		return nil, err
 	}
 	if tag.RowsAffected() != 1 {
-		return nil, errors.New("cutover run is not in publishing state")
+		return nil, errors.New("cutover run is not ready for activation")
 	}
 
 	if err := upsertSettings(ctx, tx, settings); err != nil {

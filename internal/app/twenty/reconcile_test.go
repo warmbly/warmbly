@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -34,6 +35,14 @@ func (s *operationStoreFake) AdvanceTwentyOperation(_ context.Context, _ uuid.UU
 	s.op.LastErrorCode = code
 	s.advances = append(s.advances, to)
 	return true, nil
+}
+
+func (s *operationStoreFake) ClaimTwentyOperation(context.Context, uuid.UUID, uuid.UUID, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (s *operationStoreFake) ReleaseTwentyOperationClaim(context.Context, uuid.UUID, uuid.UUID) error {
+	return nil
 }
 
 type operationProviderFake struct {

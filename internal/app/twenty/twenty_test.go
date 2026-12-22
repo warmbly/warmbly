@@ -607,7 +607,7 @@ func (r *cutoverDriftRepo) GetSettings(context.Context, uuid.UUID) (*repository.
 	return r.settings, nil
 }
 
-func (r *cutoverDriftRepo) ActivateTwentyCutoverTx(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string, *repository.CRMSettingsRow) (*models.TwentyTargetBinding, error) {
+func (r *cutoverDriftRepo) ActivateTwentyCutoverTx(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, string, *time.Time, *repository.CRMSettingsRow) (*models.TwentyTargetBinding, error) {
 	r.activated = true
 	return nil, nil
 }
@@ -1155,6 +1155,10 @@ func (r *auditBatchRepo) ArchiveStaleTwentyRelationLinksTx(_ context.Context, _ 
 	r.archivedStale = append(r.archivedStale, keep)
 	return nil
 }
+
+func (r *auditBatchRepo) ArchiveStaleTwentyRelationLinksBeforeTx(_ context.Context, _ uuid.UUID, _ int64, _ string, _ time.Time) error {
+	return nil
+}
 func (r *auditBatchRepo) SetCursor(context.Context, uuid.UUID, models.CRMProvider, string, *time.Time, string) error {
 	return nil
 }
@@ -1684,6 +1688,18 @@ func (r *taskAndDeleteRepo) PrepareTwentyOperation(_ context.Context, orgID uuid
 
 func (r *taskAndDeleteRepo) AdvanceTwentyOperation(context.Context, uuid.UUID, uuid.UUID, int64, int64, models.TwentyOperationState, models.TwentyOperationState, *uuid.UUID, string, string) (bool, error) {
 	return true, nil
+}
+
+func (r *taskAndDeleteRepo) ClaimTwentyOperation(context.Context, uuid.UUID, uuid.UUID, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (r *taskAndDeleteRepo) ReleaseTwentyOperationClaim(context.Context, uuid.UUID, uuid.UUID) error {
+	return nil
+}
+
+func (r *taskAndDeleteRepo) FindLatestTwentyOperation(context.Context, uuid.UUID, string, uuid.UUID) (*models.TwentyOperation, error) {
+	return nil, nil
 }
 
 func (r *taskAndDeleteRepo) UpsertLink(context.Context, *models.CRMExternalLink) error {

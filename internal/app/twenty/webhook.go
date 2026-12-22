@@ -197,7 +197,11 @@ func (s *Service) VerifyWebhook(connID uuid.UUID, tsHeader, sigHeader, nonceHead
 		return false
 	}
 	nonce := strings.TrimSpace(nonceHeader)
-	if nonce != "" && !s.acceptWebhookNonce(connID, nonce, now) {
+	if nonce == "" {
+		sum := sha256.Sum256([]byte(strings.TrimSpace(tsHeader) + ":" + string(rawBody)))
+		nonce = "body:" + hex.EncodeToString(sum[:16])
+	}
+	if !s.acceptWebhookNonce(connID, nonce, now) {
 		return false
 	}
 	return true

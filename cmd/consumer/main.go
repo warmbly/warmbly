@@ -394,9 +394,12 @@ func main() {
 		ClientSecret: strings.TrimSpace(os.Getenv("PIPEDRIVE_OAUTH_CLIENT_SECRET")),
 	})
 	twentyRepo := repository.NewCRMProviderRepository(primaryDB.Pool)
-	twentyAuthSecret := os.Getenv("AUTH_SECRET")
-	if authCfg, aerr := cfg.LoadAuthConfig(ctx); aerr == nil && authCfg != nil && authCfg.AuthSecret != "" {
-		twentyAuthSecret = authCfg.AuthSecret
+	twentyWebhookSecret := strings.TrimSpace(os.Getenv("TWENTY_WEBHOOK_SECRET"))
+	if twentyWebhookSecret == "" {
+		twentyWebhookSecret = os.Getenv("AUTH_SECRET")
+		if authCfg, aerr := cfg.LoadAuthConfig(ctx); aerr == nil && authCfg != nil && authCfg.AuthSecret != "" {
+			twentyWebhookSecret = authCfg.AuthSecret
+		}
 	}
 	twentyService := twenty.New(twenty.Deps{
 		Repo:          twentyRepo,
@@ -408,7 +411,7 @@ func main() {
 		Realtime:      streamingPublisher,
 		Cache:         redisCache,
 		PublicURL:     config.BackendPublicURL(),
-		WebhookSecret: twentyAuthSecret,
+		WebhookSecret: twentyWebhookSecret,
 	})
 	crmModes := crmmode.New(twentyRepo, integrationServiceC, hubspotService, pipedriveService, twentyService)
 	integrationServiceC.SetTwentyPeoplePusher(twentyService.PeoplePusher())

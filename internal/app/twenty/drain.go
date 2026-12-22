@@ -170,6 +170,17 @@ func (s *Service) classify(err error) (string, bool, time.Duration) {
 
 func (s *Service) execute(ctx context.Context, job *models.CRMSyncJob, target *models.TwentyTargetBinding) error {
 	switch job.Kind {
+	case "hold_lead_deal_created":
+		if s.d.Holds == nil {
+			return nil
+		}
+		cid, err := uuid.Parse(str(job.Payload, "contact_id"))
+		if err != nil || cid == uuid.Nil {
+			return nil
+		}
+		reason := firstNonEmpty(str(job.Payload, "reason"), "Opportunity opened in Twenty")
+		_, err = s.d.Holds.HoldLeadEverywhere(ctx, cid, nil, reason, "crm")
+		return err
 	case models.CRMJobReplyOutcome:
 		return s.replyOutcome(ctx, job.OrganizationID, target, job.Payload)
 	case models.CRMJobBackfill:
@@ -279,16 +290,8 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		return xerr
 	}
 	objType := str(p, "object_type")
-	evName := str(p, "event")
 	switch objType {
 	case kindPerson:
-		if evName == "person.deleted" {
-			if err := s.d.Repo.DeleteContactRecord(ctx, orgID, provider, extID.String()); err != nil {
-				return err
-			}
-			s.notify(ctx, orgID, "", kindContact)
-			return nil
-		}
 		person, err := client.GetPerson(ctx, extID)
 		if err != nil {
 			if isNotFound(err) {
@@ -327,13 +330,6 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		s.notify(ctx, orgID, "", kindContact)
 	case kindCompany:
-		if evName == "company.deleted" {
-			if err := s.d.Repo.DeleteMirrored(ctx, orgID, provider, kindCompany, extID.String()); err != nil {
-				return err
-			}
-			s.notify(ctx, orgID, "", kindCompany)
-			return nil
-		}
 		co, err := client.GetCompany(ctx, extID)
 		if err != nil {
 			if isNotFound(err) {
@@ -359,13 +355,6 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		s.notify(ctx, orgID, "", kindCompany)
 	case kindOpportunity:
-		if evName == "opportunity.deleted" {
-			if err := s.d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectDeal, extID.String()); err != nil {
-				return err
-			}
-			s.notify(ctx, orgID, "", "deal")
-			return nil
-		}
 		opp, err := client.GetOpportunity(ctx, extID)
 		if err != nil {
 			if isNotFound(err) {
@@ -428,9 +417,31 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 			}
 		}
 		if len(newContacts) > 0 && s.d.Holds != nil {
-			if settings, serr := s.d.Repo.GetSettings(ctx, orgID); serr == nil && settings != nil && settings.Config.ExitRules.DealCreated {
+			settings, serr := s.d.Repo.GetSettings(ctx, orgID)
+			if serr != nil {
+				for _, cid := range newContacts {
+					_ = s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
+						OrganizationID: orgID,
+						Provider:       provider,
+						Kind:           "hold_lead_deal_created",
+						DedupeKey:      "twenty:hold:deal:" + cid.String(),
+						Subject:        "Hold lead after Twenty opportunity",
+						Payload:        map[string]any{"contact_id": cid.String(), "reason": "Opportunity opened in Twenty"},
+					})
+				}
+				return serr
+			}
+			if settings != nil && settings.Config.ExitRules.DealCreated {
 				for _, cid := range newContacts {
 					if _, herr := s.d.Holds.HoldLeadEverywhere(ctx, cid, nil, "Opportunity opened in Twenty", "crm"); herr != nil {
+						_ = s.d.Repo.EnqueueJob(ctx, &models.CRMSyncJob{
+							OrganizationID: orgID,
+							Provider:       provider,
+							Kind:           "hold_lead_deal_created",
+							DedupeKey:      "twenty:hold:deal:" + cid.String(),
+							Subject:        "Hold lead after Twenty opportunity",
+							Payload:        map[string]any{"contact_id": cid.String(), "reason": "Opportunity opened in Twenty"},
+						})
 						return herr
 					}
 				}
@@ -438,13 +449,6 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		s.notify(ctx, orgID, "", "deal")
 	case kindTask:
-		if evName == "task.deleted" {
-			if err := s.d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectTask, extID.String()); err != nil {
-				return err
-			}
-			s.notify(ctx, orgID, "", kindTask)
-			return nil
-		}
 		task, err := client.GetTask(ctx, extID)
 		if err != nil {
 			if isNotFound(err) {
@@ -466,13 +470,6 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		s.notify(ctx, orgID, "", kindTask)
 	case kindNote:
-		if evName == "note.deleted" {
-			if err := s.d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectNote, extID.String()); err != nil {
-				return err
-			}
-			s.notify(ctx, orgID, "", kindNote)
-			return nil
-		}
 		note, err := client.GetNote(ctx, extID)
 		if err != nil {
 			if isNotFound(err) {
@@ -510,9 +507,6 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 			}
 			s.notify(ctx, orgID, "", kindTask)
 			return nil
-		}
-		if evName == "taskTarget.deleted" {
-			return archiveTaskTarget()
 		}
 		tt, err := client.GetTaskTarget(ctx, extID)
 		if err != nil {
@@ -555,9 +549,6 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 			}
 			s.notify(ctx, orgID, "", kindNote)
 			return nil
-		}
-		if evName == "noteTarget.deleted" {
-			return archiveNoteTarget()
 		}
 		nt, err := client.GetNoteTarget(ctx, extID)
 		if err != nil {
@@ -613,7 +604,7 @@ func (s *Service) reprojectNote(ctx context.Context, orgID uuid.UUID, generation
 	note, err := client.GetNote(ctx, noteID)
 	if err != nil {
 		if isNotFound(err) {
-			return nil
+			return s.d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectNote, noteID.String())
 		}
 		return err
 	}
@@ -621,6 +612,9 @@ func (s *Service) reprojectNote(ctx context.Context, orgID uuid.UUID, generation
 	set, err := BuildNoteMirrorSet(ctx, s.d.Repo, s.d.Repo, orgID, generation, actor, []Note{note})
 	if err != nil {
 		return err
+	}
+	if len(set.DeferredNotes) > 0 {
+		set.DeletedNotes = append(set.DeletedNotes, note.ID.String())
 	}
 	return ApplyMirrorSet(ctx, nil, s.d.Repo, orgID, set)
 }

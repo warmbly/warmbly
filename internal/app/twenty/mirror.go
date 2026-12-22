@@ -37,6 +37,7 @@ type MirrorWriteSet struct {
 	DeletedTasks     []string
 	Notes            []*repository.MirrorNote
 	DeletedNotes     []string
+	DeferredNotes    []uuid.UUID
 	RelationLinks    []*models.TwentyRelationLink
 	ArchivedEdges    []ArchivedRelationEdge
 	Skipped          int64
@@ -385,6 +386,7 @@ func BuildNoteMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		}
 		if contactID == uuid.Nil {
 			set.Deferred++
+			set.DeferredNotes = append(set.DeferredNotes, note.ID)
 			continue
 		}
 		set.Notes = append(set.Notes, &repository.MirrorNote{
