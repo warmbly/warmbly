@@ -35,6 +35,7 @@ type SocialAPI interface {
 	UpdateSocialAccount(ctx context.Context, externalID, id string, patch SocialAccountPatch, key string) (*SocialAccount, error)
 	PauseSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
 	ResumeSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
+	ResumeSocialInvites(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
 	ResyncSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
 	RemoveSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
 
@@ -164,6 +165,10 @@ func (c *Client) PauseSocialAccount(ctx context.Context, externalID, id, key str
 
 func (c *Client) ResumeSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error) {
 	return c.accountVerb(ctx, externalID, id, "resume", key)
+}
+
+func (c *Client) ResumeSocialInvites(ctx context.Context, externalID, id, key string) (*SocialAccount, error) {
+	return c.accountVerb(ctx, externalID, id, "resume-invites", key)
 }
 
 func (c *Client) ResyncSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error) {

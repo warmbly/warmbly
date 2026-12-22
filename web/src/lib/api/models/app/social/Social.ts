@@ -126,6 +126,7 @@ export interface SocialAccount {
     channel: SocialChannel;
     status: SocialAccountStatus | string;
     status_reason: string | null;
+    invite_pause?: string | null;
     display_name: string;
     /** The handle on the channel: a username, a phone number, a profile id. */
     username?: string | null;

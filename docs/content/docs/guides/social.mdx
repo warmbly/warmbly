@@ -100,6 +100,14 @@ Open an account to set a daily limit for each action its channel offers (invites
 
 **Pause** stops an account's actions, **Resume** starts them again, and **Resync** reads its profile (and on LinkedIn its licences) again.
 
+### When LinkedIn invites pause
+
+GraphKit checks each sender once it has at least 30 successful invites sent between 72 hours and 30 days ago. It counts acceptances for those same invites across Warmbly and GraphKit. Newer invites have time to get a response before they count.
+
+If fewer than 15% were accepted, only new invitations pause. Messages and follow-ups to existing connections continue. Other channels keep running. The campaign’s account picker shows which senders have paused invites. A campaign can still use another eligible sender for new contacts.
+
+In **Settings > Social accounts**, select **Invites paused** to see the numbers at the time of the pause. For example, 4 of 30 is 13.3%, below 15%. Review your audience and invitation, then choose **Resume invites**. Only invites sent after you resume count toward the next check. Pausing and resuming the entire account leaves the invitation pause in place.
+
 ## Sharing a sender across campaigns
 
 Open **Settings > Social accounts**, select the sender and choose **Capacity & queue**. Check how many invites and messages the account has used, what each campaign can expect today and which action is due next. Times use the sender’s timezone. You need **Manage mailboxes** and **View campaigns**.
@@ -177,7 +185,7 @@ A reply on any channel from a contact in a campaign counts as their reply: it is
 
 ## On iPhone and iPad
 
-In the [iOS app](./mobile.mdx), open a social account to see today's and this week's use against its limits, which actions it can run, and its health. **Pause**, **Resume** and **Reconnect** appear when they apply.
+In the [iOS app](./mobile.mdx), open a social account to see today's and this week's use against its limits, which actions it can run, and its health. **Pause**, **Resume**, **Resume invites** and **Reconnect** appear when they apply.
 
 **Account settings** sets daily and weekly limits up to the most the account reports, the working days and hours in the account's time zone, and when unanswered LinkedIn invites are withdrawn. Warmup only changes when you edit it. Saving a warmup starts its ramp again from today, and turning it off applies the full limits right away. Social seats and their charges are read-only in the app.
 

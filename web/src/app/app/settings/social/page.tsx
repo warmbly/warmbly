@@ -15,7 +15,7 @@ import ChannelMark from "@/components/app/social/ChannelMark";
 import ConnectDialog from "@/components/app/social/ConnectDialog";
 import GraphKitLinkCard from "@/components/app/social/GraphKitLinkCard";
 import { Avatar, BillingLine, LicenceChips, Meter, StatusPill, TIER_LABEL, limitKeys, usageFor } from "@/components/app/social/parts";
-import useAccountActions, { canPause, canResume, needsReconnect } from "@/components/app/social/useAccountActions";
+import useAccountActions, { canPause, canResume, invitesPaused, needsReconnect } from "@/components/app/social/useAccountActions";
 import { usePermission } from "@/hooks/usePermission";
 import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
 import { useSearchParams } from "@/hooks/useSearchParams";
@@ -406,6 +406,19 @@ function AccountRow({
             <td className="pr-4">
                 <div className="flex flex-col items-start gap-1">
                     <StatusPill status={a.status} />
+                    {invitesPaused(a) && (
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onOpen("overview");
+                            }}
+                            aria-label={`Invites paused for ${a.display_name || "this LinkedIn account"}. View details`}
+                            className="text-[11px] text-amber-800 hover:underline font-medium whitespace-nowrap"
+                        >
+                            Invites paused
+                        </button>
+                    )}
                     {needsReconnect(a) && a.status !== "restricted" && (
                         <button
                             type="button"

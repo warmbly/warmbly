@@ -971,7 +971,7 @@ The [social accounts](../guides/social.mdx) routes (`/social/*`, see [social](./
 | `invalid_social_handle` | 400 | A handle in a contact's `social` map does not fit its channel, or names a consent basis the channel does not take. Send a LinkedIn profile address or public id; an Instagram username, profile address or numeric id; a WhatsApp phone number in international format (`+` and the country code); a Telegram `@username`, `t.me` link or numeric id (not a phone number); or a Facebook numeric id, `profile.php?id=` address or `/people/…/<id>` address (not a vanity name). Also answered by contact create, update and import |
 | `social_plan_required` | 402 | Connecting an account Warmbly bills needs a Warmbly plan. Choose a plan, or link a GraphKit workspace |
 | `social_checkout_required` | 402 | The linked GraphKit workspace's plan has no free seat. `details.url` is GraphKit's billing page |
-| `social_unpaid` | 402 | `POST /social/accounts/:id/resume` on an account paused because its month went unpaid. Paying the month resumes it |
+| `social_unpaid` | 402 | `POST /social/accounts/:id/resume` or `/resume-invites` on an account paused because its month went unpaid. Paying the month resumes the account. Any separate invitation pause stays in place. |
 | `store_managed_by_partner` | 403 | The workspace's seats are bought through its partner |
 | `social_mode_conflict` | 409 | Linking a GraphKit workspace while accounts Warmbly bills are connected. Remove them first |
 | `social_accept_required` | 409 | The connection is charged and `accept` was not `true`. `details.quote` is what it costs: `{"monthly_micros", "currency", "billed_by"}`, `billed_by` being `warmbly` or `linked_workspace` |

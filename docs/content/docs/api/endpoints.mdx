@@ -382,6 +382,7 @@ The [social accounts](../guides/social.mdx) add-on: LinkedIn, Instagram, WhatsAp
 | GET | `/social/accounts/:id/capacity` | `READ_SOCIAL`, `READ_CAMPAIGNS` | `manage_emails`, `view_campaigns` | Optional `campaign_id` for a launch preview |
 | PATCH | `/social/accounts/:id` | `MANAGE_SOCIAL` | `manage_emails` | |
 | POST | `/social/accounts/:id/pause`, `/resume`, `/resync` | `MANAGE_SOCIAL` | `manage_emails` | |
+| POST | `/social/accounts/:id/resume-invites` | `MANAGE_SOCIAL` | `manage_emails` | Resume invitations on an active LinkedIn account |
 | DELETE | `/social/accounts/:id` | `MANAGE_SOCIAL` | `manage_emails`, `manage_billing` | recent confirmation |
 | POST | `/social/audio` | `MANAGE_SOCIAL` | `manage_campaigns` | |
 | DELETE | `/social/audio/:audio_id` | `MANAGE_SOCIAL` | `manage_campaigns` | |
@@ -406,6 +407,8 @@ The [social accounts](../guides/social.mdx) add-on: LinkedIn, Instagram, WhatsAp
 Every `POST`, `PATCH` and `DELETE` accepts an `Idempotency-Key`; send one with a connection so a retry never charges twice. The exceptions are `sign-in` and `answer`: they carry a password, cookie, phone number or code, which goes to GraphKit once and is never stored, so no copy of the request or answer is kept and a key sent with them is ignored. An `:id` that is not a UUID answers `400`. List routes return `data` and `pagination` with an opaque cursor (`limit` 1 to 100).
 
 Lead search (`/social/search/*`, `/social/saved-searches`, `/social/imports/:id`) is LinkedIn only and runs from LinkedIn accounts.
+
+Social accounts can include `invite_pause`, the reason [LinkedIn invites paused](../guides/social.mdx#when-linkedin-invites-pause) with the accepted count, total and threshold at the time. The account stays `active` for other actions. `POST /social/accounts/:id/resume-invites` takes no body and returns the updated account. It starts a fresh sample and cannot clear an account-wide pause.
 
 `GET /social/accounts/:id/capacity` returns the sender’s `timezone`, `asOf` time, `status`, per-action limits and usage in `actions`, estimates in `campaigns` and upcoming actions in `queue`. Use the Warmbly account ID. Pass `?campaign_id=<uuid>` for a saved campaign attached to that account to compare `previousExpectedToday` with `expectedToday` across campaigns. Both totals include actions already used. Previewing leaves the live queue unchanged. Campaigns outside this workspace appear as `other`.
 

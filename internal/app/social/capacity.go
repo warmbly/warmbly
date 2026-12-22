@@ -196,9 +196,13 @@ func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, pre
 			return nil, err
 		}
 		attached := false
+		invitesPaused := map[uuid.UUID]bool{}
 		for j := range pool {
 			if pool[j].ID == account {
 				attached = true
+			}
+			if pool[j].Channel == models.SocialLinkedIn && accountSnapshot(&pool[j]).InvitePause != nil {
+				invitesPaused[pool[j].ID] = true
 			}
 		}
 		if preview != uuid.Nil && !attached {
@@ -213,7 +217,7 @@ func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, pre
 			if !sendable(a) || account != uuid.Nil && a.ID != account {
 				continue
 			}
-			for _, row := range demandOnSender(c, groups, pool, a, now, until) {
+			for _, row := range demandOnSender(c, groups, pool, invitesPaused, a, now, until) {
 				out[a.ID] = append(out[a.ID], row)
 			}
 		}
@@ -224,14 +228,18 @@ func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, pre
 // A contact bound to an account stays there. Divide the remaining candidates
 // over connected senders on the same channel, once per group. Only the next
 // window is advertised. The following pass advances it as windows close.
-func demandOnSender(c *models.Campaign, groups map[repository.SocialDemandGroup]int, pool []models.SocialAccount, a *models.SocialAccount, now, until time.Time) map[string]graphkit.SocialDemand {
-	var index, total int
+func demandOnSender(c *models.Campaign, groups map[repository.SocialDemandGroup]int, pool []models.SocialAccount, invitesPaused map[uuid.UUID]bool, a *models.SocialAccount, now, until time.Time) map[string]graphkit.SocialDemand {
+	var index, total, inviteIndex, inviteTotal int
 	for i := range pool {
 		if pool[i].Channel == a.Channel && sendable(&pool[i]) {
 			if pool[i].ID == a.ID {
 				index = total
+				inviteIndex = inviteTotal
 			}
 			total++
+			if !invitesPaused[pool[i].ID] {
+				inviteTotal++
+			}
 		}
 	}
 	type candidate struct {
@@ -244,8 +252,18 @@ func demandOnSender(c *models.Campaign, groups map[repository.SocialDemandGroup]
 		if g.Channel != a.Channel || g.Bound != uuid.Nil && g.Bound != a.ID {
 			continue
 		}
+		slot, count := index, total
+		if g.Action == graphkit.ActionInvite {
+			if invitesPaused[a.ID] {
+				continue
+			}
+			slot, count = inviteIndex, inviteTotal
+		}
 		if g.Bound == uuid.Nil {
-			n = (n + total - 1 - index) / total
+			if count == 0 {
+				continue
+			}
+			n = (n + count - 1 - slot) / count
 			if n == 0 {
 				continue
 			}

@@ -315,6 +315,7 @@ type SocialAccount struct {
 	Channel                  string                      `json:"channel"`
 	Status                   string                      `json:"status"`
 	StatusReason             *string                     `json:"status_reason"`
+	InvitePause              *string                     `json:"invite_pause,omitempty"`
 	DisplayName              string                      `json:"display_name"`
 	Headline                 string                      `json:"headline"`
 	AvatarURL                string                      `json:"avatar_url"`
