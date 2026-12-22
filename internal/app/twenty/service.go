@@ -241,6 +241,13 @@ func (s *Service) PeoplePusher() PeoplePusher {
 			}
 			return client, nil
 		},
+		ClientFactoryTarget: func(ctx context.Context, orgID, connID uuid.UUID, target *models.TwentyTargetBinding) (*Client, error) {
+			client, xerr := s.clientWithTarget(ctx, orgID, connID, target)
+			if xerr != nil {
+				return nil, xerr
+			}
+			return client, nil
+		},
 	}
 }
 

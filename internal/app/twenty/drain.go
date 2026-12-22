@@ -87,8 +87,16 @@ func (s *Service) runJob(ctx context.Context, job *models.CRMSyncJob) {
 		s.retryOrFailJob(ctx, job, "Twenty target lookup failed; retrying.")
 		return
 	}
-	if target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *settings.ConnectionID {
+	if target == nil || target.ConnectionID == nil || *target.ConnectionID != *settings.ConnectionID {
 		_ = s.d.Repo.FailJob(ctx, job, "Twenty target is not active", nil)
+		return
+	}
+	if target.State != models.TwentyTargetActive {
+		if target.State == models.TwentyTargetBlocked || target.State == models.TwentyTargetPending {
+			s.retryOrFailJob(ctx, job, "Twenty target is awaiting reconnect; retrying.")
+		} else {
+			_ = s.d.Repo.FailJob(ctx, job, "Twenty target is not active", nil)
+		}
 		return
 	}
 
@@ -371,7 +379,11 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		}
 		stageMap := map[string]uuid.UUID{}
 		for idx, st := range []string{"NEW", "SCREENING", "MEETING", "PROPOSAL", "CUSTOMER"} {
-			sid, serr := s.d.Repo.MirrorStage(ctx, orgID, pipelineID, provider, st, st, "#64748b", idx, nil)
+			var meta map[string]any
+			if st == "CUSTOMER" {
+				meta = map[string]any{"closed": true, "won": true}
+			}
+			sid, serr := s.d.Repo.MirrorStage(ctx, orgID, pipelineID, provider, st, st, "#64748b", idx, meta)
 			if serr != nil {
 				return serr
 			}

@@ -15,10 +15,11 @@ import (
 // PeoplePusher is the narrow integration boundary for explicit Twenty person
 // writes. The caller supplies a projected contact, never provider credentials.
 type PeoplePusher struct {
-	Repo          repository.CRMProviderRepository
-	Connections   Connections
-	Cache         *cache.Cache
-	ClientFactory func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error)
+	Repo                repository.CRMProviderRepository
+	Connections         Connections
+	Cache               *cache.Cache
+	ClientFactory       func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error)
+	ClientFactoryTarget func(ctx context.Context, orgID, connID uuid.UUID, target *models.TwentyTargetBinding) (*Client, error)
 }
 
 // PushContact executes an explicit People write against a verified Twenty
@@ -36,7 +37,12 @@ func (p PeoplePusher) PushContact(ctx context.Context, orgID, connectionID uuid.
 		return PeopleMutationResult{}, ErrScopeRequired
 	}
 	var client *Client
-	if p.ClientFactory != nil {
+	if p.ClientFactoryTarget != nil {
+		client, err = p.ClientFactoryTarget(ctx, orgID, connectionID, target)
+		if err != nil {
+			return PeopleMutationResult{}, err
+		}
+	} else if p.ClientFactory != nil {
 		client, err = p.ClientFactory(ctx, orgID, connectionID)
 		if err != nil {
 			return PeopleMutationResult{}, err

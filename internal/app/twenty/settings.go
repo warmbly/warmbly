@@ -336,12 +336,16 @@ func (s *Service) SyncNow(ctx context.Context, orgID uuid.UUID) *errx.Error {
 	if !s.claim(ctx, key, 4*time.Minute) {
 		return errx.NewWithIdentifier(errx.TooManyRequests, "crm_sync_running", "A sync just started. It finishes in a minute or two.")
 	}
+	connID := *target.ConnectionID
 	go func() {
 		defer s.release(context.Background(), key)
 		pctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		if err := s.puller.PullOrganization(pctx, orgID); err != nil {
-			markAuthError(pctx, s.d.Connections, *target.ConnectionID, err)
+			if cur, terr := s.d.Repo.GetTwentyTarget(pctx, orgID); terr == nil && cur != nil && cur.ConnectionID != nil {
+				connID = *cur.ConnectionID
+			}
+			markAuthError(pctx, s.d.Connections, connID, err)
 			log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: manual sync failed")
 		}
 	}()
