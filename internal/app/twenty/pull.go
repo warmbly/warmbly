@@ -172,6 +172,9 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 	if durable && checkpoint == nil {
 		return nil
 	}
+	if durable && leaseToken != uuid.Nil {
+		defer p.releaseKindLease(orgID, target.Generation, kindPerson, leaseToken)
+	}
 	now := time.Now().UTC()
 	if checkpoint != nil && checkpoint.WindowUpper == nil {
 		if checkpoint.CompletedThrough != nil {
@@ -318,6 +321,9 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 	if err != nil || !ok {
 		return err
 	}
+	if lease != uuid.Nil {
+		defer p.releaseKindLease(orgID, target.Generation, kindCompany, lease)
+	}
 	if err := p.prepareWindow(ctx, cp, lease, target.ConfigurationRevision); err != nil {
 		return err
 	}
@@ -378,6 +384,9 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, kindOpportunity)
 	if err != nil || !ok {
 		return err
+	}
+	if lease != uuid.Nil {
+		defer p.releaseKindLease(orgID, target.Generation, kindOpportunity, lease)
 	}
 	if err := p.prepareWindow(ctx, cp, lease, target.ConfigurationRevision); err != nil {
 		return err
@@ -488,6 +497,9 @@ func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.
 	if err != nil || !ok {
 		return err
 	}
+	if lease != uuid.Nil {
+		defer p.releaseKindLease(orgID, target.Generation, kindNote, lease)
+	}
 	if err := p.prepareWindow(ctx, cp, lease, target.ConfigurationRevision); err != nil {
 		return err
 	}
@@ -541,6 +553,9 @@ func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.
 	if err != nil || !ok {
 		return err
 	}
+	if lease != uuid.Nil {
+		defer p.releaseKindLease(orgID, target.Generation, kindTask, lease)
+	}
 	if err := p.prepareWindow(ctx, cp, lease, target.ConfigurationRevision); err != nil {
 		return err
 	}
@@ -593,6 +608,9 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 	cp, lease, ok, err := p.beginKindCheckpoint(ctx, orgID, target, kindTaskTarget)
 	if err != nil || !ok {
 		return err
+	}
+	if lease != uuid.Nil {
+		defer p.releaseKindLease(orgID, target.Generation, kindTaskTarget, lease)
 	}
 	after := cp.NextCursor
 	fullScan := after == ""
@@ -664,6 +682,9 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 	if err != nil || !ok {
 		return err
 	}
+	if lease != uuid.Nil {
+		defer p.releaseKindLease(orgID, target.Generation, kindNoteTarget, lease)
+	}
 	after := cp.NextCursor
 	fullScan := after == ""
 	var seenEdges []uuid.UUID
@@ -727,6 +748,17 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 		after = page.PageInfo.EndCursor
 	}
 	return nil
+}
+
+func (p *Puller) releaseKindLease(orgID uuid.UUID, generation int64, kind string, lease uuid.UUID) {
+	if p == nil || p.Deps.Checkpoints == nil || lease == uuid.Nil {
+		return
+	}
+	if rel, ok := p.Deps.Checkpoints.(interface {
+		ReleaseTwentyCheckpoint(context.Context, uuid.UUID, int64, string, uuid.UUID) error
+	}); ok {
+		_ = rel.ReleaseTwentyCheckpoint(context.Background(), orgID, generation, kind, lease)
+	}
 }
 
 func (p *Puller) beginKindCheckpoint(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, kind string) (*models.TwentyPullCheckpoint, uuid.UUID, bool, error) {
@@ -851,7 +883,10 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 			}
 		}
 	}
-	linksByExt, _ := p.Deps.CRM.LinksForExternal(ctx, orgID, provider, kindContact, extIDs)
+	linksByExt, err := p.Deps.CRM.LinksForExternal(ctx, orgID, provider, kindContact, extIDs)
+	if err != nil {
+		return err
+	}
 	localIDs, err := p.Deps.CRM.ContactIDsByEmail(ctx, orgID, emails)
 	if err != nil {
 		return err

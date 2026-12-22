@@ -52,17 +52,18 @@ func NewClientForWorkspace(origin, token, workspaceKey string, rc *cache.Cache) 
 // Person is the normalized subset needed by Warmbly. Unknown provider fields
 // remain outside this type and are never copied by default.
 type Person struct {
-	ID        uuid.UUID      `json:"id"`
-	Name      PersonName     `json:"name"`
-	Emails    PersonEmails   `json:"emails"`
-	Phones    PersonPhones   `json:"phones"`
-	CompanyID *uuid.UUID     `json:"companyId,omitempty"`
-	JobTitle  string         `json:"jobTitle,omitempty"`
-	LinkedIn  *PersonLinks   `json:"linkedinLink,omitempty"`
-	CreatedAt *time.Time     `json:"createdAt,omitempty"`
-	UpdatedAt *time.Time     `json:"updatedAt,omitempty"`
-	DeletedAt *time.Time     `json:"deletedAt,omitempty"`
-	RawFields map[string]any `json:"-"`
+	ID               uuid.UUID      `json:"id"`
+	Name             PersonName     `json:"name"`
+	Emails           PersonEmails   `json:"emails"`
+	Phones           PersonPhones   `json:"phones"`
+	CompanyID        *uuid.UUID     `json:"companyId,omitempty"`
+	JobTitle         string         `json:"jobTitle,omitempty"`
+	LinkedIn         *PersonLinks   `json:"linkedinLink,omitempty"`
+	CreatedAt        *time.Time     `json:"createdAt,omitempty"`
+	UpdatedAt        *time.Time     `json:"updatedAt,omitempty"`
+	DeletedAt        *time.Time     `json:"deletedAt,omitempty"`
+	CompanyIDPresent bool           `json:"-"`
+	RawFields        map[string]any `json:"-"`
 }
 
 var corePersonKeys = map[string]struct{}{
@@ -80,6 +81,7 @@ func (p *Person) UnmarshalJSON(data []byte) error {
 	*p = Person(aux)
 	var all map[string]any
 	if err := json.Unmarshal(data, &all); err == nil && len(all) > 0 {
+		_, p.CompanyIDPresent = all["companyId"]
 		raw := make(map[string]any)
 		for k, v := range all {
 			if _, core := corePersonKeys[k]; !core {

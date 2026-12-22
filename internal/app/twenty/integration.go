@@ -59,6 +59,17 @@ func (p PeoplePusher) PushContact(ctx context.Context, orgID, connectionID uuid.
 			return PeopleMutationResult{}, err
 		}
 	}
+	if settings, serr := p.Repo.GetSettings(ctx, orgID); serr == nil && settings != nil && len(settings.Config.FieldDirection) > 0 {
+		if settings.Config.FieldDirection["first_name"] == models.CRMFieldPull {
+			contact.FirstName = nil
+		}
+		if settings.Config.FieldDirection["last_name"] == models.CRMFieldPull {
+			contact.LastName = nil
+		}
+		if settings.Config.FieldDirection["phone"] == models.CRMFieldPull {
+			contact.Phone = nil
+		}
+	}
 	revision := target.ConfigurationRevision
 	if revision <= 0 {
 		revision = 1
@@ -87,8 +98,19 @@ func ContactProjectionFromEvent(data map[string]any) (ContactProjection, error) 
 
 func stringValue(data map[string]any, keys ...string) string {
 	for _, key := range keys {
-		if value, ok := data[key].(string); ok && strings.TrimSpace(value) != "" {
-			return value
+		switch v := data[key].(type) {
+		case string:
+			if strings.TrimSpace(v) != "" {
+				return v
+			}
+		case *uuid.UUID:
+			if v != nil && *v != uuid.Nil {
+				return v.String()
+			}
+		case uuid.UUID:
+			if v != uuid.Nil {
+				return v.String()
+			}
 		}
 	}
 	return ""

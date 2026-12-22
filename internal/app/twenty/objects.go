@@ -169,7 +169,11 @@ func (c *Client) GetOpportunity(ctx context.Context, id uuid.UUID) (Opportunity,
 }
 func (c *Client) CreateOpportunity(ctx context.Context, input OpportunityCreate) (Opportunity, error) {
 	var out Opportunity
-	if err := c.createObject(ctx, "opportunity", "opportunities", input, uuid.Nil, &out); err != nil {
+	expected := uuid.Nil
+	if input.ID != nil {
+		expected = *input.ID
+	}
+	if err := c.createObject(ctx, "opportunity", "opportunities", input, expected, &out); err != nil {
 		return Opportunity{}, err
 	}
 	return out, nil
@@ -201,7 +205,11 @@ func (c *Client) GetTask(ctx context.Context, id uuid.UUID) (Task, error) {
 }
 func (c *Client) CreateTask(ctx context.Context, input TaskCreate) (Task, error) {
 	var out Task
-	if err := c.createObject(ctx, "task", "tasks", input, uuid.Nil, &out); err != nil {
+	expected := uuid.Nil
+	if input.ID != nil {
+		expected = *input.ID
+	}
+	if err := c.createObject(ctx, "task", "tasks", input, expected, &out); err != nil {
 		return Task{}, err
 	}
 	return out, nil
@@ -233,7 +241,11 @@ func (c *Client) GetNote(ctx context.Context, id uuid.UUID) (Note, error) {
 }
 func (c *Client) CreateNote(ctx context.Context, input NoteCreate) (Note, error) {
 	var out Note
-	if err := c.createObject(ctx, "note", "notes", input, uuid.Nil, &out); err != nil {
+	expected := uuid.Nil
+	if input.ID != nil {
+		expected = *input.ID
+	}
+	if err := c.createObject(ctx, "note", "notes", input, expected, &out); err != nil {
 		return Note{}, err
 	}
 	return out, nil

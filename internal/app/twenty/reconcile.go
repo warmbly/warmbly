@@ -83,8 +83,14 @@ func (e *OperationEngine) DispatchUnknown(ctx context.Context, op *models.Twenty
 	if err != nil {
 		if isDefiniteNonCreate(err) {
 			code := "provider_" + safeErrorCode(err)
-			_, _ = e.Store.AdvanceTwentyOperation(ctx, op.OrganizationID, op.ID, op.Generation, op.ConfigurationRev,
+			ok, resetErr := e.Store.AdvanceTwentyOperation(ctx, op.OrganizationID, op.ID, op.Generation, op.ConfigurationRev,
 				op.State, models.TwentyOperationPrepared, nil, "prepared", code)
+			if resetErr != nil {
+				return nil, resetErr
+			}
+			if !ok {
+				return nil, ErrOperationFenced
+			}
 			op.State = models.TwentyOperationPrepared
 			op.Phase = "prepared"
 			op.LastErrorCode = code

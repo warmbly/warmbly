@@ -75,7 +75,10 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 			}
 		}
 	}
-	linksByExt, _ := repo.LinksForExternal(ctx, orgID, provider, kindContact, extIDs)
+	linksByExt, err := repo.LinksForExternal(ctx, orgID, provider, kindContact, extIDs)
+	if err != nil {
+		return nil, err
+	}
 	localIDs, err := repo.ContactIDsByEmail(ctx, orgID, emails)
 	if err != nil {
 		return nil, err
@@ -183,7 +186,10 @@ func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderR
 			contactExtIDs = append(contactExtIDs, opp.PointOfContact.String())
 		}
 	}
-	contactLinks, _ := repo.LinksForExternal(ctx, orgID, provider, kindContact, contactExtIDs)
+	contactLinks, err := repo.LinksForExternal(ctx, orgID, provider, kindContact, contactExtIDs)
+	if err != nil {
+		return nil, err
+	}
 	for _, opp := range opps {
 		if opp.DeletedAt != nil {
 			set.DeletedDeals = append(set.DeletedDeals, opp.ID.String())

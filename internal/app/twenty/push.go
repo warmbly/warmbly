@@ -340,10 +340,21 @@ func (s *Service) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal *mod
 			patch.Stage = &stageName
 			hasPatch = true
 		}
-	} else if upd.Status != nil && *upd.Status == string(models.DealStatusWon) {
-		st := "CUSTOMER"
-		patch.Stage = &st
-		hasPatch = true
+	} else if upd.Status != nil {
+		switch models.DealStatus(*upd.Status) {
+		case models.DealStatusWon:
+			st := "CUSTOMER"
+			patch.Stage = &st
+			hasPatch = true
+		case models.DealStatusOpen:
+			st := "NEW"
+			patch.Stage = &st
+			hasPatch = true
+		case models.DealStatusLost:
+			return nil, errx.New(errx.BadRequest, "Twenty opportunities cannot be marked lost via status alone; move to a lost stage in Twenty")
+		default:
+			return nil, errx.New(errx.BadRequest, "unsupported deal status for Twenty")
+		}
 	}
 	if upd.ContactID != nil {
 		if clink, cerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *upd.ContactID); cerr == nil && clink != nil {
@@ -375,18 +386,24 @@ func (s *Service) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal *mod
 		patch.OwnerID = &oid
 		hasPatch = true
 	}
-	if upd.Value != nil {
-		if micros, merr := MajorToMicros(*upd.Value); merr == nil {
-			code := deal.Currency
-			if upd.Currency != nil {
-				code = *upd.Currency
+	if upd.Value != nil || upd.Currency != nil {
+		val := upd.Value
+		if val == nil {
+			val = deal.Value
+		}
+		if val != nil {
+			if micros, merr := MajorToMicros(*val); merr == nil {
+				code := deal.Currency
+				if upd.Currency != nil {
+					code = *upd.Currency
+				}
+				code = strings.ToUpper(strings.TrimSpace(code))
+				if len(code) != 3 {
+					code = "USD"
+				}
+				patch.Amount = &CurrencyAmount{AmountMicros: micros, CurrencyCode: code}
+				hasPatch = true
 			}
-			code = strings.ToUpper(strings.TrimSpace(code))
-			if len(code) != 3 {
-				code = "USD"
-			}
-			patch.Amount = &CurrencyAmount{AmountMicros: micros, CurrencyCode: code}
-			hasPatch = true
 		}
 	}
 	if hasPatch {
@@ -410,7 +427,10 @@ func (s *Service) PushDealDelete(ctx context.Context, orgID, dealID uuid.UUID) *
 		return xerr
 	}
 	link, err := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectDeal, dealID)
-	if err != nil || link == nil {
+	if err != nil {
+		return errx.InternalError()
+	}
+	if link == nil {
 		return nil
 	}
 	extID, perr := uuid.Parse(link.ExternalID)
@@ -444,8 +464,23 @@ func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *mod
 			}
 		}
 	}
+	taskStatus := "TODO"
+	if task.Status != "" {
+		switch task.Status {
+		case models.CRMTaskStatusPending:
+			taskStatus = "TODO"
+		case models.CRMTaskStatusInProgress:
+			taskStatus = "IN_PROGRESS"
+		case models.CRMTaskStatusCompleted:
+			taskStatus = "DONE"
+		case models.CRMTaskStatusCancelled:
+			return errx.New(errx.BadRequest, "Twenty tasks do not support cancelled status")
+		default:
+			return errx.New(errx.BadRequest, "unsupported task status for Twenty")
+		}
+	}
 	createdID, xerr := s.runDurableCreate(ctx, orgID, target, client, kindTask, models.CRMObjectTask, task.ID, extraMeta, func(opID uuid.UUID) any {
-		input := TaskCreate{ID: &opID, Title: task.Title, Status: "TODO", AssigneeID: assigneePtr}
+		input := TaskCreate{ID: &opID, Title: task.Title, Status: taskStatus, AssigneeID: assigneePtr}
 		if task.Description != nil {
 			input.Body = &RichTextV2{Markdown: *task.Description}
 		}
@@ -746,7 +781,10 @@ func (s *Service) PushNoteDelete(ctx context.Context, orgID, noteID uuid.UUID) *
 		return xerr
 	}
 	link, err := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectNote, noteID)
-	if err != nil || link == nil {
+	if err != nil {
+		return errx.InternalError()
+	}
+	if link == nil {
 		return nil
 	}
 	if extID, perr := uuid.Parse(link.ExternalID); perr == nil && extID != uuid.Nil {

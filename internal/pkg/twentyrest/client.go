@@ -305,5 +305,10 @@ func retryAfter(resp *http.Response) time.Duration {
 	if seconds, err := time.ParseDuration(value + "s"); err == nil && seconds > 0 {
 		return seconds
 	}
+	if at, err := http.ParseTime(value); err == nil {
+		if delay := time.Until(at); delay > 0 {
+			return delay
+		}
+	}
 	return 0
 }

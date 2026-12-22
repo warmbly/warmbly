@@ -144,9 +144,12 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 			}
 		}
 	}
-	settings, _ := s.settingsRow(ctx, orgID)
+	settings, serr := s.settingsRow(ctx, orgID)
+	if serr != nil {
+		return nil, nil, errx.InternalError()
+	}
 	var collected []importRow
-	var skipped []models.CRMImportSkip
+	skipped := make([]models.CRMImportSkip, 0)
 	skipCounts := map[string]int{}
 	addSkip := func(reason string) { skipCounts[reason]++ }
 
@@ -176,7 +179,11 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 			}
 			seenEmails[email] = true
 			if req.ApplyGuards && s.d.Suppress != nil {
-				if suppressed, serr := s.d.Suppress.IsRecipientSuppressed(ctx, orgID, email); serr == nil && suppressed != nil {
+				suppressed, serr := s.d.Suppress.IsRecipientSuppressed(ctx, orgID, email)
+				if serr != nil {
+					return nil, nil, errx.InternalError()
+				}
+				if suppressed != nil {
 					addSkip("suppressed")
 					continue
 				}
@@ -185,7 +192,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 				g := settings.Config.Guards
 				if g.SkipOptedOut {
 					if optField := settings.Config.FieldMap["opted_out"]; optField != "" && person.RawFields != nil {
-						if b, ok := person.RawFields[optField].(bool); ok && b {
+						if parseOptedOutValue(person.RawFields[optField]) {
 							addSkip("opted_out")
 							continue
 						}
@@ -243,7 +250,10 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 		if firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner"]), strings.TrimSpace(settings.Config.FieldMap["owner_id"])) == "" {
 			return nil, nil, errx.New(errx.BadRequest, "owner field mapping is required when SkipOtherOwners is enabled for Twenty")
 		}
-		owners, _ := s.d.Repo.ListOwners(ctx, orgID, provider)
+		owners, oerr := s.d.Repo.ListOwners(ctx, orgID, provider)
+		if oerr != nil {
+			return nil, nil, errx.InternalError()
+		}
 		mapped := map[string]bool{}
 		for _, ow := range owners {
 			if ow.UserID != nil {
@@ -265,12 +275,20 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 		for i, r := range collected {
 			emails[i] = r.email
 		}
-		if existing, err := s.d.Repo.ContactIDsByEmail(ctx, orgID, emails); err == nil && len(existing) > 0 {
+		existing, cerr := s.d.Repo.ContactIDsByEmail(ctx, orgID, emails)
+		if cerr != nil {
+			return nil, nil, errx.InternalError()
+		}
+		if len(existing) > 0 {
 			ids := make([]uuid.UUID, 0, len(existing))
 			for _, id := range existing {
 				ids = append(ids, id)
 			}
-			if openDeals, derr := s.d.Repo.OpenDealContactIDs(ctx, orgID, ids); derr == nil && len(openDeals) > 0 {
+			openDeals, derr := s.d.Repo.OpenDealContactIDs(ctx, orgID, ids)
+			if derr != nil {
+				return nil, nil, errx.InternalError()
+			}
+			if len(openDeals) > 0 {
 				kept := collected[:0]
 				for _, r := range collected {
 					if cid, ok := existing[r.email]; ok && openDeals[cid] {

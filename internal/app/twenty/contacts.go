@@ -97,6 +97,13 @@ func (s *Service) debounce(ctx context.Context, key string, ttl time.Duration) b
 	return err != nil || ok
 }
 
+func (s *Service) clearDebounce(key string) {
+	if s == nil || s.d.Cache == nil {
+		return
+	}
+	_ = s.d.Cache.Del(context.Background(), "twenty:db:"+key).Err()
+}
+
 func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID) (*models.CRMContactView, *errx.Error) {
 	client, target, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
@@ -107,20 +114,28 @@ func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID
 		return nil, errx.InternalError()
 	}
 	if rec == nil || rec.ExternalID == "" {
-		if !s.debounce(ctx, "lookup:"+contactID.String(), 5*time.Minute) {
+		dbKey := "lookup:" + contactID.String()
+		if !s.debounce(ctx, dbKey, 5*time.Minute) {
 			return s.ContactView(ctx, orgID, contactID)
 		}
-		return s.LinkContact(ctx, orgID, contactID)
+		view, lxerr := s.LinkContact(ctx, orgID, contactID)
+		if lxerr != nil {
+			s.clearDebounce(dbKey)
+		}
+		return view, lxerr
 	}
-	if !s.debounce(ctx, "refresh:"+contactID.String(), time.Minute) {
+	dbKey := "refresh:" + contactID.String()
+	if !s.debounce(ctx, dbKey, time.Minute) {
 		return s.ContactView(ctx, orgID, contactID)
 	}
 	extID, perr := uuid.Parse(rec.ExternalID)
 	if perr != nil || extID == uuid.Nil {
+		s.clearDebounce(dbKey)
 		return nil, errx.New(errx.Conflict, "Twenty contact link is invalid")
 	}
 	person, gerr := client.GetPerson(ctx, extID)
 	if gerr != nil {
+		s.clearDebounce(dbKey)
 		return nil, userErrorWithAuth(ctx, s.d.Connections, target.ConnectionID, gerr)
 	}
 	settings, _ := s.settingsRow(ctx, orgID)
@@ -128,6 +143,7 @@ func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID
 	rec.ExternalID = person.ID.String()
 	rec.SyncedAt = time.Now().UTC()
 	if err := s.d.Repo.UpsertContactRecord(ctx, rec); err != nil {
+		s.clearDebounce(dbKey)
 		return nil, errx.InternalError()
 	}
 	return s.ContactView(ctx, orgID, contactID)
@@ -289,6 +305,10 @@ func applyMappedPersonFields(rec *models.CRMContactRecord, settings *repository.
 	}
 	if person.CompanyID != nil && *person.CompanyID != uuid.Nil {
 		rec.CompanyExternalID = person.CompanyID.String()
+	} else if person.CompanyIDPresent {
+		rec.CompanyExternalID = ""
+		rec.CompanyName = ""
+		rec.CompanyDomain = ""
 	}
 	props := personProperties(person)
 	if settings != nil && len(settings.Config.FieldMap) > 0 && len(person.RawFields) > 0 {
@@ -329,14 +349,7 @@ func applyMappedPersonFields(rec *models.CRMContactRecord, settings *repository.
 		applyMapped(&rec.LeadStatus, "lead_status")
 		if optProp := strings.TrimSpace(settings.Config.FieldMap["opted_out"]); optProp != "" {
 			if raw, present := person.RawFields[optProp]; present {
-				switch v := raw.(type) {
-				case bool:
-					rec.OptedOut = v
-				case string:
-					rec.OptedOut = strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
-				default:
-					rec.OptedOut = false
-				}
+				rec.OptedOut = parseOptedOutValue(raw)
 			}
 		}
 	}
@@ -486,10 +499,31 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 		return PeopleMutationResult{}, err
 	}
 	if op.State == models.TwentyOperationCompleted && op.ExternalID != nil && *op.ExternalID != uuid.Nil {
-		if err := s.saveLink(ctx, orgID, contact.LocalID, *op.ExternalID); err != nil {
+		fetched, ferr := client.GetPerson(ctx, *op.ExternalID)
+		if ferr != nil {
+			if errors.Is(ferr, ErrPersonNotFound) {
+				return PeopleMutationResult{}, fmt.Errorf("%w: completed person is missing", ErrOperationNeedsReview)
+			}
+			return PeopleMutationResult{}, ferr
+		}
+		if fetched.DeletedAt != nil {
+			return PeopleMutationResult{}, fmt.Errorf("%w: completed person is archived", ErrOperationNeedsReview)
+		}
+		patch := personPatch(contact, fetched)
+		if patch == nil {
+			if err := s.saveLink(ctx, orgID, contact.LocalID, fetched.ID); err != nil {
+				return PeopleMutationResult{}, err
+			}
+			return PeopleMutationResult{LocalID: contact.LocalID, RemoteID: fetched.ID, Action: "confirmed", Changed: false}, nil
+		}
+		updated, uerr := client.UpdatePerson(ctx, fetched.ID, *patch)
+		if uerr != nil {
+			return PeopleMutationResult{}, uerr
+		}
+		if err := s.saveLink(ctx, orgID, contact.LocalID, updated.ID); err != nil {
 			return PeopleMutationResult{}, err
 		}
-		return PeopleMutationResult{LocalID: contact.LocalID, RemoteID: *op.ExternalID, Action: "confirmed", Changed: false}, nil
+		return PeopleMutationResult{LocalID: contact.LocalID, RemoteID: updated.ID, Action: "updated", Changed: true}, nil
 	}
 	if op.State == models.TwentyOperationDispatchedUnknown {
 		res, rerr := engine.Reconcile(ctx, op, peopleOperationProvider{client: client})
@@ -674,4 +708,15 @@ func valueOrEmpty(value *string) string {
 		return ""
 	}
 	return strings.TrimSpace(*value)
+}
+
+func parseOptedOutValue(raw any) bool {
+	switch v := raw.(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
+	default:
+		return false
+	}
 }

@@ -121,20 +121,31 @@ func decodeCollection(raw []byte, key string, limit int, out any) (PageInfo, *in
 		return PageInfo{}, nil, errors.New("Twenty response contained an invalid record list")
 	}
 	var envelope struct {
-		PageInfo *PageInfo       `json:"pageInfo"`
-		Total    *int            `json:"totalCount"`
-		Errors   json.RawMessage `json:"errors"`
+		PageInfo *struct {
+			HasNextPage     *bool  `json:"hasNextPage"`
+			HasPreviousPage bool   `json:"hasPreviousPage"`
+			StartCursor     string `json:"startCursor,omitempty"`
+			EndCursor       string `json:"endCursor,omitempty"`
+		} `json:"pageInfo"`
+		Total  *int            `json:"totalCount"`
+		Errors json.RawMessage `json:"errors"`
 	}
-	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.PageInfo == nil {
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.PageInfo == nil || envelope.PageInfo.HasNextPage == nil {
 		return PageInfo{}, nil, errors.New("Twenty response did not contain a valid page envelope")
 	}
 	if hasProviderErrors(envelope.Errors) {
 		return PageInfo{}, nil, errors.New("Twenty response did not contain a valid page envelope")
 	}
-	if envelope.PageInfo.HasNextPage && envelope.PageInfo.EndCursor == "" {
+	info := PageInfo{
+		HasNextPage:     *envelope.PageInfo.HasNextPage,
+		HasPreviousPage: envelope.PageInfo.HasPreviousPage,
+		StartCursor:     envelope.PageInfo.StartCursor,
+		EndCursor:       envelope.PageInfo.EndCursor,
+	}
+	if info.HasNextPage && info.EndCursor == "" {
 		return PageInfo{}, nil, errors.New("Twenty response did not contain a continuation cursor")
 	}
-	return *envelope.PageInfo, envelope.Total, nil
+	return info, envelope.Total, nil
 }
 
 func hasProviderErrors(raw json.RawMessage) bool {

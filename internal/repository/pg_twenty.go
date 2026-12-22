@@ -140,6 +140,14 @@ func (r *crmProviderRepository) PrepareTwentyOperation(ctx context.Context, orgI
 }
 
 func (r *crmProviderRepository) AdvanceTwentyOperation(ctx context.Context, orgID, operationID uuid.UUID, generation, configurationRevision int64, from, to models.TwentyOperationState, externalID *uuid.UUID, phase, errorCode string) (bool, error) {
+	if from == models.TwentyOperationPrepared && to == models.TwentyOperationDispatchedUnknown {
+		tag, err := r.db.Exec(ctx, `UPDATE twenty_operation_ledger SET state = $5, external_id = COALESCE($6, external_id),
+			phase = $7, last_error_code = $8, updated_at = NOW()
+			WHERE organization_id = $1 AND id = $2 AND generation = $3 AND configuration_revision = $4 AND state = $9
+			  AND EXISTS (SELECT 1 FROM twenty_target_bindings tb WHERE tb.organization_id = $1 AND tb.generation = $3 AND tb.configuration_revision = $4 AND tb.state = 'active')`,
+			orgID, operationID, generation, configurationRevision, to, externalID, phase, errorCode, from)
+		return tag.RowsAffected() == 1, err
+	}
 	tag, err := r.db.Exec(ctx, `UPDATE twenty_operation_ledger SET state = $5, external_id = COALESCE($6, external_id),
 		phase = $7, last_error_code = $8, updated_at = NOW()
 		WHERE organization_id = $1 AND id = $2 AND generation = $3 AND configuration_revision = $4 AND state = $9`,
@@ -194,6 +202,16 @@ func (r *crmProviderRepository) ClaimTwentyCheckpoint(ctx context.Context, c *mo
 		return uuid.Nil, false, err
 	}
 	return claimed, true, nil
+}
+
+func (r *crmProviderRepository) ReleaseTwentyCheckpoint(ctx context.Context, orgID uuid.UUID, generation int64, objectKind string, leaseToken uuid.UUID) error {
+	if orgID == uuid.Nil || generation <= 0 || objectKind == "" || leaseToken == uuid.Nil {
+		return nil
+	}
+	_, err := r.db.Exec(ctx, `UPDATE twenty_pull_checkpoints SET lease_token = NULL, lease_until = NULL, updated_at = NOW()
+		WHERE organization_id = $1 AND generation = $2 AND object_kind = $3 AND lease_token = $4`,
+		orgID, generation, objectKind, leaseToken)
+	return err
 }
 
 func (r *crmProviderRepository) SaveTwentyCheckpoint(ctx context.Context, c *models.TwentyPullCheckpoint, leaseToken uuid.UUID) (bool, error) {

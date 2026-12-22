@@ -536,7 +536,8 @@ function ReviewStep({
     }, [key, mutate, reset]);
 
     const rules = guardRules(settings?.config?.guards, metadata.data?.lifecycle_stages, crm);
-    const skippedTotal = result?.skipped.reduce((n, s) => n + s.count, 0) ?? 0;
+    const skipped = result?.skipped ?? [];
+    const skippedTotal = skipped.reduce((n, s) => n + s.count, 0);
     const loading = !result && !preview.isError;
 
     return (
@@ -606,13 +607,13 @@ function ReviewStep({
                         <Tile label="Skipped" value={skippedTotal} tone={skippedTotal ? "amber" : "slate"} />
                     </div>
 
-                    {result.skipped.length > 0 && (
+                    {skipped.length > 0 && (
                         <div>
                             <p className="text-[10px] uppercase tracking-[0.14em] font-semibold text-slate-500 mb-1.5">
                                 Why {skippedTotal.toLocaleString()} {skippedTotal === 1 ? "is" : "are"} skipped
                             </p>
                             <div className="rounded-md border border-slate-200 bg-white overflow-hidden">
-                                {result.skipped.map((s) => (
+                                {skipped.map((s) => (
                                     <div
                                         key={s.reason}
                                         className="flex items-center gap-2 px-3 py-1.5 border-b last:border-b-0 border-slate-100"
@@ -663,8 +664,8 @@ function ReviewStep({
                     {result.truncated && (
                         <p className="flex items-start gap-1.5 text-[11px] text-slate-500 leading-snug">
                             <AlertTriangleIcon className="w-3 h-3 text-amber-500 mt-px shrink-0" />
-                            This {crm.words.list} is larger than one import takes, so the first {MAX_LIST_IMPORT.toLocaleString()} members are
-                            read. Import again later for the rest.
+                            This {crm.words.list} is larger than one import takes, so the first{" "}
+                            {(crm.id === "twenty" ? 500 : MAX_LIST_IMPORT).toLocaleString()} members are read. Import again later for the rest.
                         </p>
                     )}
 

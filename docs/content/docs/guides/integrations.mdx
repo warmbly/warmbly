@@ -215,9 +215,17 @@ A listing's link must be 3 to 48 lowercase letters, numbers or single dashes, an
 
 <Fold>
 
+## Integrations in the iOS app
+
+Your [iOS app](./mobile.mdx) shows your connected integrations, lets you connect or disconnect providers, and surfaces the same **Needs attention** banner when a connection needs reauthorization.
+
+</Fold>
+
+<Fold>
+
 ## HubSpot, Pipedrive or Twenty as your CRM
 
-HubSpot, Pipedrive and Twenty can do more than receive contacts: in [HubSpot mode](./hubspot.mdx), [Pipedrive mode](./pipedrive.mdx) or [Twenty mode](./twenty.mdx) one of them becomes the workspace's CRM. Deals, pipelines, tasks and notes are the CRM's records written through from Warmbly, sends, replies, bounces, unsubscribes and meetings are logged on the contact, and a deal opened or a lifecycle stage (in Pipedrive, a label) reached there stops the contact's campaigns. Set it up from **Integrations > HubSpot**, **Integrations > Pipedrive** or **Integrations > Twenty**. A workspace runs on one CRM at a time.
+HubSpot, Pipedrive and Twenty can do more than receive contacts: in [HubSpot mode](./hubspot.mdx), [Pipedrive mode](./pipedrive.mdx) or [Twenty mode](./twenty.mdx) one of them becomes the workspace's CRM. Deals, pipelines, tasks and notes are the CRM's records written through from Warmbly; in HubSpot and Pipedrive mode, sends, replies, bounces, unsubscribes and meetings are also logged on the contact (in Twenty mode, email and calendar activity remains with Twenty's own integrations), and a deal opened or a lifecycle stage (in Pipedrive, a label) reached there stops the contact's campaigns. Set it up from **Integrations > HubSpot**, **Integrations > Pipedrive** or **Integrations > Twenty**. A workspace runs on one CRM at a time.
 
 </Fold>
 
@@ -231,12 +239,12 @@ A mapping decides how a Warmbly contact projects onto provider fields. Every con
 |----------|-----------------|
 | HubSpot | `email`, `firstname`, `lastname`, `company`, `phone` |
 | Pipedrive | `name`, `email`, `phone` (a person) |
-| Twenty | `firstName`, `lastName`, `email`, `primaryPhoneNumber` (a person) |
+| Twenty | `firstName`, `lastName`, `email`, `primaryPhoneNumber` (fixed People projection) |
 | Close | `name`, `email`, `phone`, `company` (a lead) |
 
 Salesforce has its own field rules, per object and with a direction and a conflict policy; see [Salesforce field mapping](./salesforce.mdx#field-mapping).
 
-Override per connection: each row pairs a Warmbly source field with a destination name and can apply a `uppercase`, `lowercase`, or `trim` transform, or write a fixed `static` value. Custom contact fields are addressed as `custom:your_key`, and a static value can include event variables like `{{.company}}`.
+Override per connection (HubSpot, Pipedrive and Close): each row pairs a Warmbly source field with a destination name and can apply a `uppercase`, `lowercase`, or `trim` transform, or write a fixed `static` value. Custom contact fields are addressed as `custom:your_key`, and a static value can include event variables like `{{.company}}`. Twenty's connection-level projection is fixed; use Twenty's CRM-mode `field_map` under **Integrations > Twenty** for custom field mapping.
 
 Mappings resolve by specificity: provider defaults, then your connection map, then per-automation overrides, with the most specific winning.
 

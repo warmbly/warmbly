@@ -126,8 +126,10 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 			if !sameSettingsTimestamp(baselineUpdated, run.StartingSettingsUpdated) {
 				return nil, errx.New(errx.Conflict, "CRM settings changed concurrently; please retry")
 			}
-			if ok, merr := cutover.MarkReady(ctx, run); merr != nil || !ok {
-				return nil, errx.InternalError()
+			if run.State == models.TwentyCutoverStaging {
+				if ok, merr := cutover.MarkReady(ctx, run); merr != nil || !ok {
+					return nil, errx.InternalError()
+				}
 			}
 			if _, xerr := cutover.Activate(ctx, orgID, run.ID, run.ReviewToken, row); xerr != nil {
 				return nil, xerr
@@ -212,12 +214,15 @@ func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMet
 		if object.WorkspaceID != workspaceID {
 			return nil, errTargetUnavailable
 		}
+		if !strings.EqualFold(object.NameSingular, kindPerson) {
+			continue
+		}
 		for _, field := range object.Fields {
 			if !field.IsActive || field.IsSystem && field.IsUIReadOnly {
 				continue
 			}
 			out.Properties = append(out.Properties, models.CRMProperty{Name: field.Name, Label: field.LabelOrName(), Type: strings.ToLower(field.Type), GroupName: object.LabelSingular, ReadOnly: field.IsUIReadOnly})
-			if strings.EqualFold(object.NameSingular, kindPerson) && len(field.Options) > 0 {
+			if len(field.Options) > 0 {
 				if lifecycleField != "" && field.Name == lifecycleField {
 					out.LifecycleStages = metadataFieldOptions(field.Options)
 				}
@@ -256,6 +261,7 @@ func (s *Service) Owners(ctx context.Context, orgID uuid.UUID) ([]models.CRMOwne
 	}
 	var owners []models.CRMOwner
 	after := ""
+	completed := false
 	for i := 0; i < 20; i++ {
 		page, err := client.ListWorkspaceMembers(ctx, 200, after)
 		if err != nil {
@@ -270,12 +276,16 @@ func (s *Service) Owners(ctx context.Context, orgID uuid.UUID) ([]models.CRMOwne
 			})
 		}
 		if !page.PageInfo.HasNextPage {
+			completed = true
 			break
 		}
 		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
 			return nil, errx.New(errx.Conflict, "Twenty returned an invalid member cursor")
 		}
 		after = page.PageInfo.EndCursor
+	}
+	if !completed {
+		return nil, errx.New(errx.Conflict, "Twenty workspace has too many members to sync safely")
 	}
 	if err := s.d.Repo.ReplaceOwners(ctx, orgID, provider, owners); err != nil {
 		return nil, errx.InternalError()
@@ -337,15 +347,15 @@ func (s *Service) SyncNow(ctx context.Context, orgID uuid.UUID) *errx.Error {
 		return errx.NewWithIdentifier(errx.TooManyRequests, "crm_sync_running", "A sync just started. It finishes in a minute or two.")
 	}
 	connID := *target.ConnectionID
+	gen := target.Generation
 	go func() {
 		defer s.release(context.Background(), key)
 		pctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		if err := s.puller.PullOrganization(pctx, orgID); err != nil {
-			if cur, terr := s.d.Repo.GetTwentyTarget(pctx, orgID); terr == nil && cur != nil && cur.ConnectionID != nil {
-				connID = *cur.ConnectionID
+			if cur, terr := s.d.Repo.GetTwentyTarget(pctx, orgID); terr == nil && cur != nil && cur.ConnectionID != nil && *cur.ConnectionID == connID && cur.Generation == gen {
+				markAuthError(pctx, s.d.Connections, connID, err)
 			}
-			markAuthError(pctx, s.d.Connections, connID, err)
 			log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: manual sync failed")
 		}
 	}()

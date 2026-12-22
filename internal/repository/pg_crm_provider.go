@@ -1324,6 +1324,9 @@ func (r *crmProviderRepository) MirrorDeal(ctx context.Context, in *MirrorDeal) 
 }
 
 func (r *crmProviderRepository) MirrorDealTx(ctx context.Context, tx pgx.Tx, in *MirrorDeal) (uuid.UUID, bool, error) {
+	if tx == nil {
+		return r.MirrorDeal(ctx, in)
+	}
 	if err := lockExternal(ctx, tx, in.OrganizationID, models.CRMObjectDeal, in.ExternalID); err != nil {
 		return uuid.Nil, false, err
 	}
@@ -1362,14 +1365,16 @@ func (r *crmProviderRepository) MirrorDealTx(ctx context.Context, tx pgx.Tx, in 
 		return uuid.Nil, false, err
 	default:
 		tag, err := tx.Exec(ctx, `
-			UPDATE deals SET pipeline_id = $3, stage_id = $4, contact_id = COALESCE($5, contact_id), name = $6,
+			UPDATE deals SET pipeline_id = $3, stage_id = $4,
+				contact_id = CASE WHEN $14::boolean THEN $5 ELSE COALESCE($5, contact_id) END,
+				name = $6,
 				value = $7, currency = $8, status = $9::text::deal_status, expected_close_date = $10,
 				won_at = CASE WHEN $9::text = 'won' THEN COALESCE(won_at, $11) END,
 				lost_at = CASE WHEN $9::text = 'lost' THEN COALESCE(lost_at, $12) END,
 				assigned_to = $13, updated_at = NOW()
 			WHERE organization_id = $1 AND id = $2`,
 			in.OrganizationID, localID, in.PipelineID, in.StageID, in.ContactID, truncate(in.Name, 255), in.Value,
-			currency, in.Status, in.CloseDate, wonAt, lostAt, in.AssignedTo)
+			currency, in.Status, in.CloseDate, wonAt, lostAt, in.AssignedTo, in.Provider == models.CRMProviderTwenty)
 		if err != nil {
 			return uuid.Nil, false, err
 		}
@@ -1416,6 +1421,9 @@ func (r *crmProviderRepository) MirrorTask(ctx context.Context, in *MirrorTask) 
 }
 
 func (r *crmProviderRepository) MirrorTaskTx(ctx context.Context, tx pgx.Tx, in *MirrorTask) (uuid.UUID, bool, error) {
+	if tx == nil {
+		return r.MirrorTask(ctx, in)
+	}
 	if err := lockExternal(ctx, tx, in.OrganizationID, models.CRMObjectTask, in.ExternalID); err != nil {
 		return uuid.Nil, false, err
 	}
@@ -1443,12 +1451,14 @@ func (r *crmProviderRepository) MirrorTaskTx(ctx context.Context, tx pgx.Tx, in 
 		return uuid.Nil, false, err
 	default:
 		tag, err := tx.Exec(ctx, `
-			UPDATE crm_tasks SET contact_id = COALESCE($3, contact_id), deal_id = COALESCE($4, deal_id),
+			UPDATE crm_tasks SET
+				contact_id = CASE WHEN $13::boolean THEN $3 ELSE COALESCE($3, contact_id) END,
+				deal_id = CASE WHEN $13::boolean THEN $4 ELSE COALESCE($4, deal_id) END,
 				assigned_to = $5, title = $6, description = $7, due_date = $8, priority = $9, type = $10,
 				status = $11, completed_at = $12, updated_at = NOW()
 			WHERE organization_id = $1 AND id = $2`,
 			in.OrganizationID, localID, in.ContactID, in.DealID, in.AssignedTo, truncate(in.Title, 255), in.Description,
-			in.DueDate, in.Priority, in.Type, in.Status, in.CompletedAt)
+			in.DueDate, in.Priority, in.Type, in.Status, in.CompletedAt, in.Provider == models.CRMProviderTwenty)
 		if err != nil {
 			return uuid.Nil, false, err
 		}
@@ -1479,6 +1489,9 @@ func (r *crmProviderRepository) MirrorNote(ctx context.Context, in *MirrorNote) 
 }
 
 func (r *crmProviderRepository) MirrorNoteTx(ctx context.Context, tx pgx.Tx, in *MirrorNote) (uuid.UUID, bool, error) {
+	if tx == nil {
+		return r.MirrorNote(ctx, in)
+	}
 	if err := lockExternal(ctx, tx, in.OrganizationID, models.CRMObjectNote, in.ExternalID); err != nil {
 		return uuid.Nil, false, err
 	}
@@ -1502,8 +1515,9 @@ func (r *crmProviderRepository) MirrorNoteTx(ctx context.Context, tx pgx.Tx, in 
 	case err != nil:
 		return uuid.Nil, false, err
 	default:
-		tag, err := tx.Exec(ctx, `UPDATE contact_notes SET content = $3, updated_at = NOW()
-			WHERE organization_id = $1 AND id = $2 AND content <> $3`, in.OrganizationID, localID, in.Content)
+		tag, err := tx.Exec(ctx, `UPDATE contact_notes SET contact_id = $4, content = $3, updated_at = NOW()
+			WHERE organization_id = $1 AND id = $2 AND (content IS DISTINCT FROM $3 OR contact_id IS DISTINCT FROM $4)`,
+			in.OrganizationID, localID, in.Content, in.ContactID)
 		if err != nil {
 			return uuid.Nil, false, err
 		}
@@ -1539,6 +1553,16 @@ func (r *crmProviderRepository) DeleteMirrored(ctx context.Context, orgID uuid.U
 
 // DeleteMirroredTx removes a local row whose provider record was deleted within a transaction.
 func (r *crmProviderRepository) DeleteMirroredTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error {
+	if objectType == "company" {
+		q := `DELETE FROM crm_external_links WHERE organization_id = $1 AND provider = $2 AND object_type = $3 AND external_id = $4`
+		var err error
+		if tx != nil {
+			_, err = tx.Exec(ctx, q, orgID, provider, objectType, externalID)
+		} else {
+			_, err = r.db.Exec(ctx, q, orgID, provider, objectType, externalID)
+		}
+		return err
+	}
 	table, ok := mirrorTables[objectType]
 	if !ok {
 		return nil

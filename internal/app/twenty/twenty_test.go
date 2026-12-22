@@ -1721,7 +1721,13 @@ func TestPushTaskCreateLinksBothContactAndDealAndDeletesRemoveLinks(t *testing.T
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/rest/tasks"):
-			_, _ = io.WriteString(w, `{"data":{"createTask":{"id":"`+taskExtID.String()+`","title":"Follow up"}},"errors":[]}`)
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			id := taskExtID.String()
+			if reqID, _ := body["id"].(string); reqID != "" {
+				id = reqID
+			}
+			_, _ = io.WriteString(w, `{"data":{"createTask":{"id":"`+id+`","title":"Follow up"}},"errors":[]}`)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/rest/taskTargets"):
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
