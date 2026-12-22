@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Layer 3: the OPTIONAL model classifier. It rides the platform LLM provider
@@ -148,7 +149,7 @@ func normalizeModelLabel(s string) string {
 	if i := strings.LastIndex(s, "</think>"); i >= 0 {
 		s = s[i+len("</think>"):]
 	}
-	s = strings.Trim(s, ".,:;!?*`\"' \r\n\t")
+	s = strings.TrimFunc(s, func(r rune) bool { return !unicode.IsLetter(r) })
 	switch s {
 	case ClassPositive, ClassNegative, ClassNeutral:
 		return s
