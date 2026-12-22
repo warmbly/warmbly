@@ -343,7 +343,7 @@ func (s *JobsService) transientBlip(ctx context.Context, accountID uuid.UUID, ro
 	if xerr != nil {
 		return false
 	}
-	return models.MailTransientBlip(row.Severity, row.ErrorCode, row.Operation, row.ObservationSource, success[accountID], time.Now())
+	return row.TransientBlip(success[accountID], time.Now())
 }
 
 func serverErrorObservedAt(timestamp int64) *time.Time {

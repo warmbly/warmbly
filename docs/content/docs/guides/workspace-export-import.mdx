@@ -195,7 +195,7 @@ An import only writes the destination workspace's own records, and everything it
 
 ### Roles
 
-Every workspace starts with its own Admin, Manager and Viewer roles, so roles are matched by name. A member who arrives with the archive's Manager role holds the destination's Manager role and the permissions it has there; the archive never changes what that role allows. With **Keep what is here**, people who are already members keep exactly the roles they have. A role with no namesake is added.
+Every workspace starts with its own Admin, Manager and Viewer roles, so roles are matched by name. A member who arrives with the archive's Manager role holds the destination's Manager role and the permissions it has there; the archive does not change what that role allows. The exception is importing back into the workspace the archive came from, or one that already received it: there **Replace with the archive** restores a role to what the archive holds, as it does for any other record. With **Keep what is here**, people who are already members keep exactly the roles they have. A role with no namesake is added.
 
 ### References to other workspaces
 

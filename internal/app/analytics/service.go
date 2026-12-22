@@ -309,7 +309,7 @@ func (s *analyticsService) lastTransportSuccess(ctx context.Context, ids []uuid.
 func withoutTransientBlips(rows []repository.EmailAccountError, success map[models.MailTransportOperation]time.Time, now time.Time) []repository.EmailAccountError {
 	out := rows[:0:0]
 	for _, row := range rows {
-		if !models.MailTransientBlip(row.Severity, row.ErrorCode, row.Operation, row.ObservationSource, success, now) {
+		if !row.TransientBlip(success, now) {
 			out = append(out, row)
 		}
 	}

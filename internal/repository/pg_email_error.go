@@ -35,6 +35,13 @@ type EmailAccountError struct {
 	CauseChanged bool `json:"-"`
 }
 
+// TransientBlip reports a temporary failure on a mailbox that still worked within the grace window.
+// An administrator's refusal never is one: it lasts until someone acts.
+func (e EmailAccountError) TransientBlip(lastSuccess map[models.MailTransportOperation]time.Time, now time.Time) bool {
+	return e.Message != errx.MailAdminApprovalMessage &&
+		models.MailTransientBlip(e.Severity, e.ErrorCode, e.Operation, e.ObservationSource, lastSuccess, now)
+}
+
 // CreateEmailAccountError contains data for creating a new error record
 type CreateEmailAccountError struct {
 	TransportGeneration uuid.UUID
@@ -272,7 +279,7 @@ func (r *emailAccountErrorRepository) CreateOnce(ctx context.Context, data *Crea
 		return nil, nil
 	}
 	if e.ID != recordID {
-		if approvalBefore || e.Message != errx.MailAdminApprovalMessage {
+		if approvalBefore || data.Message != errx.MailAdminApprovalMessage || e.Message != data.Message {
 			return nil, nil
 		}
 		e.CauseChanged = true
