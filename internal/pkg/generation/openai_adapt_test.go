@@ -95,19 +95,11 @@ func TestAdaptParamsRefusesToRepeatAFlag(t *testing.T) {
 	}
 }
 
-// Non-streaming complete() must send "stream": false explicitly and still
-// decode Content-Type: text/event-stream responses from proxies that ignore it.
+// complete must send "stream": false and decode SSE if a proxy ignores it.
 func TestCompleteSendsStreamFalseAndDecodesSSE(t *testing.T) {
+	var gotBody []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		var body map[string]any
-		if err := json.Unmarshal(raw, &body); err != nil {
-			t.Fatalf("unmarshal request: %v", err)
-		}
-		streamVal, hasStream := body["stream"]
-		if !hasStream || streamVal != false {
-			t.Fatalf("request stream = (%v, present=%v), want (false, true)", streamVal, hasStream)
-		}
+		gotBody, _ = io.ReadAll(r.Body)
 
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n")
@@ -121,6 +113,13 @@ func TestCompleteSendsStreamFalseAndDecodesSSE(t *testing.T) {
 	resp, err := p.complete(context.Background(), "custom-model", 64, []oaiMessage{{Role: "user", Content: "hi"}}, nil, nil)
 	if err != nil {
 		t.Fatalf("complete with SSE response: %v", err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(gotBody, &body); err != nil {
+		t.Fatalf("unmarshal request: %v", err)
+	}
+	if streamVal, hasStream := body["stream"]; !hasStream || streamVal != false {
+		t.Fatalf("request stream = (%v, present=%v), want (false, true)", streamVal, hasStream)
 	}
 	if got := resp.Choices[0].Message.Content; got != "hello" {
 		t.Fatalf("content = %q, want hello", got)
