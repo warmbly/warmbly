@@ -733,7 +733,9 @@ The join script handles this for you: it records the node id the control plane a
 
 ### Adding a machine
 
-Every Warmbly process that runs on a machine you own is a node. Adding one is two commands: issue a join token, then run one command on the machine.
+Every Warmbly process that runs on a machine you own is a node. Issue a join token, then run one command on the machine.
+
+Administrators with **Manage workers** can also open **Fleet > Add worker** and choose a role. Copy and run the shell command first, then use **Copy** beside **Join token** and paste it at the hidden prompt. Save the token before leaving the page if you plan to use it again.
 
 ```bash
 # On the instance
