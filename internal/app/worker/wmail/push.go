@@ -215,6 +215,12 @@ func pushRetryAt(err error, now time.Time) time.Time {
 	return at
 }
 
+// ownerActionable reports a refusal only the mailbox's own administrator can lift.
+func ownerActionable(err error) bool {
+	var mailErr *errx.MailError
+	return errors.As(err, &mailErr) && mailErr.Message == errx.MailAdminApprovalMessage
+}
+
 func credentialPrint(v string) string {
 	sum := sha256.Sum256([]byte(v))
 	return hex.EncodeToString(sum[:8])
@@ -263,7 +269,10 @@ func (w *WMail) maintainPush(ctx context.Context) {
 	if err != nil && ctx.Err() == nil {
 		next := pushRefusal{target: target, generation: w.TransportGeneration, retryAt: pushRetryAt(err, now), reported: refusal.reported, reason: pushFailureReason(err)}
 		event := log.Debug()
-		if refusal.reason != next.reason || now.Sub(refusal.reported) >= pushReportEvery {
+		if ownerActionable(err) {
+			// The sync pass tells the mailbox's owner; an operator can do nothing about it.
+			event = log.Info()
+		} else if refusal.reason != next.reason || now.Sub(refusal.reported) >= pushReportEvery {
 			next.reported = now
 			event = log.Warn()
 			// Workers ship no logs, so this daily report is how an operator sees why push is off.

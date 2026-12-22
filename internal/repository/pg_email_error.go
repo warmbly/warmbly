@@ -158,6 +158,16 @@ func (r *emailAccountErrorRepository) CreateOnce(ctx context.Context, data *Crea
 		    THEN EXCLUDED.observation_source ELSE existing.observation_source END,
 		    received_at=CASE WHEN existing.user_id=EXCLUDED.user_id
 		    THEN GREATEST(existing.received_at,EXCLUDED.received_at) ELSE existing.received_at END,
+		    title=CASE WHEN existing.user_id=EXCLUDED.user_id
+		        AND $14::boolean AND EXCLUDED.observation_source='worker'
+		        AND EXCLUDED.created_at>existing.created_at
+		        AND existing.error_code='SERVER_UNREACHABLE' AND $17::boolean
+		    THEN EXCLUDED.title ELSE existing.title END,
+		    action_required=CASE WHEN existing.user_id=EXCLUDED.user_id
+		        AND $14::boolean AND EXCLUDED.observation_source='worker'
+		        AND EXCLUDED.created_at>existing.created_at
+		        AND existing.error_code='SERVER_UNREACHABLE' AND $17::boolean
+		    THEN EXCLUDED.action_required ELSE existing.action_required END,
 		    message=CASE WHEN existing.user_id=EXCLUDED.user_id
 		        AND $14::boolean AND EXCLUDED.observation_source='worker'
 		        AND EXCLUDED.created_at>existing.created_at
@@ -212,7 +222,7 @@ func (r *emailAccountErrorRepository) CreateOnce(ctx context.Context, data *Crea
 		currentGeneration,
 		errx.ErrMailServerUnreachable.Message,
 		"The connection to the mail server could not be established (IMAP %",
-		errx.IsKnownIMAPConnectionMessage(data.Message),
+		errx.IsKnownConnectionMessage(data.Message),
 	}
 
 	var e EmailAccountError

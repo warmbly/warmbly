@@ -193,6 +193,14 @@ Suppressions match by address or domain within the destination workspace. **Repl
 
 An import only writes the destination workspace's own records, and everything it brings in points only at that workspace's data. Records keep their identifiers across a move, so an archive holding records that already belong to another workspace on the same instance (for example, one exported from a workspace that still lives there) is refused as a whole and nothing is written. The archive check reports this before you confirm. Import such an archive into the workspace it was exported from, or into a workspace on another instance.
 
+### Roles
+
+Every workspace starts with its own Admin, Manager and Viewer roles, so roles are matched by name. A member who arrives with the archive's Manager role holds the destination's Manager role and the permissions it has there. With **Keep what is here**, people who are already members keep exactly the roles they have. A role with no namesake is added.
+
+### References to other workspaces
+
+Some records name something outside the workspace: a third-party OAuth app you authorized, or the partner mailbox in a warmup exchange or placement test. When the destination has no such app or mailbox, authorizations, app webhooks, warmup reports, warmup tokens and placement results that depend on it are skipped, and the import report counts them. Warmup send history stays, without the partner. Authorize third-party apps again on the destination.
+
 ### How people are matched
 
 Members are matched to destination accounts by email address, so the same person keeps their campaigns, contacts, and notes. An archive never carries password material and can never create an account.

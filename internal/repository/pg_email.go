@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -325,6 +326,11 @@ func (r *emailRepository) openCredential(ctx context.Context, orgID *uuid.UUID, 
 		return "", false, mailcred.ErrNoKey
 	}
 	return r.Creds.OpenOrLegacy(ctx, orgID, stored)
+}
+
+// credentialsMissing reports a blank sealed value, which an import without credentials leaves until the mailbox is reconnected.
+func credentialsMissing(sealed []*string) bool {
+	return slices.ContainsFunc(sealed, func(v *string) bool { return *v == "" })
 }
 
 // openCredentials opens sealed credentials that have no legacy plaintext form.
@@ -2887,8 +2893,11 @@ func (r *emailRepository) GetSMTPCredentials(ctx context.Context, emailAccountID
 		return nil, errx.InternalError()
 	}
 
-	if err := r.openCredentials(ctx, orgID, &creds.SMTPHost, &creds.SMTPUser, &creds.SMTPPassword,
-		&creds.IMAPHost, &creds.IMAPUser, &creds.IMAPPassword); err != nil {
+	sealed := []*string{&creds.SMTPHost, &creds.SMTPUser, &creds.SMTPPassword, &creds.IMAPHost, &creds.IMAPUser, &creds.IMAPPassword}
+	if credentialsMissing(sealed) {
+		return nil, errx.ErrEmailCredentialsMissing
+	}
+	if err := r.openCredentials(ctx, orgID, sealed...); err != nil {
 		errs.CaptureException(err)
 		return nil, errx.InternalError()
 	}

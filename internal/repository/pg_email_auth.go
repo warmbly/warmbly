@@ -73,7 +73,11 @@ func (r *emailRepository) GetSMTPIMAP(ctx context.Context, userID, emailAccountI
 		errs.CaptureException(mailcred.ErrNoKey)
 		return nil, errx.InternalError()
 	}
-	if err := r.openCredentials(ctx, orgID, &smtp.Host, &smtp.Username, &smtp.Password, &imap.Host, &imap.Username, &imap.Password); err != nil {
+	sealed := []*string{&smtp.Host, &smtp.Username, &smtp.Password, &imap.Host, &imap.Username, &imap.Password}
+	if credentialsMissing(sealed) {
+		return nil, errx.ErrEmailCredentialsMissing
+	}
+	if err := r.openCredentials(ctx, orgID, sealed...); err != nil {
 		errs.CaptureException(err)
 		return nil, errx.InternalError()
 	}

@@ -50,7 +50,7 @@ func pushError(op string, err error) error {
 		if code := errx.SafeProviderCode(f.ErrorCode); code != "" {
 			failure.Cause += "_" + code
 		}
-		if f.Revoked() {
+		if f.Revoked() || f.NeedsAdminApproval() {
 			failure.Disposition = errx.SendAuth
 		}
 	case errors.As(err, &dns):

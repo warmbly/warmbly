@@ -87,7 +87,8 @@ type Table struct {
 
 	// PartnerRefs are columns that legitimately name another workspace's row: a
 	// warmup partner, a placement seed or a third-party app. The import's
-	// ownership check skips them.
+	// ownership check skips them, and where this instance has no such row the
+	// reference is cleared or its row skipped, as the foreign key would on delete.
 	PartnerRefs []string
 
 	// Secrets are columns holding ciphertext that must be re-keyed.
@@ -183,6 +184,7 @@ var Tables = []Table{
 	{
 		Name: "organization_roles", Group: models.OrgDataGroupCore,
 		Scope: scopeOrg,
+		Note:  "Matched to destination roles by name, since every workspace starts with its own Admin, Manager and Viewer.",
 	},
 	{
 		Name: "mailbox_import_mappings", Group: models.OrgDataGroupCore,
