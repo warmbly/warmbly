@@ -10,7 +10,6 @@ import (
 	"maps"
 	"math/rand"
 	"net/mail"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -23,7 +22,6 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/freemail"
 	"github.com/warmbly/warmbly/internal/pkg/tmplvars"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
-	"github.com/warmbly/warmbly/internal/utils/validate"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -37,6 +35,7 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/displayname"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/pkg/mailhtml"
+	"github.com/warmbly/warmbly/internal/pkg/suppressvalue"
 	"github.com/warmbly/warmbly/internal/pkg/warmlint"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/tasks/proto"
@@ -845,11 +844,9 @@ func (s *service) ListSuppressions(ctx context.Context, organizationID uuid.UUID
 	return out, nil
 }
 
-// suppressionDomain matches a bare host ("acme.com", "mail.acme.co.uk").
-var suppressionDomain = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
-
 // AddSuppressions adds each value as an address, or as a domain when it has
-// no local part ("acme.com" or "@acme.com"). Unparseable values are reported
+// no local part ("acme.com" or "@acme.com"). A display name is dropped, so
+// what is stored is what the send gates compare. Other values are reported
 // back rather than failing the whole batch, because the batch is usually a
 // pasted list with a stray header or blank line in it.
 func (s *service) AddSuppressions(ctx context.Context, organizationID, actorID uuid.UUID, req *models.AddSuppressionsRequest) (*models.AddSuppressionsResult, *errx.Error) {
@@ -868,20 +865,15 @@ func (s *service) AddSuppressions(ctx context.Context, organizationID, actorID u
 	entries := make([]models.SuppressedRecipient, 0, len(req.Entries))
 	for _, e := range req.Entries {
 		raw := strings.TrimSpace(e.Value)
-		value := strings.ToLower(strings.TrimPrefix(raw, "@"))
-		if value == "" || seen[value] {
+		if strings.TrimPrefix(raw, "@") == "" {
 			continue
 		}
-		kind := models.SuppressionKindEmail
-		if strings.Contains(value, "@") {
-			if !validate.Email(value) {
-				res.Skipped = append(res.Skipped, raw)
-				continue
-			}
-		} else if suppressionDomain.MatchString(value) {
-			kind = models.SuppressionKindDomain
-		} else {
+		value, kind, ok := suppressvalue.Parse(raw)
+		if !ok {
 			res.Skipped = append(res.Skipped, raw)
+			continue
+		}
+		if seen[value] {
 			continue
 		}
 		seen[value] = true

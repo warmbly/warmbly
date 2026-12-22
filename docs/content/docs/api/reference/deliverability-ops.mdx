@@ -268,7 +268,7 @@ Auth: **Scope** `READ_CONTACTS` · **Org permission** `view_contacts`
 
 `POST /suppressions`
 
-Adds addresses and domains. A value containing `@` is an address; a bare host, with or without a leading `@`, is a domain. Values that are neither are reported in `skipped` rather than failing the request, and a value already on the list is updated in place, so the call is safe to repeat. At most 5000 entries per request.
+Adds addresses and domains. A value containing `@` is an address; a bare host, with or without a leading `@`, is a domain. A display name is reduced to the address inside it, so `Jane Doe <jane@acme.com>` is stored and matched as `jane@acme.com`. Each value holds one address: a list, an address group, or a value that names two different addresses is ambiguous. Values that are not one address or domain are reported in `skipped`, as sent, rather than failing the request. A value already on the list is updated in place, so the call is safe to repeat. At most 5000 entries per request.
 
 Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
@@ -292,6 +292,8 @@ Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 ```json
 { "added": 3, "skipped": [] }
 ```
+
+`added` counts distinct addresses and domains, so two spellings of one address count once.
 
 ## Remove from the suppression list
 

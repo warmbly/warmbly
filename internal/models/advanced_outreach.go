@@ -671,7 +671,8 @@ type SuppressionListResult struct {
 }
 
 // AddSuppressionsRequest adds addresses and domains by hand or from a pasted
-// list. A value without "@" (or with a leading "@") is a domain.
+// list. A value without "@" (or with a leading "@") is a domain; an address
+// may carry a display name, which is dropped.
 type AddSuppressionsRequest struct {
 	Entries []SuppressionEntry `json:"entries"`
 	// Reason applies to every entry that does not carry its own.
@@ -684,7 +685,7 @@ type SuppressionEntry struct {
 }
 
 // AddSuppressionsResult reports what the request did. Skipped lists the
-// values that were neither a valid address nor a valid domain.
+// values that were neither one valid address nor a valid domain.
 type AddSuppressionsResult struct {
 	Added   int      `json:"added"`
 	Skipped []string `json:"skipped"`

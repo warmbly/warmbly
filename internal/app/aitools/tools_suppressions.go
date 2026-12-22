@@ -33,7 +33,7 @@ func (d Deps) registerSuppressionTools(r *Registry) {
 		Name:        "add_suppressions",
 		Description: "Add addresses or whole domains to the suppression list, so campaigns stop mailing them. A domain entry matches every address at it. Requires user approval.",
 		InputSchema: objectSchema(map[string]any{
-			"values": arrProp("Addresses, or bare domains with or without a leading @.", map[string]any{"type": "string"}),
+			"values": arrProp("One address per value, or a bare domain with or without a leading @. A display name (Jane <jane@acme.com>) is dropped. Values that are not one address or domain come back in skipped and suppress nobody.", map[string]any{"type": "string"}),
 			"reason": strProp("Why they are being suppressed, recorded on every entry."),
 		}, "values"),
 		Risk:            generation.RiskWrite,

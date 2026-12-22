@@ -1,0 +1,353 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/suppressvalue"
+)
+
+// SuppressionRepairOutcome is what a repair does, or would do, with one entry.
+type SuppressionRepairOutcome string
+
+const (
+	// SuppressionRepairRewrite stores the address the entry names.
+	SuppressionRepairRewrite SuppressionRepairOutcome = "rewrite"
+	// SuppressionRepairMerge folds the entry into the one already at that address.
+	SuppressionRepairMerge SuppressionRepairOutcome = "merge"
+	// SuppressionRepairAmbiguous names no single address; a person decides.
+	SuppressionRepairAmbiguous SuppressionRepairOutcome = "ambiguous"
+	// SuppressionRepairLifted names an address somebody took off the list later; a person decides.
+	SuppressionRepairLifted SuppressionRepairOutcome = "lifted_since"
+	// SuppressionRepairGone changed, expired or was removed while the repair ran.
+	SuppressionRepairGone SuppressionRepairOutcome = "gone"
+)
+
+// suppressionRepairKey holds, in metadata, every entry a repair rewrote or folded in, as it was.
+const suppressionRepairKey = "address_repair"
+
+const suppressionRepairAttempts = 3
+
+// SuppressionRepairCandidate is an active address entry whose stored value is
+// not the bare address the send gates compare. Address is empty when the value
+// names no single one.
+type SuppressionRepairCandidate struct {
+	ID      uuid.UUID
+	Address string
+}
+
+// SuppressionRepairResult is one entry's outcome. ContactsUnsubscribed counts
+// the contacts switched off with it, or that would be.
+type SuppressionRepairResult struct {
+	Outcome              SuppressionRepairOutcome
+	ContactsUnsubscribed int64
+}
+
+// SuppressionRepairRepository rewrites address entries stored with a display
+// name. Each entry is its own transaction, so a run can stop anywhere.
+type SuppressionRepairRepository interface {
+	OrganizationsWithSuppressions(ctx context.Context) ([]uuid.UUID, error)
+	// Candidates reads one page of the organization's list. next is empty on the last page.
+	Candidates(ctx context.Context, orgID uuid.UUID, after string, limit int) (found []SuppressionRepairCandidate, next string, err error)
+	// Repair decides one entry and, only with apply, writes the decision.
+	Repair(ctx context.Context, orgID, id uuid.UUID, apply bool) (SuppressionRepairResult, error)
+}
+
+type suppressionRepairRepository struct {
+	db *pgxpool.Pool
+}
+
+func NewSuppressionRepairRepository(db *pgxpool.Pool) SuppressionRepairRepository {
+	return &suppressionRepairRepository{db: db}
+}
+
+func (r *suppressionRepairRepository) OrganizationsWithSuppressions(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id FROM organizations o
+		WHERE EXISTS (SELECT 1 FROM suppressed_recipients s WHERE s.organization_id = o.id)
+		ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+func (r *suppressionRepairRepository) Candidates(ctx context.Context, orgID uuid.UUID, after string, limit int) ([]SuppressionRepairCandidate, string, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id, email, kind = 'email' AND (expires_at IS NULL OR expires_at > NOW())
+		FROM suppressed_recipients
+		WHERE organization_id = $1 AND email > $2
+		ORDER BY email
+		LIMIT $3`, orgID, after, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var found []SuppressionRepairCandidate
+	read, last := 0, ""
+	for rows.Next() {
+		var id uuid.UUID
+		var stored string
+		var active bool
+		if err := rows.Scan(&id, &stored, &active); err != nil {
+			return nil, "", err
+		}
+		read, last = read+1, stored
+		if !active {
+			continue
+		}
+		if addr, ok := repairAddress(stored); addr != stored {
+			c := SuppressionRepairCandidate{ID: id}
+			if ok {
+				c.Address = addr
+			}
+			found = append(found, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	if read < limit {
+		last = ""
+	}
+	return found, last, nil
+}
+
+func repairAddress(stored string) (string, bool) {
+	addr, kind, ok := suppressvalue.Parse(stored)
+	if !ok || kind != models.SuppressionKindEmail {
+		return "", false
+	}
+	return addr, true
+}
+
+func (r *suppressionRepairRepository) Repair(ctx context.Context, orgID, id uuid.UUID, apply bool) (SuppressionRepairResult, error) {
+	for attempt := 1; ; attempt++ {
+		res, err := r.repairOnce(ctx, orgID, id, apply)
+		var pgErr *pgconn.PgError
+		// An opt-out that landed at the address first, a deadlock or a held lock: decide again on what is there now.
+		if attempt < suppressionRepairAttempts && errors.As(err, &pgErr) && slices.Contains([]string{"23505", "40P01", "55P03"}, pgErr.Code) {
+			continue
+		}
+		return res, err
+	}
+}
+
+// repairEntry is a suppression row with its metadata kept as stored.
+type repairEntry struct {
+	ID         uuid.UUID                      `json:"id"`
+	Email      string                         `json:"email"`
+	Reason     string                         `json:"reason"`
+	Source     models.DeliverabilityEventType `json:"source"`
+	CampaignID *uuid.UUID                     `json:"campaign_id,omitempty"`
+	ExpiresAt  *time.Time                     `json:"expires_at,omitempty"`
+	Metadata   map[string]json.RawMessage     `json:"metadata,omitempty"`
+	CreatedAt  time.Time                      `json:"created_at"`
+	UpdatedAt  time.Time                      `json:"updated_at"`
+	active     bool
+}
+
+func readRepairEntry(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, match string, value any, lock bool) (*repairEntry, error) {
+	query := `
+		SELECT id, email, reason, source, campaign_id, expires_at, metadata, created_at, updated_at,
+		       expires_at IS NULL OR expires_at > NOW()
+		FROM suppressed_recipients
+		WHERE organization_id = $1 AND kind = 'email' AND ` + match
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	var e repairEntry
+	var metadata []byte
+	err := tx.QueryRow(ctx, query, orgID, value).Scan(&e.ID, &e.Email, &e.Reason, &e.Source, &e.CampaignID, &e.ExpiresAt, &metadata, &e.CreatedAt, &e.UpdatedAt, &e.active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(metadata, &e.Metadata); err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+func (r *suppressionRepairRepository) repairOnce(ctx context.Context, orgID, id uuid.UUID, apply bool) (SuppressionRepairResult, error) {
+	var none SuppressionRepairResult
+	opts := pgx.TxOptions{AccessMode: pgx.ReadOnly}
+	if apply {
+		opts.AccessMode = pgx.ReadWrite
+	}
+	tx, err := r.db.BeginTx(ctx, opts)
+	if err != nil {
+		return none, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if apply {
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
+			return none, err
+		}
+	}
+
+	entry, err := readRepairEntry(ctx, tx, orgID, `id = $2`, id, apply)
+	if err != nil {
+		return none, err
+	}
+	if entry == nil || !entry.active {
+		return SuppressionRepairResult{Outcome: SuppressionRepairGone}, nil
+	}
+	addr, ok := repairAddress(entry.Email)
+	if !ok {
+		return SuppressionRepairResult{Outcome: SuppressionRepairAmbiguous}, nil
+	}
+	if addr == entry.Email {
+		return SuppressionRepairResult{Outcome: SuppressionRepairGone}, nil
+	}
+
+	existing, err := readRepairEntry(ctx, tx, orgID, `email = $2`, addr, apply)
+	if err != nil {
+		return none, err
+	}
+	blocked := existing != nil && existing.active
+	if !blocked {
+		// Matched loosely: the entry removed may have carried a name too.
+		var lifted bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM audit_logs
+				WHERE organization_id = $1 AND entity_type = $2 AND action = $3
+				  AND created_at >= $4 AND strpos(lower(metadata->>'value'), $5) > 0)`,
+			orgID, string(models.AuditEntitySuppression), string(models.AuditActionDelete), entry.UpdatedAt, addr).Scan(&lifted); err != nil {
+			return none, err
+		}
+		if lifted {
+			return SuppressionRepairResult{Outcome: SuppressionRepairLifted}, nil
+		}
+	}
+
+	merged := mergeRepair(entry, existing)
+	res := SuppressionRepairResult{Outcome: SuppressionRepairRewrite}
+	if existing != nil {
+		res.Outcome = SuppressionRepairMerge
+	}
+	// The flag never lapses, so only a newly effective permanent block clears it.
+	clearFlag := !blocked && merged.ExpiresAt == nil
+	const contacts = ` WHERE organization_id = $1 AND email <> '' AND LOWER(email) = $2 AND subscribed IS DISTINCT FROM FALSE`
+	if !apply {
+		if clearFlag {
+			err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM contacts`+contacts, orgID, addr).Scan(&res.ContactsUnsubscribed)
+		}
+		return res, err
+	}
+
+	if existing != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM suppressed_recipients WHERE organization_id = $1 AND id = $2`, orgID, entry.ID); err != nil {
+			return none, err
+		}
+	}
+	metadata, err := json.Marshal(merged.Metadata)
+	if err != nil {
+		return none, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE suppressed_recipients
+		SET email = $3, reason = $4, source = $5, campaign_id = $6, expires_at = $7, metadata = $8, created_at = $9, updated_at = NOW()
+		WHERE organization_id = $1 AND id = $2`,
+		orgID, merged.ID, addr, merged.Reason, merged.Source, merged.CampaignID, merged.ExpiresAt, metadata, merged.CreatedAt); err != nil {
+		return none, err
+	}
+	if clearFlag {
+		tag, err := tx.Exec(ctx, `UPDATE contacts SET subscribed = FALSE, updated_at = NOW()`+contacts, orgID, addr)
+		if err != nil {
+			return none, err
+		}
+		res.ContactsUnsubscribed = tag.RowsAffected()
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_logs (organization_id, action, entity_type, entity_id, changes, metadata)
+		VALUES ($1, $2, $3, $4, $5, $6)`,
+		orgID, string(models.AuditActionUpdate), string(models.AuditEntitySuppression), merged.ID,
+		marshalAuditMap(map[string]string{"email": addr}),
+		marshalAuditMap(map[string]string{
+			"value": addr, "kind": string(models.SuppressionKindEmail), "source": string(merged.Source),
+			"reason": "stored entry corrected to its address", "outcome": string(res.Outcome),
+			"previous_value": entry.Email, "previous_id": entry.ID.String(), "previous_source": string(entry.Source),
+			"contacts_unsubscribed": strconv.FormatInt(res.ContactsUnsubscribed, 10),
+		})); err != nil {
+		return none, err
+	}
+	return res, tx.Commit(ctx)
+}
+
+// repairSourceRank orders who asked for a block: the recipient, the mail system, then the team.
+var repairSourceRank = map[models.DeliverabilityEventType]int{
+	models.DeliverabilityEventComplaint:   4,
+	models.DeliverabilityEventUnsubscribe: 3,
+	models.DeliverabilityEventBounce:      2,
+	models.SuppressionSourceManual:        1,
+}
+
+// mergeRepair returns the row to keep: the strongest active entry's reason,
+// source, campaign and date, the longest active expiry, and every original in
+// the metadata. An expired entry contributes history only.
+func mergeRepair(entry, existing *repairEntry) repairEntry {
+	if existing == nil {
+		out := *entry
+		out.Metadata = repairMetadata(entry, entry)
+		return out
+	}
+	winner := entry
+	if existing.active && repairSourceRank[existing.Source] >= repairSourceRank[entry.Source] {
+		winner = existing
+	}
+	out := *winner
+	out.ID = existing.ID
+	out.Metadata = repairMetadata(winner, entry, existing)
+	if existing.active {
+		if entry.ExpiresAt == nil || existing.ExpiresAt == nil {
+			out.ExpiresAt = nil
+		} else if out.ExpiresAt = entry.ExpiresAt; existing.ExpiresAt.After(*entry.ExpiresAt) {
+			out.ExpiresAt = existing.ExpiresAt
+		}
+		// The recheck would lift the whole row on the reply's evidence alone.
+		out.Metadata[replyOptOutCheckKey] = json.RawMessage(`"merged"`)
+	}
+	return out
+}
+
+func repairMetadata(winner *repairEntry, originals ...*repairEntry) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	for k, v := range winner.Metadata {
+		out[k] = v
+	}
+	var history []json.RawMessage
+	for _, o := range originals {
+		var earlier []json.RawMessage
+		if json.Unmarshal(o.Metadata[suppressionRepairKey], &earlier) == nil {
+			history = append(history, earlier...)
+		}
+		snapshot := *o
+		snapshot.Metadata = map[string]json.RawMessage{}
+		for k, v := range o.Metadata {
+			if k != suppressionRepairKey {
+				snapshot.Metadata[k] = v
+			}
+		}
+		if raw, err := json.Marshal(snapshot); err == nil {
+			history = append(history, raw)
+		}
+	}
+	if raw, err := json.Marshal(history); err == nil {
+		out[suppressionRepairKey] = raw
+	}
+	return out
+}
