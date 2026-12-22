@@ -156,7 +156,7 @@ The list is workspace-wide. An entry stops the address in every campaign, in new
 
 **Adding entries.** Press **Add** and paste addresses or domains, one per line or as a column from a spreadsheet. A bare domain (`acme.com` or `@acme.com`) suppresses every address at it, which is the usual way to keep customers, partners and your own company out of outreach. An optional reason is kept with each entry.
 
-An address copied from a mail client can keep its name: `Jane Doe <jane@acme.com>`, `<jane@acme.com>` and `jane@acme.com (Jane)` are all added as `jane@acme.com`. The dialog shows the address it will add. An entry that names more than one address is not added, because it does not say which one you meant.
+An address copied from a mail client can keep its name. The dialog shows `Jane Doe <jane@acme.com>`, `<jane@acme.com>` and `jane@acme.com (Jane (work))` as `jane@acme.com`. If a name or comment includes a second address, paste just the address you want to add.
 
 Check that each saved entry shows a plain address or domain before sending. On a self-hosted instance, [`warmblyctl org repair-suppressions`](../development/warmblyctl.mdx#org-repair-suppressions) can check existing entries and flag any that need your review.
 

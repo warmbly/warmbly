@@ -24,6 +24,7 @@ type suppressionRepairTotals struct {
 	Merge        int         `json:"merge"`
 	Ambiguous    int         `json:"ambiguous"`
 	LiftedSince  int         `json:"lifted_since"`
+	Separate     int         `json:"separate"`
 	Changed      int         `json:"changed_meanwhile"`
 	Failed       int         `json:"failed"`
 	Contacts     int64       `json:"contacts_unsubscribed"`
@@ -109,33 +110,28 @@ func runOrgRepairSuppressions(ctx context.Context, args []string) error {
 
 func repairSuppressions(ctx context.Context, repo repository.SuppressionRepairRepository, org uuid.UUID, apply bool, limit int) (suppressionRepairTotals, error) {
 	totals := suppressionRepairTotals{Organization: org, Review: []uuid.UUID{}}
-	planned := map[string]bool{}
-	contactsCounted := map[string]bool{}
+	run := &repository.SuppressionRepairRun{Organization: org, Apply: apply}
 	for after := ""; ; {
 		found, next, err := repo.Candidates(ctx, org, after, suppressionRepairPage)
 		if err != nil {
 			return totals, err
 		}
-		for _, entry := range found {
+		for _, id := range found {
 			if err := ctx.Err(); err != nil {
 				return totals, err
 			}
 			if limit > 0 && totals.Rewrite+totals.Merge >= limit {
 				return totals, nil
 			}
-			res, err := repo.Repair(ctx, org, entry.ID, apply)
+			res, err := repo.Repair(ctx, run, id)
 			if err != nil && ctx.Err() != nil {
 				return totals, ctx.Err()
 			}
 			totals.Found++
 			if err != nil {
 				totals.Failed++
-				warn("entry %s: %v", entry.ID, err)
+				warn("entry %s: %v", id, err)
 				continue
-			}
-			// A dry run writes nothing, so a second entry for one address is only visible here.
-			if !apply && planned[entry.Address] && res.Outcome == repository.SuppressionRepairRewrite {
-				res.Outcome = repository.SuppressionRepairMerge
 			}
 			switch res.Outcome {
 			case repository.SuppressionRepairRewrite:
@@ -144,24 +140,19 @@ func repairSuppressions(ctx context.Context, repo repository.SuppressionRepairRe
 				totals.Merge++
 			case repository.SuppressionRepairAmbiguous:
 				totals.Ambiguous++
-				totals.Review = append(totals.Review, entry.ID)
+				totals.Review = append(totals.Review, id)
+				continue
+			case repository.SuppressionRepairSeparate:
+				totals.Separate++
+				totals.Review = append(totals.Review, id)
 				continue
 			case repository.SuppressionRepairLifted:
 				totals.LiftedSince++
-				totals.Review = append(totals.Review, entry.ID)
+				totals.Review = append(totals.Review, id)
 				continue
 			default:
 				totals.Changed++
 				continue
-			}
-			if !apply {
-				planned[entry.Address] = true
-				if res.ContactsUnsubscribed > 0 {
-					if contactsCounted[entry.Address] {
-						res.ContactsUnsubscribed = 0
-					}
-					contactsCounted[entry.Address] = true
-				}
 			}
 			totals.Contacts += res.ContactsUnsubscribed
 		}
@@ -184,17 +175,17 @@ func printSuppressionRepair(report []suppressionRepairTotals, apply bool) error 
 		return nil
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "WORKSPACE\tFOUND\tREWRITE\tMERGE\tAMBIGUOUS\tLIFTED SINCE\tCHANGED\tFAILED\tCONTACTS OFF")
+	fmt.Fprintln(tw, "WORKSPACE\tFOUND\tREWRITE\tMERGE\tAMBIGUOUS\tLIFTED SINCE\tSEPARATE\tCHANGED\tFAILED\tCONTACTS OFF")
 	review := false
 	for _, t := range report {
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", t.Organization, t.Found, t.Rewrite, t.Merge, t.Ambiguous, t.LiftedSince, t.Changed, t.Failed, t.Contacts)
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", t.Organization, t.Found, t.Rewrite, t.Merge, t.Ambiguous, t.LiftedSince, t.Separate, t.Changed, t.Failed, t.Contacts)
 		review = review || len(t.Review) > 0
 	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}
 	if review {
-		fmt.Println("\nAmbiguous and lifted entries are left as they are, for the workspace to decide. --json lists their ids.")
+		fmt.Println("\nAmbiguous entries, later removals and independent blocks need review. --json lists their IDs.")
 	}
 	return nil
 }

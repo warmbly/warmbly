@@ -9,10 +9,7 @@ const ATOM = String.raw`[^\s\p{Cc}\p{Cf}<>()\[\]",;:\\@.]+`;
 const EMAIL = new RegExp(`^${ATOM}(?:\\.${ATOM})*@${HOST}$`, "u");
 // Finds addresses written inside a display name or a comment.
 const ADDRESS_LIKE = new RegExp(String.raw`(?<![^\s<>()\[\]",;:\\@])[^\s<>()\[\]",;:\\@]+@${HOST}`, "gu");
-// `Jane <jane@acme.com> (work)`, with the name and the comment optional.
-const NAMED = /^([^<>]*)<\s*([^\s<>]+)\s*>\s*(\([^()]*\))?$/;
-// `jane@acme.com (Jane)`
-const COMMENTED = /^([^\s<>()]+)\s*(\([^()]*\))$/;
+const NAMED = /^([^<>]*)<\s*([^\s<>]+)\s*>/;
 
 const CLOSING: Record<string, string> = { '"': '"', "(": ")", "<": ">" };
 
@@ -20,9 +17,11 @@ const CLOSING: Record<string, string> = { '"': '"', "(": ")", "<": ">" };
 function closingIndex(line: string, from: number): number {
     const close = CLOSING[line[from]];
     if (!close) return -1;
+    let depth = 1;
     for (let i = from + 1; i < line.length; i++) {
-        if (line[i] === "\\" && close === '"') i++;
-        else if (line[i] === close) return i;
+        if (line[i] === "\\" && close !== ">") i++;
+        else if (line[i] === "(" && close === ")") depth++;
+        else if (line[i] === close && --depth === 0) return i;
     }
     return -1;
 }
@@ -43,7 +42,7 @@ function splitLine(line: string): string[] {
         if (end < 0 && CLOSING[line[i]]) unclosed.add(line[i]);
         if (end > 0) {
             current += line.slice(i, end + 1);
-            if (line[i] === "<" && !/^\s*\(/.test(line.slice(end + 1, end + 20))) flush();
+            if (line[i] === "<" && !/^\s*\(/.test(line.slice(end + 1))) flush();
             i = end;
         } else if (/[,;\t]/.test(line[i])) {
             flush();
@@ -55,16 +54,35 @@ function splitLine(line: string): string[] {
     return out;
 }
 
+// Check encoded display names before discarding them and submitting only the bare address.
+function decodeWords(text: string): string {
+    return text.replace(/\?=\s+(?==\?)/g, "?=").replace(/=\?([^?\s]+)\?([bq])\?([^?\s]*)\?=/gi, (word, charset: string, encoding: string, data: string) => {
+        try {
+            const bytes = encoding.toLowerCase() === "b"
+                ? atob(data)
+                : data.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+            if (charset.toLowerCase() === "iso-8859-1") return bytes;
+            return new TextDecoder().decode(Uint8Array.from(bytes, (c) => c.charCodeAt(0)));
+        } catch {
+            return word;
+        }
+    });
+}
+
 function classify(raw: string): ParsedSuppression {
     const bare = raw.replace(/^@/, "");
     const lower = bare.toLowerCase();
     if (!bare.includes("@")) return { raw, value: lower, kind: DOMAIN.test(lower) ? "domain" : "invalid" };
     const named = NAMED.exec(bare);
-    const address = (named?.[2] ?? COMMENTED.exec(bare)?.[1] ?? bare).toLowerCase();
+    const mailbox = named?.[0] ?? bare.split("(", 1)[0].trimEnd();
+    const comment = bare.slice(mailbox.length).trimStart();
+    if (comment && (comment[0] !== "(" || closingIndex(comment, 0) !== comment.length - 1)) return { raw, value: lower, kind: "invalid" };
+    const address = (named?.[2] ?? mailbox).toLowerCase();
     // A value naming a second address does not say which one to suppress.
     if (!EMAIL.test(address)) return { raw, value: lower, kind: "invalid" };
     const target = address.replace(/^'+/, "");
-    const others = (lower.match(ADDRESS_LIKE) ?? []).some((a) => a.replace(/^'+/, "") !== target);
+    const texts = bare.includes("=?") ? [lower, decodeWords(bare).toLowerCase()] : [lower];
+    const others = texts.some((text) => (text.match(ADDRESS_LIKE) ?? []).some((a) => a.replace(/^'+/, "") !== target));
     const quotedName = !named || /^(?:"(?:[^"\\]|\\.)*"|[^"]*)$/.test(named[1].trim());
     if (others || !quotedName) return { raw, value: lower, kind: "invalid" };
     return { raw, value: address, kind: "email" };

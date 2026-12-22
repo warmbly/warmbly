@@ -805,7 +805,7 @@ func (r *orgTransferRepository) InsertBatch(
 	}
 
 	switch {
-	case conflict == models.OrgImportConflictOverwrite && len(pk) > 0:
+	case (conflict == models.OrgImportConflictOverwrite || table == "suppression_lifts") && len(pk) > 0:
 		sets := make([]string, 0, len(cols))
 		conflictKey := importConflictKey(table, pk)
 		key := make(map[string]bool, len(pk))

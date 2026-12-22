@@ -158,8 +158,8 @@ func (s *service) ExportTo(
 			return err
 		}
 		if buf == nil {
-			// Leave older archive layouts untouched when there are no sealed originals.
-			if t.Name == mailboxBodiesTable {
+			// Omit empty versioned tables to preserve older layouts.
+			if t.Name == mailboxBodiesTable || t.Name == suppressionLiftsTable {
 				return nil
 			}
 			if _, err := zw.Create(dataPath(t.Name)); err != nil {
@@ -177,6 +177,8 @@ func (s *service) ExportTo(
 				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionMailboxBodies)
 			case "campaign_external_replies":
 				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionExternalReplies)
+			case suppressionLiftsTable:
+				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionSuppressionLifts)
 			}
 		}
 		return nil
@@ -196,8 +198,15 @@ func (s *service) ExportTo(
 			return nil, fmt.Errorf("inspect campaign_external_replies: %w", err)
 		}
 	}
+	var liftCols []repository.ColumnInfo
+	if slices.Contains(groups, models.OrgDataGroupContacts) {
+		liftCols, err = s.repo.TableColumns(ctx, suppressionLiftsTable)
+		if err != nil {
+			return nil, fmt.Errorf("inspect %s: %w", suppressionLiftsTable, err)
+		}
+	}
 	for i, t := range tables {
-		if t.Name == mailboxBodiesTable || t.Name == "campaign_external_replies" {
+		if t.Name == mailboxBodiesTable || t.Name == "campaign_external_replies" || t.Name == suppressionLiftsTable {
 			continue
 		}
 		cols, err := s.repo.TableColumns(ctx, t.Name)
@@ -219,6 +228,10 @@ func (s *service) ExportTo(
 			// A reply and its lead pauses must reflect the same committed transaction.
 			if t.Name == "campaign_leads" && len(replyCols) > 0 {
 				return writeTable(stream, TableByName["campaign_external_replies"], replyCols)
+			}
+			// Capture the list and its removals at the same instant.
+			if t.Name == "suppressed_recipients" && len(liftCols) > 0 {
+				return writeTable(stream, TableByName[suppressionLiftsTable], liftCols)
 			}
 			return nil
 		})
