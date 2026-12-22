@@ -678,7 +678,7 @@ Checks active [suppression entries](../guides/unsubscribe.mdx#the-suppression-li
 - **Review separate entries before sending.** A recipient can undo their unsubscribe independently of a team or provider block. The command keeps these active entries separate and leaves pending reply checks to finish. A name wrapped around an address may still prevent matching. Use the IDs in `--json` to check the original decisions and confirm the intended plain address is on the list.
 - **Expired entries are not touched.** An expired entry already at the address adds its history and nothing else.
 - **A contact is switched off only when its address becomes blocked for good.** An entry with an expiry date blocks the address until then and leaves the flag alone.
-- **It can be stopped and repeated.** Each entry is its own transaction, so opt-outs and removals that arrive during a run are respected, and the next run continues with what is left.
+- **It can be stopped and repeated.** Each entry is its own transaction. During a correction, removals and imports of removal history in that workspace may briefly wait. The check covers other spellings of the same address. A dry run takes no such lock. Run the command again to continue with what is left.
 
 Upgrade every backend first. Review the dry run and [back up](#backup) before using `--apply`. There is no undo command. Repeat the dry run after importing a workspace archive written by an older version.
 

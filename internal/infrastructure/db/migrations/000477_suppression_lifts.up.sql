@@ -7,6 +7,23 @@ CREATE TABLE public.suppression_lifts (
     PRIMARY KEY (organization_id, email)
 );
 
+-- Only the application can tell which legacy spellings name the same mailbox.
+CREATE FUNCTION public.suppression_repair_lock_key(workspace uuid) RETURNS bigint
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT hashtextextended('suppression_repair:' || workspace::text, 0)
+$$;
+
+-- Removals and imports share the lock. Only an applying repair takes it exclusively.
+CREATE FUNCTION public.lock_suppression_lift() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock_shared(public.suppression_repair_lock_key(NEW.organization_id));
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER lock_suppression_lift AFTER INSERT OR UPDATE ON public.suppression_lifts
+FOR EACH ROW EXECUTE FUNCTION public.lock_suppression_lift();
+
 -- Capture removals in the same transaction, including during a rolling upgrade.
 CREATE FUNCTION public.remember_suppression_lift() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

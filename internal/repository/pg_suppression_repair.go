@@ -255,6 +255,12 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, run *Suppr
 			return none, err
 		}
 	}
+	if apply {
+		// Read history in a separate statement so it includes removals that committed while we waited.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(public.suppression_repair_lock_key($1))`, orgID); err != nil {
+			return none, err
+		}
+	}
 	lifted, err := liftedSince(ctx, tx, orgID, addr, entry.CreatedAt)
 	if err != nil {
 		return none, err
