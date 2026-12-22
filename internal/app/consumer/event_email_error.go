@@ -299,7 +299,7 @@ func (s *JobsService) HandleEmailServerError(ctx context.Context, event models.E
 			return xerr
 		}
 		notify = xerr == nil && row != nil && !s.transientBlip(ctx, emailAccountID, row)
-		// CreateOnce returns a row only when it opened one, so this fires once per unresolved error.
+		// CreateOnce returns no row for a repeat, so this fires once per unresolved error and once more if it turns into an approval refusal.
 		if notify {
 			s.emitMailboxEvent(ctx, emailAccountID, models.WebhookEventEmailAccountError, map[string]any{
 				"error_code": row.ErrorCode,
@@ -343,7 +343,7 @@ func (s *JobsService) transientBlip(ctx context.Context, accountID uuid.UUID, ro
 	if xerr != nil {
 		return false
 	}
-	return models.MailTransientBlip(row.Severity, row.ErrorCode, row.Operation, row.ObservationSource, success[accountID], time.Now())
+	return row.TransientBlip(success[accountID], time.Now())
 }
 
 func serverErrorObservedAt(timestamp int64) *time.Time {

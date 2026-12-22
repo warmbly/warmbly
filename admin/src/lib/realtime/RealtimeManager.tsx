@@ -1,6 +1,6 @@
 // Headless realtime wiring for the admin app. Mount once inside the
-// QueryClientProvider: connects the singleton socket, feeds every platform
-// event into the events store, and runs a throttled query-invalidation spine
+// QueryClientProvider: connects the singleton socket, feeds every event the
+// admin's role covers into the events store, and runs a throttled query-invalidation spine
 // so admin lists stay live without per-page refetch intervals.
 
 import { useEffect } from "react";

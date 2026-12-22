@@ -46,9 +46,9 @@ defmodule Realtime.EventBroadcaster do
 
     broadcast_to_entity_channels(event)
 
-    # Mirror every event to the internal admin firehose. AdminChannel joins
-    # are gated on users.admin_permissions, and with no admin connected this
-    # is a broadcast to an empty topic (near-free).
+    # Mirror every event to the internal admin feed. AdminChannel reduces it to
+    # what each admin's role covers, and with no admin connected this is a
+    # broadcast to an empty topic (near-free).
     Phoenix.PubSub.broadcast(Realtime.PubSub, "admin:platform", {:pubsub_event, event})
 
     Logger.debug("Broadcast #{event_type}")

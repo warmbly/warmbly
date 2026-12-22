@@ -125,6 +125,12 @@ func main() {
 		log.Fatal(err)
 	}
 
+	// A refreshed token the event bus cannot take is parked with the backend, still sealed.
+	grantRecovery, err := repository.NewHTTPGrantRecoveryClient(internalBaseURL, internalToken, viaControlPlane)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	// Blob storage (S3 by default, filesystem when BLOB_PROVIDER=filesystem).
 	s3Client, err := storage.NewFromEnv(ctx, awscfg, "main", storage.WithControlPlane(controlPlane))
 	if err != nil {
@@ -195,6 +201,7 @@ func main() {
 		SyncContextRepository:     syncContextRepo,
 		OauthInbox:                &oauthInbox,
 		TokenBroker:               tokenBroker,
+		GrantRecovery:             grantRecovery,
 	}
 
 	if err := workerService.Init(); err != nil {

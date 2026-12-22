@@ -9,36 +9,16 @@ import { useConfirm } from "@/hooks/context/confirm";
 import { useAddSuppressions } from "@/lib/api/hooks/app/suppressions/useSuppressions";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
+import { parseSuppressionInput, type ParsedSuppression } from "@/lib/suppressionInput";
 
 // Paste-to-add: one address or domain per line, comma or whitespace also
 // accepted, so a column copied out of a spreadsheet works as is. Every value
 // is classified as it is typed so the user sees what will land before adding.
 
-type Parsed = { raw: string; value: string; kind: "email" | "domain" | "invalid" };
-
-// Mirrors the server's classification: a value with an @ must be an address,
-// anything else must be a bare host. The server is still the authority.
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 // The server takes at most this many entries per request.
 const MAX_ENTRIES = 5000;
 // Enough chips to eyeball a paste without rendering thousands of nodes.
 const PREVIEW_CHIPS = 200;
-
-function parseSuppressionInput(raw: string): Parsed[] {
-    const seen = new Set<string>();
-    const out: Parsed[] = [];
-    for (const token of raw.split(/[\s,;]+/)) {
-        const trimmed = token.trim();
-        if (!trimmed) continue;
-        const value = trimmed.toLowerCase().replace(/^@/, "");
-        if (!value || seen.has(value)) continue;
-        seen.add(value);
-        const kind = value.includes("@") ? (EMAIL.test(value) ? "email" : "invalid") : DOMAIN.test(value) ? "domain" : "invalid";
-        out.push({ raw: trimmed, value, kind });
-    }
-    return out;
-}
 
 export default function AddSuppressionsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
     const add = useAddSuppressions();
@@ -94,11 +74,11 @@ export default function AddSuppressionsDialog({ open, onClose }: { open: boolean
                 reason: reason.trim() || undefined,
             });
             const skipped = res.skipped?.length ?? 0;
-            toast.success(
-                skipped
-                    ? `Added ${res.added}, skipped ${skipped} that did not look like an address or domain`
-                    : `Added ${res.added} to the suppression list`,
-            );
+            const summary = [];
+            if (res.added) summary.push(`Added ${res.added} to the suppression list`);
+            if (res.unchanged) summary.push(`Kept ${res.unchanged} existing ${res.unchanged === 1 ? "block" : "blocks"} unchanged`);
+            if (skipped) summary.push(`Skipped ${skipped} that did not look like an address or domain`);
+            toast.success(summary.join(". "));
             onClose();
         } catch (err) {
             toast.error(buildError(err as AppError));
@@ -173,7 +153,7 @@ export default function AddSuppressionsDialog({ open, onClose }: { open: boolean
                                         className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-[12.5px] font-mono leading-5 text-slate-900 placeholder:text-slate-400 outline-none transition-colors focus:border-sky-400 focus:ring-2 focus:ring-sky-100 resize-y"
                                     />
                                     <p className="mt-1 text-[11px] text-slate-500">
-                                        One per line, or paste a column. A bare domain suppresses every address at it.
+                                        One per line, or paste a column. Names are dropped and only the address is kept. A bare domain suppresses every address at it.
                                     </p>
                                 </div>
 
@@ -253,7 +233,7 @@ function Count({ icon, n, word, plural }: { icon: React.ReactNode; n: number; wo
     );
 }
 
-function Chip({ parsed }: { parsed: Parsed }) {
+function Chip({ parsed }: { parsed: ParsedSuppression }) {
     const cls =
         parsed.kind === "invalid"
             ? "border-rose-200 bg-rose-50 text-rose-700 line-through decoration-rose-300"
@@ -263,11 +243,11 @@ function Chip({ parsed }: { parsed: Parsed }) {
     const Icon = parsed.kind === "invalid" ? TriangleAlertIcon : parsed.kind === "domain" ? GlobeIcon : MailIcon;
     return (
         <span
-            title={parsed.kind === "invalid" ? "Not an address or domain; it will be skipped" : undefined}
+            title={parsed.kind === "invalid" ? "Not one address or domain; it will be skipped" : parsed.raw}
             className={`inline-flex items-center gap-1 h-6 max-w-full px-2 rounded-md border text-[11.5px] font-mono ${cls}`}
         >
             <Icon className="w-3 h-3 shrink-0" />
-            <span className="truncate">{parsed.kind === "domain" ? `@${parsed.value}` : parsed.raw}</span>
+            <span className="truncate">{parsed.kind === "domain" ? `@${parsed.value}` : parsed.kind === "email" ? parsed.value : parsed.raw}</span>
         </span>
     );
 }
