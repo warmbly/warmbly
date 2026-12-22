@@ -100,6 +100,7 @@ export const test = base.extend<{ proof: Proof; signedIn: boolean; seed: Seed; a
   seed: ["rich", { option: true }],
   storageState: async ({ signedIn, account, storageState }, use) => {
     if (!signedIn) return use({ cookies: [], origins: [] });
+    if (process.env.QA_SITE === "1") throw new Error("Marketing site recordings must use signedIn: false.");
     await use(account ? await ensureSession(account) : storageState);
   },
   proof: [
@@ -115,7 +116,12 @@ export const test = base.extend<{ proof: Proof; signedIn: boolean; seed: Seed; a
       const dir = join(RUN_DIR, slug);
       mkdirSync(join(dir, "shots"), { recursive: true });
       await page.addInitScript((css) => {
-        const add = () => document.head.appendChild(Object.assign(document.createElement("style"), { textContent: css }));
+        const add = () => {
+          const style = document.createElement("style");
+          style.nonce = document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]')?.nonce ?? "";
+          style.textContent = css;
+          document.head.appendChild(style);
+        };
         if (document.head) add();
         else document.addEventListener("DOMContentLoaded", add);
       }, HIDE_DEV_CHROME);

@@ -228,14 +228,14 @@ func (r *approveDraftRepo) GetDraft(context.Context, uuid.UUID, uuid.UUID) (*mod
 	return r.stale, nil
 }
 
-func (r *approveDraftRepo) ClaimDraftForApproval(_ context.Context, _, _ uuid.UUID, allowed []uuid.UUID) (*models.AIThreadDraft, error) {
+func (r *approveDraftRepo) ClaimDraftForApproval(_ context.Context, _, _ uuid.UUID, allowed []uuid.UUID, _ *string) (*models.AIThreadDraft, error) {
 	r.allowed = allowed
 	return r.claimed, nil
 }
 
-func (r *approveDraftRepo) RevertApprovedToPending(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+func (r *approveDraftRepo) RecoverFailedApproval(context.Context, uuid.UUID, uuid.UUID) (*models.UniboxThreadRef, error) {
 	r.reverted = true
-	return true, nil
+	return &models.UniboxThreadRef{}, nil
 }
 
 // recordingSender captures the one send it is asked for.

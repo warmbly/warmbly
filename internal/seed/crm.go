@@ -152,11 +152,12 @@ func seedContactActivity(ctx context.Context, pool *pgxpool.Pool, _ *Result) err
 		{contactID(0x01, 1), "deal_created", `{"deal":"Northwind - team-wide rollout"}`},
 		{contactID(0x01, 1), "deal_stage_changed", `{"from":"Qualified","to":"Demo booked"}`},
 	}
-	for _, r := range rows {
+	for i, r := range rows {
 		_, err := pool.Exec(ctx, `
 			INSERT INTO contact_activities (id, contact_id, organization_id, user_id, activity_type, metadata, created_at)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4::activity_type, $5::jsonb, NOW())
-		`, r.contact, OrgAcmeID, UserOwnerID, r.actType, r.metadata)
+			VALUES ($1, $2, $3, $4, $5::activity_type, $6::jsonb, NOW())
+			ON CONFLICT (id) DO NOTHING
+		`, rowID(0x02, i+1), r.contact, OrgAcmeID, UserOwnerID, r.actType, r.metadata)
 		if err != nil {
 			return err
 		}

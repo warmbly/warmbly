@@ -7,6 +7,7 @@
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
 import { isValidCampaignDailyLimit } from "@/lib/api/models/app/campaigns/Campaign";
 import { Label, NumberInput, TextInput } from "@/components/ui/field";
+import OutreachLimits from "../OutreachLimits";
 import SenderSelector from "./SenderSelector";
 import { SettingRow, Toggle } from "./components/CampaignPreferenceBoolBox";
 import { SelectMenu, type SelectOption } from "@/components/ui/select-menu";
@@ -165,6 +166,13 @@ export function DeliverabilitySection({
                         value={newCampaign.stop_on_company_reply ?? false}
                         onChange={(v) => setNewCampaign((bef) => ({ ...bef, stop_on_company_reply: v }))}
                     />
+                }
+            />
+            <OutreachLimits
+                excludeContacted={newCampaign.exclude_contacted ?? false}
+                maxPerCompany={newCampaign.max_per_company ?? 0}
+                onChange={({ maxPerCompany, excludeContacted }) =>
+                    setNewCampaign((bef) => ({ ...bef, max_per_company: maxPerCompany, exclude_contacted: excludeContacted }))
                 }
             />
             <SettingRow

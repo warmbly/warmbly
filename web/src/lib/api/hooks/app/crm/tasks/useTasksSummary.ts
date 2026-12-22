@@ -8,7 +8,7 @@ import tasksSummary from "@/lib/api/client/app/crm/tasks/tasksSummary";
 export const tasksSummaryQuery = (filters: SearchTasks) =>
     queryOptions({
         queryKey: ["crm", "tasks", "summary", filters],
-        queryFn: () => tasksSummary(filters),
+        queryFn: ({ signal }) => tasksSummary(filters, signal),
         staleTime: 30_000,
     });
 

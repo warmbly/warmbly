@@ -15,6 +15,7 @@ import pixelmatch from "pixelmatch";
 import pngjs from "pngjs";
 import { ARTIFACTS, assertLocal, QA_DIR, RUN_DIR } from "../lib/env.ts";
 import type { RunInfo } from "../lib/global-setup.ts";
+import { acquireRecordingLock, releaseRecordingLock } from "../lib/lock.ts";
 import type { Box, FlowMeta, Shot } from "../lib/proof.ts";
 
 const { PNG } = pngjs;
@@ -115,11 +116,12 @@ function image(alt: string, ref: string): string {
 }
 
 function initialSection(run: RunInfo, flows: FlowMeta[], files: Attachments, videos: FlowMeta[]): string {
+  const target = run.site === undefined ? "locally" : run.site ? "on the local marketing site" : "against a local stack with seed data";
   const lines = [
     MARK,
     "## Proof",
     "",
-    `Recorded at \`${short(run.sha)}\` against a local stack with seed data, 1920x1080.`,
+    `Recorded at \`${short(run.sha)}\` ${target}, 1920x1080.`,
     "",
   ];
   for (const flow of flows) {
@@ -259,4 +261,7 @@ function main(): void {
   console.log(`publish: ${firstPublish || flags.has("--replace-body") ? "description updated" : "comment posted"} on ${pr.url}`);
 }
 
+// Keep the run metadata and media together until publication and baseline capture finish.
+await acquireRecordingLock(QA_DIR);
+process.once("exit", releaseRecordingLock);
 main();

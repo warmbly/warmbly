@@ -24,6 +24,7 @@ import {
     InboxIcon,
     MailCheckIcon,
     MailOpenIcon,
+    MegaphoneIcon,
     MoonIcon,
     MoreHorizontalIcon,
     TagIcon,
@@ -69,6 +70,7 @@ function fromName(s: string): string {
 
 interface ConversationItemProps {
   email: UniboxEmail;
+  campaignName?: string;
   /**
    * The scope the row is being listed in. Archive and Trash offer the way
    * back instead of the way out, and Trash has nowhere further to file to.
@@ -99,6 +101,7 @@ interface ConversationItemProps {
 
 export function ConversationItem({
   email,
+  campaignName,
   scope,
   selected = false,
   selecting = false,
@@ -261,12 +264,23 @@ export function ConversationItem({
               />
             </span>
           )}
+          {campaignName && (
+            <span
+              className="inline-flex items-center gap-1 min-w-0 max-w-[54%] px-1.5 rounded bg-sky-50 text-sky-800 text-[10.5px] leading-4"
+              title={`Campaign · ${campaignName}`}
+            >
+              <MegaphoneIcon aria-hidden className="size-3 shrink-0" />
+              <span className="sr-only">Campaign </span>
+              <span className="truncate">{campaignName}</span>
+            </span>
+          )}
           {/* The actions take this corner on hover, so the time steps aside
               there. On touch they sit in the width the row reserved and the
               time keeps its place. */}
           <span
             className={cn(
               "text-[11px] tabular-nums shrink-0 ml-auto",
+              campaignName && "md:min-w-[42px] text-right",
               "md:group-hover:invisible md:group-focus-within:invisible",
               unread ? "text-sky-700 font-medium" : "text-slate-400",
             )}

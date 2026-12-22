@@ -126,6 +126,7 @@ test("the menu shows the agent once it signs in", async ({ page, context, proof 
 });
 
 test("copy the Warmbly server URL and review GraphKit access", async ({ page, proof }) => {
+  test.setTimeout(120_000);
   await page.goto("/app/settings/oauth-apps");
   await expect(page.getByRole("button", { name: "Copy URL" })).toBeVisible();
   await proof.chapter("Connect GraphKit", "Copy your server URL and choose what GraphKit can access");
@@ -192,4 +193,115 @@ test("copy the Warmbly server URL and review GraphKit access", async ({ page, pr
   const mailboxAccess = page.getByRole("dialog", { name: "All 2 permissions" });
   await expect(mailboxAccess.getByText("read_emails", { exact: true })).toBeVisible();
   await expect(mailboxAccess.getByText("write_emails", { exact: true })).toBeVisible();
+  await mailboxAccess.getByRole("button", { name: "Close" }).click();
+
+  params.set("client_id", "wmcid_graphkit_workspace");
+  params.set("scope", "read_emails write_emails read_campaigns write_campaigns read_contacts write_contacts read_unibox write_unibox read_analytics bulk_contacts bulk_campaigns webhooks send_campaigns read_templates write_templates read_crm write_crm read_audit_logs integrations warmup_routing ai_agent ai_research manage_reports import_tools read_store manage_store read_social manage_social read_team");
+  await page.goto(`/oauth/authorize?${params}`);
+  await expect(page.getByRole("heading", { name: "GraphKit Workspace" })).toBeVisible();
+  await expect(page.getByText("Connect both workspaces", { exact: true })).toBeVisible();
+  await expect(page.getByText("Social accounts and conversations", { exact: true })).toBeVisible();
+  const sending = page.getByRole("checkbox", { name: /Send email and launch campaigns/ });
+  await expect(sending).toBeChecked();
+  await proof.chapter("Connect both workspaces", "Keep sending optional while connecting agents, social accounts and mailboxes");
+  await proof.shot("graphkit-workspace", { caption: "Review agent access, costs and the connected workspace" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sending.uncheck();
+  await expect(approve).toBeEnabled();
+  await approve.scrollIntoViewIfNeeded();
+  await expect(approve).toBeInViewport();
+  expect(await page.locator("body").evaluate((body) => body.scrollWidth <= body.clientWidth)).toBe(true);
+  await proof.shot("graphkit-workspace-send-off", { caption: "Connect with email sending and campaign launch switched off" });
+  params.set("warmbly_organization_id", "00000000-0000-0000-0000-000000000001");
+  await page.goto(`/oauth/authorize?${params}`);
+  await expect(page.getByRole("alert").filter({ hasText: /workspace where you started/ })).toBeVisible();
+  await expect(approve).toBeDisabled();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/app/integrations/all");
+  await page.getByText("GraphKit", { exact: true }).first().click();
+  await expect(page).toHaveURL(/\/app\/integrations\/graphkit$/);
+  const card = page.getByRole("region", { name: "GraphKit connection" });
+  await expect(card).toBeVisible();
+  await expect(card.getByText(/Two-way access needs public HTTPS/)).toBeVisible();
+  await proof.shot("graphkit-self-host", { caption: "A private installation explains how to enable two-way access" });
+  await page.getByRole("link", { name: "Social accounts", exact: true }).last().click();
+  await expect(page).toHaveURL(/\/app\/settings\/social$/);
+  await expect(page.getByRole("button", { name: "Link social accounts", exact: true })).toBeEnabled();
+  await card.scrollIntoViewIfNeeded();
+  await proof.shot("graphkit-social-only", { caption: "Connect social accounts separately from agent and mailbox access" });
+
+  // Simulate a private social link whose connecting member lost access.
+  let restored = false;
+  let paired = false;
+  let checkFailed = false;
+  await page.route("**/v1/graphkit/connection", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: {
+      ...await response.json(), social: false, social_only: restored && !paired, social_paused: !restored,
+      can_link_social: paired, can_link_social_only: false,
+      ...(paired ? { workspace_id: "00000000-0000-0000-0000-000000000002", workspace_name: "Example Partner", reason: "other_member" }
+        : { social_workspace_name: "Example Social" }),
+    } });
+  });
+  await page.route("**/v1/social/status", async (route) => {
+    if (checkFailed) {
+      await route.fulfill({ status: 503, json: { code: "service_unavailable", message: "Try again." } });
+      return;
+    }
+    const response = await route.fetch();
+    await route.fulfill({ response, json: {
+      ...await response.json(), available: restored, mode: restored ? "linked" : "none",
+      linked_workspace: restored ? { name: "Example Social" } : null, accounts: 0,
+    } });
+  });
+  await page.goto("/app/integrations/connected");
+  const savedLink = page.getByRole("link").filter({ hasText: "Social access is paused." });
+  await savedLink.getByRole("button", { name: "Manage" }).click();
+  await expect(page).toHaveURL(/\/app\/integrations\/graphkit$/);
+  await expect(card).toContainText("Social access to Example Social is paused.");
+  await page.getByRole("link", { name: "Social accounts", exact: true }).last().click();
+  await expect(page).toHaveURL(/\/app\/settings\/social$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByText("Social accounts are unavailable", { exact: true })).toBeVisible();
+  await expect(card).toContainText("Social access to Example Social is paused.");
+  await expect(page.getByRole("button", { name: "Link social accounts", exact: true })).toHaveCount(0);
+  const retry = page.getByRole("button", { name: "Check access again" });
+  const unlink = card.getByRole("button", { name: "Unlink social accounts" });
+  await expect(unlink).toBeEnabled();
+  await Promise.all([
+    page.waitForResponse("**/v1/graphkit/connection"),
+    page.waitForResponse("**/v1/social/status"),
+    retry.click(),
+  ]);
+  await expect(page.getByText("Social accounts are still unavailable", { exact: true })).toBeVisible();
+  await unlink.scrollIntoViewIfNeeded();
+  expect(await page.locator("body").evaluate((body) => body.scrollWidth <= body.clientWidth)).toBe(true);
+  await proof.shot("graphkit-social-recovery", { caption: "Retry or unlink a paused social connection on a private server (simulated access change)" });
+  await unlink.click();
+  const confirmUnlink = page.getByRole("alertdialog", { name: "Unlink social accounts" });
+  await expect(confirmUnlink).toContainText("Unlink Example Social?");
+  await confirmUnlink.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirmUnlink).toBeHidden();
+  await expect(unlink).toBeEnabled();
+  checkFailed = true;
+  await retry.click();
+  await expect(page.getByText("Couldn’t check access. Try again.", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(retry).toBeEnabled();
+  await proof.shot("graphkit-social-retry", { caption: "A failed refresh leaves the saved connection and retry available (simulated outage)" });
+  checkFailed = false;
+  restored = true;
+  await retry.click();
+  await expect(retry).toBeHidden();
+  await expect(page.getByText("Linked to Example Social", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Unlink social accounts" })).toBeEnabled();
+  paired = true;
+  restored = false;
+  await page.reload();
+  await expect(card).toContainText("Access to Example Partner is paused");
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(page.getByText("Social accounts are still unavailable", { exact: true })).toBeVisible();
+  await expect(unlink).toHaveCount(0);
+  await proof.shot("graphkit-paired-recovery", { caption: "Check a saved two-way connection after the connecting member loses access (simulated role change)" });
 });

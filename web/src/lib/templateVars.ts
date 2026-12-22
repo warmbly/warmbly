@@ -124,12 +124,31 @@ export function cleanFieldName(raw: string): string {
     return raw.replace(/[{}]/g, "").replace(/^\.+/, "").trim();
 }
 
+export function campaignField(key: string): string {
+    if (key === "Company") return "contact.company.name";
+    const field = key.split(".").pop() ?? key;
+    const name = field.charAt(0).toLowerCase() + field.slice(1);
+    return key.startsWith("Sender.") ? "sender." + name : "contact." + name;
+}
+
+export function previewField(key: string): string {
+    if (key.startsWith("contact.custom.")) return key.slice("contact.custom.".length);
+    if (key === "contact.company.name" || key === "contact.company") return "Company";
+    const field = key.split(".").pop() ?? key;
+    const name = field.charAt(0).toUpperCase() + field.slice(1);
+    return key.startsWith("sender.") ? "Sender." + name : name;
+}
+
 // buildToken assembles a merge token for a (possibly space-containing) key, with
 // an optional `| default "…"` fallback. Keys with spaces/dashes still render as
 // {{.Job Title}} — the backend rewrites those to (index . "Job Title") itself.
 export function buildToken(key: string, fallback?: string | null): string {
     const k = cleanFieldName(key);
     if (!k) return "";
+    if (/^(?:contact|sender|campaign|step)\./.test(k)) {
+        const value = fallback?.trim().replace(/[{}|]/g, "") ?? "";
+        return value ? `{{${k}|${value}}}` : `{{${k}}}`;
+    }
     if (fallback && fallback.trim()) {
         // Quotes inside the fallback would break the Go template string literal;
         // fold them to single quotes.
@@ -143,6 +162,8 @@ export function buildToken(key: string, fallback?: string | null): string {
 // editing. Returns null when the string is not a plain field-access token (e.g.
 // a conditional or a token with helpers we do not model as a chip).
 export function parseToken(token: string): { key: string; fallback: string | null } | null {
+    const path = token.match(/^\{\{\s*((?:contact|sender|campaign|step)(?:\.[A-Za-z0-9_]+)+)\s*(?:\|([^{}|]*))?\s*\}\}$/);
+    if (path && !path[2]?.startsWith(" ")) return { key: path[1], fallback: path[2] ?? null };
     const m = token.match(/^\{\{\s*\.([A-Za-z0-9_ -]+(?:\.[A-Za-z0-9_]+)*?)\s*(?:\|\s*default\s+"([^"]*)")?\s*\}\}$/);
     if (!m) return null;
     return { key: m[1].trim(), fallback: m[2] ?? null };
@@ -176,7 +197,7 @@ export function parseFormLinkToken(token: string): string | null {
 // FIELD_TOKEN_RE matches a bare merge-field token (optionally with a default
 // fallback) but NOT control tokens like {{if .X}} / {{end}} / {{eq ...}}, so
 // legacy plain content can be upgraded to chips without disturbing conditionals.
-export const FIELD_TOKEN_RE = /\{\{\s*\.[A-Za-z0-9_ -]+(?:\.[A-Za-z0-9_]+)*?(?:\s*\|\s*default\s+"[^"]*")?\s*\}\}/g;
+export const FIELD_TOKEN_RE = /\{\{\s*(?:contact|sender|campaign|step)(?:\.[A-Za-z0-9_]+)+(?:\|[^{}|\s][^{}|]*)?\s*\}\}|\{\{\s*\.[A-Za-z0-9_ -]+(?:\.[A-Za-z0-9_]+)*?(?:\s*\|\s*default\s+"[^"]*")?\s*\}\}/g;
 
 // upgradeVariableTokens wraps bare merge-field and form-link tokens in the
 // editor HTML with their chip spans (span[data-var] / span[data-form-link]) so

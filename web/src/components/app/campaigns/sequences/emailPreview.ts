@@ -6,7 +6,7 @@
 // The standard merge fields and their sample values live in one catalog
 // (@/lib/templateVars); imported for local use (renderPreview's default context)
 // and re-exported so existing imports keep working.
-import { VARIABLES, SAMPLE, HTML_CHUNK_RE } from "@/lib/templateVars";
+import { VARIABLES, SAMPLE, HTML_CHUNK_RE, previewField } from "@/lib/templateVars";
 export { VARIABLES, SAMPLE };
 
 // Derive plain text from the editor HTML so both alternatives ship populated.
@@ -168,7 +168,21 @@ function renderConditionals(s: string, ctx: PreviewCtx): string {
 }
 
 export function renderPreview(s: string, ctx: PreviewCtx = SAMPLE): string {
-    let out = renderConditionals(s, ctx);
+    // This local fallback shows the first option. The server preview uses the actual draw.
+    let out = s.replace(/\{\{\s*(if\s+|else\s+if\s+)?((?:contact|sender)(?:\.[A-Za-z0-9_]+)+)\s*(?:\|([^{}|]*))?\s*\}\}/g,
+        (raw, prefix: string | undefined, field: string, fallback?: string) => {
+            const key = previewField(field);
+            if (prefix) return "{{" + prefix + "." + key + "}}";
+            if (fallback?.startsWith(" ")) return raw;
+            const name = field === "contact.fullName" ? [ctx.FirstName, ctx.LastName].filter(Boolean).join(" ") : ctx[key];
+            return name || fallback || "";
+        });
+    out = renderConditionals(out, ctx);
+    for (let i = 0; i < 12 && out.includes("{{spin:"); i++) {
+        const next = out.replace(/\{\{spin:(?:\[[0-9]+\])?([^{}|]*)\|[^{}]*\}\}/g, "$1");
+        if (next === out) break;
+        out = next;
+    }
     out = out.replace(
         /\{\{\s*\.([A-Za-z0-9_ .-]+?)\s*(?:\|\s*default\s+"([^"]*)")?\s*\}\}/g,
         (_, k: string, fallback?: string) => ctx[k] || fallback || "",

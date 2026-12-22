@@ -151,6 +151,7 @@ type Service struct {
 
 	// purchased brokers tokens for Google mailboxes bought in the store; nil without the store.
 	purchased PurchasedTokens
+	linked    LinkedTokens
 	// wakers run connects waiting on a tenant's consent once it is verified.
 	wakers []ConsentWaker
 	// consentAttempts and consentPause bound the wait for a fresh consent to reach the token endpoint.
@@ -745,7 +746,7 @@ func (s *Service) brokerReaches(ctx context.Context, g *models.DomainGrant, acco
 	if xerr != nil || d == nil || d.OrganizationID != g.OrganizationID || d.GrantID != g.ID || !covers(g, d.Email) {
 		return false
 	}
-	_, err := s.purchased.GoogleToken(ctx, g.OrganizationID, strings.ToLower(d.Email), []string{gmail.GmailModifyScope, gmail.GmailSettingsBasicScope})
+	_, err := s.brokerToken(ctx, g.OrganizationID, d.GraphKitConnectionID, strings.ToLower(d.Email), []string{gmail.GmailModifyScope, gmail.GmailSettingsBasicScope})
 	return err == nil
 }
 
@@ -841,13 +842,7 @@ func (s *Service) GrantFor(ctx context.Context, orgID uuid.UUID, provider, domai
 }
 
 // Connect proves the grant and returns the mailbox and whether it was updated in place.
-func (s *Service) Connect(ctx context.Context, orgID uuid.UUID, userID string, grantID uuid.UUID, email, name string, skipExisting bool) (*models.Email, bool, *errx.Error) {
-	return s.connect(ctx, orgID, userID, models.NewDelegatedAccount{
-		GrantID: grantID, Email: email, Name: name, SkipExisting: skipExisting,
-	})
-}
-
-func (s *Service) connect(ctx context.Context, orgID uuid.UUID, userID string, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
+func (s *Service) Connect(ctx context.Context, orgID uuid.UUID, userID string, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
 	g, xerr := s.get(ctx, orgID, data.GrantID)
 	if xerr != nil {
 		return nil, false, xerr
@@ -868,7 +863,11 @@ func (s *Service) connect(ctx context.Context, orgID uuid.UUID, userID string, d
 		var addr string
 		var err error
 		if g.Purchased && s.purchased != nil {
-			if xerr := s.provePurchased(ctx, orgID, strings.ToLower(data.Email)); xerr != nil {
+			var connectionID uuid.UUID
+			if data.GraphKit != nil {
+				connectionID = data.GraphKit.ConnectionID
+			}
+			if xerr := s.provePurchased(ctx, orgID, connectionID, strings.ToLower(data.Email)); xerr != nil {
 				return nil, false, xerr
 			}
 			addr = strings.ToLower(data.Email)
@@ -937,7 +936,7 @@ func (s *Service) accessToken(ctx context.Context, accountID uuid.UUID, imap boo
 			if s.purchased == nil {
 				return nil, true, notConfigured("Google Workspace")
 			}
-			ts = s.purchasedGoogleSource(g.OrganizationID, strings.ToLower(d.Email), scopes...)
+			ts = s.purchasedGoogleSource(g.OrganizationID, d.GraphKitConnectionID, strings.ToLower(d.Email), scopes...)
 			break
 		}
 		if !s.googleEnabled() {

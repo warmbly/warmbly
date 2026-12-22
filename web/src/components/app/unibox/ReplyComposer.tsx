@@ -17,8 +17,7 @@
 // active mailbox; the backend keeps the provider thread only for a mailbox
 // that holds it, so a switched reply threads on its headers alone.
 //
-// ⌘+Enter sends instantly. Each schedule preset calls /unibox/reply
-// with send_mode="scheduled" plus the concrete scheduled_at.
+// With recovered history, the send shortcut focuses the explicit send action.
 
 import React from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -42,6 +41,8 @@ import TemplatePickerContent from "./TemplatePicker";
 import InsertBookingLink from "./InsertBookingLink";
 import ContactRecipientField from "./compose/ContactRecipientField";
 import ForwardedMessage from "./ForwardedMessage";
+import QuotedMessage from "./QuotedMessage";
+import useCurrentOrganization from "@/lib/api/hooks/app/organizations/useCurrentOrganization";
 import MailboxPicker from "./compose/MailboxPicker";
 import useComposeCandidates from "@/lib/api/hooks/app/unibox/useComposeCandidates";
 import usePauseFollowUps, { type FollowUpTargets } from "@/lib/api/hooks/app/campaigns/usePauseFollowUps";
@@ -51,6 +52,7 @@ import useUniboxOverview from "@/lib/api/hooks/app/unibox/useUniboxOverview";
 import { resolveSendAt, useOutboxStore } from "@/hooks/useOutboxStore";
 import { useUserProfile } from "@/hooks/context/user";
 import { useAppStore } from "@/stores";
+import { useFitTextarea } from "@/hooks/useFitTextarea";
 import useDraftReply from "@/lib/api/hooks/app/unibox/useDraftReply";
 import AIDraftBar, { useAIDraft } from "@/components/app/ai/AIDraftBar";
 import TextareaAIEdit from "@/components/app/ai/TextareaAIEdit";
@@ -88,6 +90,9 @@ import {
 } from "@/lib/unibox/replyDraft";
 
 import { useReplyDraft } from "@/lib/unibox/useReplyDraft";
+import { mailboxAddresses, replyRecipients } from "@/lib/unibox/replyRecipients";
+import { summarizeAddresses } from "@/lib/unibox/messageDetails";
+import useUniboxEmail, { useReplyHistory } from "@/lib/api/hooks/app/unibox/useUniboxEmail";
 import { answerAddress, replyInboxSender } from "@/lib/unibox/replyInbox";
 import { errorMessage } from "@/lib/errors/message";
 import { shortcutLabel } from "@/components/ui/shortcut-tooltip";
@@ -99,6 +104,8 @@ interface ReplyComposerProps {
     replyTo: UniboxEmail;
     mode: ReplyMode;
     seed?: ReplySeed;
+    /** Put the cursor in the body on open, as a mail client does when you ask to reply. */
+    autoFocus?: boolean;
     onClose: () => void;
 }
 
@@ -166,30 +173,30 @@ function looksLikeEmail(s: string): boolean {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
 }
 
-// Derive composer defaults from the message the user explicitly chose
-// to reply to (or forward). Reply takes the message's "from" as the
-// new "to". Forward leaves "to" empty so the user picks the new
-// recipient.
-function deriveDefaults(replyTo: UniboxEmail, mode: ReplyMode) {
+// The subject a reply or forward starts with, prefixed once like mail clients do.
+function replySubject(replyTo: UniboxEmail, mode: ReplyMode): string {
     const subjectBase = replyTo.subject?.trim() || "";
-    let subject: string;
     if (mode === "forward") {
-        subject = /^fwd:/i.test(subjectBase) ? subjectBase : `Fwd: ${subjectBase || "(no subject)"}`;
-    } else {
-        subject = /^re:/i.test(subjectBase) ? subjectBase : `Re: ${subjectBase || "(no subject)"}`;
+        return /^fwd?:/i.test(subjectBase) ? subjectBase : `Fwd: ${subjectBase || "(no subject)"}`;
     }
-    const fromAddr = replyTo.from ? bareEmail(replyTo.from) : "";
-    const to = mode === "reply" && fromAddr ? [fromAddr] : [];
-    return { to, subject };
+    return /^re:/i.test(subjectBase) ? subjectBase : `Re: ${subjectBase || "(no subject)"}`;
 }
 
-export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyComposerProps) {
+export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClose }: ReplyComposerProps) {
     const accounts = useAppStore((s) => s.emails);
     const { user } = useUserProfile();
     const orgId = useAppStore((s) => s.currentOrganization?.id);
+    const orgTimezone = useCurrentOrganization().data?.timezone;
     const addOutbox = useOutboxStore((s) => s.add);
 
-    const initial = React.useMemo(() => deriveDefaults(replyTo, mode), [replyTo, mode]);
+    const isReply = mode !== "forward";
+    const initialSubject = replySubject(replyTo, mode);
+    // Addressed from the full envelope (Reply-To, Cc), which is usually cached
+    // because the thread opened the message; until it loads, From stands in.
+    const ownAddresses = React.useMemo(() => mailboxAddresses(accounts), [accounts]);
+    const replyDetail = useUniboxEmail(replyTo.id, isReply);
+    const addressed = replyRecipients(replyTo, replyDetail.data, mode, ownAddresses);
+    const addressedKey = JSON.stringify(addressed);
 
     const draftKey = orgId ? replyDraftKey(user.id, orgId, threadId, replyTo.id, mode) : null;
     // A cancelled undo-send seed wins over a stored draft.
@@ -200,19 +207,51 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
     const bodyState = useComposerBody(restored?.body ?? "", restored?.body_html);
     const { body, setBody, html } = bodyState;
     const setBodyValue = bodyState.setValue;
-    const [subject, setSubject] = React.useState(restored?.subject ?? initial.subject);
-    const [to, setTo] = React.useState<string[]>(
-        restored?.to ?? initial.to,
-    );
-    const [cc, setCc] = React.useState<string[]>(restored?.cc ?? []);
+    const [subject, setSubject] = React.useState(restored?.subject ?? initialSubject);
+    // A draft saved before the envelope loaded holds only a guess, so it is addressed afresh.
+    const kept = restored?.recipients_unresolved ? null : restored;
+    const [to, setTo] = React.useState<string[]>(kept?.to ?? addressed.to);
+    const [cc, setCc] = React.useState<string[]>(kept?.cc ?? addressed.cc);
     const [bcc, setBcc] = React.useState<string[]>(restored?.bcc ?? []);
-    const [showCc, setShowCc] = React.useState((restored?.cc.length ?? 0) > 0);
+    const [showCc, setShowCc] = React.useState((kept?.cc ?? addressed.cc).length > 0);
+    // Recipients follow the envelope as it loads until the sender changes them; a restored draft keeps its own unless they were saved as a guess.
+    const autoAddressed = React.useRef<string | null>(kept ? null : addressedKey);
+    const recipientsNow = React.useRef({ to, cc });
+    recipientsNow.current = { to, cc };
+    React.useEffect(() => {
+        const last = autoAddressed.current;
+        if (last === null || last === addressedKey) return;
+        const prev = JSON.parse(last) as { to: string[]; cc: string[] };
+        if (JSON.stringify(recipientsNow.current) !== JSON.stringify({ to: prev.to, cc: prev.cc })) {
+            autoAddressed.current = null;
+            return;
+        }
+        const next = JSON.parse(addressedKey) as { to: string[]; cc: string[] };
+        autoAddressed.current = addressedKey;
+        setTo(next.to);
+        setCc(next.cc);
+        if (next.cc.length > 0) setShowCc(true);
+    }, [addressedKey]);
     const [showBcc, setShowBcc] = React.useState((restored?.bcc.length ?? 0) > 0);
+    // A reply quotes the message it answers, like every mail client, unless switched off.
+    const [quoteOn, setQuoteOn] = React.useState(!restored?.quote_off);
+    const [savedParents, setSavedParents] = React.useState(restored?.quote_history_ids);
+    const wantHistory = isReply && quoteOn && !replyDetail.data?.body_truncated &&
+        (!!savedParents?.length || !!replyTo.reply_parent_id || !!replyDetail.data?.in_reply_to?.some((id) => id.trim()));
+    const historyDetail = useReplyHistory(replyTo.id, wantHistory);
+    const loadingHistory = wantHistory && (historyDetail.isPending || historyDetail.isFetching);
+    const available = wantHistory && !historyDetail.isError ? historyDetail.data : undefined;
+    const parentIds = available?.messages.map((m) => m.id) ?? [];
+    // Undo must not change the quoted chain, even if more mail has since synced.
+    const historyChanged = isReply && quoteOn && !loadingHistory && !!savedParents?.length &&
+        (savedParents.length !== parentIds.length || savedParents.some((id, i) => parentIds[i] !== id));
+    const history = historyChanged || savedParents?.length === 0 ? undefined : available;
+    const withHistory = !!history?.messages.length;
     // The mailbox holding the message is the default sender, unless it is a
     // shared reply inbox: then the mailbox that emailed them answers, so they
     // keep hearing from one address. Picking another is a per-draft override.
     const threadAccountId = replyTo.account_id ?? "";
-    const answersMailboxId = mode === "reply" ? replyTo.answers_mailbox_id : undefined;
+    const answersMailboxId = isReply ? replyTo.answers_mailbox_id : undefined;
     const defaultAccountId = React.useMemo(
         () => replyInboxSender(accounts, threadAccountId, answersMailboxId) ?? threadAccountId,
         [accounts, threadAccountId, answersMailboxId],
@@ -229,6 +268,11 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
     const [chosenSender, chooseSender] = React.useState<string | null>(() => resolveSender(restored?.email_account_id));
     const accountId = chosenSender ?? defaultAccountId;
     const [isSending, setIsSending] = React.useState(false);
+    const sending = React.useRef(false);
+    const sendButton = React.useRef<HTMLButtonElement>(null);
+    // Recipients still equal to a guess made without the envelope stay marked, so a restored draft re-addresses them.
+    const guessedRecipients =
+        isReply && autoAddressed.current !== null && !replyDetail.data && JSON.stringify({ to, cc }) === addressedKey;
     // body_html only when there is HTML, so a plain or empty draft serializes as it always has.
     const draftValue: ReplySeed = {
         to,
@@ -238,9 +282,14 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
         body,
         ...(html ? { body_html: html } : {}),
         email_account_id: accountId,
+        ...(quoteOn ? { quote_history_ids: savedParents } : { quote_off: true as const }),
+        ...(guessedRecipients ? { recipients_unresolved: true as const } : {}),
     };
+    // The quote choice alone is not a draft: removing it from an empty reply saves nothing.
     const draft = useReplyDraft(draftKey, draftValue, {
-        to: initial.to, cc: [], bcc: [], subject: initial.subject, body: "", email_account_id: defaultAccountId,
+        to: addressed.to, cc: addressed.cc, bcc: [], subject: initialSubject, body: "", email_account_id: defaultAccountId,
+        ...(quoteOn ? { quote_history_ids: savedParents } : { quote_off: true as const }),
+        ...(guessedRecipients ? { recipients_unresolved: true as const } : {}),
     });
     const closeKeepingDraft = () => {
         if (!draft.flush()) {
@@ -259,6 +308,15 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
     // the draft bar (Keep / Adjust / Retry / Discard); the human sends.
     const draftReplyMut = useDraftReply();
     const bodyRef = React.useRef<HTMLTextAreaElement>(null);
+    const bodyBoxRef = React.useRef<HTMLDivElement>(null);
+    // Typing straight after Reply goes into the reply, never to the reader's shortcuts.
+    React.useEffect(() => {
+        if (!autoFocus) return;
+        const field = bodyRef.current ?? bodyBoxRef.current?.querySelector<HTMLElement>("textarea, [contenteditable='true']");
+        field?.focus({ preventScroll: true });
+        // Also when Reply is pressed on a draft that was restored without focus.
+    }, [autoFocus]);
+    useFitTextarea(bodyRef, html === null ? body : undefined);
     const generateDraft = React.useCallback(
         (instruction?: string) =>
             draftReplyMut.mutateAsync({
@@ -290,6 +348,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
     React.useEffect(() => {
         if (!seed) return;
         resumeDraft();
+        autoAddressed.current = null;
         setSubject(seed.subject);
         setTo(seed.to);
         setCc(seed.cc);
@@ -298,6 +357,8 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
         setShowBcc(seed.bcc.length > 0);
         setBodyValue(restoreBody(seed.body, seed.body_html));
         chooseSender(resolveSender(seed.email_account_id));
+        setQuoteOn(!seed.quote_off);
+        setSavedParents(seed.quote_history_ids);
     }, [seed, resumeDraft, resolveSender, setBodyValue]);
 
     // The full Inbox record (signature_html, signature_plain, etc) of the
@@ -328,9 +389,10 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
 
     // Holds the recipient's follow-ups once a reply is accepted; a forward goes to someone else.
     // The thread's lead stands in only for the person who wrote the message being answered.
-    const answeringSender = !!primary && primary.toLowerCase() === bareEmail(replyTo.from ?? "").toLowerCase();
+    const answered = [replyTo.from ?? "", ...(replyDetail.data?.ReplyTo ?? [])].map((a) => bareEmail(a).toLowerCase());
+    const answeringSender = !!primary && answered.includes(primary.toLowerCase());
     const followUps = usePauseFollowUps(
-        mode === "reply" && primary ? primary : undefined,
+        isReply && primary ? primary : undefined,
         answeringSender ? { threadId } : undefined,
     );
     const [followUpPause, setFollowUpPause] = React.useState<FollowUpPause | null>(null);
@@ -368,8 +430,17 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
     // A forward's note is optional: the forwarded message is the content.
     const hasBody = React.useMemo(() => bodyHasContent(bodyState.value), [bodyState.value]);
     const hasContent = hasBody || mode === "forward";
+    // Recipients come from the full envelope (Reply-To, Cc), restored drafts included.
+    const awaitingEnvelope = isReply && replyDetail.isPending;
+    // A failed load leaves From-based guesses; they send only once the sender retries or edits them.
+    const envelopeFailed =
+        isReply && replyDetail.isError && autoAddressed.current !== null && JSON.stringify({ to, cc }) === addressedKey;
     const canSend =
         hasContent &&
+        !awaitingEnvelope &&
+        !loadingHistory &&
+        !historyChanged &&
+        !envelopeFailed &&
         !htmlTooLong &&
         to.length > 0 &&
         to.every(looksLikeEmail) &&
@@ -378,7 +449,25 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
         !isSending;
 
     const send = async (scheduledAt?: Date) => {
-        if (!canSend && !isSending) {
+        // One reply at a time: the fields stay editable, but another submission waits for this one.
+        if (sending.current) return;
+        if (!canSend) {
+            if (awaitingEnvelope) {
+                toast.error("Still loading who the message went to");
+                return;
+            }
+            if (loadingHistory) {
+                toast.error("Still loading the quoted history");
+                return;
+            }
+            if (historyChanged) {
+                toast.error("Choose which messages to quote before sending");
+                return;
+            }
+            if (envelopeFailed) {
+                toast.error("Couldn't load who the message went to. Retry, or check the recipients");
+                return;
+            }
             if (!hasContent) {
                 toast.error("Body is empty");
                 return;
@@ -406,13 +495,15 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
         }
 
         const submittedDraft = draftValue;
+        const quoteMessage = isReply && quoteOn && !replyDetail.data?.body_truncated;
         const parts = outgoingParts(bodyState.value);
-        const pauseWith = mode === "reply" ? followUpPause : null;
+        const pauseWith = isReply ? followUpPause : null;
         const pauseTargets = {
             ...followUps.targets,
             campaigns: tickedCampaigns(followUps.targets.campaigns, followUpSkip),
         };
         draft.flush();
+        sending.current = true;
         setIsSending(true);
         const sentSubject = subject.trim() || (mode === "forward" ? "Fwd:" : "Re:");
         try {
@@ -423,8 +514,11 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                 bcc: bcc.length ? bcc : undefined,
                 subject: sentSubject,
                 ...parts,
-                thread_id: mode === "reply" ? threadId : undefined,
+                thread_id: isReply ? threadId : undefined,
+                in_reply_to: isReply && replyTo.message_id ? [replyTo.message_id] : undefined,
                 forward_message_id: mode === "forward" ? replyTo.id : undefined,
+                quote_message_id: quoteMessage ? replyTo.id : undefined,
+                quote_history_ids: withHistory ? parentIds : undefined,
                 ...(scheduledAt
                     ? {
                           send_mode: "scheduled" as const,
@@ -447,13 +541,13 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                         threadId,
                         messageId: replyTo.id,
                         mode,
-                        to,
-                        cc,
-                        bcc,
-                        subject: sentSubject,
-                        body: html === null ? parts.body_plain : body,
-                        ...(html !== null ? { bodyHtml: html } : {}),
-                        emailAccountId: accountId,
+                        draftKey,
+                        draft: {
+                            ...submittedDraft,
+                            subject: sentSubject,
+                            body: html === null ? parts.body_plain : body,
+                            ...(quoteMessage ? { quote_history_ids: withHistory ? parentIds : [] } : isReply ? { quote_off: true as const } : {}),
+                        },
                     },
                 });
             } else {
@@ -478,11 +572,20 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
         } catch (err) {
             toast.error(errorMessage(err, mode === "forward" ? "Failed to forward" : "Failed to send reply"));
         } finally {
+            sending.current = false;
             setIsSending(false);
         }
     };
 
     const handleInstant = () => send();
+    const sendShortcut = () => {
+        if (canSend && withHistory) {
+            sendButton.current?.focus();
+            toast("Press Enter to send with quoted history to all recipients.");
+        } else if (canSend || awaitingEnvelope || loadingHistory || historyChanged || envelopeFailed) {
+            void handleInstant();
+        }
+    };
     const handleSchedule = (d: Date) => {
         if (!Number.isFinite(d.getTime()) || d.getTime() <= Date.now() + 5_000) {
             toast.error("Pick a future time (a few seconds out, please)");
@@ -562,12 +665,12 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="border-t border-slate-200 bg-white shrink-0 flex flex-col shadow-[0_-6px_24px_-12px_rgba(15,23,42,0.10)]"
+            className="border-t border-slate-200 bg-white min-h-0 overflow-y-auto flex flex-col shadow-[0_-6px_24px_-12px_rgba(15,23,42,0.10)]"
         >
             {/* Target strip: one quiet line naming what this composer is
                 doing (same visual language as the compose window's header),
                 plus the close handle. */}
-            <div className="h-8 pl-4 pr-1.5 flex items-center gap-2 bg-slate-50 border-b border-slate-200 select-none">
+            <div className="sticky top-0 z-10 shrink-0 h-8 pl-4 pr-1.5 flex items-center gap-2 bg-slate-50 border-b border-slate-200 select-none">
                 <CornerUpLeftIcon
                     className={cn(
                         "w-3.5 h-3.5 shrink-0",
@@ -580,9 +683,9 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                     title={replyToAddr ? `${replyToName} <${replyToAddr}>` : replyToName}
                 >
                     <span className="font-semibold text-slate-800">
-                        {mode === "forward" ? "Forward" : "Reply"}
+                        {mode === "forward" ? "Forward" : mode === "reply_all" ? "Reply all" : "Reply"}
                     </span>{" "}
-                    {mode === "forward" ? "message from" : "to"} {replyToName}
+                    {mode === "forward" ? `message from ${replyToName}` : `to ${summarizeAddresses(to) || replyToName}`}
                     <span className="text-slate-400"> · {replyTargetSubject}</span>
                 </span>
                 {draft.saved && (
@@ -691,6 +794,33 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                     )}
                 </HeaderRow>
                 <AnimatePresence initial={false}>
+                    {envelopeFailed && (
+                        <motion.div
+                            key="envelope"
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: "auto", opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            className="overflow-hidden"
+                        >
+                            <div
+                                role="status"
+                                className="px-4 py-1.5 flex items-start gap-1.5 border-b border-amber-100 bg-amber-50/60 text-[11px] text-amber-800"
+                            >
+                                <InfoIcon className="w-3 h-3 mt-px shrink-0 text-amber-600" />
+                                <span className="min-w-0 flex-1 leading-snug">
+                                    Couldn't load who the message went to, so Reply-To and Cc may be missing. Retry, or edit the recipients to send as they are.
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => void replyDetail.refetch()}
+                                    className="shrink-0 font-medium text-amber-900 underline underline-offset-2 hover:text-amber-950"
+                                >
+                                    Retry
+                                </button>
+                            </div>
+                        </motion.div>
+                    )}
                     {senderProblem && (
                         <motion.div
                             key="inactive"
@@ -709,7 +839,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                             </div>
                         </motion.div>
                     )}
-                    {!senderProblem && switchedMailbox && mode === "reply" && (
+                    {!senderProblem && switchedMailbox && isReply && (
                         <motion.div
                             key="switched"
                             initial={{ height: 0, opacity: 0 }}
@@ -735,7 +865,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                             </div>
                         </motion.div>
                     )}
-                    {!senderProblem && answeringFromSender && mode === "reply" && (
+                    {!senderProblem && answeringFromSender && isReply && (
                         <motion.div
                             key="reply-inbox"
                             initial={{ height: 0, opacity: 0 }}
@@ -779,20 +909,19 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
             {/* Body. AI drafting overlays it instead of pushing layout: a
                 light sheen sweeps the textarea while generating and the
                 status/review card floats over the bottom edge. */}
-            <div className="relative">
+            <div ref={bodyBoxRef} className="relative flex min-h-[120px] flex-col">
             {html !== null ? (
                 <HtmlBody
                     id="reply-body"
                     state={bodyState}
-                    onSend={() => {
-                        if (canSend) handleInstant();
-                    }}
+                    onSend={sendShortcut}
                     onEscape={closeKeepingDraft}
-                    className="max-h-[28rem] px-4 py-2.5"
+                    className="px-4 py-2.5"
                 />
             ) : (
             <textarea
                 ref={bodyRef}
+                aria-label={mode === "forward" ? "Forwarding note" : "Reply"}
                 value={body}
                 onChange={(e) => setBody(e.target.value.slice(0, MAX_BODY_LEN))}
                 placeholder={
@@ -803,14 +932,14 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                 onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                         e.preventDefault();
-                        if (canSend) handleInstant();
+                        sendShortcut();
                     } else if (e.key === "Escape") {
                         e.preventDefault();
                         e.stopPropagation();
                         closeKeepingDraft();
                     }
                 }}
-                className="w-full min-h-[120px] max-h-72 px-4 py-3 text-[13px] text-slate-800 placeholder:text-slate-400 bg-transparent resize-y focus:outline-none"
+                className="w-full min-h-[120px] field-sizing-content px-4 py-3 text-[13px] text-slate-800 placeholder:text-slate-400 bg-transparent resize-none focus:outline-none"
             />
             )}
             {aiDraft.phase === "busy" && (
@@ -844,7 +973,8 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                 textareaRef={bodyRef}
                 value={body}
                 onChange={(next) => setBody(next.slice(0, MAX_BODY_LEN))}
-                onDraftReply={() => aiDraft.start()}
+                onDraftReply={aiDraft.phase === "idle" ? () => aiDraft.start() : undefined}
+                draftOnEmpty={isReply && user.draft_on_empty_reply}
                 contextHint={`It is a ${mode === "forward" ? "forward note" : "reply"} with the subject "${subject}".`}
                 maxLen={MAX_BODY_LEN}
             />
@@ -855,7 +985,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                 always knows what will (or will not) appear at the
                 bottom of their reply on send. */}
             {signatureState.kind === "on" && (
-                <div className="mx-4 mb-2 rounded-md border border-emerald-200/60 bg-emerald-50/40 overflow-hidden">
+                <div className="shrink-0 mx-4 mb-2 rounded-md border border-emerald-200/60 bg-emerald-50/40 overflow-hidden">
                     <div className="px-3 py-1.5 flex items-center gap-1.5 border-b border-emerald-200/40 bg-emerald-50/60">
                         <PenLineIcon className="w-3 h-3 text-emerald-700" />
                         <span className="text-[10px] uppercase tracking-[0.14em] text-emerald-800 font-semibold">
@@ -869,13 +999,13 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                             from {mailbox?.email ?? "this mailbox"}
                         </span>
                     </div>
-                    <pre className="px-3 py-2 m-0 font-sans text-[11.5px] text-slate-700 whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto md:max-h-none">
+                    <pre className="px-3 py-2 m-0 font-sans text-[11.5px] text-slate-700 whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto">
                         {signatureState.preview}
                     </pre>
                 </div>
             )}
             {signatureState.kind === "off" && (
-                <div className="mx-4 mb-2 px-3 py-2 rounded-md border border-amber-200/60 bg-amber-50/50 flex items-start gap-2 text-[11.5px] text-amber-900">
+                <div className="shrink-0 mx-4 mb-2 px-3 py-2 rounded-md border border-amber-200/60 bg-amber-50/50 flex items-start gap-2 text-[11.5px] text-amber-900">
                     <InfoIcon className="w-3 h-3 mt-0.5 shrink-0 text-amber-700" />
                     <span className="leading-snug">
                         A signature is saved for this mailbox but signature
@@ -886,7 +1016,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                 </div>
             )}
             {signatureState.kind === "none" && (
-                <div className="mx-4 mb-2 px-3 py-1.5 rounded-md border border-dashed border-slate-200 text-[11px] text-slate-400 flex items-center gap-1.5">
+                <div className="shrink-0 mx-4 mb-2 px-3 py-1.5 rounded-md border border-dashed border-slate-200 text-[11px] text-slate-400 flex items-center gap-1.5">
                     <PenLineIcon className="w-3 h-3" />
                     No signature on this mailbox. Type one inline or set
                     one in mailbox settings.
@@ -894,24 +1024,59 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
             )}
 
             {mode === "forward" && <ForwardedMessage email={replyTo} />}
+            {isReply && (
+                <QuotedMessage
+                    email={replyTo}
+                    detail={replyDetail}
+                    history={history}
+                    loadingHistory={loadingHistory}
+                    historyUnavailable={wantHistory && !loadingHistory && !available}
+                    retryHistory={() => void historyDetail.refetch()}
+                    included={quoteOn}
+                    onIncludedChange={(included) => {
+                        setQuoteOn(included);
+                        setSavedParents(undefined);
+                    }}
+                    timeZone={mailbox?.timezone || orgTimezone || "UTC"}
+                />
+            )}
+            {quoteOn && !loadingHistory && (historyChanged || parentIds.length > 0) && (
+                <div className="shrink-0 mx-4 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+                    {historyChanged && (
+                        <span role="alert" className="text-amber-800">The saved history has changed. Choose what to quote.</span>
+                    )}
+                    {(withHistory || historyChanged) && (
+                        <button type="button" onClick={() => setSavedParents([])} className="min-h-7 text-sky-700 hover:underline">
+                            Quote only this message
+                        </button>
+                    )}
+                    {!withHistory && parentIds.length > 0 && (
+                        <button type="button" onClick={() => setSavedParents(parentIds)} className="min-h-7 text-sky-700 hover:underline">
+                            Include {parentIds.length} earlier {parentIds.length === 1 ? "message" : "messages"}
+                        </button>
+                    )}
+                </div>
+            )}
 
             {/* Action bar. flex-wrap so the Send + Schedule + Template
                 + Discard chain doesn't overflow on a 360px-wide phone;
                 the counter (ml-auto) keeps the right edge whether it
                 wraps to a second line or stays on the first. */}
-            <div className="px-3 py-2 border-t border-slate-200/60 flex flex-wrap items-center gap-1.5">
+            <div className="sticky bottom-0 z-10 shrink-0 bg-white px-3 py-2 border-t border-slate-200/60 flex flex-wrap items-center gap-1.5">
                 <button
+                    ref={sendButton}
                     type="button"
                     onClick={handleInstant}
                     disabled={!canSend}
+                    title={awaitingEnvelope ? "Loading who the message went to" : loadingHistory ? "Loading the quoted history" : historyChanged ? "Choose what to quote" : envelopeFailed ? "Couldn't load who the message went to" : undefined}
                     className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                    {isSending ? (
+                    {isSending || awaitingEnvelope || loadingHistory ? (
                         <Loader2Icon className="w-3 h-3 animate-spin" />
                     ) : (
                         <SendIcon className="w-3 h-3" />
                     )}
-                    {isSending ? "Sending" : "Send"}
+                    {isSending ? "Sending" : withHistory ? "Send with history" : "Send"}
                 </button>
 
                 {/* Schedule picker. Direct button trigger (no Tooltip
@@ -934,7 +1099,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                             className="h-7 px-2 rounded-md border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-900 text-[12px] inline-flex items-center gap-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             <ClockIcon className="w-3 h-3" />
-                            Schedule
+                            {withHistory ? "Schedule with history" : "Schedule"}
                             <ChevronDownIcon className="w-3 h-3 text-slate-400" />
                         </button>
                     </PopoverMenuTrigger>
@@ -961,7 +1126,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                                             className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1 transition-colors disabled:opacity-50"
                                         >
                                             <CheckIcon className="w-3 h-3" />
-                                            Schedule
+                                            {withHistory ? "Schedule with history" : "Schedule"}
                                         </button>
                                         <button
                                             type="button"
@@ -980,7 +1145,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                                     exit={{ opacity: 0 }}
                                     transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
                                 >
-                                    <PopoverMenuLabel>Send at</PopoverMenuLabel>
+                                    <PopoverMenuLabel>{withHistory ? "Send with history at" : "Send at"}</PopoverMenuLabel>
                                     {SCHEDULE_PRESETS.map((p) => (
                                         <PopoverMenuItem
                                             key={p.label}
@@ -1002,7 +1167,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, onClose }: ReplyC
                     </PopoverMenuContent>
                 </PopoverMenu>
 
-                {mode === "reply" && followUps.targets.campaigns.length > 0 && (
+                {isReply && followUps.targets.campaigns.length > 0 && (
                     <PauseFollowUpsMenu
                         campaigns={followUps.targets.campaigns.map((c) => ({ id: c.campaign_id, name: c.campaign_name }))}
                         skipped={followUpSkip}

@@ -1,6 +1,7 @@
 // Settings > Social accounts: the workspace's LinkedIn, Instagram, WhatsApp, Telegram and Facebook accounts, their usage
 // today and billing, connecting one (?connect=<channel> opens the dialog), and the GraphKit link.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import { Link } from "@tanstack/react-router";
 import { CheckIcon, MoreHorizontalIcon, PauseIcon, PlayIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon, SearchIcon, SettingsIcon, Trash2Icon, XIcon } from "lucide-react";
@@ -14,11 +15,13 @@ import ChannelMark from "@/components/app/social/ChannelMark";
 import ConnectDialog from "@/components/app/social/ConnectDialog";
 import GraphKitLinkCard from "@/components/app/social/GraphKitLinkCard";
 import { Avatar, BillingLine, LicenceChips, Meter, StatusPill, TIER_LABEL, limitKeys, usageFor } from "@/components/app/social/parts";
-import useAccountActions, { canPause, canResume, needsReconnect } from "@/components/app/social/useAccountActions";
+import useAccountActions, { canPause, canResume, invitesPaused, needsReconnect } from "@/components/app/social/useAccountActions";
 import { usePermission } from "@/hooks/usePermission";
 import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
 import { useSearchParams } from "@/hooks/useSearchParams";
-import { useCompleteSocialLink, useSocialAccountAction, useSocialAccounts, useSocialChannels, useSocialStatus } from "@/lib/api/hooks/app/social/useSocial";
+import { useAppStore } from "@/stores";
+import { useGraphKitConnectionStatus } from "@/lib/api/hooks/app/social/useGraphKitConnection";
+import { SOCIAL_KEY, socialStatusQuery, useCompleteSocialLink, useSocialAccountAction, useSocialAccounts, useSocialChannels, useSocialStatus } from "@/lib/api/hooks/app/social/useSocial";
 import type { ChannelSpec, SocialAccount, SocialChannel, SocialStatus } from "@/lib/api/models/app/social/Social";
 import { fmtMonthly } from "@/lib/buy/money";
 import { CHANNELS, channelLabel, channelList, isChannel, orderedCatalog, rowActions } from "@/lib/social/channels";
@@ -28,15 +31,17 @@ import { Section, SectionShell } from "../_components/SectionShell";
 
 export default function SocialAccountsPage() {
     const canManage = usePermission("MANAGE_EMAILS");
+    const workspace = useAppStore((s) => s.currentOrganization?.id);
     if (!canManage) return <NoAccess feature="Social accounts" permissionLabel="Manage mailboxes" />;
-    return <SocialAccounts />;
+    return <SocialAccounts key={workspace} />;
 }
 
 function priceLine(s: SocialStatus | undefined): string {
     if (!s) return "Accounts on LinkedIn, Instagram, WhatsApp, Telegram and Facebook that run beside your mailboxes.";
     if (s.mode === "linked") return `Linked to ${s.linked_workspace?.name ?? "GraphKit"}, which bills for the accounts.`;
     if (s.metered === false) return "Accounts are not charged on this instance.";
-    return `${fmtMonthly(s.price.monthly_micros)} per account on any channel · ${TIER_LABEL[s.price.tier] ?? s.price.tier} pricing`;
+    if (s.price.included_accounts) return `Business includes one social account. Each additional account costs ${fmtMonthly(s.price.monthly_micros)}.`;
+    return `${fmtMonthly(s.price.monthly_micros)} per account on any channel · ${TIER_LABEL[s.price.tier] ?? s.price.tier} pricing.`;
 }
 
 function SocialAccounts() {
@@ -49,7 +54,9 @@ function SocialAccounts() {
     const { writable } = useWorkspaceWritable();
     const [params, setParams] = useSearchParams();
 
-    const [connect, setConnect] = useState<{ open: boolean; reconnect: SocialAccount | null; channel: SocialChannel | null }>({ open: false, reconnect: null, channel: null });
+    const [connect, setConnect] = useState<{ open: boolean; hidden?: boolean; reconnect: SocialAccount | null; channel: SocialChannel | null }>({
+        open: false, reconnect: null, channel: null,
+    });
     const [drawer, setDrawer] = useState<{ id: string; tab: DrawerTab } | null>(null);
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [filter, setFilter] = useState<SocialChannel | "all">("all");
@@ -64,16 +71,21 @@ function SocialAccounts() {
             { replace: true },
         );
 
-    // GraphKit's consent page returns here with ?link_session=…; complete it once, then drop the parameter.
+    // The social-only code travels in the fragment so it stays out of access logs.
     const linkSession = params.get("link_session");
     const handledLink = useRef<string | null>(null);
     useEffect(() => {
-        if (!linkSession || handledLink.current === linkSession) return;
-        handledLink.current = linkSession;
-        complete.mutate(linkSession, {
+        const fragment = new URLSearchParams(window.location.hash.slice(1));
+        const code = fragment.get("graphkit_code");
+        const challenge = fragment.get("challenge");
+        const token = code && challenge ? challenge : linkSession;
+        if (!token || handledLink.current === token) return;
+        handledLink.current = token;
+        if (code) setParams((prev) => prev, { replace: true });
+        complete.mutate(code && challenge ? { code, challenge } : token, {
             onSuccess: (s) => toast.success(s.mode === "linked" ? `Linked to ${s.linked_workspace?.name ?? "your GraphKit workspace"}.` : "GraphKit did not finish linking."),
             onError: (e) => toast.error(socialErrorMessage(e)),
-            onSettled: () => dropParam("link_session"),
+            onSettled: () => { if (linkSession) dropParam("link_session"); },
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [linkSession, complete]);
@@ -83,7 +95,7 @@ function SocialAccounts() {
     const addBlocked = !s
         ? undefined
         : !s.available
-          ? "Social accounts are not available on this instance."
+          ? "Connect GraphKit to add a social account."
           : !writable
             ? "This workspace is read-only right now."
             : canAdd
@@ -92,13 +104,14 @@ function SocialAccounts() {
                 ? "Adding a social account needs a Warmbly plan, or a linked GraphKit workspace."
                 : "Your partner adds social accounts for this workspace.";
 
-    const openConnect = (reconnect: SocialAccount | null = null, channel: SocialChannel | null = null) => setConnect({ open: true, reconnect, channel });
+    const openConnect = (reconnect: SocialAccount | null = null, channel: SocialChannel | null = null) =>
+        setConnect((current) => current.open ? { ...current, hidden: false } : { open: true, reconnect, channel });
 
     // A setup link elsewhere lands here with ?connect=<channel> (or "any"): open the dialog once the status is known.
     const connectParam = params.get("connect");
     const handledConnect = useRef<string | null>(null);
     useEffect(() => {
-        if (!connectParam || !s || handledConnect.current === connectParam) return;
+        if (!connectParam || !s?.available || handledConnect.current === connectParam) return;
         handledConnect.current = connectParam;
         if (addBlocked) toast(addBlocked);
         else openConnect(null, isChannel(connectParam) ? connectParam : null);
@@ -177,11 +190,29 @@ function SocialAccounts() {
     );
 
     return (
-        <SectionShell title="Social accounts" description={priceLine(s)} actions={headerActions}>
+        <SectionShell title="Social accounts" description={priceLine(s?.available ? s : undefined)} actions={s?.available ? headerActions : undefined}>
+            {connect.hidden && (
+                <div role="status" className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md bg-sky-50 px-3 py-2 text-[12px] text-sky-950 md:mx-8">
+                    You have an unfinished social connection.
+                    <button type="button" className="min-h-8 font-medium text-sky-800 hover:underline" onClick={() => openConnect()}>
+                        Return to connection
+                    </button>
+                </div>
+            )}
+            {s?.available && (s.stale || status.isError) && (
+                <p role="status" className="mx-4 mt-4 rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-900 md:mx-8">
+                    Couldn’t check access to GraphKit. Showing saved information. Use Refresh to try again.
+                </p>
+            )}
             {status.isError && !s ? (
-                <div className="px-4 md:px-8 py-16 text-center text-[12.5px] text-slate-500">Social accounts could not be loaded. Refresh to try again.</div>
+                <div className="px-4 md:px-8 py-16 text-center text-[12.5px] text-slate-500">
+                    <p role="alert">Couldn’t load social accounts.</p>
+                    <button type="button" className="mt-2 min-h-8 font-medium text-sky-700 hover:underline" disabled={status.isFetching} onClick={() => void status.refetch()}>
+                        {status.isFetching ? "Checking…" : "Try again"}
+                    </button>
+                </div>
             ) : s && !s.available ? (
-                <Unavailable />
+                <Unavailable status={s} completing={complete.isPending} />
             ) : accounts.isPending || !s ? (
                 <div className="px-4 md:px-8 py-5 space-y-2">
                     {[0, 1, 2].map((i) => (
@@ -212,7 +243,7 @@ function SocialAccounts() {
                             </ScrollStrip>
                         )}
                         <div className="-mx-4 md:-mx-8 overflow-x-auto">
-                            <table className="w-full min-w-[860px] text-left">
+                            <table className="w-full min-w-[700px] md:min-w-[860px] text-left">
                                 <thead>
                                     <tr className="h-9 border-y border-slate-200 text-[10px] uppercase tracking-[0.14em] text-slate-400">
                                         <th className="w-px whitespace-nowrap pl-4 pr-3 md:pl-8">
@@ -229,7 +260,7 @@ function SocialAccounts() {
                                         <th className="w-[360px] font-medium">Account</th>
                                         <th className="w-[136px] font-medium">Status</th>
                                         <th className="w-[272px] font-medium">Today</th>
-                                        <th className="font-medium">Billing</th>
+                                        <th className="hidden md:table-cell font-medium">Billing</th>
                                         <th className="w-12" />
                                     </tr>
                                 </thead>
@@ -317,7 +348,9 @@ function SocialAccounts() {
 
             <ConnectDialog
                 open={connect.open}
-                onClose={() => setConnect((c) => ({ ...c, open: false }))}
+                hidden={connect.hidden}
+                onHide={() => setConnect((c) => ({ ...c, hidden: true }))}
+                onClose={() => setConnect((c) => ({ ...c, open: false, hidden: false }))}
                 status={s}
                 reconnect={connect.reconnect}
                 initialChannel={connect.channel}
@@ -383,12 +416,26 @@ function AccountRow({
                         <p className="text-[12.5px] font-medium text-slate-900 truncate">{a.display_name || `${name} account`}</p>
                         {sub && <p className="text-[11.5px] text-slate-500 truncate">{sub}</p>}
                         <LicenceChips licences={a.licences} className="mt-0.5" />
+                        <BillingLine account={a} className="mt-1 block md:hidden" />
                     </div>
                 </div>
             </td>
             <td className="pr-4">
                 <div className="flex flex-col items-start gap-1">
                     <StatusPill status={a.status} />
+                    {invitesPaused(a) && (
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onOpen("overview");
+                            }}
+                            aria-label={`Invites paused for ${a.display_name || "this LinkedIn account"}. View details`}
+                            className="text-[11px] text-amber-800 hover:underline font-medium whitespace-nowrap"
+                        >
+                            Invites paused
+                        </button>
+                    )}
                     {needsReconnect(a) && a.status !== "restricted" && (
                         <button
                             type="button"
@@ -410,7 +457,7 @@ function AccountRow({
                     ))}
                 </div>
             </td>
-            <td className="pr-4">
+            <td className="hidden md:table-cell pr-4">
                 <BillingLine account={a} />
             </td>
             <td className="pr-3 text-right" onClick={(e) => e.stopPropagation()}>
@@ -491,11 +538,9 @@ function EmptyState({
                     ))}
                 </div>
                 <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    {status.mode === "linked"
-                        ? "Your GraphKit workspace pays for the accounts."
-                        : status.metered === false
-                          ? "Accounts are not charged on this instance."
-                          : `${fmtMonthly(status.price.monthly_micros)} per account on any channel, paid from your balance first.`}
+                    {status.price.included_accounts
+                        ? "Choose any one channel for the account included with Business."
+                        : priceLine(status)}
                     {consent.length > 0 && ` ${channelList(consent)} only reach contacts who agreed to hear from you there.`}
                 </p>
                 {blocked && (
@@ -538,7 +583,21 @@ function FinderCard({ hasLinkedIn }: { hasLinkedIn: boolean }) {
     );
 }
 
-function Unavailable() {
+function Unavailable({ status, completing }: { status: SocialStatus; completing: boolean }) {
+    const workspace = useGraphKitConnectionStatus();
+    const qc = useQueryClient();
+    const [check, setCheck] = useState<"idle" | "checking" | "checked" | "failed">("idle");
+    const retry = async () => {
+        setCheck("checking");
+        const [connection, social] = await Promise.allSettled([
+            workspace.refetch({ throwOnError: true }),
+            qc.fetchQuery({ ...socialStatusQuery, staleTime: 0, retry: 1 }),
+        ]);
+        if (social.status === "fulfilled" && social.value.available) {
+            void qc.invalidateQueries({ queryKey: SOCIAL_KEY, predicate: (q) => q.queryKey[1] !== "status" });
+        }
+        setCheck(connection.status === "rejected" || social.status === "rejected" || social.value.stale ? "failed" : "checked");
+    };
     return (
         <div className="px-4 md:px-8 py-16 flex flex-col items-center text-center">
             <div className="flex items-center gap-1.5 opacity-60">
@@ -546,10 +605,29 @@ function Unavailable() {
                     <ChannelMark key={c} channel={c} className="size-6" />
                 ))}
             </div>
-            <p className="mt-3 text-[13px] font-medium text-slate-800">Social accounts are not set up on this instance</p>
-            <p className="mt-1 text-[12px] text-slate-500 max-w-[46ch] leading-relaxed">
-                Social accounts run through GraphKit. Once this instance&apos;s operator connects it, accounts can be added here.
-            </p>
+            {workspace.socialWorkspaceName ? (
+                <>
+                    <p role="status" className="mt-3 text-[14px] font-medium text-slate-800">
+                        {check === "failed" ? "Couldn’t check access. Try again." : check === "checked" ? "Social accounts are still unavailable" : "Social accounts are unavailable"}
+                    </p>
+                    <p className="mt-1 max-w-[46ch] text-[12px] leading-relaxed text-slate-500 [overflow-wrap:anywhere]">
+                        {workspace.data?.reason === "unavailable"
+                            ? <>Ask your instance administrator to enable GraphKit Workspace for <bdi>{workspace.socialWorkspaceName}</bdi>.</>
+                            : <>Check that the person who linked <bdi>{workspace.socialWorkspaceName}</bdi> still has access in both apps. You can try again without unlinking.</>}
+                    </p>
+                    <button type="button" className="mt-2 min-h-8 text-[12px] font-medium text-sky-700 hover:underline disabled:opacity-60" disabled={check === "checking" || completing} onClick={retry}>
+                        {check === "checking" ? "Checking…" : "Check access again"}
+                    </button>
+                </>
+            ) : !workspace.isPending && !workspace.isError && (
+                <>
+                    <p className="mt-3 text-[14px] font-medium text-slate-800">Bring your social accounts into Warmbly</p>
+                    <p className="mt-1 text-[12px] text-slate-500 max-w-[46ch] leading-relaxed">
+                        Use accounts from your own GraphKit plan or add new ones after connecting. This works on a self-hosted instance, too.
+                    </p>
+                </>
+            )}
+            <GraphKitLinkCard status={status} completing={completing} className="mt-5 w-full max-w-xl" />
         </div>
     );
 }

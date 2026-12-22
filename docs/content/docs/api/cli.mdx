@@ -136,7 +136,7 @@ warmbly auth login
 
 It asks two questions: which instance (the hosted service, or a hostname of your own), and how (a browser approval, or pasting a key you already have).
 
-The browser path shows an eight character code, opens `app.warmbly.com/cli`, and waits. You approve there, choosing which workspace the CLI is signing in to. The client name and machine name on that screen are whatever the terminal reported, so check that the code matches the one your terminal printed. Because approving creates a lasting credential, the screen asks you to confirm it is you (password or second factor) if you have not done so in the last few minutes, the same as creating an API key. The approval creates **one API key named for your machine** (its hostname up to the first dot), which appears under Settings > API keys and is revocable there or with `warmbly auth logout`. The terminal never handles your password, and the browser never handles the key.
+The browser path shows an eight character code, opens `app.warmbly.com/cli`, and waits. You approve there, choosing which workspace the CLI is signing in to. The client name and machine name on that screen are whatever the terminal reported, so check that the code matches the one your terminal printed. Because approving creates a lasting credential, the screen asks you to confirm it is you (password or second factor) if you have not done so in the last few minutes, the same as creating an API key. The approval creates **one API key named for your machine** (its hostname up to the first dot), which appears under Resources > API Keys and is revocable there or with `warmbly auth logout`. The terminal never handles your password, and the browser never handles the key.
 
 ```
   Your code: K4TM-9RQD
@@ -218,6 +218,8 @@ warmbly campaign list --template '{{range .data}}{{.name}}{{"\n"}}{{end}}'
 
 `--all` walks the cursor on any list command and merges every page into one response.
 
+`warmbly status` reads every page of mailboxes and campaigns the same way, so its counts cover the whole workspace. When a list could not be read to the end, the section says its figures are partial, and `--json` keeps `has_more` set on that list; `pagination.total` there is the number of rows read.
+
 ## Sending real mail
 
 Anything that puts mail on the wire asks first, and refuses rather than sending when there is no terminal to ask on:
@@ -250,7 +252,7 @@ Run `warmbly <command> --help` for the flags, and `warmbly <command> <subcommand
 | `form` | lead capture forms, submissions and stats |
 | `deal`, `pipeline`, `task` | the CRM |
 | `analytics` | dashboard, deliverability, warmup, per-mailbox and per-campaign numbers |
-| `placement` | [inbox placement tests](../guides/placement-tests.mdx): overview, test, list, view, cancel, seed inboxes, a campaign's scheduled test, [batches](../guides/placement-tests.mdx#testing-a-fleet-with-batches) across many mailboxes (`batch-preview`, `batch-start`, `batches`, `batch`, `batch-senders`, `batch-cancel`) and fleet `coverage` |
+| `placement` | [Inbox placement tests](../guides/placement-tests.mdx), seed inboxes, campaign monitors, [batches](../guides/placement-tests.mdx#testing-a-fleet-with-batches) and fleet `coverage`. Run `warmbly placement overview --mailbox MAILBOX_ID` to check availability. Use `warmbly placement test --mailbox MAILBOX_ID --panel managed --provider google_workspace --gap-minutes 10 --subject "Agenda for Thursday" --text "Would Thursday morning work for a discussion of the agenda?"` to send four reviewed copies to Google Workspace participants. Omit `--provider` to send eight emails across Google Workspace and Microsoft 365. |
 | `audit` | the workspace's audit trail |
 | `advisor` | recommendations, and applying or dismissing them |
 | `webhook` | endpoints, deliveries, redelivery, event types |
@@ -271,10 +273,14 @@ Run `warmbly <command> --help` for the flags, and `warmbly <command> <subcommand
 
 ### Examples
 
+For linked steps, partial settings edits and the **Waiting on me** filter, the CLI requires an API that supports those operations. If an older server rejects one during an upgrade, retry after the upgrade completes.
+
 ```bash
 # Create a campaign, add a step, check it, start it
 warmbly campaign create --name "Q3 outbound" --daily-limit 40
+# Each step links to the previous one in a linear sequence.
 warmbly campaign add-step CAMPAIGN_ID --subject "Quick question" --wait-after 0
+# Use --link=false only for a separate branch you will connect in the editor.
 warmbly campaign preflight CAMPAIGN_ID
 warmbly campaign start CAMPAIGN_ID
 
@@ -298,7 +304,12 @@ warmbly campaign set-lead-cc CAMPAIGN_ID CONTACT_ID --cc COLLEAGUE_ID
 
 # The inbox
 warmbly inbox list --unseen --limit 20
+warmbly inbox list --waiting-on-me
 warmbly inbox thread --email-id EMAIL_ID
+warmbly inbox set-labels --input '{"thread_id":"THREAD_ID","category_ids":["LABEL_ID"]}'
+
+# Change one workspace option. Other fields keep their saved values.
+warmbly settings edit --input '{"settings":{"inbox_tagging":{"hold_on_not_now":true}}}'
 
 # Contacts in and out
 warmbly contact create --email jane@example.com --first-name Jane --company Acme

@@ -309,7 +309,7 @@ func (s *analyticsService) lastTransportSuccess(ctx context.Context, ids []uuid.
 func withoutTransientBlips(rows []repository.EmailAccountError, success map[models.MailTransportOperation]time.Time, now time.Time) []repository.EmailAccountError {
 	out := rows[:0:0]
 	for _, row := range rows {
-		if !models.MailTransientBlip(row.Severity, row.ErrorCode, row.Operation, row.ObservationSource, success, now) {
+		if !row.TransientBlip(success, now) {
 			out = append(out, row)
 		}
 	}
@@ -362,6 +362,11 @@ func toAccountErrors(dbErrors []repository.EmailAccountError) []models.AccountEr
 	return errs
 }
 
+// needsAdminApproval is a connection error that keeps its own title and steps, because only an administrator can clear it.
+func needsAdminApproval(e models.AccountError) bool {
+	return e.Message == errx.MailAdminApprovalMessage
+}
+
 func connectionProviderName(provider string) string {
 	switch provider {
 	case "gmail":
@@ -376,6 +381,9 @@ func connectionProviderName(provider string) string {
 func describeAccountErrors(email *models.Email, errs []models.AccountError) {
 	for i := range errs {
 		e := &errs[i]
+		if needsAdminApproval(*e) {
+			continue
+		}
 		if e.ErrorCode != string(errx.MailErrorCodeServerUnreachable) && e.ErrorCode != string(errx.MailErrorCodeConnectionLost) {
 			continue
 		}
@@ -407,7 +415,7 @@ func (s *analyticsService) assembleAccountStatus(ctx context.Context, email *mod
 	hold, held := reads.sendHolds[email.ID]
 	if held {
 		for i := range errs {
-			if errs[i].Operation == models.MailTransportSync || (errs[i].ErrorCode != string(errx.MailErrorCodeServerUnreachable) && errs[i].ErrorCode != string(errx.MailErrorCodeConnectionLost)) {
+			if needsAdminApproval(errs[i]) || errs[i].Operation == models.MailTransportSync || (errs[i].ErrorCode != string(errx.MailErrorCodeServerUnreachable) && errs[i].ErrorCode != string(errx.MailErrorCodeConnectionLost)) {
 				continue
 			}
 			action := sendRecoveryHoldMessage(hold, models.InboxProvider(email.Provider))
@@ -860,7 +868,7 @@ func calculateAccountHealth(email *models.Email, errors []models.AccountError) m
 		health.Score -= penalty - previous
 		if previous == 0 {
 			title := e.Title
-			if e.ErrorCode == string(errx.MailErrorCodeServerUnreachable) || e.ErrorCode == string(errx.MailErrorCodeConnectionLost) {
+			if !needsAdminApproval(e) && (e.ErrorCode == string(errx.MailErrorCodeServerUnreachable) || e.ErrorCode == string(errx.MailErrorCodeConnectionLost)) {
 				title = connectionProviderName(email.Provider) + " connection attempt failed"
 				if e.ErrorCode == string(errx.MailErrorCodeConnectionLost) {
 					title = connectionProviderName(email.Provider) + " connection was interrupted"
@@ -1078,11 +1086,10 @@ func coldRampNotice(email *models.Email, states map[uuid.UUID]repository.ColdRam
 	return info
 }
 
-// sendLifecycleNotice reports the mailbox's cold-rotation state, but only when
-// it is not active: an active mailbox is the normal case and needs no notice.
+// Report holds and temporary limits, including reduced caps on active mailboxes.
 func sendLifecycleNotice(states map[uuid.UUID]models.SendLifecycleState, accountID uuid.UUID) *models.SendLifecycleState {
 	state, ok := states[accountID]
-	if !ok || state.State.SendsCold() {
+	if !ok || (state.State.SendsCold() && state.AdvisorCap == nil) {
 		return nil
 	}
 	return &state

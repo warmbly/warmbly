@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
-	"github.com/warmbly/warmbly/internal/app/mailcred"
 	"github.com/warmbly/warmbly/internal/app/worker/wmail"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -39,6 +38,7 @@ func (w *WorkerService) HandleAddEmail(ctx context.Context, e *models.AddWorkerE
 		if mail := w.mailManager.Get(e.ID); mail != nil && mail.SameExecution(e) {
 			mail.ApplySyncPolicy(e.Sync)
 			mail.ApplyPush(e.Push)
+			mail.ApplyCredentialDelivery(e)
 			return nil
 		}
 	}
@@ -101,7 +101,18 @@ func (w *WorkerService) loadMailbox(ctx context.Context, e *models.AddWorkerEmai
 		return
 	}
 	previous := w.mailManager.Get(e.ID)
+	w.loadTLSFailures.Delete(e.ID)
 	if err := w.mailManager.AddWMail(ctx, e); err != nil {
+		var mailErr *errx.MailError
+		if errors.As(err, &mailErr) && mailErr.Code.RequiresCertificateConfirmation() {
+			w.loadTLSFailures.Store(e.ID, mailErr)
+			if load.removed.Load() {
+				w.loadTLSFailures.CompareAndDelete(e.ID, mailErr)
+			}
+		}
+		if load.removed.Load() {
+			return
+		}
 		log.Error().Err(err).Str("email_id", e.ID.String()).Msg("failed to add email account to worker")
 		w.reportLoadFailure(e, err)
 		return
@@ -167,19 +178,4 @@ func (w *WorkerService) reportLoadFailure(e *models.AddWorkerEmail, err error) {
 // dropMailbox removes a loaded mailbox and stops its work.
 func (w *WorkerService) dropMailbox(id uuid.UUID, mail *wmail.WMail) {
 	w.mailManager.TerminateMailbox(id, mail)
-}
-
-// openSealedSecrets restores credentials sealed under the mailbox's organization key.
-func (w *WorkerService) openSealedSecrets(ctx context.Context, e *models.AddWorkerEmail) error {
-	if e.SealedSecrets == "" {
-		return nil
-	}
-	if w.CipherService == nil || e.OrganizationID == nil {
-		return errors.New("sealed mailbox credentials without an organization key")
-	}
-	c, err := w.CipherService.Cipher(ctx, *e.OrganizationID)
-	if err != nil {
-		return err
-	}
-	return mailcred.OpenAddEmail(ctx, c, e)
 }

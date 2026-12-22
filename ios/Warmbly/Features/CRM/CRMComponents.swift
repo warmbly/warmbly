@@ -108,6 +108,67 @@ extension CRMMeeting {
         default: status ?? "booked"
         }
     }
+
+    /// Logged by hand in Warmbly, so Warmbly may delete it; a booking belongs to its scheduler.
+    var isManual: Bool { source == "manual" }
+
+    /// The statuses the meetings filter offers, as the API spells them.
+    static let statuses = ["booked", "rescheduled", "completed", "no_show", "canceled"]
+
+    static func statusTitle(_ status: String) -> String {
+        switch status {
+        case "no_show": "No-show"
+        default: status.prefix(1).uppercased() + status.dropFirst()
+        }
+    }
+
+    /// A booking's cancel or reschedule page, only over HTTPS on its own scheduler, so a tampered booking can't redirect the member.
+    func schedulerURL(_ value: String?) -> URL? {
+        guard let url = Self.webURL(value), url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return nil }
+        let domain: String? = switch source {
+        case "calendly": "calendly.com"
+        case "cal_com": "cal.com"
+        default: nil
+        }
+        guard let domain, host == domain || host.hasSuffix("." + domain) else { return nil }
+        return url
+    }
+
+    /// A link from a booking, opened only when it is a web page.
+    static func webURL(_ value: String?) -> URL? {
+        guard let value = value?.trimmingCharacters(in: .whitespaces), let url = URL(string: value),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+        return url
+    }
+}
+
+/// Last row of a paged list: loads the next page on appear or tap, and says when it couldn't.
+struct CRMLoadMoreRow: View {
+    let loading: Bool
+    let error: String?
+    let load: () -> Void
+
+    var body: some View {
+        Button(action: load) {
+            HStack(spacing: 8) {
+                Spacer()
+                if loading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: error == nil ? "arrow.down.circle" : "arrow.clockwise")
+                }
+                Text(loading ? "Loading more" : error == nil ? "Load more" : "Couldn't load more. Try again")
+                Spacer()
+            }
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(error == nil ? WTheme.inkSecondary : WTheme.negative)
+            .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .disabled(loading)
+        .listRowBackground(Color.clear)
+        .onAppear { if error == nil, !loading { load() } }
+    }
 }
 
 // MARK: - Browser shell
@@ -431,4 +492,43 @@ extension View {
                     .strokeBorder(WTheme.hairlineStrong, lineWidth: 1)
             )
     }
+}
+
+/// Under a first-page-only board: counts are complete, rows are not; the filtered list reaches the rest.
+struct CRMPartialNote<Destination: View>: View {
+    let noun: String
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        NavigationLink(destination: destination) {
+            Label("Showing the first 200 \(noun). Filter to reach the rest.", systemImage: "line.3.horizontal.decrease.circle")
+                .font(.system(size: 13.5))
+                .foregroundStyle(WTheme.inkSecondary)
+        }
+        .listRowBackground(Rectangle().fill(GroupedSurface.card))
+    }
+}
+
+// MARK: - Workspace binding
+
+/// A pushed CRM screen stays bound to its workspace and says so after a switch instead of reloading against the new one.
+private struct CRMWorkspaceBound: ViewModifier {
+    @Environment(AppEnvironment.self) private var env
+    @State private var openedIn: String?
+
+    func body(content: Content) -> some View {
+        Group {
+            if let openedIn, openedIn != env.session.currentOrgID {
+                ContentUnavailableView("Workspace changed", systemImage: "arrow.left.arrow.right",
+                                       description: Text("This screen belonged to the workspace you left. Go back to open it here."))
+            } else {
+                content
+            }
+        }
+        .onAppear { if openedIn == nil { openedIn = env.session.currentOrgID } }
+    }
+}
+
+extension View {
+    func crmWorkspaceBound() -> some View { modifier(CRMWorkspaceBound()) }
 }

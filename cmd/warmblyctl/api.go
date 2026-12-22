@@ -221,17 +221,10 @@ func runAPI(ctx context.Context, args []string) error {
 	fs := newFlagSet("api")
 	data := fs.String("data", "", "JSON request body: a literal, `-` for stdin, or @file")
 	idem := fs.String("idempotency-key", "", "Idempotency-Key header for a safely retryable write")
-	if err := fs.Parse(args[1:]); err != nil {
+	rawPath, err := parseWithPositional(fs, args[1:], "request path")
+	if err != nil {
 		return err
 	}
-	if fs.NArg() == 0 {
-		return errors.New("missing the request path, for example `warmblyctl api get /campaigns`.")
-	}
-	if fs.NArg() > 1 {
-		return fmt.Errorf("unexpected argument %q. Put query parameters in the path itself: /campaigns?limit=10", fs.Arg(1))
-	}
-
-	rawPath := fs.Arg(0)
 	parsed, err := url.Parse(rawPath)
 	if err != nil {
 		return fmt.Errorf("%q is not a usable path: %w", rawPath, err)

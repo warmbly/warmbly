@@ -311,6 +311,12 @@ export function ApprovalCard({
                     <ShieldCheckIcon className="size-3.5 shrink-0 text-slate-400" />
                     {toolAction(pending.tool)}
                 </div>
+                {pending.tool === "resume_store_mailbox" && (
+                    <p className="mt-2 text-[12px] leading-relaxed text-slate-700">
+                        Free mailboxes and unmetered workspaces resume at no charge. For paid mailboxes, the next month may be due now.
+                        We use workspace funds first and charge the saved card for any shortfall. A minimum card charge may apply.
+                    </p>
+                )}
                 {preview && (
                     <>
                         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
@@ -323,6 +329,8 @@ export function ApprovalCard({
                         </dl>
                         <Verbatim label="Message" text={preview.body} />
                         {preview.body_html && <Verbatim label="HTML body" text={preview.body_html} />}
+                        {preview.quoted && <Verbatim label="Quoted message" text={preview.quoted} />}
+                        {preview.quoted_html && <Verbatim label="Quoted HTML" text={preview.quoted_html} />}
                     </>
                 )}
                 {pending.arguments ? (

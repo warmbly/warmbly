@@ -282,6 +282,12 @@ func imapRelaySearchOrder(boxes []*models.Mailbox, refs []models.MessageFolderRe
 			add(box.Name)
 		}
 	}
+	// A folder that only has a junk-like name comes after the one the server marks \Junk: a filter may still deliver there.
+	for _, box := range boxes {
+		if box != nil && imap.IsSpamMailboxName(box.Name) {
+			add(box.Name)
+		}
+	}
 	return order
 }
 
@@ -323,9 +329,15 @@ func imapLocation(boxes []*models.Mailbox, id uuid.UUID, folder string, uid uint
 	return models.JobEventFolderUpdate{ID: id}
 }
 
+// lookupJunk takes the folder the server marks \Junk before any folder that only has a junk-like name.
 func lookupJunk(boxes []*models.Mailbox) *models.Mailbox {
 	for _, b := range boxes {
-		if b != nil && imap.IsSpamMailbox(b.Name, b.Attrs) {
+		if b != nil && imap.IsSpamMailbox("", b.Attrs) {
+			return b
+		}
+	}
+	for _, b := range boxes {
+		if b != nil && imap.IsSpamMailboxName(b.Name) {
 			return b
 		}
 	}

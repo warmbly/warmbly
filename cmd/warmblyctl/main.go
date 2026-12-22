@@ -254,6 +254,27 @@ func lookupCommand(name string) command {
 	return command{name: name, summary: "warmblyctl " + name}
 }
 
+// Go's flag parser stops at the first positional, so take a leading path or tag out first.
+func parseWithPositional(fs *flag.FlagSet, args []string, name string) (string, error) {
+	var value string
+	leading := len(args) > 0 && !strings.HasPrefix(args[0], "-")
+	if leading {
+		value, args = args[0], args[1:]
+	}
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	if !leading && fs.NArg() == 1 {
+		value = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		return "", fmt.Errorf("expected exactly one %s", name)
+	}
+	if value == "" {
+		return "", fmt.Errorf("a %s is required", name)
+	}
+	return value, nil
+}
+
 // noExtraArgs rejects stray positional arguments so a typo like
 // `user create you@example.com` fails loudly instead of creating nothing.
 func noExtraArgs(fs *flag.FlagSet) error {

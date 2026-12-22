@@ -119,7 +119,8 @@ func (s *service) Delete(ctx context.Context, orgID, id uuid.UUID) *errx.Error {
 }
 
 func (s *service) EnabledPreamble(ctx context.Context, orgID uuid.UUID) string {
-	skills, err := s.repo.List(ctx, orgID, true)
+	rows, err := s.repo.List(ctx, orgID, false)
+	skills := WithDefaults(rows)
 	if err != nil || len(skills) == 0 {
 		return ""
 	}
@@ -136,9 +137,18 @@ func (s *service) EnabledPreamble(ctx context.Context, orgID uuid.UUID) string {
 }
 
 func (s *service) GetByName(ctx context.Context, orgID uuid.UUID, name string) (*models.AISkill, error) {
+	name = strings.TrimSpace(name)
 	sk, err := s.repo.GetByName(ctx, orgID, name)
 	if err != nil {
 		return nil, err
+	}
+	if sk == nil {
+		for _, d := range defaults {
+			if strings.EqualFold(d.Name, name) {
+				d.Enabled = true
+				return &d, nil
+			}
+		}
 	}
 	if sk == nil || !sk.Enabled {
 		return nil, nil

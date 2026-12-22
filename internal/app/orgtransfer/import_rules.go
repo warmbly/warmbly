@@ -17,10 +17,31 @@ import (
 // shown to other people or followed by a browser. A value that fails is
 // dropped, since nobody can be asked to correct an archive.
 var importRules = map[string]func(env *ruleEnv, row map[string]json.RawMessage){
-	"organization_oauth_apps": dropUnsealedOAuthSecret,
-	"oauth_applications":      cleanImportedApp,
-	"forms":                   cleanImportedForm,
-	"webhook_endpoints":       cleanImportedWebhook,
+	"organization_oauth_apps":    dropUnsealedOAuthSecret,
+	"oauth_applications":         cleanImportedApp,
+	"forms":                      cleanImportedForm,
+	"webhook_endpoints":          cleanImportedWebhook,
+	"mailbox_vendor_connections": cleanImportedVendor,
+}
+
+// Only the destination can attest to a live GraphKit link.
+func cleanImportedVendor(env *ruleEnv, row map[string]json.RawMessage) {
+	vendor := jsonString(row["vendor"])
+	if vendor != "graphkit" && vendor != "graphkit_account" {
+		return
+	}
+	// Import the effective preference before applying this destination's exclusions.
+	if saved := row["graphkit_auto_add"]; string(saved) == "true" || string(saved) == "false" {
+		row["auto_add"], row["graphkit_auto_add"] = saved, json.RawMessage("null")
+	}
+	if current := env.graphKitLinks[jsonString(row["id"])]; current != "" {
+		setJSON(row, "vendor", current)
+		setJSON(row, "status", "active")
+		setJSON(row, "last_error", "")
+		return
+	}
+	setJSON(row, "status", "invalid")
+	setJSON(row, "last_error", "Reconnect your GraphKit workspace.")
 }
 
 // cleanImportedWebhook disables an endpoint whose address a create would refuse.
@@ -32,7 +53,8 @@ func cleanImportedWebhook(_ *ruleEnv, row map[string]json.RawMessage) {
 
 // ruleEnv is what the rules need to know about the destination.
 type ruleEnv struct {
-	orgID uuid.UUID
+	orgID         uuid.UUID
+	graphKitLinks map[string]string
 	// logos resolves this instance's public object URLs; nil when it has none.
 	logos storage.PublicURLer
 	// developerBlocked is an operator's block on building apps here.

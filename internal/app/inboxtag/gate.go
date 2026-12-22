@@ -19,14 +19,16 @@ func NewDraftGate(repo repository.InboxTagRepository) *DraftGate {
 	return &DraftGate{repo: repo}
 }
 
-// ShouldDraft reports whether to draft, and the reason when not. A message
-// with no stored verdict is drafted: the gate only ever declines on evidence.
+// Missing verdicts leave the decision to the agent's offline content checks.
 func (g *DraftGate) ShouldDraft(ctx context.Context, orgID uuid.UUID, messageID string) (bool, string) {
 	if g == nil || g.repo == nil || messageID == "" {
 		return true, ""
 	}
 	stored, err := g.repo.GetByMessageID(ctx, orgID, messageID)
-	if err != nil || stored == nil {
+	if err != nil {
+		return false, "The reply classification could not be checked."
+	}
+	if stored == nil {
 		return true, ""
 	}
 	return DraftDecision(stored)
@@ -34,28 +36,26 @@ func (g *DraftGate) ShouldDraft(ctx context.Context, orgID uuid.UUID, messageID 
 
 // DraftDecision is the pure half, so the rules can be tested against a row.
 func DraftDecision(r *repository.InboxTagResult) (bool, string) {
-	if r.KindConfidence < ConfFloor || r.NeedsReview {
-		return true, ""
-	}
-	if r.Kind != KindHumanReply {
-		return false, "not a human reply: " + r.Kind
-	}
-	if r.IntentConfidence >= ConfFloor && IsClosedIntent(r.Intent) {
-		return false, "the reply closed the conversation: " + r.Intent
-	}
-
 	var answers map[string]Answer
 	if len(r.Answers) > 0 {
 		_ = json.Unmarshal(r.Answers, &answers)
 	}
-	if a, ok := answers[SigLegalThreat]; ok && a.Noul >= Yes {
-		return false, "legal threat: a person reads this first"
+	// A review flag can reflect an uncertain intent even when these signals are clear.
+	switch {
+	case answers[SigLegalThreat].Noul >= Yes:
+		return false, "Possible legal threat. Review this message personally."
+	case r.Intent == IntentOptOut || answers[SigRequestsRemoval].Noul >= Yes:
+		return false, "The sender asked to stop receiving email."
+	case r.Intent == IntentNotInterested || (r.IntentConfidence >= ConfFloor && IsClosedIntent(r.Intent)):
+		return false, "The sender closed the conversation."
+	case r.KindConfidence >= ConfFloor && r.Kind != KindHumanReply:
+		return false, "This message is not a personal reply."
 	}
-	if a, ok := answers[SigNeedsHumanJudgement]; ok && a.Noul >= Strong {
-		return false, "needs human judgement"
-	}
-	if a, ok := answers[ScoreReplyEffort]; ok && a.Normalized(ScoreLevels(ScoreReplyEffort)) == 0 {
-		return false, "a one-line acknowledgement is not worth a draft"
+	if a, ok := answers[ScoreReplyEffort]; ok {
+		// Older score answers carry only the point estimate.
+		if a.Probabilities["0"] >= 0.5 || (len(a.Probabilities) == 0 && a.Score == 0) {
+			return false, "This looks like an acknowledgement."
+		}
 	}
 	return true, ""
 }

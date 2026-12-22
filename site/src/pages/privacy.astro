@@ -22,7 +22,7 @@ const sections = [
   title="Privacy Policy | Warmbly"
   description="How Warmbly collects, uses, stores, and protects your personal data and mailbox information. Read our full privacy policy and the choices you have."
   effective="2026-05-27"
-  updated="2026-11-13"
+  updated="2026-12-19"
   sections={sections}
 >
 
@@ -58,7 +58,8 @@ const sections = [
   </ul>
   <h3>Message data</h3>
   <ul>
-    <li>Cold outreach messages, warmup messages, and replies that pass through Warmbly.</li>
+    <li>Cold outreach messages, warmup messages, placement test messages and replies that pass through Warmbly.</li>
+    <li>Diagnostic mailbox pairs, message identifiers and the first observed folder of a matched message.</li>
     <li>Recipient addresses and contact records you upload or import.</li>
     <li>Tracking events such as opens, clicks, bounces, complaints, and unsubscribes.</li>
   </ul>
@@ -73,7 +74,13 @@ const sections = [
   </p>
   <h3>Partner referrals</h3>
   <p>
-    If you reach warmbly.com through a link from one of our partners (an address ending in <code>?via=</code> and the partner's name), your browser asks the service that runs our partner program to record the visit, sending it the page address and the page you came from; like any web request, that also shows the service your IP address and browser. The service answers with a click identifier, which replaces the partner's name in the address and, like the campaign parameters described below, travels only in the address of the links you follow (as <code>wb_click</code>). Nothing is stored in your browser for it, so a later visit that does not come through the partner's link is not credited to them, unless you open an address that still carries the identifier, such as a bookmark. When a referred visitor creates an account, we send that service the click identifier, an identifier for the new workspace, and the account owner's name and email address; it uses them to attribute the signup to the partner and to detect partners referring themselves. When that workspace pays for a subscription, the service reads the payment from our Stripe account to calculate the partner's commission, and a refund cancels it.
+    When you follow a partner link with <code>?ref=</code> or <code>?via=</code>, Warmbly sends the partner's link key to Tolt, which runs our partner program. Tolt returns a click identifier. We carry it in the address of the links you follow as <code>wb_click</code>. We use no cookie for this. A later visit only counts if the address still carries the identifier or you follow a partner link again.
+  </p>
+  <p>
+    If you sign up through that link, we share the click identifier, workspace identifier, and account owner's name and email with Tolt for attribution and fraud checks. For commissions we report the Stripe invoice identifier, payment date, billing interval and eligible base subscription amount. We also report full refunds. Mailboxes, domains, credits and other add-ons do not earn commissions. After permanent account or workspace deletion, we remove your name and replace your email on the Tolt customer record. We retain billing references to settle commissions and refunds.
+  </p>
+  <p>
+    During the transition from Dub, we keep clicks from old links for manual review. We only send Dub the click and workspace identifiers for reports already queued by the previous integration.
   </p>
   <h3>Product analytics and session replay</h3>
   <p>
@@ -114,12 +121,22 @@ const sections = [
     Warmbly's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener noreferrer" target="_blank">Google API Services User Data Policy</a>, including its Limited Use requirements. In practice that means:
   </p>
   <ul>
-    <li>We use Gmail data only to provide the features you connected the mailbox for: sending your campaign and warmup mail, syncing your inbox so replies appear in Warmbly, and detecting replies, bounces, and unsubscribes.</li>
+    <li>We use Gmail data only to provide the features you connected the mailbox for, including sending campaigns and warmup mail, running and measuring placement tests, syncing your inbox and detecting replies, bounces and unsubscribes.</li>
     <li>We do not transfer Gmail data to anyone except as necessary to provide those features, to comply with applicable law, or as part of a merger or acquisition after obtaining your consent.</li>
     <li>We do not use Gmail data for advertising, and we do not sell it.</li>
     <li>We do not allow humans to read your mail, except where you have given explicit consent for specific messages (for example when you ask us to investigate a problem), where it is necessary for security purposes such as investigating abuse, to comply with applicable law, or where the data is aggregated and anonymised.</li>
     <li>We do not use your mail to train generalised artificial intelligence or machine learning models. Where you turn on an AI feature, the message in question is sent to the model provider only to produce the output you asked for.</li>
   </ul>
+  <h3>Warmup and placement tests</h3>
+  <p>
+    We use retained warmup and managed test records to check whether two mailboxes have previously exchanged diagnostic mail. We report the first observed folder for qualifying warmup conversations by provider. This check does not search your personal correspondence.
+  </p>
+  <p>
+    On the hosted service, an eligible Regular pool mailbox with diagnostic receiving enabled can automatically receive a plain-text placement test from another customer. The recipient can see the message and sending identity. The sender’s mail provider can show the recipient address, including in Sent or a delivery notice. Warmbly reports managed outcomes to the sending workspace only as provider totals and does not request automated replies, reads or folder moves for those messages.
+  </p>
+  <p>
+    You can turn off diagnostic receiving or pause or stop warmup in the mailbox settings. This prevents future managed assignments. Messages already submitted to a provider cannot be recalled.
+  </p>
   <h3>Disconnecting a mailbox</h3>
   <p>
     You can disconnect a mailbox at any time from the Mailboxes screen, and doing so deletes the data we derived from it. Deleting the workspace holding it does the same for every mailbox in it. When you disconnect a Gmail mailbox we also call Google's revocation endpoint with the token we held, which invalidates it and removes Warmbly from the third-party access list on your Google account, so you do not have to remove it yourself. Deleting our copy of a token alone would not do this.
@@ -155,7 +172,7 @@ const sections = [
 <section id="sharing" class="scroll-mt-24">
   <h2>08. Sharing with third parties</h2>
   <p>
-    We share personal data with infrastructure and operational providers that we depend on to run Warmbly. These include AWS for compute, storage, encryption, and queues, Cloudflare for edge security and bot protection, Stripe for billing, our partner-program provider for the partner referrals described above, PostHog for the website measurement, product analytics, session replay and error reporting described above, and the email providers you connect to Warmbly.
+    We share personal data with infrastructure and operational providers that we depend on to run Warmbly. These include AWS for compute, storage, encryption, and queues, Cloudflare for edge security and bot protection, Stripe for billing, Tolt for the partner referrals described above, PostHog for the website measurement, product analytics, session replay and error reporting described above, and the email providers you connect to Warmbly.
   </p>
   <p>
     We do not sell personal data. We do not share personal data with advertisers. We will disclose personal data when required by law, when we have your consent, or when necessary to investigate or stop abuse.
@@ -167,6 +184,7 @@ const sections = [
   <ul>
     <li>Account data is retained while your account is active and for a reasonable period after closure to allow recovery and to comply with our legal obligations.</li>
     <li>Mailbox credentials are deleted when you disconnect a mailbox, or when you delete the workspace holding it, and where the provider supports it the access grant is revoked with them. The mail we imported from that mailbox is deleted at the same time. See <a href="#google-data">Google and Microsoft mailbox data</a>.</li>
+    <li>We remove the routing links for completed managed tests under the warmup event retention schedule, by default after 365 days, or when either mailbox is deleted. The sending workspace can retain its test copy and aggregate report. Disconnecting cannot delete copies delivered to other mailboxes.</li>
     <li>Message and tracking data are deleted on a defined schedule after account closure, except where retention is required by law.</li>
     <li>Suppression lists are retained for as long as needed to honour unsubscribe and complaint requests on your behalf.</li>
     <li>Billing records are retained for the period required by applicable accounting and tax law.</li>

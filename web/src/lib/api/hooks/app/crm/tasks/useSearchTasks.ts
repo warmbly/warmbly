@@ -19,7 +19,7 @@ export const tasksSearchQuery = ({ filters, limit = 50 }: Omit<UseSearchTasksPro
         string | undefined
     >({
         queryKey: ["crm", "tasks", "search", filters, limit],
-        queryFn: async ({ pageParam }) => searchTasks(filters, pageParam, limit),
+        queryFn: async ({ pageParam, signal }) => searchTasks(filters, pageParam, limit, signal),
         initialPageParam: undefined,
         getNextPageParam: (lastPage) =>
             lastPage.pagination.has_more ? (lastPage.pagination.next_cursor ?? undefined) : undefined,

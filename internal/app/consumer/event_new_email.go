@@ -54,14 +54,27 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 		return nil
 	}
 	e.Message.ValidText()
-	if recorder, ok := s.PlacementRepo.(interface {
-		RecordProbeObservation(context.Context, uuid.UUID, string, string, []string, time.Time) error
-	}); ok && !strings.EqualFold(e.Message.Folder, models.FolderSent) && e.Message.MessageID != "" {
-		finish := arrivaldiag.Begin(ctx, arrivaldiag.ProbeObservation)
-		err := recorder.RecordProbeObservation(ctx, e.Message.EmailID, e.Message.MessageID, e.Message.Folder, e.Message.Flags, time.Now().UTC())
-		finish()
+	if s.PlacementRepo != nil && e.ReportOriginalMessageID != "" {
+		managed, err := s.PlacementRepo.IsManagedReport(ctx, e.Message.EmailID, e.ReportOriginalMessageID)
 		if err != nil {
-			return fmt.Errorf("record seed observation: %w", err)
+			return fmt.Errorf("%w: managed report lookup: %w", errWarmupVerification, err)
+		}
+		if managed {
+			return nil
+		}
+	}
+	if s.PlacementRepo != nil && e.Message.MessageID != "" {
+		finish := arrivaldiag.Begin(ctx, arrivaldiag.ProbeObservation)
+		handled, err := s.PlacementRepo.RecordPlacementArrival(ctx, e.Message, firstSenderAddress(e.Message.FromAddr), firstSenderAddress(e.Message.ToAddr), time.Now().UTC())
+		finish()
+		if errors.Is(err, repository.ErrManagedConfirmation) {
+			return fmt.Errorf("%w: %w", errWarmupVerification, err)
+		}
+		if err != nil {
+			return fmt.Errorf("record placement observation: %w", err)
+		}
+		if handled {
+			return nil
 		}
 	}
 	warmupToken := warmupTokenFromMessage(e.Message)
@@ -687,12 +700,17 @@ func (s *JobsService) performWarmupActions(ctx context.Context, e *models.JobEve
 		if hasAction(immediate, models.WarmupActionFile) || hasAction(immediate, models.WarmupActionRescueFromSpam) {
 			s.markSelfMove(ctx, e.Message.EmailID, e.Message.MessageID)
 		}
-		rescueQueued = hasAction(immediate, models.WarmupActionRescueFromSpam)
-		if rescueQueued {
+		rescue := hasAction(immediate, models.WarmupActionRescueFromSpam)
+		if rescue {
 			// Asks the worker to report what the rescue came to.
 			act.InternalID = e.Message.ID.String()
 		}
-		s.Publisher.PublishWarmupAction(ctx, workerID, &act)
+		// Only a rescue the bus accepted counts as requested in the placement history.
+		if err := s.Publisher.PublishWarmupAction(ctx, workerID, &act); err != nil {
+			log.Warn().Err(err).Str("email_id", e.Message.EmailID.String()).Msg("Failed to publish warmup actions")
+		} else {
+			rescueQueued = rescue
+		}
 	}
 
 	if len(delayed) == 0 {

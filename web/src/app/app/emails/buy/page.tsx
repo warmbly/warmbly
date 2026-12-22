@@ -152,7 +152,7 @@ function Checkout({ status }: { status: StoreStatus }) {
     const summary = { cart, status, prices, checkout };
     return (
         <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_420px] lg:gap-8 2xl:gap-10 lg:items-start">
-            <div className="min-w-0 pb-36 lg:pb-0 space-y-6">
+            <div className="min-w-0 pb-[calc(11rem+env(safe-area-inset-bottom))] lg:pb-0 space-y-6">
                 <div>
                     <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-slate-900">Buy mailboxes</h1>
                     <p className="mt-0.5 text-[12.5px] text-slate-500 leading-relaxed">

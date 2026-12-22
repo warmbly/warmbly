@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Tasks browser presented as a full-screen cover from the More hub, copying
@@ -12,9 +13,20 @@ import SwiftUI
 /// shows CRMTasksBoard instead.
 struct CRMTasksView: View {
     @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        // A workspace switch starts the list over instead of showing the last one's tasks.
+        CRMTasksBrowser().id(env.session.currentOrgID ?? "")
+    }
+}
+
+private struct CRMTasksBrowser: View {
+    @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var store = CRMTasksStore()
     @State private var showCreate = false
+    @State private var opened: CRMTask?
+    @State private var action = WorkspaceAction()
     @State private var sidebarOpen = false
     @State private var shown = false
     @State private var celebrate = 0
@@ -23,8 +35,10 @@ struct CRMTasksView: View {
     @State private var lingering: [String: CRMTask] = [:]
     @State private var paneWidth: CGFloat = 0
     @FocusState private var searchFocused: Bool
+    @State private var tasksRoom: LiveRoom?
+    @State private var refreshGate = LiveRefreshGate()
 
-    private var canWrite: Bool { env.session.can(.manageContacts) }
+    private var canWrite: Bool { env.session.canAct(.manageContacts) }
     private var isSearching: Bool { !store.query.trimmingCharacters(in: .whitespaces).isEmpty }
     /// Measured on the page itself, so a hidden iPad sidebar widens it into a board too.
     private var isBoard: Bool { paneWidth >= SplitMetrics.detailMinContentWidth }
@@ -49,6 +63,13 @@ struct CRMTasksView: View {
             .sheet(isPresented: $showCreate) {
                 CRMTaskCreateSheet(store: store)
             }
+            .navigationDestination(item: $opened) { task in
+                CRMRecordDetails(kind: .tasks, id: task.id)
+            }
+        }
+        .workspaceAction(action)
+        .onReceive(NotificationCenter.default.publisher(for: .workspaceDidChange)) { _ in
+            Task { await store.load(env.api) }
         }
         .task(id: store.query) {
             if store.hasLoaded {
@@ -57,9 +78,10 @@ struct CRMTasksView: View {
             guard !Task.isCancelled else { return }
             await store.load(env.api)
         }
-        .onChange(of: env.realtime.pulse(for: .crm)) {
-            Task { await store.load(env.api) }
-        }
+        .onChange(of: env.realtime.pulse(for: .crm)) { refresh() }
+        // A teammate's task change refetches ahead of the audit; one read per burst.
+        .livePatches(LiveCRMPatch.tasks, room: $tasksRoom) { _ in refresh() }
+        .onDisappear { refreshGate.cancel() }
         .sensoryFeedback(.selection, trigger: store.scope)
     }
 
@@ -207,7 +229,8 @@ struct CRMTasksView: View {
             canWrite: canWrite,
             shown: shown,
             celebrate: celebrate,
-            onToggle: { task in Task { await toggle(task) } }
+            onToggle: { task in Task { await toggle(task) } },
+            onOpen: { opened = $0 }
         ) {
             emptyState
         }
@@ -264,8 +287,10 @@ struct CRMTasksView: View {
                     }
                 }
                 Section {
-                    CRMEndMarker(scopedTasks.count, "task")
+                    CRMEndMarker(scopedTasks.count, store.hasMore ? "task loaded" : "task", plural: store.hasMore ? "tasks loaded" : nil)
                         .listRowBackground(Color.clear)
+                    CRMTaskFinderLink(store: store)
+                        .listRowBackground(Rectangle().fill(GroupedSurface.card))
                 }
             }
             .listStyle(.insetGrouped)
@@ -350,6 +375,16 @@ struct CRMTasksView: View {
             }
         }
         .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onTapGesture { opened = task }
+        .contextMenu {
+            Button { opened = task } label: { Label("Open task", systemImage: "checklist") }
+            if canWrite {
+                Button { Task { await toggle(task) } } label: {
+                    Label(task.isDone ? "Reopen" : "Mark done", systemImage: task.isDone ? "arrow.uturn.backward" : "checkmark.circle")
+                }
+            }
+        }
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: task.isDone)
         .listRowBackground(Rectangle().fill(GroupedSurface.card))
         .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 14))
@@ -370,8 +405,13 @@ struct CRMTasksView: View {
         store.types.first { $0.name == name }?.color
     }
 
+    private func refresh() {
+        refreshGate.request { await store.load(env.api) }
+    }
+
     private func toggle(_ task: CRMTask) async {
         guard canWrite else { return }
+        let org = env.session.currentOrgID
         let leftBefore = store.tasks(in: .dueToday).count
         if !task.isDone { completedPulse += 1 }
         lingering[task.id] = task
@@ -379,7 +419,14 @@ struct CRMTasksView: View {
             try? await Task.sleep(for: .milliseconds(900))
             _ = withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { lingering.removeValue(forKey: task.id) }
         }
-        try? await store.setDone(env.api, task: task, done: !task.isDone)
+        do {
+            try await store.setDone(env.api, task: task, done: !task.isDone)
+        } catch {
+            // The store already put it back; say why instead of leaving it looking undone.
+            action.error = error.localizedDescription
+            return
+        }
+        LiveSignal.send(env, LiveCRMPatch.tasks, LiveCRMPatch.taskChange, orgID: org)
         // Clearing the last task due today earns a little celebration.
         if !task.isDone, leftBefore > 0, store.tasks(in: .dueToday).isEmpty {
             celebrate += 1
@@ -456,20 +503,35 @@ struct CRMTaskCreateSheet: View {
     let store: CRMTasksStore
 
     @State private var title = ""
+    @State private var details = ""
     @State private var priority = "medium"
     @State private var typeName = ""
     @State private var hasDueDate = false
     @State private var dueDate = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
-    @State private var saving = false
-    @State private var errorMessage: String?
+    @State private var owner: [String] = []
+    @State private var contact: [String] = []
+    @State private var confirmDiscard = false
+    @State private var action = WorkspaceAction()
+    @State private var done = false
 
     private let priorities = ["low", "medium", "high", "urgent"]
+    private var dirty: Bool { !title.isEmpty || !details.isEmpty || hasDueDate || !owner.isEmpty || !contact.isEmpty }
+    private var titleValid: Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        return !trimmed.isEmpty && trimmed.count <= 255
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Task") {
                     TextField("Title", text: $title)
+                    TextField("Notes", text: $details, axis: .vertical)
+                        .lineLimit(2...6)
+                }
+                Section {
+                    WorkspaceSelection(title: "Assignee", source: .members, selected: $owner)
+                    WorkspaceSelection(title: "Contact", source: .contacts, selected: $contact)
                 }
                 Section("Due") {
                     Toggle("Set due date", isOn: $hasDueDate.animation())
@@ -496,52 +558,47 @@ struct CRMTaskCreateSheet: View {
                         }
                     }
                 }
-                if let errorMessage {
-                    Text(errorMessage)
-                        .font(.footnote)
-                        .foregroundStyle(WTheme.negative)
-                }
             }
             .navigationTitle("New task")
             .navigationBarTitleDisplayMode(.inline)
-            .presenceResource(nil, action: "editing")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { if dirty { confirmDiscard = true } else { dismiss() } }
+                        .confirmationDialog("Discard this task?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                            Button("Discard", role: .destructive) { dismiss() }
+                            Button("Keep editing", role: .cancel) {}
+                        }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Create") { create() }
-                            .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
+                    Button("Create") { create() }
+                        .disabled(!titleValid || action.busy || done)
                 }
             }
+            .interactiveDismissDisabled(dirty || action.busy)
+            .workspaceAction(action)
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
 
     private func create() {
-        let trimmed = title.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, !saving else { return }
-        saving = true
-        errorMessage = nil
-        var body = CRMTaskCreateBody(title: trimmed)
+        guard titleValid, !done else { return }
+        var body = CRMTaskCreateBody(title: title.trimmingCharacters(in: .whitespaces))
+        let notes = details.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !notes.isEmpty { body.description = notes }
         body.priority = priority
         if hasDueDate { body.dueDate = dueDate }
         if !typeName.isEmpty { body.type = typeName }
-
-        Task {
-            do {
-                try await store.create(env.api, body: body)
-                dismiss()
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            saving = false
-        }
+        body.assignedTo = owner.first
+        body.contactID = contact.first
+        let org = env.session.currentOrgID
+        action.run({
+            guard !done else { return }
+            try await store.create(env.api, body: body)
+            done = true
+            LiveSignal.send(env, LiveCRMPatch.tasks, LiveCRMPatch.taskChange, orgID: org)
+            dismiss()
+        }, in: org, announce: false)
     }
 }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Creating a workspace wears the same air as sign-up: the sky with its
 /// flight ambience and a step badge, a full-bleed white sheet below. Two
@@ -47,6 +48,8 @@ struct WorkspaceCreateFlow: View {
     @State private var busy = false
     @State private var errorMessage: String?
     @State private var errorPulse = 0
+    /// Set once the server has made the workspace, so a retry opens it instead of creating another.
+    @State private var createdOrgID: String?
 
     @FocusState private var nameFocused: Bool
     @FocusState private var focusedInvite: UUID?
@@ -80,7 +83,7 @@ struct WorkspaceCreateFlow: View {
 
     private var topBar: some View {
         FlowTopBar(
-            onBack: page == .name ? nil : { goBack() },
+            onBack: page == .name || createdOrgID != nil ? nil : { goBack() },
             progress: (page.rawValue, Page.allCases.count)
         ) {
             if context == .gate {
@@ -188,8 +191,9 @@ struct WorkspaceCreateFlow: View {
 
             if page == .invite {
                 Button("Skip for now") {
-                    inviteEmails = [InviteEntry()]
-                    Task { await advance(skipping: true) }
+                    // Skipping sends nothing, whatever was typed.
+                    errorMessage = nil
+                    Task { await submit(invites: []) }
                 }
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -277,7 +281,7 @@ struct WorkspaceCreateFlow: View {
                 .padding(.top, 14)
             }
 
-            Text("Everyone joins as a member. Fine-tune roles later in Team.")
+            Text("Everyone joins as a Viewer, with read-only access. Change roles later in Team.")
                 .font(.system(size: 13))
                 .foregroundStyle(.tertiary)
                 .padding(.top, 12)
@@ -331,10 +335,13 @@ struct WorkspaceCreateFlow: View {
         return t.contains("@") && t.contains(".") && !t.hasSuffix("@")
     }
 
+    /// Each address once, in the order typed, leaving out the member's own.
     private var validInvites: [String] {
-        inviteEmails
+        let own = env.session.user?.email.lowercased()
+        var seen = Set<String>()
+        return inviteEmails
             .map { $0.email.trimmingCharacters(in: .whitespaces).lowercased() }
-            .filter { looksLikeEmail($0) }
+            .filter { looksLikeEmail($0) && $0 != own && seen.insert($0).inserted }
     }
 
     private var canAdvance: Bool {
@@ -360,11 +367,11 @@ struct WorkspaceCreateFlow: View {
         }
     }
 
-    private func advance(skipping: Bool = false) async {
-        guard canAdvance || skipping else { return }
+    private func advance() async {
+        guard canAdvance, !busy else { return }
         errorMessage = nil
         if page == .invite {
-            await submit()
+            await submit(invites: validInvites)
             return
         }
         nameFocused = false
@@ -374,29 +381,90 @@ struct WorkspaceCreateFlow: View {
         }
     }
 
-    /// Creates the workspace (the session switches into it), then sends the
-    /// invitations best-effort: the workspace exists either way, and failed
-    /// invites reappear as absent rows in Team where they can be re-sent.
-    private func submit() async {
+    /// Creates the workspace once and sends invitations in it; failures are reported via the session notice for Team.
+    private func submit(invites: [String]) async {
+        guard !busy else { return }
         busy = true
+        defer { busy = false }
+        let session = env.session
+        let api = env.api
         do {
-            try await env.session.createOrganization(name: trimmedName)
-            for email in validInvites {
-                let _: MoreInviteResponse? = try? await env.api.post(
-                    "organization/members/invite",
-                    body: MoreInviteBody(email: email, roleIDs: [])
-                )
+            if let createdOrgID {
+                // Created on an earlier attempt that failed while opening it.
+                try await session.switchOrganization(createdOrgID)
+            } else {
+                try await session.createOrganization(name: trimmedName) { createdOrgID = $0 }
             }
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            if context == .cover { onClose() }
-            // In the gate context the session phase flips to .ready and
-            // RootView swaps this flow out on its own.
         } catch {
             withAnimation(.easeOut(duration: 0.2)) {
-                errorMessage = (error as? APIError)?.errorDescription ?? error.localizedDescription
+                errorMessage = createdOrgID == nil
+                    ? error.localizedDescription
+                    : "\(trimmedName) was created but didn't open. \(error.localizedDescription)"
             }
             errorPulse += 1
+            return
         }
-        busy = false
+        guard let orgID = createdOrgID, let owner = session.workspaceOwner, owner.orgID == orgID else {
+            // Something else took the session over; invitations are never sent from another workspace.
+            if !invites.isEmpty, session.user != nil {
+                session.sessionNotice = Self.unsentNotice(invites, reason: "The workspace changed before they went out.")
+            }
+            return
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if context == .cover { onClose() }
+        // In the gate context RootView has already swapped this flow out.
+        guard !invites.isEmpty else { return }
+        let unsent = await WorkspaceContext.$owner.withValue(owner) {
+            await Self.sendInvites(invites, api: api)
+        }
+        guard let unsent, session.workspaceOwner == owner else { return }
+        session.sessionNotice = unsent
+    }
+
+    /// Invites each address once as a read-only Viewer; returns a message about failures, or nil when all went out.
+    private static func sendInvites(_ emails: [String], api: APIClient) async -> String? {
+        let viewer: String
+        do {
+            let roles: WorkspaceValue = try await api.get("organization/roles")
+            guard let id = roles.record.rows("data").first(where: { $0.text("name") == "Viewer" })?.recordID,
+                  !id.isEmpty else {
+                return unsentNotice(emails, reason: "This workspace has no Viewer role to invite them with.")
+            }
+            viewer = id
+        } catch {
+            return failureNotice(error, emails)
+        }
+        var failed: [(String, String)] = []
+        for (index, email) in emails.enumerated() {
+            do {
+                try await api.change(.post, "organization/members/invite",
+                                     ["email": .string(email), "role_ids": .strings([viewer])])
+            } catch let error as APIError where error.code == "reauth_required" {
+                // Every later invitation would be refused the same way.
+                return unsentNotice(Array(emails[index...]) + failed.map(\.0),
+                                    reason: "Sending invitations needs a recent sign-in.")
+            } catch let error as RequestScopeError {
+                return error == .signedOut ? nil : failureNotice(error, Array(emails[index...]) + failed.map(\.0))
+            } catch {
+                failed.append((email, error.localizedDescription))
+            }
+        }
+        guard !failed.isEmpty else { return nil }
+        let reasons = Set(failed.map(\.1))
+        return unsentNotice(failed.map(\.0), reason: reasons.count == 1 ? reasons.first : nil)
+    }
+
+    private static func failureNotice(_ error: Error, _ emails: [String]) -> String? {
+        if case RequestScopeError.signedOut = error { return nil }
+        return unsentNotice(emails, reason: error.localizedDescription)
+    }
+
+    private static func unsentNotice(_ emails: [String], reason: String?) -> String {
+        let who = emails.count == 1
+            ? "The invitation to \(emails[0]) wasn't sent."
+            : "Invitations to \(emails.joined(separator: ", ")) weren't sent."
+        let why = reason.map { " \($0)" } ?? ""
+        return "Your workspace is ready. \(who)\(why) Send \(emails.count == 1 ? "it" : "them") again from Team."
     }
 }

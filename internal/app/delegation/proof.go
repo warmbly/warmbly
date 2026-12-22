@@ -68,6 +68,19 @@ type TXTLookup interface {
 	LookupTXT(ctx context.Context, name string) ([]string, error)
 }
 
+// statePrefix adds the native marker after a flow's own prefix when the native app started it.
+func statePrefix(ctx context.Context, prefix string) string {
+	if config.NativeReturnFromContext(ctx) {
+		return prefix + config.NativeStateMarker
+	}
+	return prefix
+}
+
+// IsNativeState reports whether an administrator sign-in state carries the native app's marker.
+func IsNativeState(state string) bool {
+	return strings.HasPrefix(state, googleStatePrefix+config.NativeStateMarker) || strings.HasPrefix(state, microsoftStatePrefix+config.NativeStateMarker)
+}
+
 func newState(prefix string) (string, error) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
@@ -215,7 +228,7 @@ func (s *Service) StartGoogle(ctx context.Context, orgID, userID uuid.UUID, doma
 	if !s.googleSigninEnabled() || s.states == nil {
 		return out, nil
 	}
-	state, err := newState(googleStatePrefix)
+	state, err := newState(statePrefix(ctx, googleStatePrefix))
 	if err != nil {
 		return nil, errx.InternalError()
 	}
@@ -361,7 +374,7 @@ func (s *Service) StartMicrosoft(ctx context.Context, orgID, userID uuid.UUID) (
 	if s.states == nil {
 		return "", "", errx.InternalError()
 	}
-	state, err := newState(microsoftStatePrefix)
+	state, err := newState(statePrefix(ctx, microsoftStatePrefix))
 	if err != nil {
 		return "", "", errx.InternalError()
 	}

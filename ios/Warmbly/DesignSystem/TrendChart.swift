@@ -49,7 +49,7 @@ struct CountUpText: View, Animatable {
     var value: Double
     var format: (Double) -> String
 
-    var animatableData: Double {
+    nonisolated var animatableData: Double {
         get { value }
         set { value = newValue }
     }
@@ -68,18 +68,25 @@ struct TrendChart: View {
     let days: [TrendDay]
     var shown: Bool
     var caption = "Last 14 days"
+    /// With a binding the readout turns into toggles over all four series; without one Sent, Opens and Replies are drawn as always.
+    var hidden: Binding<Set<Metric>>? = nil
 
-    enum Metric: String, CaseIterable, Identifiable {
+    enum Metric: String, CaseIterable, Identifiable, Sendable {
         case sent = "Sent"
         case opens = "Opens"
+        case clicks = "Clicks"
         case replies = "Replies"
 
         var id: String { rawValue }
+
+        /// What a chart without customization draws.
+        static let standard: [Metric] = [.sent, .opens, .replies]
 
         var color: Color {
             switch self {
             case .sent: WTheme.accent
             case .opens: WTheme.special
+            case .clicks: Tone.orange.color
             case .replies: WTheme.positive
             }
         }
@@ -88,6 +95,7 @@ struct TrendChart: View {
             switch self {
             case .sent: day.sent
             case .opens: day.opens
+            case .clicks: day.clicks
             case .replies: day.replies
             }
         }
@@ -96,6 +104,7 @@ struct TrendChart: View {
     @State private var selected: Date?
     @State private var drawn: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Days are UTC buckets, so they are named in UTC.
     private static let dayFormat: Date.FormatStyle = {
@@ -111,8 +120,19 @@ struct TrendChart: View {
         return days.first { utc.isDate($0.date, inSameDayAs: selected) }
     }
 
+    /// The readout's series: all four when customizable, else the standard three.
+    private var listed: [Metric] { hidden == nil ? Metric.standard : Metric.allCases }
+
+    /// The series drawn; never empty.
+    private var drawnMetrics: [Metric] {
+        guard let hidden else { return Metric.standard }
+        let visible = Metric.allCases.filter { !hidden.wrappedValue.contains($0) }
+        return visible.isEmpty ? [.sent] : visible
+    }
+
     private var peak: Double {
-        Double(days.map { max($0.sent, $0.opens, $0.replies) }.max() ?? 0)
+        let metrics = drawnMetrics
+        return Double(days.map { day in metrics.map { $0.value(day) }.max() ?? 0 }.max() ?? 0)
     }
 
     var body: some View {
@@ -138,25 +158,21 @@ struct TrendChart: View {
 
     private var lastDay: TrendDay? { days.last }
 
+    private var readoutColumns: [GridItem] {
+        let count = dynamicTypeSize.isAccessibilitySize ? 2 : listed.count
+        return Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .topLeading), count: count)
+    }
+
     private var readout: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(Metric.allCases) { metric in
+            LazyVGrid(columns: readoutColumns, alignment: .leading, spacing: 12) {
+                ForEach(listed) { metric in
                     let value = selectedDay.map(metric.value) ?? days.reduce(0) { $0 + metric.value($1) }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Circle().fill(metric.color).frame(width: 7, height: 7)
-                            Text(metric.rawValue)
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(WTheme.inkSecondary)
-                        }
-                        Text("\(value)")
-                            .font(.system(size: 26, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(WTheme.ink)
-                            .contentTransition(.numericText(value: Double(value)))
+                    if let hidden {
+                        toggle(metric, value: value, hidden: hidden)
+                    } else {
+                        readoutCell(metric, value: value, on: true)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             Text(selectedDay.map { Self.dayFormat.format($0.date) } ?? caption)
@@ -168,22 +184,70 @@ struct TrendChart: View {
         .animation(.snappy(duration: 0.4), value: days.first?.date)
     }
 
-    private var chart: some View {
-        Chart {
-            ForEach(days) { day in
-                AreaMark(
-                    x: .value("Day", day.date, unit: .day),
-                    y: .value("Count", day.sent),
-                    series: .value("Metric", "Sent area")
-                )
-                .interpolationMethod(.monotone)
-                .foregroundStyle(LinearGradient(
-                    colors: [Metric.sent.color.opacity(0.22), Metric.sent.color.opacity(0.01)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ))
+    private func readoutCell(_ metric: Metric, value: Int, on: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(on ? metric.color : Color.clear)
+                    .overlay(Circle().stroke(metric.color, lineWidth: on ? 0 : 1.5))
+                    .frame(width: 7, height: 7)
+                Text(metric.rawValue)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .lineLimit(1)
             }
-            ForEach(Metric.allCases) { metric in
+            Text("\(value)")
+                .font(.system(size: 26, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(on ? WTheme.ink : WTheme.inkTertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .contentTransition(.numericText(value: Double(value)))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A legend entry that shows or hides its series; the last one drawn stays on.
+    private func toggle(_ metric: Metric, value: Int, hidden: Binding<Set<Metric>>) -> some View {
+        let on = !hidden.wrappedValue.contains(metric)
+        let last = on && drawnMetrics == [metric]
+        return Button {
+            withAnimation(.snappy(duration: 0.3)) {
+                if on { if !last { hidden.wrappedValue.insert(metric) } } else { hidden.wrappedValue.remove(metric) }
+            }
+        } label: {
+            readoutCell(metric, value: value, on: on)
+                .frame(minHeight: 44, alignment: .topLeading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(metric.rawValue), \(value)")
+        .accessibilityValue(on ? "On the chart" : "Hidden from the chart")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint(last ? "At least one series stays on the chart" : on ? "Hides this series" : "Shows this series")
+    }
+
+    private var chart: some View {
+        let metrics = drawnMetrics
+        let lead = metrics.first ?? .sent
+        return Chart {
+            if metrics.contains(.sent) {
+                ForEach(days) { day in
+                    AreaMark(
+                        x: .value("Day", day.date, unit: .day),
+                        y: .value("Count", day.sent),
+                        series: .value("Metric", "Sent area")
+                    )
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(LinearGradient(
+                        colors: [Metric.sent.color.opacity(0.22), Metric.sent.color.opacity(0.01)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ))
+                }
+            }
+            ForEach(metrics) { metric in
                 ForEach(days) { day in
                     LineMark(
                         x: .value("Day", day.date, unit: .day),
@@ -199,15 +263,15 @@ struct TrendChart: View {
                 // Today is still being written: a soft ping where the line ends.
                 PointMark(
                     x: .value("Day", today.date, unit: .day),
-                    y: .value("Count", today.sent)
+                    y: .value("Count", lead.value(today))
                 )
-                .symbol { LiveDot(color: Metric.sent.color, size: 8) }
+                .symbol { LiveDot(color: lead.color, size: 8) }
             }
             if let day = selectedDay {
                 RuleMark(x: .value("Day", day.date, unit: .day))
                     .foregroundStyle(WTheme.ink.opacity(0.16))
                     .lineStyle(StrokeStyle(lineWidth: 1.5))
-                ForEach(Metric.allCases) { metric in
+                ForEach(metrics) { metric in
                     PointMark(
                         x: .value("Day", day.date, unit: .day),
                         y: .value("Count", metric.value(day))

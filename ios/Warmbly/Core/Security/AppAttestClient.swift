@@ -22,6 +22,7 @@ actor AppAttestClient {
         case login
         case register
         case resetPassword = "reset_password"
+        case resetPasswordConfirm = "reset_password_confirm"
     }
 
     enum Failure: LocalizedError {
@@ -46,7 +47,8 @@ actor AppAttestClient {
     }
 
     private let api: APIClient
-    private var registering: Task<String, Error>?
+    /// One registration per server, so a key made for one is never stored or used for another.
+    private var registering: [String: Task<String, Error>] = [:]
 
     init(api: APIClient) {
         self.api = api
@@ -54,37 +56,45 @@ actor AppAttestClient {
 
     static var isSupported: Bool { DCAppAttestService.shared.isSupported }
 
-    private static var storageKey: String { "app_attest_key." + AppConfig.serverOrigin }
+    /// Keyed by the stored origin string, as keys saved by earlier builds are.
+    private static func storageKey(_ server: String) -> String { "app_attest_key." + server }
 
-    /// Signs a fresh challenge for action with this install's key, registering it first if needed.
-    func proof(for action: Action) async throws -> Proof {
+    /// Signs a fresh challenge for `action` with this install's key for `server`, registering first if needed; never sent elsewhere.
+    func proof(for action: Action, server: String = AppConfig.serverOrigin) async throws -> Proof {
         guard Self.isSupported else { throw Failure.unsupported }
-        let keyID = try await registeredKey()
-        let challenge = try await fetchChallenge()
-        let clientData = Data("warmbly-app-attest/v1\n\(action.rawValue)\n\(challenge)".utf8)
-        do {
-            let assertion = try await DCAppAttestService.shared.generateAssertion(keyID, clientDataHash: Self.hash(clientData))
-            return Proof(keyID: keyID, assertion: assertion.base64EncodedString(), challenge: challenge)
-        } catch let error as DCError where error.code == .invalidKey {
-            // The system dropped the key (a restore onto another device); the next proof makes a new one.
-            forgetKey()
-            throw error
+        let origin = APIClient.originKey(for: server)
+        return try await WorkspaceContext.$origin.withValue(origin) {
+            let keyID = try await registeredKey(server: server, origin: origin)
+            let challenge = try await fetchChallenge()
+            let clientData = Data("warmbly-app-attest/v1\n\(action.rawValue)\n\(challenge)".utf8)
+            do {
+                let assertion = try await DCAppAttestService.shared.generateAssertion(keyID, clientDataHash: Self.hash(clientData))
+                return Proof(keyID: keyID, assertion: assertion.base64EncodedString(), challenge: challenge)
+            } catch let error as DCError where error.code == .invalidKey {
+                // The system dropped the key (a restore onto another device); the next proof makes a new one.
+                forgetKey(server: server, keyID: keyID)
+                throw error
+            }
         }
     }
 
-    /// Drops the stored key, so the next proof registers a new one.
-    func forgetKey() {
-        UserDefaults.standard.removeObject(forKey: Self.storageKey)
+    /// Drops `server`'s stored key so the next proof registers anew; with `keyID`, only while that is still the stored key.
+    func forgetKey(server: String = AppConfig.serverOrigin, keyID: String? = nil) {
+        let key = Self.storageKey(server)
+        if let keyID, UserDefaults.standard.string(forKey: key) != keyID { return }
+        UserDefaults.standard.removeObject(forKey: key)
     }
 
-    private func registeredKey() async throws -> String {
-        if let keyID = UserDefaults.standard.string(forKey: Self.storageKey) { return keyID }
-        if let registering { return try await registering.value }
-        let task = Task { try await self.register() }
-        registering = task
-        defer { registering = nil }
+    private func registeredKey(server: String, origin: String) async throws -> String {
+        let key = Self.storageKey(server)
+        if let keyID = UserDefaults.standard.string(forKey: key) { return keyID }
+        if let running = registering[origin] { return try await running.value }
+        let task = Task { try await WorkspaceContext.$origin.withValue(origin) { try await self.register() } }
+        registering[origin] = task
+        defer { if registering[origin] == task { registering[origin] = nil } }
         let keyID = try await task.value
-        UserDefaults.standard.set(keyID, forKey: Self.storageKey)
+        // Filed under the server it was attested with, whatever is configured now.
+        UserDefaults.standard.set(keyID, forKey: key)
         return keyID
     }
 

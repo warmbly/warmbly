@@ -15,6 +15,7 @@ import toast from "react-hot-toast/headless";
 import cancelScheduled from "@/lib/api/client/app/unibox/cancelScheduled";
 import { useOutboxStore, type OutboxEntry } from "@/hooks/useOutboxStore";
 import { useComposeStore } from "@/hooks/useComposeStore";
+import { loadReplyDraft, saveReplyDraft } from "@/lib/unibox/replyDraft";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
 import useClickOutside from "@/hooks/useClickOutside";
@@ -90,9 +91,13 @@ export default function OutboxIndicator() {
                 useComposeStore.getState().openDraft(entry.seed);
                 toast.success("Send cancelled, back to your draft");
             } else if (entry.kind === "reply" && entry.reply) {
+                const { draftKey, draft, threadId } = entry.reply;
+                // The exact message can be several pages away. Save before navigating.
+                const saved = draftKey && !loadReplyDraft(draftKey) && saveReplyDraft(draftKey, draft);
                 useOutboxStore.getState().setReplyRestore(entry.reply);
-                navigate({ to: "/app/unibox/{-$scope}/{-$threadId}", params: { scope: "all", threadId: entry.reply.threadId } });
-                toast.success("Send cancelled, back to your reply");
+                navigate({ to: "/app/unibox/{-$scope}/{-$threadId}", params: { scope: "all", threadId } });
+                if (saved) toast.success("Send cancelled, reply saved as a draft");
+                else toast.error("Send cancelled. Reopen your reply before reloading because this draft couldn’t be saved.");
             } else {
                 toast.success("Send cancelled");
             }

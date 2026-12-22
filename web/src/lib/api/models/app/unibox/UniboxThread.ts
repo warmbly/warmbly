@@ -1,8 +1,4 @@
-// Thread response from GET /unibox/thread. The server returns
-// MailSearchResult: a preview array (id, email_id, thread_id,
-// from_addr, to_addr, subject, snippet, internal_date, seen) plus
-// cursor pagination. No body column exists yet — snippet is the
-// renderable content per message.
+// GET /unibox/thread returns previews. GET /unibox/:id supplies the body.
 
 export interface UniboxThreadMessage {
     id: string
@@ -10,12 +6,18 @@ export interface UniboxThreadMessage {
     thread_id: string
     from_addr: string[]
     to_addr: string[]
+    cc?: string[]
+    reply_to?: string[]
     subject: string
     snippet: string
     internal_date: Date
     seen: boolean
+    ai_draft_skip_reason?: string
     /** The workspace mailbox that sent the email this one replies to, when another mailbox holds it. */
     answers_mailbox_id?: string
+    message_id?: string
+    reply_parent_id?: string
+    exclude_from_reply?: boolean
 }
 
 export default interface UniboxThread {

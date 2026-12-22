@@ -116,7 +116,9 @@ const (
 )
 
 type CampaignSummary struct {
-	TotalContacts int `json:"total_contacts"`
+	ExternalReplies int `json:"external_replies"`
+	TotalResponses  int `json:"total_responses"`
+	TotalContacts   int `json:"total_contacts"`
 	// FirstSentAt is the campaign's earliest email send whatever the period,
 	// nil before one; it resolves an all-time date_range.
 	FirstSentAt   *time.Time `json:"-"`
@@ -270,7 +272,7 @@ type ColdRampInfo struct {
 	Ceiling    int `json:"ceiling"`
 	MailboxCap int `json:"mailbox_cap"`
 	// DaysToFullCap is how many clean days remain before Ceiling reaches
-	// MailboxCap, 0 when it arrives today.
+	// MailboxCap, 0 when it arrives today, -1 when no date is known.
 	DaysToFullCap int `json:"days_to_full_cap"`
 	// Held is set when a recent spam placement is pausing the climb.
 	Held bool `json:"held"`

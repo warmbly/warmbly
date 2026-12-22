@@ -48,6 +48,7 @@ var scopeAwareRoutes = map[string]bool{
 	"GET /v1/subscription":                   true,
 	"GET /v1/subscription/features":          true,
 	"GET /v1/campaigns":                      true,
+	"GET /v1/campaigns/sender-capacity":      true,
 	"GET /v1/campaigns-overview":             true,
 	"GET /v1/campaigns/:id":                  true,
 	"GET /v1/campaigns/:id/logs":             true,
@@ -64,12 +65,14 @@ var scopeAwareRoutes = map[string]bool{
 	"GET /v1/emails":                         true,
 	"GET /v1/emails/:id":                     true,
 	"GET /v1/unibox":                         true,
+	"GET /v1/unibox/waiting-on-me":           true,
 	"GET /v1/unibox/count":                   true,
 	"GET /v1/unibox/overview":                true,
 	"GET /v1/unibox/thread":                  true,
 	"GET /v1/unibox/thread/labels":           true,
 	"GET /v1/unibox/scheduled":               true,
 	"GET /v1/unibox/:id":                     true,
+	"GET /v1/unibox/:id/reply-history":       true,
 }
 
 // ScopeCheck names how a scope action route holds its target to the member's grants.
@@ -92,21 +95,25 @@ type ScopeAction struct {
 
 // scopeActionRoutes are the writes a restricted member may make through a role that acts in scope.
 var scopeActionRoutes = map[string]ScopeAction{
-	"PUT /v1/unibox/thread/labels":          {models.PermAccessUnibox, ScopeCheckMailbox},
-	"PATCH /v1/unibox/seen":                 {models.PermAccessUnibox, ScopeCheckMailbox},
-	"PATCH /v1/unibox/folder":               {models.PermAccessUnibox, ScopeCheckMailbox},
-	"POST /v1/unibox/reply":                 {models.PermAccessUnibox, ScopeCheckMailbox},
-	"POST /v1/unibox/snooze":                {models.PermAccessUnibox, ScopeCheckMailbox},
-	"DELETE /v1/unibox/snooze":              {models.PermAccessUnibox, ScopeCheckOwnRows},
-	"DELETE /v1/unibox/scheduled/:task_id":  {models.PermAccessUnibox, ScopeCheckMailbox},
-	"PATCH /v1/campaigns/:id":               {models.PermManageCampaigns, ScopeCheckCampaignParam},
-	"POST /v1/campaigns/:id/steps":          {models.PermManageCampaigns, ScopeCheckCampaignParam},
-	"PATCH /v1/campaigns/:id/steps/:sid":    {models.PermManageCampaigns, ScopeCheckCampaignParam},
-	"PATCH /v1/campaigns/:id/steps/reorder": {models.PermManageCampaigns, ScopeCheckCampaignParam},
-	"DELETE /v1/campaigns/:id/steps/:sid":   {models.PermManageCampaigns, ScopeCheckCampaignParam},
-	"PATCH /v1/campaigns/:id/step-layout":   {models.PermManageCampaigns, ScopeCheckCampaignParam},
-	"POST /v1/campaigns/:id/start":          {models.PermSendCampaigns, ScopeCheckCampaignParam},
-	"POST /v1/campaigns/:id/stop":           {models.PermSendCampaigns, ScopeCheckCampaignParam},
+	"POST /v1/campaigns/:id/leads/:contactId/external-reply":            {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"POST /v1/campaigns/:id/leads/bulk/external-reply":                  {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"DELETE /v1/campaigns/:id/leads/:contactId/external-reply/:replyId": {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"PUT /v1/unibox/thread/labels":                                      {models.PermAccessUnibox, ScopeCheckMailbox},
+	"PATCH /v1/unibox/seen":                                             {models.PermAccessUnibox, ScopeCheckMailbox},
+	"PATCH /v1/unibox/folder":                                           {models.PermAccessUnibox, ScopeCheckMailbox},
+	"POST /v1/unibox/reply":                                             {models.PermAccessUnibox, ScopeCheckMailbox},
+	"POST /v1/unibox/snooze":                                            {models.PermAccessUnibox, ScopeCheckMailbox},
+	"DELETE /v1/unibox/snooze":                                          {models.PermAccessUnibox, ScopeCheckOwnRows},
+	"DELETE /v1/unibox/scheduled/:task_id":                              {models.PermAccessUnibox, ScopeCheckMailbox},
+	"PATCH /v1/campaigns/:id":                                           {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"POST /v1/campaigns/:id/steps":                                      {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"POST /v1/campaigns/:id/steps/append":                               {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"PATCH /v1/campaigns/:id/steps/:sid":                                {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"PATCH /v1/campaigns/:id/steps/reorder":                             {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"DELETE /v1/campaigns/:id/steps/:sid":                               {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"PATCH /v1/campaigns/:id/step-layout":                               {models.PermManageCampaigns, ScopeCheckCampaignParam},
+	"POST /v1/campaigns/:id/start":                                      {models.PermSendCampaigns, ScopeCheckCampaignParam},
+	"POST /v1/campaigns/:id/stop":                                       {models.PermSendCampaigns, ScopeCheckCampaignParam},
 }
 
 // ScopeAwareRoutes lists grant-aware and target-authorized routes for the route-table test.

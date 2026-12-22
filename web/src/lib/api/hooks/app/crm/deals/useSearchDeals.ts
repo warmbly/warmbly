@@ -19,7 +19,7 @@ export const dealsSearchQuery = ({ filters, limit = 50 }: Omit<UseSearchDealsPro
         string | undefined
     >({
         queryKey: ["crm", "deals", "search", filters, limit],
-        queryFn: async ({ pageParam }) => searchDeals(filters, pageParam, limit),
+        queryFn: async ({ pageParam, signal }) => searchDeals(filters, pageParam, limit, signal),
         initialPageParam: undefined,
         getNextPageParam: (lastPage) =>
             lastPage.pagination.has_more ? (lastPage.pagination.next_cursor ?? undefined) : undefined,

@@ -11,6 +11,7 @@ package tmplfuncs
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"text/template"
@@ -75,7 +76,20 @@ func ListHas(list any, item any) bool {
 	return false
 }
 
+func FirstWord(s string) string {
+	words := strings.Fields(s)
+	if len(words) == 0 {
+		return ""
+	}
+	return words[0]
+}
+
 var funcs = template.FuncMap{
+	"first": func(v any) string { return FirstWord(valueString(v)) },
+	"urlencode": func(v any) (string, error) {
+		s := valueString(v)
+		return bounded(len(s)*3, func() string { return url.QueryEscape(s) })
+	},
 	// Arithmetic (coercing; division/modulo by zero yield 0, never panic).
 	"add": func(a, b any) float64 { return toFloat(a) + toFloat(b) },
 	"sub": func(a, b any) float64 { return toFloat(a) - toFloat(b) },

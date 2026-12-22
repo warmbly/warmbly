@@ -426,8 +426,7 @@ func (s *Service) giveUp(ctx context.Context, c *models.SavedCardCharge, cause e
 	return fmt.Errorf("charge %s failed after %d tries: %w", c.ID, maxTries, cause)
 }
 
-// disable turns automatic reload off after a charge it cannot recover from,
-// so nothing else is charged, and tells whoever manages billing.
+// disable stops automatic reload after a permanent failure and alerts billing managers.
 func (s *Service) disable(ctx context.Context, orgID uuid.UUID, code string) {
 	s.cancelPendingReload(ctx, orgID)
 	turnedOff, err := s.settings.DisableAutoReload(ctx, orgID, code)
@@ -448,13 +447,13 @@ func (s *Service) disable(ctx context.Context, orgID uuid.UUID, code string) {
 func reloadFailureCopy(code string) string {
 	switch code {
 	case models.ReloadAuthenticationRequired:
-		return "Your bank asked to confirm the last automatic reload, which can't happen without you. Automatic reload is off, so nothing else is charged. Add money once to confirm the card, then turn it back on."
+		return "Your bank asked to confirm the last automatic reload, which can't happen without you. Automatic reload is off. Existing subscriptions still renew. Add money once to confirm the card, then turn it back on."
 	case models.ReloadNoPaymentMethod:
 		return "There is no saved card to charge. Automatic reload is off. Add a card, then turn it back on."
 	case models.ReloadCardDeclined:
-		return "The card on file was declined. Automatic reload is off, so nothing else is charged. Update the card, then turn it back on."
+		return "The card on file was declined. Automatic reload is off. Existing subscriptions still renew. Update the card, then turn it back on."
 	}
-	return "The last automatic reload could not be charged. Automatic reload is off, so nothing else is charged. Check the card, then turn it back on."
+	return "The last automatic reload could not be charged. Automatic reload is off. Existing subscriptions still renew. Check the card, then turn it back on."
 }
 
 // SettleChargeInvoice settles a charge whose invoice Stripe reports paid.
@@ -547,6 +546,15 @@ func (s *Service) ChargeStore(ctx context.Context, orgID uuid.UUID, amount model
 	}
 	return s.chargeCard(ctx, &models.SavedCardCharge{OrgID: orgID, Kind: models.SavedCardStore, Amount: amount,
 		ChargeKey: key, Description: description}, offSession)
+}
+
+// StoreChargeStatus reads an existing store payment without attempting another charge.
+func (s *Service) StoreChargeStatus(ctx context.Context, orgID uuid.UUID, key string) (string, error) {
+	c, err := s.charges.GetByKey(ctx, orgID, key)
+	if err != nil || c == nil || c.Kind != models.SavedCardStore {
+		return "", err
+	}
+	return c.Status, nil
 }
 
 // chargeCard runs one saved-card charge to the end it reaches now: paid, still

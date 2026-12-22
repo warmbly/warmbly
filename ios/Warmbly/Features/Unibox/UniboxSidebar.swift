@@ -13,11 +13,13 @@ struct UniboxSidebar: View {
     let selection: UniboxScope
     let topInset: CGFloat
     let revealed: Bool
-    let canCompose: Bool
+    /// Unrestricted inbox readers; drafts stay reachable while writes are paused.
+    let canReadDrafts: Bool
     let canMarkRead: Bool
     let onSelect: (UniboxScope) -> Void
     let onScheduled: () -> Void
     let onDrafts: () -> Void
+    let onSocial: () -> Void
 
     @Environment(AppEnvironment.self) private var env
     @Namespace private var activeNS
@@ -30,6 +32,8 @@ struct UniboxSidebar: View {
     @State private var renameText = ""
     @State private var editorSection: EditorTarget?
     @State private var starPulse = 0
+    /// A folder whose every unread message is about to be marked read for the whole workspace.
+    @State private var markReadFolder: String?
 
     private struct EditorTarget: Identifiable {
         let section: String
@@ -44,14 +48,24 @@ struct UniboxSidebar: View {
             DrawerWorkspaceHeader(topInset: topInset)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if canCompose, store.composeDraftCount > 0 {
+                    if canReadDrafts {
                         draftsRow
+                    }
+                    if store.showsSocial {
+                        socialRow
                     }
                     ForEach(presentSections, id: \.self) { section in
                         sectionView(section)
                             .transition(.opacity)
                     }
                     customizeButton
+                    if let saveError = rail.saveError {
+                        Label(saveError, systemImage: "exclamationmark.triangle")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(WTheme.negative)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 6)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
@@ -86,6 +100,18 @@ struct UniboxSidebar: View {
         } message: {
             Text("Leave it empty to use \(renameTarget?.label ?? "its own name") again.")
         }
+        .confirmationDialog(
+            "Mark everything in \(UniboxRail.folderTitle(markReadFolder ?? "")) as read?",
+            isPresented: Binding(get: { markReadFolder != nil }, set: { if !$0 { markReadFolder = nil } }),
+            titleVisibility: .visible,
+            presenting: markReadFolder
+        ) { folder in
+            Button("Mark all as read") {
+                Task { await store.markFolderRead(env.api, folder: folder, badges: env.badges) }
+            }
+        } message: { _ in
+            Text("Read state is shared, so every unread conversation in this folder reads as read for the whole workspace.")
+        }
         .sheet(item: $editorSection) { target in
             UniboxRailEditor(
                 rail: rail,
@@ -113,6 +139,8 @@ struct UniboxSidebar: View {
             return UniboxRailRow(key: key, label: "Awaiting reply", symbol: "arrowshape.turn.up.left",
                                  count: value > 0 ? value : nil, accent: value > 0, scope: .awaiting)
         case "agent_drafts":
+            // Agent drafts are workspace-wide; a restricted member never sees them.
+            if env.session.restricted { return nil }
             let value = overview?.awaitingAgentDraft ?? 0
             return UniboxRailRow(key: key, label: "Agent drafts", symbol: "sparkles",
                                  count: value > 0 ? value : nil, accent: value > 0, scope: .agentDrafts)
@@ -550,7 +578,7 @@ struct UniboxSidebar: View {
         }
         if let folder = row.folder, canMarkRead {
             Button {
-                Task { await store.markFolderRead(env.api, folder: folder) }
+                markReadFolder = folder
             } label: {
                 Label("Mark all as read", systemImage: "envelope.open")
             }
@@ -633,11 +661,14 @@ struct UniboxSidebar: View {
                     .font(.system(size: 16))
                     .foregroundStyle(WTheme.ink)
                 Spacer(minLength: 8)
-                Text(WFormat.compact(store.composeDraftCount))
-                    .font(.system(size: 14, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(WTheme.inkTertiary)
-                    .contentTransition(.numericText())
+                // Left off while unknown, so a failed read never reads as none.
+                if let count = store.composeDraftCount, count > 0 {
+                    Text(WFormat.compact(count))
+                        .font(.system(size: 14, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(WTheme.inkTertiary)
+                        .contentTransition(.numericText(value: Double(count)))
+                }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(WTheme.inkTertiary)
@@ -648,6 +679,38 @@ struct UniboxSidebar: View {
         }
         .buttonStyle(TapScaleStyle())
         .padding(.top, 4)
+    }
+
+    /// Social conversations, with their own unread count when the overview carried one.
+    private var socialRow: some View {
+        Button(action: onSocial) {
+            HStack(spacing: 13) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 16))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .frame(width: 24)
+                Text("Social conversations")
+                    .font(.system(size: 16))
+                    .foregroundStyle(WTheme.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let unread = store.socialUnread, unread > 0 {
+                    Text(WFormat.compact(unread))
+                        .font(.system(size: 14, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(WTheme.accent)
+                        .contentTransition(.numericText(value: Double(unread)))
+                        .accessibilityLabel("\(unread) unread")
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(WTheme.inkTertiary)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TapScaleStyle())
     }
 
     /// The scheduled-send queue, once it is at least 70% of the workspace cap.

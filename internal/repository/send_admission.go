@@ -163,6 +163,42 @@ func lockSend(ctx context.Context, tx pgx.Tx, task, mailbox uuid.UUID) error {
 	return err
 }
 
+type outboundUsage struct{ today, rolling, campaign, diagnostic int }
+
+// The managed preview and the final admission count the same attempts and outstanding reservations.
+func countOutboundUsage(ctx context.Context, db sendResultDB, mailbox, task uuid.UUID, timezone string) (outboundUsage, error) {
+	// Calendar counters and rolling recipient occurrences are independent constraints.
+	var attemptedRecipients, attemptedToday int
+	err := db.QueryRow(ctx, `SELECT COALESCE(SUM(recipient_count) FILTER(WHERE attempted_at>NOW()-INTERVAL '24 hours'),0),
+	 COUNT(*) FILTER(WHERE (attempted_at AT TIME ZONE $2)::date=(NOW() AT TIME ZONE $2)::date)
+	 FROM outbound_attempts a WHERE email_account_id=$1
+	 AND NOT EXISTS(SELECT 1 FROM tasks m WHERE m.id=a.task_id AND m.task_type='email')`, mailbox, timezone).Scan(&attemptedRecipients, &attemptedToday)
+	if err != nil {
+		return outboundUsage{}, err
+	}
+	var reservedAttemptRecipients, reservedAttemptsToday int
+	err = db.QueryRow(ctx, `SELECT COALESCE(SUM(GREATEST(1,cardinality(send_recipients))) FILTER(WHERE COALESCE(send_reserved_at,completed_at)>NOW()-INTERVAL '24 hours'),0),
+	 COUNT(*) FILTER(WHERE COALESCE(send_business_day,(completed_at AT TIME ZONE $3)::date)=(NOW() AT TIME ZONE $3)::date)
+	 FROM tasks t WHERE email_account_id=$1 AND id<>$2 AND task_type IN('campaign','warmup','placement','cloud_warmup')
+	 AND ((send_reserved_at IS NOT NULL AND send_released_at IS NULL) OR (send_reserved_at IS NULL AND status='completed' AND completed_at IS NOT NULL
+	 AND (task_type<>'campaign' OR EXISTS(SELECT 1 FROM campaign_tasks ct WHERE ct.task_id=t.id AND ct.sequence_id IS NOT NULL))))
+	 AND NOT EXISTS(SELECT 1 FROM outbound_attempts a WHERE a.nonce=t.send_executor_nonce)`, mailbox, task, timezone).Scan(&reservedAttemptRecipients, &reservedAttemptsToday)
+	if err != nil {
+		return outboundUsage{}, err
+	}
+	occurrences := attemptedRecipients + reservedAttemptRecipients
+	var dayTotal, dayCold, dayDiagnostic int
+	err = db.QueryRow(ctx, `SELECT COUNT(*),COUNT(*) FILTER(WHERE task_type='campaign'),COUNT(*) FILTER(WHERE task_type IN ('warmup','placement','cloud_warmup')) FROM tasks t
+	 WHERE email_account_id=$1 AND id<>$2 AND task_type IN ('campaign','warmup','placement','cloud_warmup')
+	 AND COALESCE(send_business_day,(completed_at AT TIME ZONE $3)::date)=(NOW() AT TIME ZONE $3)::date
+	 AND ((send_reserved_at IS NOT NULL AND send_released_at IS NULL) OR (send_reserved_at IS NULL AND status='completed' AND completed_at IS NOT NULL
+	 AND (task_type<>'campaign' OR EXISTS(SELECT 1 FROM campaign_tasks ct WHERE ct.task_id=t.id AND ct.sequence_id IS NOT NULL))))`, mailbox, task, timezone).Scan(&dayTotal, &dayCold, &dayDiagnostic)
+	if err != nil {
+		return outboundUsage{}, err
+	}
+	return outboundUsage{today: max(dayTotal, attemptedToday+reservedAttemptsToday), rolling: occurrences, campaign: dayCold, diagnostic: dayDiagnostic}, nil
+}
+
 func (r *taskRepository) ReserveOutbound(ctx context.Context, in OutboundReservation) (uuid.UUID, error) {
 	recipients, err := recipientOccurrences(in.Recipients)
 	if err != nil {
@@ -197,11 +233,16 @@ func (r *taskRepository) ReserveOutbound(ctx context.Context, in OutboundReserva
 	if err = checkSendRecipients(ctx, tx, in.TaskID, in.OrganizationID, lane, recipients); err != nil {
 		return uuid.Nil, err
 	}
+	if lane == "placement" {
+		if err = checkManagedPlacement(ctx, tx, in.TaskID, in.MailboxID, in.OrganizationID, recipients, false); err != nil {
+			return uuid.Nil, err
+		}
+	}
 	var timezone string
 	var campaignCap, warmupCap int
-	var shared, rolling *int
-	err = tx.QueryRow(ctx, `SELECT COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC'),ea.campaign_limit,ea.warmup_max,ea.shared_daily_limit,ea.rolling_recipient_limit
-	 FROM email_accounts ea JOIN organizations o ON o.id=ea.organization_id WHERE ea.id=$1 FOR UPDATE OF ea`, in.MailboxID).Scan(&timezone, &campaignCap, &warmupCap, &shared, &rolling)
+	var shared, rolling, advisorCap *int
+	err = tx.QueryRow(ctx, `SELECT COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC'),ea.campaign_limit,ea.warmup_max,ea.shared_daily_limit,ea.rolling_recipient_limit,ea.advisor_cold_cap
+	 FROM email_accounts ea JOIN organizations o ON o.id=ea.organization_id WHERE ea.id=$1 FOR UPDATE OF ea`, in.MailboxID).Scan(&timezone, &campaignCap, &warmupCap, &shared, &rolling, &advisorCap)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -213,32 +254,7 @@ func (r *taskRepository) ReserveOutbound(ctx context.Context, in OutboundReserva
 			return uuid.Nil, err
 		}
 	}
-	// Calendar counters and rolling recipient occurrences are independent constraints.
-	var attemptedRecipients, attemptedToday int
-	err = tx.QueryRow(ctx, `SELECT COALESCE(SUM(recipient_count) FILTER(WHERE attempted_at>NOW()-INTERVAL '24 hours'),0),
-	 COUNT(*) FILTER(WHERE (attempted_at AT TIME ZONE $2)::date=(NOW() AT TIME ZONE $2)::date)
-	 FROM outbound_attempts a WHERE email_account_id=$1
-	 AND NOT EXISTS(SELECT 1 FROM tasks m WHERE m.id=a.task_id AND m.task_type='email')`, in.MailboxID, timezone).Scan(&attemptedRecipients, &attemptedToday)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	var reservedAttemptRecipients, reservedAttemptsToday int
-	err = tx.QueryRow(ctx, `SELECT COALESCE(SUM(GREATEST(1,cardinality(send_recipients))) FILTER(WHERE COALESCE(send_reserved_at,completed_at)>NOW()-INTERVAL '24 hours'),0),
-	 COUNT(*) FILTER(WHERE COALESCE(send_business_day,(completed_at AT TIME ZONE $3)::date)=(NOW() AT TIME ZONE $3)::date)
-	 FROM tasks t WHERE email_account_id=$1 AND id<>$2 AND task_type IN('campaign','warmup','placement','cloud_warmup')
-	 AND ((send_reserved_at IS NOT NULL AND send_released_at IS NULL) OR (send_reserved_at IS NULL AND status='completed' AND completed_at IS NOT NULL
-	 AND (task_type<>'campaign' OR EXISTS(SELECT 1 FROM campaign_tasks ct WHERE ct.task_id=t.id AND ct.sequence_id IS NOT NULL))))
-	 AND NOT EXISTS(SELECT 1 FROM outbound_attempts a WHERE a.nonce=t.send_executor_nonce)`, in.MailboxID, in.TaskID, timezone).Scan(&reservedAttemptRecipients, &reservedAttemptsToday)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	occurrences := attemptedRecipients + reservedAttemptRecipients
-	var dayTotal, dayCold, dayDiagnostic int
-	err = tx.QueryRow(ctx, `SELECT COUNT(*),COUNT(*) FILTER(WHERE task_type='campaign'),COUNT(*) FILTER(WHERE task_type IN ('warmup','placement','cloud_warmup')) FROM tasks t
-	 WHERE email_account_id=$1 AND id<>$2 AND task_type IN ('campaign','warmup','placement','cloud_warmup')
-	 AND COALESCE(send_business_day,(completed_at AT TIME ZONE $3)::date)=(NOW() AT TIME ZONE $3)::date
-	 AND ((send_reserved_at IS NOT NULL AND send_released_at IS NULL) OR (send_reserved_at IS NULL AND status='completed' AND completed_at IS NOT NULL
-	 AND (task_type<>'campaign' OR EXISTS(SELECT 1 FROM campaign_tasks ct WHERE ct.task_id=t.id AND ct.sequence_id IS NOT NULL))))`, in.MailboxID, in.TaskID, timezone).Scan(&dayTotal, &dayCold, &dayDiagnostic)
+	used, err := countOutboundUsage(ctx, tx, in.MailboxID, in.TaskID, timezone)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -249,9 +265,12 @@ func (r *taskRepository) ReserveOutbound(ctx context.Context, in OutboundReserva
 	if rolling != nil {
 		rollingCap = *rolling
 	}
+	if advisorCap != nil {
+		campaignCap = min(campaignCap, *advisorCap)
+	}
 	// Manual (unibox) mail is a conversation, not outreach: it spends none of
 	// these allocations and was held to its own fair use above.
-	if lane != "email" && (max(dayTotal, attemptedToday+reservedAttemptsToday) >= sharedCap || occurrences+len(recipients) > rollingCap || lane == "campaign" && dayCold >= campaignCap || (lane == "warmup" || lane == "placement") && dayDiagnostic >= warmupCap) {
+	if lane != "email" && (used.today >= sharedCap || used.rolling+len(recipients) > rollingCap || lane == "campaign" && used.campaign >= campaignCap || (lane == "warmup" || lane == "placement") && used.diagnostic >= warmupCap) {
 		return uuid.Nil, ErrSendAdmissionDenied
 	}
 	if lane == "campaign" {
@@ -514,6 +533,9 @@ func (r *taskRepository) BeginOutbound(ctx context.Context, task, mailbox, worke
 	if err == nil {
 		err = checkSendRecipients(ctx, tx, task, org, lane, recipients)
 	}
+	if err == nil && lane == "placement" {
+		err = checkManagedPlacement(ctx, tx, task, mailbox, org, recipients, true)
+	}
 	if err == nil && lane == "campaign" {
 		err = checkCampaignReservation(ctx, tx, task)
 	}
@@ -548,6 +570,9 @@ func (r *taskRepository) BeginOutbound(ctx context.Context, task, mailbox, worke
 				return nil, err
 			}
 			return &WarmupDispatchState{State: "denied"}, nil
+		}
+		if err := stampFirstConversation(ctx, tx, task, mailbox); err != nil {
+			return nil, err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE warmup_tasks SET dispatch_started_at=NOW() WHERE task_id=$1 AND dispatch_nonce=$2
 		 AND dispatch_worker_id=$3 AND dispatch_started_at IS NULL AND dispatch_result IS NULL`, task, nonce, worker)
@@ -631,7 +656,10 @@ func (r *taskRepository) releaseOutbound(ctx context.Context, task, mailbox, wor
 		return "", err
 	}
 	var lane string
-	err = tx.QueryRow(ctx, `UPDATE tasks SET send_released_at=NOW(),send_result_state='failed',send_result_applied_at=NOW(),status='cancelled'
+	err = tx.QueryRow(ctx, `UPDATE tasks SET send_released_at=NOW(),send_result_state='failed',send_result_applied_at=NOW(),status='cancelled',
+	 send_recipients=CASE WHEN task_type='placement' AND EXISTS (
+	   SELECT 1 FROM placement_results pr JOIN placement_tests pt ON pt.id=pr.test_id
+	   WHERE pr.task_id=tasks.id AND pt.panel='managed') THEN NULL ELSE send_recipients END
 	 WHERE id=$1 AND email_account_id=$2 AND send_executor_worker=$3 AND send_executor_nonce=$4 AND send_executor_started_at IS NULL AND send_released_at IS NULL
 	 AND (task_type<>'warmup' OR EXISTS(SELECT 1 FROM warmup_tasks w WHERE w.task_id=tasks.id AND w.dispatch_nonce=$4
 	 AND w.dispatch_worker_id=$3 AND w.dispatch_started_at IS NULL AND w.dispatch_result IS NULL)) RETURNING task_type`, task, mailbox, worker, nonce).Scan(&lane)
@@ -679,6 +707,12 @@ func (r *taskRepository) releaseOutbound(ctx context.Context, task, mailbox, wor
 	if lane == "email" {
 		// The outcome is known now: nothing was sent.
 		if err = resolveSendDeadLetter(ctx, tx, task); err != nil {
+			return "", err
+		}
+	}
+	if lane == "placement" {
+		if _, err = tx.Exec(ctx, `UPDATE placement_results pr SET folder='failed',error='The test could no longer be sent',detected_at=NOW()
+		WHERE pr.task_id=$1 AND pr.folder='pending' AND EXISTS (SELECT 1 FROM managed_placement_assignments m WHERE m.result_id=pr.id)`, task); err != nil {
 			return "", err
 		}
 	}

@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS public.email_account_transport_recovery_source_task_id_idx;

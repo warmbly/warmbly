@@ -12,7 +12,9 @@ import AddonsShowcase from '../components/AddonsShowcase.astro';
 import ProviderMarks from '../components/ProviderMarks.astro';
 import SocialMarks from '../components/SocialMarks.astro';
 import ChannelMark from '../components/scenes/social/Mark.astro';
-import { mailboxPrice, mailboxPriceRange, mailboxRate, sellsMailboxes, sellsSocial, socialLine, socialPrice, socialPriceRange } from '../lib/addons';
+import PlanBenefits from '../components/PlanBenefits.astro';
+import { businessSocial, mailboxPrice, mailboxPriceRange, mailboxRate, sellsMailboxes, sellsSocial, socialLine, socialPrice } from '../lib/addons';
+import { businessBenefits } from '../lib/plans';
 import AutomationsShowcase from '../components/AutomationsShowcase.astro';
 import LeadFinderShowcase from '../components/LeadFinderShowcase.astro';
 
@@ -80,8 +82,7 @@ const plans = [
     cta: 'Get started',
     href: 'https://app.warmbly.com/auth/register?plan=business',
     highlight: true,
-    // The Premium pool slots the plan includes (plans.premium_pool_included), shown as a badge.
-    included: '250 Premium pool slots included',
+    included: businessBenefits,
     sendsPerDay: 15000,
     save: '$792',
     meter: 91,
@@ -111,7 +112,7 @@ const plans = [
     save: '',
     meter: 100,
     features: [
-      'Everything in Business',
+      'Business features with custom allowances',
       'Custom volume and contract',
       'BYOK encryption · SSO / SAML',
       'Dedicated CSM',
@@ -163,7 +164,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
           Star on GitHub
         </a>
       </div>
-      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month in year one</a> · <SocialMarks size={12} class="mr-1" /><a href="/social/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Social from {socialPriceRange} an account a month</a></p>
+      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month in year one</a> · <SocialMarks size={12} class="mr-1" /><a href="/social/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">1 free social account on Business</a></p>
     </div>
 
     <div class="container-page mt-14 md:mt-20">
@@ -233,7 +234,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
             <span class="text-slate-900"> Pay for what you send.</span>
           </h2>
           <p class="mt-5 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
-            The number on each card is daily send volume. Warmup, the unified inbox and analytics are in every paid plan, and the CRM and the API start on Grow. LinkedIn and social accounts run steps in the same campaigns, from {socialPriceRange} an account a month.
+            Every paid plan includes warmup, a unified inbox and analytics. Grow adds the CRM and API. {businessSocial}
           </p>
         </div>
 
@@ -295,10 +296,8 @@ const softwareJsonLd = softwareApplicationJsonLd();
                 <span class={`block h-full rounded-full ${p.highlight ? 'bg-slate-900' : 'bg-slate-300'}`} style={`width:${p.meter}%`}></span>
               </div>
               {/* Kept even when empty so every card's button sits on the same line. */}
-              <div class="mt-4 h-6">
-                {p.included && (
-                  <a href="/pricing/#premium-pool" class="inline-flex h-6 items-center gap-1.5 rounded-full bg-amber-50 px-2.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/70 transition-colors hover:bg-amber-100"><Icon name="flame" size={12} />{p.included}</a>
-                )}
+              <div class="mt-4 empty:hidden sm:min-h-14 sm:empty:block">
+                {p.included && <PlanBenefits benefits={p.included} />}
               </div>
 
               <a

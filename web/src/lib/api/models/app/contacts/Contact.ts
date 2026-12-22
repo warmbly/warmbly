@@ -98,9 +98,29 @@ export type LeadEngagement =
     | "not_replied"
     | "bounced";
 
+export const replyChannels = {
+    phone: "Phone",
+    sms: "SMS",
+    linkedin: "LinkedIn",
+    whatsapp: "WhatsApp",
+    email: "Email",
+    in_person: "In person",
+    other: "Other",
+} as const;
+
+export interface ExternalReply {
+    id: string;
+    source: keyof typeof replyChannels;
+    note?: string;
+    stop_scope: "campaign" | "all_active" | "none";
+    recorded_by: string;
+    recorded_at: Date;
+}
+
 // ContactCampaignProgress is set only on contacts returned by a single-campaign
 // (Leads view) search; it summarises how far the lead is through the campaign.
 export interface ContactCampaignProgress {
+    external_reply?: ExternalReply;
     status: LeadStatus;
     sent: number;
     // Human opens; automated fetches (Apple MPP prefetch, UA-less clients)
