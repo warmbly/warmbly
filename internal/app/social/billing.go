@@ -36,9 +36,19 @@ func (s *Service) PendingSeatKeys(ctx context.Context, orgID uuid.UUID, before t
 	return s.Repo.PendingSeatKeys(ctx, orgID, before)
 }
 
+// SeatPriceForRun provides the paid rate. The reservation checks the allowance under the subscription lock.
+func (s *Service) SeatPriceForRun(ctx context.Context, orgID uuid.UUID) (*models.Micro, error) {
+	price, err := s.seatPrice(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	micros := models.Micro(price.MonthlyMicros)
+	return &micros, nil
+}
+
 // ReserveSeats implements store.Social, at the price the workspace's plan sets now.
 func (s *Service) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, dueBefore, retryBefore time.Time) (int, error) {
-	price, err := s.SeatPrice(ctx, orgID)
+	price, err := s.SeatPriceForRun(ctx, orgID)
 	if err != nil {
 		return 0, err
 	}

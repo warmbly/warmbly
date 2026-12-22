@@ -21,7 +21,7 @@ const StoreEventsCursorKey = "store.events_cursor"
 type StoreBillingRun struct {
 	Anchor, Next                time.Time
 	Early                       bool
-	SeatPrice                   *models.SocialSeatPrice
+	SeatPrice                   *models.Micro
 	SeatPriceErr                error
 	SeatsDueBefore, RetryBefore time.Time
 }
@@ -1095,7 +1095,7 @@ func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows 
 			return false, run.SeatPriceErr
 		}
 	} else if run.SeatPrice != nil {
-		tag, err = tx.Exec(ctx, reserveSocialSeats, orgID, run.SeatsDueBefore, run.RetryBefore, key, run.SeatPrice.MonthlyMicros, run.Early, run.SeatPrice.IncludedAccounts)
+		tag, err = tx.Exec(ctx, reserveSocialSeats, orgID, run.SeatsDueBefore, run.RetryBefore, key, *run.SeatPrice, run.Early)
 		if err != nil {
 			return false, err
 		}

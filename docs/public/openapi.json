@@ -61429,7 +61429,7 @@
       "post": {
         "operationId": "social_create_connection",
         "summary": "Start connecting a social account",
-        "description": "Starts a connect or reconnect session. A new managed account requires a paid plan. The account included with Business needs no charge acceptance. A paid connection requires accept true and charges its first month now from the balance and the saved card. A failed, cancelled or expired session refunds it in full. Send an Idempotency-Key so a retry never charges twice. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing. A session needs a recent confirmation (POST /auth/reauth). API keys and OAuth tokens skip it.",
+        "description": "Starts a connect or reconnect session. A new managed account requires a paid plan when billing is enabled. Self-hosts with billing disabled do not require a paid plan. The account included with Business needs no charge acceptance. A paid connection requires accept true and charges its first month now from the balance and the saved card. A failed, cancelled or expired session refunds it in full. Send an Idempotency-Key so a retry never charges twice. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing. A session needs a recent confirmation (POST /auth/reauth). API keys and OAuth tokens skip it.",
         "tags": [
           "social"
         ],

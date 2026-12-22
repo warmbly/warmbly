@@ -104,7 +104,7 @@ func bindSocial(c *gin.Context, v any) bool {
 // GetSocialStatus is GET /v1/social/status.
 func (h *Handler) GetSocialStatus(c *gin.Context) {
 	if h.SocialService == nil {
-		c.JSON(http.StatusOK, social.Status{Mode: models.SocialModeNone, Price: models.SocialSeatPrice{Tier: social.TierStandard}})
+		c.JSON(http.StatusOK, social.Status{Mode: models.SocialModeNone, Price: social.Price{Tier: social.TierStandard}})
 		return
 	}
 	orgID, _, ok := h.storeCaller(c)

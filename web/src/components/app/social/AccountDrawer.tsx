@@ -570,39 +570,31 @@ function BillingTab({ account }: { account: SocialAccount }) {
             </div>
         );
     }
-    if (b.included || (!b.monthly_micros && !b.unpaid_since)) {
-        return (
-            <div className="space-y-3">
-                <div className="rounded-lg border border-slate-200 px-3">
-                    <Fact label="Price" value={b.included ? "Included with Business" : "Not charged"} />
-                    {account.connected_at && <Fact label="Connected" value={fmtDay(account.connected_at)} />}
-                </div>
-                <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    {b.included
-                        ? "Business covers your longest-connected social account. If you remove it, the next oldest account is included at renewal."
-                        : "Nothing is taken from your balance or card for this account."}
-                </p>
-            </div>
-        );
-    }
+    const paid = !b.included && !!b.monthly_micros;
+    const price = b.included ? "Included with Business" : b.monthly_micros ? fmtMonthly(b.monthly_micros) : "Not charged";
     return (
         <div className="space-y-3">
             {b.unpaid_since && (
-                <div className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2.5 text-[11.5px] text-red-800 leading-relaxed">
-                    The monthly payment for this account did not go through on {fmtDay(b.unpaid_since)}. Add money to your balance or update the card under Billing; the account
-                    pauses if it stays unpaid.
+                <div role="status" className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2.5 text-[11.5px] text-red-800 leading-relaxed">
+                    The monthly payment for this account failed on {fmtDay(b.unpaid_since)}.{" "}
+                    {b.included
+                        ? "The account is still marked unpaid. Warmbly will apply your Business allowance on the next billing check."
+                        : "Add money to your balance or update your card under Billing. The account pauses if it stays unpaid."}
                 </div>
             )}
             <div className="rounded-lg border border-slate-200 px-3">
-                <Fact label="Price" value={b.monthly_micros ? fmtMonthly(b.monthly_micros) : "Included"} />
-                <Fact label="Paid through" value={b.paid_through ? fmtDay(b.paid_through) : "Not yet"} />
-                <Fact label="Paid with" value="Balance first, then the card on file" />
+                <Fact label="Price" value={price} />
+                {paid && <Fact label="Paid through" value={b.paid_through ? fmtDay(b.paid_through) : "Not yet"} />}
+                {paid && <Fact label="Paid with" value="Balance first, then the card on file" />}
                 {account.connected_at && <Fact label="Connected" value={fmtDay(account.connected_at)} />}
             </div>
-            <BillingLine account={account} />
+            {paid && <BillingLine account={account} />}
             <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                Each month the account renews from your balance, and the card on file pays what the balance does not cover. Removing the account stops the renewal; the month already
-                paid is not refunded.
+                {b.included
+                    ? "Business covers your longest-connected social account. If you remove it, the next oldest account is included at renewal."
+                    : paid
+                      ? "Each month Warmbly uses your balance first, then charges your card for the rest. Removing the account stops renewal. Any prepaid month that hasn’t started is refunded."
+                      : "Nothing is taken from your balance or card for this account."}
             </p>
         </div>
     );

@@ -22,13 +22,6 @@ const (
 // SocialChannels lists every channel in the order the dashboard shows them.
 var SocialChannels = []string{SocialLinkedIn, SocialInstagram, SocialWhatsApp, SocialTelegram, SocialFacebook}
 
-// SocialSeatPrice applies to the workspace across all channels.
-type SocialSeatPrice struct {
-	MonthlyMicros    int64  `json:"monthly_micros"`
-	Tier             string `json:"tier"`
-	IncludedAccounts int    `json:"included_accounts,omitempty"`
-}
-
 // Consent bases outreach on a consent channel may rest on.
 const (
 	ConsentOptIn                = "opt_in"

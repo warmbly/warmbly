@@ -72,14 +72,16 @@ If you already have accounts connected when you move to Business, Warmbly covers
 
 On Starter and Grow, each account costs $49 a month. Agency pays $32 a month per account and Agency Pro pays $19. Client workspaces pay their agency's rate. Every LinkedIn account includes lead search. The AI search builder uses your [AI balance](./ai-credits.mdx).
 
-- Connecting an account needs a Warmbly plan, like [buying mailboxes](./buy-mailboxes.mdx). Without one, link your own GraphKit workspace instead (see [use your own GraphKit workspace](#use-your-own-graphkit-workspace)).
+- On instances with billing enabled, connecting a managed account requires a paid Warmbly plan, like [buying mailboxes](./buy-mailboxes.mdx). You can also [link your own GraphKit workspace](#use-your-own-graphkit-workspace). Self-hosts with billing disabled do not require a paid plan.
 - For paid accounts, Warmbly charges the first month when you start the connection. Later months appear on the same bill as your purchased mailboxes. Your billing day is set by your first purchased mailbox or first social account. If a social account price is temporarily unavailable, Warmbly collects the mailbox bill on schedule and charges for the social account separately once it confirms the price.
 - Warmbly uses your plan on the billing date. If you leave Business, the account it covered renews at your new rate. A plan change does not refund a month already paid.
 - Removing an account stops its next charge. The month in progress is not refunded; a month already charged ahead of your billing day that has not started yet is refunded to the balance.
 - Connecting a removed account again uses the current price for a new account. If you already paid for the rest of that month, Warmbly refunds the new charge and keeps the original renewal date.
-- Self-hosted instances set these prices in the admin panel; see [configuration](../development/configuration.mdx).
+- Self-hosted instances do not charge for accounts by default. Operators who enable billing can set prices in the [admin panel](../development/configuration.mdx).
 
 ### When a payment fails
+
+If an unpaid account becomes the one included with Business, the account list and **Billing** tab show both the allowance and the overdue payment until the next billing check. Warmbly applies the allowance without charging your card and resumes the account if the missed payment paused it.
 
 If a month cannot be collected, the people who manage billing are told how to fix it and Warmbly tries again every day. The account keeps working until the end of the month it paid for, then pauses. A payment within the following 7 days charges the month and resumes the account; after that the account is removed and has to be connected again. A paused account cannot be resumed by hand while its month is unpaid.
 

@@ -260,14 +260,14 @@ export default function ConnectDialog({
                         <ArrowLeftIcon className="w-3.5 h-3.5" /> {conflict ? "Check price again" : "Back"}
                     </button>
                 ) : (
-                    <button type="button" onClick={requestClose} className={secondary}>
+                    <button type="button" disabled={create.isPending} onClick={requestClose} className={secondary}>
                         Cancel
                     </button>
                 )}
                 {!conflict && (
                     <button type="button" disabled={!acknowledged || create.isPending} onClick={() => startSession()} className={primary}>
                         {create.isPending && <Loader2Icon className="w-3.5 h-3.5 animate-spin" />}
-                        {payLabel}
+                        {create.isPending ? "Starting connection…" : payLabel}
                     </button>
                 )}
             </>
@@ -309,7 +309,7 @@ export default function ConnectDialog({
     return (
         <LeadDialog
             open={open}
-            onClose={requestClose}
+            onClose={create.isPending ? undefined : requestClose}
             icon={channel ? <ChannelMark channel={channel} className="w-3.5 h-3.5" /> : <QrCodeIcon className="w-3.5 h-3.5 text-slate-500" />}
             eyebrow={eyebrow}
             title={title}
@@ -660,7 +660,7 @@ function AckStep({
                 </div>
             )}
             <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                <Checkbox tone="slate" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
+                <Checkbox tone="slate" checked={checked} disabled={pending} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
                 <span className="text-[12px] text-slate-700 leading-relaxed">I understand {name} may restrict an automated account, and I accept that risk for this account.</span>
             </label>
             {quote !== null ? (

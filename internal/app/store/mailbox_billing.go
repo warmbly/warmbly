@@ -222,7 +222,7 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 			SeatsDueBefore: seatsDue, RetryBefore: retryBefore,
 		}
 		if sc := s.socialAddon(); sc != nil {
-			bill.SeatPrice, bill.SeatPriceErr = sc.SeatPrice(ctx, orgID)
+			bill.SeatPrice, bill.SeatPriceErr = sc.SeatPriceForRun(ctx, orgID)
 		}
 		prefix := models.MailboxRenewalKeyPrefix
 		if bill.Early {

@@ -98,7 +98,7 @@ func (s *Service) accountView(ctx context.Context, a *models.SocialAccount) *Acc
 
 // Show the next renewal price after a plan change or removal without rewriting the previous payment.
 func (s *Service) applySeatPrices(ctx context.Context, orgID uuid.UUID, accounts []*Account) {
-	var price *models.SocialSeatPrice
+	var price *Price
 	var first uuid.UUID
 	for _, a := range accounts {
 		if a.Billing.Mode != models.SocialBillingStore || a.Status == graphkit.SocialRemoved || a.Billing.PaidThrough == nil {

@@ -55,11 +55,6 @@ type Credits interface {
 	ChargeAICost(ctx context.Context, orgID uuid.UUID, cost models.Micro, reason, idempotencyKey string) (models.Micro, error)
 }
 
-// Subscriptions resolves the plan a seat is priced at.
-type Subscriptions interface {
-	GetByOrganizationID(ctx context.Context, orgID uuid.UUID) (*models.Subscription, error)
-}
-
 // Publisher fans social changes out to the workspace's dashboards.
 type Publisher interface {
 	PublishSocialEvent(ctx context.Context, orgID uuid.UUID, ev pubsub.SocialEvent)
@@ -67,15 +62,13 @@ type Publisher interface {
 
 // Deps is what the service is built from.
 type Deps struct {
-	Workspace     *graphkitworkspace.Service
-	Store         Store
-	Repo          repository.SocialRepository
-	Credits       Credits
-	Subscriptions Subscriptions
-	Plans         repository.PlanRepository
-	Publisher     Publisher
-	Contacts      contact.ContactService
-	Cipher        cipher.CipherService
+	Workspace *graphkitworkspace.Service
+	Store     Store
+	Repo      repository.SocialRepository
+	Credits   Credits
+	Publisher Publisher
+	Contacts  contact.ContactService
+	Cipher    cipher.CipherService
 	// Replies, Campaigns and CampaignLogs carry social steps and replies into campaigns; each is optional.
 	Replies      Replies
 	Campaigns    Campaigns
@@ -201,51 +194,35 @@ const (
 	TierAgencyPro = "agency_pro"
 )
 
-// SeatPrice resolves the effective plan before the store locks the billing account.
-func (s *Service) SeatPrice(ctx context.Context, orgID uuid.UUID) (*models.SocialSeatPrice, error) {
+// Price applies across channels. Only accounts beyond the allowance pay the monthly rate.
+type Price struct {
+	MonthlyMicros    int64  `json:"monthly_micros"`
+	Tier             string `json:"tier"`
+	IncludedAccounts int    `json:"included_accounts,omitempty"`
+}
+
+func (s *Service) seatPrice(ctx context.Context, orgID uuid.UUID) (*Price, error) {
 	r := s.Store.StoreRetail(ctx)
-	var sub *models.Subscription
-	if s.Subscriptions != nil {
-		got, err := s.Subscriptions.GetByOrganizationID(ctx, orgID)
-		if err != nil {
-			return nil, err
-		}
-		sub = got
+	id, included, err := s.Repo.SeatPlan(ctx, orgID)
+	if err != nil {
+		return nil, err
 	}
-	id := sub.EffectivePlanID()
 	switch id {
 	case models.AgencyProPlanID:
-		return &models.SocialSeatPrice{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierAgencyPro}, nil
+		return &Price{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierAgencyPro}, nil
 	case models.AgencyPlanID:
-		return &models.SocialSeatPrice{MonthlyMicros: r.SocialSeatAgency(), Tier: TierAgency}, nil
+		return &Price{MonthlyMicros: r.SocialSeatAgency(), Tier: TierAgency}, nil
 	}
-	price := &models.SocialSeatPrice{MonthlyMicros: r.SocialSeatMonthly(), Tier: TierStandard}
-	if !s.Store.Metered() || sub == nil || !sub.HasPaidSubscription() {
-		return price, nil
-	}
-	plan := sub.Plan
-	if id != models.BusinessPlanID && (plan == nil || plan.ID != id) {
-		if s.Plans == nil {
-			return nil, errors.New("social: missing plan lookup")
-		}
-		var err error
-		plan, err = s.Plans.GetByID(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if plan == nil {
-			return nil, errors.New("social: effective plan not found")
-		}
-	}
-	if id == models.BusinessPlanID || plan.IsBusiness() {
+	price := &Price{MonthlyMicros: r.SocialSeatMonthly(), Tier: TierStandard}
+	if included && s.Store.Metered() {
 		price.IncludedAccounts = 1
 	}
 	return price, nil
 }
 
 // Pricing follows the oldest connected account even when a page or bill only shows newer ones.
-func (s *Service) seatPricing(ctx context.Context, orgID uuid.UUID) (*models.SocialSeatPrice, uuid.UUID, error) {
-	price, err := s.SeatPrice(ctx, orgID)
+func (s *Service) seatPricing(ctx context.Context, orgID uuid.UUID) (*Price, uuid.UUID, error) {
+	price, err := s.seatPrice(ctx, orgID)
 	if err != nil || price.IncludedAccounts == 0 {
 		return price, uuid.Nil, err
 	}
@@ -292,7 +269,7 @@ type Status struct {
 	LinkedAt               *time.Time              `json:"linked_at"`
 	CanBuy                 bool                    `json:"can_buy"`
 	BuyBlockedReason       *string                 `json:"buy_blocked_reason"`
-	Price                  models.SocialSeatPrice  `json:"price"`
+	Price                  Price                   `json:"price"`
 	AcknowledgementVersion string                  `json:"acknowledgement_version"`
 	Accounts               int                     `json:"accounts"`
 	// Metered is false on an instance that charges nothing for seats.
@@ -301,7 +278,7 @@ type Status struct {
 
 // Status is the workspace's social state, refreshed from GraphKit when it answers in time.
 func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) {
-	st := &Status{Mode: models.SocialModeNone, Price: models.SocialSeatPrice{Tier: TierStandard}}
+	st := &Status{Mode: models.SocialModeNone, Price: Price{Tier: TierStandard}}
 	if _, err := s.resolveAPI(ctx, orgID); err != nil {
 		if !errors.Is(err, errUnavailable) && !errors.Is(err, graphkitworkspace.ErrInactive) {
 			return nil, err
@@ -309,7 +286,7 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		return st, nil
 	}
 	st.Available = true
-	price, err := s.SeatPrice(ctx, orgID)
+	price, err := s.seatPrice(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
