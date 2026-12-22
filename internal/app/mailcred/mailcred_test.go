@@ -17,6 +17,8 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/encrypt"
 )
 
+var slot = Slot{Mailbox: uuid.New(), Field: FieldSMTPPassword}
+
 func testSealer(t *testing.T, mode Mode) *Sealer {
 	t.Helper()
 	inst, err := encrypt.NewEncrypter(bytes.Repeat([]byte{7}, 32))
@@ -49,17 +51,17 @@ func TestSealFollowsMode(t *testing.T) {
 	org := uuid.New()
 
 	inst := testSealer(t, ModeInstance)
-	v, err := inst.Seal(ctx, &org, "hunter2")
+	v, err := inst.Seal(ctx, &org, slot, "hunter2")
 	if err != nil || IsOrgSealed(v) {
 		t.Fatalf("instance mode sealed %q, %v", v, err)
 	}
 
 	orgs := testSealer(t, ModeOrganization)
-	v, err = orgs.Seal(ctx, &org, "hunter2")
+	v, err = orgs.Seal(ctx, &org, slot, "hunter2")
 	if err != nil || !IsOrgSealed(v) || strings.Contains(v, "hunter2") {
 		t.Fatalf("organization mode sealed %q, %v", v, err)
 	}
-	if v, err = orgs.Seal(ctx, nil, "hunter2"); err != nil || IsOrgSealed(v) {
+	if v, err = orgs.Seal(ctx, nil, slot, "hunter2"); err != nil || IsOrgSealed(v) {
 		t.Fatalf("a mailbox with no organization must stay on the instance key, got %q, %v", v, err)
 	}
 }
@@ -69,20 +71,20 @@ func TestOpenReadsBothFormats(t *testing.T) {
 	org := uuid.New()
 	inst, orgs := testSealer(t, ModeInstance), testSealer(t, ModeOrganization)
 
-	old, _ := inst.Seal(ctx, &org, "old-secret")
-	fresh, _ := orgs.Seal(ctx, &org, "new-secret")
+	old, _ := inst.Seal(ctx, &org, slot, "old-secret")
+	fresh, _ := orgs.Seal(ctx, &org, slot, "new-secret")
 	for _, s := range []*Sealer{inst, orgs} {
-		if got, err := s.Open(ctx, &org, old); err != nil || got != "old-secret" {
+		if got, err := s.Open(ctx, &org, slot, old); err != nil || got != "old-secret" {
 			t.Fatalf("instance value opened as %q, %v", got, err)
 		}
-		if got, err := s.Open(ctx, &org, fresh); err != nil || got != "new-secret" {
+		if got, err := s.Open(ctx, &org, slot, fresh); err != nil || got != "new-secret" {
 			t.Fatalf("organization value opened as %q, %v", got, err)
 		}
 	}
-	if got, err := orgs.Open(ctx, &org, OrgPrefix); err != nil || got != "" {
+	if got, err := orgs.Open(ctx, &org, slot, OrgPrefix); err != nil || got != "" {
 		t.Fatalf("an empty organization value opened as %q, %v", got, err)
 	}
-	if _, err := orgs.Open(ctx, nil, fresh); err == nil {
+	if _, err := orgs.Open(ctx, nil, slot, fresh); err == nil {
 		t.Fatal("an organization value must not open without its organization")
 	}
 }
@@ -93,20 +95,20 @@ func TestOpenOrLegacy(t *testing.T) {
 	s := testSealer(t, ModeOrganization)
 
 	before := legacysecret.Count(legacysecret.MailboxCredential)
-	if got, legacy, err := s.OpenOrLegacy(ctx, &org, "ya29.plain"); err != nil || !legacy || got != "ya29.plain" {
+	if got, legacy, err := s.OpenOrLegacy(ctx, &org, slot, "ya29.plain"); err != nil || !legacy || got != "ya29.plain" {
 		t.Fatalf("legacy plaintext read as %q legacy=%v, %v", got, legacy, err)
 	}
 	if legacysecret.Count(legacysecret.MailboxCredential) != before+1 {
 		t.Fatal("a plaintext read was not counted")
 	}
-	sealed, _ := s.Seal(ctx, &org, "tok")
-	if got, legacy, err := s.OpenOrLegacy(ctx, &org, sealed); err != nil || legacy || got != "tok" {
+	sealed, _ := s.Seal(ctx, &org, slot, "tok")
+	if got, legacy, err := s.OpenOrLegacy(ctx, &org, slot, sealed); err != nil || legacy || got != "tok" {
 		t.Fatalf("sealed token read as %q legacy=%v, %v", got, legacy, err)
 	}
 	if legacysecret.Count(legacysecret.MailboxCredential) != before+1 {
 		t.Fatal("a sealed read was counted as plaintext")
 	}
-	if _, legacy, err := s.OpenOrLegacy(ctx, &org, strings.Repeat("ab", 64)); !errors.Is(err, encrypt.ErrUnreadable) || legacy {
+	if _, legacy, err := s.OpenOrLegacy(ctx, &org, slot, strings.Repeat("ab", 64)); !errors.Is(err, encrypt.ErrUnreadable) || legacy {
 		t.Fatal("a sealed-format value no key opens must be unreadable, never legacy plaintext")
 	}
 }
@@ -115,12 +117,12 @@ func TestSealAllUsesOneKey(t *testing.T) {
 	ctx := context.Background()
 	org := uuid.New()
 	s := testSealer(t, ModeOrganization)
-	out, err := s.SealAll(ctx, &org, "a", "b", "")
+	out, err := s.SealAll(ctx, &org, slot.Mailbox, []Field{slot.Field, slot.Field, slot.Field}, "a", "b", "")
 	if err != nil || len(out) != 3 {
 		t.Fatal(out, err)
 	}
 	for i, want := range []string{"a", "b", ""} {
-		if got, err := s.Open(ctx, &org, out[i]); err != nil || got != want {
+		if got, err := s.Open(ctx, &org, slot, out[i]); err != nil || got != want {
 			t.Fatalf("value %d opened as %q, %v", i, got, err)
 		}
 	}
