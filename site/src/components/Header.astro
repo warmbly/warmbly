@@ -42,6 +42,7 @@ const products = [
   { icon: 'chart',    href: '/analytics/',  title: 'Analytics',      desc: 'Sends, replies, bounces and inbox placement.' },
   { icon: 'contact',  href: '/crm/',        title: 'CRM',            desc: 'Turn interested replies into deals.' },
   { icon: 'webhook',  href: '/developers/', title: 'API & webhooks', desc: 'Build on Warmbly with REST and webhooks.' },
+  { icon: 'search',   href: '/tools/',      title: 'Free tools',     desc: 'Check SPF, DKIM, DMARC and spam words.' },
 ];
 
 const useCases = [
@@ -67,7 +68,7 @@ const nav: NavItem[] = [
   {
     label: 'Product',
     href: '/warmup/',
-    match: '/warmup|/developers|/inbox|/campaigns|/analytics|/crm|/automations|/mailboxes|/social',
+    match: '/warmup|/developers|/inbox|/campaigns|/analytics|/crm|/automations|/mailboxes|/social|/tools',
     mega: true,
     megaItems: products,
     megaFeatured: productFeatured,

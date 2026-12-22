@@ -32,6 +32,7 @@ import {
   warmbly,
   type Competitor,
 } from './competitors';
+import { toolHref, tools } from './tools/registry';
 import type { BlogPost } from './blog';
 
 export function textResponse(body: string, type: 'text/plain' | 'text/markdown') {
@@ -94,6 +95,13 @@ export function llmsTxt(posts: BlogPost[]): string {
     `- [Mailboxes and domains (markdown)](${SITE}/mailboxes.md): Buying domains and mailboxes in the app, as plain text`,
     `- [LinkedIn and social outreach (markdown)](${SITE}/social.md): Social accounts, steps, lead search and prices as plain text`,
     `- [FAQ (markdown)](${SITE}/faq.md): The site FAQ as plain text`,
+    '',
+    '## Free tools',
+    '',
+    'Browser tools with no account and no charge. Text and headers stay in the browser; DNS checks ask a public resolver directly.',
+    '',
+    `- [All free tools](${SITE}/tools/): Every tool on one page`,
+    ...tools.map((t) => `- [${t.name}](${SITE}${toolHref(t)}): ${t.blurb}`),
     '',
     '## Compare',
     '',

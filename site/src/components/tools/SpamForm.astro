@@ -1,0 +1,17 @@
+---
+import Field from './Field.astro';
+import Result from './Result.astro';
+---
+<div class="grid lg:grid-cols-[1.05fr_1fr]">
+  <form class="border-b border-slate-200/80 p-5 sm:p-8 lg:border-r lg:border-b-0">
+    <fieldset disabled class="min-w-0 space-y-5">
+      <Field name="subject" label="Subject line" placeholder="Question about your hiring" />
+      <Field name="body" label="Email" rows={14} placeholder="Paste your email here. HTML works too." />
+      <button type="button" data-example class="text-[14px] font-medium text-sky-700 underline decoration-sky-200 underline-offset-4 hover:text-sky-900">Try an example with problems</button>
+    </fieldset>
+  </form>
+  <Result class="bg-slate-50/60 p-5 sm:p-8">
+    <p class="text-[19px] font-medium leading-tight tracking-[-0.02em] text-slate-900 sm:text-[22px]">Your score shows here as you type</p>
+    <p class="mt-3 text-[15px] leading-[1.6] text-slate-600">It starts at 100 and drops for trigger words, capital-letter subjects, stacked punctuation, too many links and emails made of images. Each problem shows the line it is on.</p>
+  </Result>
+</div>

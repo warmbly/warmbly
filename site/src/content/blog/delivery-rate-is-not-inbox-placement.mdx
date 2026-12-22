@@ -3,7 +3,7 @@ title: 'Delivery rate is not inbox placement, and the gap is where your emails d
 seoTitle: 'Delivery Rate vs Inbox Placement: Where Cold Email Dies'
 description: 'A 99% delivery rate can still mean the spam folder. What delivered actually means, why it is not placement, and how to tell where your cold email lands.'
 pubDate: 2026-06-27
-updatedDate: 2026-11-30
+updatedDate: 2026-12-22
 tags: ['deliverability']
 ---
 import Callout from '../../components/blog/Callout.astro';
@@ -68,6 +68,6 @@ Run this before you blame your copy. It takes about 15 minutes and points at the
 2. Compare reply rate to open rate on your last 200 sends. A high open rate with near-zero replies is the Apple-and-Gmail-pixel pattern, not a sign of interest.
 3. Check authentication alignment, not just pass/fail. SPF has a 10 DNS-lookup limit, and DMARC needs SPF or DKIM to align with your visible From domain. Both can pass while DMARC alignment fails, and Google requires alignment for bulk mail. See [SPF, DKIM, DMARC alignment for cold email](/blog/spf-dkim-dmarc-alignment-cold-email/).
 4. Read your bounce rate and complaint rate as separate numbers. Bounces are a list problem, complaints are a targeting problem, and [the complaint rate that gets you throttled](/blog/complaint-rate-that-gets-you-throttled/) starts well below where a provider pauses you.
-5. If placement is bad on a mailbox, slow it down before you push more volume through it. Warmbly's default cold cap is 50 emails per mailbox per day with a minimum 600 seconds between sends, and a brand-new mailbox typically needs 3 to 6 weeks of warmup to reach a stable state. More volume through a filtered mailbox digs the hole deeper.
+5. If placement is bad on a mailbox, slow it down before you push more volume through it. Warmbly's default cold cap is 50 emails per mailbox per day with time left between every two sends, and a brand-new mailbox typically needs 3 to 6 weeks of warmup to reach a stable state. More volume through a filtered mailbox digs the hole deeper.
 
 The number to trust is the one a machine can't inflate. Watch folder placement in a pool where you control both ends, watch reply rate, watch complaint rate against Google's 0.10% and Amazon SES's 0.1% lines. When those three agree, your delivered number finally means what you thought it meant.

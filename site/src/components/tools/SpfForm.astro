@@ -1,0 +1,29 @@
+---
+import Choices from './Choices.astro';
+import Field from './Field.astro';
+import RecordOutput from './RecordOutput.astro';
+import { spfIncludes } from '../../lib/tools/providers';
+const box = 'flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[10px] border border-slate-200 px-3.5 py-2 text-[14px] text-slate-800 transition-colors hover:bg-slate-50 has-checked:border-sky-500 has-checked:bg-sky-50 has-focus-visible:outline-2 has-focus-visible:outline-sky-700';
+---
+<div class="grid lg:grid-cols-[1.15fr_1fr]">
+  <form class="border-b border-slate-200/80 p-5 sm:p-8 lg:border-r lg:border-b-0">
+    <fieldset disabled class="min-w-0 space-y-7">
+      <fieldset>
+        <legend class="mb-2.5 text-[14px] font-medium text-slate-900">Where are your mailboxes?</legend>
+        <div class="grid gap-2 sm:grid-cols-2">
+          {spfIncludes.map((p) => (
+            <label class={box}><input type="checkbox" name="include" value={p.include} class="size-4 shrink-0 accent-sky-600" /> {p.name}</label>
+          ))}
+        </div>
+      </fieldset>
+      <Field name="extra" label="Other services that send for this domain" placeholder="spf.example-service.com" hint="The include name from their setup page. Separate several with a space. Services such as SendGrid and Amazon SES usually use a subdomain of their own and need nothing here." />
+      <Field name="ips" label="Your own mail servers" placeholder="203.0.113.10 or 203.0.113.0/24" hint="IP addresses or ranges, if you run any." />
+      <label class={box}><input type="checkbox" name="mx" class="size-4 shrink-0 accent-sky-600" /> The servers in my MX records also send</label>
+      <Choices name="ending" legend="What about every other server?" options={[
+        { value: '~all', label: 'Soft fail (~all)', text: 'Mail from anywhere else is suspicious. The safe choice for most domains.' },
+        { value: '-all', label: 'Fail (-all)', text: 'Mail from anywhere else should be refused. Use it when you are sure the list is complete.' },
+      ]} />
+    </fieldset>
+  </form>
+  <RecordOutput host="@" value="v=spf1 ~all" />
+</div>

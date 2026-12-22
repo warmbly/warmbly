@@ -1,0 +1,21 @@
+---
+import Icon from '../Icon.astro';
+import Field from './Field.astro';
+import Result from './Result.astro';
+---
+<form class="border-b border-slate-200/80 p-5 sm:p-8">
+  <fieldset disabled class="min-w-0">
+    <Field name="headers" label="Email headers" rows={9} mono checked placeholder={'Delivered-To: sam@example.com\nReceived: from mail.example.org ...\nAuthentication-Results: mx.google.com; dkim=pass ...'} />
+    <button type="submit" class="mt-4 inline-flex h-12 items-center gap-2 rounded-full bg-slate-900 px-7 text-[15px] font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-50">
+      Analyze headers <Icon name="arrowRight" size={14} />
+    </button>
+  </fieldset>
+</form>
+<Result class="p-5 sm:p-8">
+  <p class="text-[14px] text-slate-500">Where to find the headers</p>
+  <dl class="mt-3 grid gap-x-8 gap-y-3 text-[15px] leading-[1.55] sm:grid-cols-3">
+    <div><dt class="font-medium text-slate-900">Gmail</dt><dd class="text-slate-600">Open the message, then the three dots, then Show original.</dd></div>
+    <div><dt class="font-medium text-slate-900">Outlook on the web</dt><dd class="text-slate-600">Open the message, then the three dots, View, View message source.</dd></div>
+    <div><dt class="font-medium text-slate-900">Apple Mail</dt><dd class="text-slate-600">Choose View, Message, All Headers.</dd></div>
+  </dl>
+</Result>
