@@ -17,6 +17,7 @@ type SocialDemandGroup struct {
 	Channel, Action, Zone string
 	Bound                 uuid.UUID
 	Due                   time.Time
+	AllocationOnly        bool // Keep queued work and zero previews distinct from new demand on the same sender.
 }
 
 // Include live accounts even after the last campaign detaches. GraphKit needs an empty replacement then.
@@ -62,18 +63,18 @@ func (r *socialRepository) DemandCampaigns(ctx context.Context, org, preview uui
 // Route leads with the same hold, suppression, branch and company rules as dispatch.
 // Keep zero-count groups for queued work. GraphKit already counts it but needs
 // the campaign's priority and allocation until the last request finishes.
-func (r *socialRepository) SocialDemand(ctx context.Context, org, campaign uuid.UUID, until time.Time) (map[SocialDemandGroup]int, error) {
+func (r *socialRepository) SocialDemand(ctx context.Context, org, campaign, previewAccount uuid.UUID, until time.Time) (map[SocialDemandGroup]int, error) {
 	groups := map[SocialDemandGroup]int{}
-	accepted, err := r.db.Query(ctx, `SELECT DISTINCT a.channel, a.type, a.social_account_id, COALESCE(c.location_timezone,'')
- FROM social_actions a JOIN contacts c ON c.organization_id=a.organization_id AND c.id=a.contact_id
+	accepted, err := r.db.Query(ctx, `SELECT DISTINCT a.channel, a.type, a.social_account_id
+ FROM social_actions a
  WHERE a.organization_id=$1 AND a.campaign_id=$2 AND a.status IN ('queued','running') AND a.social_account_id IS NOT NULL`, org, campaign)
 	if err != nil {
 		return nil, err
 	}
 	defer accepted.Close()
 	for accepted.Next() {
-		var g SocialDemandGroup
-		if err := accepted.Scan(&g.Channel, &g.Action, &g.Bound, &g.Zone); err != nil {
+		g := SocialDemandGroup{AllocationOnly: true}
+		if err := accepted.Scan(&g.Channel, &g.Action, &g.Bound); err != nil {
 			return nil, err
 		}
 		groups[g] = 0
@@ -97,6 +98,11 @@ func (r *socialRepository) SocialDemand(ctx context.Context, org, campaign uuid.
 		}
 		if models.SocialActionOn(g.Channel, g.Action) {
 			targets[id] = g
+			// A preview must replace the last projection even when no new steps qualify.
+			if previewAccount != uuid.Nil {
+				g.Bound, g.AllocationOnly = previewAccount, true
+				groups[g] = 0
+			}
 		}
 	}
 	if err := steps.Err(); err != nil || len(targets) == 0 {

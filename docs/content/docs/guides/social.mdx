@@ -104,7 +104,7 @@ Open an account to set a daily limit for each action its channel offers (invites
 
 GraphKit checks each sender once it has at least 30 successful invites sent between 72 hours and 30 days ago. It counts acceptances for those same invites across Warmbly and GraphKit. Newer invites have time to get a response before they count.
 
-If fewer than 15% were accepted, only new invitations pause. Messages and follow-ups to existing connections continue. Other channels keep running. The campaign’s account picker shows which senders have paused invites. A campaign can still use another eligible sender for new contacts.
+If fewer than 15% were accepted, only new invitations pause. Messages and follow-ups to existing connections continue. Other channels keep running. The campaign’s account picker shows which senders have paused invites. A campaign can still use another eligible sender for new contacts. Contacts already assigned to a sender wait for that sender to resume invites.
 
 In **Settings > Social accounts**, select **Invites paused** to see the numbers at the time of the pause. For example, 4 of 30 is 13.3%, below 15%. Review your audience and invitation, then choose **Resume invites**. Only invites sent after you resume count toward the next check. Pausing and resuming the entire account leaves the invitation pause in place.
 
@@ -115,6 +115,8 @@ Open **Settings > Social accounts**, select the sender and choose **Capacity & q
 **Smart** shares each action’s daily limit equally across campaigns with eligible steps, including ones whose sending windows open later. Priority breaks ties. Choose **Weighted** to give a campaign a larger share. High, normal and low priorities have automatic weights of 20, 10 and 5. With two campaigns, custom weights of 70 and 30 split 20 available invites into 14 and 6 if both campaigns have enough eligible contacts. **Reserved** requests a minimum per action before sharing the rest. Due follow-up messages go ahead of new invites. Limits, schedule changes, replies and pacing can reduce the estimates.
 
 Before launching, compare the estimate for your saved campaign with the changes to the other campaigns on each sender. GraphKit counts actions already in its queue. Warmbly refreshes the counts of additional eligible steps for the next sending window, without sharing contact details in the forecast. Those counts expire after 30 minutes without a refresh. Campaigns outside your workspace appear as **Other campaigns**.
+
+While invitations are paused, the forecast adds no new invites for that sender. Invitations already queued keep their campaign’s priority, weight and reserved slots. Open forecasts refresh when you or a teammate resume invites.
 
 ## Consent
 

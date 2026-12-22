@@ -178,7 +178,7 @@ export function useRealtimeEvents() {
         }
         const accountId = getString('account_id') ?? getString('id')
         invalidate([['social', 'accounts', 'list'], ['social', 'status']])
-        if (event === 'SOCIAL_ACCOUNT_UPDATED') accountRefresh.add([['store', 'status']])
+        if (event === 'SOCIAL_ACCOUNT_UPDATED') accountRefresh.add([['store', 'status'], ['social', 'capacity']])
         if (accountId) invalidate([['social', 'accounts', accountId]])
         return
       }
