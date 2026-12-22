@@ -140,21 +140,18 @@ func modelBody(in Input) string {
 
 // normalizeModelLabel reduces the model's free text to one of the three allowed
 // labels, tolerating stray punctuation/whitespace and reasoning a backend
-// returns inline before a closing </think> tag. Anything else is rejected so
-// the caller falls back to "unknown".
+// returns inline before a closing </think> tag. The label must be the whole
+// answer: anything else, such as a second label, is rejected so the caller
+// falls back to "unknown".
 func normalizeModelLabel(s string) string {
 	s = strings.ToLower(s)
 	if i := strings.LastIndex(s, "</think>"); i >= 0 {
 		s = s[i+len("</think>"):]
 	}
 	s = strings.Trim(strings.TrimSpace(s), ".\"' \n\t")
-	switch {
-	case strings.HasPrefix(s, ClassPositive):
-		return ClassPositive
-	case strings.HasPrefix(s, ClassNegative):
-		return ClassNegative
-	case strings.HasPrefix(s, ClassNeutral):
-		return ClassNeutral
+	switch s {
+	case ClassPositive, ClassNegative, ClassNeutral:
+		return s
 	default:
 		return ""
 	}
