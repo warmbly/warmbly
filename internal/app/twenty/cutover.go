@@ -160,6 +160,10 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 	if c == nil || c.Repo == nil || orgID == uuid.Nil || runID == uuid.Nil || reviewToken == uuid.Nil {
 		return nil, errx.New(errx.BadRequest, "cutover activation parameters are required")
 	}
+	if !selectionEnabled() {
+		return nil, errx.NewWithIdentifier(errx.Conflict, "twenty_rollout_gated",
+			"Twenty CRM mode is disabled during rolling deployment; try again once all instances are updated.")
+	}
 	run, err := c.Repo.GetTwentyCutoverRun(ctx, orgID, runID)
 	if err != nil {
 		return nil, errx.InternalError()

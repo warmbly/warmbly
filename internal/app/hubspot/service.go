@@ -154,8 +154,20 @@ func (s *Service) forget(orgID uuid.UUID) {
 
 // Active reports whether the workspace runs its CRM on HubSpot.
 func (s *Service) Active(ctx context.Context, orgID uuid.UUID) bool {
+	active, err := s.ActiveChecked(ctx, orgID)
+	return err == nil && active
+}
+
+// ActiveChecked distinguishes a confirmed non-HubSpot selection from a settings read error.
+func (s *Service) ActiveChecked(ctx context.Context, orgID uuid.UUID) (bool, error) {
+	if s == nil || s.d.Repo == nil || orgID == uuid.Nil {
+		return false, nil
+	}
 	row, err := s.settingsRow(ctx, orgID)
-	return err == nil && row != nil && row.Provider == provider && row.ConnectionID != nil
+	if err != nil {
+		return false, err
+	}
+	return row != nil && row.Provider == provider && row.ConnectionID != nil, nil
 }
 
 // resolve returns the workspace's HubSpot context, or nil when it is not in

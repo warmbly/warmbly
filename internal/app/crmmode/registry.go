@@ -79,37 +79,41 @@ func (r *Registry) Get(name models.CRMProvider) Provider {
 
 // Mode is the CRM the workspace runs on.
 func (r *Registry) Mode(ctx context.Context, orgID uuid.UUID) models.CRMProvider {
-	if p := r.active(ctx, orgID); p != nil {
+	if p, err := r.activeChecked(ctx, orgID); err == nil && p != nil {
 		return p.Name()
 	}
 	return models.CRMProviderNative
 }
 
-func (r *Registry) active(ctx context.Context, orgID uuid.UUID) Provider {
+func (r *Registry) activeChecked(ctx context.Context, orgID uuid.UUID) (Provider, *errx.Error) {
 	for _, p := range r.providers {
 		if chk, ok := p.(interface {
 			ActiveChecked(context.Context, uuid.UUID) (bool, error)
 		}); ok {
 			active, err := chk.ActiveChecked(ctx, orgID)
 			if err != nil {
-				return nil
+				return nil, errx.InternalError()
 			}
 			if active {
-				return p
+				return p, nil
 			}
 			continue
 		}
 		if p.Active(ctx, orgID) {
-			return p
+			return p, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // For is the provider running the workspace's CRM, or the refusal a caller
 // in Warmbly's own CRM gets.
 func (r *Registry) For(ctx context.Context, orgID uuid.UUID) (Provider, *errx.Error) {
-	if p := r.active(ctx, orgID); p != nil {
+	p, xerr := r.activeChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if p != nil {
 		return p, nil
 	}
 	return nil, errx.NewWithIdentifier(errx.Conflict, "crm_not_connected",
@@ -119,7 +123,7 @@ func (r *Registry) For(ctx context.Context, orgID uuid.UUID) (Provider, *errx.Er
 // EnqueuePush queues a record written outside the dashboard for whichever
 // CRM the workspace runs on.
 func (r *Registry) EnqueuePush(ctx context.Context, orgID uuid.UUID, objectType string, localID uuid.UUID) {
-	if p := r.active(ctx, orgID); p != nil {
+	if p, err := r.activeChecked(ctx, orgID); err == nil && p != nil {
 		p.EnqueuePush(ctx, orgID, objectType, localID)
 	}
 }

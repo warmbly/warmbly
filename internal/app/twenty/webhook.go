@@ -87,6 +87,27 @@ func (s *Service) hookSecret(connID uuid.UUID) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// EnsureWebhooksForOrg resolves the workspace's active Twenty connection and
+// registers Warmbly's webhook when Twenty is the active CRM or the target just reconnected.
+func (s *Service) EnsureWebhooksForOrg(ctx context.Context, orgID, connID uuid.UUID) {
+	if s == nil || s.d.Repo == nil || orgID == uuid.Nil || connID == uuid.Nil {
+		return
+	}
+	settings, err := s.d.Repo.GetSettings(ctx, orgID)
+	if err != nil || settings == nil || settings.Provider != provider || settings.ConnectionID == nil || *settings.ConnectionID != connID {
+		return
+	}
+	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
+	if err != nil || target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != connID {
+		return
+	}
+	client, xerr := s.clientWithTarget(ctx, orgID, connID, target)
+	if xerr != nil {
+		return
+	}
+	s.EnsureWebhooks(ctx, orgID, connID, client)
+}
+
 // EnsureWebhooks registers Warmbly's workspace webhook on the Twenty connection
 // when PublicURL is HTTPS and a webhook signing key is configured.
 func (s *Service) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, client *Client) {

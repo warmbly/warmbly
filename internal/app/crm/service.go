@@ -130,12 +130,6 @@ func (s *crmService) externalChecked(ctx context.Context, orgID uuid.UUID) (Exte
 	return nil, nil
 }
 
-// external returns the connected CRM when one runs this workspace's CRM.
-func (s *crmService) external(ctx context.Context, orgID uuid.UUID) External {
-	ext, _ := s.externalChecked(ctx, orgID)
-	return ext
-}
-
 func NewService(repo repository.CRMRepository) CRMService {
 	return &crmService{repo: repo}
 }
@@ -203,7 +197,11 @@ func (s *crmService) ListNotes(ctx context.Context, orgID, contactID uuid.UUID, 
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		ext.DecorateNotes(ctx, orgID, result.Data)
 	}
 	return result, nil
@@ -235,7 +233,11 @@ func (s *crmService) UpdateNote(ctx context.Context, orgID uuid.UUID, contactID 
 		return nil, xerr
 	}
 
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		if xerr := ext.PushNoteUpdate(ctx, orgID, noteID, *data.Content); xerr != nil {
 			return nil, xerr
 		}
@@ -257,7 +259,11 @@ func (s *crmService) DeleteNote(ctx context.Context, orgID uuid.UUID, contactID 
 	if xerr := s.noteOnContact(ctx, orgID, contactID, noteID); xerr != nil {
 		return xerr
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return xerr
+	}
+	if ext != nil {
 		if xerr := ext.PushNoteDelete(ctx, orgID, noteID); xerr != nil {
 			return xerr
 		}
@@ -288,7 +294,11 @@ func (s *crmService) ListActivities(ctx context.Context, orgID, contactID uuid.U
 // =====================
 
 func (s *crmService) CreatePipeline(ctx context.Context, orgID uuid.UUID, data *models.CreatePipeline) (*models.Pipeline, *errx.Error) {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		return nil, ext.PipelinesManaged()
 	}
 	if len(data.Name) == 0 || len(data.Name) > 255 {
@@ -308,11 +318,15 @@ func (s *crmService) CreatePipeline(ctx context.Context, orgID uuid.UUID, data *
 }
 
 func (s *crmService) GetPipeline(ctx context.Context, orgID, pipelineID uuid.UUID) (*models.Pipeline, *errx.Error) {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	pipeline, err := s.repo.GetPipeline(ctx, orgID, pipelineID)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil && pipeline != nil {
+	if ext != nil && pipeline != nil {
 		one := []models.Pipeline{*pipeline}
 		ext.DecoratePipelines(ctx, orgID, one)
 		pipeline = &one[0]
@@ -321,11 +335,15 @@ func (s *crmService) GetPipeline(ctx context.Context, orgID, pipelineID uuid.UUI
 }
 
 func (s *crmService) ListPipelines(ctx context.Context, orgID uuid.UUID) ([]models.Pipeline, *errx.Error) {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	pipelines, err := s.repo.ListPipelines(ctx, orgID)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	if ext != nil {
 		// Only the connected CRM's pipelines exist while it is the CRM.
 		ext.DecoratePipelines(ctx, orgID, pipelines)
 		kept := pipelines[:0]
@@ -340,7 +358,11 @@ func (s *crmService) ListPipelines(ctx context.Context, orgID uuid.UUID) ([]mode
 }
 
 func (s *crmService) UpdatePipeline(ctx context.Context, orgID, pipelineID uuid.UUID, data *models.UpdatePipeline) (*models.Pipeline, *errx.Error) {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		return nil, ext.PipelinesManaged()
 	}
 	if data.Name == nil || len(*data.Name) == 0 || len(*data.Name) > 255 {
@@ -355,7 +377,11 @@ func (s *crmService) UpdatePipeline(ctx context.Context, orgID, pipelineID uuid.
 }
 
 func (s *crmService) DeletePipeline(ctx context.Context, orgID, pipelineID uuid.UUID) *errx.Error {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return xerr
+	}
+	if ext != nil {
 		return ext.PipelinesManaged()
 	}
 	if err := s.repo.DeletePipeline(ctx, orgID, pipelineID); err != nil {
@@ -369,7 +395,11 @@ func (s *crmService) DeletePipeline(ctx context.Context, orgID, pipelineID uuid.
 // =====================
 
 func (s *crmService) CreateStage(ctx context.Context, orgID, pipelineID uuid.UUID, data *models.CreatePipelineStage) (*models.PipelineStage, *errx.Error) {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		return nil, ext.PipelinesManaged()
 	}
 	if len(data.Name) == 0 || len(data.Name) > 255 {
@@ -384,7 +414,11 @@ func (s *crmService) CreateStage(ctx context.Context, orgID, pipelineID uuid.UUI
 }
 
 func (s *crmService) UpdateStage(ctx context.Context, orgID, stageID uuid.UUID, data *models.UpdatePipelineStage) (*models.PipelineStage, *errx.Error) {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		return nil, ext.PipelinesManaged()
 	}
 	stage, err := s.repo.UpdateStage(ctx, orgID, stageID, data)
@@ -395,7 +429,11 @@ func (s *crmService) UpdateStage(ctx context.Context, orgID, stageID uuid.UUID, 
 }
 
 func (s *crmService) DeleteStage(ctx context.Context, orgID, stageID uuid.UUID) *errx.Error {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return xerr
+	}
+	if ext != nil {
 		return ext.PipelinesManaged()
 	}
 	if err := s.repo.DeleteStage(ctx, orgID, stageID); err != nil {
@@ -452,11 +490,15 @@ func (s *crmService) CreateDeal(ctx context.Context, orgID uuid.UUID, data *mode
 }
 
 func (s *crmService) GetDeal(ctx context.Context, orgID, dealID uuid.UUID) (*models.Deal, *errx.Error) {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	deal, err := s.repo.GetDeal(ctx, orgID, dealID)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil && deal != nil {
+	if ext != nil && deal != nil {
 		one := []models.Deal{*deal}
 		ext.DecorateDeals(ctx, orgID, one)
 		deal = &one[0]
@@ -468,11 +510,15 @@ func (s *crmService) ListDeals(ctx context.Context, orgID uuid.UUID, pipelineID,
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	result, err := s.repo.ListDeals(ctx, orgID, pipelineID, stageID, status, limit, cursor)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	if ext != nil {
 		ext.DecorateDeals(ctx, orgID, result.Data)
 	}
 	return result, nil
@@ -485,7 +531,10 @@ func (s *crmService) SearchDeals(ctx context.Context, orgID uuid.UUID, filters m
 	if offset < 0 {
 		offset = 0
 	}
-	ext := s.external(ctx, orgID)
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	if ext != nil {
 		filters = s.providerPipelinesOnly(ctx, orgID, filters)
 	}
@@ -500,7 +549,11 @@ func (s *crmService) SearchDeals(ctx context.Context, orgID uuid.UUID, filters m
 }
 
 func (s *crmService) DealsSummary(ctx context.Context, orgID uuid.UUID, filters models.SearchDeals) (*models.DealsSummary, *errx.Error) {
-	if s.external(ctx, orgID) != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		filters = s.providerPipelinesOnly(ctx, orgID, filters)
 	}
 	result, err := s.repo.DealsSummary(ctx, orgID, filters)
@@ -513,13 +566,21 @@ func (s *crmService) DealsSummary(ctx context.Context, orgID uuid.UUID, filters 
 func (s *crmService) UpdateDeal(ctx context.Context, orgID, dealID uuid.UUID, userID *uuid.UUID, data *models.UpdateDeal) (*models.Deal, *errx.Error) {
 	// Get existing deal for activity recording
 	existingDeal, _ := s.repo.GetDeal(ctx, orgID, dealID)
-	ext := s.external(ctx, orgID)
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	var pendingErr *errx.Error
 	if ext != nil && existingDeal != nil {
 		adjusted, xerr := ext.PushDealUpdate(ctx, orgID, existingDeal, data)
 		if xerr != nil {
-			return nil, xerr
+			if xerr.Identifier != "crm_sync_pending" {
+				return nil, xerr
+			}
+			pendingErr = xerr
+		} else {
+			data = adjusted
 		}
-		data = adjusted
 	}
 
 	deal, err := s.repo.UpdateDeal(ctx, orgID, dealID, data)
@@ -555,6 +616,9 @@ func (s *crmService) UpdateDeal(ctx context.Context, orgID, dealID uuid.UUID, us
 		}
 	}
 
+	if pendingErr != nil {
+		return deal, pendingErr
+	}
 	if ext != nil {
 		one := []models.Deal{*deal}
 		ext.DecorateDeals(ctx, orgID, one)
@@ -564,7 +628,11 @@ func (s *crmService) UpdateDeal(ctx context.Context, orgID, dealID uuid.UUID, us
 }
 
 func (s *crmService) DeleteDeal(ctx context.Context, orgID, dealID uuid.UUID) *errx.Error {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return xerr
+	}
+	if ext != nil {
 		if xerr := ext.PushDealDelete(ctx, orgID, dealID); xerr != nil {
 			return xerr
 		}
@@ -576,11 +644,15 @@ func (s *crmService) DeleteDeal(ctx context.Context, orgID, dealID uuid.UUID) *e
 }
 
 func (s *crmService) GetDealsByContact(ctx context.Context, orgID, contactID uuid.UUID) ([]models.Deal, *errx.Error) {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	deals, err := s.repo.GetDealsByContact(ctx, orgID, contactID)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	if ext != nil {
 		ext.DecorateDeals(ctx, orgID, deals)
 	}
 	return deals, nil
@@ -634,11 +706,15 @@ func (s *crmService) CreateCRMTask(ctx context.Context, orgID, userID uuid.UUID,
 }
 
 func (s *crmService) GetCRMTask(ctx context.Context, orgID, taskID uuid.UUID) (*models.CRMTask, *errx.Error) {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	task, err := s.repo.GetCRMTask(ctx, orgID, taskID)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil && task != nil {
+	if ext != nil && task != nil {
 		one := []models.CRMTask{*task}
 		ext.DecorateTasks(ctx, orgID, one)
 		task = &one[0]
@@ -650,11 +726,15 @@ func (s *crmService) ListCRMTasks(ctx context.Context, orgID uuid.UUID, contactI
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	result, err := s.repo.ListCRMTasks(ctx, orgID, contactID, dealID, assignedTo, status, limit, cursor)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	if ext != nil {
 		ext.DecorateTasks(ctx, orgID, result.Data)
 	}
 	return result, nil
@@ -670,11 +750,15 @@ func (s *crmService) SearchTasks(ctx context.Context, orgID uuid.UUID, filters m
 	if offset < 0 {
 		offset = 0
 	}
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	result, err := s.repo.SearchCRMTasks(ctx, orgID, filters, limit, offset)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	if ext != nil {
 		ext.DecorateTasks(ctx, orgID, result.Data)
 	}
 	return result, nil
@@ -692,14 +776,21 @@ func (s *crmService) TasksSummary(ctx context.Context, orgID uuid.UUID, filters 
 }
 
 func (s *crmService) UpdateCRMTask(ctx context.Context, orgID, taskID uuid.UUID, userID *uuid.UUID, data *models.UpdateCRMTask) (*models.CRMTask, *errx.Error) {
-	ext := s.external(ctx, orgID)
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	var pendingErr *errx.Error
 	if ext != nil {
 		before, err := s.repo.GetCRMTask(ctx, orgID, taskID)
 		if err != nil {
 			return nil, toErrx(err)
 		}
 		if xerr := ext.PushTaskUpdate(ctx, orgID, before, data); xerr != nil {
-			return nil, xerr
+			if xerr.Identifier != "crm_sync_pending" {
+				return nil, xerr
+			}
+			pendingErr = xerr
 		}
 	}
 	task, err := s.repo.UpdateCRMTask(ctx, orgID, taskID, data)
@@ -715,6 +806,9 @@ func (s *crmService) UpdateCRMTask(ctx context.Context, orgID, taskID uuid.UUID,
 		})
 	}
 
+	if pendingErr != nil {
+		return task, pendingErr
+	}
 	if ext != nil {
 		one := []models.CRMTask{*task}
 		ext.DecorateTasks(ctx, orgID, one)
@@ -779,7 +873,11 @@ func (s *crmService) BulkUpdateCRMTasks(ctx context.Context, orgID uuid.UUID, us
 	if xerr := s.checkTaskSelection(data.TaskSelection); xerr != nil {
 		return 0, xerr
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return 0, xerr
+	}
+	if ext != nil {
 		ids, err := s.repo.SelectTaskIDs(ctx, orgID, data.TaskSelection, models.MaxTaskBulkSelection)
 		if err != nil {
 			return 0, toErrx(err)
@@ -805,7 +903,11 @@ func (s *crmService) BulkDeleteCRMTasks(ctx context.Context, orgID uuid.UUID, se
 	if xerr := s.checkTaskSelection(sel); xerr != nil {
 		return 0, xerr
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return 0, xerr
+	}
+	if ext != nil {
 		ids, err := s.repo.SelectTaskIDs(ctx, orgID, sel, models.MaxTaskBulkSelection)
 		if err != nil {
 			return 0, toErrx(err)
@@ -828,7 +930,11 @@ func (s *crmService) BulkDeleteCRMTasks(ctx context.Context, orgID uuid.UUID, se
 }
 
 func (s *crmService) ListTaskTypes(ctx context.Context, orgID uuid.UUID) ([]models.CRMTaskType, *errx.Error) {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		return ext.TaskTypes(ctx, orgID), nil
 	}
 	types, err := s.repo.ListTaskTypes(ctx, orgID)
@@ -839,7 +945,11 @@ func (s *crmService) ListTaskTypes(ctx context.Context, orgID uuid.UUID) ([]mode
 }
 
 func (s *crmService) CreateTaskType(ctx context.Context, orgID uuid.UUID, data *models.CreateCRMTaskType) (*models.CRMTaskType, *errx.Error) {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		return nil, ext.TaskTypesManaged()
 	}
 	name := strings.TrimSpace(data.Name)
@@ -855,7 +965,11 @@ func (s *crmService) CreateTaskType(ctx context.Context, orgID uuid.UUID, data *
 }
 
 func (s *crmService) UpdateTaskType(ctx context.Context, orgID, typeID uuid.UUID, data *models.UpdateCRMTaskType) (*models.CRMTaskType, *errx.Error) {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if ext != nil {
 		return nil, ext.TaskTypesManaged()
 	}
 	if data.Name != nil {
@@ -873,7 +987,11 @@ func (s *crmService) UpdateTaskType(ctx context.Context, orgID, typeID uuid.UUID
 }
 
 func (s *crmService) DeleteTaskType(ctx context.Context, orgID, typeID uuid.UUID) *errx.Error {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return xerr
+	}
+	if ext != nil {
 		return ext.TaskTypesManaged()
 	}
 	if err := s.repo.DeleteTaskType(ctx, orgID, typeID); err != nil {
@@ -883,7 +1001,11 @@ func (s *crmService) DeleteTaskType(ctx context.Context, orgID, typeID uuid.UUID
 }
 
 func (s *crmService) DeleteCRMTask(ctx context.Context, orgID, taskID uuid.UUID) *errx.Error {
-	if ext := s.external(ctx, orgID); ext != nil {
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return xerr
+	}
+	if ext != nil {
 		if xerr := ext.PushTasksDelete(ctx, orgID, []uuid.UUID{taskID}); xerr != nil {
 			return xerr
 		}

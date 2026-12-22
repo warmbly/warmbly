@@ -2874,6 +2874,7 @@ func main() {
 		crmModes = crmmode.New(twentyRepo, integrationServiceForHandler,
 			hubspotService, pipedriveService, twentyService)
 		integrationServiceForHandler.SetTwentyPeoplePusher(twentyService.PeoplePusher())
+		integrationServiceForHandler.SetTwentyConnectedHook(twentyService.EnsureWebhooksForOrg)
 		crmService.AddExternal(hubspotService)
 		crmService.AddExternal(pipedriveService)
 		crmService.AddExternal(twentyService)

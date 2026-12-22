@@ -2036,7 +2036,8 @@ func TestResolveMissingLinkBeforeDeleteContentionReturnsSyncPending(t *testing.T
 	}
 	svc := New(Deps{Repo: &contentionDeleteRepo{taskAndDeleteRepo: repo, op: op}})
 	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
-		t.Fatal("should not query Twenty when claim is contended")
+		t.Error("should not query Twenty when claim is contended")
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
 	})
 	link, xerr := svc.resolveMissingLinkBeforeDelete(context.Background(), client, &models.TwentyTargetBinding{Generation: 1}, orgID, kindOpportunity, models.CRMObjectDeal, localID)
 	if link != nil || xerr == nil || xerr.Identifier != "crm_sync_pending" {
@@ -2057,6 +2058,16 @@ func (r *contentionDeleteRepo) ClaimTwentyOperation(context.Context, uuid.UUID, 
 	return false, nil
 }
 
+type countingConn struct {
+	*auditHealthConn
+	configCalls int
+}
+
+func (c *countingConn) ConnectionConfig(ctx context.Context, orgID, id uuid.UUID) (map[string]any, *models.IntegrationConnection, error) {
+	c.configCalls++
+	return c.auditHealthConn.ConnectionConfig(ctx, orgID, id)
+}
+
 func TestLeftSkipsWebhookDeleteWhenReactivated(t *testing.T) {
 	orgID := uuid.New()
 	connID := uuid.New()
@@ -2064,13 +2075,16 @@ func TestLeftSkipsWebhookDeleteWhenReactivated(t *testing.T) {
 		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
 		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 2},
 	}
+	conns := &countingConn{auditHealthConn: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}}}
 	svc := New(Deps{
 		Repo:        repo,
-		Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+		Connections: conns,
 		PublicURL:   "https://app.example.test",
 	})
-	// If Left attempted to fetch webhooks, Connections.ConnectionConfig with empty origin would fail or hit network.
 	svc.Left(context.Background(), orgID, connID)
+	if conns.configCalls != 0 {
+		t.Fatalf("expected Left not to request ConnectionConfig when reactivated, got %d calls", conns.configCalls)
+	}
 }
 
 func TestCutoverStartSupersedesInterruptedPublishingRun(t *testing.T) {
@@ -2093,5 +2107,102 @@ func TestCutoverStartSupersedesInterruptedPublishingRun(t *testing.T) {
 	}
 	if repo.cancelledRunID != pubID {
 		t.Fatalf("expected publishing run %s cancelled, got %s", pubID, repo.cancelledRunID)
+	}
+}
+
+func TestBuildPeopleMirrorSetPreservesOptedOutWhenPushOnly(t *testing.T) {
+	orgID := uuid.New()
+	contactID := uuid.New()
+	extID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       provider,
+			Config: models.CRMProviderConfig{
+				FieldMap:       map[string]string{"opted_out": "warmblyOptOut"},
+				FieldDirection: map[string]string{"opted_out": models.CRMFieldPush},
+			},
+		},
+		idsByEmail: map[string]uuid.UUID{
+			"ada@example.test": contactID,
+		},
+		batchRecords: map[uuid.UUID]*models.CRMContactRecord{
+			contactID: {
+				OrganizationID: orgID,
+				ContactID:      contactID,
+				Provider:       provider,
+				ExternalID:     extID.String(),
+				OptedOut:       true,
+			},
+		},
+	}
+	set, err := BuildPeopleMirrorSet(context.Background(), repo, orgID, []Person{{
+		ID:        extID,
+		Emails:    PersonEmails{PrimaryEmail: "ada@example.test"},
+		RawFields: map[string]any{"warmblyOptOut": false},
+	}})
+	if err != nil {
+		t.Fatalf("BuildPeopleMirrorSet failed: %v", err)
+	}
+	if len(set.Contacts) != 1 || !set.Contacts[0].OptedOut {
+		t.Fatalf("expected existing OptedOut=true preserved on push-only field, got %+v", set.Contacts)
+	}
+}
+
+type errContactLinkRepo struct {
+	*taskAndDeleteRepo
+	contactID uuid.UUID
+}
+
+func (r *errContactLinkRepo) GetLinkByLocal(ctx context.Context, orgID uuid.UUID, prov models.CRMProvider, objectType string, localID uuid.UUID) (*models.CRMExternalLink, error) {
+	if objectType == kindContact && localID == r.contactID {
+		return nil, errors.New("db error")
+	}
+	return r.taskAndDeleteRepo.GetLinkByLocal(ctx, orgID, prov, objectType, localID)
+}
+
+func TestPushDealUpdatePropagatesContactLinkLookupError(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	dealID := uuid.New()
+	contactID := uuid.New()
+	extDealID := uuid.New()
+	repo := &errContactLinkRepo{
+		taskAndDeleteRepo: &taskAndDeleteRepo{
+			auditBatchRepo: &auditBatchRepo{
+				settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+				target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+				linksByLocal: map[uuid.UUID]*models.CRMExternalLink{
+					dealID: {OrganizationID: orgID, Provider: provider, ObjectType: models.CRMObjectDeal, LocalID: dealID, ExternalID: extDealID.String()},
+				},
+			},
+		},
+		contactID: contactID,
+	}
+	svc := New(Deps{
+		Repo:        repo,
+		Connections: &updateContactConns{origin: "https://crm.example.test", conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+	})
+	_, xerr := svc.PushDealUpdate(context.Background(), orgID, &models.Deal{ID: dealID, Status: models.DealStatusOpen}, &models.UpdateDeal{ContactID: &contactID})
+	if xerr == nil || xerr.Code != errx.Internal {
+		t.Fatalf("expected internal error on contact link lookup failure, got %v", xerr)
+	}
+}
+
+func TestTwentySelectionRolloutGate(t *testing.T) {
+	t.Setenv("TWENTY_CRM_SELECTION_DISABLED", "true")
+	orgID := uuid.New()
+	connID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderNative},
+	}
+	svc := New(Deps{
+		Repo:        repo,
+		Connections: &updateContactConns{origin: "https://crm.example.test", conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+	})
+	p := provider
+	_, xerr := svc.UpdateSettings(context.Background(), orgID, &models.UpdateCRMSettings{Provider: &p, ConnectionID: &connID})
+	if xerr == nil || xerr.Identifier != "twenty_rollout_gated" {
+		t.Fatalf("expected twenty_rollout_gated error, got %v", xerr)
 	}
 }

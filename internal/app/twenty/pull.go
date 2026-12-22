@@ -99,11 +99,16 @@ func (p *Puller) PullAll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		p.pullOrgIsolated(ctx, row.OrganizationID)
+		p.PullOrgIsolated(ctx, row.OrganizationID)
 	}
 }
 
-func (p *Puller) pullOrgIsolated(ctx context.Context, orgID uuid.UUID) {
+// PullOrgIsolated runs one bounded Twenty pull for orgID under a distributed
+// lease so concurrent periodic and initial pulls cannot overlap.
+func (p *Puller) PullOrgIsolated(ctx context.Context, orgID uuid.UUID) {
+	if p == nil || orgID == uuid.Nil {
+		return
+	}
 	key := "pull:" + orgID.String()
 	if !p.claim(ctx, key, 4*time.Minute) {
 		return
@@ -256,7 +261,7 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 				return errors.New("Twenty People checkpoint lease was lost")
 			}
 			if len(page.Data.People) > 0 && p.Deps.Realtime != nil {
-				p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
+				p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{kindContact}, "")
 			}
 			if !page.PageInfo.HasNextPage && checkpoint.CompletedThrough != nil {
 				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, "people", checkpoint.CompletedThrough, "")
@@ -267,7 +272,7 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 				return err
 			}
 			if len(page.Data.People) > 0 && p.Deps.Realtime != nil {
-				p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
+				p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{kindContact}, "")
 			}
 			if err := p.Deps.CRM.SetCursor(ctx, orgID, provider, "people", &now, ""); err != nil {
 				return err
@@ -908,7 +913,7 @@ func (p *Puller) applyPeoplePage(ctx context.Context, orgID uuid.UUID, people []
 		return err
 	}
 	if len(people) > 0 && p.Deps.Realtime != nil {
-		p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
+		p.Deps.Realtime.PublishCRMSynced(ctx, orgID, []string{kindContact}, "")
 	}
 	return nil
 }
@@ -986,6 +991,7 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 			rec.OwnerExternalID = existing.OwnerExternalID
 			rec.LifecycleStage = existing.LifecycleStage
 			rec.LeadStatus = existing.LeadStatus
+			rec.OptedOut = existing.OptedOut
 		}
 		applyMappedPersonFields(rec, settings, person)
 		extLink := &models.CRMExternalLink{

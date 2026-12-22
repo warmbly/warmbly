@@ -138,6 +138,7 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 			rec.OwnerExternalID = existing.OwnerExternalID
 			rec.LifecycleStage = existing.LifecycleStage
 			rec.LeadStatus = existing.LeadStatus
+			rec.OptedOut = existing.OptedOut
 		}
 		applyMappedPersonFields(rec, settings, item.person)
 		set.Contacts = append(set.Contacts, rec)

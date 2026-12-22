@@ -239,6 +239,9 @@ type Service interface {
 	// SetTwentyPeoplePusher wires the typed, GET-first Twenty People mutation
 	// boundary. Other Twenty objects remain unavailable until their contracts ship.
 	SetTwentyPeoplePusher(p TwentyPeoplePusher)
+	// SetTwentyConnectedHook is called after a Twenty connection is verified and
+	// activated/reconnected so webhooks can be registered immediately.
+	SetTwentyConnectedHook(fn func(ctx context.Context, orgID, connID uuid.UUID))
 	// SetSlackInstallHook is told who approved a Slack install, so the member
 	// who connected Slack is linked without a separate step.
 	SetSlackInstallHook(h SlackInstallHook)
@@ -279,21 +282,22 @@ type EventDispatcher interface {
 }
 
 type service struct {
-	refresh      singleflight.Group
-	crmMode      func(ctx context.Context, orgID uuid.UUID) models.CRMProvider
-	repo         repository.IntegrationRepository
-	cipher       cipher.CipherService
-	oauth        *OAuthManager
-	native       NativeActions
-	publisher    *pubsub.StreamingPublisher
-	aiProvider   generation.Provider
-	aiOrgs       generation.WorkspaceReader
-	credits      credits.CreditService
-	aiSearch     generation.SearchClient
-	salesforce   SalesforceBridge
-	twentyPeople TwentyPeoplePusher
-	slackHook    SlackInstallHook
-	events       EventDispatcher
+	refresh             singleflight.Group
+	crmMode             func(ctx context.Context, orgID uuid.UUID) models.CRMProvider
+	repo                repository.IntegrationRepository
+	cipher              cipher.CipherService
+	oauth               *OAuthManager
+	native              NativeActions
+	publisher           *pubsub.StreamingPublisher
+	aiProvider          generation.Provider
+	aiOrgs              generation.WorkspaceReader
+	credits             credits.CreditService
+	aiSearch            generation.SearchClient
+	salesforce          SalesforceBridge
+	twentyPeople        TwentyPeoplePusher
+	twentyConnectedHook func(ctx context.Context, orgID, connID uuid.UUID)
+	slackHook           SlackInstallHook
+	events              EventDispatcher
 
 	checkMu sync.RWMutex
 	checks  map[models.IntegrationProvider]CredentialCheck
@@ -326,7 +330,10 @@ func (s *service) SetAI(p generation.Provider, c credits.CreditService, orgs gen
 func (s *service) SetAISearch(sc generation.SearchClient)     { s.aiSearch = sc }
 func (s *service) SetSalesforce(b SalesforceBridge)           { s.salesforce = b }
 func (s *service) SetTwentyPeoplePusher(p TwentyPeoplePusher) { s.twentyPeople = p }
-func (s *service) SetSlackInstallHook(h SlackInstallHook)     { s.slackHook = h }
+func (s *service) SetTwentyConnectedHook(fn func(ctx context.Context, orgID, connID uuid.UUID)) {
+	s.twentyConnectedHook = fn
+}
+func (s *service) SetSlackInstallHook(h SlackInstallHook) { s.slackHook = h }
 
 func (s *service) Repo() repository.IntegrationRepository { return s.repo }
 
@@ -517,6 +524,9 @@ func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider
 		}
 		if err := s.repo.UpsertTwentyConnection(ctx, write, workspaceID.String(), origin); err != nil {
 			return nil, fmt.Errorf("Twenty connection activation failed: %w", err)
+		}
+		if s.twentyConnectedHook != nil {
+			s.twentyConnectedHook(ctx, orgID, conn.ID)
 		}
 	} else if err := s.repo.UpsertConnection(ctx, write); err != nil {
 		return nil, err

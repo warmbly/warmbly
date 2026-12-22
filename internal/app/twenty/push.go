@@ -338,7 +338,7 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 	if deal.ContactID != nil {
 		cid = deal.ContactID.String()
 	}
-	s.notify(ctx, orgID, cid, "deal")
+	s.notify(ctx, orgID, cid, models.CRMObjectDeal)
 	return nil
 }
 
@@ -426,7 +426,11 @@ func (s *Service) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal *mod
 		}
 	}
 	if upd.ContactID != nil {
-		if clink, cerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *upd.ContactID); cerr == nil && clink != nil {
+		clink, cerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *upd.ContactID)
+		if cerr != nil {
+			return nil, errx.InternalError()
+		}
+		if clink != nil {
 			if pid, perr := uuid.Parse(clink.ExternalID); perr == nil && pid != uuid.Nil {
 				patch.PointOfContact = &pid
 				hasPatch = true

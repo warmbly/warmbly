@@ -583,6 +583,11 @@ func (h *Handler) UpdateDeal(c *gin.Context) {
 	userID, _ := middleware.GetUserUUID(c)
 	deal, xerr := h.CRMService.UpdateDeal(c.Request.Context(), *orgID, dealID, &userID, &data)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && deal != nil {
+			h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityCRMDeal, &dealID, nil, map[string]string{"sync_pending": "true"})
+			c.JSON(http.StatusAccepted, deal)
+			return
+		}
 		errx.Handle(c, xerr)
 		return
 	}
@@ -916,6 +921,11 @@ func (h *Handler) UpdateCRMTask(c *gin.Context) {
 	userID, _ := middleware.GetUserUUID(c)
 	task, xerr := h.CRMService.UpdateCRMTask(c.Request.Context(), *orgID, taskID, &userID, &data)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && task != nil {
+			h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityCRMTask, &taskID, nil, map[string]string{"sync_pending": "true"})
+			c.JSON(http.StatusAccepted, task)
+			return
+		}
 		errx.Handle(c, xerr)
 		return
 	}

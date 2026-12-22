@@ -3,6 +3,7 @@ package twenty
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"time"
 
@@ -88,6 +89,10 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 		row.SetupCompletedAt = &now
 	}
 	if row.Provider == provider {
+		if !selectionEnabled() {
+			return nil, errx.NewWithIdentifier(errx.Conflict, "twenty_rollout_gated",
+				"Twenty CRM mode is disabled during rolling deployment; try again once all instances are updated.")
+		}
 		if row.ConnectionID == nil || s.d.Connections == nil {
 			return nil, errx.New(errx.BadRequest, "connection_id is required to use Twenty as the CRM")
 		}
@@ -159,29 +164,15 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 	return s.Settings(ctx, orgID)
 }
 
+func selectionEnabled() bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv("TWENTY_CRM_SELECTION_DISABLED")), "true")
+}
+
 func (s *Service) initialPull(orgID uuid.UUID) {
 	if s == nil || s.puller == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	defer func() {
-		if r := recover(); r != nil {
-			log.Error().Interface("panic", r).Str("org_id", orgID.String()).Msg("twenty: initial pull panicked")
-		}
-	}()
-	key := "pull:" + orgID.String()
-	if !s.claim(ctx, key, 10*time.Minute) {
-		return
-	}
-	defer func() {
-		rctx, rcancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer rcancel()
-		s.release(rctx, key)
-	}()
-	if err := s.puller.PullOrganization(ctx, orgID); err != nil {
-		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: initial pull failed")
-	}
+	s.puller.PullOrgIsolated(context.Background(), orgID)
 }
 
 func sameSettingsTimestamp(a, b *time.Time) bool {

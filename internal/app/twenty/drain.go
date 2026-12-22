@@ -688,6 +688,6 @@ func (s *Service) backfill(ctx context.Context, orgID uuid.UUID, p map[string]an
 		}
 		return &errContinue{payload: p}
 	}
-	s.notify(ctx, orgID, "", "deal", "task", "note")
+	s.notify(ctx, orgID, "", models.CRMObjectDeal, kindTask, kindNote)
 	return nil
 }
