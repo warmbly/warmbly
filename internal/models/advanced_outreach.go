@@ -706,15 +706,17 @@ type DeliverabilityEvent struct {
 }
 
 type IngestDeliverabilityEventRequest struct {
-	CampaignID     *uuid.UUID              `json:"campaign_id,omitempty"`
-	TaskID         *uuid.UUID              `json:"task_id,omitempty"`
-	ContactID      *uuid.UUID              `json:"contact_id,omitempty"`
-	EventType      DeliverabilityEventType `json:"event_type" binding:"required"`
-	Provider       string                  `json:"provider,omitempty"`
-	RecipientEmail string                  `json:"recipient_email" binding:"required"`
-	Reason         string                  `json:"reason,omitempty"`
-	IdempotencyKey string                  `json:"idempotency_key,omitempty"`
-	Metadata       map[string]interface{}  `json:"metadata,omitempty"`
+	// Set by the server for task attribution. Nil allows all workspace mailboxes.
+	AllowedMailboxes []uuid.UUID             `json:"-"`
+	CampaignID       *uuid.UUID              `json:"campaign_id,omitempty"`
+	TaskID           *uuid.UUID              `json:"task_id,omitempty"`
+	ContactID        *uuid.UUID              `json:"contact_id,omitempty"`
+	EventType        DeliverabilityEventType `json:"event_type" binding:"required"`
+	Provider         string                  `json:"provider,omitempty"`
+	RecipientEmail   string                  `json:"recipient_email" binding:"required"`
+	Reason           string                  `json:"reason,omitempty"`
+	IdempotencyKey   string                  `json:"idempotency_key,omitempty"`
+	Metadata         map[string]interface{}  `json:"metadata,omitempty"`
 	// AddressKept is set by ingestion when a bounce did not blame the address,
 	// so the lead stays in its campaign. Never read from a request body.
 	AddressKept bool `json:"-"`

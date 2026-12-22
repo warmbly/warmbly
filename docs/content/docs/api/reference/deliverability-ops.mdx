@@ -197,6 +197,8 @@ Auth: **Scope** `WRITE_CAMPAIGNS` · **Org permission** `send_campaigns`
 | `idempotency_key` | string | No | De-duplicates retried events. |
 | `metadata` | object | No | Free-form JSON attached to the event. |
 
+When you supply `task_id`, a [mailbox-restricted API key](../authentication.mdx#email-account-restrictions) must include the mailbox that sent that task. Otherwise the request returns `403` before recording the event. Without a task, the event can still affect workspace suppression and campaign settings, but it does not count against an individual sender's health.
+
 ```json
 {
   "event_type": "bounce",

@@ -1040,7 +1040,7 @@ Both `PATCH /outreach/settings` and `PATCH /outreach/settings/merge` require a `
 |--------|------|----------------|
 | GET/PATCH | `/outreach/settings` | `WRITE_CAMPAIGNS` |
 | PATCH | `/outreach/settings/merge` | `WRITE_CAMPAIGNS` |
-| POST | `/deliverability/events` | `WRITE_CAMPAIGNS` |
+| POST | `/deliverability/events` | `WRITE_CAMPAIGNS` (the task's sender must be within the key's mailbox scope) |
 | GET | `/suppressions` | `READ_CONTACTS` |
 | POST | `/suppressions` | `WRITE_CONTACTS` |
 | DELETE | `/suppressions/:id` | `WRITE_CONTACTS` |

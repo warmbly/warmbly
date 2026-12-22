@@ -11,6 +11,7 @@ import (
 	"math/rand"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -2106,58 +2107,59 @@ func (s *service) holdOtherCampaigns(ctx context.Context, contactID, answered uu
 	return len(held) > 0, nil
 }
 
-// verifyEventOwnership refuses a deliverability event whose campaign, contact
-// or task belongs to another organization. Anything absent is fine; anything
-// present has to resolve inside the caller's workspace.
-func (s *service) verifyEventOwnership(ctx context.Context, organizationID uuid.UUID, req *models.IngestDeliverabilityEventRequest) *errx.Error {
+// Return the verified task when sender authorization required a mailbox lookup.
+func (s *service) verifyEventOwnership(ctx context.Context, organizationID uuid.UUID, req *models.IngestDeliverabilityEventRequest) (*repository.Task, *errx.Error) {
 	foreign := errx.New(errx.NotFound, "campaign, contact or task not found")
 
 	if req.CampaignID != nil {
 		campaign, err := s.campaignRepo.GetByID(ctx, *req.CampaignID)
 		if err != nil || campaign == nil || campaign.OrganizationID == nil || *campaign.OrganizationID != organizationID {
-			return foreign
+			return nil, foreign
 		}
 	}
 
 	if req.ContactID != nil {
 		owned, xerr := s.contactRepo.GetByIDsAndOrganization(ctx, organizationID, []uuid.UUID{*req.ContactID})
 		if xerr != nil || len(owned) == 0 {
-			return foreign
+			return nil, foreign
 		}
 	}
 
-	if req.TaskID != nil {
-		ct, err := s.taskRepo.GetCampaignTask(ctx, *req.TaskID)
-		switch {
-		case err == nil && ct != nil && ct.CampaignID != nil:
-			// The task names its own campaign, so the pair has to agree: a real
-			// task id combined with a different campaign id describes a step
-			// that does not exist.
-			if req.CampaignID != nil && *ct.CampaignID != *req.CampaignID {
-				return foreign
+	if req.TaskID == nil {
+		return nil, nil
+	}
+	ct, err := s.taskRepo.GetCampaignTask(ctx, *req.TaskID)
+	if err != nil {
+		return nil, toErrx(err)
+	}
+	if ct != nil && ct.CampaignID != nil {
+		if req.CampaignID != nil && *ct.CampaignID != *req.CampaignID {
+			return nil, foreign
+		}
+		if req.CampaignID == nil {
+			campaign, err := s.campaignRepo.GetByID(ctx, *ct.CampaignID)
+			if err != nil || campaign == nil || campaign.OrganizationID == nil || *campaign.OrganizationID != organizationID {
+				return nil, foreign
 			}
-			taskCampaign, cErr := s.campaignRepo.GetByID(ctx, *ct.CampaignID)
-			if cErr != nil || taskCampaign == nil || taskCampaign.OrganizationID == nil || *taskCampaign.OrganizationID != organizationID {
-				return foreign
-			}
-		default:
-			// Not every task belongs to a campaign: a test send and an inbound
-			// bounce resolved by message id both reach here with a task that has
-			// no campaign row. Those still have to belong to the caller, so
-			// fall back to the mailbox that owns the task rather than refusing
-			// and silently dropping real bounce processing.
-			task, tErr := s.taskRepo.GetTask(ctx, *req.TaskID)
-			if tErr != nil || task == nil {
-				return foreign
-			}
-			account, aErr := s.emailRepo.GetByID(ctx, task.EmailAccountID)
-			if aErr != nil || account == nil || account.OrganizationID == nil || *account.OrganizationID != organizationID {
-				return foreign
-			}
+		}
+		if req.AllowedMailboxes == nil {
+			return nil, nil
 		}
 	}
 
-	return nil
+	// Non-campaign tasks and mailbox-limited callers need the original sender.
+	task, err := s.taskRepo.GetTask(ctx, *req.TaskID)
+	if err != nil || task == nil || task.EmailAccountID == uuid.Nil {
+		return nil, foreign
+	}
+	account, accountErr := s.emailRepo.GetByID(ctx, task.EmailAccountID)
+	if accountErr != nil || account == nil || account.OrganizationID == nil || *account.OrganizationID != organizationID {
+		return nil, foreign
+	}
+	if req.AllowedMailboxes != nil && !slices.Contains(req.AllowedMailboxes, task.EmailAccountID) {
+		return nil, errx.New(errx.Forbidden, "email account is not allowed for this API key")
+	}
+	return task, nil
 }
 
 func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID uuid.UUID, req *models.IngestDeliverabilityEventRequest) *errx.Error {
@@ -2186,7 +2188,8 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 	// each has to be resolved inside the caller's workspace before this event is
 	// allowed to move progress counters, A/B assignment, the auto-pause breaker
 	// or warmup health.
-	if xerr := s.verifyEventOwnership(ctx, organizationID, req); xerr != nil {
+	task, xerr := s.verifyEventOwnership(ctx, organizationID, req)
+	if xerr != nil {
 		return xerr
 	}
 
@@ -2361,8 +2364,10 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 	chargesSender := eventType == models.DeliverabilityEventComplaint ||
 		eventType == models.DeliverabilityEventBounce && cause != string(dsn.CauseMailboxFull) && cause != string(dsn.CauseTransient)
 	if s.warmupService != nil && req.TaskID != nil && chargesSender {
-		task, tErr := s.taskRepo.GetTask(ctx, *req.TaskID)
-		if tErr == nil && task != nil {
+		if task == nil {
+			task, err = s.taskRepo.GetTask(ctx, *req.TaskID)
+		}
+		if err == nil && task != nil {
 			if _, err := s.warmupService.ApplySpamReport(ctx, task.EmailAccountID, task.EmailAccountID, req.IdempotencyKey, string(eventType)); err != nil {
 				return err
 			}
