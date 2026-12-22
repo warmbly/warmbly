@@ -246,8 +246,18 @@ func (c *Client) GetProfile(ctx context.Context, externalID, identifier, account
 }
 
 func (c *Client) CreateAction(ctx context.Context, externalID string, in ActionInput, key string) (*Action, error) {
+	// Older GraphKit versions ignore scheduling hints in the query but reject
+	// unknown JSON fields. Keep the action body and its single key compatible.
+	path := socialPath(externalID, "actions")
+	if in.SourceCampaignID != "" {
+		q := url.Values{"source_campaign_id": {in.SourceCampaignID}}
+		if in.FollowUp {
+			q.Set("follow_up", "true")
+		}
+		path += "?" + q.Encode()
+	}
 	var out Action
-	return ret(&out, c.send(ctx, http.MethodPost, socialPath(externalID, "actions"), in, key, &out))
+	return ret(&out, c.send(ctx, http.MethodPost, path, in, key, &out))
 }
 
 func (c *Client) GetAction(ctx context.Context, externalID, id string) (*Action, error) {

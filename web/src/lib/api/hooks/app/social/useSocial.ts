@@ -170,6 +170,7 @@ export function useConnection(id: string | null) {
     useEffect(() => {
         if (!succeeded) return;
         void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "accounts"] });
+        void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity"] });
         void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "status"] });
     }, [succeeded, qc]);
     return q;
@@ -179,6 +180,7 @@ function setSession(qc: ReturnType<typeof useQueryClient>, s: ConnectSession) {
     qc.setQueryData(connectionQuery(s.id).queryKey, s);
     if (s.status === "succeeded") {
         void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "accounts"] });
+        void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity"] });
         void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "status"] });
     }
 }
@@ -290,6 +292,7 @@ export function usePatchSocialAccount() {
         onSettled: (_d, _e, { id }) => {
             void qc.invalidateQueries({ queryKey: socialAccountsQuery.queryKey });
             void qc.invalidateQueries({ queryKey: socialAccountQuery(id).queryKey });
+            void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity", id] });
         },
     });
 }
@@ -313,13 +316,13 @@ export function useSocialAccountAction() {
         onSuccess: (a, { action }) => {
             if (a && typeof a === "object" && "id" in a) patchAccountInCache(qc, a.id, () => a);
             if (action === "resync") toast.success("Refreshing this account.");
-            if (action === "resume-invites") {
-                // Unbound invitations are redistributed across the campaign's senders.
-                void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity"] });
-                toast.success("LinkedIn invites resumed.");
-            }
+            if (action === "resume-invites") toast.success("LinkedIn invites resumed.");
         },
-        onSettled: () => void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "accounts"] }),
+        onSettled: () => {
+            void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "accounts"] });
+            // Changing sender availability redistributes unbound work across the campaign's senders.
+            void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity"] });
+        },
     });
 }
 
@@ -331,6 +334,7 @@ export function useRemoveSocialAccount() {
         onSuccess: (_r, id) => {
             qc.setQueryData<SocialList<SocialAccount>>(socialAccountsQuery.queryKey, (prev) => (prev ? { ...prev, data: prev.data.filter((a) => a.id !== id) } : prev));
             qc.removeQueries({ queryKey: socialAccountQuery(id).queryKey });
+            qc.removeQueries({ queryKey: [...SOCIAL_KEY, "capacity", id] });
         },
         onSettled: () => {
             void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "accounts"] });
@@ -740,6 +744,7 @@ export function usePutCampaignSocialAccounts(campaignId: string) {
         onSuccess: (ids) => {
             qc.setQueryData(campaignSocialAccountsQuery(campaignId).queryKey, ids);
             qc.setQueryData(["campaigns", campaignId], (old: unknown) => (old ? { ...(old as object), social_account_ids: ids } : old));
+            void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity"] });
         },
         onSettled: () => void qc.invalidateQueries({ queryKey: ["campaigns", campaignId] }),
     });

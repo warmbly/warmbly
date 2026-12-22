@@ -262,7 +262,7 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	// Nothing stale goes out: GraphKit drops the action if it has not run in actionTTL.
 	expires := s.now().Add(actionTTL)
 	in.ExpiresAt = &expires
-	s.attributeStep(ctx, api, req, acct, &in)
+	s.attributeStep(ctx, req, acct, &in)
 	if err := s.Repo.BeginActionDispatch(ctx, api.source, held, acct); err != nil {
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the social step or sender could not be confirmed", RetryAfter: socialBackoff(held.Attempts)}
 	}
@@ -270,6 +270,8 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	act, err := api.CreateAction(ctx, ext(req.OrganizationID), in, key)
 	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeIdempotencyConflict {
 		if act, err = graphkit.ActionByReference(ctx, api, ext(req.OrganizationID), ref); err == nil && act == nil {
+			// An unresolved key may still produce a receipt. Keep the reservation
+			// pending and reconcile by reference before retrying the same key.
 			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "GraphKit is still taking the step", RetryAfter: socialBackoff(held.Attempts)}
 		}
 		if err != nil {

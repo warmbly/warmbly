@@ -116,7 +116,9 @@ Open **Settings > Social accounts**, select the sender and choose **Capacity & q
 
 Before launching, compare the estimate for your saved campaign with the changes to the other campaigns on each sender. GraphKit counts actions already in its queue. Warmbly refreshes the counts of additional eligible steps for the next sending window, without sharing contact details in the forecast. Those counts expire after 30 minutes without a refresh. Campaigns outside your workspace appear as **Other campaigns**.
 
-While invitations are paused, Warmbly assigns no new invites to that sender. Queued and running invitations keep their campaign’s priority, weight and reserved slots even if you remove the step. Open forecasts refresh when you or a teammate resume invites. If updates overlap, estimates can briefly show the previous split until Warmbly recalculates it. GraphKit checks the pause before sending each invitation.
+While invitations are paused, Warmbly assigns no new invites to that sender. Queued and running actions keep their campaign’s priority, weight and reserved slots even if you remove the step or detach the sender from the campaign. Detaching a sender stops new assignments to it. Removing the account from Warmbly or unlinking its GraphKit workspace ends forecast updates for that account. Open forecasts refresh when you or a teammate resume invites. If updates overlap, estimates can briefly show the previous split until Warmbly recalculates it. GraphKit checks the pause before sending each invitation.
+
+A refresh can include 500 campaign and action combinations per sender and 10,000 across the workspace, up to 1 MiB. Warmbly saves space for the priority, weight and reserved slots of queued and running actions first. It then includes complete sender forecasts, starting with those that need the least additional space. If a forecast does not fit, you’ll see only the actions GraphKit already accepted for that sender. If the allocation settings alone exceed the limits, Warmbly skips the refresh. The previous estimates and settings expire after 30 minutes without a successful refresh. Sending limits still apply.
 
 ## Consent
 

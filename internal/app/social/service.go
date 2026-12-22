@@ -89,7 +89,6 @@ type Service struct {
 	Deps
 
 	mu            sync.Mutex
-	capacity      map[uuid.UUID]socialCapability
 	stopAfter     models.StorePage
 	profileAfter  repository.OpenProfileCheck
 	sessionAfter  repository.SocialSessionCursor

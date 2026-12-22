@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/warmbly/warmbly/internal/pkg/mailhost"
 )
 
 // MiniCategory is the lightweight shape we attach to contact responses
@@ -81,6 +83,21 @@ type Contact struct {
 
 	UpdatedAt time.Time `json:"updated_at"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// RecipientESP is the provider family ESP matching compares against a
+// mailbox's email_provider: "gmail", "outlook", or "" for anything else,
+// which matches every mailbox. A contact the provider sweep has not reached
+// yet is read from its domain alone.
+func (c *Contact) RecipientESP() string {
+	esp := c.ESPProvider
+	if c.MailHost == "" && esp == "" {
+		esp = mailhost.ESPFamily(mailhost.KnownDomain(c.Email))
+	}
+	if esp == "gmail" || esp == "outlook" {
+		return esp
+	}
+	return ""
 }
 
 // ContactCampaignProgress is a contact's aggregate processing state inside one

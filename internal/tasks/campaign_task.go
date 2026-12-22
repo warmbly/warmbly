@@ -896,8 +896,15 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	}
 	reserved, rerr := s.campaignProgressRepo.ReserveSend(ctx, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, nextPair.IsNewLead, rendered.Arm, sendTracking, nextPair.Allowance)
 	if errors.Is(rerr, repository.ErrSenderShareClaimed) {
-		_ = s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "completed")
-		_ = s.createCampaignTask(ctx, campaign.ID, accountID, scheduler.ClaimRetrySlot())
+		// Either failure must reach keepChainAfterFailure on a fresh context.
+		if err := s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "completed"); err != nil {
+			errs.CaptureException(err)
+			return errx.InternalError()
+		}
+		if err := s.createCampaignTask(ctx, campaign.ID, accountID, scheduler.ClaimRetrySlot()); err != nil {
+			errs.CaptureException(err)
+			return errx.InternalError()
+		}
 		executionStatus = "completed"
 		return nil
 	}

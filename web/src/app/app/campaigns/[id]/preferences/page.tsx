@@ -5,7 +5,7 @@ import { Loading } from "@/components/loader";
 import { useCampaign } from "@/hooks/context/campaign";
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
 import { isValidCampaignDailyLimit } from "@/lib/api/models/app/campaigns/Campaign";
-import { sameAllocation, senderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
+import { allocationSaved, sameAllocation, senderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import SenderAllocationFields from "@/components/app/campaigns/SenderAllocationFields";
 import { CampaignCapacity } from "@/components/app/campaigns/SenderCapacity";
 import {
@@ -377,7 +377,7 @@ export default function CampaignPreferences() {
                 (async () => {
                     if (Object.keys(data).length > 0) {
                         const saved = await updateCampaign.mutateAsync(data);
-                        if (data.allocation_mode && !sameAllocation(data, saved)) {
+                        if (data.allocation_mode && !allocationSaved(senderAllocation(data), saved)) {
                             throw new Error("The server did not save the sender allocation. Try again in a few minutes.");
                         }
                         if ((data.max_per_company !== undefined && saved?.max_per_company !== data.max_per_company)
@@ -444,6 +444,7 @@ export default function CampaignPreferences() {
                         <div className="space-y-2 rounded-md border border-slate-200 p-3">
                             <h4 className="text-[12.5px] font-medium text-slate-900">If this campaign runs today</h4>
                             {(accountsDirty || !sameIdSet(newData.email_tags ?? [], campaign.email_tags ?? []) || newData.daily_limit !== campaign.daily_limit
+                                || newData.esp_match_mode !== campaign.esp_match_mode || newData.max_new_leads_per_day !== campaign.max_new_leads_per_day
                                 || newData.ramp_enabled !== campaign.ramp_enabled || newData.ramp_start !== campaign.ramp_start
                                 || newData.ramp_increment !== campaign.ramp_increment || newData.ramp_ceiling !== campaign.ramp_ceiling) && (
                                 <p className="text-[11.5px] text-amber-700">Previewing priority and allocation with your saved mailboxes and limits. Save other edits to include them.</p>

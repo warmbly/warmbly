@@ -284,7 +284,7 @@ func scanSocialAccount(row pgx.Row, extra ...any) (*models.SocialAccount, error)
 }
 
 func (r *socialRepository) accounts(ctx context.Context, query string, args ...any) ([]models.SocialAccount, error) {
-	rows, err := r.db.Query(ctx, query, args...)
+	rows, err := r.demandReader(ctx).Query(ctx, query, args...)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
 		return nil, err
@@ -403,7 +403,7 @@ const revived = `($18::bool OR (social_accounts.billing_mode = 'linked' AND EXCL
 const revivedRemoved = `($18::bool AND social_accounts.removed_at IS NOT NULL AND EXCLUDED.status <> 'removed')`
 
 func (r *socialRepository) GetAccount(ctx context.Context, orgID, id uuid.UUID) (*models.SocialAccount, error) {
-	return scanSocialAccount(r.db.QueryRow(ctx, `SELECT `+socialAccountColumns+` FROM social_accounts
+	return scanSocialAccount(r.demandReader(ctx).QueryRow(ctx, `SELECT `+socialAccountColumns+` FROM social_accounts
 		WHERE organization_id = $1 AND id = $2`, orgID, id))
 }
 

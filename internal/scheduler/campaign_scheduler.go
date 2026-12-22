@@ -304,7 +304,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 
 	recipientProvider := ""
 	if campaign.ESPMatchMode != "off" && recipientContact != nil {
-		recipientProvider = recipientESP(recipientContact)
+		recipientProvider = recipientContact.RecipientESP()
 	}
 
 	// STEP 4: Calculate base time from sequence wait_after
