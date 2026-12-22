@@ -77,14 +77,26 @@ func (s *Service) hookURL(connID uuid.UUID) string {
 	return base + WebhookPath + connID.String()
 }
 
-func (s *Service) hookSecret(connID uuid.UUID) string {
-	key := strings.TrimSpace(s.d.WebhookSecret)
-	if key == "" {
+func (s *Service) hookSecret(ctx context.Context, orgID, connID uuid.UUID) string {
+	if s == nil || s.d.Connections == nil || connID == uuid.Nil {
 		return ""
 	}
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte("twenty-webhook:" + connID.String()))
-	return hex.EncodeToString(mac.Sum(nil))
+	if orgID == uuid.Nil && s.d.Repo != nil {
+		resolved, err := s.d.Repo.OrgForConnection(ctx, provider, connID)
+		if err != nil || resolved == uuid.Nil {
+			return ""
+		}
+		orgID = resolved
+	}
+	if orgID == uuid.Nil {
+		return ""
+	}
+	cfg, conn, err := s.d.Connections.ConnectionConfig(ctx, orgID, connID)
+	if err != nil || conn == nil || conn.OrganizationID != orgID || conn.Provider != models.IntegrationTwenty {
+		return ""
+	}
+	secret, _ := cfg["webhook_secret"].(string)
+	return strings.TrimSpace(secret)
 }
 
 // EnsureWebhooksForOrg resolves the workspace's active Twenty connection and
@@ -125,7 +137,10 @@ func (s *Service) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: list webhooks failed")
 		return
 	}
-	wantSecret := s.hookSecret(connID)
+	wantSecret := s.hookSecret(ctx, orgID, connID)
+	if wantSecret == "" {
+		return
+	}
 	for _, w := range existing {
 		if w.TargetURL == targetURL {
 			// Twenty's GET /metadata/webhooks may omit secret; accept empty so existing hooks are preserved.
@@ -152,7 +167,7 @@ func (s *Service) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 		TargetURL:   targetURL,
 		Operations:  webhookOperations,
 		Description: "Warmbly CRM sync",
-		Secret:      s.hookSecret(connID),
+		Secret:      wantSecret,
 		RoleID:      roleID,
 	}); err != nil {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: create webhook failed")
@@ -162,6 +177,24 @@ func (s *Service) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 	_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")
 }
 
+func (s *Service) connectionActive(ctx context.Context, orgID, connID uuid.UUID) bool {
+	if s == nil || s.d.Repo == nil {
+		return false
+	}
+	settings, err := s.d.Repo.GetSettings(ctx, orgID)
+	if err != nil {
+		// Fail closed on lookup errors so we never delete an active webhook.
+		return true
+	}
+	if settings != nil && settings.Provider == provider && settings.ConnectionID != nil && *settings.ConnectionID == connID {
+		target, terr := s.d.Repo.GetTwentyTarget(ctx, orgID)
+		if terr != nil || (target != nil && target.State == models.TwentyTargetActive) {
+			return true
+		}
+	}
+	return false
+}
+
 // Left removes Warmbly's webhook from the Twenty workspace when switching away
 // or disconnecting.
 func (s *Service) Left(ctx context.Context, orgID, connID uuid.UUID) {
@@ -169,16 +202,8 @@ func (s *Service) Left(ctx context.Context, orgID, connID uuid.UUID) {
 		return
 	}
 	s.Forget(orgID)
-	if s.d.Repo != nil {
-		settings, err := s.d.Repo.GetSettings(ctx, orgID)
-		if err != nil {
-			return
-		}
-		if settings != nil && settings.Provider == provider && settings.ConnectionID != nil && *settings.ConnectionID == connID {
-			if target, terr := s.d.Repo.GetTwentyTarget(ctx, orgID); terr == nil && target != nil && target.State == models.TwentyTargetActive {
-				return
-			}
-		}
+	if s.connectionActive(ctx, orgID, connID) {
+		return
 	}
 	targetURL := s.hookURL(connID)
 	if targetURL == "" {
@@ -194,6 +219,9 @@ func (s *Service) Left(ctx context.Context, orgID, connID uuid.UUID) {
 	}
 	for _, w := range hooks {
 		if w.TargetURL == targetURL {
+			if s.connectionActive(ctx, orgID, connID) {
+				return
+			}
 			_ = client.DeleteWebhook(ctx, w.ID)
 		}
 	}
@@ -201,8 +229,8 @@ func (s *Service) Left(ctx context.Context, orgID, connID uuid.UUID) {
 
 // VerifyWebhook validates Twenty's X-Twenty-Webhook-Signature, timestamp skew,
 // and replay nonce.
-func (s *Service) VerifyWebhook(connID uuid.UUID, tsHeader, sigHeader, nonceHeader string, rawBody []byte) bool {
-	secret := s.hookSecret(connID)
+func (s *Service) VerifyWebhook(ctx context.Context, connID uuid.UUID, tsHeader, sigHeader, nonceHeader string, rawBody []byte) bool {
+	secret := s.hookSecret(ctx, uuid.Nil, connID)
 	if secret == "" || tsHeader == "" || sigHeader == "" {
 		return false
 	}

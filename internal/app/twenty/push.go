@@ -291,7 +291,11 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 	var contactPtr *uuid.UUID
 	if deal.ContactID != nil {
 		extraMeta["contact_id"] = deal.ContactID.String()
-		if link, _ := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *deal.ContactID); link != nil {
+		link, lerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *deal.ContactID)
+		if lerr != nil {
+			return errx.InternalError()
+		}
+		if link != nil {
 			if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
 				contactPtr = &pid
 			}
@@ -299,9 +303,13 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 	}
 	var ownerPtr *uuid.UUID
 	if deal.AssignedTo != nil {
-		if ext, _ := s.d.Repo.OwnerForUser(ctx, orgID, provider, *deal.AssignedTo); ext != "" {
+		ext, oerr := s.d.Repo.OwnerForUser(ctx, orgID, provider, *deal.AssignedTo)
+		if oerr != nil {
+			return errx.InternalError()
+		}
+		if ext != "" {
 			extraMeta["owner"] = ext
-			if oid, oerr := uuid.Parse(ext); oerr == nil && oid != uuid.Nil {
+			if oid, perr := uuid.Parse(ext); perr == nil && oid != uuid.Nil {
 				ownerPtr = &oid
 			}
 		}
@@ -537,9 +545,13 @@ func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *mod
 	extraMeta := map[string]any{}
 	var assigneePtr *uuid.UUID
 	if task.AssignedTo != nil {
-		if ext, _ := s.d.Repo.OwnerForUser(ctx, orgID, provider, *task.AssignedTo); ext != "" {
+		ext, oerr := s.d.Repo.OwnerForUser(ctx, orgID, provider, *task.AssignedTo)
+		if oerr != nil {
+			return errx.InternalError()
+		}
+		if ext != "" {
 			extraMeta["owner"] = ext
-			if oid, oerr := uuid.Parse(ext); oerr == nil && oid != uuid.Nil {
+			if oid, perr := uuid.Parse(ext); perr == nil && oid != uuid.Nil {
 				assigneePtr = &oid
 			}
 		}

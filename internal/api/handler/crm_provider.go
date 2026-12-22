@@ -668,6 +668,7 @@ func (h *Handler) TwentyWebhook(c *gin.Context) {
 		return
 	}
 	if !h.Twenty.VerifyWebhook(
+		c.Request.Context(),
 		connID,
 		c.GetHeader("X-Twenty-Webhook-Timestamp"),
 		c.GetHeader("X-Twenty-Webhook-Signature"),

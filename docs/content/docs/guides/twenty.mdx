@@ -13,7 +13,7 @@ The self-hosted Twenty integration supports:
 - verified self-host `/rest` profile probing People, metadata, and workspace members before saving
 - GET-first reconciliation for People, Companies, Opportunities, Tasks, Notes, and task/note target edges (`taskTargets`, `noteTargets`)
 - durable per-object-kind checkpoints (`WithTwentyCheckpoint`) that commit mirror rows and continuation cursors atomically
-- automatic HMAC-SHA256 signed workspace webhook registration (`POST /api/v1/integrations/twenty/webhooks/:connectionId`) alongside 5-minute atomic checkpointed pulls
+- automatic HMAC-SHA256 signed workspace webhook registration (`POST /api/v1/integrations/twenty/webhooks/:connectionId`) with a per-connection secret managed in **Settings > Integrations > Twenty** (auto-generated on connect, or custom-set to match Twenty's **Settings > Developers > Webhooks > Secret**), alongside 5-minute atomic checkpointed pulls
 - positive-reply outcomes (optional stage update and Opportunity creation) and campaign exit rules (`HoldLeadEverywhere` on new Opportunities or opt-outs)
 - `All People` and saved Twenty People view (`/rest/metadata/views`) imports with local suppression and open-deal guards, plus selective native backfill (`deals`, `tasks`, `notes`)
 - staged read-only cutover preview before switching CRM authority, with offline switch-back to Warmbly's native CRM
@@ -45,7 +45,7 @@ Connection verification covers authenticated self-host reads for People, metadat
 
 ## Data and activity ownership
 
-The connection stores the origin and encrypted key. The organization-owned target pin, CRM settings (including `field_map` field mappings), relation edge links, and People mirror links travel with workspace data. Pull cursors, leases, ambiguous operation ledgers and provider retry state are instance-local and are not exported.
+The connection stores the origin, encrypted API key, and encrypted per-connection webhook secret. The organization-owned target pin, CRM settings (including `field_map` field mappings), relation edge links, and People mirror links travel with workspace data. Pull cursors, leases, ambiguous operation ledgers and provider retry state are instance-local and are not exported.
 
 Warmbly does not turn sends, replies, opens, clicks, bounces, unsubscribes, bookings, email activities, calendar events or timeline entries into synthetic Twenty Notes. Twenty's native email and calendar integrations own those records.
 

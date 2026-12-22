@@ -47,7 +47,8 @@ func mintsInboundURL(p models.IntegrationProvider) bool {
 }
 
 // SetInboundSigningKey stores (or, with an empty key, removes) the key that
-// inbound deliveries for this connection must be signed with.
+// inbound deliveries for this connection must be signed with. For Twenty, it
+// updates the per-connection webhook_secret and refreshes the webhook in Twenty.
 func (s *service) SetInboundSigningKey(ctx context.Context, orgID, connID uuid.UUID, key string) (*models.IntegrationConnection, error) {
 	key = strings.TrimSpace(key)
 	if key != "" && (len(key) < minInboundSigningKeyLen || len(key) > maxInboundSigningKeyLen) {
@@ -60,14 +61,24 @@ func (s *service) SetInboundSigningKey(ctx context.Context, orgID, connID uuid.U
 	if sec == nil || sec.Conn.OrganizationID != orgID {
 		return nil, repository.ErrInboundConnectionNotFound
 	}
-	if !IsInboundProvider(sec.Conn.Provider) {
+	isTwenty := sec.Conn.Provider == models.IntegrationTwenty
+	if !IsInboundProvider(sec.Conn.Provider) && !isTwenty {
 		return nil, ErrNotInboundProvider
 	}
 	cfg, err := s.openConfig(ctx, sec)
 	if err != nil {
 		return nil, err
 	}
-	if key == "" {
+	if isTwenty {
+		if key == "" {
+			var gerr error
+			key, gerr = generateSigningSecret()
+			if gerr != nil {
+				return nil, gerr
+			}
+		}
+		cfg["webhook_secret"] = key
+	} else if key == "" {
 		delete(cfg, inboundSigningKeyField)
 	} else {
 		cfg[inboundSigningKeyField] = key
@@ -78,6 +89,9 @@ func (s *service) SetInboundSigningKey(ctx context.Context, orgID, connID uuid.U
 	}
 	if err := s.repo.SetInboundSigningConfig(ctx, orgID, connID, sealed, key != ""); err != nil {
 		return nil, err
+	}
+	if isTwenty && s.twentyConnectedHook != nil {
+		s.twentyConnectedHook(ctx, orgID, connID)
 	}
 	return s.repo.GetConnectionByID(ctx, orgID, connID)
 }

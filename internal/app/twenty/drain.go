@@ -592,7 +592,7 @@ func (s *Service) reprojectTask(ctx context.Context, orgID uuid.UUID, generation
 	task, err := client.GetTask(ctx, taskID)
 	if err != nil {
 		if isNotFound(err) {
-			return nil
+			return s.d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectTask, taskID.String())
 		}
 		return err
 	}

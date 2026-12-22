@@ -3,7 +3,6 @@ package twenty
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"time"
 
@@ -89,10 +88,6 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 		row.SetupCompletedAt = &now
 	}
 	if row.Provider == provider {
-		if !selectionEnabled() {
-			return nil, errx.NewWithIdentifier(errx.Conflict, "twenty_rollout_gated",
-				"Twenty CRM mode is disabled during rolling deployment; try again once all instances are updated.")
-		}
 		if row.ConnectionID == nil || s.d.Connections == nil {
 			return nil, errx.New(errx.BadRequest, "connection_id is required to use Twenty as the CRM")
 		}
@@ -162,10 +157,6 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 		s.Forget(orgID)
 	}
 	return s.Settings(ctx, orgID)
-}
-
-func selectionEnabled() bool {
-	return !strings.EqualFold(strings.TrimSpace(os.Getenv("TWENTY_CRM_SELECTION_DISABLED")), "true")
 }
 
 func (s *Service) initialPull(orgID uuid.UUID) {

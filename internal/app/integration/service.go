@@ -444,7 +444,20 @@ func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider
 		if origin == "" || strings.TrimSpace(key) == "" {
 			return nil, errors.New("Twenty verification did not confirm an origin and API key")
 		}
-		config = map[string]any{"origin": origin, "api_key": strings.TrimSpace(key)}
+		whSecret := strings.TrimSpace(stringFromMap(config, "webhook_secret"))
+		if whSecret == "" {
+			var gerr error
+			whSecret, gerr = generateSigningSecret()
+			if gerr != nil {
+				return nil, gerr
+			}
+		}
+		config = map[string]any{
+			"origin":         origin,
+			"api_key":        strings.TrimSpace(key),
+			"webhook_secret": whSecret,
+		}
+		displayFields["webhook_secret_set"] = true
 	}
 
 	var inboundSecret, inboundSealed string
@@ -1624,8 +1637,9 @@ func generateSigningSecret() (string, error) {
 // signingSecretField is the sealed-config key of an automation connection's outbound HMAC secret.
 const signingSecretField = "signing_secret"
 
-// WebhookSigningSecret returns the connection's outbound-webhook HMAC secret,
-// generating one on first request. It is kept in the connection's sealed config.
+// WebhookSigningSecret returns the connection's webhook HMAC secret (outbound
+// for automation connections, inbound for Twenty), generating one on first
+// request. It is kept in the connection's sealed config.
 func (s *service) WebhookSigningSecret(ctx context.Context, orgID, connID uuid.UUID) (string, error) {
 	sec, err := s.repo.GetConnectionSecrets(ctx, connID)
 	if err != nil {
@@ -1637,6 +1651,24 @@ func (s *service) WebhookSigningSecret(ctx context.Context, orgID, connID uuid.U
 	cfg, err := s.openConfig(ctx, sec)
 	if err != nil {
 		return "", err
+	}
+	if sec.Conn.Provider == models.IntegrationTwenty {
+		if existing := strings.TrimSpace(stringFromMap(cfg, "webhook_secret")); existing != "" {
+			return existing, nil
+		}
+		secret, err := generateSigningSecret()
+		if err != nil {
+			return "", err
+		}
+		cfg["webhook_secret"] = secret
+		sealed, err := s.sealConfig(ctx, orgID, cfg)
+		if err != nil {
+			return "", err
+		}
+		if err := s.repo.SetInboundSigningConfig(ctx, orgID, connID, sealed, true); err != nil {
+			return "", err
+		}
+		return secret, nil
 	}
 	if existing := s.signingSecretFor(ctx, sec, cfg); existing != "" {
 		return existing, nil

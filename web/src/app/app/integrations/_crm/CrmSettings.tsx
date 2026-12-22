@@ -10,6 +10,7 @@ import {
     ArrowLeftIcon,
     CopyPlusIcon,
     ExternalLinkIcon,
+    KeyRoundIcon,
     Loader2Icon,
     PlugIcon,
     RefreshCwIcon,
@@ -17,7 +18,9 @@ import {
 import toast from "react-hot-toast/headless";
 
 import { CrmBadge, CrmMark, CrmSyncedAt } from "@/components/app/crm/crmProviders";
+import CopyButton from "@/components/app/store/CopyButton";
 import { Checkbox } from "@/components/ui/checkbox";
+import { TextInput } from "@/components/ui/field";
 import { useConfirm } from "@/hooks/context/confirm";
 import useCrmProvider from "@/hooks/useCrmProvider";
 import { useAutosave } from "@/hooks/useAutosave";
@@ -29,6 +32,11 @@ import useCrmMetadata from "@/lib/api/hooks/app/crm/provider/useCrmMetadata";
 import { useSyncCrmNow } from "@/lib/api/hooks/app/crm/provider/useCrmSyncActions";
 import useCrmSyncHealth from "@/lib/api/hooks/app/crm/provider/useCrmSyncHealth";
 import useUpdateCrmSettings from "@/lib/api/hooks/app/crm/provider/useUpdateCrmSettings";
+import {
+    useRevealWebhookSecret,
+    useSetConnectionSigningKey,
+} from "@/lib/api/hooks/app/integrations/useConnectionWebhookTools";
+import { API_URL } from "@/lib/information";
 import type { CRMBackfillRequest, CRMProviderConfig, CRMSettings } from "@/lib/api/models/app/crm/CRMProvider";
 import type { IntegrationCatalogEntry, IntegrationConnection } from "@/lib/api/models/app/integrations/Integration";
 import { useAppStore } from "@/stores";
@@ -384,6 +392,8 @@ export default function CrmSettings({
                     </>
                 )}
 
+                {tw && connection && <TwentyWebhookCard connection={connection} canManage={canManage} />}
+
                 {canManage && <BackfillCard />}
 
                 {canManage && (
@@ -470,6 +480,152 @@ function BackfillCard() {
                         {plural(p?.[k] ?? 0, one)}
                     </label>
                 ))}
+            </div>
+        </Card>
+    );
+}
+
+function TwentyWebhookCard({
+    connection,
+    canManage,
+}: {
+    connection: IntegrationConnection;
+    canManage: boolean;
+}) {
+    const confirm = useConfirm();
+    const reveal = useRevealWebhookSecret();
+    const setKey = useSetConnectionSigningKey();
+    const [secret, setSecret] = React.useState<string | null>(null);
+    const [customSecret, setCustomSecret] = React.useState("");
+
+    const baseUrl = (API_URL || window.location.origin).replace(/\/+$/, "");
+    const webhookUrl = `${baseUrl}/api/v1/integrations/twenty/webhooks/${connection.id}`;
+    const secretSet = connection.display_fields?.webhook_secret_set === true;
+
+    function handleReveal() {
+        reveal.mutate(connection.id, {
+            onSuccess: (res) => setSecret(res.signing_secret),
+            onError: (err) => toast.error(errMessage(err, "Could not load webhook secret")),
+        });
+    }
+
+    async function handleSaveCustom() {
+        const trimmed = customSecret.trim();
+        if (trimmed.length < 8) {
+            toast.error("Webhook secret must be at least 8 characters");
+            return;
+        }
+        try {
+            await setKey.mutateAsync({ connectionId: connection.id, signing_key: trimmed });
+            setSecret(trimmed);
+            setCustomSecret("");
+            toast.success("Webhook secret updated");
+        } catch (err) {
+            toast.error(errMessage(err, "Could not update webhook secret"));
+        }
+    }
+
+    function handleRotate() {
+        confirm.show(
+            "Rotate the Twenty webhook secret? Warmbly will generate a new secret and update your webhook in Twenty.",
+            async () => {
+                try {
+                    await setKey.mutateAsync({ connectionId: connection.id, signing_key: "" });
+                    const res = await reveal.mutateAsync(connection.id);
+                    setSecret(res.signing_secret);
+                    toast.success("Webhook secret rotated");
+                } catch (err) {
+                    toast.error(errMessage(err, "Could not rotate webhook secret"));
+                }
+            },
+        );
+    }
+
+    return (
+        <Card
+            title="Twenty webhook"
+            description="Used to verify incoming webhook deliveries from Twenty (Settings → Developers → Webhooks → Secret)."
+            badge={
+                <StatusPill tone={secretSet ? "emerald" : "amber"}>
+                    {secretSet ? "Secret set" : "Not set"}
+                </StatusPill>
+            }
+        >
+            <div className="space-y-3">
+                <div className="space-y-1">
+                    <SubLabel>Webhook URL</SubLabel>
+                    <div className="flex items-center gap-1.5">
+                        <code className="flex-1 min-w-0 truncate rounded-md border border-slate-200 bg-slate-50 px-2.5 h-7 inline-flex items-center text-[11.5px] font-mono text-slate-700">
+                            {webhookUrl}
+                        </code>
+                        <CopyButton value={webhookUrl} label="webhook URL" text />
+                    </div>
+                </div>
+
+                {canManage && (
+                    <div className="space-y-2 pt-3 border-t border-slate-100">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <SubLabel>Webhook secret</SubLabel>
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={handleReveal}
+                                    disabled={reveal.isPending}
+                                    className="h-6 px-2.5 rounded border border-slate-200 hover:border-slate-300 text-[11.5px] text-slate-700 hover:text-slate-900 inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                                >
+                                    {reveal.isPending ? (
+                                        <Loader2Icon className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                        <KeyRoundIcon className="w-3 h-3" />
+                                    )}
+                                    {secret ? "Refresh secret" : "Reveal secret"}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleRotate}
+                                    disabled={setKey.isPending || reveal.isPending}
+                                    className="h-6 px-2.5 rounded border border-slate-200 hover:border-slate-300 text-[11.5px] text-slate-700 hover:text-slate-900 inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                                >
+                                    <RefreshCwIcon className={cn("w-3 h-3", setKey.isPending && "animate-spin")} />
+                                    Rotate
+                                </button>
+                            </div>
+                        </div>
+
+                        {secret && (
+                            <div className="flex items-center gap-1.5">
+                                <code
+                                    className="flex-1 min-w-0 truncate rounded-md border border-slate-200 bg-slate-50 px-2.5 h-7 inline-flex items-center text-[11.5px] font-mono text-slate-700"
+                                    data-ph-mask=""
+                                >
+                                    {secret}
+                                </code>
+                                <CopyButton value={secret} label="webhook secret" text />
+                            </div>
+                        )}
+
+                        <div className="flex items-center gap-1.5 pt-1">
+                            <TextInput
+                                type="password"
+                                value={customSecret}
+                                onChange={setCustomSecret}
+                                placeholder="Paste a custom Twenty webhook secret to match an existing webhook"
+                                className="font-mono flex-1"
+                            />
+                            {customSecret.trim() !== "" && (
+                                <button
+                                    type="button"
+                                    onClick={() => void handleSaveCustom()}
+                                    disabled={setKey.isPending}
+                                    className="h-7 px-2.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-60"
+                                >
+                                    {setKey.isPending && <Loader2Icon className="w-3 h-3 animate-spin" />}
+                                    Save secret
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
             </div>
         </Card>
     );

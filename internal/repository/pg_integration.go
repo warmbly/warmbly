@@ -215,7 +215,11 @@ func (r *integrationRepository) UpsertTwentyConnection(ctx context.Context, w *C
 		w.Conn.OrganizationID, string(w.Conn.Provider), w.Conn.Label).Scan(&w.Conn.ID); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `
+	var prevGen int64
+	_ = tx.QueryRow(ctx, `SELECT generation FROM twenty_target_bindings WHERE organization_id = $1`, w.Conn.OrganizationID).Scan(&prevGen)
+
+	var newGen int64
+	err = tx.QueryRow(ctx, `
 		INSERT INTO twenty_target_bindings
 			(organization_id, connection_id, origin, workspace_identity, generation, state)
 		VALUES ($1, $2, $3, $4, 1, 'pending_verification')
@@ -234,13 +238,36 @@ func (r *integrationRepository) UpsertTwentyConnection(ctx context.Context, w *C
 			updated_at = NOW()
 		WHERE twenty_target_bindings.workspace_identity = EXCLUDED.workspace_identity
 		  AND twenty_target_bindings.origin = EXCLUDED.origin
-		  AND (twenty_target_bindings.connection_id IS NULL OR twenty_target_bindings.connection_id = EXCLUDED.connection_id)`,
-		w.Conn.OrganizationID, w.Conn.ID, origin, workspaceID)
+		  AND (twenty_target_bindings.connection_id IS NULL OR twenty_target_bindings.connection_id = EXCLUDED.connection_id)
+		RETURNING generation`,
+		w.Conn.OrganizationID, w.Conn.ID, origin, workspaceID).Scan(&newGen)
 	if err != nil {
+		if isNoRows(err) {
+			return errors.New("Twenty target identity cannot change")
+		}
 		return err
 	}
-	if tag.RowsAffected() != 1 {
-		return errors.New("Twenty target identity cannot change")
+	if prevGen > 0 && newGen > prevGen {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO twenty_relation_links
+				(organization_id, generation, kind, parent_remote_id, target_kind, target_remote_id, edge_remote_id, owned, archived_at, version_digest)
+			SELECT organization_id, $3, kind, parent_remote_id, target_kind, target_remote_id, edge_remote_id, owned, archived_at, version_digest
+			FROM twenty_relation_links
+			WHERE organization_id = $1 AND generation = $2 AND archived_at IS NULL
+			ON CONFLICT (organization_id, generation, kind, edge_remote_id) DO NOTHING`,
+			w.Conn.OrganizationID, prevGen, newGen); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO twenty_pull_checkpoints
+				(organization_id, generation, object_kind, query_revision, window_lower, window_upper, next_cursor, completed_through, last_updated_at, last_record_id, restart_count)
+			SELECT organization_id, $3, object_kind, query_revision, window_lower, window_upper, next_cursor, completed_through, last_updated_at, last_record_id, restart_count
+			FROM twenty_pull_checkpoints
+			WHERE organization_id = $1 AND generation = $2
+			ON CONFLICT (organization_id, generation, object_kind) DO NOTHING`,
+			w.Conn.OrganizationID, prevGen, newGen); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE crm_settings
@@ -1027,9 +1054,12 @@ func (r *integrationRepository) SetInboundSigningConfig(ctx context.Context, org
 	tag, err := r.db.Exec(ctx, `
 		UPDATE integration_connections
 		SET config_encrypted = $3,
-		    display_fields = COALESCE(display_fields, '{}'::jsonb) || jsonb_build_object('inbound_signing', $4::boolean),
+		    display_fields = COALESCE(display_fields, '{}'::jsonb) || jsonb_build_object(
+		        CASE WHEN provider = 'twenty' THEN 'webhook_secret_set' ELSE 'inbound_signing' END,
+		        $4::boolean
+		    ),
 		    updated_at = now()
-		WHERE organization_id = $1 AND id = $2 AND provider IN ('calendly', 'cal_com')`,
+		WHERE organization_id = $1 AND id = $2 AND provider IN ('calendly', 'cal_com', 'twenty')`,
 		orgID, connID, nullIfEmptyBytes(configEncrypted), signed)
 	if err != nil {
 		return err

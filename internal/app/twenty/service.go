@@ -106,17 +106,16 @@ type org struct {
 
 // Deps are the Service's collaborators.
 type Deps struct {
-	Repo          repository.CRMProviderRepository
-	CRM           repository.CRMRepository
-	Connections   Connections
-	Contacts      Contacts
-	Holds         LeadHolder
-	Suppress      Suppressor
-	Importer      Importer
-	Realtime      Realtime
-	Cache         *cache.Cache
-	PublicURL     string
-	WebhookSecret string
+	Repo        repository.CRMProviderRepository
+	CRM         repository.CRMRepository
+	Connections Connections
+	Contacts    Contacts
+	Holds       LeadHolder
+	Suppress    Suppressor
+	Importer    Importer
+	Realtime    Realtime
+	Cache       *cache.Cache
+	PublicURL   string
 }
 
 // Service is the Twenty CRM mode for every workspace on the instance.
