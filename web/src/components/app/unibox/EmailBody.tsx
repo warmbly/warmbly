@@ -26,8 +26,7 @@ import { cn } from "@/lib/utils";
 interface EmailBodyProps {
     html?: string | null;
     plain?: string | null;
-    // Hold back remote content until the reader loads it. Set for mail other
-    // people wrote; previews of the user's own drafts leave it off.
+    // Synced messages require consent, including sent copies. Local previews can opt out.
     blockRemote?: boolean;
     // Keep tracking pixels, click redirects and unsubscribe links inert in a sent copy.
     readOnly?: boolean;
@@ -313,7 +312,7 @@ export default function EmailBody({ html, plain, blockRemote = false, readOnly =
                 <div className="mb-2 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11.5px] text-slate-500">
                     <ImageOffIcon className="w-3.5 h-3.5 shrink-0 text-slate-400" />
                     <span className="flex-1 min-w-0">
-                        Remote images are hidden, so the sender can't see when you read this.
+                        Remote images are hidden for your privacy.
                     </span>
                     <button
                         type="button"
