@@ -4,6 +4,7 @@ defmodule RealtimeWeb.CampaignChannel do
 
   Users can subscribe to campaign updates (progress, status changes).
   Authorization is checked via organization membership before allowing joins.
+  Every event needs `view_campaigns` and passes the shared event policy.
   """
 
   use Phoenix.Channel
@@ -13,6 +14,7 @@ defmodule RealtimeWeb.CampaignChannel do
   alias Realtime.Auth
   alias Realtime.RateLimiter
   alias RealtimeWeb.ChannelGuard
+  alias RealtimeWeb.OrgChannel
 
   @impl true
   def join("campaign:" <> campaign_id, _params, socket) do
@@ -161,53 +163,9 @@ defmodule RealtimeWeb.CampaignChannel do
     end
   end
 
-  # Check if user has permission to see a specific event type
   defp can_see_event?(socket, event) do
-    event_type = Map.get(event, "event_type", "")
-    permissions = socket.assigns.permissions
-
-    case event_type do
-      # Analytics events require view analytics permission
-      "campaign_stats" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:view_analytics))
-
-      # Status changes - viewers can see
-      "campaign_status_changed" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:view_campaigns))
-
-      # Progress events - viewers can see
-      "campaign_progress" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:view_campaigns))
-
-      # Email sent events
-      "email_sent" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:view_campaigns))
-
-      # Task progress events - detailed task updates
-      "task_progress" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:view_campaigns))
-
-      # Email tracking events
-      "email_opened" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:view_campaigns))
-
-      "email_clicked" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:view_campaigns))
-
-      "email_bounced" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:view_campaigns))
-
-      # Email reply events - requires unibox access
-      "email_reply" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:access_unibox))
-
-      "email_replied" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:access_unibox))
-
-      # Default: allow if user has view campaigns permission
-      _ ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:view_campaigns))
-    end
+    Auth.has_permission?(socket.assigns, Auth.permission(:view_campaigns)) and
+      OrgChannel.can_see_event?(socket, event)
   end
 
   defp handle_client_event(_event, _payload, socket) do

@@ -26,7 +26,7 @@ type NodeScopeRepository interface {
 	WorkerMailboxes(ctx context.Context, workerID uuid.UUID, grace time.Duration) ([]NodeMailbox, error)
 	// WorkerHoldsMailbox reports whether the worker runs the mailbox (owned by user, when set), or left it less than grace ago.
 	WorkerHoldsMailbox(ctx context.Context, workerID, userID, mailboxID uuid.UUID, grace time.Duration) (bool, error)
-	// WorkerHoldsOrganization reports whether the worker runs, or left less than grace ago, any mailbox of the organization.
+	// WorkerHoldsOrganization reports whether the worker runs, or left less than grace ago, any mailbox of the organization; a mailbox with no organization answers for its own id.
 	WorkerHoldsOrganization(ctx context.Context, workerID, orgID uuid.UUID, grace time.Duration) (bool, error)
 	// OrganizationDataKeys returns the sealed data keys of the given organizations.
 	OrganizationDataKeys(ctx context.Context, orgIDs []uuid.UUID) ([]string, error)
@@ -91,7 +91,8 @@ func (r *nodeScopeRepository) WorkerHoldsMailbox(ctx context.Context, workerID, 
 func (r *nodeScopeRepository) WorkerHoldsOrganization(ctx context.Context, workerID, orgID uuid.UUID, grace time.Duration) (bool, error) {
 	var held bool
 	err := r.db.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM email_accounts WHERE organization_id = $3 AND `+heldByWorker+`)`,
+		SELECT EXISTS (SELECT 1 FROM email_accounts
+		 WHERE (organization_id = $3 OR (id = $3 AND organization_id IS NULL)) AND `+heldByWorker+`)`,
 		workerID, grace.Seconds(), orgID).Scan(&held)
 	return held, err
 }

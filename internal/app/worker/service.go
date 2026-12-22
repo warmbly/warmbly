@@ -40,6 +40,8 @@ type WorkerService struct {
 	// TokenBroker serves mailboxes managed by Warmbly Cloud (brokered access
 	// tokens over the internal API). Optional: nil refuses such mailboxes.
 	TokenBroker repository.BrokeredTokenClient
+	// GrantRecovery stores a refreshed token the event bus could not take. Optional: nil leaves only the retry in memory.
+	GrantRecovery repository.GrantRecoveryClient
 
 	mailManager *mailmanager.MailManager
 	// loads holds the mailboxes being loaded, so a republished ADD_EMAIL never dials twice.

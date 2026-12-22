@@ -17,6 +17,8 @@ defmodule Realtime.ApiKey do
 
   import Ecto.Query
 
+  @live_repo Application.compile_env(:realtime, :auth_repo, Realtime.Repo)
+
   # API key prefix
   @prefix "wmbly_"
 
@@ -40,7 +42,7 @@ defmodule Realtime.ApiKey do
   Validate an API key and return its holder and grant if valid.
 
   Returns:
-  - {:ok, user_id, %{organization_id, scopes}} if valid
+  - {:ok, user_id, %{key_id, organization_id, scopes, mailboxes}} if valid
   - {:error, reason} if invalid
 
   Checks:
@@ -57,27 +59,36 @@ defmodule Realtime.ApiKey do
          :ok <- check_expiration(key_data),
          :ok <- check_permission(key_data),
          :ok <- check_ip_restriction(key_data, client_ip),
-         {:ok, grant} <- check_live(key_data) do
+         {:ok, grant} <- live_grant(key_data.id) do
       {:ok, key_data.user_id, grant}
     end
   end
 
   # Uncached, so a revoked key, a banned holder or one who left the workspace stops at once,
-  # and the workspace and scopes the socket is confined to are the key's current ones.
+  # and the workspace, scopes and mailboxes the socket is confined to are the key's current ones.
   @live_query """
-  SELECT k.organization_id::text, k.permissions FROM api_keys k JOIN users u ON u.id = k.user_id
+  SELECT k.organization_id::text, k.permissions, k.allowed_email_accounts::text[]
+  FROM api_keys k JOIN users u ON u.id = k.user_id
   WHERE k.id = $1 AND k.status = 'active' AND (u.ban_scope & 1) = 0
+    AND (k.expires_at IS NULL OR k.expires_at > now())
     AND EXISTS (SELECT 1 FROM organization_members m
                 WHERE m.organization_id = k.organization_id AND m.user_id = k.user_id
                   AND m.accepted_at IS NOT NULL)
   """
 
-  defp check_live(%{id: id}) do
+  @doc """
+  The key's current grant. An open socket re-reads it with every authorization
+  refresh, so an edited or revoked key applies there too.
+  """
+  def live_grant(id) do
     with {:ok, bin} <- Ecto.UUID.dump(id),
-         {:ok, %{rows: [[org_id, scopes] | _]}} <- Repo.query(@live_query, [bin]) do
-      {:ok, %{organization_id: org_id, scopes: scopes}}
+         {:ok, %{rows: [[org_id, scopes, mailboxes] | _]}} <-
+           @live_repo.query(@live_query, [bin]),
+         :ok <- check_permission(%{permissions: scopes}) do
+      {:ok, %{key_id: id, organization_id: org_id, scopes: scopes, mailboxes: mailboxes}}
     else
       {:ok, %{rows: []}} -> {:error, :key_inactive}
+      {:error, :permission_denied} -> {:error, :permission_denied}
       _ -> {:error, :database_error}
     end
   end

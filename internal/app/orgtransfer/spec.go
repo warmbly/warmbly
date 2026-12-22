@@ -26,7 +26,7 @@ const (
 	KeyDomainInstance
 	// KeyDomainOrgDEK is the per-organization data encryption key.
 	KeyDomainOrgDEK
-	// KeyDomainMailbox is a mailbox credential: org DEK when prefixed mailcred.OrgPrefix, else the instance key.
+	// KeyDomainMailbox is a mailbox credential in any mailcred format; its table names the mailbox in email_account_id.
 	KeyDomainMailbox
 )
 
@@ -87,8 +87,14 @@ type Table struct {
 
 	// PartnerRefs are columns that legitimately name another workspace's row: a
 	// warmup partner, a placement seed or a third-party app. The import's
-	// ownership check skips them.
+	// ownership check skips them, and where this instance has no such row the
+	// reference is cleared or its row skipped, as the foreign key would on delete.
 	PartnerRefs []string
+
+	// SkipWithout are columns naming a row the import may have skipped over a
+	// partner reference; a row without its target is skipped too. Unlike
+	// PartnerRefs, a target that exists must belong to this workspace.
+	SkipWithout []string
 
 	// Secrets are columns holding ciphertext that must be re-keyed.
 	Secrets []SecretColumn
@@ -148,6 +154,7 @@ func (t *Table) OwnerScope() string {
 }
 
 const mailboxBodiesTable = "mailbox_message_bodies"
+const suppressionLiftsTable = "suppression_lifts"
 
 // Scope fragments. Written as subqueries rather than joins so every scope is a
 // plain WHERE clause and the reader can stay a single generic SELECT.
@@ -183,6 +190,7 @@ var Tables = []Table{
 	{
 		Name: "organization_roles", Group: models.OrgDataGroupCore,
 		Scope: scopeOrg,
+		Note:  "Matched to destination roles by name, since every workspace starts with its own Admin, Manager and Viewer.",
 	},
 	{
 		Name: "mailbox_import_mappings", Group: models.OrgDataGroupCore,
@@ -548,6 +556,11 @@ var Tables = []Table{
 		Name: "suppressed_recipients", Group: models.OrgDataGroupContacts,
 		Scope: scopeOrg,
 		Note:  "Suppression must travel, or the destination re-mails people who already opted out.",
+	},
+	{
+		Name: suppressionLiftsTable, Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Address repairs respect removals made before the move.",
 	},
 	{
 		Name: "campaign_folders", Group: models.OrgDataGroupCampaigns,
@@ -1100,9 +1113,10 @@ var Tables = []Table{
 	},
 	{
 		Name: "webhook_deliveries", Group: models.OrgDataGroupEvents,
-		Scope: scopeOrg + " AND endpoint_id IN (SELECT id FROM webhook_endpoints WHERE organization_id = $1 AND oauth_grant_id IS NULL)",
-		Owner: scopeOrg,
-		Note:  "Delivery history travels only with its endpoint.",
+		Scope:       scopeOrg + " AND endpoint_id IN (SELECT id FROM webhook_endpoints WHERE organization_id = $1 AND oauth_grant_id IS NULL)",
+		Owner:       scopeOrg,
+		SkipWithout: []string{"endpoint_id"},
+		Note:        "Delivery history travels only with its endpoint.",
 	},
 	{
 		Name: "webhook_event_drops", Group: models.OrgDataGroupEvents,
@@ -1240,6 +1254,7 @@ var ExcludedTables = map[string]string{
 	"website_domains":                  "A website's proof is a TXT value bound to the source workspace, so it proves nothing for the destination. The destination shows its own TXT value on each sending-domain redirect that points at the website, and serves redirects and forms there once it is published.",
 	"warmup_conversation_mailboxes":    "Instance-local content reuse reservations against the shared warmup conversation library. Destination mailboxes build their own content history; full instance backups retain these reservations.",
 	"email_account_transport_recovery": "Source-instance sync and provider-confirmed-send recovery clocks cannot authorize destination recovery. Full instance database backups retain them.",
+	"mailbox_grant_recovery":           "Refreshed mailbox tokens waiting, sealed under this instance's keys, to be written to the mailbox. The mailbox's stored credentials are what travels; full instance backups retain the queue.",
 	"mailbox_push_channels":            "A Gmail watch or Graph subscription is registered by this instance's workers for this instance's notification endpoint. The destination opens its own channels once its workers load the mailboxes.",
 	"mailbox_body_backfill":            "Pending copies from this instance's blob provider. The destination discovers its own local originals.",
 	"sync_arrival_outbox":              "Encrypted, org-key-owned arrival delivery queue bound to this instance's provider handles and body storage. Pending maps are excluded too so destination sync retries them; no queue secrets or blob references travel. Full instance backups retain queue, org keys and bodies together.",

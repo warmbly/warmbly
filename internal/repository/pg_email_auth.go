@@ -18,10 +18,12 @@ func (r *emailRepository) GetSMTPIMAP(ctx context.Context, userID, emailAccountI
 	var imap models.Service
 	var smtp models.Service
 	var ts time.Time
+	var mailboxID uuid.UUID
 	var orgID *uuid.UUID
 
 	query := `
 		SELECT
+		 ea.id,
     	 ea.organization_id,
     	 smtp.smtp_host,
     	 smtp.smtp_port,
@@ -57,7 +59,7 @@ func (r *emailRepository) GetSMTPIMAP(ctx context.Context, userID, emailAccountI
 		query,
 		params...,
 	).Scan(
-		&orgID, &smtp.Host, &smtp.Port, &smtp.Username, &smtp.Password, &smtp.Security,
+		&mailboxID, &orgID, &smtp.Host, &smtp.Port, &smtp.Username, &smtp.Password, &smtp.Security,
 		&imap.Host, &imap.Port, &imap.Username, &imap.Password, &imap.Security,
 		&smtp.TLSUnverified, &smtp.TLSPin, &imap.TLSUnverified, &imap.TLSPin,
 		&ts,
@@ -73,9 +75,8 @@ func (r *emailRepository) GetSMTPIMAP(ctx context.Context, userID, emailAccountI
 		errs.CaptureException(mailcred.ErrNoKey)
 		return nil, errx.InternalError()
 	}
-	if err := r.openCredentials(ctx, orgID, &smtp.Host, &smtp.Username, &smtp.Password, &imap.Host, &imap.Username, &imap.Password); err != nil {
-		errs.CaptureException(err)
-		return nil, errx.InternalError()
+	if err := r.openServers(ctx, orgID, mailboxID, &smtp.Host, &smtp.Username, &smtp.Password, &imap.Host, &imap.Username, &imap.Password); err != nil {
+		return nil, serversError(err)
 	}
 
 	return &models.SmtpImap{
@@ -162,7 +163,7 @@ func (r *emailRepository) refreshBoxToken(ctx context.Context, id uuid.UUID, acc
 	if err != nil {
 		return err
 	}
-	sealed, err := r.sealCredentials(ctx, orgID, accessToken, refreshToken)
+	sealed, err := r.sealTokens(ctx, orgID, id, accessToken, refreshToken)
 	if err != nil {
 		db.CaptureError(err, "", nil, "encrypt-oauth-tokens")
 		return err
@@ -210,7 +211,7 @@ func (r *emailRepository) ReplaceBoxToken(ctx context.Context, id uuid.UUID, acc
 	if err != nil {
 		return err
 	}
-	sealed, err := r.sealCredentials(ctx, orgID, accessToken, refreshToken)
+	sealed, err := r.sealTokens(ctx, orgID, id, accessToken, refreshToken)
 	if err != nil {
 		db.CaptureError(err, "", nil, "encrypt-oauth-tokens")
 		return err
@@ -239,21 +240,11 @@ func (r *emailRepository) RefreshBoxTokenSealed(ctx context.Context, id uuid.UUI
 	if err != nil {
 		return err
 	}
-	if orgID == nil {
-		return errors.New("sealed token for a mailbox with no organization")
-	}
-	c, err := r.Creds.Cipher(ctx, *orgID)
+	token, err := r.openSealedGrant(ctx, orgID, id, sealed)
 	if err != nil {
 		return err
 	}
-	v, err := mailcred.OpenWorkerSecrets(ctx, c, sealed)
-	if err != nil {
-		return err
-	}
-	if v.Token == nil {
-		return errors.New("sealed token update carries no token")
-	}
-	return r.RefreshWorkerBoxToken(ctx, id, v.Token.AccessToken, v.Token.RefreshToken, expiresAt)
+	return r.RefreshWorkerBoxToken(ctx, id, token.AccessToken, token.RefreshToken, expiresAt)
 }
 
 func (r *emailRepository) ReplaceSMTPIMAPCredentials(ctx context.Context, id uuid.UUID, creds *models.SmtpImap) error {
@@ -267,7 +258,7 @@ func (r *emailRepository) ReplaceSMTPIMAPCredentials(ctx context.Context, id uui
 	if err != nil {
 		return err
 	}
-	sealed, err := r.sealCredentials(ctx, orgID, creds.SMTP.Host, creds.SMTP.Username, creds.SMTP.Password, creds.IMAP.Host, creds.IMAP.Username, creds.IMAP.Password)
+	sealed, err := r.sealServers(ctx, orgID, id, creds.SMTP, creds.IMAP)
 	if err != nil {
 		db.CaptureError(err, "", nil, "encrypt-smtp-imap")
 		return err

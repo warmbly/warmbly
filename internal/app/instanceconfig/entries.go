@@ -690,6 +690,24 @@ var table = []Entry{
 		Resolve:    envValue("CREDENTIALS_ENCRYPTION_READ_KEYS"),
 	},
 	{
+		Key: "MAILBOX_CREDENTIALS_SEALING", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Choose instance or organization keys for storing mailbox credentials. Personal mailboxes use the instance key.",
+		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
+		Resolve: envOr("MAILBOX_CREDENTIALS_SEALING", "instance"),
+	},
+	{
+		Key: "MAILBOX_CREDENTIALS_BINDING", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Use on to bind credentials to each mailbox and field. Use unbind to convert them back before a rollback.",
+		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
+		Resolve: envOr("MAILBOX_CREDENTIALS_BINDING", "off"),
+	},
+	{
+		Key: "MAILBOX_CREDENTIALS_DELIVERY", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Use sealed to protect every mailbox assignment and token refresh on the event bus after upgrading all workers and consumers. Inherit follows the storage setting.",
+		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
+		Resolve: envOr("MAILBOX_CREDENTIALS_DELIVERY", "inherit"),
+	},
+	{
 		Key: "KMS_PROVIDER", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "local wraps organization keys with the master key below; aws wraps them with AWS KMS; brokered holds no key material and asks this instance to unwrap, which is what a node off this machine should run.",
 		DocsAnchor: docsEncryption,

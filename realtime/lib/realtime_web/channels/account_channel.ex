@@ -4,6 +4,8 @@ defmodule RealtimeWeb.AccountChannel do
 
   Users can subscribe to email account updates (sync status, errors, warmup progress).
   Authorization is checked via organization membership before allowing joins.
+  Every event needs `manage_emails` and passes the shared event policy, so inbox
+  content also needs inbox access and analytics also need analytics access.
   """
 
   use Phoenix.Channel
@@ -13,6 +15,7 @@ defmodule RealtimeWeb.AccountChannel do
   alias Realtime.Auth
   alias Realtime.RateLimiter
   alias RealtimeWeb.ChannelGuard
+  alias RealtimeWeb.OrgChannel
 
   @impl true
   def join("account:" <> account_id, _params, socket) do
@@ -31,9 +34,7 @@ defmodule RealtimeWeb.AccountChannel do
       # Verify user has access to this email account via organization membership
       checked_at = System.monotonic_time(:millisecond)
 
-      case user_id
-           |> Auth.check_email_account_access(account_id)
-           |> Auth.confine_socket(socket.assigns) do
+      case authorize_mailbox(socket, account_id) do
         {:ok, member} ->
           Logger.debug("User #{user_id} joined account:#{account_id}")
 
@@ -91,13 +92,20 @@ defmodule RealtimeWeb.AccountChannel do
   defp refresh_authorization(socket, force \\ false) do
     ChannelGuard.refresh_authorization(
       socket,
-      fn ->
-        socket.assigns.user_id
-        |> Auth.check_email_account_access(socket.assigns.account_id)
-        |> Auth.confine_socket(socket.assigns)
-      end,
+      fn -> authorize_mailbox(socket, socket.assigns.account_id) end,
       force
     )
+  end
+
+  defp authorize_mailbox(socket, account_id) do
+    with {:ok, member} <-
+           socket.assigns.user_id
+           |> Auth.check_email_account_access(account_id)
+           |> Auth.confine_socket(socket.assigns) do
+      if Auth.mailbox_allowed?(member, account_id),
+        do: {:ok, member},
+        else: {:error, :forbidden}
+    end
   end
 
   defp deliver(socket, event) do
@@ -160,30 +168,9 @@ defmodule RealtimeWeb.AccountChannel do
     end
   end
 
-  # Check if user has permission to see a specific event type
   defp can_see_event?(socket, event) do
-    event_type = Map.get(event, "event_type", "")
-    permissions = socket.assigns.permissions
-
-    case event_type do
-      # Sync events require manage emails permission
-      "sync_started" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:manage_emails))
-
-      "sync_completed" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:manage_emails))
-
-      "sync_error" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:manage_emails))
-
-      # Warmup events
-      "warmup_progress" ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:manage_emails))
-
-      # Default: allow if user has manage emails permission
-      _ ->
-        Auth.has_permission?(%{permissions: permissions}, Auth.permission(:manage_emails))
-    end
+    Auth.has_permission?(socket.assigns, Auth.permission(:manage_emails)) and
+      OrgChannel.can_see_event?(socket, event)
   end
 
   defp handle_client_event(_event, _payload, socket) do

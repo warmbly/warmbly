@@ -197,6 +197,8 @@ Auth: **Scope** `WRITE_CAMPAIGNS` · **Org permission** `send_campaigns`
 | `idempotency_key` | string | No | De-duplicates retried events. |
 | `metadata` | object | No | Free-form JSON attached to the event. |
 
+When you supply `task_id`, a [mailbox-restricted API key](../authentication.mdx#email-account-restrictions) must include the mailbox that sent that task. Otherwise the request returns `403` before recording the event. For these keys a campaign task must also be completed. A request for an unfinished campaign task returns `409`. Without a task, the event can still affect workspace suppression and campaign settings, but it does not count against an individual sender's health.
+
 ```json
 {
   "event_type": "bounce",
@@ -266,7 +268,7 @@ Auth: **Scope** `READ_CONTACTS` · **Org permission** `view_contacts`
 
 `POST /suppressions`
 
-Adds addresses and domains. A value containing `@` is an address; a bare host, with or without a leading `@`, is a domain. Values that are neither are reported in `skipped` rather than failing the request, and a value already on the list is updated in place, so the call is safe to repeat. At most 5000 entries per request.
+Adds up to 5000 entries per request. Use a single mailbox such as `jane@intranet` or `Jane Doe <jane@acme.com>`, or a domain such as `acme.com` or `@acme.com`. The service drops display names and matches the plain address. Lists, groups and ambiguous entries appear in `skipped` as submitted. This includes a different mailbox in a name or comment, such as `jane@intranet (ops@hq)`. Existing team entries update in place. Active unsubscribes, complaints and bounces keep their original source, reason and expiry.
 
 Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
@@ -291,15 +293,17 @@ Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 { "added": 3, "skipped": [] }
 ```
 
+`added` counts distinct addresses and domains written, so two spellings of one address count once. When present, `unchanged` counts active recipient or provider blocks that were kept. The request creates no additional team block for those addresses.
+
 ## Remove from the suppression list
 
 `DELETE /suppressions/:id`
 
-Lifts one entry, so campaigns can email the address (or every address at the domain) again. Removing an address entry also restores the matching contact's `subscribed` flag. The removal is written to the audit log with the entry's value, kind and source, since lifting an opt-out the recipient made themselves is the action a compliance review looks for.
+Lifts one entry. Other suppressions still apply. Removing a team address entry restores `subscribed` only for contacts it switched off, provided no later subscription decision or address change intervened. When that history is unavailable, the flag stays off. The removal is written to the audit log with the entry's value, kind and source, since lifting an opt-out the recipient made themselves is the action a compliance review looks for.
 
 Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
-Returns `204` on success and `404` when the entry does not exist in this organization.
+Returns `204` on success, `404` when the entry does not exist in this organization and `409` when the entry changes during removal. Refresh the list and review the current entry before retrying. Address repairs assign a new ID to each corrected or merged entry.
 
 ## List task dead letters
 

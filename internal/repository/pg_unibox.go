@@ -777,7 +777,8 @@ func (r *uniboxRepository) annotateThreadReplies(ctx context.Context, orgID uuid
 	}
 	const q = `
 		SELECT ue.id, answered.email_account_id, ue.message_id, ue.in_reply_to,
-		       ue.cc, ue.reply_to, ` + excludeFromReplySQL + ` AS excluded
+		       ue.cc, ue.reply_to, ` + excludeFromReplySQL + ` AS excluded,
+		       (ue.folder = 'sent' OR ue.provider_folder = 'sent' OR ue.filed_forward) AS sent_copy
 		FROM unibox_emails ue
 		LEFT JOIN LATERAL (
 			SELECT t.email_account_id
@@ -804,12 +805,13 @@ func (r *uniboxRepository) annotateThreadReplies(ctx context.Context, orgID uuid
 		cc        []string
 		replyTo   []string
 		excluded  bool
+		sentCopy  bool
 	}
 	byID := make(map[uuid.UUID]headers, len(emails))
 	for rows.Next() {
 		var id uuid.UUID
 		var h headers
-		if err := rows.Scan(&id, &h.sender, &h.messageID, &h.inReplyTo, &h.cc, &h.replyTo, &h.excluded); err != nil {
+		if err := rows.Scan(&id, &h.sender, &h.messageID, &h.inReplyTo, &h.cc, &h.replyTo, &h.excluded, &h.sentCopy); err != nil {
 			return err
 		}
 		byID[id] = h
@@ -827,6 +829,7 @@ func (r *uniboxRepository) annotateThreadReplies(ctx context.Context, orgID uuid
 		m := &emails[i]
 		h, ok := byID[m.ID]
 		m.AnswersMailboxID = h.sender
+		m.SentCopy = &h.sentCopy
 		m.ExcludeFromReply = !ok || h.excluded
 		if m.ExcludeFromReply {
 			continue

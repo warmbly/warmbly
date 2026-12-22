@@ -563,6 +563,7 @@ func main() {
 		UniboxRepository:            uniboxRepo,
 		MailboxRepository:           mailboxRepo,
 		EmailRepository:             emailRepo,
+		GrantRecovery:               repository.NewGrantRecoveryRepository(primaryDB, mailboxCredentials),
 		EmailHistoryIDRepository:    emailHistoryIDRepo,
 		EmailGraphDeltaRepository:   emailGraphDeltaRepo,
 		EmailSyncStateRepository:    repository.NewEmailSyncStateRepository(primaryDB),
@@ -690,6 +691,9 @@ func main() {
 		}()
 		log.Println("Gmail push: reading watch notifications from " + subscription)
 	}
+
+	// Applies refreshed mailbox tokens that were parked sealed while a key or the event bus was unavailable.
+	go jobsService.StartGrantRecovery(ctx)
 
 	if mailboxCredentials.Reseals() {
 		// Moves credentials onto workspace keys, or seals legacy plaintext OAuth tokens under the instance key.
