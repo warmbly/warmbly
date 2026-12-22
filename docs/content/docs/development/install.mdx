@@ -305,6 +305,8 @@ Put your own compose changes in a `docker-compose.override.yml`, which compose m
 
 ## Updating
 
+Keep migration `000474` in place during an application rollback. It preserves [LinkedIn invitation pauses](../guides/social.mdx#when-linkedin-invites-pause) when older backends refresh accounts. Confirm the migration finished and `schema_migrations.dirty` is false, then set `DB_MIGRATIONS_ON_START=false` on the previous backend before starting it. Restore the usual startup setting when upgrading again. GraphKit enforces the pause during a rollback. Use an upgraded Warmbly backend to see and resume paused invitations.
+
 Keep migrations `000471` and `000472` in place during an application rollback. The current and previous releases honor [external reply pauses](../guides/campaigns.mdx#mark-a-lead-as-replied) for email and new social dispatches. Finish upgrading all backends before recording replies or exporting workspaces with them. Allow upgraded workers to process pending social cancellations before rolling back. Older workers cannot request these cancellations, and a provider may act on a request it has already received.
 
 During rollback, a reply pause stays in place when an older backend handles **Resume**, including requests from HubSpot and Pipedrive. Use an upgraded backend for campaign-specific resume, reply history, undo and format 4 archives.

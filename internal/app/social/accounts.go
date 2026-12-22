@@ -131,18 +131,29 @@ func (s *Service) snapshot(orgID uuid.UUID, sa *graphkit.SocialAccount, userID *
 }
 
 func (s *Service) record(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, sa *graphkit.SocialAccount, userID *uuid.UUID, revive bool) (*models.SocialAccount, error) {
-	if sa == nil || sa.ID == "" {
-		return nil, nil
+	write, err := s.saveAccount(ctx, orgID, source, sa, userID, revive)
+	if write.Changed {
+		s.publishAccount(ctx, write.Account)
 	}
-	got, err := s.Repo.UpsertSocialAccounts(ctx, orgID, source, []repository.SocialSnapshot{s.snapshot(orgID, sa, userID)}, revive)
-	if err != nil || len(got) == 0 {
-		return nil, err
-	}
-	s.publishAccountChanges(ctx, orgID, got)
-	return got[0].Account, nil
+	return write.Account, err
 }
 
-func (s *Service) publishAccountChanges(ctx context.Context, orgID uuid.UUID, writes []repository.SocialAccountWrite) {
+func (s *Service) saveAccount(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, sa *graphkit.SocialAccount, userID *uuid.UUID, revive bool) (repository.SocialAccountWrite, error) {
+	if sa == nil || sa.ID == "" {
+		return repository.SocialAccountWrite{}, nil
+	}
+	got, err := s.saveSnapshots(ctx, orgID, source, []repository.SocialSnapshot{s.snapshot(orgID, sa, userID)}, revive)
+	if err != nil || len(got) == 0 {
+		return repository.SocialAccountWrite{}, err
+	}
+	return got[0], nil
+}
+
+func (s *Service) saveSnapshots(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, snaps []repository.SocialSnapshot, revive bool) ([]repository.SocialAccountWrite, error) {
+	writes, err := s.Repo.UpsertSocialAccounts(ctx, orgID, source, snaps, revive)
+	if err != nil {
+		return nil, err
+	}
 	// Refresh the shared pool once before dashboards fetch the new split.
 	for _, w := range writes {
 		if w.EligibilityChanged {
@@ -150,11 +161,7 @@ func (s *Service) publishAccountChanges(ctx context.Context, orgID uuid.UUID, wr
 			break
 		}
 	}
-	for _, w := range writes {
-		if w.Changed {
-			s.publishAccount(ctx, w.Account)
-		}
-	}
+	return writes, nil
 }
 
 // owned is the workspace's account by Warmbly id; nil with errNotFound otherwise.
@@ -189,11 +196,15 @@ func (s *Service) RecordLinkedAccounts(ctx context.Context, orgID uuid.UUID, sou
 		}
 		snaps = append(snaps, s.snapshot(orgID, &accounts[i], nil))
 	}
-	got, err := s.Repo.UpsertSocialAccounts(ctx, orgID, source, snaps, true)
+	got, err := s.saveSnapshots(ctx, orgID, source, snaps, true)
 	if err != nil {
 		return err
 	}
-	s.publishAccountChanges(ctx, orgID, got)
+	for _, w := range got {
+		if w.Changed {
+			s.publishAccount(ctx, w.Account)
+		}
+	}
 	return nil
 }
 
