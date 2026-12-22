@@ -148,7 +148,7 @@ func normalizeModelLabel(s string) string {
 	if i := strings.LastIndex(s, "</think>"); i >= 0 {
 		s = s[i+len("</think>"):]
 	}
-	s = strings.Trim(strings.TrimSpace(s), ".\"' \n\t")
+	s = strings.Trim(s, ".,:;!?*`\"' \r\n\t")
 	switch s {
 	case ClassPositive, ClassNegative, ClassNeutral:
 		return s
