@@ -41,7 +41,7 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"results":[{"title":"Acme","url":"https://acme.com/","content":"Plumbing"}]}`))
-		case "/firecrawl":
+		case "/firecrawl/v2/search":
 			body, _ := io.ReadAll(r.Body)
 			var in map[string]any
 			_ = json.Unmarshal(body, &in)
@@ -133,9 +133,9 @@ func TestFirecrawlSearchConfigAndErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/err":
+		case "/err/v2/search":
 			_, _ = w.Write([]byte(`{"success":false,"error":"Invalid API key"}`))
-		case "/md":
+		case "/md/v2/search":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"web":[{"title":"Doc","url":"https://acme.com/doc","markdown":"Line one\n\nLine two"},{"title":"Skip","url":""}]}}`))
 		default:
 			http.NotFound(w, r)
@@ -148,7 +148,7 @@ func TestFirecrawlSearchConfigAndErrors(t *testing.T) {
 		t.Fatalf("expected api error, got %v", err)
 	}
 
-	mdClient := NewSearchClient("firecrawl", srv.URL+"/md", "fc-ok")
+	mdClient := NewSearchClient("firecrawl", srv.URL+"/md/v2/search", "")
 	res, err := mdClient.Search(context.Background(), "acme", 3)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

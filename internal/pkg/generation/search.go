@@ -38,8 +38,9 @@ var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "ta
 
 // NewSearchClient builds the configured search backend, or nil when search is
 // disabled (empty provider). apiURL overrides the backend endpoint (required for
-// the self-hosted searxng and ddgs); apiKey is the backend key (serper, brave,
-// tavily and firecrawl need one, jina search does too; keenable works without one).
+// the self-hosted searxng and ddgs); apiKey is the backend key (serper, brave
+// and tavily need one, jina search does too; keenable works without one, and
+// firecrawl does on a self-hosted server).
 func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	endpoint := strings.TrimRight(strings.TrimSpace(apiURL), "/")
@@ -98,11 +99,13 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 		return &keenableClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	case "firecrawl":
 		if endpoint == "" {
-			endpoint = "https://api.firecrawl.dev/v2/search"
+			if apiKey == "" {
+				return nil
+			}
+			endpoint = "https://api.firecrawl.dev"
 		}
-		if apiKey == "" {
-			return nil
-		}
+		// A server's base URL and its full search endpoint both work.
+		endpoint = strings.TrimSuffix(endpoint, "/v2/search") + "/v2/search"
 		return &firecrawlClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	default:
 		return nil
@@ -521,7 +524,7 @@ func (c *keenableClient) Search(ctx context.Context, query string, limit int) ([
 	return out, nil
 }
 
-// firecrawlClient calls Firecrawl's v2 /search endpoint.
+// firecrawlClient calls Firecrawl's v2 /search endpoint, keyless on a server without auth.
 type firecrawlClient struct {
 	endpoint string
 	apiKey   string
@@ -541,7 +544,9 @@ func (c *firecrawlClient) Search(ctx context.Context, query string, limit int) (
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	if c.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	}
 	var parsed struct {
 		Success bool   `json:"success"`
 		Error   string `json:"error"`
