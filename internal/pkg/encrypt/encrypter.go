@@ -117,68 +117,83 @@ func (e *Encrypter) Decrypt(hexStr string) (string, error) {
 
 // EncryptBytes encrypts a byte slice and returns a structured Encrypted.
 func (e *Encrypter) EncryptBytes(plain []byte) (*Encrypted, error) {
-	nonce := make([]byte, e.aead.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+	sealed, err := e.SealBytes(plain, nil)
+	if err != nil {
 		return nil, err
 	}
-	ct := e.aead.Seal(nil, nonce, plain, nil)
+	n := e.aead.NonceSize()
 	return &Encrypted{
-		Ciphertext: hex.EncodeToString(ct),
-		Nonce:      hex.EncodeToString(nonce),
+		Ciphertext: hex.EncodeToString(sealed[n:]),
+		Nonce:      hex.EncodeToString(sealed[:n]),
 	}, nil
 }
 
 // DecryptEncrypted decrypts a structured Encrypted value.
 func (e *Encrypter) DecryptEncrypted(enc *Encrypted) ([]byte, error) {
 	nonce, err := hex.DecodeString(enc.Nonce)
-	if err != nil {
+	if err != nil || len(nonce) != e.aead.NonceSize() {
 		return nil, ErrDecrypt
 	}
 	ct, err := hex.DecodeString(enc.Ciphertext)
 	if err != nil {
 		return nil, ErrDecrypt
 	}
-	if len(nonce) != e.aead.NonceSize() {
-		return nil, ErrDecrypt
+	return e.OpenBytes(append(nonce, ct...), nil)
+}
+
+// SealBytes returns nonce and ciphertext under the primary key, authenticated together with scope.
+func (e *Encrypter) SealBytes(plain, scope []byte) ([]byte, error) {
+	nonce := make([]byte, e.aead.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, err
 	}
-	plaintext, err := e.aead.Open(nil, nonce, ct, nil)
-	if err == nil {
-		return plaintext, nil
+	return e.aead.Seal(nonce, nonce, plain, scope), nil
+}
+
+// OpenBytes opens what SealBytes produced for the same scope, under the primary key or any read key.
+func (e *Encrypter) OpenBytes(sealed, scope []byte) ([]byte, error) {
+	plain, _, err := e.openBytes(sealed, scope)
+	return plain, err
+}
+
+// openBytes also reports whether the primary key was the one that opened the value.
+func (e *Encrypter) openBytes(sealed, scope []byte) (plain []byte, primary bool, err error) {
+	n := e.aead.NonceSize()
+	if len(sealed) < n+e.aead.Overhead() {
+		return nil, false, ErrDecrypt
+	}
+	if plain, err := e.aead.Open(nil, sealed[:n], sealed[n:], scope); err == nil {
+		return plain, true, nil
 	}
 	for _, reader := range e.readKeys {
-		if plaintext, readErr := reader.Open(nil, nonce, ct, nil); readErr == nil {
-			return plaintext, nil
+		if plain, err := reader.Open(nil, sealed[:n], sealed[n:], scope); err == nil {
+			return plain, false, nil
 		}
 	}
-	return nil, ErrDecrypt
+	return nil, false, ErrDecrypt
 }
 
 // Reseal returns stored sealed under the primary key when only a read key opens it; changed is false when the primary already does.
 func (e *Encrypter) Reseal(stored string) (resealed string, changed bool, err error) {
-	enc, err := ParseHex(stored)
+	raw, err := hex.DecodeString(stored)
 	if err != nil {
 		return "", false, ErrUnreadable
 	}
-	nonce, nerr := hex.DecodeString(enc.Nonce)
-	ct, cerr := hex.DecodeString(enc.Ciphertext)
-	if nerr != nil || cerr != nil {
-		return "", false, ErrUnreadable
+	out, changed, err := e.ResealBytes(raw, nil)
+	return hex.EncodeToString(out), changed, err
+}
+
+// ResealBytes is Reseal for a value SealBytes produced, keeping its scope.
+func (e *Encrypter) ResealBytes(sealed, scope []byte) (resealed []byte, changed bool, err error) {
+	plain, primary, err := e.openBytes(sealed, scope)
+	if err != nil {
+		return nil, false, ErrUnreadable
 	}
-	if _, err := e.aead.Open(nil, nonce, ct, nil); err == nil {
-		return "", false, nil
+	if primary {
+		return nil, false, nil
 	}
-	for _, reader := range e.readKeys {
-		plain, err := reader.Open(nil, nonce, ct, nil)
-		if err != nil {
-			continue
-		}
-		sealed, err := e.EncryptBytes(plain)
-		if err != nil {
-			return "", false, err
-		}
-		return sealed.Hex(), true, nil
-	}
-	return "", false, ErrUnreadable
+	resealed, err = e.SealBytes(plain, scope)
+	return resealed, err == nil, err
 }
 
 // LooksSealed reports whether stored has the shape Encrypt produces: hex nonce, ciphertext and a full GCM tag.

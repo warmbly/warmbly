@@ -40,7 +40,10 @@ func fleetUsage(w *os.File) {
 Adding a machine is two commands: issue a token here, then on that machine run
 
   curl -fsSL https://<your-instance>/join.sh | sh -s -- \
-    --url https://<your-instance> --token <token> --role worker
+    --url https://<your-instance> --role worker
+
+and paste the token when it asks. For automation, save the token to a file only
+root can read and add --token-file <path>.
 
 Roles are worker (sends and syncs mail) and consumer (processes events).
 `)

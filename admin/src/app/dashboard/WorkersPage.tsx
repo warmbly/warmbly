@@ -9,6 +9,8 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus } from "lucide-react";
+import { useAdminPerm } from "@/hooks/useAdminPerm";
+import { AdminPerm } from "@/lib/auth/permissions";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { StatusBadge, StatusDot } from "@/components/ui/kit";
@@ -218,6 +220,7 @@ function compare(a: FleetNode, b: FleetNode, by: string): number {
 }
 
 export default function WorkersPage() {
+    const canManage = useAdminPerm(AdminPerm.ManageWorkers);
     const nav = useNavigate();
     const { data, isLoading, error, refetch } = useQuery({
         queryKey: ["admin", "workers", "managed"],
@@ -297,12 +300,14 @@ export default function WorkersPage() {
                 }
                 description="Every machine running Warmbly. They enrol themselves, report what they are running, and stay on the version you set."
             >
-                <Button size="sm" asChild>
-                    <Link to="/workers/new">
-                        <Plus className="size-3.5" />
-                        Add worker
-                    </Link>
-                </Button>
+                {canManage && (
+                    <Button size="sm" asChild>
+                        <Link to="/workers/new">
+                            <Plus className="size-3.5" />
+                            Add worker
+                        </Link>
+                    </Button>
+                )}
             </PageHeader>
 
             <Explorer

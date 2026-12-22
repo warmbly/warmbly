@@ -5,6 +5,8 @@ description: "Build a hosted lead-capture form, style it to match your site, emb
 
 Forms turn website visitors into contacts. You build a form, publish it to a hosted page, and share the link or embed it on any website.
 
+On iPhone or iPad, open **Workspace tools > Forms**. The [mobile form designer](./mobile.mdx#design-a-form) lets you add and move fields, preview a draft and publish the form. See [Forms in the iOS app](#forms-in-the-ios-app) for list actions, images, drafts and exports.
+
 ## Publish a form
 
 <Steps>
@@ -229,6 +231,22 @@ Three more controls are yours:
 - **Allowed embed domains** limits which sites may embed the form. With domains listed, browsers refuse to frame the page anywhere else (a domain covers its subdomains); empty allows any site. The hosted link keeps working either way.
 
   Worth listing your domains even if you only embed on one site. A form left open to any origin can be framed invisibly under someone else's page and used to collect leads that look like yours, and the browser is the only thing that can prevent it.
+
+</Fold>
+
+<Fold>
+
+## Forms in the iOS app
+
+In the [iOS app](./mobile.mdx#design-a-form), open **Workspace tools > Forms**. The list shows each form's status, views, submissions and identified visitors where the server reports them. Filter by status or **Label**, change the **Sort**, or choose **Select** to publish, unpublish, archive or delete several forms. Only the forms shown stay selected. When a bulk action ends, the app lists which forms changed, which failed and which are unconfirmed because the answer was lost, with a way to select the ones to try again.
+
+Logo and cover images save as soon as you add, replace or remove one, separately from **Save**, and Undo can't bring back a replaced image. The app asks before it removes an image, and before it replaces one on a published form, because visitors see the change right away. Adding the first image doesn't ask. Unsaved edits are kept in a protected file on the device for the same account, server and workspace. When you return, choose **Restore** or **Dismiss**. If a teammate saved the same part, choose **Keep mine and save**, **Use their version** or **Keep editing**.
+
+In **Submissions**, search covers the responses loaded so far. Choose **Load older** for more. **Export all as CSV** or select responses and export those, then save the file in Files. The app keeps its own temporary copy only until the export is handed over, and clears an interrupted one on a later launch. A file you save is yours to protect. **Duplicate** in a form's menu makes a copy. An unfinished copy is kept only in memory until you close the app or sign out.
+
+A form's **Share** tab shows its hosted link, the embeds and the campaign merge tag. Sharing the hosted link never creates a personal link. To make one, pick a contact under **Link for one contact** and choose **Get personal link**. It prefills the form and records answers as that contact, so send it only to them. The link disappears when you pick another contact or the form, its domain, the workspace or your access changes.
+
+Open **Forms domain** from a form's **Share** tab, from the **Options** menu in the forms list, or from the workspace **Brand** page when you have full access and **View contacts**. Changing it needs **Manage settings**. Enter a plain host name such as `forms.example.com`, review the change and confirm. The app lists the CNAME, ownership TXT and any activation records to add at your DNS provider. Choose **Check DNS again** once they are in place. Until the domain verifies, new links stay on the shared host, and verified DNS alone doesn't prove the page loads over HTTPS, so open a link to check. **Use the shared host** asks first and moves new links back to the shared host. Links already sent on your domain keep working only while its DNS record stays. After a change, an open form reads its address again before it shows links.
 
 </Fold>
 

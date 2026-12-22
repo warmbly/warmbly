@@ -238,6 +238,8 @@ func Run(
 		node.POST("/worker/warmup-actions", h.InternalWarmupActions)
 		node.POST("/worker/warmup-actions/defer", h.InternalWarmupFilingDeferral)
 		node.POST("/worker/diagnostic-auth", h.InternalDiagnosticAuth)
+		// Keeps a refreshed token, sealed by the worker, while the event bus cannot take it.
+		node.POST("/worker/grant-recovery", h.InternalParkGrant)
 	}
 
 	// The role-agnostic node heartbeat. A node still sending INTERNAL_API_TOKEN
@@ -890,9 +892,11 @@ func Run(
 				socialRoutes.DELETE("/connections/:session", manage, h.CancelSocialConnection)
 				socialRoutes.GET("/accounts", read, h.ListSocialAccounts)
 				socialRoutes.GET("/accounts/:id", read, h.GetSocialAccount)
+				socialRoutes.GET("/accounts/:id/capacity", read, m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.GetSocialCapacity)
 				socialRoutes.PATCH("/accounts/:id", manage, h.PatchSocialAccount)
 				socialRoutes.POST("/accounts/:id/pause", manage, h.SocialAccountAction("pause"))
 				socialRoutes.POST("/accounts/:id/resume", manage, h.SocialAccountAction("resume"))
+				socialRoutes.POST("/accounts/:id/resume-invites", manage, h.SocialAccountAction("resume-invites"))
 				socialRoutes.POST("/accounts/:id/resync", manage, h.SocialAccountAction("resync"))
 				socialRoutes.DELETE("/accounts/:id", manage, billing, middleware.RequireFreshAuth(), h.RemoveSocialAccount)
 				socialRoutes.GET("/search/catalog", search, h.SocialSearchCatalog)
@@ -1009,6 +1013,7 @@ func Run(
 			{
 				campaigns.GET("", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.SearchCampaigns)
 				campaigns.POST("", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.CreateCampaign)
+				campaigns.GET("/sender-capacity", m.RateLimitMiddleware(models.RateLimitRead), m.RequireOrganization(), m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.SenderCapacity)
 				campaigns.GET("/:id", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.GetCampaign)
 				campaigns.PATCH("/:id", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.UpdateCampaign)
 				campaigns.DELETE("/:id", m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.DeleteCampaign)
@@ -1077,6 +1082,11 @@ func Run(
 				campaigns.GET("/:id/leads/:contactId/hold", m.RequireOrganization(), m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.GetCampaignLeadHold)
 				campaigns.POST("/:id/leads/:contactId/pause", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.PauseCampaignLead)
 				campaigns.POST("/:id/leads/:contactId/resume", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.ResumeCampaignLead)
+				// Reads many leads' effective holds at once; a POST only because the ids ride in the body.
+				campaigns.POST("/:id/leads/bulk/holds", m.RequireOrganization(), m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.BulkGetCampaignLeadHolds)
+				campaigns.POST("/:id/leads/:contactId/external-reply", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.MarkExternalReply)
+				campaigns.DELETE("/:id/leads/:contactId/external-reply/:replyId", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns), h.UndoExternalReply)
+				campaigns.POST("/:id/leads/bulk/external-reply", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns|models.APIPermBulkCampaigns), h.BulkMarkExternalReplies)
 				campaigns.POST("/:id/leads/bulk/pause", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns|models.APIPermBulkCampaigns), h.BulkPauseCampaignLeads)
 				campaigns.POST("/:id/leads/bulk/resume", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns|models.APIPermBulkCampaigns), h.BulkResumeCampaignLeads)
 
@@ -1422,8 +1432,8 @@ func Run(
 				unibox.GET("/scheduled", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.ListUniboxScheduled)
 				unibox.DELETE("/scheduled/:task_id", m.RequireAccess(models.PermAccessUnibox, models.APIPermWriteUnibox), h.CancelUniboxScheduled)
 
-				// Keep /:id last — gin treats it as a catch-all so any
-				// fixed-name routes (above) must register first.
+				// Keep message routes after the fixed-name routes.
+				unibox.GET("/:id/reply-history", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxReplyHistory)
 				unibox.GET("/:id", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxEmail)
 			}
 

@@ -5,6 +5,8 @@ description: "Bring your blocklist, mailboxes, campaigns and leads over from Sma
 
 **Migrate from another tool** reads your old outreach tool through its API and rebuilds what it holds in Warmbly: the blocklist, the mailboxes, the campaigns with their steps and the leads in them. You paste an API key, see what Warmbly found, and choose what comes over. Warmbly only reads from the other tool and never changes anything there.
 
+On [iPhone and iPad](./mobile.mdx#move-workspace-data), open **Workspace tools > Migrate** and select **Start a migration**.
+
 ## Run a migration
 
 <Steps>
@@ -54,7 +56,7 @@ Open **Settings**, then **Migrate from another tool**, and choose **Start a migr
 
 | Kind | What Warmbly does with it |
 |------|---------------------------|
-| Blocklist | Blocked addresses and domains join the workspace's [suppression list](./unsubscribe.mdx), with the reason **Imported from** and the tool's name |
+| Blocklist | Blocked addresses and domains join the workspace's [suppression list](./unsubscribe.mdx), with the reason **Imported from** and the tool's name. The migration notes report skipped invalid values and report when existing recipient or provider blocks were kept |
 | Mailboxes | SMTP and IMAP mailboxes connect with their saved passwords when the tool returns them. Every other mailbox is listed for you to connect again |
 | Campaigns | A draft campaign for each, with its email steps, A/B variants, waits, sending schedule, sender mailboxes and settings such as the daily limit, stop on reply and tracking |
 | Leads | Contacts with their custom fields, enrolled in the imported campaign according to where they stand in it |

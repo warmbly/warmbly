@@ -11,7 +11,7 @@ struct ReauthSheet: View {
 
     private enum Phase {
         case loading
-        case loaded(ReauthMethods)
+        case loaded(ReauthOptions)
         /// Methods could not be read, so the password and code form stays as it was.
         case fallback
     }
@@ -29,9 +29,24 @@ struct ReauthSheet: View {
     @State private var contentHeight: CGFloat = 420
     @State private var appleFlow = AppleIDReauthFlow()
     @State private var googleFlow = GoogleSignInFlow()
+    @State private var ceremony = PasskeyCeremony()
+    /// The dashboard host browser confirmations hand back to; nil when this build is not associated with it.
+    @State private var browserHost: String?
+    @State private var passkeysUsable = false
+    /// The member, workspace, server and sign-in this sheet opened under; every attempt is bound to it.
+    @State private var scope: Scope?
+    /// Bumped by each attempt and by closing the sheet, so only the newest attempt may send or finish.
+    @State private var generation = 0
+    @State private var running: Task<Void, Never>?
+    @State private var closed = false
     @FocusState private var focused: Bool
 
-    private var methods: ReauthMethods? {
+    private struct Scope: Equatable {
+        let tag: SessionStore.FlowTag
+        let owner: WorkspaceOwner?
+    }
+
+    private var methods: ReauthOptions? {
         if case let .loaded(methods) = phase { return methods }
         return nil
     }
@@ -46,7 +61,13 @@ struct ReauthSheet: View {
     private var allowsPassword: Bool { methods?.password ?? true }
     private var allowsCode: Bool { methods?.totp ?? true }
     private var showsField: Bool { !isLoading && (allowsPassword || allowsCode) }
-    private var hasProviders: Bool { showApple || showGoogle }
+    private var showPasskey: Bool { methods?.passkey == true && passkeysUsable }
+    private var browserProviders: [ReauthOptions.Provider] {
+        guard browserHost != nil else { return [] }
+        // A provider with a native button confirms there instead.
+        return (methods?.providers ?? []).filter { !($0.id == "apple" && showApple) && !($0.id == "google" && showGoogle) }
+    }
+    private var hasProviders: Bool { showApple || showGoogle || showPasskey || !browserProviders.isEmpty }
     private var hasNothing: Bool { !isLoading && !showsField && !hasProviders }
 
     var body: some View {
@@ -84,7 +105,7 @@ struct ReauthSheet: View {
                     .padding(.top, 24)
             } else if showsField {
                 Button {
-                    Task { await confirm() }
+                    start(confirm)
                 } label: {
                     if busy {
                         ProgressView().tint(WTheme.inkInverse)
@@ -108,6 +129,13 @@ struct ReauthSheet: View {
         .sensoryFeedback(.error, trigger: errorMessage)
         .animation(.snappy, value: isLoading)
         .task { await loadMethods() }
+        .onDisappear {
+            // A late answer from any sheet this opened is dropped, and an open system sheet is closed.
+            closed = true
+            generation += 1
+            running?.cancel()
+            running = nil
+        }
     }
 
     // MARK: Sections
@@ -138,9 +166,27 @@ struct ReauthSheet: View {
 
     private var providerButtons: some View {
         VStack(spacing: 12) {
+            if showPasskey {
+                Button {
+                    start(confirmWithPasskey)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.badge.key.fill")
+                            .font(.system(size: 17, weight: .medium))
+                        Text("Use a passkey")
+                            .font(.system(size: 16.5, weight: .medium))
+                    }
+                    .foregroundStyle(WTheme.inkInverse)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .background(WTheme.ink, in: Capsule())
+                }
+                .buttonStyle(PressableButtonStyle())
+            }
+
             if showApple {
                 Button {
-                    Task { await confirmWithApple() }
+                    start(confirmWithApple)
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "applelogo")
@@ -158,7 +204,7 @@ struct ReauthSheet: View {
 
             if showGoogle, let googleClientID {
                 Button {
-                    Task { await confirmWithGoogle(clientID: googleClientID) }
+                    start { await confirmWithGoogle(clientID: googleClientID, attempt: $0) }
                 } label: {
                     HStack(spacing: 10) {
                         GoogleGlyph()
@@ -167,6 +213,26 @@ struct ReauthSheet: View {
                             .font(.system(size: 16.5, weight: .medium))
                             .foregroundStyle(WTheme.ink)
                     }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .background(WTheme.raised, in: Capsule())
+                    .overlay(Capsule().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+            }
+
+            ForEach(browserProviders) { provider in
+                Button {
+                    start { await confirmInBrowser(provider, attempt: $0) }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "building.columns.fill")
+                            .font(.system(size: 16, weight: .medium))
+                        Text("Continue with \(provider.label)")
+                            .font(.system(size: 16.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(WTheme.ink)
                     .frame(maxWidth: .infinity)
                     .frame(height: 54)
                     .background(WTheme.raised, in: Capsule())
@@ -203,7 +269,7 @@ struct ReauthSheet: View {
             }
             .focused($focused)
             .submitLabel(.done)
-            .onSubmit { Task { await confirm() } }
+            .onSubmit { start(confirm) }
             .font(.system(size: 16))
             .padding(.horizontal, 16)
             .frame(height: 52)
@@ -231,77 +297,214 @@ struct ReauthSheet: View {
     // MARK: Actions
 
     private func loadMethods() async {
+        closed = false
+        let owner = env.session.workspaceOwner
+        let opened = Scope(tag: await env.session.flowStart(), owner: owner)
+        scope = opened
         do {
-            let loaded: ReauthMethods = try await env.api.get("auth/reauth/methods")
+            let loaded: ReauthOptions = try await send(opened) { try await env.api.get("auth/reauth/methods") }
             if loaded.nativeProviders.contains("google") {
-                googleClientID = await env.session.fetchAuthProviders()?.googleClientID
+                googleClientID = try await env.session.onServer(opened.tag) { await env.session.fetchAuthProviders()?.googleClientID }
             }
+            if loaded.passkey || !loaded.providers.isEmpty,
+               let options = try await env.session.onServer(opened.tag, { await env.session.fetchSignInOptions() }) {
+                passkeysUsable = options.passkeys
+                browserHost = options.browserHost
+            }
+            // Methods read for another server or sign-in are not offered here.
+            guard await isCurrent(opened) else { throw RequestScopeError.serverChanged }
             useCode = !loaded.password && loaded.totp
             phase = .loaded(loaded)
-            // A provider button is the better first choice, so the keyboard waits for it.
-            if !loaded.nativeProviders.contains("apple") && !(loaded.nativeProviders.contains("google") && googleClientID != nil) {
+            // A provider or passkey button is the better first choice, so the keyboard waits for it.
+            if !hasProviders {
                 focused = loaded.password || loaded.totp
             }
         } catch {
+            googleClientID = nil
+            passkeysUsable = false
+            browserHost = nil
             phase = .fallback
             focused = true
         }
     }
 
-    private func confirm() async {
-        guard !secret.isEmpty, !busy, !nativeBusy else { return }
-        busy = true
-        defer { busy = false }
-        let body = useCode ? ReauthBody(code: secret.filter(\.isNumber)) : ReauthBody(password: secret)
-        do {
-            let _: EmptyBody = try await env.api.post("auth/reauth", body: body)
-            finish()
-        } catch {
-            show(error)
+    /// Runs one attempt at a time; a tap while one runs does nothing.
+    private func start(_ work: @escaping @MainActor (Int) async -> Void) {
+        guard running == nil, !busy, !nativeBusy, !closed else { return }
+        generation += 1
+        let attempt = generation
+        running = Task {
+            await work(attempt)
+            if generation == attempt { running = nil }
         }
     }
 
-    private func confirmWithApple() async {
-        await confirmNative(provider: "apple") { nonce in
+    private func confirm(_ attempt: Int) async {
+        guard !secret.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        errorMessage = nil
+        let body = useCode ? ReauthBody(code: secret.filter(\.isNumber)) : ReauthBody(password: secret)
+        do {
+            let scope = try await bound(attempt)
+            let _: EmptyBody = try await send(scope) { try await env.api.post("auth/reauth", body: body) }
+            try await finish(attempt)
+        } catch {
+            show(error, attempt)
+        }
+    }
+
+    private func confirmWithApple(_ attempt: Int) async {
+        await confirmNative(provider: "apple", attempt: attempt) { nonce in
             try await appleFlow.identityToken(nonce: nonce)
         }
     }
 
-    private func confirmWithGoogle(clientID: String) async {
-        await confirmNative(provider: "google") { nonce in
+    private func confirmWithGoogle(clientID: String, attempt: Int) async {
+        await confirmNative(provider: "google", attempt: attempt) { nonce in
             try await googleFlow.signIn(clientID: clientID, nonce: nonce)
         }
     }
 
     /// Begin, run the provider sheet with the session's nonce, then hand the ID token back.
-    private func confirmNative(provider: String, idToken: (String) async throws -> String) async {
-        guard !busy, !nativeBusy else { return }
+    private func confirmNative(provider: String, attempt: Int, idToken: (String) async throws -> String) async {
         nativeBusy = true
         defer { nativeBusy = false }
         errorMessage = nil
         do {
-            let begin: ReauthNativeBegin = try await env.api.post("auth/reauth/native/begin")
+            let scope = try await bound(attempt)
+            let begin: ReauthNativeBegin = try await send(scope) { try await env.api.post("auth/reauth/native/begin") }
+            try await bound(attempt)
             let token = try await idToken(begin.nonce)
-            let _: EmptyBody = try await env.api.post(
-                "auth/reauth/native",
-                body: ReauthNativeBody(provider: provider, idToken: token)
-            )
-            finish()
+            // A token proves this sheet's sign-in only, so it is never sent once anything moved.
+            try await bound(attempt)
+            let _: EmptyBody = try await send(scope) {
+                try await env.api.post("auth/reauth/native", body: ReauthNativeBody(provider: provider, idToken: token))
+            }
+            try await finish(attempt)
         } catch AppleIDReauthFlow.Failure.cancelled {
             // Closing the Apple sheet is not an error worth surfacing.
         } catch GoogleSignInFlow.Failure.cancelled {
             // Closing the Google sheet is not an error worth surfacing.
         } catch {
-            show(error)
+            show(error, attempt)
         }
     }
 
-    private func finish() {
+    private func confirmWithPasskey(_ attempt: Int) async {
+        nativeBusy = true
+        defer { nativeBusy = false }
+        errorMessage = nil
+        do {
+            let scope = try await bound(attempt)
+            let challenge: PasskeyReauthChallenge = try await send(scope) { try await env.api.post("auth/reauth/passkey/begin") }
+            try await bound(attempt)
+            try SessionStore.requireTrustedPasskeys(rpID: challenge.options.publicKey.rpId)
+            let credential = try await ceremony.assert(challenge.options.publicKey)
+            try await bound(attempt)
+            let _: EmptyBody = try await send(scope) {
+                try await env.api.post("auth/reauth/passkey/finish", body: ReauthPasskeyBody(credential: credential))
+            }
+            try await finish(attempt)
+        } catch PasskeyCeremony.Failure.cancelled {
+            // Closing the passkey sheet is not an error worth surfacing.
+        } catch {
+            show(error, attempt)
+        }
+    }
+
+    private struct ReauthPasskeyBody: Encodable {
+        var credential: PasskeyAssertionJSON
+    }
+
+    private struct BrowserReauth: Decodable, Sendable {
+        var url: URL
+        var binding: String
+    }
+
+    private enum BrowserAnswer: LocalizedError {
+        case notConfirmed(provider: String, reason: String?)
+
+        var errorDescription: String? {
+            switch self {
+            case let .notConfirmed(provider, reason):
+                reason.map { "\(provider) didn't confirm it: \($0)" } ?? "\(provider) didn't confirm it. Please try again."
+            }
+        }
+    }
+
+    /// The provider's page in the system browser sheet; it hands back on the dashboard's `/reauth/complete`.
+    private func confirmInBrowser(_ provider: ReauthOptions.Provider, attempt: Int) async {
+        guard let host = browserHost else { return }
+        nativeBusy = true
+        defer { nativeBusy = false }
+        errorMessage = nil
+        do {
+            guard SessionStore.trustsWebHost(host) else { throw SessionStore.PasskeyTrustError.untrusted(host) }
+            let scope = try await bound(attempt)
+            let begun: BrowserReauth = try await send(scope) {
+                try await env.api.post("auth/reauth/sso/begin", body: ["provider": provider.id])
+            }
+            try await bound(attempt)
+            let callback = try await googleFlow.browserCallback(from: begun.url, callbackHost: host, path: "/reauth/complete")
+            try await bound(attempt)
+            let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if items.contains(where: { $0.name == "cancelled" }) { return }
+            guard let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty else {
+                throw BrowserAnswer.notConfirmed(provider: provider.label, reason: items.first(where: { $0.name == "error" })?.value)
+            }
+            // The host must still be one this server pairs with before its code goes back.
+            guard SessionStore.trustsWebHost(host) else { throw SessionStore.PasskeyTrustError.untrusted(host) }
+            let _: EmptyBody = try await send(scope) {
+                try await env.api.post("auth/reauth/sso/finish", body: ["code": code, "binding": begun.binding])
+            }
+            try await finish(attempt)
+        } catch GoogleSignInFlow.Failure.cancelled {
+            // Closing the browser sheet is not an error worth surfacing.
+        } catch {
+            show(error, attempt)
+        }
+    }
+
+    /// Hands control back only for the newest attempt, still under the scope it began in.
+    private func finish(_ attempt: Int) async throws {
+        try await bound(attempt)
+        closed = true
         dismiss()
         onConfirmed()
     }
 
-    private func show(_ error: Error) {
+    /// The scope still on screen and this attempt still the newest, or why not.
+    @discardableResult
+    private func bound(_ attempt: Int) async throws -> Scope {
+        guard let scope, attempt == generation, !closed, !Task.isCancelled else { throw CancellationError() }
+        guard await isCurrent(scope) else {
+            throw scope.tag.origin == APIClient.originKey()
+                ? (env.session.workspaceOwner == scope.owner ? RequestScopeError.signedOut : RequestScopeError.workspaceChanged)
+                : RequestScopeError.serverChanged
+        }
+        guard attempt == generation, !closed else { throw CancellationError() }
+        return scope
+    }
+
+    private func isCurrent(_ scope: Scope) async -> Bool {
+        guard scope.tag.origin == APIClient.originKey(), env.session.workspaceOwner == scope.owner else { return false }
+        guard await env.api.identity == scope.tag.identity else { return false }
+        return await env.api.hasToken
+    }
+
+    /// One request fenced to the scope's server, sign-in and workspace.
+    private func send<T: Sendable>(_ scope: Scope, _ request: () async throws -> T) async throws -> T {
+        try await env.session.onServer(scope.tag) {
+            try await WorkspaceContext.$identity.withValue(scope.tag.identity) {
+                try await WorkspaceContext.$owner.withValue(scope.owner) { try await request() }
+            }
+        }
+    }
+
+    private func show(_ error: Error, _ attempt: Int) {
+        // A superseded or closed attempt, or a closed system sheet, says nothing.
+        guard attempt == generation, !closed, !(error is CancellationError) else { return }
         withAnimation(.easeOut(duration: 0.2)) {
             errorMessage = (error as? APIError)?.errorDescription ?? error.localizedDescription
         }
@@ -311,70 +514,31 @@ struct ReauthSheet: View {
 /// Native Sign in with Apple run for its ID token alone, with a nonce the
 /// server minted, so the token proves a fresh sign-in to this session.
 @MainActor
-final class AppleIDReauthFlow: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+final class AppleIDReauthFlow {
     enum Failure: Error {
         case cancelled
         case malformedResponse
     }
 
-    private var controller: ASAuthorizationController?
-    private var presentationWindow: UIWindow?
-    private var continuation: CheckedContinuation<String, Error>?
+    /// One Apple sheet at a time; a second request while it is open is refused.
+    private let sheet = SystemAuthorization()
 
     func identityToken(nonce: String) async throws -> String {
-        guard let window = Self.keyWindow else { throw Failure.malformedResponse }
-        presentationWindow = window
-        defer { presentationWindow = nil }
         let request = ASAuthorizationAppleIDProvider().createRequest()
         // Passed verbatim: the server compares the token's nonce claim to the raw string.
         request.nonce = nonce
-        let controller = ASAuthorizationController(authorizationRequests: [request])
-        controller.delegate = self
-        controller.presentationContextProvider = self
-        self.controller = controller
-        return try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            controller.performRequests()
+        let authorization: ASAuthorization
+        do {
+            authorization = try await sheet.perform([request])
+        } catch is CancellationError {
+            throw Failure.cancelled
+        } catch let error as ASAuthorizationError where error.code == .canceled {
+            throw Failure.cancelled
         }
-    }
-
-    private func resume(_ result: Result<String, Error>) {
-        controller = nil
-        continuation?.resume(with: result)
-        continuation = nil
-    }
-
-    nonisolated func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
-        let token = (authorization.credential as? ASAuthorizationAppleIDCredential)?
+        guard let token = (authorization.credential as? ASAuthorizationAppleIDCredential)?
             .identityToken
-            .flatMap { String(data: $0, encoding: .utf8) }
-        MainActor.assumeIsolated {
-            if let token {
-                resume(.success(token))
-            } else {
-                resume(.failure(Failure.malformedResponse))
-            }
-        }
-    }
-
-    nonisolated func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-        let cancelled = (error as? ASAuthorizationError)?.code == .canceled
-        MainActor.assumeIsolated {
-            resume(.failure(cancelled ? Failure.cancelled : error))
-        }
-    }
-
-    nonisolated func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
-        MainActor.assumeIsolated {
-            // identityToken guards that a window exists before the request starts.
-            presentationWindow ?? Self.keyWindow!
-        }
-    }
-
-    private static var keyWindow: UIWindow? {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-        return windows.first(where: \.isKeyWindow) ?? windows.first
+            .flatMap({ String(data: $0, encoding: .utf8) })
+        else { throw Failure.malformedResponse }
+        return token
     }
 }

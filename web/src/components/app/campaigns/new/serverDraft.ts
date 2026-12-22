@@ -4,6 +4,7 @@
 // campaign's own tabs is left exactly as it is.
 
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
+import { allocationSaved, senderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import type Sequence from "@/lib/api/models/app/campaigns/sequences/Sequence";
 import getCampaign from "@/lib/api/client/app/campaigns/getCampaign";
 import createCampaign from "@/lib/api/client/app/campaigns/createCampaign";
@@ -113,6 +114,7 @@ export async function loadServerDraft(id: string): Promise<LoadedDraft> {
         scheduledAt: start && start.getTime() > Date.now() ? localInput(start) : "",
         emailTagIds: campaign.email_tags ?? [],
         dailyLimit: campaign.daily_limit || base.dailyLimit,
+        allocation: senderAllocation(campaign),
         rampUp: {
             warmup_graduation: campaign.warmup_graduation !== false,
             ramp_enabled: campaign.ramp_enabled,
@@ -147,6 +149,9 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
 
 // A previous backend can ignore new fields. Never launch when requested limits went missing.
 function confirmLimits(draft: Draft, saved: Campaign) {
+    if (!allocationSaved(draft.allocation, saved)) {
+        throw new Error("The server did not save this campaign’s priority or sender allocation. Try saving again before launching.");
+    }
     if ((saved.max_per_company ?? 0) !== draft.maxPerCompany || (saved.exclude_contacted ?? false) !== draft.excludeContacted) {
         throw new Error("The server did not store the outreach limits. Try saving again before launching.");
     }
@@ -180,6 +185,7 @@ export async function saveServerDraft(
         utm_tracking: d.utmTracking,
         unsubscribe_header: d.unsubHeader,
         daily_limit: d.dailyLimit,
+        ...d.allocation,
         ...rampUpPayload(d.rampUp),
         timezone: d.timezone,
         timezone_mode: d.recipientTime ? "recipient" : "campaign",

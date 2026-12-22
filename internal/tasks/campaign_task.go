@@ -894,7 +894,20 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		s.retryCampaignTickLater(ctx, taskRecord)
 		return errx.InternalError()
 	}
-	reserved, rerr := s.campaignProgressRepo.ReserveSend(ctx, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, nextPair.IsNewLead, rendered.Arm, sendTracking)
+	reserved, rerr := s.campaignProgressRepo.ReserveSend(ctx, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, nextPair.IsNewLead, rendered.Arm, sendTracking, nextPair.Allowance)
+	if errors.Is(rerr, repository.ErrSenderShareClaimed) {
+		// Either failure must reach keepChainAfterFailure on a fresh context.
+		if err := s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "completed"); err != nil {
+			errs.CaptureException(err)
+			return errx.InternalError()
+		}
+		if err := s.createCampaignTask(ctx, campaign.ID, accountID, scheduler.ClaimRetrySlot()); err != nil {
+			errs.CaptureException(err)
+			return errx.InternalError()
+		}
+		executionStatus = "completed"
+		return nil
+	}
 	if rerr != nil {
 		// The attempt could not be made durable, so it must not be made at all.
 		// Retry the whole task rather than sending something nothing remembers.

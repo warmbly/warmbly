@@ -1,5 +1,4 @@
-// The two things bought outside the plan: domains and mailboxes from the
-// in-app store, and social accounts. Stated once so the feature pages, the
+// Prices for domains, mailboxes and social accounts. Stated once so the feature pages, the
 // pricing page and the agent-facing text files cannot disagree. Every line
 // follows docs/content/docs/guides/buy-mailboxes.mdx and social.mdx.
 
@@ -24,8 +23,6 @@ export const DOMAIN_EXTENSIONS = ['.com', '.co', '.io', '.net', '.org', '.ai'];
 
 /** USD per connected social account per month, by plan. */
 export const socialPrice = { standard: 49, agency: 32, agencyPro: 19 };
-/** "$19 to $49". */
-export const socialPriceRange = `${money(socialPrice.agencyPro)} to ${money(socialPrice.standard)}`;
 
 export const socialChannels = [
   { id: 'linkedin', name: 'LinkedIn' },
@@ -37,6 +34,9 @@ export const socialChannels = [
 export type SocialChannelId = (typeof socialChannels)[number]['id'];
 
 const channelNames = socialChannels.map((c) => c.name);
+export const businessSocial = `Business includes one free social account on ${channelNames.slice(0, -1).join(', ')} or ${channelNames.at(-1)}.`;
+export const socialPricing = `${businessSocial} Additional accounts cost ${money(socialPrice.standard)} a month each. The monthly rate per account is ${money(socialPrice.standard)} on Starter and Grow, ${money(socialPrice.agency)} on Agency and ${money(socialPrice.agencyPro)} on Agency Pro.`;
+
 /** A plan-card line about social accounts, at the plan's price. */
 export const socialLine = (n: number) => `LinkedIn and social steps, ${money(n)} an account a month`;
 /** A plan-card or comparison line about social accounts, which carries the five channel logos. */
@@ -108,7 +108,7 @@ export const mailboxesFaq: [string, string][] = [
 // ---------------------------------------------------------------------------
 
 export const socialSummary =
-  `Connect ${channelList} accounts to Warmbly, add social steps to the same campaigns as your email, search LinkedIn for people to reach, and read and answer social messages in the unified inbox. Each connected account is $${socialPrice.standard} a month, $${socialPrice.agency} on Agency and $${socialPrice.agencyPro} on Agency Pro.`;
+  `Add social steps to your email campaigns, search LinkedIn for leads and answer messages in the unified inbox. ${businessSocial}`;
 
 /** The actions a campaign step can run, on the channels that offer each one. */
 export const socialActions: [string, string][] = [
@@ -137,7 +137,7 @@ export const consentBases: [string, string][] = [
 
 export const socialFacts: [string, string][] = [
   ['Channels', `${channelList}.`],
-  ['Price', `$${socialPrice.standard} per connected account per month on any channel, $${socialPrice.agency} on Agency and $${socialPrice.agencyPro} on Agency Pro. LinkedIn lead search is included with every LinkedIn account.`],
+  ['Price', `${socialPricing} Every LinkedIn account includes lead search.`],
   ['Campaign steps', `${socialActions.map(([a]) => a.toLowerCase()).join(', ')}, on the channels that offer each one.`],
   ['Lead search', 'LinkedIn only: classic people search, Sales Navigator leads and accounts, and Recruiter, with the filters each one offers.'],
   ['Replies', 'Social messages land in the unified inbox under Social. A reply on any channel counts as the contact’s reply and stops their sequence on every channel when Stop on reply is on.'],
@@ -147,7 +147,7 @@ export const socialFacts: [string, string][] = [
 
 export const socialFaq: [string, string][] = [
   ['Can I run LinkedIn outreach and cold email in the same campaign?', `Yes. A Warmbly campaign can run social steps next to its emails: connection requests, messages, InMail, voice notes, profile visits, follows, likes, comments and endorsements, on ${channelList}. It can branch on whether a contact replied on social, accepted a LinkedIn invite, still has an invite pending or has an Open Profile.`],
-  ['What does LinkedIn and social outreach cost?', `Each connected account is $${socialPrice.standard} a month, whatever the channel, $${socialPrice.agency} on the Agency plan and $${socialPrice.agencyPro} on Agency Pro. LinkedIn lead search is included with every LinkedIn account, and the AI search builder is charged to your AI balance. Connecting an account needs a Warmbly plan.`],
+  ['What does LinkedIn and social outreach cost?', `${socialPricing} LinkedIn lead search is included with every LinkedIn account. The AI search builder uses your AI balance.`],
   ['Which channels are supported?', `${channelList}. Each step runs from an account on its own channel, and each contact stays on one account per channel.`],
   ['Does a LinkedIn reply stop the email sequence?', 'Yes. A reply on any channel from a contact in a campaign counts as their reply. It is classified like an email reply, stops their sequence on every channel when Stop on reply is on, runs reply branches, and sends the same notification and campaign.reply_received webhook, with the channel it came on.'],
   ['Can I find leads on LinkedIn from Warmbly?', 'Yes. In the lead finder, choose LinkedIn as the source and search classic people search, Sales Navigator leads and accounts, or Recruiter. Paste a LinkedIn or Sales Navigator search address to start from its filters, or describe who you want and the AI search builder turns it into filters you can review. LinkedIn search gives no email address, so turn on Find work emails to look one up, and only an address that verifies is charged.'],
@@ -162,5 +162,5 @@ export const socialFaq: [string, string][] = [
 /** The add-on lines the pricing page and its markdown twin list. */
 export const addonLines: string[] = [
   `Mailboxes bought in the app: Google Workspace or Microsoft 365, ${mailboxPriceLadder}; domains at cost.`,
-  `Social accounts (${channelNames.join(', ')}): $${socialPrice.standard} an account a month, $${socialPrice.agency} on Agency and $${socialPrice.agencyPro} on Agency Pro.`,
+  socialPricing,
 ];

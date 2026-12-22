@@ -147,9 +147,11 @@ type CampaignLeadSupply struct {
 
 // CampaignMailboxPlan is one mailbox's day on this campaign.
 type CampaignMailboxPlan struct {
-	ID       uuid.UUID `json:"id"`
-	Email    string    `json:"email"`
-	Provider string    `json:"provider"`
+	// Pre-allocation demand lets a sibling recompute the split without walking the audience again.
+	Demand   *SenderDemand `json:"demand,omitempty"`
+	ID       uuid.UUID     `json:"id"`
+	Email    string        `json:"email"`
+	Provider string        `json:"provider"`
 	// ConfiguredCap is the mailbox's own daily cold cap.
 	ConfiguredCap int `json:"configured_cap"`
 	// CapToday is the cap this campaign gives it today, after the cap clamps.

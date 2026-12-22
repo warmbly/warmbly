@@ -1,10 +1,5 @@
 import SwiftUI
 
-/// Campaign settings, editable on mobile: name/description, delivery toggles,
-/// and the single-value tuning knobs (sender strategy, rotation, ESP matching,
-/// ramp-up, lead flow) as menus/steppers that PATCH inline. Genuinely
-/// web-shaped things (CC/BCC lists, tracking-domain DNS) stay read-only with a
-/// handoff. Delete lives here too.
 struct CampaignSettingsPage: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
@@ -19,7 +14,8 @@ struct CampaignSettingsPage: View {
     @State private var deleteError: String?
 
     private var campaign: Campaign { store.campaign }
-    private var canManage: Bool { env.session.can(.manageCampaigns) }
+    private var access: CampaignAccess { CampaignAccess(session: env.session) }
+    private var canManage: Bool { access.editCampaign }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var nameDirty: Bool {
@@ -34,8 +30,13 @@ struct CampaignSettingsPage: View {
             strategySection
             rampSection
             leadFlowSection
-            handoffSection
-            if canManage {
+            if access.editPreferences {
+                Section {
+                    NavigationLink("CC, BCC, tracking and lead order") { CampaignPreferences(detail: store) }
+                    NavigationLink("Verify domain and manage attachments") { CampaignToolsView(detail: store) }
+                }
+            }
+            if access.delete {
                 dangerSection
             }
         }
@@ -144,6 +145,8 @@ struct CampaignSettingsPage: View {
             ) { value in
                 await store.update(env.api, body: CampaignUpdateBody(senderStrategy: value)) { $0.senderStrategy = value }
             }
+            // Senders are set by the workspace administrators for a restricted member.
+            .disabled(access.restricted)
             menuRow(
                 "Rotation", icon: "arrow.triangle.2.circlepath", tone: .indigo,
                 current: campaign.rotationMode ?? "weighted",
@@ -210,54 +213,17 @@ struct CampaignSettingsPage: View {
             stepperRow(
                 "New leads per day", subtitle: (campaign.maxNewLeadsPerDay ?? 0) == 0 ? "Unlimited" : nil,
                 icon: "person.badge.plus", tone: .sky,
-                value: campaign.maxNewLeadsPerDay ?? 0, range: 0...1000, step: 5, zeroLabel: "Off",
+                value: campaign.maxNewLeadsPerDay ?? 0, range: 0...10000, step: 5, zeroLabel: "Off",
                 body: { CampaignUpdateBody(maxNewLeadsPerDay: $0) }, mutate: { $0.maxNewLeadsPerDay = $1 }
             )
-            toggleRow(
-                "Prioritize new leads", subtitle: "Send to fresh leads before follow-ups", icon: "arrow.up.circle.fill", tone: .sky,
-                value: campaign.prioritizeNewLeads ?? false,
-                body: { CampaignUpdateBody(prioritizeNewLeads: $0) }, mutate: { $0.prioritizeNewLeads = $1 }
+            rowLabel(
+                "Follow-ups first", subtitle: "Due follow-ups go before new leads across campaigns sharing a mailbox.",
+                icon: "arrow.up.circle.fill", tone: .sky
             )
         } header: {
             Text("Lead flow")
         } footer: {
             Text("Cap how many brand-new leads enter the sequence each day. Off means no limit.")
-        }
-    }
-
-    // MARK: Web-only (read-only + handoff)
-
-    @ViewBuilder
-    private var handoffSection: some View {
-        let cc = campaign.cc ?? []
-        let bcc = campaign.bcc ?? []
-        let domain = campaign.trackingDomain ?? ""
-        if !cc.isEmpty || !bcc.isEmpty || !domain.isEmpty {
-            Section {
-                if !cc.isEmpty { readOnlyRow("CC", cc.joined(separator: ", ")) }
-                if !bcc.isEmpty { readOnlyRow("BCC", bcc.joined(separator: ", ")) }
-                if !domain.isEmpty {
-                    readOnlyRow(
-                        "Tracking domain",
-                        campaign.trackingDomainVerified == true ? domain : "\(domain) (unverified)"
-                    )
-                }
-            } header: {
-                Text("On the web")
-            } footer: {
-                Text("CC/BCC lists and tracking-domain DNS are managed in Warmbly on the web.")
-            }
-        }
-    }
-
-    private func readOnlyRow(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-            Spacer()
-            Text(value)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
         }
     }
 
@@ -275,7 +241,7 @@ struct CampaignSettingsPage: View {
                 }
             }
         } footer: {
-            Text("Only the campaign creator can delete a campaign.")
+            Text("Deleting removes the campaign for the whole workspace. Leads stay in your contacts.")
         }
     }
 

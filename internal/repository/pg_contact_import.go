@@ -43,11 +43,12 @@ type ContactImportRepository interface {
 	CountActive(ctx context.Context, orgID uuid.UUID) (int, error)
 	// Rows returns the stored rows in line order, only unsettled ones when pendingOnly.
 	Rows(ctx context.Context, id uuid.UUID, pendingOnly bool) ([]ContactImportFileRow, error)
-	// SaveDraft stores a draft's in-progress options. False when it is not a draft.
-	SaveDraft(ctx context.Context, orgID, id uuid.UUID, options []byte) (bool, error)
+	// SaveDraft stores a draft's options and returns it; nil when not a draft in the org or not at expected (when set).
+	SaveDraft(ctx context.Context, orgID, id uuid.UUID, options []byte, expected *time.Time) (*models.ContactImport, error)
 	// Queue moves a draft to queued with its final header choice and options.
-	// False when the import is not a draft any more.
-	Queue(ctx context.Context, orgID, id uuid.UUID, hasHeader bool, columns []string, options []byte) (bool, error)
+	// False when the import is not a draft any more; ErrContactImportDraftChanged
+	// when expected is set and the draft is at another revision.
+	Queue(ctx context.Context, orgID, id uuid.UUID, hasHeader bool, columns []string, options []byte, expected *time.Time) (bool, error)
 	// Cancel stops a draft, queued or running import. False when it had already finished.
 	Cancel(ctx context.Context, orgID, id uuid.UUID) (bool, error)
 	// Claim takes the oldest queued import, or a running one whose lease lapsed.
@@ -68,6 +69,9 @@ type ContactImportRepository interface {
 	GetMapping(ctx context.Context, orgID uuid.UUID, signature string) ([]models.ContactImportColumnMapping, bool, error)
 	SaveMapping(ctx context.Context, orgID uuid.UUID, signature string, mapping []models.ContactImportColumnMapping) error
 }
+
+// ErrContactImportDraftChanged is a guarded write that found the draft at another revision.
+var ErrContactImportDraftChanged = errors.New("contact import draft changed")
 
 type contactImportRepository struct {
 	DB *db.DB
@@ -259,18 +263,40 @@ func (r *contactImportRepository) Rows(ctx context.Context, id uuid.UUID, pendin
 	return out, rows.Err()
 }
 
-func (r *contactImportRepository) SaveDraft(ctx context.Context, orgID, id uuid.UUID, options []byte) (bool, error) {
-	query := `UPDATE contact_imports SET options = $3, updated_at = now()
-		WHERE organization_id = $1 AND id = $2 AND status = 'draft'`
-	tag, err := r.DB.Exec(ctx, query, orgID, id, options)
+func (r *contactImportRepository) SaveDraft(ctx context.Context, orgID, id uuid.UUID, options []byte, expected *time.Time) (*models.ContactImport, error) {
+	tx, err := r.DB.Begin(ctx)
+	if err != nil {
+		db.CaptureError(err, "", nil, "begin")
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	// Every save moves the revision forward, even two within one microsecond.
+	query := `UPDATE contact_imports SET options = $3, updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
+		WHERE organization_id = $1 AND id = $2 AND status = 'draft' AND ($4::timestamptz IS NULL OR updated_at = $4)`
+	tag, err := tx.Exec(ctx, query, orgID, id, options, expected)
 	if err != nil {
 		db.CaptureError(err, query, nil, "exec")
-		return false, err
+		return nil, err
 	}
-	return tag.RowsAffected() > 0, nil
+	if tag.RowsAffected() == 0 {
+		return nil, nil
+	}
+	// Read under the row lock, so the answer is this write and not a later one.
+	query = contactImportSelect + ` WHERE i.organization_id = $1 AND i.id = $2`
+	imp, err := scanContactImport(tx.QueryRow(ctx, query, orgID, id))
+	if err != nil {
+		db.CaptureError(err, query, nil, "queryrow")
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		db.CaptureError(err, "", nil, "commit")
+		return nil, err
+	}
+	return imp, nil
 }
 
-func (r *contactImportRepository) Queue(ctx context.Context, orgID, id uuid.UUID, hasHeader bool, columns []string, options []byte) (bool, error) {
+func (r *contactImportRepository) Queue(ctx context.Context, orgID, id uuid.UUID, hasHeader bool, columns []string, options []byte, expected *time.Time) (bool, error) {
 	cols, err := json.Marshal(columns)
 	if err != nil {
 		return false, err
@@ -283,8 +309,9 @@ func (r *contactImportRepository) Queue(ctx context.Context, orgID, id uuid.UUID
 	defer tx.Rollback(ctx)
 
 	var status string
-	query := `SELECT status FROM contact_imports WHERE organization_id = $1 AND id = $2 FOR UPDATE`
-	if err := tx.QueryRow(ctx, query, orgID, id).Scan(&status); err != nil {
+	var revision time.Time
+	query := `SELECT status, updated_at FROM contact_imports WHERE organization_id = $1 AND id = $2 FOR UPDATE`
+	if err := tx.QueryRow(ctx, query, orgID, id).Scan(&status, &revision); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
@@ -293,6 +320,9 @@ func (r *contactImportRepository) Queue(ctx context.Context, orgID, id uuid.UUID
 	}
 	if status != string(models.ContactImportDraft) {
 		return false, nil
+	}
+	if expected != nil && !revision.Equal(*expected) {
+		return false, ErrContactImportDraftChanged
 	}
 	// The header row is not data; what is left is exactly what runs.
 	if hasHeader {

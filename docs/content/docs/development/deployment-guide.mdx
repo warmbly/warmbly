@@ -693,7 +693,7 @@ AI_BASE_URL=             # required for custom (any OpenAI-compatible endpoint)
 | `anthropic` | api.anthropic.com | Anthropic connector |
 | `custom` | your `AI_BASE_URL` | vLLM, LocalAI, LM Studio |
 
-Each provider, including `anthropic`, accepts `AI_MODEL`. Set `AI_MODEL_TRIAL` or `AI_MODEL_PAID` to override it for one tier. The provider preset applies when both the tier override and `AI_MODEL` are empty. Web search for the assistant and the lead finder is `SEARCH_PROVIDER=serper`, `brave`, `tavily` or `jina` (plus `SEARCH_API_KEY`), `=keenable` (the key is optional), or `=searxng` or `=ddgs` (plus `SEARCH_API_URL`); list several, comma-separated, to fall back in order. `WEB_READER` adds reader services for sites that turn the lead finder away. See [configuration](./configuration.mdx#ai-and-search).
+Each provider, including `anthropic`, accepts `AI_MODEL`. Set `AI_MODEL_TRIAL` or `AI_MODEL_PAID` to override it for one tier. The provider preset applies when both the tier override and `AI_MODEL` are empty. Web search for the assistant and the lead finder is `SEARCH_PROVIDER=serper`, `brave`, `tavily`, `jina` or `firecrawl` (plus `SEARCH_API_KEY`), `=keenable` (the key is optional), or `=searxng` or `=ddgs` (plus `SEARCH_API_URL`); list several, comma-separated, to fall back in order. `WEB_READER` adds reader services for sites that turn the lead finder away. See [configuration](./configuration.mdx#ai-and-search).
 
 ## Workers
 
@@ -733,7 +733,9 @@ The join script handles this for you: it records the node id the control plane a
 
 ### Adding a machine
 
-Every Warmbly process that runs on a machine you own is a node. Adding one is two commands: issue a join token, then run one command on the machine.
+Every Warmbly process that runs on a machine you own is a node. Issue a join token, then run one command on the machine.
+
+Administrators with **Manage workers** can also open **Fleet > Add worker** and choose a role. Copy and run the shell command first, then use **Copy** beside **Join token** and paste it at the hidden prompt. Save the token before leaving the page if you plan to use it again.
 
 ```bash
 # On the instance
@@ -742,14 +744,41 @@ warmblyctl fleet join-token
 # On the new machine (needs Docker, systemd and root)
 curl -fsSL https://api.example.com/join.sh | sh -s -- \
   --url https://api.example.com \
-  --token <join-token> \
   --role worker \
   --region eu-central
 ```
 
+The script asks for the token on the terminal and does not show what you type, so the token stays out of shell history and the process list. It works through the `curl | sh` pipe, and through `curl | sudo sh`.
+
 `--role` is `worker` (sends and syncs mail) or `consumer` (processes events). `--region` is optional and only affects worker placement: a mailbox scores better on a worker near where its provider expects sign-ins.
 
 Nothing connects back to the machine, before or after. It needs no inbound port, no SSH key and no cloud account; the only credential involved is the join token, which the machine uses once and never stores. A token joins any number of machines for seven days by default (`--ttl` sets up to 30 days); after that, or once you issue another, it joins nothing. Re-running the same command on the same machine re-joins it under the same identity, keeping its history and its mailboxes.
+
+#### Joining without a terminal
+
+Automation such as Ansible or cloud-init has no terminal to be asked on. Put the token in a file only its owner can access and name it with `--token-file`:
+
+```bash
+curl -fsSL https://api.example.com/join.sh | sh -s -- \
+  --url https://api.example.com \
+  --role worker \
+  --token-file /root/warmbly-join-token
+```
+
+The token is the file's first line. The script refuses a file that the group or other users can access (`chmod 600` fixes it) and does not delete it, so remove it once the machine has joined. Create it with your tool's own secret handling, for example an Ansible `copy` task with `mode: "0600"` and `no_log: true`.
+
+If the script is already on disk, `--token-file -` reads the token from stdin and no file is needed:
+
+```bash
+your-secret-tool read warmbly-join-token | sh ./join.sh \
+  --url https://api.example.com --role worker --token-file -
+```
+
+That form does not work with `curl | sh`, where stdin is the script itself. With no terminal and no token file, the script stops with an error and does not wait.
+
+`--token <join-token>` still works, so existing automation keeps running, but it prints a note: a token on the command line is visible to every user of the machine while the script runs, and is saved in shell history. Move to `--token-file` when you next touch it. A backend older than this option serves a `join.sh` that only knows `--token`.
+
+#### What the script does
 
 The script enrols the node, writes the config the control plane hands back to `/etc/warmbly/node.env`, installs a systemd service and an update timer, and starts it. Add `--dry-run` to see what it would write without changing anything.
 

@@ -7,6 +7,8 @@ A mailbox is a sender account you connect to Warmbly. Every warmup message and c
 
 ![The Accounts page: every connected mailbox with its status, cold sends today, warmup progress, inbox rate and health](/guides/accounts.webp)
 
+On iPhone or iPad, open **Workspace tools > Mailbox setup** to [connect one mailbox or set up an administrator grant](./mobile.mdx#connect-a-mailbox). In **Mailboxes**, choose a sender to [change its settings](./mobile.mdx#change-mailbox-settings) or press and hold a row to update several senders.
+
 ## Connect a mailbox
 
 <Steps>
@@ -197,6 +199,8 @@ The administrator does this in the Google Admin console:
 4. Under **Scope**, choose **All in** your organization **(all users)**, or the org units that hold the mailboxes you send from. Under **Access to Google Data**, choose **Trusted**, then **Finish**.
 
 Then connect each mailbox: choose **Add account > Google > Sign in with Google**, enter the mailbox's address, choose **Continue with Google** and approve the consent screen. When the Google window closes without connecting, the dialog shows the client ID again with what to ask the administrator. The same client ID is reported as `google_mailbox_client_id` by `GET /emails/grants/config`. On a self-hosted instance linked to Warmbly Cloud, the consent runs on Warmbly Cloud's own app, so the dialog shows no client ID.
+
+If the administrator removes that entry later, or the organization starts restricting apps, Google stops giving Warmbly access to mailboxes that are already connected. The mailbox stays connected but cannot sync or send, and its drawer shows **Workspace admin approval needed**. Have the administrator repeat the steps above. Warmbly keeps trying. A notice from mailbox sync clears after the next completed sync, and one from sending clears after the next successful send.
 
 This option appears when the instance has a Google mailbox client configured and `BOX_GOOGLE_OAUTH_CONNECT` is unset or true; an explicit `false` or an invalid value turns new connects off (see [configuration](../development/configuration.mdx)). An instance linked to Warmbly Cloud offers it either way, through Warmbly Cloud's app. If it is hidden, use an app password instead. Existing Google sign-in mailboxes keep working and can re-authorize even when new Google sign-in connects are disabled.
 
@@ -597,7 +601,7 @@ Tracking uses the same host as everything else, so a [custom tracking domain](#c
 
 New mailboxes should warm up before carrying campaign volume. Defaults are `10`/day starting volume, `+1`/day ramp, and a `40`/day ceiling (`25`/day for a free Gmail or Outlook.com account).
 
-Start, pause, resume, or stop from the mailbox's **Warmup** tab, or for several mailboxes at once from the Accounts selection bar. Pausing keeps your ramp progress and stops new warmup sending. Stopping also disables warmup receiving and engagement without deleting the mailbox or its history.
+Start, pause, resume, or stop from the mailbox's **Warmup** tab, or for several mailboxes at once from the Accounts selection bar. Pausing keeps your ramp progress and stops new warmup sending. Stopping also disables warmup receiving and engagement and lifts the [cold sending ceiling](./warmup.mdx#graduating-to-cold-sending), without deleting the mailbox, its ramp history or its safety holds. Starting again resumes the ramp.
 
 Stopping retires warmup requests that have not begun sending, including other mailboxes' requests to this recipient. Restarting does not reactivate those old requests. Directional participation switches retire requests only in the disabled direction. A send already underway or accepted by the provider cannot be recalled. Gmail can therefore send delayed-delivery notices for earlier messages after you stop warmup; a notice arriving later is not necessarily a new Warmbly send.
 
@@ -759,7 +763,7 @@ Repeated reports of the same error code count once toward the health score, at t
 
 While visible, the Accounts list and mailbox drawer refresh their health and error reports every minute as well as on relevant live events. Returning to a tab refreshes stale reports too. The list keeps cached row measurements during a refresh or after a failed read, marked **Last observed**, including cached **Error** and **Retrying** statuses. A recent issue is highlighted as **Last reported issue** for up to five minutes while recovery is unconfirmed; older cached reports remain marked **Last observed**. **Sent today** only shows campaign usage reported for the current UTC day. After the daily reset, an older count is withheld until today's usage arrives. These reads show the server's latest recovery evidence; they do not reconnect a mailbox or retry a send. A failed status refresh does not count as recovery.
 
-A later completed sync automatically clears earlier temporary sync errors. A provider-confirmed send clears earlier temporary sending errors, including provider throttling and quota warnings. Recovered reports no longer appear under **Needs attention** or reduce the health score. Older reports that do not identify which operation failed clear once both sending and sync have succeeded after the report; existing reports with that evidence are cleared on upgrade too. A newer failure remains visible, and simply waiting or completing a queued task does not count as recovery. Recoverable connection failures retry automatically while the mailbox is on; a connection warning alone is not a reason to reconnect. A temporary connection, server or throttling failure is not shown at all while the affected sync or sending has still succeeded within the last two hours, because the mailbox is working. It appears only when the failure lasts longer than that. Authentication, credential and policy errors retain their own instructions, and a switched-off mailbox must be switched back on before it can retry.
+A later completed sync automatically clears earlier temporary sync errors. A provider-confirmed send clears earlier temporary sending errors, including provider throttling and quota warnings. Recovered reports no longer appear under **Needs attention** or reduce the health score. Older reports that do not identify which operation failed clear once both sending and sync have succeeded after the report; existing reports with that evidence are cleared on upgrade too. A newer failure remains visible, and simply waiting or completing a queued task does not count as recovery. Recoverable connection failures retry automatically while the mailbox is on; a connection warning alone is not a reason to reconnect. A temporary connection, server or throttling failure is not shown at all while the affected sync or sending has still succeeded within the last two hours, because the mailbox is working. It appears only when the failure lasts longer than that. **Workspace admin approval needed** is the exception and appears right away, because it lasts until the administrator acts. Authentication, credential and policy errors retain their own instructions, and a switched-off mailbox must be switched back on before it can retry.
 
 ### When a provider pauses sending
 
@@ -802,6 +806,44 @@ Health is judged only on what happened while the mailbox was in the pool: signal
 <Callout type="info" title="Health protects the pool">
   These controls act earlier than the point where providers start penalizing senders. Low complaint rate and low spam placement matter more than maximum throughput.
 </Callout>
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+### Several mailboxes at once
+
+In **Mailboxes**, press and hold a row and select the others. The bar offers **Start** and **Pause** for warmup, and the menu holds **Resume warmup**, **Stop warmup**, **Switch on**, **Switch off**, **Edit settings**, **Add tags**, **Remove tags** and, for eligible bought mailboxes, **Set signature** and **Set profile photo**.
+
+- **Edit settings** changes only the fields you turn on, such as **Daily campaign cap** (0 to 5,000), **Minimum gap** in seconds (0 to 86,400), **Sending window**, **Timezone**, **Signature** or the warmup **Ramp** and **Reply rate**. Setting the ramp switches those mailboxes to Manual volume. See [warmup on iPhone and iPad](./warmup.mdx#on-iphone-and-ipad) for warmup choices.
+- Large selections go in batches of 500 and **Stop** ends the run after the current batch. Each mailbox gets its own result, and nothing that applied is undone.
+- **Try again** sends only mailboxes that were refused or not sent. **Ask again** repeats the same request for mailboxes whose answer was unclear, so a change that already applied is not applied twice. Mailboxes not confirmed stay selected when you close the results.
+
+A status filter checks up to 5,000 mailboxes at a time. **Continue checking** reads further, or search by address.
+
+### Sorting the list
+
+Tap **Sort** above the list to order mailboxes by **Mailbox**, **Status**, **Sent today**, **Warmup**, **Inbox** or **Health**, then pick a direction. **Restore default order** brings back the list's own order. Sent today, Inbox and Health need the View analytics permission and are not offered without it. The choice stays with this workspace while the screen is open and is not saved on the device. Sorting never changes which mailboxes are selected.
+
+A sort reads further pages on its own, up to 5,000 mailboxes, and orders them as they arrive. The note above the list says how many it has sorted so far, and **Continue checking** at the end of the list reads further. Each row shows the number it is sorted by, such as campaign sends against the daily cap, warmup sent against today's target, or the share of warmup mail that reached the inbox at Google, Microsoft and Yahoo over the last 7 days. A mailbox still collecting deliveries shows how many it has of the number needed.
+
+A mailbox with no current number shows a dash and sits at the end, and the note above the list counts them. That happens when its health did not load, when its count is from an earlier day or when Warmbly Cloud has not reported it. While health is missing for some mailboxes, filters and sorts leave out their older readings until **Retry** loads them.
+
+### Profile photos on bought mailboxes
+
+Choose **Profile photo** on a mailbox bought in the [store](./buy-mailboxes.mdx#profile-photos), or **Set profile photo** for a selection. Pick a photo from Photos or a PNG or JPEG file from Files, up to 20 MB, then drag, zoom or use the buttons to crop it. The photo is cropped on the device to a 512 px square JPEG of at most 2 MB, and nothing uploads until you confirm. It replaces each mailbox's current photo and can take a while to show at the provider. A workspace can upload up to 200 photos a day.
+
+After a bulk run, the results list **Photo sent**, **Kept their photo** and **Unconfirmed**. **Send again** repeats the same request for mailboxes that may already have it. When the app cannot tell and sending again cannot settle it, check those mailboxes at the provider before setting a photo again.
+
+### Moving off Google sign-in
+
+Open **Workspace tools > Mailbox setup > Move off Google sign-in**. Mailboxes with a domain grant can move onto it. For mailboxes an inbox vendor made, choose **Reconnect through a vendor**, then **Review and reconnect** to pick exactly which mailboxes the vendor signs in again as. The app sends up to 1,000 mailboxes per request. **Stop after this batch** holds the rest until you continue. When a batch's outcome is unclear, choose **Check what the server has**, or send the same batch again, which repeats the same request instead of starting it twice. When you continue, the app reads the list again and asks before leaving out mailboxes that are no longer listed.
+
+On a vendor's page, **Reconnect every Google mailbox from this vendor** asks the vendor to sign in as every Google mailbox it brought in, after you confirm. Use **Refresh status** to see where it stands before sending it again.
+
+If the server cannot hand a sign-in back to the app, the screen says so and **Check again** only checks whether the server supports it now. No sign-in or approval starts on its own.
 
 </Fold>
 

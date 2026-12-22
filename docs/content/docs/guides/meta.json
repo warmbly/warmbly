@@ -4,6 +4,7 @@
   "root": true,
   "pages": [
     "index",
+    "mobile",
     "---Sending---",
     "mailboxes",
     "mailbox-import",

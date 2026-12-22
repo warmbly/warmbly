@@ -56,14 +56,17 @@ func (s *uniboxService) forwardSource(ctx context.Context, orgID, id uuid.UUID) 
 	}
 
 	out := &models.ForwardedMessage{
-		EmailID:  msg.EmailID,
-		ThreadID: msg.ThreadID,
-		From:     msg.FromAddr,
-		To:       msg.ToAddr,
-		CC:       msg.CC,
-		BCC:      msg.BCC,
-		Subject:  msg.Subject,
-		Date:     msg.SentDate,
+		ID:        msg.ID,
+		Folder:    models.NormalizeFolder(msg.Folder, msg.Flags),
+		EmailID:   msg.EmailID,
+		ThreadID:  msg.ThreadID,
+		InReplyTo: msg.InReplyTo,
+		From:      msg.FromAddr,
+		To:        msg.ToAddr,
+		CC:        msg.CC,
+		BCC:       msg.BCC,
+		Subject:   msg.Subject,
+		Date:      msg.SentDate,
 	}
 	if out.Date.IsZero() {
 		out.Date = msg.InternalDate

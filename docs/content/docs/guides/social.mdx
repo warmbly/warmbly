@@ -19,7 +19,7 @@ Open **Settings > Social accounts** and select **Connect account**, then pick th
 
 <Step>
 
-Check the price and accept the charge. The first month is paid now, from the workspace balance first and your saved card for the rest. See [pricing](#pricing).
+Check the [price](#pricing). If Business covers this account, there is nothing to pay. For a paid account, accept the first month's charge. Warmbly uses the workspace balance first and charges your saved card for the rest.
 
 </Step>
 
@@ -58,6 +58,12 @@ The password, cookie, phone number or code you enter goes to GraphKit once, to s
 
 ### When a connection does not finish
 
+If starting a connection takes more than 15 seconds, select **Hide for now**. Stay on **Social accounts** and choose **Return to connection** to pick up the same sign-in.
+
+If you lose the response while starting a connection, before you enter sign-in details, **Check again** retries the same request. If Warmbly cannot confirm whether the connection started, check your accounts and billing before starting over.
+
+If you lose the response after submitting your sign-in details or a verification code, leave the window open and watch for the next step. Check **Settings > Social accounts** in another tab to see if the account connected. **Check again** only appears when starting a connection. If the window never updates, let the 20-minute session expire and check your accounts and billing before starting over.
+
 If the sign-in fails, you cancel it, or it expires, the first month it charged is refunded to the balance in full. Start a new connection to try again.
 
 ### Reconnecting
@@ -66,16 +72,22 @@ When a network signs an account out, its status turns to **Reconnect required**.
 
 ## Pricing
 
-Each connected social account is $49 a month, whatever the channel, $32 on the Agency plan and $19 on Agency Pro. A client workspace of an agency pays its agency's rate. LinkedIn lead search is included with every LinkedIn account; the AI search builder is charged to your [AI balance](./ai-credits.mdx).
+**Business includes one free social account per workspace.** Choose LinkedIn, Instagram, WhatsApp, Telegram or Facebook. Each additional account costs $49 a month.
 
-- Connecting an account needs a Warmbly plan, like [buying mailboxes](./buy-mailboxes.mdx). Without one, link your own GraphKit workspace instead (see [use your own GraphKit workspace](#use-your-own-graphkit-workspace)).
-- The first month is charged when you start the connection, the next ones together with your purchased mailboxes, in one charge on the same billing day. Your billing day is set by your first purchased mailbox or first social account. If a social account price is temporarily unavailable, Warmbly collects the mailbox bill on schedule and charges for the social account separately once it confirms the price.
-- Each month is charged at the price your plan has on that day, so a plan change moves the next month's price.
+If you already have accounts connected when you move to Business, Warmbly covers the one you connected first at its next renewal. Remove that account and the next oldest gets the benefit. Pausing an account keeps its place. You can see which account is included in **Settings > Social accounts**.
+
+On Starter and Grow, each account costs $49 a month. Agency pays $32 a month per account and Agency Pro pays $19. Client workspaces pay their agency's rate. Every LinkedIn account includes lead search. The AI search builder uses your [AI balance](./ai-credits.mdx).
+
+- On instances with billing enabled, connecting a managed account requires a paid Warmbly plan, like [buying mailboxes](./buy-mailboxes.mdx). You can also [link your own GraphKit workspace](#use-your-own-graphkit-workspace). Self-hosts with billing disabled do not require a paid plan.
+- For paid accounts, Warmbly charges the first month when you start the connection. Later months appear on the same bill as your purchased mailboxes. Your billing day is set by your first purchased mailbox or first social account. If a social account price is temporarily unavailable, Warmbly collects the mailbox bill on schedule and charges for the social account separately once it confirms the price.
+- Warmbly uses your plan on the billing date. If you leave Business, the account it covered renews at your new rate. A plan change does not refund a month already paid.
 - Removing an account stops its next charge. The month in progress is not refunded; a month already charged ahead of your billing day that has not started yet is refunded to the balance.
-- Connecting a removed account again starts a new month from the day it connects, charged like a new account. If its paid month has not run out yet, the new charge is refunded and the account runs to the end of that month.
-- Self-hosted instances set these prices in the admin panel; see [configuration](../development/configuration.mdx).
+- Connecting a removed account again uses the current price for a new account. If you already paid for the rest of that month, Warmbly refunds the new charge and keeps the original renewal date. A free month ends when you remove the account.
+- Self-hosted instances do not charge for accounts by default. Operators who enable billing can set prices in the [admin panel](../development/configuration.mdx).
 
 ### When a payment fails
+
+If an unpaid account becomes the one included with Business before removal starts, the account list and **Billing** tab show both the allowance and the overdue payment until the next billing check. Warmbly applies the allowance without charging your card and resumes the account if the missed payment paused it. Once removal starts, a plan change cannot stop it. Connect the account again after removal finishes.
 
 If a month cannot be collected, the people who manage billing are told how to fix it and Warmbly tries again every day. The account keeps working until the end of the month it paid for, then pauses. A payment within the following 7 days charges the month and resumes the account; after that the account is removed and has to be connected again. A paused account cannot be resumed by hand while its month is unpaid.
 
@@ -99,6 +111,26 @@ Good to know:
 Open an account to set a daily limit for each action its channel offers (invites, messages, InMail, voice notes, profile visits, follows, likes, comments, endorsements), its weekly invite limit on LinkedIn, the hours and days it works in its time zone, a warm-up that ramps a new account's limits over a few weeks, and how long unanswered LinkedIn invitations wait before they are withdrawn. A limit above what the network tolerates for the account is refused with the field named. The account also shows which actions it can run: one the network has switched off for the account is listed with the reason, and a step that needs it is refused.
 
 **Pause** stops an account's actions, **Resume** starts them again, and **Resync** reads its profile (and on LinkedIn its licences) again.
+
+### When LinkedIn invites pause
+
+GraphKit checks each sender once it has at least 30 successful invites sent between 72 hours and 30 days ago. It counts acceptances for those same invites across Warmbly and GraphKit. Newer invites have time to get a response before they count.
+
+If fewer than 15% were accepted, only new invitations pause. Messages and follow-ups to existing connections continue. Other channels keep running. The campaign’s account picker shows which senders have paused invites. A campaign can still use another eligible sender for new contacts. Contacts already assigned to a sender wait for that sender to resume invites.
+
+In **Settings > Social accounts**, select **Invites paused** to see the numbers at the time of the pause. For example, 4 of 30 is 13.3%, below 15%. Review your audience and invitation, then choose **Resume invites**. Only invites sent after you resume count toward the next check. Pausing and resuming the entire account leaves the invitation pause in place.
+
+## Sharing a sender across campaigns
+
+Open **Settings > Social accounts**, select the sender and choose **Capacity & queue**. Check how many invites and messages the account has used, what each campaign can expect today and which action is due next. Times use the sender’s timezone. You need **Manage mailboxes** and **View campaigns**.
+
+**Smart** shares each action’s daily limit equally across campaigns with eligible steps, including ones whose sending windows open later. Priority breaks ties. Choose **Weighted** to give a campaign a larger share. High, normal and low priorities have automatic weights of 20, 10 and 5. With two campaigns, custom weights of 70 and 30 split 20 available invites into 14 and 6 if both campaigns have enough eligible contacts. **Reserved** requests a minimum per action before sharing the rest. Due follow-up messages go ahead of new invites. Limits, schedule changes, replies and pacing can reduce the estimates.
+
+Before launching, compare the estimate for your saved campaign with the changes to the other campaigns on each sender. GraphKit counts actions already in its queue. Warmbly refreshes the counts of additional eligible steps for the next sending window, without sharing contact details in the forecast. Those counts expire after 30 minutes without a refresh. Campaigns outside your workspace appear as **Other campaigns**.
+
+While invitations are paused, Warmbly assigns no new invites to that sender. Queued and running actions keep their campaign’s priority, weight and reserved slots even if you remove the step or detach the sender from the campaign. Detaching a sender stops new assignments to it. Removing the account from Warmbly or unlinking its GraphKit workspace ends forecast updates for that account. Open forecasts refresh when you or a teammate resume invites. If updates overlap, estimates can briefly show the previous split until Warmbly recalculates it. GraphKit checks the pause before sending each invitation.
+
+A refresh can include 500 campaign and action combinations per sender and 10,000 across the workspace, up to 1 MiB. Warmbly saves space for the priority, weight and reserved slots of queued and running actions first. It then includes complete sender forecasts, starting with those that need the least additional space. If a forecast does not fit, you’ll see only the actions GraphKit already accepted for that sender. If the allocation settings alone exceed the limits, Warmbly skips the refresh. The previous estimates and settings expire after 30 minutes without a successful refresh. Sending limits still apply.
 
 ## Consent
 
@@ -135,6 +167,8 @@ If a step is interrupted, Warmbly checks whether GraphKit already received it be
 
 A voice note is either a recording you upload, up to the channel's longest voice note, or a written script read in the account's own voice. A written script needs every account the campaign uses on that channel to have a voice set up in GraphKit; otherwise only recordings are offered.
 
+[Marking an external reply](./campaigns.mdx#mark-a-lead-as-replied) with follow-ups stopped blocks new social steps in the campaigns you chose. Warmbly requests cancellation of queued steps. A provider may already have started the action. Undoing the reply does not recall a cancellation already sent to the provider.
+
 A queued step that has not run yet is cancelled when the contact replies (with **Stop on reply** on), unsubscribes, is suppressed or leaves the campaign, or when the campaign is paused or deleted; one that has not run within 3 days expires unsent. A step GraphKit passes over is written to the campaign's activity and the contact's **Social** tab with the reason: no post recent enough, not a connection yet, no skills to endorse, a person who cannot be reached, no consent basis, or a post already commented on.
 
 Social steps need every Warmbly backend on the release that added them or a later one. Rolling back past that release makes the older backends move contacts past social steps without running them.
@@ -164,6 +198,21 @@ Results already reached from LinkedIn show it: an invitation pending, connected,
 Messages your connected accounts send and receive appear in the [unibox](./unibox.mdx#social) under **Social**, on every channel, matched to the contact who has that handle, and update live. Filter them by channel, and reply from Warmbly to send a text message from that account. Message content is encrypted at rest with your workspace's key.
 
 A reply on any channel from a contact in a campaign counts as their reply: it is classified like an email reply, stops their sequence on every channel when **Stop on reply** is on, runs reply branches, and sends the same reply notification and `campaign.reply_received` webhook, with `channel` set to the channel it came on.
+
+## On iPhone and iPad
+
+In the [iOS app](./mobile.mdx), open a social account to see today's and this week's use against its limits, which actions it can run, and its health. **Pause**, **Resume**, **Resume invites** and **Reconnect** appear when they apply.
+
+**Account settings** sets daily and weekly limits up to the most the account reports, the working days and hours in the account's time zone, and when unanswered LinkedIn invites are withdrawn. Warmup only changes when you edit it. Saving a warmup starts its ramp again from today, and turning it off applies the full limits right away. Social seats and their charges are read-only in the app.
+
+### LinkedIn search on the app
+
+Under **Search with**, choose **Any eligible account** or one account with the licence the search needs. Each search and each extra page counts toward that account's daily allowance, and nothing searches until you ask. The device remembers your account, filters and view per server, member and workspace, but not your search terms or results. **Reset remembered choices** clears them.
+
+- Switch to **By company** to group people, then choose **Find people at** a company. That needs an account with Sales Navigator leads search, and companies themselves are never imported.
+- **Select the first** picks up to 500 people within the remaining allowance. Rows your view filters hide don't count, so it may stop short.
+- **Import people from this search** takes the first 1 to 500 people. With view filters on, select the people instead, so hidden rows are never included. People already in your contacts are skipped, and a person LinkedIn gave no ID for can't be imported.
+- **Find missing emails** runs in the background and can use credits.
 
 ## Who can do what
 

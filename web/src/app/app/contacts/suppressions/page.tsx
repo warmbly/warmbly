@@ -105,7 +105,7 @@ function SuppressionRow({ entry }: { entry: Suppression }) {
     function askRemove() {
         const text = recipientTriggered(entry)
             ? `${entry.email} ${SOURCE_LABEL[entry.source]?.toLowerCase() ?? "was suppressed"} on their own. Removing the entry lets campaigns email them again, and that is recorded in the audit log. Continue?`
-            : `Remove ${entry.email} from the suppression list? Campaigns can email ${isDomain ? "addresses at this domain" : "this address"} again.`;
+            : `Remove ${entry.email} from the suppression list? Other blocks and contact opt-outs still apply.`;
         confirm.show(text, async () => {
             try {
                 await remove.mutateAsync(entry.id);

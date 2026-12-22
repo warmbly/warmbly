@@ -13,7 +13,7 @@ import (
 )
 
 // The social sandbox, every channel: a password or cookie sign-in's username decides the outcome (2fa, sms, otp, approve,
-// choose, phone, captcha, contract, wrong, restricted, salesnav, recruiter, voice); a QR sign-in is scanned on the third
+// choose, phone, captcha, contract, wrong, restricted, invitespaused, salesnav, recruiter, voice); a QR sign-in is scanned on the third
 // poll (WhatsApp then loads, Telegram asks for the cloud password unless it was sent), a pairing code is entered after
 // five seconds (a number ending 000 is refused), and Facebook ends with encrypted_history. Invitations to ids containing
 // accept or reply are accepted; recipients containing reply, or a phone or numeric id ending 99, answer.
@@ -866,6 +866,9 @@ func (f *Fake) connectAccountLocked(external, channel, reconnect, user string, r
 		licences := fakeLicences(user, recruiter)
 		a.a.Licences, a.a.InmailCredits = licences, &InmailCredits{Classic: fakeInt(0)}
 		a.a.PendingInvites, a.a.WithdrawInvitesAfterDays = fakeInt(0), fakeInt(21)
+		if strings.Contains(user, "invitespaused") {
+			a.a.InvitePause = ptr("New invites paused. 4/30 invites aged 3–30 days were accepted (13.3%, below the 15% threshold).")
+		}
 		if slices.Contains(licences, LicenceSalesNavigator) {
 			a.a.InmailCredits.SalesNavigator = fakeInt(50)
 		} else {
@@ -1129,6 +1132,18 @@ func (f *Fake) ResumeSocialAccount(_ context.Context, externalID, id, key string
 		if a.a.Status == SocialPaused {
 			a.a.Status = SocialActive
 		}
+		return nil
+	})
+}
+
+func (f *Fake) ResumeSocialInvites(_ context.Context, externalID, id, key string) (*SocialAccount, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.accountVerbLocked(externalID, id, "resume-invites", key, func(a *fakeSocialAccount) error {
+		if a.a.Status != SocialActive || a.a.InvitePause == nil {
+			return fakeErr(http.StatusConflict, CodeStateConflict, "only an active account with paused invites can resume invites")
+		}
+		a.a.InvitePause = nil
 		return nil
 	})
 }

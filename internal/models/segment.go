@@ -295,10 +295,14 @@ const CampaignSegmentsMax = 20
 // (an Apollo or Salesforce import, a form) pins what it brings in into.
 const ImportSourceSegmentsMax = 20
 
-// CampaignSegmentsWrite replaces a campaign's linked segments.
+// CampaignSegmentsWrite replaces a campaign's links; InitialSegmentIDs alone links only a draft with none.
 type CampaignSegmentsWrite struct {
-	SegmentIDs []string `json:"segment_ids"`
+	SegmentIDs        []string `json:"segment_ids"`
+	InitialSegmentIDs []string `json:"initial_segment_ids,omitempty"`
 }
+
+// ErrCampaignSegmentsNotInitial refuses an initial link unless the campaign is a draft with no links.
+const ErrCampaignSegmentsNotInitial = "campaign_segments_not_initial"
 
 // CampaignAudienceChange is what replacing a campaign's linked segments did to
 // the leads that were already there. Detaching a link withdraws the audience

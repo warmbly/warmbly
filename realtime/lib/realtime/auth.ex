@@ -410,8 +410,9 @@ defmodule Realtime.Auth do
   The workspace an API key or OAuth token belongs to, and the member
   permissions its scopes reach. Team, billing and settings events need a
   scope no credential has, so they never reach a credential socket.
+  `mailboxes` is nil for every mailbox, or the key's own mailbox list.
   """
-  def credential_grant(%{organization_id: org_id, scopes: scopes}) do
+  def credential_grant(%{organization_id: org_id, scopes: scopes} = grant) do
     scopes = if is_integer(scopes), do: scopes, else: 0
 
     mask =
@@ -421,25 +422,48 @@ defmodule Realtime.Auth do
           else: acc
       end)
 
-    %{organization_id: org_id, permissions: mask}
+    %{
+      organization_id: org_id,
+      permissions: mask,
+      mailboxes: mailbox_list(grant[:mailboxes]),
+      key_id: grant[:key_id]
+    }
   end
+
+  # As on the REST API, a key with no list reaches every mailbox.
+  defp mailbox_list([_ | _] = ids), do: MapSet.new(ids, &String.downcase/1)
+  defp mailbox_list(_), do: nil
+
+  # An API key's grant is re-read, so edits to it reach an open socket.
+  defp live_credential(%{key_id: key_id}) when is_binary(key_id) do
+    with {:ok, grant} <- ApiKey.live_grant(key_id), do: {:ok, credential_grant(grant)}
+  end
+
+  defp live_credential(credential), do: {:ok, credential}
 
   @doc """
   Narrow a membership lookup to what the socket's credential reaches. A
   ticket socket (no credential) keeps the member's own permissions; an API
   key or OAuth token reaches only its own workspace, and there only the
-  member permissions its scopes grant.
+  member permissions its scopes grant. A key held to some mailboxes leaves
+  `mailboxes` on the member: the listed ones the member reaches too, which may
+  be none.
   """
   def confine(result, nil), do: result
 
-  def confine({:ok, %{organization_id: member_org} = member}, %{
-        organization_id: credential_org,
-        permissions: mask
-      })
+  def confine(
+        {:ok, %{organization_id: member_org} = member},
+        %{
+          organization_id: credential_org,
+          permissions: mask
+        } = credential
+      )
       when not is_nil(member_org) and not is_nil(credential_org) do
     with {:ok, id} <- dump_uuid(credential_org),
          {:ok, ^id} <- dump_uuid(member_org) do
-      {:ok, %{member | permissions: Bitwise.band(member.permissions || 0, mask)}}
+      {:ok,
+       %{member | permissions: Bitwise.band(member.permissions || 0, mask)}
+       |> confine_mailboxes(credential[:mailboxes])}
     else
       _ -> {:error, :not_a_member}
     end
@@ -448,16 +472,35 @@ defmodule Realtime.Auth do
   def confine({:ok, _member}, _credential), do: {:error, :not_a_member}
   def confine(error, _credential), do: error
 
+  defp confine_mailboxes(member, nil), do: member
+
+  defp confine_mailboxes(%{scope: %{mailboxes: granted} = scope} = member, listed) do
+    both = MapSet.intersection(granted, listed)
+    member |> Map.put(:scope, %{scope | mailboxes: both}) |> Map.put(:mailboxes, both)
+  end
+
+  defp confine_mailboxes(member, listed), do: Map.put(member, :mailboxes, listed)
+
+  @doc "Whether the socket's credential reaches a mailbox; no list reaches every one."
+  def mailbox_allowed?(%{mailboxes: %MapSet{} = allowed}, id),
+    do: is_binary(id) and MapSet.member?(allowed, String.downcase(id))
+
+  def mailbox_allowed?(_member, _id), do: true
+
   @doc """
   Narrow a membership lookup to what the socket reaches: its credential's
   workspace and scopes, and for a session signed in on an agency portal, only
   that agency's client workspaces.
   """
-  def confine_socket(result, assigns) do
-    result
-    |> confine(assigns[:credential])
-    |> confine_portal(assigns[:portal_agency_id])
+  def confine_socket({:ok, _member} = result, assigns) do
+    with {:ok, credential} <- live_credential(assigns[:credential]) do
+      result
+      |> confine(credential)
+      |> confine_portal(assigns[:portal_agency_id])
+    end
   end
+
+  def confine_socket(error, _assigns), do: error
 
   @doc """
   A portal session reaches a workspace only while it is a client of the

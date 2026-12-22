@@ -637,16 +637,20 @@ func (s *emailService) buildAddWorkerEmailSnapshot(ctx context.Context, acc *mod
 	return out, nil
 }
 
-// sealForWorker seals the payload's credentials under the organization key once every worker can open them.
+// sealForWorker seals the payload's credentials once every worker can open them. A key it cannot reach fails the publish; the reconciler retries.
 func (s *emailService) sealForWorker(ctx context.Context, out *models.AddWorkerEmail) error {
-	if !s.mailCreds.SealsForOrganizations() || out.OrganizationID == nil || *out.OrganizationID == uuid.Nil {
+	hasOrg := out.OrganizationID != nil && *out.OrganizationID != uuid.Nil
+	if s.mailDelivery != mailcred.DeliverySealed && (!hasOrg || !s.mailCreds.SealsForOrganizations()) {
 		return nil
 	}
-	c, err := s.mailCreds.Cipher(ctx, *out.OrganizationID)
-	if err != nil {
-		return fmt.Errorf("organization key for worker payload: %w", err)
+	if s.mailCreds == nil {
+		return mailcred.ErrNoKey
 	}
-	return mailcred.SealAddEmail(ctx, c, out)
+	key, err := mailcred.NewDeliveryKey(ctx, s.mailCreds.Orgs, out.OrganizationID, out.ID)
+	if err != nil {
+		return fmt.Errorf("delivery key for worker payload: %w", err)
+	}
+	return key.SealAddEmail(ctx, out)
 }
 
 func (s *emailService) workerHistoryID(ctx context.Context, userID uuid.UUID, acc *models.Email, preload *addWorkerEmailPreload) uint64 {

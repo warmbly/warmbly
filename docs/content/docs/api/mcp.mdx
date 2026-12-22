@@ -198,6 +198,10 @@ The next two tools check the workspace's optimization permission. Both default t
 
 Both apps check permissions on each call. A connected tool cannot call back through the same bridge. Provider sign-in, paid seats and account limits still apply. Inspect errors and verify the outcome before reporting success. If a change times out, check current state before retrying.
 
+### Social sender capacity
+
+Use `get_social_sender_capacity` with a Warmbly social `account_id` to see current usage, competing campaigns and upcoming actions. Use `preview_social_sender_allocation` with the same `account_id` and a saved `campaign_id` to see how launching would change today's estimates. Both tools require `READ_SOCIAL` and `READ_CAMPAIGNS`. The member needs **Manage mailboxes** and **View campaigns**.
+
 ### GraphKit mailboxes
 
 Ask your agent to link a workspace and import the addresses you need. Authorized mailbox actions run directly. The agent should ask in chat if the intended workspace, addresses or operation are unclear. Only request a disconnect to remove a mailbox from Warmbly. Its GraphKit subscription stays active. The same connection skips that mailbox on future automatic imports. You can explicitly import it again.

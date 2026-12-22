@@ -7,6 +7,14 @@ Analytics turns every send, open, click, reply, bounce and complaint into rates 
 
 ![The workspace dashboard: sends, opens, replies and bounces over time, top campaigns and account health](/guides/analytics.webp)
 
+On [iPhone and iPad](./mobile.mdx), open **Workspace tools > Analytics** to compare campaigns, inspect a trend or review direct mail and warmup placement. Members with access to selected campaigns can see comparisons and trends for those campaigns.
+
+In warmup placement, **Spam rescues** shows how many requests the receiving mailbox confirmed. A rescue counts as confirmed if the mailbox moved the message out of spam or found it was already out. The campaign report calls this count **Confirmed rescues**. A failed request can mean the mailbox could not verify the folder or message, or the provider refused the move.
+
+In the app's Analytics overview, tap **Sent**, **Opens**, **Clicks** or **Replies** above the chart to hide or show that line. One line always stays. Hiding a line changes only the chart, never the totals, rates or share image. The choice lasts until you sign out and stays with the workspace and role you made it in.
+
+To share a picture of the numbers, tap the share button on the Analytics overview or choose **Share image** from a campaign's actions menu. Pick a 1:1, 3:2 or 16:9 shape and check the preview, which shows names as written in the workspace. Then choose **Copy image**, **Save to Files** or **Share…**. The PNG is a fixed snapshot with no links or IDs. If the numbers change first, choose **Use the latest numbers**. For a page the client can keep opening, use a [client report](./client-reports.mdx#reports-in-the-ios-app) instead.
+
 ## Read your numbers
 
 <Steps>
@@ -172,6 +180,8 @@ To switch it on, open the mailbox and turn on **Track opens and clicks on direct
 Each campaign reports its own totals: enrolled contacts, sent email steps, remaining planned email-step sends, unique opens and clicks, replies, positive replies, interested leads, bounces, unsubscribes, and the five rates. Wait and action steps do not count as messages.
 
 **Positive replies** are the replies the [reply classifier](./inbox-tagging.mdx) judged positive, the same verdict the `reply_positive` branch condition routes on. The **positive rate** divides them by emails sent, like the reply rate, so two campaigns compare on opportunities rather than on raw answers: a campaign with 100 replies and 5 positive does worse than one with 60 replies and 20 positive. **Interested leads** counts the contacts behind them once each, so a prospect who answers two steps positively is one lead. Negative replies, requests to stop, unclassified replies, out-of-office notices and autoresponders never count as positive. A step's verdict is its latest reply's, so a lead who said yes and later wrote back to decline counts as negative.
+
+Under **Totals**, **Email replies** counts answered email steps. **External replies** counts [responses recorded by hand](./campaigns.mdx#mark-a-lead-as-replied) during the selected period, including calls, messages and emails outside the tracked thread. **Total responses** counts unique leads across recorded responses and detected email and social replies. Someone who texts and later answers the email counts once in that total. Undoing a manual reply leaves any detected response in place.
 
 **Reply quality** on the overview splits the replies into positive, neutral, negative, asked to stop and unclassified, which add up to the reply count, and lists out-of-office notices and autoresponders beside them as not counted.
 

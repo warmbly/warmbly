@@ -399,6 +399,7 @@ func main() {
 	var emailMessageMapForHandler repository.EmailMessageMapRepository
 	var emailSyncStateRepository repository.EmailSyncStateRepository
 	var warmupDispatchRepository repository.WarmupDispatchRepository
+	var grantRecoveryForHandler repository.GrantRecoveryRepository
 	var trackedLinkRepository repository.TrackedLinkRepository
 	var inboxTagRepository repository.InboxTagRepository
 	var warmupFilterTagRepository *repository.WarmupFilterTagRepository
@@ -801,7 +802,13 @@ func main() {
 			errs.CaptureFatal(merr)
 			log.Fatal(merr)
 		}
+		credentialDelivery, derr := mailcred.DeliveryModeFromEnv()
+		if derr != nil {
+			errs.CaptureFatal(derr)
+			log.Fatal(derr)
+		}
 		emailRepostory := repository.NewEmailRepositoryWithSealer(primaryDB, mailboxCredentials)
+		grantRecoveryForHandler = repository.NewGrantRecoveryRepository(primaryDB, mailboxCredentials)
 
 		folderRepostory := repository.NewGroupRepostory(primaryDB, models.Folders)
 		tagRepostory := repository.NewGroupRepostory(primaryDB, models.Tags)
@@ -1446,6 +1453,7 @@ func main() {
 		// (fair use for paid plans, the free cap otherwise).
 		emailService.WireMailboxAllowance(organizationService)
 		emailService.WireMailboxCredentials(mailboxCredentials)
+		emailService.WireCredentialDelivery(credentialDelivery)
 		// A workspace's own Google and Microsoft apps carry its sign-ins; the Partnership plan uses no other.
 		mailboxOAuthAppService = oauthapp.New(repository.NewMailboxOAuthAppRepository(primaryDB.Pool), cipherService, &oauth2Cfg.InboxAuthorization)
 		emailService.WireOAuthApps(mailboxOAuthAppService, featureGateService)
@@ -2288,10 +2296,13 @@ func main() {
 		socialServiceForHandler = social.New(social.Deps{
 			Workspace: graphKitWorkspaceService,
 			Store:     storeService, Repo: repository.NewSocialRepository(primaryDB), Credits: creditService,
-			Subscriptions: subscriptionRepository, Publisher: streamingPublisher, Contacts: contactService, Cipher: cipherService,
+			Publisher: streamingPublisher, Contacts: contactService, Cipher: cipherService,
 			Replies: advancedService, Campaigns: campaignService, CampaignLogs: campaignLogRepository,
 		})
 		storeService.WireSocial(socialServiceForHandler)
+		if aware, ok := campaignService.(campaign.SocialDemandAware); ok {
+			aware.WireSocialDemand(socialServiceForHandler.RefreshDemand)
+		}
 		aitools.RegisterGraphKitWorkspaceTools(aiToolRegistry, graphKitWorkspaceService)
 		// Social steps in campaigns: queued by the task handler, scheduled without a mailbox when a campaign has none.
 		if aware, ok := tasksService.(tasks.SocialAware); ok {
@@ -3227,6 +3238,7 @@ func main() {
 		EmailMessageMap:        emailMessageMapForHandler,
 		EmailSyncState:         emailSyncStateRepository,
 		WarmupDispatch:         warmupDispatchRepository,
+		GrantRecovery:          grantRecoveryForHandler,
 		TrackedLinks:           trackedLinkRepository,
 		InboxTagRepo:           inboxTagRepository,
 		UnsubscribeTickets:     unsubscribeLinkRepository,

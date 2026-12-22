@@ -27,13 +27,27 @@ struct MoreRootView: View {
             .onChange(of: env.realtime.pulse(for: .notifications)) { Task { await load() } }
             .onChange(of: env.realtime.pulse(for: .emailAccounts)) { Task { await load() } }
             .onChange(of: env.realtime.pulse(for: .me)) { Task { await load() } }
-            .onChange(of: env.realtime.pulse(for: .team)) { Task { await env.session.refreshCurrentOrg() } }
-            .onChange(of: env.session.currentOrgID) { Task { await load() } }
+            .onChange(of: env.realtime.pulse(for: .team)) {
+                Task {
+                    // A role, scope or grant change applies here without signing out.
+                    await env.session.refreshMembership()
+                    await env.session.refreshCurrentOrg()
+                    await load()
+                }
+            }
+            .onChange(of: env.session.currentOrgID) { workspaceChanged() }
+            .onChange(of: HubAccess(env)) { _, access in accessChanged(access) }
             .onChange(of: path.count) { _, count in
                 // Back on the hub: pick up whatever the page changed.
                 if count == 0 { Task { await load() } }
             }
-            .onChange(of: pane) { Task { await load() } }
+            .onChange(of: pane) { old, _ in
+                // Leaving a page whose changes the list shows; the unread count follows the feed on its own.
+                if let left = old?.destination, left.changesHub { Task { await load() } }
+            }
+            .onChange(of: NotificationUnreadSignal.shared.latest) { _, reading in
+                store.applyUnreadSignal(reading, env: env)
+            }
             .sheet(isPresented: $showSwitcher) {
                 MoreWorkspaceSwitcherSheet()
             }
@@ -44,6 +58,8 @@ struct MoreRootView: View {
                 case .deals: CRMDealsView()
                 case .tasks: CRMTasksView()
                 case .meetings: CRMMeetingsView()
+                case .tools: WorkspaceToolsView(showsClose: true)
+                case .agency: SettingsAgencyCover()
                 }
             }
             .confirmationDialog("Log out of Warmbly?", isPresented: $confirmLogout, titleVisibility: .visible) {
@@ -51,6 +67,8 @@ struct MoreRootView: View {
                     Task { await env.session.logout() }
                 }
                 Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("You will need to sign in again on this device.")
             }
             #if DEBUG
             .onAppear(perform: applyDebugLaunch)
@@ -66,15 +84,7 @@ struct MoreRootView: View {
                 hub
                     .toolbarVisibility(.hidden, for: .navigationBar)
                     .navigationDestination(for: SettingsDestination.self) { destination in
-                        switch destination {
-                        case .profile: ProfileSettingsView()
-                        case .notifications: NotificationsView()
-                        case .security: SecurityInfoView()
-                        case .billing: BillingView()
-                        case .team: TeamMembersView()
-                        case .templates: TemplatesListView()
-                        case .activity: AuditLogView()
-                        }
+                        SettingsDestinationPage(destination: destination)
                     }
                     .refreshable { await refresh() }
             }
@@ -94,6 +104,28 @@ struct MoreRootView: View {
         }
     }
 
+    /// Closes whatever the member can no longer open: a role, scope or grant changed.
+    private func accessChanged(_ access: HubAccess) {
+        store.reset()
+        if let index = path.firstIndex(where: { !access.allows($0) }) {
+            path.removeSubrange(index...)
+        }
+        if let destination = pane?.destination, !access.allows(destination) { pane = nil }
+        if let open = cover, !access.allows(open) { cover = nil }
+        Task { await load() }
+    }
+
+    /// Another workspace: nothing from the last one stays on screen. Your own pages stay open.
+    private func workspaceChanged() {
+        store.reset()
+        if let index = path.firstIndex(where: { !$0.isPersonal }) {
+            path.removeSubrange(index...)
+        }
+        if let destination = pane?.destination, !destination.isPersonal { pane = nil }
+        cover = nil
+        Task { await load() }
+    }
+
     private func refresh() async {
         await load()
         await env.session.refreshCurrentOrg()
@@ -102,7 +134,10 @@ struct MoreRootView: View {
     private var context: SettingsHubContext {
         SettingsHubContext(
             store: store,
-            present: { cover = $0 },
+            present: { target in
+                guard HubAccess(env).allows(target) else { return }
+                cover = target
+            },
             switchWorkspace: { showSwitcher = true },
             logout: { confirmLogout = true }
         )
@@ -113,12 +148,7 @@ struct MoreRootView: View {
     }
 
     private func load() async {
-        await store.load(env.api, access: .init(
-            emails: env.session.can(.manageEmails),
-            analytics: env.session.can(.viewAnalytics),
-            crm: env.session.can(.viewContacts),
-            campaigns: env.session.can(.viewCampaigns)
-        ))
+        await store.load(env)
     }
 
     #if DEBUG
@@ -126,14 +156,69 @@ struct MoreRootView: View {
     private func applyDebugLaunch() {
         guard path.isEmpty, pane == nil, let page = ProcessInfo.processInfo.environment["WARMBLY_DEBUG_SETTINGS"] else { return }
         let destinations: [String: SettingsDestination] = [
-            "profile": .profile, "notifications": .notifications, "security": .security,
+            "profile": .profile, "notifications": .notifications, "security": .security, "invitations": .invitations,
             "billing": .billing, "team": .team, "templates": .templates, "activity": .activity,
+            "organization": .organization, "crm": .crm, "limits": .limits,
         ]
-        if let destination = destinations[page] { path.append(destination) }
+        if let destination = destinations[page], HubAccess(env).allows(destination) { path.append(destination) }
         if page == "appearance" { pane = .appearance }
-        if let target = SettingsCover(rawValue: page) { cover = target }
+        // A scripted run opens only what this member could open by hand.
+        if let target = SettingsCover(rawValue: page), HubAccess(env).allows(target) { cover = target }
     }
     #endif
+}
+
+/// One page per destination on any width; a page the member lost access to says so instead of loading.
+struct SettingsDestinationPage: View {
+    @Environment(AppEnvironment.self) private var env
+    let destination: SettingsDestination
+
+    var body: some View {
+        if HubAccess(env).allows(destination) {
+            switch destination {
+            case .profile: ProfileSettingsView()
+            case .notifications: NotificationsView()
+            case .security: SecurityInfoView()
+            case .invitations: PersonalInvitationsView()
+            case .billing: BillingView()
+            case .team: WorkspaceTeamView()
+            case .templates: TemplateLibraryView()
+            case .activity: AuditLogView()
+            case .organization: OrganizationSettingsView()
+            case .crm: CRMWorkspaceView()
+            case .limits: OrganizationLimitsView()
+            }
+        } else if destination == .billing, env.session.billingEnabled == false {
+            // Not a role change: this server runs without billing.
+            ContentUnavailableView(
+                "Billing is off",
+                systemImage: "creditcard",
+                description: Text("This server runs without billing, so there is no plan or payment to show.")
+            )
+        } else {
+            ContentUnavailableView(
+                "Access changed",
+                systemImage: "lock",
+                description: Text("Your roles in this workspace no longer include this page.")
+            )
+        }
+    }
+}
+
+/// The agency pages over everything, with their own stack and a close button.
+struct SettingsAgencyCover: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            AgencyView()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { dismiss() }
+                    }
+                }
+        }
+    }
 }
 
 // MARK: - Workspace switcher
@@ -145,6 +230,8 @@ struct MoreWorkspaceSwitcherSheet: View {
     @State private var showCreate = false
     @State private var orgBeforeCreate: String?
     @State private var errorMessage: String?
+    @State private var invitations = PersonalInvitationsStore()
+    @State private var pendingJoin: PersonalInvitation?
 
     var body: some View {
         NavigationStack {
@@ -159,6 +246,16 @@ struct MoreWorkspaceSwitcherSheet: View {
                             }
                         }
                         createRow
+                    }
+                    if !invitations.open.isEmpty {
+                        EyebrowLabel("Invited")
+                            .padding(.leading, 4)
+                            .padding(.top, 14)
+                        MoreCard(dividerLeading: 58) {
+                            ForEach(invitations.open) { invitation in
+                                invitationRow(invitation)
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -185,6 +282,20 @@ struct MoreWorkspaceSwitcherSheet: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+            .confirmationDialog(
+                pendingJoin.map { "Join \($0.workspaceName)?" } ?? "",
+                isPresented: Binding(get: { pendingJoin != nil }, set: { if !$0 { pendingJoin = nil } }),
+                titleVisibility: .visible,
+                presenting: pendingJoin
+            ) { invitation in
+                Button("Join and open") { join(invitation) }
+                Button("Cancel", role: .cancel) {}
+            } message: { invitation in
+                Text(invitation.isRestricted
+                    ? "You will see only the campaigns and mailboxes it shares with you."
+                    : "You will get the roles it chose for you.")
+            }
+            .task { await invitations.load(env.api) }
         }
         .tint(WTheme.ink)
         .presentationDetents([.medium, .large])
@@ -196,6 +307,59 @@ struct MoreWorkspaceSwitcherSheet: View {
             if env.session.currentOrgID != orgBeforeCreate { dismiss() }
         }) {
             WorkspaceCreateFlow(context: .cover, onClose: { showCreate = false })
+        }
+    }
+
+    private func invitationRow(_ invitation: PersonalInvitation) -> some View {
+        Button {
+            pendingJoin = invitation
+        } label: {
+            HStack(spacing: 12) {
+                WAvatar(
+                    name: invitation.workspaceName,
+                    imageURL: invitation.organization?.avatarURL,
+                    seed: invitation.organizationID ?? invitation.id,
+                    size: 32
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(invitation.workspaceName)
+                        .font(.system(size: 15))
+                        .foregroundStyle(WTheme.ink)
+                        .lineLimit(1)
+                    Text(invitation.isRestricted ? "Invited to shared items" : "Invited")
+                        .font(WFont.meta(10, weight: .medium))
+                        .foregroundStyle(Tone.amber.color)
+                }
+                Spacer(minLength: 8)
+                if invitations.acceptingID == invitation.id {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("Join")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(WTheme.accent)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MoreRowPressStyle())
+        .disabled(switchingID != nil || invitations.acceptingID != nil)
+        .accessibilityLabel("Join \(invitation.workspaceName)")
+    }
+
+    /// Accepts, then opens the workspace it joined.
+    private func join(_ invitation: PersonalInvitation) {
+        Task {
+            do {
+                try await invitations.accept(invitation, env: env)
+                if let orgID = invitation.organizationID {
+                    select(orgID)
+                }
+            } catch {
+                errorMessage = (error as? APIError)?.errorDescription ?? error.localizedDescription
+                await invitations.load(env.api)
+            }
         }
     }
 

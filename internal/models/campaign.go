@@ -109,9 +109,13 @@ func (c *Campaign) EffectiveScheduleWindows() ScheduleWindows {
 }
 
 type Campaign struct {
-	ID             uuid.UUID  `json:"id"`
-	UserID         string     `json:"user_id"`
-	OrganizationID *uuid.UUID `json:"organization_id,omitempty"`
+	Priority         string     `json:"priority"`
+	AllocationMode   string     `json:"allocation_mode"`
+	AllocationWeight int        `json:"allocation_weight"`
+	ReservedSlots    int        `json:"reserved_slots"`
+	ID               uuid.UUID  `json:"id"`
+	UserID           string     `json:"user_id"`
+	OrganizationID   *uuid.UUID `json:"organization_id,omitempty"`
 
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -299,6 +303,7 @@ type CampaignsOverview struct {
 // contacts a set of segments resolves to and how long a sender pool needs
 // to reach them under the per-mailbox caps. Nothing is written.
 type CampaignEstimate struct {
+	AllocationPatch
 	SegmentIDs  []string   `json:"segment_ids"`
 	EmailTagIDs []string   `json:"email_tag_ids,omitempty"`
 	DailyLimit  *int       `json:"daily_limit,omitempty"`
@@ -464,6 +469,7 @@ type CampaignFolderCount struct {
 }
 
 type UpdateCampaign struct {
+	AllocationPatch
 	Name        *string `json:"name"`
 	Description *string `json:"description"`
 	Status      *string `json:"status,omitempty"`
@@ -552,7 +558,7 @@ func (u *UpdateCampaign) TouchesSchedule() bool {
 
 // TouchesPacing reports whether the patch changes how much the campaign may send or from which mailboxes, which a parked wakeup was placed under too.
 func (u *UpdateCampaign) TouchesPacing() bool {
-	return u.DailyLimit != nil || u.EmailTags != nil || u.SenderStrategy != nil || u.RotationMode != nil || u.FollowUpSender != nil ||
+	return !u.AllocationPatch.Empty() || u.DailyLimit != nil || u.EmailTags != nil || u.SenderStrategy != nil || u.RotationMode != nil || u.FollowUpSender != nil ||
 		u.RampEnabled != nil || u.RampStart != nil || u.RampIncrement != nil || u.RampCeiling != nil || u.WarmupGraduation != nil ||
 		u.MaxNewLeadsPerDay != nil || u.ESPMatchMode != nil
 }
@@ -562,6 +568,7 @@ func (u *UpdateCampaign) TouchesPacing() bool {
 // value. The wizard sends everything at once; the simple modal can still send
 // just {name, description} and get sane defaults.
 type CreateCampaign struct {
+	AllocationPatch
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// Sending rules / tracking

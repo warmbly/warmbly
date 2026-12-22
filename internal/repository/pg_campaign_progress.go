@@ -74,6 +74,7 @@ type CampaignRollingRates struct {
 
 // ContactSequencePair represents a contact and sequence combination
 type ContactSequencePair struct {
+	Allowance  *SenderAllowance
 	ContactID  uuid.UUID
 	SequenceID uuid.UUID
 	// IsNewLead is true when this pair is the contact's first step (sequence
@@ -151,6 +152,7 @@ type ThreadParentState struct {
 
 // CampaignProgressRepository defines methods for campaign progress tracking
 type CampaignProgressRepository interface {
+	ChangeExternalReplies(ctx context.Context, change models.ExternalReplyChange) (int, []string, error)
 	// ReserveSend claims (campaign, contact, step) for one send BEFORE the
 	// command goes on the bus, which is what lets a later tick tell "dispatched,
 	// outcome unknown" apart from "never attempted". It also refuses a lead
@@ -168,7 +170,7 @@ type CampaignProgressRepository interface {
 	//
 	// arm is the step A/B arm this send carries, nil when no split ran; it is
 	// rewritten on every claim so it always names the copy actually sent.
-	ReserveSend(ctx context.Context, campaignID, contactID, sequenceID, taskID, senderID uuid.UUID, newLead bool, arm *models.StepABArm, tracking models.SendTracking) (bool, error)
+	ReserveSend(ctx context.Context, campaignID, contactID, sequenceID, taskID, senderID uuid.UUID, newLead bool, arm *models.StepABArm, tracking models.SendTracking, allowance *SenderAllowance) (bool, error)
 	// ReleaseSend gives a reservation back when the send provably never reached
 	// the bus (no worker assigned, worker offline), so the step is retried on the
 	// next tick without spending an attempt. Only an unstamped reservation is
@@ -315,7 +317,7 @@ type CampaignProgressRepository interface {
 	// FindRoutedPairs selects the (contact, step) pairs that are due now by
 	// following each contact's step rules (the branching tree) rather than a
 	// flat position order, in routing order, up to limit of them.
-	// prioritizeNewLeads sorts first-step pairs first; excludeNewLeads drops
+	// Follow-ups come first. The legacy priority flag is ignored. excludeNewLeads drops
 	// first-step pairs entirely so the new-lead/day cap can be enforced while
 	// follow-ups keep flowing. The second return value, when NO pair is due, is
 	// the soonest time a waiting contact's condition window elapses — the
@@ -362,6 +364,8 @@ type CampaignProgressRepository interface {
 	// A manual hold always wins. Reports whether it wrote one.
 	// Returns the hold it wrote, or nil when it wrote none.
 	HoldLead(ctx context.Context, campaignID, contactID uuid.UUID, until *time.Time, reason, source string) (*models.LeadHold, error)
+	// HoldLeadIfUnheld writes a manual hold only while none is live on the row it updates (ErrLeadAlreadyHeld otherwise).
+	HoldLeadIfUnheld(ctx context.Context, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, error)
 	// HoldLeadEverywhere parks ONE contact's flow in EVERY campaign they are
 	// still a lead of, under the same guard as HoldLead. Returns the campaigns
 	// it actually held, so a caller can tell a refusal from a hold.
@@ -377,6 +381,10 @@ type CampaignProgressRepository interface {
 	// now: the step's remaining wait is only preserved when a hold ends on its
 	// own. Returns ErrLeadNotInCampaign when the contact is not a lead.
 	ResumeLead(ctx context.Context, campaignID, contactID uuid.UUID) (bool, error)
+	// ResumeLeadIfHeld lifts the ordinary hold only while it is exactly expected; false when no live hold is left.
+	ResumeLeadIfHeld(ctx context.Context, campaignID, contactID uuid.UUID, expected models.LeadHold) (bool, error)
+	// ReplaceLeadHoldIfHeld writes a manual hold over exactly the expected ordinary hold, keeping its start.
+	ReplaceLeadHoldIfHeld(ctx context.Context, campaignID, contactID uuid.UUID, expected models.LeadHold, until *time.Time, reason string) (*models.LeadHold, error)
 	// CountHeldLeads counts the leads whose flow is parked right now, so a
 	// campaign whose remaining leads are all held is not closed as finished.
 	CountHeldLeads(ctx context.Context, campaignID uuid.UUID) (int, error)
@@ -384,6 +392,10 @@ type CampaignProgressRepository interface {
 	// including a dated hold that has since expired). Returns
 	// ErrLeadNotInCampaign when the contact is not a lead of the campaign.
 	GetLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error)
+	// GetEffectiveLeadHold reads the hold routing enforces: pending send outcome, then review, then the live hold slot.
+	GetEffectiveLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error)
+	// GetEffectiveLeadHolds is the batch GetEffectiveLeadHold: leads map to a hold or nil, non-leads have no key.
+	GetEffectiveLeadHolds(ctx context.Context, campaignID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]*models.LeadHold, error)
 
 	// ListLeadCC reads the contacts copied on one lead, each with whether the
 	// next email carries them.
@@ -413,6 +425,15 @@ type CampaignProgressRepository interface {
 // is not a lead of the campaign. Callers turn it into a 404.
 var ErrLeadNotInCampaign = errors.New("contact is not a lead of this campaign")
 
+// ErrLeadAlreadyHeld is returned by HoldLeadIfUnheld when a live hold is in place.
+var ErrLeadAlreadyHeld = errors.New("lead is already held in this campaign")
+
+// ErrLeadHoldChanged is returned by ResumeLeadIfHeld when a different hold is live.
+var ErrLeadHoldChanged = errors.New("lead hold changed")
+
+// ErrLeadHoldNotResumable is returned by ResumeLeadIfHeld while review or a send outcome is pending.
+var ErrLeadHoldNotResumable = errors.New("lead is waiting for review or a send outcome")
+
 type campaignProgressRepository struct {
 	db *pgxpool.Pool
 }
@@ -432,12 +453,18 @@ func NewCampaignProgressRepository(db *pgxpool.Pool) CampaignProgressRepository 
 // flight (dispatched_at set) or already sent updates nothing and returns no
 // row, so two ticks that picked the same pair cannot both dispatch. A step
 // walked back after a worker failure has both cleared and is claimable again.
-func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID, contactID, sequenceID, taskID, senderID uuid.UUID, newLead bool, arm *models.StepABArm, tracking models.SendTracking) (bool, error) {
+func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID, contactID, sequenceID, taskID, senderID uuid.UUID, newLead bool, arm *models.StepABArm, tracking models.SendTracking, allowance *SenderAllowance) (bool, error) {
 	tx, err := beginResultTx(ctx, r.db)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	if allowance != nil {
+		if err := allowance.claim(ctx, tx, campaignID, senderID); err != nil {
+			return false, err
+		}
+	}
 
 	var armKind *string
 	var armVariant *uuid.UUID
@@ -1618,7 +1645,7 @@ func undeliverableClause(cp string) string {
 // lead is offered, and the placer moves it to another mailbox.
 //
 // Returns no pairs and a nil next-due when the campaign is genuinely complete.
-func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campaignID uuid.UUID, orderBy, orderDir, orderField string, prioritizeNewLeads, excludeNewLeads bool, paced PacedSenders, open *OpenClocks, limit int) ([]ContactSequencePair, *time.Time, bool, error) {
+func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campaignID uuid.UUID, orderBy, orderDir, orderField string, _, excludeNewLeads bool, paced PacedSenders, open *OpenClocks, limit int) ([]ContactSequencePair, *time.Time, bool, error) {
 	if limit < 1 {
 		limit = 1
 	}
@@ -1678,13 +1705,11 @@ func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campai
 		p1args = append(p1args, open.Zones, open.Unknown)
 		orderPrefix = fmt.Sprintf("COALESCE(c.location_timezone = ANY($%d::text[]) OR (c.location_timezone = '' AND $%d::bool), false) DESC, ", len(p1args)-1, len(p1args))
 	}
-	if prioritizeNewLeads {
-		// Priority needs existence, not the last sent step or its per-lead sort.
-		orderPrefix += `NOT EXISTS (
-			SELECT 1 FROM campaign_contact_progress p
-			WHERE p.campaign_id = $1 AND p.contact_id = cl.contact_id AND p.sent_at IS NOT NULL
-		) DESC, `
-	}
+	// A due follow-up goes first, including across sender pools. Keep the legacy flag for mixed versions.
+	orderPrefix += `EXISTS (
+		SELECT 1 FROM campaign_contact_progress p
+		WHERE p.campaign_id = $1 AND p.contact_id = cl.contact_id AND p.sent_at IS NOT NULL
+	) DESC, `
 
 	// A unique, NOT NULL tiebreaker makes the order total and deterministic, so
 	// chunk boundaries land in the same place every pass and a tie (same
@@ -2270,7 +2295,11 @@ type routeResult struct {
 // position, and precomputes the reply-flow step set for route-aware
 // stop_on_reply. Returns nil when the campaign has no steps.
 func (r *campaignProgressRepository) loadRouter(ctx context.Context, campaignID uuid.UUID) (*campaignRouter, error) {
-	srows, err := resultDB(ctx, r.db).Query(ctx, `SELECT id, conditions, wait_after, kind, action FROM sequences WHERE campaign_id = $1 ORDER BY position ASC, created_at ASC`, campaignID)
+	return loadCampaignRouter(ctx, resultDB(ctx, r.db), campaignID)
+}
+
+func loadCampaignRouter(ctx context.Context, q sendResultDB, campaignID uuid.UUID) (*campaignRouter, error) {
+	srows, err := q.Query(ctx, `SELECT id, conditions, wait_after, kind, action FROM sequences WHERE campaign_id = $1 ORDER BY position ASC, created_at ASC`, campaignID)
 	if err != nil {
 		return nil, err
 	}
@@ -2313,7 +2342,7 @@ func (r *campaignProgressRepository) loadRouter(ctx context.Context, campaignID 
 	// reply branch's path (its actions AND any follow-up emails) runs to
 	// completion. Compute the reply-flow step set once and load the flag.
 	var entryDelayMinutes int
-	if serr := resultDB(ctx, r.db).QueryRow(ctx,
+	if serr := q.QueryRow(ctx,
 		`SELECT stop_on_reply, stop_on_meeting, entry_delay_minutes, created_at FROM campaigns WHERE id = $1`,
 		campaignID).Scan(&cr.stopOnReply, &cr.stopOnMeeting, &entryDelayMinutes, &cr.campaignCreatedAt); serr != nil {
 		return nil, serr
@@ -2883,6 +2912,39 @@ func (r *campaignProgressRepository) HoldLead(ctx context.Context, campaignID, c
 	return hold, nil
 }
 
+// HoldLeadIfUnheld is a manual HoldLead that never replaces a live hold.
+func (r *campaignProgressRepository) HoldLeadIfUnheld(ctx context.Context, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, error) {
+	now := time.Now()
+	// Decided on the locked row so the first committed hold wins; pending review or send outcome counts as held.
+	hold, err := scanHold(resultDB(ctx, r.db).QueryRow(ctx, `
+		UPDATE campaign_leads
+		SET paused_at = NOW(),
+		    paused_until = $3,
+		    pause_reason = NULLIF($4, ''),
+		    pause_source = $5
+		WHERE campaign_id = $1 AND contact_id = $2
+		  AND NOT (`+effectiveLeadHold("campaign_leads")+`)
+		RETURNING `+holdColumns,
+		campaignID, contactID, until, reason, models.LeadHoldSourceManual), now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// No write: tell "not a lead" apart from "held", without writing.
+		var exists bool
+		if err := resultDB(ctx, r.db).QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM campaign_leads WHERE campaign_id = $1 AND contact_id = $2)`,
+			campaignID, contactID).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, ErrLeadNotInCampaign
+		}
+		return nil, ErrLeadAlreadyHeld
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hold, nil
+}
+
 // HoldLeadEverywhere parks one contact's flow in every campaign they are still
 // a lead of, and returns the campaigns it held.
 //
@@ -2958,7 +3020,8 @@ func (r *campaignProgressRepository) ResumeLead(ctx context.Context, campaignID,
 			SET paused_at = CASE WHEN pause_source = 'review' THEN paused_at WHEN review_pending_at IS NOT NULL THEN NOW() END,
 			    paused_until = CASE WHEN pause_source = 'review' THEN paused_until END,
 			    pause_reason = CASE WHEN pause_source = 'review' THEN pause_reason END,
-			    pause_source = CASE WHEN pause_source = 'review' OR review_pending_at IS NOT NULL THEN 'review' END
+			    pause_source = CASE WHEN pause_source = 'review' OR review_pending_at IS NOT NULL THEN 'review' END,
+			    external_reply_stops = NULL, prior_reply_hold = NULL
 			WHERE campaign_id = $1 AND contact_id = $2
 			RETURNING 1
 		)
@@ -2991,6 +3054,132 @@ func (r *campaignProgressRepository) GetLeadHold(ctx context.Context, campaignID
 	return hold, err
 }
 
+// GetEffectiveLeadHold reads the hold in the same precedence as the contact and lead lookups.
+func (r *campaignProgressRepository) GetEffectiveLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error) {
+	hold, err := scanHold(resultDB(ctx, r.db).QueryRow(ctx, `
+		SELECT `+effectiveLeadHoldColumns("cl")+`
+		FROM campaign_leads cl WHERE cl.campaign_id = $1 AND cl.contact_id = $2`,
+		campaignID, contactID), time.Now())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrLeadNotInCampaign
+	}
+	return hold, err
+}
+
+// GetEffectiveLeadHolds reads the effective hold of every requested lead of one campaign in one statement.
+func (r *campaignProgressRepository) GetEffectiveLeadHolds(ctx context.Context, campaignID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]*models.LeadHold, error) {
+	out := make(map[uuid.UUID]*models.LeadHold, len(contactIDs))
+	if len(contactIDs) == 0 {
+		return out, nil
+	}
+	now := time.Now()
+	rows, err := resultDB(ctx, r.db).Query(ctx, `
+		SELECT cl.contact_id, `+effectiveLeadHoldColumns("cl")+`
+		FROM campaign_leads cl WHERE cl.campaign_id = $1 AND cl.contact_id = ANY($2::uuid[])`,
+		campaignID, contactIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		hold, err := scanHold(leadIDRow{rows: rows, id: &id}, now)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = hold
+	}
+	return out, rows.Err()
+}
+
+// leadIDRow scans a leading contact id, then hands the rest to scanHold.
+type leadIDRow struct {
+	rows pgx.Rows
+	id   *uuid.UUID
+}
+
+func (r leadIDRow) Scan(dest ...any) error {
+	return r.rows.Scan(append([]any{r.id}, dest...)...)
+}
+
+// ResumeLeadIfHeld clears the hold slot only when every reviewed value still matches the locked row.
+func (r *campaignProgressRepository) ResumeLeadIfHeld(ctx context.Context, campaignID, contactID uuid.UUID, expected models.LeadHold) (bool, error) {
+	tag, err := resultDB(ctx, r.db).Exec(ctx, `
+		UPDATE campaign_leads
+		SET paused_at = NULL, paused_until = NULL, pause_reason = NULL, pause_source = NULL,
+		    external_reply_stops = NULL, prior_reply_hold = NULL
+		WHERE campaign_id = $1 AND contact_id = $2`+expectedOrdinaryHold(),
+		campaignID, contactID, expected.Since, expected.Until, expected.Reason, expected.Source)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() > 0 {
+		return true, nil
+	}
+	return false, r.leadHoldRefusal(ctx, campaignID, contactID)
+}
+
+// ReplaceLeadHoldIfHeld writes a manual hold over exactly the expected ordinary hold, decided on the locked row.
+func (r *campaignProgressRepository) ReplaceLeadHoldIfHeld(ctx context.Context, campaignID, contactID uuid.UUID, expected models.LeadHold, until *time.Time, reason string) (*models.LeadHold, error) {
+	now := time.Now()
+	// The replaced hold was live, so the lead has been held since its start and keeps it.
+	hold, err := scanHold(resultDB(ctx, r.db).QueryRow(ctx, `
+		UPDATE campaign_leads
+		SET paused_until = $7,
+		    pause_reason = NULLIF($8, ''),
+		    pause_source = $9
+		WHERE campaign_id = $1 AND contact_id = $2`+expectedOrdinaryHold()+`
+		RETURNING `+holdColumns,
+		campaignID, contactID, expected.Since, expected.Until, expected.Reason, expected.Source,
+		until, reason, models.LeadHoldSourceManual), now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := r.leadHoldRefusal(ctx, campaignID, contactID); err != nil {
+			return nil, err
+		}
+		// The reviewed hold lapsed or was lifted, which is a change too.
+		return nil, ErrLeadHoldChanged
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hold, nil
+}
+
+// expectedOrdinaryHold matches only the exact live ordinary hold $3..$6; a 'review' slot (older releases) never matches.
+func expectedOrdinaryHold() string {
+	return `
+		  AND NOT (` + recoveryPausedLeadSQL("campaign_leads") + `)
+		  AND NOT (` + reviewPendingSQL("campaign_leads") + `)
+		  AND pause_source IS DISTINCT FROM 'review'
+		  AND ` + liveHold("campaign_leads") + `
+		  AND paused_at = $3::timestamptz
+		  AND paused_until IS NOT DISTINCT FROM $4::timestamptz
+		  AND COALESCE(pause_reason, '') = $5
+		  AND COALESCE(pause_source, '') = $6`
+}
+
+// leadHoldRefusal reports, without writing, why a guarded write matched no row; nil when no live hold is left.
+func (r *campaignProgressRepository) leadHoldRefusal(ctx context.Context, campaignID, contactID uuid.UUID) error {
+	var pending, live bool
+	err := resultDB(ctx, r.db).QueryRow(ctx, `
+		SELECT `+recoveryPausedLeadSQL("cl")+` OR `+reviewPendingSQL("cl")+`
+		         OR (`+liveHold("cl")+` AND cl.pause_source IS NOT DISTINCT FROM 'review'),
+		       `+liveHold("cl")+`
+		FROM campaign_leads cl WHERE cl.campaign_id = $1 AND cl.contact_id = $2`,
+		campaignID, contactID).Scan(&pending, &live)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrLeadNotInCampaign
+	case err != nil:
+		return err
+	case pending:
+		return ErrLeadHoldNotResumable
+	case live:
+		return ErrLeadHoldChanged
+	}
+	return nil
+}
+
 // CountHeldLeads counts the leads whose flow is parked right now. A campaign
 // whose remaining leads are ALL held has not finished: routing reports no next
 // due time for a hold with no end, and without this the scheduler would read
@@ -3009,11 +3198,11 @@ func (r *campaignProgressRepository) CountHeldLeads(ctx context.Context, campaig
 // routedLeadsQuery is the lead scan FindRoutedPairs and LeadSupply share: the
 // campaign's leads with their last-sent step and engagement, minus every lead
 // a pre-send gate would refuse. Both walk it through the same router, so a
-// count can never include a lead the send path would not offer. order is the
-// ORDER BY expression (omitted when empty); extraWhere is appended inside the
+// count can never include a lead the send path would not offer. extraColumns adds read-only
+// facts for the planner; extraWhere is appended inside the
 // WHERE so FindRoutedPairs can restrict the scan to a bounded chunk of already
 // ordered candidate ids. $1 is the campaign and $2 the send-attempt ceiling.
-func routedLeadsQuery(order, extraWhere string) string {
+func routedLeadsQuery(extraColumns, extraWhere string) string {
 	q := `
 		SELECT cl.contact_id, cl.added_at, cl.email_account_id,
 		       lp.sequence_id, lp.sent_at, lp.opened_at, lp.clicked_at, lp.replied_at, COALESCE(lp.reply_class, ''), COALESCE(lp.ai_label, ''), COALESCE(lp.reply_intent, ''),
@@ -3024,7 +3213,7 @@ func routedLeadsQuery(order, extraWhere string) string {
 		       ) AS has_replied,
 		       ` + hasBookedColumn + `,
 		       ` + leadHoldColumns + `,
-		       ` + routeSignalColumns + `
+		       ` + routeSignalColumns + extraColumns + `
 		FROM campaign_leads cl
 		JOIN campaigns outreach ON outreach.id = cl.campaign_id
 		JOIN contacts c ON c.id = cl.contact_id` + routeSignalJoin + `
@@ -3066,9 +3255,6 @@ func routedLeadsQuery(order, extraWhere string) string {
 		  -- straight back into routing.
 		  AND ` + outreachExclusion + ` = ''
 		  AND NOT ` + undeliverableClause("$1") + extraWhere
-	if order != "" {
-		q += "\n\t\tORDER BY " + order
-	}
 	return q + "\n\t"
 }
 
@@ -3076,6 +3262,7 @@ func routedLeadsQuery(order, extraWhere string) string {
 // plan. Only email steps count as sends; an action or wait node due now is
 // executed without a mailbox and is not counted anywhere here.
 type LeadSupply struct {
+	Demand map[DemandGroup]int
 	// DueNow is the email steps that could go this minute, and
 	// DueNowNewLeads how many of them are first emails.
 	DueNow         int
@@ -3097,10 +3284,19 @@ type LeadSupply struct {
 	NextDueAt *time.Time
 }
 
+// Only aggregate counts go into the shared mailbox plan.
+type DemandGroup struct {
+	Sender   uuid.UUID
+	Zone     string
+	Provider string
+	FollowUp bool
+	DueAt    time.Time
+}
+
 // LeadSupply walks every routable lead through the campaign's routing and
 // tallies where each one stands relative to now and `until`.
 func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID uuid.UUID, until time.Time, unavailable map[uuid.UUID]bool) (*LeadSupply, error) {
-	out := &LeadSupply{}
+	out := &LeadSupply{Demand: make(map[DemandGroup]int)}
 	router, err := r.loadRouter(ctx, campaignID)
 	if err != nil {
 		return nil, err
@@ -3110,7 +3306,10 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 	}
 	// Order-free (only counts and a minimum), and a lead whose last step ends the
 	// flow routes to nothing, so neither is paid for.
-	rows, err := resultDB(ctx, r.db).Query(ctx, routedLeadsQuery("", " AND (lp.sequence_id IS NULL OR lp.sequence_id <> ALL($3) OR "+recoveryPausedLeadSQL("cl")+")"), campaignID, config.CampaignSendMaxAttempts, router.endSteps())
+	const plannerColumns = `, COALESCE(c.location_timezone, ''),
+		CASE WHEN outreach.esp_match_mode = 'strict' AND c.mail_host = '' AND c.esp_provider = '' THEN c.email ELSE '' END,
+		CASE WHEN outreach.esp_match_mode = 'strict' THEN c.esp_provider ELSE '' END`
+	rows, err := resultDB(ctx, r.db).Query(ctx, routedLeadsQuery(plannerColumns, " AND (lp.sequence_id IS NULL OR lp.sequence_id <> ALL($3) OR "+recoveryPausedLeadSQL("cl")+")"), campaignID, config.CampaignSendMaxAttempts, router.endSteps())
 	if err != nil {
 		return nil, err
 	}
@@ -3121,44 +3320,61 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 			out.NextDueAt = &t
 		}
 	}
+	var recipient models.Contact
 	for rows.Next() {
 		var in routeInput
+		var zone string
 		var contactID uuid.UUID
 		if serr := rows.Scan(&contactID, &in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked,
-			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil); serr != nil {
+			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil, &zone, &recipient.Email, &recipient.ESPProvider); serr != nil {
 			return nil, serr
 		}
 		res := router.route(campaignID, contactID, in)
 		switch {
 		case res.Hold != nil && res.Hold.Until == nil:
 			out.Held++
+			continue
 		case res.WaitUntil != nil:
 			out.WaitingOnCondition++
 			noteDue(*res.WaitUntil)
+			continue
 		case res.Target == nil || !router.isEmailStep(*res.Target):
-			// Finished, or a node that sends nothing.
-		case res.DueAt != nil && res.DueAt.After(router.dueBy):
+			continue // Finished, or a node that sends nothing.
+		}
+		later := res.DueAt != nil && res.DueAt.After(router.dueBy)
+		if later {
 			noteDue(*res.DueAt)
-			if res.DueAt.After(until) {
+			if !res.DueAt.Before(until) {
 				out.WaitingOnStep++
 				continue
 			}
-			if in.sender != nil && unavailable[*in.sender] {
-				out.WaitingOnSender++
-				continue
-			}
+		}
+		if in.sender != nil && unavailable[*in.sender] {
+			out.WaitingOnSender++
+			continue
+		}
+		if later {
 			out.DueLaterToday++
 			if res.IsNewLead {
 				out.DueLaterTodayNewLeads++
 			}
-		case in.sender != nil && unavailable[*in.sender]:
-			out.WaitingOnSender++
-		default:
+		} else {
 			out.DueNow++
 			if res.IsNewLead {
 				out.DueNowNewLeads++
 			}
 		}
+		key := DemandGroup{Zone: zone, FollowUp: !res.IsNewLead, DueAt: router.now}
+		if recipient.Email != "" || recipient.ESPProvider != "" {
+			key.Provider = recipient.RecipientESP()
+		}
+		if in.sender != nil {
+			key.Sender = *in.sender
+		}
+		if res.DueAt != nil && res.DueAt.After(router.now) {
+			key.DueAt = *res.DueAt
+		}
+		out.Demand[key]++
 	}
 	return out, rows.Err()
 }

@@ -5,6 +5,8 @@ description: "Buy domains and Google Workspace or Microsoft 365 mailboxes inside
 
 Buy new sending domains and Google Workspace or Microsoft 365 mailboxes on them without leaving Warmbly, or put new mailboxes on a domain you already own. Warmbly registers the domain, publishes its mail records, creates the mailboxes and connects them to your workspace with warmup on.
 
+On [iPhone and iPad](./mobile.mdx#manage-domains-and-mailboxes), open **Mailbox setup > Store and cloud** to check orders, update DNS, change forwarding or manage existing mailboxes. Purchasing, renewing, changing auto-renew and cancelling are available on the web only.
+
 ## Buy mailboxes
 
 Buying is one screen: search, your senders and your order across the page, the order summary and **Pay** in a column on the right (on a phone, the summary is a bar at the bottom that opens upward).
@@ -408,7 +410,7 @@ If there is no saved card and the balance falls short, or the payment fails, War
 
 If the provider changes its base price separately, Warmbly tells you before the month at the new price, and that month is charged at it. A mailbox whose price was raised this way keeps its own price when your plan changes.
 
-[Social accounts](./social.mdx#pricing) Warmbly bills, on any channel, are collected in the same monthly charge, on the same billing day, named on the same line, such as "Mailboxes · 12 × $3.00 · Dec 2026 + Social accounts · 2 × $49.00 · Dec 2026". The billing day comes from your first purchased mailbox or first social account, whichever came first. If Warmbly cannot confirm a social account price, it collects the mailbox bill on schedule and bills the affected social accounts separately once their prices are available.
+Business includes one free [social account](./social.mdx#pricing) per workspace. Only paid social accounts count toward the bill and automatic top-ups. They appear on the same monthly charge as your mailboxes, for example "Mailboxes · 12 × $3.00 · Dec 2026 + Social accounts · 2 × $49.00 · Dec 2026". The billing day comes from your first purchased mailbox or first social account, whichever came first. If Warmbly cannot confirm a social account price, it collects the mailbox bill on schedule and bills the affected social accounts separately once their prices are available.
 
 ### Automatic top-ups
 
@@ -566,6 +568,24 @@ You are sent back to the admin panel with the store on. The API key is stored fo
 Until the instance is connected, **Buy new mailboxes** shows with a lock under **Add account**, and the buy page says the instance is not set up for it yet. An instance admin gets the steps and a **Connect GraphKit** button that opens **Setup and health > Integrations** in the admin panel; anyone else can copy a short note asking their operator to connect it. The locked state is shown only on an instance whose `DEPLOYMENT_MODE` is self-hosted (or that falls back to it with `BILLING_PROVIDER=none`); a hosted instance without a connection shows no store at all.
 
 On an instance that does not bill its users, the self-host default, no plan is needed to buy, so the plan rules on this page do not apply. The operator sets the mailbox price and any markup on domains, and decides whether workspaces pay: on an instance that does not bill its users, workspaces are charged nothing and the operator's GraphKit balance pays for every domain and mailbox. See [configuration](../development/configuration.mdx#domain-and-mailbox-store).
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+Open **Workspace tools > Mailbox setup > Store and cloud**. Orders, prices, renewals, auto-renew, cancelling and transfers are read-only in the app.
+
+- **Microsoft 365 approval.** On a domain waiting for approval, choose **Approve as the administrator** to sign in yourself, or **Send the link to the administrator**. The link works once, until the time shown. Returning to the app or closing the sign-in sheet does not mean it was approved. Choose **Check again** to see what Microsoft answered and whether the mailboxes connected. Nothing starts again on its own, and **Get a new link** replaces a link that was used or expired.
+- **Cloudflare.** Under **Cloudflare accounts**, choose **Sign in with Cloudflare** or **Connect with an API token**. This needs permission to manage mailboxes. If the sign-in page ends on your Warmbly dashboard instead of returning to the app, close it with **Cancel**, and the app then checks what changed. Disconnecting an account leaves the records Warmbly already wrote in Cloudflare.
+- **Profile photo.** See [profile photos on iPhone and iPad](./mailboxes.mdx#profile-photos-on-bought-mailboxes).
+
+### Saving a mailbox's sign-in
+
+A member who can manage mailboxes can choose **Show the sign-in** on one bought mailbox. Warmbly keeps no copy on the device, and the sign-in is hidden while another app is in front. When the account has an authenticator key, the app shows the current verification code, calculated on the device from that key. A code the server issued with the sign-in is shown only until it expires.
+
+To keep a copy, choose **Save sign-in file** and confirm. The app then saves `mailbox-sign-in.csv` for this one mailbox to the place you pick in Files. The file is not encrypted. It holds the password and any authenticator key, so anyone who has it can sign in to the mailbox, and for the admin mailbox the whole organization for the domain. Save it only somewhere private and delete it when you are done. Warmbly cannot remove a copy saved in Files or text you copy elsewhere. Copied values clear from the clipboard after a minute.
 
 </Fold>
 

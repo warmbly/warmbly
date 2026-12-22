@@ -51,17 +51,33 @@ type EmailMessage struct { // used for sending to the user
 	BodyTruncated bool `json:"body_truncated"`
 }
 
+// ReplyHistory carries only the additional messages missing from the selected body, newest first.
+type ReplyHistory struct {
+	Messages []ReplyHistoryMessage `json:"messages"`
+	Notice   string                `json:"notice,omitempty"`
+}
+
+type ReplyHistoryMessage struct {
+	ID        uuid.UUID `json:"id"`
+	From      string    `json:"from"`
+	Date      time.Time `json:"date"`
+	BodyPlain string    `json:"body_plain"`
+}
+
 // ForwardedMessage is a stored message as a forward carries it: the envelope
 // and the body as synced, before any rendering.
 type ForwardedMessage struct {
+	ID     uuid.UUID
+	Folder string
 	// EmailID is the mailbox the message belongs to.
 	EmailID uuid.UUID
 	// ThreadID is the Unibox conversation the message is in, where the forward
 	// is filed once sent.
-	ThreadID string
-	From     []string
-	To       []string
-	CC       []string
+	ThreadID  string
+	InReplyTo []string
+	From      []string
+	To        []string
+	CC        []string
 	// BCC is the original's Bcc where the mailbox recorded it (its Sent copy); never shown in a forward.
 	BCC     []string
 	Subject string
@@ -218,6 +234,17 @@ type EmailMessageStoreDataPreview struct {
 	// message replies to, when that is not the mailbox holding it: a reply
 	// that landed in a shared reply inbox. Thread reads only.
 	AnswersMailboxID *uuid.UUID `json:"answers_mailbox_id,omitempty"`
+	// Thread display only. Folder placement does not establish authorship.
+	SentCopy *bool `json:"sent_copy,omitempty"`
+
+	// Thread reads provide the wire ID and the directly linked earlier message in this mailbox.
+	MessageID     string     `json:"message_id,omitempty"`
+	ReplyParentID *uuid.UUID `json:"reply_parent_id,omitempty"`
+	// Reply all can use the envelope without opening a collapsed message.
+	CC      []string `json:"cc,omitempty"`
+	ReplyTo []string `json:"reply_to,omitempty"`
+	// Drafts and forwards filed into a conversation are not part of its reply chain.
+	ExcludeFromReply bool `json:"exclude_from_reply,omitempty"`
 
 	// CampaignID is the campaign a send in this conversation belongs to. List reads only.
 	CampaignID *uuid.UUID `json:"campaign_id,omitempty"`
