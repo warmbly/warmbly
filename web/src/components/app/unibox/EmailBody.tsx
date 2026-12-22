@@ -178,6 +178,16 @@ function buildDocument(body: string, csp: string, dark: boolean, extraCss: strin
     );
     doc.head.insertAdjacentHTML("afterbegin", shell(csp, dark, extraCss));
     neutralizeLinks(doc, readOnly);
+    if (csp === CSP_BLOCKED) {
+        // Show the description without a broken-image icon while waiting for consent.
+        doc.querySelectorAll("picture source[srcset], img[srcset]").forEach((el) => {
+            if (/(?:^|[\s,])(?:https?:)?\/\//i.test(el.getAttribute("srcset") ?? "")) el.removeAttribute("srcset");
+        });
+        doc.querySelectorAll("img").forEach((img) => {
+            const src = img.getAttribute("src")?.trim();
+            if (!img.srcset && (!src || /^(?:https?:)?\/\//i.test(src))) img.replaceWith(doc.createTextNode(img.alt));
+        });
+    }
     return `${doc.doctype ? "<!doctype html>" : ""}${doc.documentElement.outerHTML}`;
 }
 
