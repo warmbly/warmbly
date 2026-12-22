@@ -71,11 +71,8 @@ func (s MailboxPlacementState) Residency(now time.Time) time.Duration {
 	if s.AssignedAt == nil {
 		return 0
 	}
-	d := now.Sub(*s.AssignedAt)
-	if d < 0 {
-		return 0
-	}
-	return d
+	// AssignedAt is the database's clock; a stamp ahead of ours is brand new, not unknown.
+	return max(now.Sub(*s.AssignedAt), time.Nanosecond)
 }
 
 // OrganizationPlacementImbalanced reports organization concentration above a fair share.

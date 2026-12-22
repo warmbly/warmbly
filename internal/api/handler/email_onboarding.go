@@ -16,7 +16,8 @@ import (
 
 // OnboardingOAuthStartRequest starts an OAuth round trip for a Gmail or Outlook account.
 type OnboardingOAuthStartRequest struct {
-	Provider string `json:"provider"`
+	WarmupDays int    `json:"warmup_days"`
+	Provider   string `json:"provider"`
 	// LoginHint preselects the mailbox in the provider's picker (an import's sign-in rows).
 	LoginHint string `json:"login_hint"`
 	// Return is "web" when the dashboard starts the flow: a sign-in window without an opener then returns to it.
@@ -31,10 +32,11 @@ type OnboardingOAuthFinishRequest struct {
 
 // OnboardingSMTPIMAPRequest connects an SMTP/IMAP mailbox in a single call.
 type OnboardingSMTPIMAPRequest struct {
-	Email string          `json:"email"`
-	Name  string          `json:"name"`
-	SMTP  *models.Service `json:"smtp"`
-	IMAP  *models.Service `json:"imap"`
+	WarmupDays int             `json:"warmup_days"`
+	Email      string          `json:"email"`
+	Name       string          `json:"name"`
+	SMTP       *models.Service `json:"smtp"`
+	IMAP       *models.Service `json:"imap"`
 }
 
 func (h *Handler) StartEmailOAuth(c *gin.Context) {
@@ -55,7 +57,7 @@ func (h *Handler) StartEmailOAuth(c *gin.Context) {
 	if req.Return == "web" {
 		returnOrigin = c.GetHeader("Origin")
 	}
-	resp, xerr := h.EmailService.OAuthStart(c.Request.Context(), userID, orgID, models.InboxProvider(req.Provider), req.LoginHint, req.Return == "web", returnOrigin)
+	resp, xerr := h.EmailService.OAuthStart(c.Request.Context(), userID, orgID, models.InboxProvider(req.Provider), req.LoginHint, req.Return == "web", returnOrigin, req.WarmupDays)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
@@ -141,7 +143,7 @@ func (h *Handler) ReauthEmailOAuth(c *gin.Context) {
 	if h.refuseLockedMailbox(c, id.String()) {
 		return
 	}
-	resp, xerr := h.EmailService.OAuthReauth(c.Request.Context(), userID, orgID, id, c.GetHeader("Origin"))
+	resp, xerr := h.EmailService.OAuthReauth(nativeReturnContext(c), userID, orgID, id, c.GetHeader("Origin"))
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
@@ -213,10 +215,11 @@ func (h *Handler) ConnectEmailSMTPIMAP(c *gin.Context) {
 	}
 
 	acc, xerr := h.EmailService.OnboardSMTPIMAP(c.Request.Context(), userIDStr, orgID, &models.NewSMTPIMAPAccount{
-		Email: req.Email,
-		Name:  req.Name,
-		SMTP:  req.SMTP,
-		IMAP:  req.IMAP,
+		WarmupDays: req.WarmupDays,
+		Email:      req.Email,
+		Name:       req.Name,
+		SMTP:       req.SMTP,
+		IMAP:       req.IMAP,
 	})
 	if xerr != nil {
 		errx.Handle(c, xerr)
@@ -264,7 +267,7 @@ func (h *Handler) ConnectEmailSMTPIMAPBulk(c *gin.Context) {
 
 	rows := make([]models.NewSMTPIMAPAccount, len(req.Accounts))
 	for i, a := range req.Accounts {
-		rows[i] = models.NewSMTPIMAPAccount{Email: a.Email, Name: a.Name, SMTP: a.SMTP, IMAP: a.IMAP}
+		rows[i] = models.NewSMTPIMAPAccount{WarmupDays: a.WarmupDays, Email: a.Email, Name: a.Name, SMTP: a.SMTP, IMAP: a.IMAP}
 	}
 
 	result := h.EmailService.OnboardSMTPIMAPBulk(c.Request.Context(), userIDStr, orgID, rows)

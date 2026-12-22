@@ -653,6 +653,9 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	threadSubject := s.threadSubject(ctx, campaign.ID, sequence, threadParent)
 	if threadSubject != "" {
 		rawSubject = threadSubject
+		if threadParent != nil && threadParent.SubjectSent {
+			rawSubject = "" // Already rendered subject data must never be treated as template source.
+		}
 	}
 	// A lead's own copy of the step replaces it, A/B variants included. Fail
 	// closed: sending the shared copy to a lead someone personalized for is wrong.
@@ -828,6 +831,12 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// rewritten into a tracked ticket.
 	bodyHTML, bodyPlain = appendOptOut(bodyHTML, bodyPlain, optOut, unsubscribeURL)
 
+	// STEP 12.6: A reply in the thread quotes the email it answers, as a mail client does.
+	// Last, so the quote's links are neither tracked nor credited to this send.
+	if threadParent != nil {
+		bodyHTML, bodyPlain = s.quoteThreadParent(ctx, orgID, contact.ID, threadParent, account, append(append([]string{contact.Email}, copyCC...), copyBCC...), bodyHTML, bodyPlain)
+	}
+
 	// STEP 12.75: Copy any embedded stylesheet onto the elements it matches.
 	// Outlook.com, Yahoo and Gmail's mobile clients drop <style> blocks, so a
 	// design written with classes arrives unstyled without this. Last, so the
@@ -885,7 +894,20 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		s.retryCampaignTickLater(ctx, taskRecord)
 		return errx.InternalError()
 	}
-	reserved, rerr := s.campaignProgressRepo.ReserveSend(ctx, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, nextPair.IsNewLead, rendered.Arm, sendTracking)
+	reserved, rerr := s.campaignProgressRepo.ReserveSend(ctx, campaign.ID, contact.ID, sequence.ID, taskID, account.ID, nextPair.IsNewLead, rendered.Arm, sendTracking, nextPair.Allowance)
+	if errors.Is(rerr, repository.ErrSenderShareClaimed) {
+		// Either failure must reach keepChainAfterFailure on a fresh context.
+		if err := s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "completed"); err != nil {
+			errs.CaptureException(err)
+			return errx.InternalError()
+		}
+		if err := s.createCampaignTask(ctx, campaign.ID, accountID, scheduler.ClaimRetrySlot()); err != nil {
+			errs.CaptureException(err)
+			return errx.InternalError()
+		}
+		executionStatus = "completed"
+		return nil
+	}
 	if rerr != nil {
 		// The attempt could not be made durable, so it must not be made at all.
 		// Retry the whole task rather than sending something nothing remembers.
@@ -2127,7 +2149,12 @@ func selectAndRender(ctx context.Context, picker variantSelector, orgID, campaig
 		resolveLinks(&rawSubject, &rawBodyHTML, &rawBodyPlain)
 	}
 	out := renderedCopy{Arm: arm}
+	var issues []string
+	extra.problems = &issues
 	out.Subject, out.BodyHTML, out.BodyPlain = renderLeadCopy(campaignID, sequenceID, contact, extra, rawSubject, rawBodyHTML, rawBodyPlain)
+	if len(issues) > 0 {
+		return renderedCopy{}, errx.New(errx.BadRequest, issues[0])
+	}
 	if out.BodyPlain == "" && out.BodyHTML != "" {
 		out.BodyPlain = ExtractPlainTextFromHTML(out.BodyHTML)
 	}

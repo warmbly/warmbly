@@ -25,6 +25,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/kit";
 import { ErrorState } from "@/components/ErrorState";
+import { countLabel } from "@/components/data/countLabel";
 import { exportCsv } from "@/lib/exportCsv";
 import { cn } from "@/lib/utils";
 
@@ -157,10 +158,7 @@ export function DataTable<T>({
     const rowH = compact ? "h-8" : "h-10";
     const alignCls = (a?: string) => (a === "right" ? "text-right" : a === "center" ? "text-center" : "text-left");
 
-    const count =
-        pager?.total != null
-            ? `${pager.total.toLocaleString()} ${noun}`
-            : `${rows.length} ${rows.length === 1 ? noun.replace(/s$/, "") : noun}`;
+    const count = countLabel(pager?.total ?? rows.length, noun);
 
     const iconBtn = "grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent";
 

@@ -358,15 +358,27 @@ type WarmupPlacementMailbox struct {
 	DailyInboxRate []*float64 `json:"daily_inbox_rate"`
 }
 
+// FirstConversationPlacement counts the original landing of the first opener between two mailboxes.
+type FirstConversationPlacement struct {
+	Group      string `json:"group"`
+	Sent       int    `json:"sent"`
+	Inbox      int    `json:"inbox"`
+	Tabs       int    `json:"tabs"`
+	Spam       int    `json:"spam"`
+	Other      int    `json:"other"`
+	Unobserved int    `json:"unobserved"`
+}
+
 // WarmupPlacementReport is where warmup mail landed over a date range, for one
 // mailbox or for the whole workspace.
 type WarmupPlacementReport struct {
-	EmailAccountID *uuid.UUID                `json:"email_account_id,omitempty"`
-	DateRange      DateRange                 `json:"date_range"`
-	Summary        WarmupPlacementCounts     `json:"summary"`
-	Rate           WarmupPlacementRate       `json:"rate"`
-	Daily          []WarmupPlacementDay      `json:"daily"`
-	Providers      []WarmupPlacementProvider `json:"providers"`
+	EmailAccountID     *uuid.UUID                   `json:"email_account_id,omitempty"`
+	DateRange          DateRange                    `json:"date_range"`
+	Summary            WarmupPlacementCounts        `json:"summary"`
+	Rate               WarmupPlacementRate          `json:"rate"`
+	Daily              []WarmupPlacementDay         `json:"daily"`
+	Providers          []WarmupPlacementProvider    `json:"providers"`
+	FirstConversations []FirstConversationPlacement `json:"first_conversations"`
 	// Mailboxes is present on the workspace report only, worst rate first.
 	Mailboxes []WarmupPlacementMailbox `json:"mailboxes,omitempty"`
 }

@@ -80,6 +80,7 @@ func inFlightHold(a *repository.SendAdmission, now time.Time) bool {
 // availability pre-pass and the placement that follows it cost one query each
 // rather than two.
 type campaignPass struct {
+	shared          map[uuid.UUID]senderBook
 	locations       map[string]*time.Location
 	campaign        *models.Campaign
 	coldRamp        map[uuid.UUID]repository.ColdRampState

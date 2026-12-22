@@ -23,8 +23,10 @@ import (
 // family. The copy itself is left out of lists.
 type TestView struct {
 	models.PlacementTest
-	Summary  models.PlacementCounts         `json:"summary"`
-	Families []models.PlacementFamilyCounts `json:"families"`
+	ManagedIncomplete bool                           `json:"managed_incomplete,omitempty"`
+	ManagedProviders  []string                       `json:"managed_providers,omitempty"`
+	Summary           models.PlacementCounts         `json:"summary"`
+	Families          []models.PlacementFamilyCounts `json:"families"`
 }
 
 // ResultView is one probe as the dashboard shows it.
@@ -63,6 +65,8 @@ type TestDetail struct {
 // left.
 type Overview struct {
 	Panels         []models.PlacementPanelInfo `json:"panels"`
+	Managed        *models.PlacementPanelInfo  `json:"managed,omitempty"`
+	ManagedEnabled bool                        `json:"managed_enabled"`
 	Usage          models.PlacementUsage       `json:"usage"`
 	WorkspaceSeeds int                         `json:"workspace_seeds"`
 	SeedsPerTest   int                         `json:"seeds_per_test"`
@@ -96,6 +100,33 @@ func (s *service) view(t models.PlacementTest, results []models.PlacementResult,
 		t.BodyHTML, t.BodyPlain = "", ""
 	}
 	v := TestView{PlacementTest: t, Families: []models.PlacementFamilyCounts{}}
+	// Live changes and small samples would let a sender reconstruct individual placements.
+	if t.Panel == models.PlacementPanelManaged {
+		chosen := map[string]bool{}
+		for _, r := range results {
+			if !chosen[r.Family] && models.ManagedPlacementProvider(r.Family) {
+				chosen[r.Family] = true
+				v.ManagedProviders = append(v.ManagedProviders, r.Family)
+			}
+		}
+		sort.Strings(v.ManagedProviders)
+		if t.Status == models.PlacementStatusRunning {
+			v.Summary.AddN(models.PlacementFolderPending, len(results))
+			v.Summary.Finish()
+			return v
+		}
+		confirmed := map[string]int{}
+		for _, r := range results {
+			if models.PlacementFolderResolved(r.Folder) {
+				confirmed[r.Family]++
+			}
+		}
+		if t.Status != models.PlacementStatusCompleted || !models.ValidManagedSample(confirmed, len(results)) {
+			v.ManagedIncomplete = true
+			v.Summary.Finish()
+			return v
+		}
+	}
 	byFamily := map[string]*models.PlacementCounts{}
 	for _, r := range results {
 		v.Summary.Add(r.Folder)
@@ -116,6 +147,9 @@ func (s *service) view(t models.PlacementTest, results []models.PlacementResult,
 }
 
 func resultViews(panel string, results []models.PlacementResult) []ResultView {
+	if panel == models.PlacementPanelManaged {
+		return []ResultView{}
+	}
 	out := make([]ResultView, 0, len(results))
 	for _, r := range results {
 		seed := r.SeedAddress
@@ -214,6 +248,7 @@ func panelInfo(panel string, seeds []models.PlacementSeed, metered bool) models.
 func (s *service) Overview(ctx context.Context, orgID uuid.UUID) (*Overview, *errx.Error) {
 	pol := s.policy(ctx)
 	out := &Overview{SeedsPerTest: pol.SeedsPerTest, SpacingSeconds: pol.SpacingSeconds}
+	out.ManagedEnabled = s.managedEnabled(ctx, orgID)
 	usage, xerr := s.usage(ctx, orgID)
 	if xerr != nil {
 		return nil, xerr

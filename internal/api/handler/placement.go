@@ -65,6 +65,22 @@ func (h *Handler) GetPlacementOverview(c *gin.Context) {
 		errx.JSON(c, xerr)
 		return
 	}
+	if raw := c.Query("sender_account_id"); raw != "" {
+		sender, err := uuid.Parse(raw)
+		if err != nil {
+			errx.JSON(c, errx.New(errx.BadRequest, "invalid sender_account_id"))
+			return
+		}
+		if !middleware.EmailAccountAllowed(c, sender) {
+			errx.JSON(c, errx.New(errx.Forbidden, "this API key cannot send from that mailbox"))
+			return
+		}
+		out.Managed, xerr = h.PlacementService.ManagedPanel(c.Request.Context(), *orgID, sender)
+		if xerr != nil {
+			errx.JSON(c, xerr)
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"data": out})
 }
 
@@ -81,6 +97,7 @@ type createPlacementTestRequest struct {
 	SeedIDs         []uuid.UUID `json:"seed_ids"`
 	Families        []string    `json:"families"`
 	Pace            string      `json:"pace"`
+	GapMinutes      *int        `json:"gap_minutes"`
 	// MaxUSD is the most the caller agrees to pay; MaxCredits is the legacy
 	// form, read only when max_usd is absent.
 	MaxUSD     *float64 `json:"max_usd"`
@@ -152,6 +169,7 @@ func (h *Handler) CreatePlacementTest(c *gin.Context) {
 		SeedIDs:         req.SeedIDs,
 		Families:        req.Families,
 		Pace:            req.Pace,
+		GapMinutes:      req.GapMinutes,
 		MaxSpend:        agreedSpend(req.MaxUSD, req.MaxCredits),
 		Origin:          models.PlacementOriginManual,
 	})

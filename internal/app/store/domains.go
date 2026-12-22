@@ -47,7 +47,7 @@ func detailsOf(d *graphkit.Domain) domainDetails {
 			CheckedAt: d.ConnectionCheckedAt, CurrentNameservers: nonNil(d.CurrentNameservers),
 			DNSProvider: providerView(d.DNSProvider), RecordsCheck: recordsCheckView(d.RecordsCheck)}
 	}
-	if v := d.RegistrantVerification; v != nil {
+	if v := d.RegistrantVerification; v != nil && !v.Automatic {
 		out.OwnerVerification = &OwnerVerification{Status: v.Status, Email: v.Email, Deadline: v.Deadline}
 	}
 	if t := d.Transfer; t != nil {

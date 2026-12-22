@@ -89,6 +89,7 @@ type Service interface {
 	// enqueues a delivery for each. Returns the event ID so callers can
 	// log/audit. If no endpoints match, this is a no-op.
 	Dispatch(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) (uuid.UUID, error)
+	AdmitArchive(ctx context.Context, thread models.UniboxThreadRef) bool
 
 	// WireDispatchSink attaches a single fan-out sink invoked for every
 	// dispatched event (even when no webhook endpoint matches). Idempotent
@@ -233,12 +234,13 @@ func (s *service) throttled(ctx context.Context, orgID uuid.UUID, eventType mode
 	return false
 }
 
-func (s *service) Dispatch(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) (uuid.UUID, error) {
-	eventID := uuid.New()
-	if durableID := repository.SendResultEffectEventID(ctx); durableID != uuid.Nil {
-		eventID = durableID
-	}
+// Archive events use the same record sinks and dispatch limits as other events.
+// Their webhook deliveries and integration jobs are then committed together.
+func (s *service) AdmitArchive(ctx context.Context, thread models.UniboxThreadRef) bool {
+	return s.admitEvent(ctx, thread.OrganizationID, models.WebhookEventThreadArchived, thread.ArchiveEventData())
+}
 
+func (s *service) admitEvent(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) bool {
 	for _, sink := range s.recordSinks {
 		sink(ctx, orgID, eventType, data)
 	}
@@ -247,7 +249,16 @@ func (s *service) Dispatch(ctx context.Context, orgID uuid.UUID, eventType model
 	// event source (notably a campaign "notify" action over a large lead list)
 	// from flooding the org's webhooks and integration sinks. Checked before
 	// both the sink and endpoint enqueue so an over-cap event reaches neither.
-	if s.throttled(ctx, orgID, eventType) {
+	return !s.throttled(ctx, orgID, eventType)
+}
+
+func (s *service) Dispatch(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any) (uuid.UUID, error) {
+	eventID := uuid.New()
+	if durableID := repository.SendResultEffectEventID(ctx); durableID != uuid.Nil {
+		eventID = durableID
+	}
+
+	if !s.admitEvent(ctx, orgID, eventType, data) {
 		return eventID, nil
 	}
 
@@ -296,7 +307,7 @@ func (s *service) Dispatch(ctx context.Context, orgID uuid.UUID, eventType model
 var graphKitCallback = regexp.MustCompile(`^https://api\.graphkit\.com/webhooks/email/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\?token=[A-Za-z0-9_-]+$`)
 
 func validateConnectionCallback(app, grant *uuid.UUID, rawURL string, events []string) error {
-	if app == nil || *app != models.GraphKitOAuthApplicationID {
+	if app == nil || !models.GraphKitCallbackApp(*app) {
 		return nil
 	}
 	if grant == nil {

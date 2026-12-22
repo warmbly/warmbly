@@ -17,13 +17,14 @@ import React, { useMemo, useState } from "react";
 import { signatureToPlain } from "@/lib/email/signaturePlain";
 import useBrowseState from "@/hooks/useBrowseState";
 import { mailboxTab, type MailboxTab } from "@/lib/browse-accounts-analytics";
-import { diagnosticSendingAllowed, diagnosticWarmupActive } from "@/lib/diagnosticParticipation";
+import { diagnosticSendingAllowed, diagnosticWarmupActive, MANAGED_RECEIVING_NOTICE, START_WARMUP_NOTICE } from "@/lib/diagnosticParticipation";
 import { cloudStandingUnavailable } from "@/lib/mailboxStatus";
 import { AnimatePresence, motion } from "framer-motion";
 import AdvisorStrip from "@/components/app/advisor/AdvisorStrip";
 import {
     XIcon,
     GaugeIcon,
+    ListOrderedIcon,
     MailCheckIcon,
     BarChart3Icon,
     FlameIcon,
@@ -99,6 +100,7 @@ import { PartnerEnablementNote } from "./PartnerEnablement";
 import { mailboxSource } from "@/lib/mailboxSource";
 import UpdateCredentialsDialog from "./UpdateCredentialsDialog";
 import MailboxPlacementTab from "@/components/app/placement/MailboxPlacementTab";
+import { MailboxCapacity } from "@/components/app/campaigns/SenderCapacity";
 import ScrollStrip from "@/components/ui/scroll-strip";
 import EmailEditor from "../EmailEditor";
 import SendingBehaviorTab from "./SendingBehaviorTab";
@@ -197,7 +199,15 @@ function LifecycleNotice({
 }) {
     const hold = useSendHold(mailboxId);
     const reserve = state.state === "reserve";
-    const copy = reserve
+    const managed = state.advisor_cap !== undefined;
+    const reduced = managed && state.state === "active";
+    const reason = state.advisor_reason === "mailbox_bounce_rate" ? "high bounce rates"
+        : state.advisor_reason === "mailbox_complaint_rate" ? "spam complaints"
+        : state.advisor_reason === "mailbox_spam_placement" ? "poor inbox placement"
+        : "a recent sending pause";
+    const copy = managed
+        ? `Advisor limited campaign sending after ${reason}. Autopilot needs at least three days and fresh healthy delivery data before raising the limit. Other sending limits still apply.`
+        : reserve
         ? "You are holding this mailbox out of campaigns. Warmup keeps running. Turn the hold off below to put it back into rotation."
         : hasHealthSignal
             ? "This mailbox is resting: campaigns are not sending from it while its warmup health recovers. It returns on its own once that health is back and has held steady for three days."
@@ -218,7 +228,7 @@ function LifecycleNotice({
                 <PauseIcon className="w-3.5 h-3.5 mt-px shrink-0 text-slate-500" />
                 <div className="min-w-0 flex-1">
                     <p className="text-[12.5px] font-medium text-slate-900">
-                        Not sending campaigns ({reserve ? "held" : state.state})
+                        {reduced ? `Advisor limit of ${state.advisor_cap} campaign emails per day` : managed ? "Advisor paused campaign sending" : `Not sending campaigns (${reserve ? "held" : state.state})`}
                     </p>
                     <p className="text-[11.5px] text-slate-600 leading-relaxed mt-0.5">
                         {copy}
@@ -231,7 +241,7 @@ function LifecycleNotice({
                             disabled={hold.isPending}
                             className="mt-2 h-7 px-2.5 inline-flex items-center rounded-md border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:border-sky-400 hover:text-sky-700 disabled:opacity-50 transition-colors"
                         >
-                            {hold.isPending ? "Putting back…" : "Put back into campaigns"}
+                            {hold.isPending ? "Updating…" : managed ? "Remove Advisor limit" : "Put back into campaigns"}
                         </button>
                     )}
                 </div>
@@ -392,6 +402,7 @@ function statusTone(status: string) {
 
 const TABS: { key: MailboxTab; label: string; icon: LucideIcon }[] = [
     { key: "overview", label: "Overview", icon: GaugeIcon },
+    { key: "capacity", label: "Capacity & queue", icon: ListOrderedIcon },
     { key: "deliverability", label: "Deliverability", icon: MailCheckIcon },
     { key: "analytics", label: "Analytics", icon: BarChart3Icon },
     { key: "warmup", label: "Warmup", icon: FlameIcon },
@@ -468,7 +479,8 @@ const LOCAL_PARTICIPATION: (keyof Inbox)[] = ["test_mode", "test_send_enabled", 
 function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsumed, canWarmup = true }: { mailbox: Inbox; onClose: () => void; initialTab?: MailboxTab; tabIntentKey?: number; onTabIntentConsumed?: () => void; canWarmup?: boolean }) {
     const [savedTab, setTab] = useBrowseState<MailboxTab>(`emails.mailbox.${mailbox.id}.tab`, "overview", mailboxTab,
         initialTab === undefined ? undefined : { initialOverride: initialTab });
-    const tabs = mailbox.purchased ? PURCHASED_TABS : TABS;
+    const canViewCampaigns = usePermission("VIEW_CAMPAIGNS");
+    const tabs = (mailbox.purchased ? PURCHASED_TABS : TABS).filter((t) => t.key !== "capacity" || canViewCampaigns);
     const tab: MailboxTab = tabs.some((t) => t.key === savedTab) ? savedTab : "overview";
     React.useEffect(() => {
         if (initialTab !== undefined) {
@@ -650,6 +662,7 @@ function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsume
             {/* Body */}
             <div className="flex-1 min-h-0 overflow-y-auto">
                 {tab === "overview" && <OverviewTab status={status.data} loading={status.isPending} mailbox={mailbox} warmup={warmup.data} warmupState={effectiveWarmup} onOpenSignin={() => setTab("settings")} />}
+                {tab === "capacity" && <MailboxCapacity accountId={mailbox.id} />}
                 {tab === "deliverability" && <MailboxPlacementTab mailboxId={mailbox.id} poolHealth={status.data?.warmup_health} />}
                 {tab === "analytics" && <AnalyticsTab warmup={warmup.data} replyTarget={warmupReplyTarget(mailbox.warmup_reply_rate)} loading={warmup.isPending} failed={warmup.isError} retry={() => void warmup.refetch()} />}
                 {tab === "warmup" && <WarmupTab form={form} update={update} status={status.data} mailbox={mailbox} canWarmup={canWarmup} warmup={effectiveWarmup} />}
@@ -1457,7 +1470,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
             onError: (e) => toast.error(buildError(e as unknown as AppError)),
         });
         if (action === "start" || action === "resume") {
-            confirm.show("Authorize automated warmup sends and replies? Starting from Off also enables receiving tests with spam rescue, reads, importance and stars or flags where supported. Tests are disclosed automation, not organic engagement or a proven reputation boost. Provider policies still apply.", execute);
+            confirm.show(START_WARMUP_NOTICE, execute);
         } else execute();
     };
 
@@ -1593,6 +1606,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                             <span>Allow receiving tests and automated mailbox actions</span>
                             <Toggle value={!!form.test_receive_enabled} onChange={(v) => update({ test_receive_enabled: v })} ariaLabel="Allow receiving tests and automated mailbox actions" />
                         </div>
+                        <p className="text-xs text-slate-500">{MANAGED_RECEIVING_NOTICE} Managed tests stay where they land and receive no automated replies. Disable receiving here to stop future tests.</p>
                     </>}
                     <p className="text-xs text-slate-500">Save to apply. Sending also requires an active schedule and sender role. Receiving also requires warmup to be on; a paused mailbox receives nothing. Receiving allows automated spam rescue, reads, importance and stars or flags where supported. Receive-only does not authorize replies. Actions are probabilistic, not human engagement or a guaranteed reputation improvement. Off also stops placement tests, not legitimate campaign mail.</p>
                     <label className="flex items-center justify-between gap-3 text-xs text-slate-700">

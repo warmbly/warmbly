@@ -14,6 +14,22 @@ import (
 )
 
 func (h *Handler) CreateSequence(c *gin.Context) {
+	switch c.DefaultQuery("link", "false") {
+	case "true":
+		h.createSequence(c, true)
+	case "false":
+		h.createSequence(c, false)
+	default:
+		errx.Handle(c, errx.New(errx.BadRequest, "link must be true or false."))
+	}
+}
+
+// A distinct path prevents an older server from silently creating a detached step.
+func (h *Handler) AppendSequence(c *gin.Context) {
+	h.createSequence(c, true)
+}
+
+func (h *Handler) createSequence(c *gin.Context, link bool) {
 	orgID := middleware.GetOrganizationID(c)
 	if orgID == nil {
 		errx.Handle(c, errx.New(errx.BadRequest, "no organization selected"))
@@ -37,12 +53,18 @@ func (h *Handler) CreateSequence(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.SequenceService.Create(c.Request.Context(), orgID.String(), id)
+	var resp *models.Sequence
+	var err *errx.Error
+	if link {
+		resp, err = h.SequenceService.Append(c.Request.Context(), orgID.String(), id, &data)
+	} else {
+		resp, err = h.SequenceService.Create(c.Request.Context(), orgID.String(), id)
+	}
 	if err != nil {
 		errx.Handle(c, err)
 		return
 	}
-	if data != (models.UpdateSequence{}) {
+	if !link && data != (models.UpdateSequence{}) {
 		updated, uerr := h.SequenceService.Update(c.Request.Context(), orgID.String(), id, resp.ID.String(), &data)
 		if uerr != nil {
 			// A refused body leaves no blank step behind.

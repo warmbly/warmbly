@@ -10,7 +10,7 @@ import { useResumeStoreMailbox, useSetStoreMailboxPhoto, useStoreStatus } from "
 import type { StoreMailbox } from "@/lib/api/models/app/store/Store";
 import { PROVIDER_NAMES } from "@/lib/buy/cart";
 import { fmtMonthly } from "@/lib/buy/money";
-import { storeErrorMessage } from "@/lib/buy/errors";
+import { storeErrorCode, storeErrorMessage } from "@/lib/buy/errors";
 import { shortDate as day, storeMailboxEnded } from "@/lib/buy/purchased";
 import PhotoPicker from "./PhotoPicker";
 import { MailboxRateNote } from "./MailboxRenewals";
@@ -29,7 +29,7 @@ export default function SubscriptionCard({ emailAccountId }: { emailAccountId: s
 function Card({ m }: { m: StoreMailbox }) {
     const confirm = useConfirm();
     // Every mailbox is charged together, a few days before the workspace's billing day.
-    const status = useStoreStatus().data;
+    const status = useStoreStatus(true, { showForecast: true }).data;
     const nextCharge = day(status?.next_bundle?.charge_on ?? null);
     const canBill = usePermission("MANAGE_BILLING");
     const cancel = useCancelAtPeriodEnd();
@@ -45,12 +45,18 @@ function Card({ m }: { m: StoreMailbox }) {
 
     const askResume = () =>
         confirm.show(
-            `Keep ${m.email}? It renews for ${fmtMonthly(m.monthly_micros)} on ${ends ?? "its renewal date"}.`,
+            m.monthly_micros > 0 && (status?.metered ?? !!m.after_first_year_monthly_micros)
+                ? `Keep ${m.email} at ${fmtMonthly(m.monthly_micros)}? If the next month is due, we’ll collect it separately now. We use your added funds first and charge your saved card for any shortfall. A minimum card charge may apply.`
+                : `Keep ${m.email}? It will continue to renew monthly.`,
             async () => {
                 try {
                     await resume.mutateAsync(m.id);
                     toast.success(`${m.email} will keep renewing`);
                 } catch (e) {
+                    if (storeErrorCode(e) === "payment_processing") {
+                        toast("Payment is processing. We’ll retry the mailbox resume after it clears.");
+                        return;
+                    }
                     toast.error(storeErrorMessage(e));
                 }
             },
@@ -78,7 +84,14 @@ function Card({ m }: { m: StoreMailbox }) {
                     <div className="text-[11px] text-slate-500">
                         {ended
                             ? "Bought through Warmbly. No longer billed."
-                            : `Bought through Warmbly. ${paid ? `Paid through ${paid}. ` : ""}${nextCharge && !m.cancels_at ? `Next charge ${nextCharge} with your other mailboxes.` : "Billed monthly with your other mailboxes."}`}
+                            : `Bought through Warmbly. ${paid ? `Paid through ${paid}. ` : ""}`}
+                        {!ended && !m.cancels_at && status?.metered && (
+                            status.next_bundle_unavailable
+                                ? "The next charge date is temporarily unavailable."
+                                : nextCharge && status.next_bundle?.mailboxes
+                                  ? `Next mailbox bill ${nextCharge}.`
+                                  : "Billed monthly with your other mailboxes."
+                        )}
                     </div>
                     {!ended && <MailboxRateNote mailbox={m} />}
                 </div>

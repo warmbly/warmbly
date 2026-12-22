@@ -242,7 +242,7 @@ Guards decide who an [import from a HubSpot list](#importing-from-hubspot-lists)
 
 Two things put Warmbly inside HubSpot itself, so a rep never has to switch tabs to act on a contact:
 
-- **The Warmbly card** on every contact record shows the contact's Warmbly status, each campaign they are in with its step, and why a lead is paused. From the card you can add the contact to a campaign, pause or resume all of their campaigns, and open them in Warmbly. A contact new to Warmbly is created from the HubSpot record when you add them.
+- **The Warmbly card** on every contact record shows the contact's Warmbly status, each campaign they are in with its step, and why a lead is paused. From the card you can add the contact to a campaign, pause or resume all of their campaigns, and open them in Warmbly. Resume leaves [external reply pauses](./campaigns.mdx#mark-a-lead-as-replied) in place. A contact new to Warmbly is created from the HubSpot record when you add them.
 - **The "Add to Warmbly campaign" workflow action** enrolls a workflow's contacts in the campaign you pick, so a HubSpot list, form or lifecycle change can feed outreach on its own. Contacts who opted out of email in HubSpot are skipped, and the action reports what happened in its output for the next step of the workflow.
 
 The card acts as the Warmbly member matched to the HubSpot user viewing it (see [owners](#owners)), with that member's role:
@@ -303,6 +303,12 @@ Changes you make in the dashboard go to HubSpot while you wait. Activity logging
 Warmbly keeps its calls under HubSpot's limit for each HubSpot account (about 90 requests every 10 seconds, shared across every Warmbly process), and waits and retries when HubSpot asks it to slow down.
 
 </Fold>
+
+## On iPhone and iPad
+
+In the [iOS app](./mobile.mdx), open **CRM > CRM provider and sync** to check the connection, sync health and failures, field mapping and enrollment rules. Applying sync and enrollment rules asks you to confirm first. Pipelines and stages are managed in HubSpot, and **Edit in HubSpot** opens them there.
+
+On a contact, choose **Contact tools > Connected CRM** to see the linked HubSpot record. With permission to manage contacts, you can change its owner, lifecycle stage and lead status, or set **No owner**. The app asks before it updates the record in HubSpot. Editing the Warmbly contact itself is a separate action. An opt-out in HubSpot shows on that record.
 
 <Fold>
 

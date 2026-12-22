@@ -23,8 +23,8 @@ export function inlineHashes(html) {
   return scripts;
 }
 
-// The partner program's click endpoint, reached only when PUBLIC_PARTNER_LINK_DOMAIN is set.
-export const PARTNER_CLICK_ORIGIN = 'https://api.dub.co';
+// The partner program's click endpoint, reached only when PUBLIC_TOLT_TRACKING is set.
+export const PARTNER_CLICK_ORIGIN = 'https://api.warmbly.com';
 
 export function contentSecurityPolicy(scripts, analyticsHost, partnerClicks = false) {
   const analytics = [];
@@ -64,7 +64,7 @@ export default function contentSecurityPolicyHeaders() {
           configResolved: ({ mode, envDir }) => {
             const env = loadEnv(mode, envDir, 'PUBLIC_POSTHOG_');
             analyticsHost = env.PUBLIC_POSTHOG_KEY ? env.PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com' : undefined;
-            partnerClicks = !!loadEnv(mode, envDir, 'PUBLIC_PARTNER_').PUBLIC_PARTNER_LINK_DOMAIN;
+            partnerClicks = loadEnv(mode, envDir, 'PUBLIC_TOLT_').PUBLIC_TOLT_TRACKING === 'true';
           },
         }] } });
       },

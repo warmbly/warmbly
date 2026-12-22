@@ -203,7 +203,7 @@ func (h *Handler) StartIntegrationOAuth(c *gin.Context) {
 		return
 	}
 	params := map[string]string{"environment": p.Environment, "domain": p.Domain}
-	resp, err := h.IntegrationService.OAuthStart(c.Request.Context(), orgID, userID, provider, p.Label, params)
+	resp, err := h.IntegrationService.OAuthStart(nativeReturnContext(c), orgID, userID, provider, p.Label, params)
 	if err != nil {
 		var xe *errx.Error
 		if errors.As(err, &xe) {
@@ -273,13 +273,16 @@ func (h *Handler) ReauthIntegration(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.BadRequest, "invalid id"))
 		return
 	}
-	resp, rerr := h.IntegrationService.Reauth(c.Request.Context(), orgID, userID, id)
+	resp, rerr := h.IntegrationService.Reauth(nativeReturnContext(c), orgID, userID, id)
 	if rerr != nil {
 		integrationFailure(c, rerr)
 		return
 	}
 	c.JSON(http.StatusOK, resp)
 }
+
+// integrationNativeReturn is the one app address an integration or Slack sign-in started with ?return=native returns to.
+const integrationNativeReturn = "warmbly://integration-oauth"
 
 // IntegrationOAuthCallback is the public bouncer page the provider redirects to.
 // It postMessages the code+state back to the SPA opener, which then calls
@@ -307,13 +310,22 @@ func (h *Handler) IntegrationOAuthCallback(c *gin.Context) {
 		origin = h.SlackService.OAuthReturnOrigin(c.Request.Context(), payload["state"])
 	}
 	origin = config.TrustedOrigin(origin)
+	// Only a live state minted for the app reaches its fixed scheme, and never an opener.
+	app := ""
+	if strings.HasPrefix(payload["state"], config.NativeStateMarker) {
+		if origin != "" {
+			app = integrationNativeReturn
+		}
+		origin = ""
+	}
 	if origin != "" {
 		relay = origin + "/oauth-return"
 	}
 	originBlob, _ := json.Marshal(origin)
 	relayBlob, _ := json.Marshal(relay)
+	appBlob, _ := json.Marshal(app)
 	notice := "Finishing connection… you can close this window."
-	if origin == "" {
+	if origin == "" && app == "" {
 		notice = callbackNoOriginNotice
 	}
 	html := `<!doctype html><html><head><meta charset="utf-8"><title>Connecting…</title></head>
@@ -326,13 +338,18 @@ func (h *Handler) IntegrationOAuthCallback(c *gin.Context) {
   var msg = ` + string(blob) + `;
   var origin = ` + string(originBlob) + `;
   var relay = ` + string(relayBlob) + `;
-  if (!origin) { return; }
+  var app = ` + string(appBlob) + `;
+  if (!origin && !app) { return; }
   var hasOpener = false;
   try { hasOpener = !!window.opener; } catch (e) {}
+  var q = "source=integration&code=" + encodeURIComponent(msg.code || "") +
+    "&state=" + encodeURIComponent(msg.state || "") +
+    "&error=" + encodeURIComponent(msg.error || "");
+  if (app) {
+    if (!hasOpener) { try { window.location.replace(app + "?" + q); } catch (e) {} }
+    return;
+  }
   if (!hasOpener) {
-    var q = "source=integration&code=" + encodeURIComponent(msg.code || "") +
-      "&state=" + encodeURIComponent(msg.state || "") +
-      "&error=" + encodeURIComponent(msg.error || "");
     try { window.location.replace(relay + "#" + q); } catch (e) {}
     return;
   }
@@ -967,8 +984,17 @@ func (h *Handler) TestAutomation(c *gin.Context) {
 		errx.JSON(c, errx.New(errx.BadRequest, "invalid id"))
 		return
 	}
+	// The body is optional; one that cannot be read runs nothing, so a guarded test never becomes an unguarded paid one.
 	var req models.DryRunRequest
-	_ = c.ShouldBindJSON(&req) // body is optional; server builds a sample if empty
+	if err := json.NewDecoder(c.Request.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		var perr *time.ParseError
+		if errors.As(err, &perr) {
+			errx.JSON(c, errx.New(errx.BadRequest, "expected_updated_at must be an RFC 3339 timestamp"))
+			return
+		}
+		errx.JSON(c, errx.New(errx.BadRequest, "invalid test request"))
+		return
+	}
 	res, derr := h.IntegrationService.DryRunAutomation(c.Request.Context(), orgID, id, req)
 	if derr != nil {
 		integrationFailure(c, derr)

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 // unique indexes). The inbox agent treats it as "someone else already handled
 // this reply" and stops without charging.
 var ErrDraftExists = errors.New("a draft already exists for this thread or message")
+var ErrDraftOutdated = errors.New("this message is no longer waiting for a reply")
 
 // Upsert outcomes the caller maps to API errors.
 var (
@@ -68,9 +70,8 @@ type AIDraftRepository interface {
 	// draft for the thread (or a draft for the same inbound message) already
 	// exists, so the caller can stop without double-drafting or double-charging.
 	CreateDraft(ctx context.Context, d *models.AIThreadDraft) error
-	// HasActiveDraft reports whether a pending draft exists for the thread, or any
-	// draft exists for the inbound message (a cheap pre-check before generating).
-	HasActiveDraft(ctx context.Context, orgID uuid.UUID, threadID string, sourceMessageID *uuid.UUID) (bool, error)
+	DraftEligibility(ctx context.Context, orgID uuid.UUID, threadID string, sourceID uuid.UUID) (DraftEligibility, error)
+	RecordDraftSkip(ctx context.Context, orgID, sourceID uuid.UUID, reason string) (bool, error)
 	// DeleteDraft removes a draft by id (used to unwind a reserved row when the
 	// credit charge fails, so no orphan pending draft lingers).
 	DeleteDraft(ctx context.Context, id uuid.UUID) error
@@ -78,19 +79,16 @@ type AIDraftRepository interface {
 	GetDraft(ctx context.Context, orgID, id uuid.UUID) (*models.AIThreadDraft, error)
 	// ListPendingDrafts returns the org's pending drafts, newest first.
 	ListPendingDrafts(ctx context.Context, orgID uuid.UUID, limit int) ([]models.AIThreadDraft, error)
+	ListPendingDraftsForThread(ctx context.Context, orgID uuid.UUID, threadID string) ([]models.AIThreadDraft, error)
 	// CountPendingDrafts returns the org's pending-draft count (the unibox badge).
 	CountPendingDrafts(ctx context.Context, orgID uuid.UUID) (int64, error)
 	// SetDraftStatus transitions a PENDING draft to approved/discarded. Returns
 	// false when the draft is missing or already resolved (idempotent human action).
 	SetDraftStatus(ctx context.Context, orgID, id uuid.UUID, status string) (bool, error)
-	// RevertApprovedToPending puts an APPROVED draft back to pending, used when
-	// the approve claim succeeded but the actual send then failed. Returns false
-	// when the draft is not in the approved state (nothing to revert).
-	RevertApprovedToPending(ctx context.Context, orgID, id uuid.UUID) (bool, error)
-	// ClaimDraftForApproval flips a PENDING draft to approved and returns the row as
-	// claimed, which is exactly what the caller sends. nil when the draft is missing,
-	// already resolved, or (when allowed is non-nil) in a mailbox outside allowed.
-	ClaimDraftForApproval(ctx context.Context, orgID, id uuid.UUID, allowed []uuid.UUID) (*models.AIThreadDraft, error)
+	// RecoverFailedApproval restores the draft unless a newer verdict has ruled it out.
+	RecoverFailedApproval(ctx context.Context, orgID, id uuid.UUID) (*models.UniboxThreadRef, error)
+	// A restricted approval requires the sending mailbox and the entire conversation.
+	ClaimDraftForApproval(ctx context.Context, orgID, id uuid.UUID, allowed []uuid.UUID, expectedSubject *string) (*models.AIThreadDraft, error)
 	// UpsertPendingDraftForThread writes a reply draft for the org's newest inbound
 	// message on the thread: it replaces the body of the thread's pending draft, or
 	// inserts a pending one filled like the inbox agent's. Approved and discarded
@@ -114,12 +112,102 @@ func NewAIDraftRepository(db *pgxpool.Pool) AIDraftRepository {
 
 const aiDraftCols = `id, organization_id, email_account_id, owner_user_id, thread_id, source_message_id,
 	contact_id, campaign_id, to_addr, subject, in_reply_to, body, intent_class, confidence, model, status,
-	created_at, updated_at`
+	created_at, updated_at, automatic_reply`
 
 func scanAIDraft(row pgx.Row, d *models.AIThreadDraft) error {
 	return row.Scan(&d.ID, &d.OrganizationID, &d.EmailAccountID, &d.OwnerUserID, &d.ThreadID, &d.SourceMessageID,
 		&d.ContactID, &d.CampaignID, &d.ToAddr, &d.Subject, &d.InReplyTo, &d.Body, &d.IntentClass, &d.Confidence,
-		&d.Model, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+		&d.Model, &d.Status, &d.CreatedAt, &d.UpdatedAt, &d.AutomaticReply)
+}
+
+// Recheck at insertion because someone may have replied while the model was running.
+func currentDraftSource(org, thread, source string) string {
+	return unansweredDraftSource(org, thread, source, "src.folder = 'inbox' AND src.provider_folder NOT IN ('sent','drafts') AND NOT src.automated AND NOT "+workspaceSenderSQL("src.from_addr", org))
+}
+
+// An explicit draft can answer an archived message. Only automatic creation requires Inbox.
+func unansweredDraftSource(org, thread, source, eligible string) string {
+	return fmt.Sprintf(`EXISTS (
+		SELECT 1 FROM unibox_emails src
+		JOIN email_accounts account ON account.id = src.email_id AND account.organization_id = %[1]s
+		WHERE src.id = %[3]s AND COALESCE(NULLIF(src.thread_id, ''), src.id::text) = %[2]s AND %[4]s
+		  AND NOT EXISTS (
+			SELECT 1 FROM email_tasks et JOIN tasks t ON t.id = et.task_id
+			JOIN email_accounts sender ON sender.id = t.email_account_id
+			WHERE sender.organization_id = %[1]s AND et.thread_id = %[2]s
+			  AND ((t.send_result_state = 'sent' AND COALESCE(t.confirmed_sent_at, t.completed_at, t.created_at) >= src.internal_date)
+			    OR (t.send_result_state IS DISTINCT FROM 'sent' AND t.send_result_state IS DISTINCT FROM 'failed'
+			        AND t.status IN ('pending', 'active', 'completed') AND t.created_at >= src.internal_date))
+		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM unibox_emails newer
+			JOIN email_accounts mb ON mb.id = newer.email_id AND mb.organization_id = %[1]s
+			WHERE newer.thread_id = %[2]s AND newer.folder NOT IN ('drafts','spam','trash') AND NOT newer.filed_forward
+			  AND (newer.internal_date, newer.id) > (src.internal_date, src.id)
+		  )
+	)`, org, thread, source, eligible)
+}
+
+type DraftEligibility struct {
+	Current        bool
+	StartedHere    bool
+	AlreadyDrafted bool
+}
+
+func (r *aiDraftRepository) DraftEligibility(ctx context.Context, orgID uuid.UUID, threadID string, sourceID uuid.UUID) (DraftEligibility, error) {
+	return draftEligibility(ctx, r.db, orgID, threadID, sourceID)
+}
+
+func draftEligibility(ctx context.Context, q draftQuerier, orgID uuid.UUID, threadID string, sourceID uuid.UUID) (DraftEligibility, error) {
+	var state DraftEligibility
+	var direct, flags []string
+	var firstDate time.Time
+	err := q.QueryRow(ctx, `
+		SELECT `+currentDraftSource("$1", "$2", "$3")+`,
+			ue.folder = 'sent' OR ue.provider_folder = 'sent',
+			EXISTS (SELECT 1 FROM ai_thread_drafts
+				WHERE organization_id = $1 AND ((thread_id = $2 AND status = 'pending') OR source_message_id = $3)),
+			ue.in_reply_to, ue.flags, ue.internal_date
+		FROM unibox_emails ue JOIN email_accounts ea ON ea.id = ue.email_id
+		WHERE ea.organization_id = $1 AND ue.thread_id = $2
+		  AND ue.folder NOT IN ('drafts','spam','trash') AND NOT ue.filed_forward
+		ORDER BY ue.internal_date, ue.id LIMIT 1`, orgID, threadID, sourceID).
+		Scan(&state.Current, &state.StartedHere, &state.AlreadyDrafted, &direct, &flags, &firstDate)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return state, nil
+	}
+	if err != nil || state.StartedHere || !state.Current || state.AlreadyDrafted {
+		return state, err
+	}
+
+	// Without a synced Sent copy the first message can still name our send.
+	if parents := mailhdr.ThreadParentIDs(direct, flags); len(parents) > 0 {
+		err = q.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM tasks t JOIN email_accounts sender ON sender.id = t.email_account_id
+			WHERE sender.organization_id = $1 AND t.task_type IN ('campaign','email')
+			  AND t.send_result_state = 'sent' AND COALESCE(t.confirmed_sent_at, t.created_at) <= $3
+			  AND btrim(t.message_id, '<>') = ANY($2::text[])
+		)`, orgID, parents, firstDate).Scan(&state.StartedHere)
+	}
+	return state, err
+}
+
+func (r *aiDraftRepository) RecordDraftSkip(ctx context.Context, orgID, sourceID uuid.UUID, reason string) (bool, error) {
+	res, err := r.db.Exec(ctx, `UPDATE unibox_emails m SET ai_draft_skip_reason = $3
+		FROM email_accounts ea WHERE ea.organization_id = $1 AND m.email_id = ea.id AND m.id = $2
+		  AND m.ai_draft_skip_reason IS DISTINCT FROM $3
+		  AND NOT EXISTS (SELECT 1 FROM ai_thread_drafts WHERE organization_id = $1 AND source_message_id = $2)`,
+		orgID, sourceID, reason)
+	return res.RowsAffected() > 0, err
+}
+
+// Copies of one RFC message may have different thread IDs in different mailboxes.
+func lockDraftSource(ctx context.Context, tx pgx.Tx, source string, args ...any) error {
+	return lockUniboxThreads(ctx, tx, `
+		WITH source(organization_id, thread_id, message_id) AS (`+source+`)
+		SELECT organization_id, thread_id FROM source
+		UNION ALL
+		SELECT organization_id, 'message:' || message_id FROM source WHERE message_id <> ''`, args...)
 }
 
 func (r *aiDraftRepository) CreateDraft(ctx context.Context, d *models.AIThreadDraft) error {
@@ -132,30 +220,58 @@ func (r *aiDraftRepository) CreateDraft(ctx context.Context, d *models.AIThreadD
 	if d.Status == "" {
 		d.Status = models.AIDraftPending
 	}
-	_, err := r.db.Exec(ctx, `
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockDraftSource(ctx, tx, `
+		SELECT ea.organization_id, m.thread_id, m.message_id
+		FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+		WHERE ea.organization_id = $1 AND m.id = $2`, d.OrganizationID, d.SourceMessageID); err != nil {
+		return err
+	}
+	// Sync can reveal an older external opener while a non-campaign draft is being written.
+	if d.CampaignID == nil {
+		if d.SourceMessageID == nil {
+			return ErrDraftOutdated
+		}
+		state, err := draftEligibility(ctx, tx, d.OrganizationID, d.ThreadID, *d.SourceMessageID)
+		if err != nil {
+			return err
+		}
+		if state.AlreadyDrafted {
+			return ErrDraftExists
+		}
+		if !state.Current || !state.StartedHere {
+			return ErrDraftOutdated
+		}
+	}
+	result, err := tx.Exec(ctx, `
 		INSERT INTO ai_thread_drafts
 			(id, organization_id, email_account_id, owner_user_id, thread_id, source_message_id,
 			 contact_id, campaign_id, to_addr, subject, in_reply_to, body, intent_class, confidence, model, status,
-			 created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17)`,
+			 created_at, updated_at, automatic_reply)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18
+		WHERE `+currentDraftSource("$2", "$5", "$6")+`
+		  AND NOT EXISTS (
+			SELECT 1 FROM inbox_tag_results t JOIN unibox_emails m ON m.message_id = t.message_id
+			WHERE t.organization_id = $2 AND m.id = $6 AND t.message_id <> ''
+			  AND t.status = 'complete' AND t.draft_skip_reason IS NOT NULL
+		  )`,
 		d.ID, d.OrganizationID, d.EmailAccountID, d.OwnerUserID, d.ThreadID, d.SourceMessageID,
 		d.ContactID, d.CampaignID, d.ToAddr, d.Subject, d.InReplyTo, d.Body, d.IntentClass, d.Confidence, d.Model, d.Status,
-		now)
+		now, d.AutomaticReply)
 	if isUniqueViolation(err) {
 		return ErrDraftExists
 	}
-	return err
-}
-
-func (r *aiDraftRepository) HasActiveDraft(ctx context.Context, orgID uuid.UUID, threadID string, sourceMessageID *uuid.UUID) (bool, error) {
-	var exists bool
-	err := r.db.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM ai_thread_drafts
-			WHERE (organization_id = $1 AND thread_id = $2 AND status = 'pending')
-			   OR ($3::uuid IS NOT NULL AND source_message_id = $3)
-		)`, orgID, threadID, sourceMessageID).Scan(&exists)
-	return exists, err
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() == 0 {
+		return ErrDraftOutdated
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *aiDraftRepository) DeleteDraft(ctx context.Context, id uuid.UUID) error {
@@ -179,10 +295,18 @@ func (r *aiDraftRepository) ListPendingDrafts(ctx context.Context, orgID uuid.UU
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	return r.listPending(ctx, orgID, "", limit)
+}
+
+func (r *aiDraftRepository) ListPendingDraftsForThread(ctx context.Context, orgID uuid.UUID, threadID string) ([]models.AIThreadDraft, error) {
+	return r.listPending(ctx, orgID, threadID, 1)
+}
+
+func (r *aiDraftRepository) listPending(ctx context.Context, orgID uuid.UUID, threadID string, limit int) ([]models.AIThreadDraft, error) {
 	rows, err := r.db.Query(ctx, `SELECT `+aiDraftCols+`
 		FROM ai_thread_drafts
-		WHERE organization_id = $1 AND status = 'pending'
-		ORDER BY created_at DESC LIMIT $2`, orgID, limit)
+		WHERE organization_id = $1 AND status = 'pending' AND ($3::text = '' OR thread_id = $3)
+		ORDER BY created_at DESC LIMIT $2`, orgID, limit, threadID)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +330,7 @@ func (r *aiDraftRepository) CountPendingDrafts(ctx context.Context, orgID uuid.U
 
 func (r *aiDraftRepository) SetDraftStatus(ctx context.Context, orgID, id uuid.UUID, status string) (bool, error) {
 	tag, err := r.db.Exec(ctx, `
-		UPDATE ai_thread_drafts SET status = $3, updated_at = NOW()
+		UPDATE ai_thread_drafts SET status = $3, automatic_reply = '', updated_at = NOW()
 		WHERE id = $1 AND organization_id = $2 AND status = 'pending'`, id, orgID, status)
 	if err != nil {
 		return false, err
@@ -214,7 +338,7 @@ func (r *aiDraftRepository) SetDraftStatus(ctx context.Context, orgID, id uuid.U
 	return tag.RowsAffected() > 0, nil
 }
 
-func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id uuid.UUID, allowed []uuid.UUID) (*models.AIThreadDraft, error) {
+func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id uuid.UUID, allowed []uuid.UUID, expectedSubject *string) (*models.AIThreadDraft, error) {
 	restricted := allowed != nil
 	if !restricted {
 		allowed = []uuid.UUID{}
@@ -222,10 +346,15 @@ func (r *aiDraftRepository) ClaimDraftForApproval(ctx context.Context, orgID, id
 	var d models.AIThreadDraft
 	// One statement: it waits on an upsert holding the row and returns the version it claimed.
 	err := scanAIDraft(r.db.QueryRow(ctx, `
-		UPDATE ai_thread_drafts SET status = 'approved', updated_at = NOW()
-		WHERE id = $1 AND organization_id = $2 AND status = 'pending'
-		  AND (NOT $3::boolean OR email_account_id = ANY($4::uuid[]))
-		RETURNING `+aiDraftCols, id, orgID, restricted, allowed), &d)
+		UPDATE ai_thread_drafts d SET status = 'approved', automatic_reply = '', updated_at = NOW()
+		WHERE d.id = $1 AND d.organization_id = $2 AND d.status = 'pending'
+		  AND (NOT $3::boolean OR (d.email_account_id = ANY($4::uuid[]) AND d.thread_id <> '' AND (
+			SELECT bool_and(m.email_id = ANY($4)) FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+			WHERE ea.organization_id = $2
+			  AND (m.thread_id = d.thread_id OR (m.thread_id = '' AND m.id::text = d.thread_id))
+		  )))
+		  AND ($5::text IS NULL OR d.subject = $5::text)
+		RETURNING `+aiDraftCols, id, orgID, restricted, allowed, expectedSubject), &d)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -259,7 +388,7 @@ func (r *aiDraftRepository) SettlePendingDraftForThread(ctx context.Context, org
 	}
 	var d models.AIThreadDraft
 	if err := scanAIDraft(tx.QueryRow(ctx, `
-		UPDATE ai_thread_drafts SET status = $3, updated_at = NOW()
+		UPDATE ai_thread_drafts SET status = $3, automatic_reply = '', updated_at = NOW()
 		WHERE id = $1 AND organization_id = $2 AND status = 'pending'
 		RETURNING `+aiDraftCols, cur.ID, orgID, status), &d); err != nil {
 		return nil, err
@@ -273,14 +402,55 @@ func sameReplyText(a, b string) bool {
 	return norm(a) == norm(b)
 }
 
-func (r *aiDraftRepository) RevertApprovedToPending(ctx context.Context, orgID, id uuid.UUID) (bool, error) {
-	tag, err := r.db.Exec(ctx, `
-		UPDATE ai_thread_drafts SET status = 'pending', updated_at = NOW()
-		WHERE id = $1 AND organization_id = $2 AND status = 'approved'`, id, orgID)
+func (r *aiDraftRepository) RecoverFailedApproval(ctx context.Context, orgID, id uuid.UUID) (*models.UniboxThreadRef, error) {
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return tag.RowsAffected() > 0, nil
+	defer tx.Rollback(ctx)
+	if err := lockDraftSource(ctx, tx, `
+		SELECT d.organization_id, d.thread_id, m.message_id FROM ai_thread_drafts d
+		LEFT JOIN unibox_emails m ON m.id = d.source_message_id
+		  AND m.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
+		WHERE d.organization_id = $1 AND d.id = $2`, orgID, id); err != nil {
+		return nil, err
+	}
+
+	// A verdict can have arrived while the send held the approval claim.
+	var ref models.UniboxThreadRef
+	err = tx.QueryRow(ctx, `
+		WITH decision AS (
+			SELECT d.id, m.id AS source_id, COALESCE(m.email_id, d.email_account_id) AS mailbox_id,
+				t.draft_skip_reason, EXISTS (
+					SELECT 1 FROM ai_thread_drafts newer
+					WHERE newer.organization_id = $1 AND newer.thread_id = d.thread_id AND newer.status = 'pending'
+				) OR (d.source_message_id IS NOT NULL AND COALESCE(m.provider_folder, '') <> 'sent'
+					AND NOT `+unansweredDraftSource("$1", "d.thread_id", "d.source_message_id", "src.folder NOT IN ('drafts','spam','trash')")+`) AS superseded
+			FROM ai_thread_drafts d
+			LEFT JOIN unibox_emails m ON m.id = d.source_message_id
+				AND m.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
+			LEFT JOIN inbox_tag_results t ON t.organization_id = $1 AND t.message_id = m.message_id
+				AND t.message_id <> '' AND t.status = 'complete'
+			WHERE d.organization_id = $1 AND d.id = $2
+		), recovered AS (
+			UPDATE ai_thread_drafts d SET automatic_reply = '', updated_at = NOW(),
+				status = CASE WHEN x.draft_skip_reason IS NULL AND NOT x.superseded THEN 'pending' ELSE 'discarded' END
+			FROM decision x
+			WHERE d.id = x.id AND d.organization_id = $1 AND d.status = 'approved'
+			RETURNING d.organization_id, d.thread_id, x.mailbox_id, x.source_id, x.draft_skip_reason
+		), explained AS (
+			UPDATE unibox_emails m SET ai_draft_skip_reason = r.draft_skip_reason
+			FROM recovered r WHERE m.id = r.source_id AND r.draft_skip_reason IS NOT NULL
+		)
+		SELECT organization_id, mailbox_id, thread_id FROM recovered`, orgID, id).
+		Scan(&ref.OrganizationID, &ref.EmailAccountID, &ref.ThreadID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ref, tx.Commit(ctx)
 }
 
 // draftInbound is the message a draft answers, with its mailbox owner, the outside
@@ -328,6 +498,9 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if err := lockUniboxThread(ctx, tx, orgID, p.ThreadID); err != nil {
+		return nil, false, err
+	}
 	in, err := replyAnchor(ctx, tx, orgID, p.ThreadID, p.AnswerNewest)
 	if err != nil {
 		return nil, false, err
@@ -369,7 +542,7 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		if !retarget {
 			if err := scanAIDraft(tx.QueryRow(ctx, `
 				UPDATE ai_thread_drafts
-				SET body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, updated_at = NOW()
+				SET automatic_reply = '', body = $2, model = $3, intent_class = $4, confidence = $5, subject = $7, updated_at = NOW()
 				WHERE id = $1 AND organization_id = $6 AND status = 'pending'
 				RETURNING `+aiDraftCols, cur.ID, p.Body, p.Model, p.IntentClass, p.Confidence, orgID, subject), &d); err != nil {
 				return nil, false, err
@@ -385,7 +558,7 @@ func (r *aiDraftRepository) upsertPendingDraftOnce(ctx context.Context, orgID uu
 		}
 		if err := scanAIDraft(tx.QueryRow(ctx, `
 			UPDATE ai_thread_drafts
-			SET id = gen_random_uuid(), body = $2, model = $3, intent_class = $4, confidence = $5,
+			SET automatic_reply = '', id = gen_random_uuid(), body = $2, model = $3, intent_class = $4, confidence = $5,
 			    source_message_id = $6, to_addr = $7, subject = $8, in_reply_to = $9,
 			    contact_id = $10, campaign_id = $11, email_account_id = $12, owner_user_id = $13, updated_at = NOW()
 			WHERE id = $1 AND organization_id = $14 AND status = 'pending'
@@ -467,6 +640,7 @@ func (r *aiDraftRepository) ReplyTargetForThread(ctx context.Context, orgID uuid
 
 // draftQuerier is a transaction or the pool.
 type draftQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 

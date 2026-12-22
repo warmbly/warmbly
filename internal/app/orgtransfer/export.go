@@ -125,7 +125,7 @@ func (s *service) ExportTo(
 		// Rows only need decoding when something on them has to change. Most
 		// tables have neither secrets nor blobs, so they stream through
 		// untouched, which is what makes a million-row inbox export cheap.
-		passthrough := len(t.Secrets) == 0 && len(t.Blobs) == 0 && len(t.ExcludeOnExport) == 0 && len(t.ExcludeJSONOnExport) == 0
+		passthrough := t.Name != "placement_results" && len(t.Secrets) == 0 && len(t.Blobs) == 0 && len(t.ExcludeOnExport) == 0 && len(t.ExcludeJSONOnExport) == 0
 		bytea := byteaColumns(cols)
 
 		var buf *bufio.Writer
@@ -175,6 +175,8 @@ func (s *service) ExportTo(
 				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionOAuthApps)
 			case mailboxBodiesTable:
 				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionMailboxBodies)
+			case "campaign_external_replies":
+				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionExternalReplies)
 			}
 		}
 		return nil
@@ -187,8 +189,15 @@ func (s *service) ExportTo(
 			return nil, fmt.Errorf("inspect %s: %w", mailboxBodiesTable, err)
 		}
 	}
+	var replyCols []repository.ColumnInfo
+	if slices.Contains(groups, models.OrgDataGroupCampaigns) {
+		replyCols, err = s.repo.TableColumns(ctx, "campaign_external_replies")
+		if err != nil {
+			return nil, fmt.Errorf("inspect campaign_external_replies: %w", err)
+		}
+	}
 	for i, t := range tables {
-		if t.Name == mailboxBodiesTable {
+		if t.Name == mailboxBodiesTable || t.Name == "campaign_external_replies" {
 			continue
 		}
 		cols, err := s.repo.TableColumns(ctx, t.Name)
@@ -206,6 +215,10 @@ func (s *service) ExportTo(
 			// A concurrent deletion must affect both the inbox row and its sealed original together.
 			if t.Name == "unibox_emails" && len(originalCols) > 0 {
 				return writeTable(stream, TableByName[mailboxBodiesTable], originalCols)
+			}
+			// A reply and its lead pauses must reflect the same committed transaction.
+			if t.Name == "campaign_leads" && len(replyCols) > 0 {
+				return writeTable(stream, TableByName["campaign_external_replies"], replyCols)
 			}
 			return nil
 		})
@@ -245,6 +258,15 @@ func (s *service) exportRow(
 		return nil, fmt.Errorf("decode %s row: %w", t.Name, err)
 	}
 
+	// Preserve only anonymous provider outcomes for the managed panel.
+	if t.Name == "placement_results" && strings.HasPrefix(string(obj["seed_address"]), `"managed:`) {
+		for _, field := range []string{"scheduled_at", "sent_at", "detected_at", "observed_at", "task_id", "first_folder", "first_flags", "evidence"} {
+			obj[field] = json.RawMessage("null")
+		}
+		for _, field := range []string{"message_id", "raw_flags", "error"} {
+			obj[field] = json.RawMessage(`""`)
+		}
+	}
 	for _, column := range t.ExcludeOnExport {
 		delete(obj, column)
 	}
@@ -299,7 +321,7 @@ func (s *service) exportRow(
 			}
 		}
 		if openErr == nil && stored != "" {
-			plain, openErr = s.openSecret(ctx, sc, stored, orgCipher)
+			plain, openErr = s.openSecret(ctx, sc, mailboxSlot(obj, sc), stored, orgCipher)
 		}
 		if (stored == "" || openErr != nil) && clear != "" {
 			plain, openErr = clear, nil
@@ -382,9 +404,19 @@ func excludeExportJSONKeys(raw json.RawMessage, keys []string) (json.RawMessage,
 	}
 }
 
+// mailboxSlot is where a mailbox credential on this row belongs; empty for any other secret.
+func mailboxSlot(obj map[string]json.RawMessage, sc SecretColumn) mailcred.Slot {
+	if sc.Domain != KeyDomainMailbox {
+		return mailcred.Slot{}
+	}
+	// An unusable id leaves uuid.Nil, which a bound value refuses.
+	mailbox, _ := uuid.Parse(jsonString(obj["email_account_id"]))
+	return mailcred.Slot{Mailbox: mailbox, Field: mailcred.Field(sc.Column)}
+}
+
 // openSecret returns the plaintext behind one stored value, using whichever
 // key domain sealed it.
-func (s *service) openSecret(ctx context.Context, sc SecretColumn, stored string, orgCipher *cipher.Cipher) (string, error) {
+func (s *service) openSecret(ctx context.Context, sc SecretColumn, slot mailcred.Slot, stored string, orgCipher *cipher.Cipher) (string, error) {
 	if sc.PlaintextPrefix != "" && strings.HasPrefix(stored, sc.PlaintextPrefix) {
 		return stored, nil
 	}
@@ -400,7 +432,7 @@ func (s *service) openSecret(ctx context.Context, sc SecretColumn, stored string
 		}
 		return orgCipher.Decrypt(ctx, stored)
 	case KeyDomainMailbox:
-		return mailcred.OpenWith(ctx, orgCipher, s.creds, stored)
+		return mailcred.OpenWith(ctx, orgCipher, s.creds, slot, stored)
 	}
 	return "", fmt.Errorf("column %s has no key domain", sc.Column)
 }

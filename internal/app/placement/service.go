@@ -4,9 +4,7 @@
 // where each copy landed (inbox, a Gmail tab, spam, never arrived) is read
 // back from the seed's synced mail by Message-ID.
 //
-// Three panels exist: the instance panel the operator runs for everyone, a
-// workspace's own test inboxes, and Warmbly Cloud's panel for a linked
-// self-hosted instance.
+// A manual test can also use first conversations on the managed warmup network.
 package placement
 
 import (
@@ -88,6 +86,7 @@ type CloudPanel interface {
 // Scheduler are required; the rest are optional.
 type Deps struct {
 	Repo      repository.PlacementRepository
+	Warmup    repository.WarmupRepository
 	Emails    repository.EmailRepository
 	Campaigns repository.CampaignRepository
 	Contacts  repository.ContactRepository
@@ -119,6 +118,7 @@ type Credits interface {
 // Service is the placement test surface.
 type Service interface {
 	Overview(ctx context.Context, orgID uuid.UUID) (*Overview, *errx.Error)
+	ManagedPanel(ctx context.Context, orgID, senderID uuid.UUID) (*models.PlacementPanelInfo, *errx.Error)
 	CreateTests(ctx context.Context, in CreateInput) ([]TestView, *errx.Error)
 	ListTests(ctx context.Context, orgID *uuid.UUID, campaignID *uuid.UUID, limit, offset int) ([]TestView, int, *errx.Error)
 	GetTest(ctx context.Context, orgID *uuid.UUID, id uuid.UUID) (*TestDetail, *errx.Error)
@@ -181,7 +181,8 @@ type CreateInput struct {
 	// Families keeps only seeds hosted by these providers.
 	Families []string
 	// Pace is spaced (the default) or quick.
-	Pace string
+	Pace       string
+	GapMinutes *int
 	// MaxSpend is the most the caller agreed to pay for a test past the
 	// monthly free allowance; a higher price is refused, never charged.
 	MaxSpend  models.Micro
@@ -210,8 +211,9 @@ func (s *service) CreateTests(ctx context.Context, in CreateInput) ([]TestView, 
 	if in.Panel == "" {
 		in.Panel = models.PlacementPanelInstance
 	}
-	if !models.ValidPlacementPanel(in.Panel) {
-		return nil, errx.New(errx.BadRequest, "panel must be instance, workspace or cloud")
+	managed := in.Panel == models.PlacementPanelManaged
+	if !managed && !models.ValidPlacementPanel(in.Panel) {
+		return nil, errx.New(errx.BadRequest, "panel must be managed, instance, workspace or cloud")
 	}
 	if len(in.SeedIDs) > 0 && in.Panel != models.PlacementPanelWorkspace {
 		return nil, errx.New(errx.BadRequest, "seed_ids needs panel workspace")
@@ -225,6 +227,18 @@ func (s *service) CreateTests(ctx context.Context, in CreateInput) ([]TestView, 
 	if in.Pace != models.PlacementPaceSpaced && in.Pace != models.PlacementPaceQuick {
 		return nil, errx.New(errx.BadRequest, "pace must be spaced or quick")
 	}
+	gapMinutes := 0
+	if managed && in.Pace == models.PlacementPaceSpaced {
+		gapMinutes = models.ManagedDefaultGapMinutes
+		if in.GapMinutes != nil {
+			gapMinutes = *in.GapMinutes
+			if gapMinutes < 5 || gapMinutes > 60 {
+				return nil, errx.New(errx.BadRequest, "gap_minutes must be between 5 and 60 for a managed test")
+			}
+		}
+	} else if in.GapMinutes != nil {
+		return nil, errx.New(errx.BadRequest, "gap_minutes is available only for spaced managed tests")
+	}
 	families, xerr := normalizeFamilies(in.Families)
 	if xerr != nil {
 		return nil, xerr
@@ -234,6 +248,25 @@ func (s *service) CreateTests(ctx context.Context, in CreateInput) ([]TestView, 
 	}
 	if in.Tracking == "" {
 		in.Tracking = models.PlacementTrackingCampaign
+		if managed {
+			in.Tracking = models.PlacementTrackingOff
+		}
+	}
+	if managed {
+		if !s.managedEnabled(ctx, in.OrgID) {
+			return nil, managedUnavailable()
+		}
+		in.Subject = strings.TrimSpace(in.Subject)
+		in.BodyPlain = strings.ReplaceAll(in.BodyPlain, "\r\n", "\n")
+		if xerr := validateManagedInput(in); xerr != nil {
+			return nil, xerr
+		}
+		if len(families) == 0 {
+			families = managedProviders
+		}
+		if _, xerr := s.Emails.Get(ctx, in.OrgID.String(), in.SenderAccountID.String()); xerr != nil {
+			return nil, xerr
+		}
 	}
 	switch in.Tracking {
 	case models.PlacementTrackingCampaign, models.PlacementTrackingOn, models.PlacementTrackingOff, models.PlacementTrackingCompare:
@@ -345,6 +378,18 @@ func (s *service) CreateTests(ctx context.Context, in CreateInput) ([]TestView, 
 	var seeds []models.PlacementSeed
 	var cloudStart *models.PlacementCloudStart
 	switch in.Panel {
+	case models.PlacementPanelManaged:
+		need := models.ManagedPlacementPerProvider * len(families)
+		if perTest < need {
+			return nil, managedUnavailable()
+		}
+		if perVariant < need {
+			return nil, budgetShort(need)
+		}
+		seeds, xerr = s.managedSeeds(ctx, in.OrgID, sender, families)
+		if xerr != nil {
+			return nil, xerr
+		}
 	case models.PlacementPanelInstance, models.PlacementPanelWorkspace:
 		scope, orgFilter := models.SeedScopeInstance, (*uuid.UUID)(nil)
 		if in.Panel == models.PlacementPanelWorkspace {
@@ -464,6 +509,7 @@ func (s *service) CreateTests(ctx context.Context, in CreateInput) ([]TestView, 
 			Panel:           in.Panel,
 			Status:          models.PlacementStatusRunning,
 			Pace:            in.Pace,
+			GapMinutes:      gapMinutes,
 		}
 		// The last halves of a comparison are the ones past the free tests.
 		if i >= len(variants)-paid {
@@ -491,17 +537,26 @@ func (s *service) CreateTests(ctx context.Context, in CreateInput) ([]TestView, 
 				ID: taskID, TaskType: "placement", EmailAccountID: sender.ID, Status: "pending", ScheduledAt: &slot,
 			})
 			seed := seed
+			resultID := uuid.New()
+			accountID, address := seed.AccountID, seed.Address
+			if managed {
+				accountID, address = nil, "managed:"+resultID.String()
+			}
 			out[vi].results = append(out[vi].results, models.PlacementResult{
-				ID:            uuid.New(),
-				SeedAccountID: seed.AccountID,
-				SeedAddress:   seed.Address,
+				ID:            resultID,
+				SeedAccountID: accountID,
+				SeedAddress:   address,
 				Family:        seed.Family,
 				RemoteSeedID:  seed.RemoteSeedID,
 				TaskID:        &taskID,
 				Folder:        models.PlacementFolderPending,
 				ScheduledAt:   &slot,
 			})
-			at = at.Add(jitter(spacing))
+			if gapMinutes > 0 {
+				at = at.Add(time.Duration(gapMinutes)*time.Minute + time.Duration(20+rand.IntN(41))*time.Second)
+			} else {
+				at = at.Add(jitter(spacing))
+			}
 		}
 	}
 
@@ -509,8 +564,14 @@ func (s *service) CreateTests(ctx context.Context, in CreateInput) ([]TestView, 
 	bundles := make([]repository.PlacementBundle, len(out))
 	for i := range out {
 		bundles[i] = repository.PlacementBundle{Test: &out[i].test, Results: out[i].results, Tasks: out[i].tasks}
+		if managed {
+			bundles[i].Managed = seeds
+		}
 	}
 	if err := s.Repo.CreateTests(ctx, bundles); err != nil {
+		if errors.Is(err, repository.ErrManagedPanelUnavailable) {
+			return nil, managedUnavailable()
+		}
 		errs.CaptureException(err)
 		return nil, errx.InternalError()
 	}
@@ -574,7 +635,7 @@ func (s *service) resolveCopy(ctx context.Context, orgID uuid.UUID, c *copySpec)
 	// otherwise, so merge fields and AI blocks read as a lead would get them.
 	// Not on the cloud panel: those copies land in another operator's inboxes,
 	// so a real lead's details go there only when someone chose that lead.
-	if c.ContactID == nil && c.campaign != nil && c.Panel != models.PlacementPanelCloud {
+	if c.ContactID == nil && c.campaign != nil && c.Panel != models.PlacementPanelCloud && c.Panel != models.PlacementPanelManaged {
 		if lead, err := s.Repo.SampleLead(ctx, c.campaign.ID); err == nil {
 			c.ContactID = lead
 		}

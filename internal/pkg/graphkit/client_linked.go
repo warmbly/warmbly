@@ -3,13 +3,32 @@ package graphkit
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
+
+// Each additional link has a partner account scoped to the organization and vendor row.
+func MailboxAccount(orgID, id uuid.UUID) string {
+	return orgID.String() + ":mailbox:" + id.String()
+}
+
+func ParseMailboxAccount(ext string) (uuid.UUID, uuid.UUID, bool) {
+	org, account, ok := strings.Cut(ext, ":mailbox:")
+	if !ok {
+		return uuid.Nil, uuid.Nil, false
+	}
+	orgID, err := uuid.Parse(org)
+	id, parseErr := uuid.Parse(account)
+	return orgID, id, err == nil && parseErr == nil && orgID != uuid.Nil && id != uuid.Nil && MailboxAccount(orgID, id) == ext
+}
 
 // MailboxLinkAPI is the linked-workspace mailboxes section of the partner contract: a customer links their
 // own GraphKit workspace, and its mailboxes connect with tokens GraphKit mints under the partner's mail account.
 type MailboxLinkAPI interface {
 	CreateMailboxLinkSession(ctx context.Context, externalID, returnURL, key string) (*LinkSession, error)
+	PrepareMailboxLinkSession(ctx context.Context, externalID, workspaceID, key string) (*LinkSession, error)
 	GetMailboxLinkSession(ctx context.Context, externalID, id string) (*LinkSession, error)
 	GetMailboxLink(ctx context.Context, externalID string) (*MailboxLink, error)
 	// DeleteMailboxLink ends the link; the mailboxes stay in the customer's GraphKit workspace.
@@ -59,9 +78,19 @@ func linkedPath(externalID string, parts ...string) string {
 	return p
 }
 
+func (c *Client) DisconnectWorkspace(ctx context.Context, externalID, key string) error {
+	return c.send(ctx, http.MethodDelete, linkedPath(externalID, "warmbly"), nil, key, nil)
+}
+
 func (c *Client) CreateMailboxLinkSession(ctx context.Context, externalID, returnURL, key string) (*LinkSession, error) {
 	var out LinkSession
 	in := map[string]string{"return_url": returnURL}
+	return ret(&out, c.send(ctx, http.MethodPost, linkedPath(externalID, "mailbox-link-sessions"), in, key, &out))
+}
+
+func (c *Client) PrepareMailboxLinkSession(ctx context.Context, externalID, workspaceID, key string) (*LinkSession, error) {
+	var out LinkSession
+	in := map[string]string{"workspace_id": workspaceID}
 	return ret(&out, c.send(ctx, http.MethodPost, linkedPath(externalID, "mailbox-link-sessions"), in, key, &out))
 }
 

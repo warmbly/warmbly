@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS public.email_account_errors_email_account_id_idx;

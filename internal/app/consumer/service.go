@@ -37,10 +37,12 @@ type JobsService struct {
 	Bus eventbus.EventBus
 	// Codec decodes bus payloads (jobs.worker-events); it must match the
 	// CODEC_PROVIDER the producing services run with.
-	Codec                       codec.Codec
-	UniboxRepository            repository.UniboxRepository
-	MailboxRepository           repository.MailboxRepository
-	EmailRepository             repository.EmailRepository
+	Codec             codec.Codec
+	UniboxRepository  repository.UniboxRepository
+	MailboxRepository repository.MailboxRepository
+	EmailRepository   repository.EmailRepository
+	// GrantRecovery keeps a refreshed token whose key could not be reached; nil leaves it to bus redelivery.
+	GrantRecovery               repository.GrantRecoveryRepository
 	EmailHistoryIDRepository    repository.EmailHistoryIDRepository
 	EmailGraphDeltaRepository   repository.EmailGraphDeltaRepository
 	EmailSyncStateRepository    repository.EmailSyncStateRepository

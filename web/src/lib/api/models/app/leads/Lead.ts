@@ -58,7 +58,7 @@ export interface LeadSite {
 
 export type LeadSiteUnread = "blocked" | "robots" | "unreachable";
 
-export type LeadReaderService = "jina" | "crawl4ai" | "ddgs" | "custom" | (string & {});
+export type LeadReaderService = "jina" | "crawl4ai" | "ddgs" | "firecrawl" | "custom" | (string & {});
 
 export type LeadSeniority = "owner" | "executive" | "manager" | "staff";
 export type LeadPersonSource = "schema" | "page" | "imprint" | "email" | "linkedin" | "manual";

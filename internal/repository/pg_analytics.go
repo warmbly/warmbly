@@ -238,10 +238,20 @@ func scopeArgs(scope *models.CampaignScope) []any {
 
 func (r *analyticsRepository) GetCampaignSummary(ctx context.Context, orgID, campaignID uuid.UUID, period *models.DateRange) (*models.CampaignSummary, *errx.Error) {
 	cohort, cohortArgs := sentWithin("ccp", period, 3)
+	recordedWithin := ""
+	if period != nil {
+		recordedWithin = " AND er.recorded_at >= $3 AND er.recorded_at < $4"
+	}
 	// Contacts and pending sends are the campaign's state now, so they read
 	// every send whatever the period.
 	query := `
-		WITH campaign_plan AS (
+		WITH responses AS (
+			SELECT er.contact_id, TRUE AS external FROM campaign_external_replies er
+			WHERE er.campaign_id = $1 AND er.organization_id = $2 AND er.undone_at IS NULL` + recordedWithin + `
+			UNION ALL
+			SELECT ccp.contact_id, FALSE FROM campaign_contact_progress ccp
+			WHERE ccp.campaign_id = $1 AND ccp.replied_at IS NOT NULL` + cohort + `
+		), campaign_plan AS (
 			SELECT
 				(SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = $1) AS total_contacts,
 				(SELECT COUNT(*) FROM sequences WHERE campaign_id = $1 AND kind = 'email') AS email_steps
@@ -253,6 +263,8 @@ func (r *analyticsRepository) GetCampaignSummary(ctx context.Context, orgID, cam
 		)
 		SELECT
 			cp.total_contacts,
+			(SELECT count(*) FROM responses WHERE external),
+			(SELECT count(DISTINCT contact_id) FROM responses),
 			cs.first_sent_at,
 			COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) as emails_sent,
 			GREATEST(cp.total_contacts * cp.email_steps - cs.sent_all, 0) as emails_pending,
@@ -289,6 +301,8 @@ func (r *analyticsRepository) GetCampaignSummary(ctx context.Context, orgID, cam
 	var trackedOpens, trackedClicks int
 	err := r.DB.QueryRow(ctx, query, params...).Scan(
 		&summary.TotalContacts,
+		&summary.ExternalReplies,
+		&summary.TotalResponses,
 		&summary.FirstSentAt,
 		&summary.EmailsSent,
 		&summary.EmailsPending,

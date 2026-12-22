@@ -14,6 +14,8 @@ var blockedAreas = []struct{ prefix, reason string }{
 	{"/oauth", "OAuth applications hold client secrets; manage them in the dashboard"},
 	{"/api-keys", "use the API key tools, which keep a new key out of the conversation"},
 	{"/webhooks", "use the webhook tools, which keep the signing secret out of the conversation"},
+	{"/graphkit/workspace", "use the GraphKit connection page to link the two workspaces"},
+	{"/graphkit/social-link", "use Settings > Social accounts to link a GraphKit workspace in the browser"},
 	{"/ai/tools", "this is the tool surface itself"},
 }
 
@@ -103,6 +105,7 @@ var readPosts = map[string]bool{
 	"POST /campaign-template-preview":                   true,
 	"POST /campaigns-estimate":                          true,
 	"POST /campaigns/{id}/preflight":                    true,
+	"POST /campaigns/{id}/leads/bulk/holds":             true,
 	"POST /placement/batches/preview":                   true,
 	"POST /templates/score":                             true,
 	"POST /templates/{id}/render":                       true,

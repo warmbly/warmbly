@@ -10,15 +10,17 @@ export type SocialTier = "standard" | "agency" | "agency_pro";
 export type SocialBuyBlocked = "plan_required" | "partner_managed";
 
 export interface SocialStatus {
-    /** False when the instance has no GraphKit connection. */
+    /** False when no provider is available or the workspace has lost social access. */
     available: boolean;
+    /** True when a refresh failed and Warmbly is showing saved information. */
+    stale?: boolean;
     mode: SocialMode;
     linked_workspace: { name: string } | null;
     linked_at: Date | string | null;
     can_buy: boolean;
     buy_blocked_reason: SocialBuyBlocked | string | null;
-    /** One price per account, whatever the channel. */
-    price: { monthly_micros: number; tier: SocialTier | string };
+    /** The allowance is shared across channels. The rate applies beyond it. */
+    price: { monthly_micros: number; tier: SocialTier | string; included_accounts?: number };
     acknowledgement_version: string;
     accounts: number;
     /** False on an instance that charges nothing for seats. */
@@ -35,8 +37,9 @@ export interface SocialConnectQuote {
     tier: SocialTier | string;
     due_now_micros: number;
     payment: QuotePayment;
-    /** Nothing is charged: a reconnect, a linked GraphKit workspace, or an instance that charges nothing. */
+    /** Nothing is due to Warmbly for this connection. */
     free: boolean;
+    included?: boolean;
 }
 
 // ---------------------------------------------------------------- catalog
@@ -110,6 +113,7 @@ export interface SocialUsage {
 export interface SocialBilling {
     mode: "store" | "linked";
     monthly_micros: number | null;
+    included?: boolean;
     paid_through: Date | string | null;
     unpaid_since: Date | string | null;
 }
@@ -124,6 +128,7 @@ export interface SocialAccount {
     channel: SocialChannel;
     status: SocialAccountStatus | string;
     status_reason: string | null;
+    invite_pause?: string | null;
     display_name: string;
     /** The handle on the channel: a username, a phone number, a profile id. */
     username?: string | null;

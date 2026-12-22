@@ -70,6 +70,11 @@ func (h *Handler) PublicIPRateLimitMiddleware() gin.HandlerFunc {
 		"Too many requests from this address. Try again shortly.", true)
 }
 
+func (h *Handler) PartnerClickRateLimitMiddleware() gin.HandlerFunc {
+	return h.ipRateLimiter("partner_click_ip:", publicIPDefaultLimit, "PUBLIC_IP_RATE_LIMIT", publicIPWindow,
+		"Too many partner clicks from this address. Try again shortly.", true)
+}
+
 // CLIAuthIPRateLimitMiddleware throttles the public CLI sign-in handshake per
 // source IP, on a key of its own so a long poll cannot lock the same address
 // out of signing in through the browser.

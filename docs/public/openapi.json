@@ -3240,7 +3240,7 @@
       "post": {
         "operationId": "mailboxes_warmup_stop",
         "summary": "Stop warmup",
-        "description": "Disables warmup entirely and clears ramp progress. A later start begins a fresh ramp.",
+        "description": "Stops warmup sending and receiving and sets diagnostic participation to off. Ramp history and safety holds are kept, so a later start resumes the ramp where it left off and turns receiving back on. Stopping also lifts the reply-gated cold sending ceiling.",
         "tags": [
           "mailboxes"
         ],
@@ -5844,7 +5844,7 @@
       "post": {
         "operationId": "campaigns_send_test_email",
         "summary": "Send a test email",
-        "description": "Send a one-off preview of a sequence step to a recipient through a chosen mailbox. Scope SEND_CAMPAIGNS, org permission send_campaigns.",
+        "description": "Send a one-off preview of a sequence step to a recipient through a chosen mailbox. An accepted test was handed on for sending, which does not guarantee delivery. Scope SEND_CAMPAIGNS, org permission send_campaigns. Passing contact_id also requires READ_CONTACTS, org permission view_contacts.",
         "tags": [
           "campaigns"
         ],
@@ -5879,7 +5879,7 @@
         },
         "responses": {
           "200": {
-            "description": "Test email sent.",
+            "description": "Test email accepted for sending. This does not confirm delivery.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5928,8 +5928,28 @@
               }
             }
           },
+          "409": {
+            "description": "The step's files are no longer the expected_attachment_ids, code test_attachments_changed. Nothing was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The step's files could not be read for the expected_attachment_ids check. Nothing was sent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6419,7 +6439,7 @@
       "get": {
         "operationId": "campaigns_get_lead_hold",
         "summary": "Get a lead's hold",
-        "description": "Read whether one contact's flow inside this campaign is currently held. Scope READ_CAMPAIGNS, org permission view_campaigns.",
+        "description": "Read whether one contact's flow inside this campaign is currently held. With effective=true it answers the hold routing enforces: a pending send outcome (source send_recovery), then waiting for review, then the hold slot. Scope READ_CAMPAIGNS, org permission view_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -6446,6 +6466,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "effective",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "true reads the effective hold the guarded writes compare against. A server that predates this parameter ignores it and answers the hold slot."
           }
         ],
         "responses": {
@@ -6455,6 +6485,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CampaignLeadHoldResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "effective is not true or false.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -6506,7 +6546,7 @@
       "post": {
         "operationId": "campaigns_pause_lead",
         "summary": "Pause a lead",
-        "description": "Hold one contact's flow inside one campaign until a date, or with no end. The contact stays subscribed and stays a lead. The body states an absolute hold rather than a delta, so a retry lands on the same state. On a lead waiting for review it writes the manual pause and answers with it, and the lead keeps waiting for review; approving it later leaves the pause in place. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "description": "Hold one contact's flow inside one campaign until a date, or with no end. The contact stays subscribed and stays a lead. The body states an absolute hold rather than a delta, so a retry lands on the same state. On a lead waiting for review it writes the manual pause and answers with it, and the lead keeps waiting for review; approving it later leaves the pause in place. With only_if_unheld it never replaces a live hold. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -6596,6 +6636,16 @@
               }
             }
           },
+          "409": {
+            "description": "only_if_unheld was set and the lead is already held, waiting for review or waiting for a send outcome (lead_already_held). Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited.",
             "content": {
@@ -6613,7 +6663,7 @@
       "post": {
         "operationId": "campaigns_resume_lead",
         "summary": "Resume a lead",
-        "description": "Lift the hold now. The held time is dropped rather than carried, and the campaign's wakeup is pulled forward. Resuming a lead that is not held succeeds and changes nothing. Resuming never approves a lead waiting for review: it lifts any other hold, and the lead goes back to waiting for review. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "description": "Lift the hold now. The held time is dropped rather than carried, and the campaign's wakeup is pulled forward. Resuming a lead that is not held succeeds and changes nothing. Resuming never approves a lead waiting for review: it lifts any other hold, and the lead goes back to waiting for review. With expected_hold only that exact ordinary hold is lifted, and only a lift wakes the campaign. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -6642,6 +6692,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignLeadResumeRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK.",
@@ -6649,6 +6709,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CampaignLeadHoldResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, or expected_hold has no since.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -6675,6 +6745,296 @@
           },
           "404": {
             "description": "The campaign is not the caller's organization's, or the contact is not a lead of it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "expected_hold no longer matches: a different live hold (lead_hold_changed), or the lead is waiting for review or a send outcome (lead_hold_not_resumable). Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/leads/bulk/holds": {
+      "post": {
+        "operationId": "campaigns_bulk_get_lead_holds",
+        "summary": "Read many leads' holds",
+        "description": "Read the effective hold of up to 500 contacts in this campaign at once, as GET .../hold?effective=true answers each. It changes nothing; it is a POST only because the ids are in the body. Send the answer back as expected_holds to guard a bulk pause or resume. A server that predates this route answers 404. Scope READ_CAMPAIGNS, org permission view_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignLeadBulkHoldsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignLeadBulkHoldsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "contact_ids is missing, empty, longer than 500 or holds an invalid id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The campaign is not the caller's organization's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/leads/bulk/pause": {
+      "post": {
+        "operationId": "campaigns_bulk_pause_leads",
+        "summary": "Pause many leads",
+        "description": "Hold up to 500 leads of one campaign, as the single pause does for each. The hold is absolute, so an unguarded retry lands on the same rows. With expected_holds each lead is written only while its effective hold is exactly the reviewed one. Each lead answers in its own row, so one failure does not stop the rest. Scope WRITE_CAMPAIGNS and BULK_CAMPAIGNS, org permission manage_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignLeadBulkHoldWriteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Each lead's outcome. A campaign outside the caller's organization fails every row with not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignLeadBulkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No leads named, more than 500, an invalid id, until in the past or more than a year away, or expected_holds that does not name exactly the leads once each with a hold or null. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/leads/bulk/resume": {
+      "post": {
+        "operationId": "campaigns_bulk_resume_leads",
+        "summary": "Resume many leads",
+        "description": "Lift the hold on up to 500 leads of one campaign, as the single resume does for each. until and reason are ignored. With expected_holds only each reviewed ordinary hold is lifted. Each lead answers in its own row, so one failure does not stop the rest. Scope WRITE_CAMPAIGNS and BULK_CAMPAIGNS, org permission manage_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignLeadBulkHoldWriteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Each lead's outcome. A campaign outside the caller's organization fails every row with not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignLeadBulkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No leads named, more than 500, an invalid id, or expected_holds that does not name exactly the leads once each with a hold or null. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8901,7 +9261,7 @@
         ],
         "operationId": "contacts_imports_save_draft",
         "summary": "Save a draft",
-        "description": "Stores a draft's in-progress mapping and options without checking them, so a client can autosave and resume it. They are checked on start. Scope `WRITE_CONTACTS`.",
+        "description": "Stores a draft's in-progress mapping and options without checking them, so a client can autosave and resume it. They are checked on start. With expected_updated_at only a draft still at that revision is saved. Scope `WRITE_CONTACTS`.",
         "security": [
           {
             "bearerAuth": []
@@ -8927,7 +9287,24 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ContactImportOptions"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ContactImportOptions"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "expected_updated_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time",
+                        "description": "Optional. The draft's updated_at as last read. The write applies only while the draft is still at that revision, else 409 contact_import_draft_changed. Absent or null is unguarded. A server that predates this field ignores it."
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -8944,7 +9321,7 @@
             }
           },
           "400": {
-            "description": "Malformed body.",
+            "description": "Malformed body, or expected_updated_at is not an RFC 3339 timestamp.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8984,7 +9361,7 @@
             }
           },
           "409": {
-            "description": "The import has already started.",
+            "description": "The import has already started, or expected_updated_at no longer matches the draft (contact_import_draft_changed).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9125,7 +9502,7 @@
         ],
         "operationId": "contacts_imports_start",
         "summary": "Start an import",
-        "description": "Queues a draft with its mapping and options; the server applies it in chunks. Starting an import that has already started returns it unchanged. Scope `BULK_CONTACTS`.",
+        "description": "Queues a draft with its mapping and options; the server applies it in chunks. Starting an import that has already started returns it unchanged. With expected_updated_at only a draft still at that revision starts, and an import that has already started is returned only when it runs exactly these options. Scope `BULK_CONTACTS`.",
         "security": [
           {
             "bearerAuth": []
@@ -9151,7 +9528,24 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ContactImportOptions"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ContactImportOptions"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "expected_updated_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time",
+                        "description": "Optional. The draft's updated_at as last read. The write applies only while the draft is still at that revision, else 409 contact_import_draft_changed. Absent or null is unguarded. A server that predates this field ignores it."
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -9168,7 +9562,7 @@
             }
           },
           "400": {
-            "description": "Invalid mapping, dedup, or target.",
+            "description": "Invalid mapping, dedup, or target, or expected_updated_at is not an RFC 3339 timestamp.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9208,7 +9602,7 @@
             }
           },
           "409": {
-            "description": "The import was cancelled.",
+            "description": "The import was cancelled, or expected_updated_at no longer matches (contact_import_draft_changed).",
             "content": {
               "application/json": {
                 "schema": {
@@ -10900,7 +11294,7 @@
             "name": "campaign_id",
             "in": "query",
             "required": false,
-            "description": "Only conversations tied to one of this campaign's sends: the sent copy, a reply naming it, and anything threaded with either. A malformed id returns `400` (`invalid_filter`); a campaign outside the workspace returns `404`.",
+            "description": "Conversations tied to this campaign include sent copies, direct replies and messages threaded with either. A malformed id returns `400` (`invalid_filter`). A campaign outside the workspace or the caller's grants returns `404`.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -11159,7 +11553,7 @@
       "get": {
         "operationId": "unibox_get_thread",
         "summary": "Get a thread",
-        "description": "Every message in a single conversation, with cursor pagination. With no `email_id` the thread is read across every mailbox in the organization.",
+        "description": "Message previews in one conversation, oldest first. Use GET /unibox/{id} for the body. Without an email_id the page covers all accessible mailboxes. Reply-eligible previews include Cc and Reply-To when present. Reply parent links stay within one mailbox and page.",
         "tags": [
           "unibox"
         ],
@@ -11204,8 +11598,8 @@
             "description": "Page size. Out-of-range values return 400.",
             "schema": {
               "type": "integer",
-              "default": 50,
-              "maximum": 100
+              "default": 500,
+              "maximum": 500
             }
           }
         ],
@@ -12075,7 +12469,105 @@
       "get": {
         "operationId": "unibox_get",
         "summary": "Get a message by id",
-        "description": "A single message by its UUID, including the full envelope and body.",
+        "description": "A single message by its UUID, including the full envelope and body. By default the read marks the message seen. A member restricted to selected resources always reads without changing the shared read state.",
+        "tags": [
+          "unibox"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "UUID of the message.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mark_seen",
+            "in": "query",
+            "description": "Set to false to fetch the body without marking the message read.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniboxEmail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message id or no organization selected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope/permission, or organization lacks unified-inbox access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Message not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/unibox/{id}/reply-history": {
+      "get": {
+        "operationId": "unibox_get_reply_history",
+        "summary": "Preview reply history",
+        "description": "Follow direct reply links from the selected message across thread pages without changing read state. Requires READ_UNIBOX and access to the source mailbox. Use the ordered message IDs as quote_history_ids on POST /unibox/reply.",
         "tags": [
           "unibox"
         ],
@@ -12098,11 +12590,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The message.",
+            "description": "Direct parents in the source mailbox and thread, nearest first.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UniboxEmail"
+                  "$ref": "#/components/schemas/UniboxReplyHistory"
                 }
               }
             }
@@ -21227,7 +21719,7 @@
       "post": {
         "operationId": "automations_test",
         "summary": "Test an automation",
-        "description": "Runs the automation against sample (or provided) data without side effects and returns the walked trace plus per-action previews.",
+        "description": "Runs the automation against sample (or provided) data without side effects and returns the walked trace plus per-action previews. AI steps and Ask AI conditions call the model for real when the test reaches them, so they can use the workspace AI allowance.",
         "tags": [
           "integrations"
         ],
@@ -21273,7 +21765,7 @@
             }
           },
           "400": {
-            "description": "Bad request.",
+            "description": "The body could not be read, or expected_updated_at is not an RFC 3339 timestamp. Nothing ran.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21304,6 +21796,16 @@
           },
           "404": {
             "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "expected_updated_at no longer matches the saved automation (automation_changed). Nothing ran.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25596,7 +26098,7 @@
       "post": {
         "operationId": "mailbox_imports_create",
         "summary": "Create a mailbox import",
-        "description": "Stores the rows and connects them in the background. Repeating it makes a second import, whose rows find the first one's mailboxes already connected. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
+        "description": "Stores the rows and connects them in the background. Repeating it makes a second import, whose rows find the first one's mailboxes already connected. With on_existing=update (the default), a warmup_days mapping or a batch day override also requires WRITE_EMAILS unless batch warmup is false. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -25907,7 +26409,7 @@
       "patch": {
         "operationId": "mailbox_imports_fix_row",
         "summary": "Fix a failed import row",
-        "description": "Corrects one failed row and queues it again. Refused for a row that is not failed. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
+        "description": "Corrects one failed row and queues it again. An import authorized to replace existing warmup days also requires WRITE_EMAILS for row fixes. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -26369,7 +26871,7 @@
       "get": {
         "operationId": "mailbox_vendors_list",
         "summary": "List inbox vendor connections",
-        "description": "The workspace's vendor connections with status, last error and mailbox count. Scope WRITE_EMAILS, org permission manage_emails.",
+        "description": "The workspace's vendor connections with status, last error, automatic import setting and mailbox count. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
         "tags": [
           "mailboxes"
         ],
@@ -26518,6 +27020,336 @@
         }
       }
     },
+    "/emails/vendors/graphkit/link/prepare": {
+      "post": {
+        "operationId": "mailbox_vendors_graphkit_link_prepare",
+        "summary": "Prepare a GraphKit mailbox link",
+        "description": "Use the GraphKit workspace ID from workspace_context. Pass session_id and organization_id to GraphKit link_warmbly_mailboxes as sessionId and warmblyOrganizationId, then complete in this Warmbly workspace. No browser token is issued. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "workspace_id"
+                ],
+                "properties": {
+                  "workspace_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "GraphKit workspace ID."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A pending request for the named workspace pair.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "session_id",
+                    "organization_id",
+                    "workspace_id",
+                    "expires_at"
+                  ],
+                  "properties": {
+                    "session_id": {
+                      "type": "string",
+                      "description": "The mailbox link session returned by GraphKit for this workspace."
+                    },
+                    "organization_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "workspace_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Workspace-wide mailbox management access required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection or session not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Choose the GraphKit workspace paired with this Warmbly workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GraphKit linking is unavailable on this instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/emails/vendors/graphkit/link/complete": {
+      "post": {
+        "operationId": "mailbox_vendors_graphkit_link_complete",
+        "summary": "Complete a GraphKit mailbox link",
+        "description": "Record the active link that GraphKit confirmed for this workspace. Safe to repeat. A new connection imports future non-admin mailboxes automatically unless auto_add is false. Existing connections keep their auto_add setting. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "session_id"
+                ],
+                "properties": {
+                  "session_id": {
+                    "type": "string",
+                    "description": "The mailbox link session returned by GraphKit for this workspace."
+                  },
+                  "mailbox_link_account": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Include the mailbox_link_account from the link start or picker for an independent link."
+                  },
+                  "auto_add": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Import new non-admin mailboxes automatically. Only applies when creating a connection."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Active GraphKit vendor connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Workspace-wide mailbox management access required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection or session not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The link changed or another GraphKit workspace is active. Check the current connection before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GraphKit linking is unavailable on this instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/emails/vendors/graphkit/link/proof/{digest}": {
+      "get": {
+        "operationId": "mailbox_vendors_graphkit_link_proof",
+        "summary": "Check a pending GraphKit mailbox link request",
+        "description": "GraphKit uses this short-lived proof to verify the issuing server. This check grants no access and returns no workspace details.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The issuer recognizes this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "prepared"
+                  ],
+                  "properties": {
+                    "prepared": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No current proof.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/emails/vendors/{id}": {
       "patch": {
         "operationId": "mailbox_vendors_update",
@@ -26629,7 +27461,7 @@
       "delete": {
         "operationId": "mailbox_vendors_delete",
         "summary": "Delete an inbox vendor connection",
-        "description": "Forgets the key; the mailboxes it brought in stay connected. A repeat is a 404. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
+        "description": "Removes the connection. For GraphKit, this also ends the workspace link and mailboxes using it lose access. A repeat is a 404. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
         "tags": [
           "mailboxes"
         ],
@@ -26707,11 +27539,11 @@
         }
       }
     },
-    "/emails/vendors/{id}/mailboxes": {
-      "get": {
-        "operationId": "mailbox_vendors_mailboxes",
-        "summary": "List a vendor account's mailboxes",
-        "description": "Each mailbox is marked connected when already in the workspace. Scope WRITE_EMAILS, org permission manage_emails.",
+    "/emails/vendors/{id}/auto-add": {
+      "put": {
+        "operationId": "mailbox_vendors_auto_add",
+        "summary": "Set automatic GraphKit mailbox import",
+        "description": "Enable or disable adding future non-admin mailboxes from the linked GraphKit workspace. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access.",
         "tags": [
           "mailboxes"
         ],
@@ -26732,6 +27564,154 @@
             "description": "Connection id."
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated GraphKit connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorConnection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Workspace-wide mailbox management access required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Connection or session not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GraphKit linking is unavailable on this instance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/emails/vendors/{id}/mailboxes": {
+      "get": {
+        "operationId": "mailbox_vendors_mailboxes",
+        "summary": "List a vendor account's mailboxes",
+        "description": "Connected addresses carry connected. Check admin, authorizing and import_id before selecting GraphKit mailboxes. Scope WRITE_EMAILS, org permission manage_emails. Requires workspace-wide access. Supply a paging parameter to return one page and availability counts across all pages. Omit all three to return the full list.",
+        "tags": [
+          "mailboxes"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Connection id."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "Use next_offset from the previous page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "description": "Page size. Defaults to 50 for paged requests."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active"
+              ]
+            },
+            "description": "Limit the selection to active mailboxes."
+          }
+        ],
         "responses": {
           "200": {
             "description": "The mailboxes.",
@@ -26748,6 +27728,21 @@
                       "items": {
                         "$ref": "#/components/schemas/VendorMailbox"
                       }
+                    },
+                    "next_offset": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Offset of the next page, omitted on the last page."
+                    },
+                    "available_non_admin": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Active non-admin mailboxes with no connection or pending import."
+                    },
+                    "available_admin": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Active admin mailboxes with no connection or pending import."
                     }
                   }
                 }
@@ -26794,6 +27789,16 @@
               }
             }
           },
+          "409": {
+            "description": "The GraphKit connection changed while the list was loading. Refresh it before choosing mailboxes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited.",
             "content": {
@@ -26811,7 +27816,7 @@
       "post": {
         "operationId": "mailbox_vendors_import",
         "summary": "Import a vendor account's mailboxes",
-        "description": "mailbox_ids or all, plus import options. A repeat with the same Idempotency-Key returns the first import for 24 hours. Without one, a repeat naming mailbox_ids creates a new import that finds the first run's mailboxes connected and updates (or skips) them; all selects only mailboxes not yet connected, so once every one is connected a repeat answers 400 `mailbox_import_empty`. Each mailbox's password is read from the vendor, so the body carries none: an API key or OAuth token without CONNECT_EMAILS that sends `options.shared_password`, or any other credential-named field (such as `password`, `api_key` or a name ending in `_password`, `_token` or `_secret`), is refused with `mailbox_vendor_import_credential_requires_session`. Scope WRITE_EMAILS, org permission manage_emails.",
+        "description": "Choose mailbox_ids or all, plus import options. The same Idempotency-Key returns the original job for 24 hours. An explicit selection with on_existing set to skip returns 409 mailbox_import_in_progress if a GraphKit address has an active import. Follow its import_id. The all option excludes connected addresses and pending GraphKit imports. For GraphKit, all_non_admin requires 1 to 500 eligible non-admin mailboxes. If more are available, the request returns 400 without starting an import. Use explicit mailbox_ids in batches of up to 500. Use new_only with explicit IDs for strict selection. Both strict modes set on_existing to skip. If another import claims an address or it connects before the job starts, refresh the list after the 409 response. Scope WRITE_EMAILS and organization permission manage_emails. Any credential, including options.shared_password, also requires CONNECT_EMAILS.",
         "tags": [
           "mailboxes"
         ],
@@ -26888,6 +27893,16 @@
           },
           "404": {
             "description": "Connection not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The GraphKit connection changed, a selected GraphKit mailbox is already being imported (mailbox_import_in_progress), or the Idempotency-Key conflicts with another request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27988,7 +29003,7 @@
       "post": {
         "operationId": "mailbox_grants_connect",
         "summary": "Connect users through an admin grant",
-        "description": "user_ids or all (every enabled user not yet connected, plus every user marked upgrade), plus import options; runs as a background import. A user whose delegated mailbox is already in the workspace is relinked to this grant, and one on its own sign-in is moved onto the grant in place. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
+        "description": "user_ids or all (every enabled user not yet connected, plus every user marked upgrade), plus import options; runs as a background import. A user whose delegated mailbox is already in the workspace is relinked to this grant, and one on its own sign-in is moved onto the grant in place. Applying batch warmup days to existing mailboxes also requires WRITE_EMAILS. Scope CONNECT_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused. Also requires a recent confirmation (POST /auth/reauth); without one it answers 403 with code reauth_required.",
         "tags": [
           "mailboxes"
         ],
@@ -36733,7 +37748,7 @@
       "put": {
         "operationId": "campaigns_set_campaign_segments",
         "summary": "Set campaign segments",
-        "description": "Set campaign segments. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "description": "Replace the segments linked to a campaign. Their current members are enrolled as leads immediately and kept current; detaching a segment withdraws the leads it brought unless the campaign already wrote to them or somebody added them by hand. Send segment_ids (an explicit [] detaches all), or initial_segment_ids alone to link segments only to a draft that has none yet. A retry of an initial link that landed answers 409 unless it carries the same Idempotency-Key. A server that predates initial_segment_ids refuses it with 400. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -36764,11 +37779,46 @@
                 "properties": {
                   "segment_ids": {
                     "type": "array",
+                    "maxItems": 20,
                     "items": {
-                      "type": "string"
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "The complete set of linked segments. Required unless initial_segment_ids is sent; [] detaches all."
+                  },
+                  "initial_segment_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Segments to link to a draft with no linked segments. Never sent together with segment_ids."
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "segment_ids"
+                    ],
+                    "not": {
+                      "required": [
+                        "initial_segment_ids"
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "initial_segment_ids"
+                    ],
+                    "not": {
+                      "required": [
+                        "segment_ids"
+                      ]
                     }
                   }
-                }
+                ]
               }
             }
           }
@@ -36816,6 +37866,16 @@
           },
           "404": {
             "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "initial_segment_ids was sent but the campaign is no longer a draft or already has linked segments (campaign_segments_not_initial). Nothing was changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -49360,7 +50420,7 @@
       "post": {
         "operationId": "unibox_approve_agent_draft",
         "summary": "Approve agent draft",
-        "description": "Approve agent draft. Scope WRITE_UNIBOX, org permission access_unibox.",
+        "description": "Approve a pending agent draft and send it now from its mailbox, in its thread. body optionally replaces the draft's text. With expected_subject the draft is claimed only while it still carries that subject, so nothing unreviewed is sent. A server that predates expected_subject ignores it. Scope WRITE_UNIBOX, org permission access_unibox.",
         "tags": [
           "unibox"
         ],
@@ -49383,11 +50443,22 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "body": {
+                    "type": "string",
+                    "description": "The reviewed text to send. Empty keeps the draft's text."
+                  },
+                  "expected_subject": {
+                    "type": "string",
+                    "maxLength": 998,
+                    "description": "The subject the caller reviewed; send \"\" for a draft with no subject. Requires a non-empty body."
+                  }
+                }
               }
             }
           }
@@ -49404,7 +50475,7 @@
             }
           },
           "400": {
-            "description": "Validation error.",
+            "description": "Malformed body, or expected_subject is not a string, longer than 998 characters or sent without body (invalid_draft).",
             "content": {
               "application/json": {
                 "schema": {
@@ -49435,6 +50506,16 @@
           },
           "404": {
             "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The draft was already handled, or its subject changed since review (draft_changed). Nothing was sent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -59063,11 +60144,544 @@
         }
       }
     },
+    "/graphkit/connection": {
+      "get": {
+        "operationId": "graphkit_get_connection",
+        "summary": "Check GraphKit workspace access",
+        "description": "Shows the current member’s two-way connection, available services and sign-in URL. Scope GRAPHKIT. Requires workspace-wide access.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "connected": {
+                      "type": "boolean"
+                    },
+                    "tools": {
+                      "type": "boolean"
+                    },
+                    "social": {
+                      "type": "boolean"
+                    },
+                    "mailboxes": {
+                      "type": "boolean"
+                    },
+                    "can_link_social": {
+                      "type": "boolean"
+                    },
+                    "can_link_mailboxes": {
+                      "type": "boolean"
+                    },
+                    "can_connect": {
+                      "type": "boolean"
+                    },
+                    "can_link_social_only": {
+                      "type": "boolean"
+                    },
+                    "social_paused": {
+                      "type": "boolean",
+                      "description": "True when Warmbly has paused social access on a stored two-way or separate link."
+                    },
+                    "social_only": {
+                      "type": "boolean",
+                      "description": "Warmbly currently permits access through a separate social connection. Check GET /social/status for availability and whether the result is stale."
+                    },
+                    "connected_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workspace_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "workspace_name": {
+                      "type": "string"
+                    },
+                    "social_workspace_name": {
+                      "type": "string",
+                      "description": "Name of the separately linked GraphKit workspace, including when its social access is paused."
+                    },
+                    "social_settings_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "connect_url": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "unavailable",
+                        "disconnecting",
+                        "other_member",
+                        "role",
+                        "public_https_required"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "connected",
+                    "tools",
+                    "social",
+                    "mailboxes",
+                    "can_link_social",
+                    "can_link_mailboxes",
+                    "can_connect",
+                    "can_link_social_only",
+                    "social_only"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphkit/workspace": {
+      "get": {
+        "operationId": "graphkit_get_workspace",
+        "summary": "Check which services can be linked",
+        "description": "GraphKit Workspace OAuth client only. Returns the organization and current GraphKit workspace when paired. The current grant sees the services still connected. A fresh grant sees the services available to connect.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "organization_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "workspace_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "social": {
+                      "type": "boolean"
+                    },
+                    "mailboxes": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "organization_id",
+                    "social",
+                    "mailboxes"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "graphkit_bind_workspace",
+        "summary": "Connect the selected GraphKit workspace",
+        "description": "Server exchange for the GraphKit Workspace OAuth client only. Keep both credentials on the servers. A retry with the same grant must match the connected services. If the selection changed, the server returns 409. Reconnect for a fresh grant.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "organization_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "workspace_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "social": {
+                    "type": "boolean"
+                  },
+                  "mailboxes": {
+                    "type": "boolean"
+                  },
+                  "connection_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "workspace_name": {
+                    "type": "string"
+                  },
+                  "account_token": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "agent_token": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "organization_id",
+                  "workspace_id",
+                  "social",
+                  "mailboxes",
+                  "connection_id",
+                  "workspace_name",
+                  "account_token",
+                  "agent_token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "connection_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "workspace_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "connection_id",
+                    "workspace_id"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check the existing workspace or social connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphkit/social-link": {
+      "post": {
+        "operationId": "graphkit_start_social_link",
+        "summary": "Start a social-only GraphKit link",
+        "description": "Dashboard session only. Requires manage_emails and manage_billing. Open the returned address in the same browser.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialLinkStart"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check the existing workspace or social connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphkit/social-link/complete": {
+      "post": {
+        "operationId": "graphkit_complete_social_link",
+        "summary": "Complete a social-only GraphKit link",
+        "description": "Dashboard session only. Return the code and challenge in the initiating workspace. Requires manage_emails and manage_billing.",
+        "tags": [
+          "integrations"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "string",
+                    "minLength": 43,
+                    "maxLength": 43
+                  },
+                  "code": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "challenge",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request or link state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller or credential lacks the required access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Check the existing workspace or social connection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/social/status": {
       "get": {
         "operationId": "social_get_status",
         "summary": "Get the social add-on status",
-        "description": "Whether social accounts are available, the workspace's mode (managed seats or a linked GraphKit workspace), whether it can buy, the price and the connected account count. Answers available false when the instance has no GraphKit connection. Scope READ_SOCIAL, org permission manage_emails.",
+        "description": "Whether social accounts are available, the workspace's mode (managed seats or a linked GraphKit workspace), whether it can buy, the price and the connected account count. Answers available false when neither the workspace nor the instance has a GraphKit connection. A temporary refresh failure sets stale to true and returns saved information. If GraphKit returns 401, 403 or social_unavailable, Warmbly returns available false without the saved workspace or a stale flag. Scope READ_SOCIAL, org permission manage_emails.",
         "tags": [
           "social"
         ],
@@ -59716,7 +61330,7 @@
       "get": {
         "operationId": "social_get_connect_quote",
         "summary": "Price a social account connection",
-        "description": "What connecting an account costs now. A reconnect (account_id set), a linked workspace and an instance that charges nothing are free. Scope READ_SOCIAL, org permission manage_emails.",
+        "description": "What connecting an account costs now. Business covers one managed account per workspace. A quote does not reserve it. Reconnects, linked workspaces and instances that charge nothing also have no Warmbly charge. Scope READ_SOCIAL, org permission manage_emails.",
         "tags": [
           "social"
         ],
@@ -59815,7 +61429,7 @@
       "post": {
         "operationId": "social_create_connection",
         "summary": "Start connecting a social account",
-        "description": "Starts a connect or reconnect session. A new account Warmbly bills needs accept true and a paid plan, and charges its first month now from the balance and the saved card; a session that ends failed, cancelled or expired refunds it in full. Send an Idempotency-Key so a retry never charges twice. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing. A session needs a recent confirmation (POST /auth/reauth); API keys and OAuth tokens skip it.",
+        "description": "Starts a connect or reconnect session. A new managed account requires a paid plan when billing is enabled. Self-hosts with billing disabled do not require a paid plan. The account included with Business needs no charge acceptance. A paid connection requires accept true and charges its first month now from the balance and the saved card. A failed, cancelled or expired session refunds it in full. Send an Idempotency-Key so a retry never charges twice. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing. A session needs a recent confirmation (POST /auth/reauth). API keys and OAuth tokens skip it.",
         "tags": [
           "social"
         ],
@@ -59901,7 +61515,7 @@
             }
           },
           "409": {
-            "description": "social_accept_required (details.quote) when the charge was not accepted.",
+            "description": "social_accept_required (details.quote) when the charge was not accepted, or social_state_conflict when the allowance changed or is already in use by another sign-in.",
             "content": {
               "application/json": {
                 "schema": {
@@ -61204,6 +62818,127 @@
           },
           "409": {
             "description": "social_state_conflict or account_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/accounts/{id}/resume-invites": {
+      "post": {
+        "operationId": "social_resume_invites",
+        "summary": "Resume LinkedIn invitations",
+        "description": "Resumes new invitations on an active LinkedIn account with an invite pause. Only invitations sent after this action count toward the next acceptance check. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "social_unpaid. Pay the outstanding month before resuming invitations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_state_conflict or account_unavailable. The account must be active with invitations paused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -64290,6 +66025,10 @@
           "request_id": {
             "type": "string",
             "description": "Correlates the response with server logs. Also returned as the X-Request-Id header."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional detail for the error code. For example, idempotency_in_progress on a 409 means to retry the same request and key after Retry-After."
           }
         }
       },
@@ -67834,7 +69573,7 @@
           },
           "days_to_full_cap": {
             "type": "integer",
-            "description": "Clean days until the ceiling reaches the cap."
+            "description": "Clean days until the ceiling reaches the cap: 0 when it arrives today, -1 when no date is known because the ceiling climbs only with confirmed replies."
           },
           "held": {
             "type": "boolean",
@@ -68393,6 +70132,23 @@
             "type": "string",
             "format": "uuid",
             "description": "Step to render and send; defaults to the first step."
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional contact of the organization to render the copy for. Omitted renders for a placeholder contact. Also requires READ_CONTACTS, org permission view_contacts."
+          },
+          "expected_attachment_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "uniqueItems": true,
+            "description": "Optional check. The attachment ids the caller reviewed for this step, [] for none. When present the test is refused with 409 test_attachments_changed unless the step's files are exactly these. Omitted or null sends without the check. Older servers ignore it."
           }
         }
       },
@@ -68412,6 +70168,16 @@
           "account_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "step_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The step that was rendered and sent."
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Present only when contact_id was given."
           }
         }
       },
@@ -70803,7 +72569,7 @@
           "campaign_id": {
             "type": "string",
             "format": "uuid",
-            "description": "The campaign whose send this conversation holds or answers: the latest such message's, or the filtered campaign when `campaign_id` is set. Absent when there is none."
+            "description": "The campaign linked to the latest matching message, or the selected campaign when `campaign_id` is set. Absent when there is no match or the campaign is outside the caller's grants."
           }
         }
       },
@@ -70827,7 +72593,7 @@
       },
       "UniboxMessage": {
         "type": "object",
-        "description": "A full message row inside a thread (envelope plus body).",
+        "description": "A message preview on a thread page. Fetch the full message by id.",
         "required": [
           "id",
           "email_id",
@@ -70855,7 +72621,7 @@
           },
           "message_id": {
             "type": "string",
-            "description": "RFC Message-ID header."
+            "description": "RFC Message-ID to use as the reply header when present."
           },
           "gmail_id": {
             "type": "string"
@@ -70950,6 +72716,29 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "reply_parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The stored ID of the directly referenced earlier message on this page in the same mailbox and thread."
+          },
+          "exclude_from_reply": {
+            "type": "boolean",
+            "description": "True for drafts and forwards filed into the thread. Omit those messages from the reply chain."
+          },
+          "message_count": {
+            "type": "integer",
+            "description": "Zero on message previews."
+          },
+          "has_unread": {
+            "type": "boolean",
+            "description": "False on message previews. Use seen for this message."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UniboxLabel"
+            }
           }
         }
       },
@@ -71089,6 +72878,53 @@
           "body_truncated": {
             "type": "boolean",
             "description": "True when the stored body could not be read, so body_plain holds only the preview snippet."
+          }
+        }
+      },
+      "UniboxReplyHistory": {
+        "type": "object",
+        "description": "Additional direct parents in this mailbox and conversation, nearest first. Stops at an existing quote or 48,000 bytes of additional text. An unavailable selected message body returns an empty list with an unavailable notice.",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "maxItems": 11,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "from",
+                "date",
+                "body_plain"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "body_plain": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "notice": {
+            "type": "string",
+            "enum": [
+              "limited",
+              "unlinked",
+              "unavailable"
+            ],
+            "description": "The history reached a limit, an unmatched parent or an unavailable body."
           }
         }
       },
@@ -71491,6 +73327,21 @@
             "type": "string",
             "format": "uuid",
             "description": "Forwards this stored message (the `id` from `GET /unibox/:id`); needs `READ_UNIBOX` as well. It goes out under the body and the mailbox signature with its From, Date, Subject, To and Cc lines. Attachments are not included."
+          },
+          "quote_message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Quote the selected stored message below the signature. Requires READ_UNIBOX and access to its mailbox. Ignored for a forward."
+          },
+          "quote_history_ids": {
+            "type": "array",
+            "maxItems": 11,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ordered message IDs from GET /unibox/{id}/reply-history. Requires quote_message_id and its matching thread_id. A changed chain returns 400. Omit for a single quote. Ignored for a forward."
           }
         }
       },
@@ -76403,6 +78254,18 @@
             "type": "object",
             "additionalProperties": true,
             "description": "Sample event payload to evaluate the flow against."
+          },
+          "skip_node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Action nodes switched off for this test. Each is recorded as skipped in the trace and never previewed or run."
+          },
+          "expected_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional. The automation's updated_at as last read. The test runs only while the saved automation is still that revision, else 409 automation_changed. A server that predates this field ignores it."
           }
         }
       },
@@ -78033,9 +79896,10 @@
               "inbox_tagging",
               "crm",
               "review",
-              "cc"
+              "cc",
+              "send_recovery"
             ],
-            "description": "What wrote it. review marks a lead waiting for approval in a review campaign, shown ahead of any other hold; only approving the lead or turning review mode off lifts it. cc holds a contact's own lead while they are copied on another lead's emails in the campaign; its reason is that lead's address."
+            "description": "What wrote it. review marks a lead waiting for approval in a review campaign, shown ahead of any other hold; only approving the lead or turning review mode off lifts it. cc holds a contact's own lead while they are copied on another lead's emails in the campaign; its reason is that lead's address. send_recovery appears only on effective reads (effective=true and the bulk holds read): the lead is waiting for the outcome of a send, and continues on its own once that is settled."
           }
         },
         "required": [
@@ -78069,6 +79933,224 @@
           "contact_id"
         ]
       },
+      "CampaignLeadExpectedHold": {
+        "type": "object",
+        "description": "The hold the caller reviewed, copied exactly as the effective hold read answered it. An absent or null until means no end, an absent reason means none.",
+        "properties": {
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "since"
+        ]
+      },
+      "CampaignLeadResumeRequest": {
+        "type": "object",
+        "properties": {
+          "expected_hold": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampaignLeadExpectedHold"
+              }
+            ],
+            "nullable": true,
+            "description": "When present, only this exact hold is lifted. A different live hold answers 409 lead_hold_changed, a lead waiting for review or a send outcome answers 409 lead_hold_not_resumable, and a lead with no live hold left answers 200 without changing anything. Absent or null keeps the unguarded resume. A server that predates this field ignores it and resumes unguarded."
+          }
+        }
+      },
+      "CampaignLeadBulkHoldsRequest": {
+        "type": "object",
+        "properties": {
+          "contact_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The contacts to read. A repeated id is read once."
+          }
+        },
+        "required": [
+          "contact_ids"
+        ]
+      },
+      "CampaignLeadBulkHoldsResult": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "results": {
+            "type": "array",
+            "description": "One entry per distinct requested contact, in request order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "contact_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "lead": {
+                  "type": "boolean",
+                  "description": "false when the contact is not a lead of this campaign."
+                },
+                "hold": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CampaignLeadHold"
+                    }
+                  ],
+                  "nullable": true,
+                  "description": "The effective hold routing enforces: a pending send outcome, then waiting for review, then the hold slot. Absent when the lead is free or the contact is not a lead."
+                }
+              },
+              "required": [
+                "contact_id",
+                "lead"
+              ]
+            }
+          }
+        },
+        "required": [
+          "campaign_id",
+          "results"
+        ]
+      },
+      "CampaignLeadBulkExpectedHold": {
+        "type": "object",
+        "description": "One lead's reviewed effective hold.",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hold": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampaignLeadExpectedHold"
+              }
+            ],
+            "nullable": true,
+            "description": "Required. The effective hold as the bulk holds read answered it, or null for a lead that was free."
+          }
+        },
+        "required": [
+          "contact_id",
+          "hold"
+        ]
+      },
+      "CampaignLeadBulkHoldWriteRequest": {
+        "type": "object",
+        "description": "Name the leads with contact_ids, with expected_holds, or with both. With expected_holds the write is guarded: it must name every lead once and nothing else (contact_ids are deduplicated first), and every check runs before any lead is written.",
+        "properties": {
+          "contact_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The leads to change; a repeated id is changed once. Required unless expected_holds is sent."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Pause only. When the hold lifts. Must be in the future and within a year. Omit or null for a hold with no end."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Pause only. Optional note shown next to the hold."
+          },
+          "expected_holds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/CampaignLeadBulkExpectedHold"
+            },
+            "description": "The reviewed effective hold of each lead. Pause then writes a lead only while its effective hold is exactly the reviewed one: a lead reviewed as free is paused only while still free (lead_already_held otherwise), and a reviewed ordinary hold is replaced keeping its start. Resume lifts only each reviewed ordinary hold, and a lead reviewed as free succeeds only while still free. A changed lead fails in its row with lead_hold_changed, a lead waiting for review or a send outcome with lead_hold_not_resumable. A server that predates this field refuses expected_holds sent without contact_ids with 400, and ignores it when contact_ids is also sent."
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "contact_ids"
+            ]
+          },
+          {
+            "required": [
+              "expected_holds"
+            ]
+          }
+        ]
+      },
+      "CampaignLeadBulkResult": {
+        "type": "object",
+        "properties": {
+          "succeeded": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "description": "One row per lead, in request order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "The contact id."
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "code": {
+                  "type": "string",
+                  "description": "On a failed row, the code the single route would answer, such as not_found, lead_already_held, lead_hold_changed or lead_hold_not_resumable."
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "ok"
+              ]
+            }
+          }
+        },
+        "required": [
+          "succeeded",
+          "failed",
+          "results"
+        ]
+      },
       "CampaignLeadPauseRequest": {
         "type": "object",
         "properties": {
@@ -78084,6 +80166,10 @@
             "type": "string",
             "maxLength": 200,
             "description": "Optional note shown next to the hold."
+          },
+          "only_if_unheld": {
+            "type": "boolean",
+            "description": "When true, the pause is written only while the lead has no effective hold, decided when the write lands. A lead already held, waiting for review or waiting for a send outcome answers 409 lead_already_held and is left unchanged, so a retry of a pause that landed also answers 409; read the hold to confirm it. A server that predates this field ignores it and replaces any live hold."
           }
         }
       },
@@ -78454,6 +80540,17 @@
           "warmup_reply_rate": {
             "type": "integer"
           },
+          "warmup_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127,
+            "description": "Initial warmup days for new mailboxes. Monday is bit 0. Use 0 to follow the sending plan, 31 for weekdays or 127 for every day. Does not enable warmup. Ignored when batch warmup is false."
+          },
+          "update_existing_warmup_days": {
+            "type": "boolean",
+            "default": false,
+            "description": "Apply the batch warmup days to existing mailboxes being updated. A mapped warmup_days cell overrides the batch for its row. Batch warmup=false ignores both batch and mapped days even when this option is true. Omitting days preserves the current Cloud schedule. Applying warmup_days=0 to a Cloud-warmed mailbox rejects the warmup settings patch and reports a row warning."
+          },
           "reply_to": {
             "type": "string"
           },
@@ -78726,6 +80823,13 @@
                 }
               }
             }
+          },
+          "authorizing": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Counts by provider of mailboxes awaiting automatic authorization, included in counts.needs_signin."
           }
         }
       },
@@ -78929,6 +81033,14 @@
             "type": "string",
             "format": "uuid",
             "description": "Present when the connection was made from the agency's vendor account; only agency staff can browse or import through it, and its key is changed at the agency."
+          },
+          "graphkit_account": {
+            "type": "boolean",
+            "description": "True for an independent GraphKit mailbox link. Renew it using this connection's id."
+          },
+          "auto_add": {
+            "type": "boolean",
+            "description": "Add new non-admin mailboxes automatically from a linked GraphKit workspace."
           }
         }
       },
@@ -78979,9 +81091,26 @@
           "connected": {
             "type": "boolean"
           },
+          "via_connection": {
+            "type": "boolean",
+            "description": "True when this Warmbly mailbox was imported through this vendor connection."
+          },
           "email_account_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "admin": {
+            "type": "boolean",
+            "description": "A domain administrator mailbox. Absent when false."
+          },
+          "authorizing": {
+            "type": "boolean",
+            "description": "An import can wait for GraphKit to finish authorizing this address. Absent when false."
+          },
+          "import_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Existing GraphKit job for this pending address. Follow the import instead of queuing it again."
           }
         }
       },
@@ -79009,6 +81138,14 @@
           },
           "options": {
             "$ref": "#/components/schemas/MailboxImportOptions"
+          },
+          "new_only": {
+            "type": "boolean",
+            "description": "GraphKit only. All 1 to 500 explicit mailbox_ids must be unique, active, unconnected and without pending imports. Always uses on_existing skip."
+          },
+          "all_non_admin": {
+            "type": "boolean",
+            "description": "GraphKit only. Requires 1 to 500 eligible non-admin addresses. Always uses on_existing skip. Omit all and mailbox_ids. Larger selections return 400 without starting an import. Use separate batches of up to 500 explicit mailbox_ids instead."
           }
         }
       },
@@ -82598,6 +84735,12 @@
           "imap"
         ],
         "properties": {
+          "warmup_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127,
+            "description": "Initial warmup days for new mailboxes. Monday is bit 0. Use 0 to follow the sending plan, 31 for weekdays or 127 for every day. Does not enable warmup."
+          },
           "email": {
             "type": "string",
             "format": "email"
@@ -86373,6 +88516,33 @@
                 "campaign_id": {
                   "type": "string",
                   "format": "uuid"
+                },
+                "message_id": {
+                  "type": "string",
+                  "description": "RFC Message-ID to use as the reply header when present."
+                },
+                "cc": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Cc recipients on a reply-eligible thread preview, if present."
+                },
+                "reply_to": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Reply-To addresses on a reply-eligible thread preview, if present."
+                },
+                "reply_parent_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "The stored ID of the directly referenced earlier message on this page in the same mailbox and thread."
+                },
+                "exclude_from_reply": {
+                  "type": "boolean",
+                  "description": "True for drafts and forwards filed into the thread. Omit those messages from the reply chain."
                 }
               }
             }
@@ -87497,7 +89667,7 @@
               },
               "social_seats": {
                 "type": "integer",
-                "description": "Social accounts collected in the same charge."
+                "description": "Paid social accounts in this charge, excluding the account included with Business."
               }
             },
             "required": [
@@ -88699,6 +90869,10 @@
       "SocialPrice": {
         "type": "object",
         "properties": {
+          "included_accounts": {
+            "type": "integer",
+            "description": "Total managed accounts the plan covers across all channels. Business includes one per workspace."
+          },
           "monthly_micros": {
             "type": "integer"
           },
@@ -88715,14 +90889,18 @@
           "monthly_micros",
           "tier"
         ],
-        "description": "One price per account, the same on every channel."
+        "description": "Monthly rate per paid account, the same on every channel."
       },
       "SocialStatus": {
         "type": "object",
         "properties": {
           "available": {
             "type": "boolean",
-            "description": "False when the instance has no GraphKit connection."
+            "description": "False when social access is unavailable through the workspace and instance."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True only when a temporary refresh failure leaves Warmbly using saved information. Omitted on a 401, 403 or social_unavailable response from GraphKit."
           },
           "mode": {
             "type": "string",
@@ -88952,7 +91130,11 @@
           },
           "free": {
             "type": "boolean",
-            "description": "A reconnect, a linked workspace, or an instance that charges nothing."
+            "description": "No Warmbly payment is due for this connection."
+          },
+          "included": {
+            "type": "boolean",
+            "description": "Business covers this account. Both monthly_micros and due_now_micros are zero."
           }
         },
         "required": [
@@ -88991,7 +91173,7 @@
           },
           "accept": {
             "type": "boolean",
-            "description": "Accepts the charge of a new account Warmbly bills."
+            "description": "Accepts a charge for a new account. Omit for the account included with Business."
           },
           "acknowledged": {
             "type": "boolean",
@@ -89113,6 +91295,7 @@
       },
       "SocialConnectSession": {
         "type": "object",
+        "description": "A loading checkpoint requires no answer. Poll the session while Warmbly finishes connecting the account and records its first billing period. A new managed account is ready when status is succeeded and billing.paid_through is set on the account.",
         "properties": {
           "id": {
             "type": "string"
@@ -89363,6 +91546,10 @@
       "SocialAccountBilling": {
         "type": "object",
         "properties": {
+          "included": {
+            "type": "boolean",
+            "description": "Business covers this managed account at its next renewal. The oldest connected account qualifies."
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -89429,6 +91616,10 @@
               "string",
               "null"
             ]
+          },
+          "invite_pause": {
+            "type": "string",
+            "description": "Present while LinkedIn invitations are paused. Includes the accepted count, total, rate and threshold at the time of the pause. Other actions continue on active accounts."
           },
           "display_name": {
             "type": "string"

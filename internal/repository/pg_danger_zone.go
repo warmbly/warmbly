@@ -709,14 +709,10 @@ func isDeadlock(err error) bool {
 }
 
 // isUniqueViolation detects Postgres SQLSTATE 23505 (unique_violation).
+// Matched through errors.As so a wrapped error still reports.
 func isUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	type pgErr interface {
-		SQLState() string
-	}
-	if pe, ok := err.(pgErr); ok {
+	var pe interface{ SQLState() string }
+	if errors.As(err, &pe) {
 		return pe.SQLState() == "23505"
 	}
 	return false

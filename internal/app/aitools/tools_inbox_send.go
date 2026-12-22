@@ -2,9 +2,12 @@ package aitools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -12,20 +15,18 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
+	"github.com/warmbly/warmbly/internal/pkg/mailquote"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
-// Inbox send tools. These are the ONLY tools that transmit mail to a real
-// external recipient, so they are RiskSend: the agent loop always pauses for
-// explicit per-action approval and they can never be pre-approved (always_allow
-// only elevates RiskWrite). They mirror the /unibox/reply and /unibox/compose
-// handlers, including the suppression guard.
+// Pin the send target before automatic execution or review. Both paths enforce suppression.
 func (d Deps) registerInboxSendTools(r *Registry) {
 	r.Register(Tool{
 		Name: "send_reply",
 		Description: "Send a reply into an existing inbox thread from one of your mailboxes. This actually sends email to the recipient. " +
 			"The reply answers the thread's newest message: it goes to that message's sender, or to its outside recipient when one of your mailboxes sent it. " +
 			"The subject is the thread's, taken from the newest message that is not an auto-reply such as an out-of-office, unless subject is given. " +
+			"The message it answers is quoted under the reply, as a mail client does, when the approval card shows it. " +
 			"The sending mailbox is auto-picked (the one already in the conversation) unless account_id is given.",
 		InputSchema: objectSchema(map[string]any{
 			"thread_id":  strProp("The thread to reply within."),
@@ -67,7 +68,11 @@ type sendReplyArgs struct {
 	AccountID string `json:"account_id"`
 	Subject   string `json:"subject,omitempty"`
 	// ExpectTo is pinned at approval; a reply whose recipient has changed since is refused.
-	ExpectTo string `json:"expect_to,omitempty"`
+	ExpectTo      string `json:"expect_to,omitempty"`
+	ExpectMessage string `json:"expect_message,omitempty"`
+	// QuoteMessage and QuoteDigest pin the quote the card showed; a reply quotes nothing else.
+	QuoteMessage string `json:"quote_message,omitempty"`
+	QuoteDigest  string `json:"quote_digest,omitempty"`
 }
 
 type composeArgs struct {
@@ -84,21 +89,34 @@ var errReplyTargetChanged = errors.New("the conversation has a newer message sin
 
 // replyTarget resolves who a reply in threadID goes to, its subject (subject when set),
 // and the Message-ID it answers: the same target draft_reply stores.
-func (d Deps) replyTarget(ctx context.Context, inv Invocation, threadID, subject string) (string, string, string, error) {
+func (d Deps) replyTarget(ctx context.Context, inv Invocation, threadID, subject string) (*repository.ReplyTarget, string, error) {
 	if d.ReplyDrafts == nil {
-		return "", "", "", errReplyNoRecipient
+		return nil, "", errReplyNoRecipient
 	}
 	t, err := d.ReplyDrafts.ReplyTargetForThread(ctx, inv.OrgID, threadID)
 	if errors.Is(err, repository.ErrDraftThreadNotFound) {
-		return "", "", "", errReplyNoRecipient
+		return nil, "", errReplyNoRecipient
 	}
 	if err != nil {
-		return "", "", "", err
+		return nil, "", err
 	}
 	if subject == "" {
 		subject = t.Subject
 	}
-	return t.To, subject, t.InReplyTo, nil
+	return t, subject, nil
+}
+
+// replyQuote is the message a reply answers, quoted under it as a mail client does; nil sends the reply alone.
+func (d Deps) replyQuote(ctx context.Context, inv Invocation, messageID uuid.UUID) *models.ForwardedMessage {
+	// Quoting discloses the message, so a key also needs to be able to read the unibox.
+	if d.Unibox == nil || messageID == uuid.Nil || (inv.IsAPIKey && !models.HasAPIPermission(inv.APIPerms, models.APIPermReadUnibox)) {
+		return nil
+	}
+	src, complete, xerr := d.Unibox.ReplyQuoteSource(ctx, inv.OrgID, messageID)
+	if xerr != nil || !complete {
+		return nil
+	}
+	return src
 }
 
 // previewSendReply resolves the reply's recipient and sender, and pins both in the args the member approves.
@@ -116,20 +134,29 @@ func (d Deps) previewSendReply(ctx context.Context, inv Invocation, args json.Ra
 	if in.Subject, err = replySubjectArg(in.Subject); err != nil {
 		return nil, nil, err
 	}
-	to, subject, _, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
+	target, subject, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
 	if err != nil {
 		return nil, nil, err
 	}
+	to, message := target.To, target.InReplyTo
 	acct, err := d.resolveSenderAccount(ctx, inv, in.AccountID, "", to)
 	if err != nil {
 		return nil, nil, err
 	}
-	in.AccountID, in.ExpectTo = acct.ID.String(), to
+	in.AccountID, in.ExpectTo, in.ExpectMessage, in.QuoteMessage, in.QuoteDigest = acct.ID.String(), to, message, "", ""
+	var quotedHTML, quoted string
+	// Only the dashboard card can show the quote, so only a reply prepared there carries one.
+	if inv.ViaDashboardSession && !inv.IsAPIKey {
+		if src := d.replyQuote(ctx, inv, target.MessageID); src != nil {
+			quotedHTML, quoted = renderReplyQuote(src, acct)
+			in.QuoteMessage, in.QuoteDigest = target.MessageID.String(), quoteDigest(quotedHTML, quoted)
+		}
+	}
 	pinned, err := json.Marshal(in)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &models.AgentSendPreview{From: acct.Email, To: []string{to}, Subject: subject, Body: in.Body, BodyHTML: in.BodyHTML}, pinned, nil
+	return &models.AgentSendPreview{From: acct.Email, To: []string{to}, Subject: subject, Body: in.Body, BodyHTML: in.BodyHTML, Quoted: quoted, QuotedHTML: quotedHTML}, pinned, nil
 }
 
 // previewCompose resolves the sender of a new email and pins it in the args the member approves.
@@ -172,21 +199,23 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 		return "", err
 	}
 
-	to, subject, inReplyTo, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
+	target, subject, err := d.replyTarget(ctx, inv, in.ThreadID, in.Subject)
 	if err != nil {
 		return "", err
 	}
-	if in.ExpectTo != "" && bareEmail(in.ExpectTo) != bareEmail(to) {
+	to, inReplyTo := target.To, target.InReplyTo
+	if (in.ExpectTo != "" && bareEmail(in.ExpectTo) != bareEmail(to)) || (in.ExpectMessage != "" && in.ExpectMessage != inReplyTo) {
 		return "", errReplyTargetChanged
 	}
 	if err := d.assertNotSuppressed(ctx, inv, to); err != nil {
 		return "", err
 	}
 
-	accountID, err := d.resolveSender(ctx, inv, in.AccountID, "", to)
+	acct, err := d.resolveSenderAccount(ctx, inv, in.AccountID, "", to)
 	if err != nil {
 		return "", err
 	}
+	accountID := acct.ID
 
 	sendReq := &emailsend.SendEmailRequest{
 		To:        []string{to},
@@ -195,6 +224,12 @@ func (d Deps) sendReply(ctx context.Context, inv Invocation, args json.RawMessag
 		BodyPlain: in.Body,
 		ThreadID:  in.ThreadID,
 		SendMode:  "instant",
+	}
+	// The quote goes out only as approved: same message, rendered the same way, or not at all.
+	if in.QuoteMessage != "" && in.QuoteMessage == target.MessageID.String() {
+		if src := d.replyQuote(ctx, inv, target.MessageID); src != nil && quoteDigest(renderReplyQuote(src, acct)) == in.QuoteDigest {
+			sendReq.Quote = src
+		}
 	}
 	if mailhdr.ValidMessageID(inReplyTo) {
 		sendReq.InReplyTo = []string{inReplyTo}
@@ -314,4 +349,25 @@ func bareEmail(s string) string {
 		}
 	}
 	return strings.ToLower(strings.TrimSpace(s))
+}
+
+// clockOf is the sending mailbox's time zone, the one its quote attribution is written in.
+func clockOf(acct *models.Email) *time.Location {
+	if tz := acct.ClockTimezone(); tz != "" {
+		if loc, err := time.LoadLocation(tz); err == nil {
+			return loc
+		}
+	}
+	return time.UTC
+}
+
+// renderReplyQuote is the quote EmailSend renders for a reply from acct.
+func renderReplyQuote(src *models.ForwardedMessage, acct *models.Email) (htmlBody, plain string) {
+	return mailquote.Reply(mailquote.Attribution(strings.Join(src.From, ", "), src.Date, clockOf(acct)), src.BodyHTML, src.BodyPlain)
+}
+
+// quoteDigest fingerprints a rendered quote, so execution can tell it is the one the card showed.
+func quoteDigest(htmlBody, plain string) string {
+	sum := sha256.Sum256([]byte(htmlBody + "\x00" + plain))
+	return hex.EncodeToString(sum[:])
 }

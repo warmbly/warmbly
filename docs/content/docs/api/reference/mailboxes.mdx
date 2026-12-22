@@ -171,7 +171,7 @@ Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 | `warmup_tag` | string | no | Tag applied to warmup threads. |
 | `warmup_start_time` | string | no | Daily warmup window start, `HH:MM`. |
 | `warmup_end_time` | string | no | Daily warmup window end, `HH:MM`. |
-| `warmup_days` | integer | no | Weekdays warmup mail goes out, as a bitmask: 1 Monday, 2 Tuesday, 4 Wednesday, 8 Thursday, 16 Friday, 32 Saturday, 64 Sunday. 31 is Monday to Friday; 0 means every day. For a mailbox Warmbly Cloud warms, this and the other ramp and window fields are sent to Warmbly Cloud; see [warmup settings](../../guides/warmbly-cloud.mdx#warmup-settings). |
+| `warmup_days` | integer | no | Weekdays warmup mail goes out, as a bitmask: 1 Monday, 2 Tuesday, 4 Wednesday, 8 Thursday, 16 Friday, 32 Saturday, 64 Sunday. `31` selects Monday to Friday, `127` selects every day and `0` follows the sending plan (every day on a fixed schedule). For a mailbox Warmbly Cloud warms, this patch sends `0` as `127` (every day). See [warmup settings](../../guides/warmbly-cloud.mdx#warmup-settings). |
 | `warmup_placement` | string | no | Where warmup mail is filed in the mailbox itself: `folder` (default), `inbox`, or `archive`. See [Warmup](../../guides/warmup.mdx#in-your-mail-client). |
 | `warmup_folder` | string | no | Folder (Gmail label) warmup mail is filed into when `warmup_placement` is `folder`. Empty string means the instance default, `Warmbly`. No folder separators or control characters; 64 characters max. |
 | `warmup_retention_days` | integer | no | How many days warmup mail stays in this mailbox before Warmbly deletes it, wherever `warmup_placement` keeps it: `3` to `3650`, or `0` to follow the instance setting (30 days unless the operator changed it). |
@@ -421,7 +421,7 @@ The updated mailbox object, with `warmup_paused_at` cleared.
 
 `POST /emails/:id/warmup/stop`
 
-Disables warmup entirely and clears ramp progress. Distinct from pause: a later start begins a fresh ramp.
+Stops warmup sending and receiving and sets diagnostic participation to off. Ramp history and safety holds are kept, so a later start resumes the ramp where it left off and turns receiving back on. Stopping also lifts the reply-gated cold sending ceiling.
 
 Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 
@@ -469,7 +469,7 @@ The mailbox's cold-rotation state.
 
 `POST /emails/:id/release`
 
-Puts a held or resting mailbox back into automatic management. It lands in `active`, or straight in `resting` when warmup is running and still reports the mailbox as quarantined or blocked, so a release never sends cold mail from a mailbox the pool has taken out. A `watch` or `throttled` mailbox lands in `active` and sends at its dampened volume. A resting mailbox with no warmup running has no signal to wait for and lands in `active`. Bodyless and idempotent; releasing a mailbox that is already active returns its current state.
+Puts a held or resting mailbox back into automatic management. It lands in `active`, or straight in `resting` when warmup is running and still reports the mailbox as quarantined or blocked, so a release never sends cold mail from a mailbox the pool has taken out. A `watch` or `throttled` mailbox lands in `active` and sends at its dampened volume. A resting mailbox with no warmup running has no signal to wait for and lands in `active`. A release also clears a temporary [Advisor limit](../../guides/advisor.mdx#automatic-delivery-optimization), including one on an active mailbox. Mailbox status can include `send_lifecycle.advisor_cap` (zero for paused, positive for a temporary daily campaign maximum) and `advisor_reason`. The request is bodyless and idempotent.
 
 Auth: **Scope** `WRITE_EMAILS` · **Org permission** `manage_emails`
 
@@ -840,6 +840,7 @@ Begins an OAuth round trip for a Gmail or Outlook mailbox and returns the provid
 |-------|------|----------|-------------|
 | `provider` | string | yes | `gmail` or `outlook`. `gmail` is refused with `403` `mailbox_gmail_oauth_disabled` unless `GET /auth/config` reports `gmail_oauth_connect: true`; new Gmail mailboxes go through [Connect SMTP/IMAP](#connect-smtpimap) with an app password instead. Re-authorizing an existing Gmail mailbox is not gated. |
 | `login_hint` | string | no | The address to pre-select on the provider's sign-in screen. |
+| `warmup_days` | integer | no | Initial warmup days as a Monday-first bitmask from `0` to `127`. The default `0` follows the sending plan, `31` selects weekdays and `127` selects every day. Setting days alone leaves warmup off. |
 | `return` | string | no | `web` when a browser dashboard starts the round trip. A sign-in window that has no opener then returns to the dashboard's `/oauth-return` page instead of the `warmbly://` scheme. Omit it from a native app. |
 
 ```json
@@ -891,6 +892,7 @@ Connects an SMTP/IMAP mailbox in a single call.
 |-------|------|----------|-------------|
 | `email` | string | yes | The mailbox address. |
 | `name` | string | no | Display name. |
+| `warmup_days` | integer | no | Initial warmup days as a Monday-first bitmask from `0` to `127`. The default `0` follows the sending plan, `31` selects weekdays and `127` selects every day. Setting days alone leaves warmup off. |
 | `smtp` | object | yes | SMTP credentials: `username`, `password`, `host`, `port`, `security`, and optionally `tls_unverified` and `tls_pin`. |
 | `imap` | object | yes | IMAP credentials: `username`, `password`, `host`, `port`, `security`, and optionally `tls_unverified` and `tls_pin`. |
 
@@ -954,8 +956,10 @@ Four more route families connect and set up mailboxes in bulk. Each accepts a se
 | `/emails/grants` | Connect a whole [Google Workspace domain](../../guides/mailbox-import.mdx#connect-a-whole-google-workspace-domain) or [Microsoft 365 organization](../../guides/mailbox-import.mdx#connect-a-whole-microsoft-365-organization) through an administrator's grant, and move mailboxes on per-mailbox sign-in onto one (`GET /emails/grants/migration` lists those still on Google sign-in). From a session, recording, using and removing a grant also need a [recent confirmation](../endpoints.mdx#actions-that-need-a-recent-confirmation) |
 | `/emails/domains` | Set a tracking host and a root redirect per [sending domain](../../guides/sending-domains.mdx), directly or through the inbox vendor that holds the domain |
 
-Every route, with its scope, body and retry behavior, is listed under [mailbox sources](../endpoints.mdx#mailbox-sources). A few stay in the dashboard: the failed rows file, linking GraphKit and the dashboard's own Microsoft consent window.
+See [mailbox sources](../endpoints.mdx#mailbox-sources) for route scopes, bodies and retry behavior. The failed rows file and interactive Microsoft consent and GraphKit pickers stay in the dashboard. Agents can link GraphKit through `/emails/vendors/graphkit/link/prepare` and `/emails/vendors/graphkit/link/complete` with workspace-wide `WRITE_EMAILS` and [GraphKit access](../../guides/mailbox-import.mdx#link-a-graphkit-workspace).
 
 To import a whole Microsoft 365 organization from a script, ask for a consent link with `POST /emails/grants/microsoft/consent-links` and `{"domain": "example.com"}`, and send its `url` to a Global Administrator of that organization. They approve Warmbly with no Warmbly account. The grant then appears in `GET /emails/grants`, and `POST /emails/grants/:id/connect` with `{"all": true}` imports every enabled user in the background. See [from the API](../../guides/mailbox-import.mdx#from-the-api).
 
-Importing from an inbox vendor connection the workspace already holds takes no credential, so an API key or OAuth token with `WRITE_EMAILS` can do it: `GET /emails/vendors`, `GET /emails/vendors/:id/mailboxes`, `POST /emails/vendors/:id/import`, then `GET /emails/imports` and `GET /emails/imports/:id/rows` to follow it. The import body names `mailbox_ids` or `all` and `options` such as `settings`; each mailbox's password is read from the vendor. A body that carries `options.shared_password`, or any other credential, also needs `CONNECT_EMAILS`; without it the request is refused with `403` `mailbox_vendor_import_credential_requires_session`.
+Importing from an inbox vendor connection the workspace already holds takes no credential, so an API key or OAuth token with `WRITE_EMAILS` can do it: `GET /emails/vendors`, `GET /emails/vendors/:id/mailboxes`, `POST /emails/vendors/:id/import`, then `GET /emails/imports` and `GET /emails/imports/:id/rows` to follow it. The import body names `mailbox_ids` or `all` and `options` such as `settings`. GraphKit uses the active workspace link. Other vendors supply mailbox credentials directly. A body that carries `options.shared_password`, or any other credential, also needs `CONNECT_EMAILS`; without it the request is refused with `403` `mailbox_vendor_import_credential_requires_session`.
+
+For GraphKit, check each address for `import_id` before submitting it. Track that job with `GET /emails/imports/:id`. The REST response includes vendor authorization in `counts.needs_signin`. Subtract the sum of `authorizing` by provider to count only mailboxes needing sign-in. Rows with `cause` set to `vendor_authorizing` connect automatically once access is granted.

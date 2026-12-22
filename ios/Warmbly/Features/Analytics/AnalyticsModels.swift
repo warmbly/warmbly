@@ -53,11 +53,17 @@ enum AnalyticsFmt {
     static func count(_ value: Int?) -> String {
         WFormat.compact(value ?? 0)
     }
+
+    /// A count the server reported; "–" when it sent none, so absence never reads as 0.
+    static func reported(_ value: Int?) -> String {
+        value.map { WFormat.compact($0) } ?? "–"
+    }
 }
 
 /// `{"data": [...]}` envelope where `data` may be JSON null.
 struct AnalyticsDataEnvelope<T: Codable & Sendable>: Codable, Sendable {
     var data: [T]?
+    var pagination: Pagination?
 }
 
 /// Sends and engagement summed over a run of days.
@@ -100,6 +106,8 @@ struct DashboardAnalytics: Codable, Sendable {
     /// The campaign filter the campaign sections were computed for; nil
     /// when they cover the whole workspace.
     var scope: AnalyticsDashboardScope?
+    /// Today's cold sending capacity for the whole workspace; never sent to a restricted member, and never narrowed by a filter.
+    var capacityToday: AnalyticsSendCapacity?
 
     enum CodingKeys: String, CodingKey {
         case period, scope
@@ -108,6 +116,24 @@ struct DashboardAnalytics: Codable, Sendable {
         case topCampaigns = "top_campaigns"
         case accountHealth = "account_health"
         case dailyTrend = "daily_trend"
+        case capacityToday = "capacity_today"
+    }
+}
+
+/// What the workspace's mailboxes can send today under the scheduler's own clamps.
+struct AnalyticsSendCapacity: Codable, Sendable {
+    var capacity: Int?
+    var remainingToday: Int?
+    /// The same mailboxes' configured caps added up; above `capacity` while ramps or holds clamp them.
+    var configuredCeiling: Int?
+    var mailboxes: Int?
+    /// Attached mailboxes that cannot send today.
+    var held: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case capacity, mailboxes, held
+        case remainingToday = "remaining_today"
+        case configuredCeiling = "configured_ceiling"
     }
 }
 
@@ -144,8 +170,13 @@ struct AnalyticsOverallStats: Codable, Sendable {
     /// Subset of opens from automated fetchers (Apple MPP etc.).
     var machineOpens: Int?
     var totalClicks: Int?
+    /// Steps whose only clicks came from automated link checkers; not part of `totalClicks`.
+    var machineClicks: Int?
     var totalReplies: Int?
     var totalBounces: Int?
+    /// Sends that carried an open pixel or tracked links; the open and click rates are taken over these.
+    var openTrackedSent: Int?
+    var clickTrackedSent: Int?
     var openRate: Double?
     var clickRate: Double?
     var replyRate: Double?
@@ -158,8 +189,11 @@ struct AnalyticsOverallStats: Codable, Sendable {
         case totalOpens = "total_opens"
         case machineOpens = "machine_opens"
         case totalClicks = "total_clicks"
+        case machineClicks = "machine_clicks"
         case totalReplies = "total_replies"
         case totalBounces = "total_bounces"
+        case openTrackedSent = "open_tracked_sent"
+        case clickTrackedSent = "click_tracked_sent"
         case openRate = "open_rate"
         case clickRate = "click_rate"
         case replyRate = "reply_rate"
@@ -178,6 +212,9 @@ struct AnalyticsActivityItem: Codable, Sendable {
     var contactID: String?
     var timestamp: Date?
     var link: String?
+    /// The mailbox the step went out from; withheld from a restricted member when it is outside their grants.
+    var senderID: String?
+    var senderEmail: String?
 
     enum CodingKeys: String, CodingKey {
         case type, timestamp, link
@@ -185,6 +222,19 @@ struct AnalyticsActivityItem: Codable, Sendable {
         case campaignName = "campaign_name"
         case contactEmail = "contact_email"
         case contactID = "contact_id"
+        case senderID = "sender_id"
+        case senderEmail = "sender_email"
+    }
+
+    /// A zero UUID is how the server writes "no contact".
+    var linkedContactID: String? {
+        guard let contactID, !contactID.isEmpty, contactID != "00000000-0000-0000-0000-000000000000" else { return nil }
+        return contactID
+    }
+
+    var linkedCampaignID: String? {
+        guard let campaignID, !campaignID.isEmpty, campaignID != "00000000-0000-0000-0000-000000000000" else { return nil }
+        return campaignID
     }
 }
 
@@ -193,6 +243,9 @@ struct AnalyticsTopCampaign: Codable, Sendable, Identifiable {
     var name: String?
     var status: String?
     var emailsSent: Int?
+    /// Sends that carried an open pixel; the open rate is taken over these.
+    var openTrackedSent: Int?
+    var clickTrackedSent: Int?
     var openRate: Double?
     var clickRate: Double?
     var replyRate: Double?
@@ -203,6 +256,8 @@ struct AnalyticsTopCampaign: Codable, Sendable, Identifiable {
         case name, status
         case campaignID = "campaign_id"
         case emailsSent = "emails_sent"
+        case openTrackedSent = "open_tracked_sent"
+        case clickTrackedSent = "click_tracked_sent"
         case openRate = "open_rate"
         case clickRate = "click_rate"
         case replyRate = "reply_rate"
@@ -271,9 +326,20 @@ struct DeliverabilitySummary: Codable, Sendable {
     var timeseries: [AnalyticsDeliverabilityPoint]?
     var byMailbox: [AnalyticsDeliverabilityMailbox]?
     var byCampaign: [AnalyticsDeliverabilityCampaign]?
+    /// Deliberate seed placement tests, per recipient provider.
+    var byProvider: [AnalyticsSeedProvider]?
+    /// Verified warmup arrivals per recipient mail host; not seed tests.
+    var warmupPlacement: [AnalyticsWarmupHost]?
+
+    /// Whether any signal exists in the window; the score means nothing before one does.
+    var hasActivity: Bool {
+        (emailsSent ?? 0) > 0 || (eventsTotal ?? 0) > 0 || (placementSamples ?? 0) > 0 || !(warmupPlacement ?? []).isEmpty
+    }
 
     enum CodingKeys: String, CodingKey {
         case from, to, band, timeseries
+        case byProvider = "by_provider"
+        case warmupPlacement = "warmup_placement"
         case eventsTotal = "events_total"
         case bounceCount = "bounce_count"
         case complaintCount = "complaint_count"
@@ -359,6 +425,58 @@ struct AnalyticsDeliverabilityCampaign: Codable, Sendable, Identifiable {
     }
 }
 
+/// One recipient provider's seed placement test results in the window.
+struct AnalyticsSeedProvider: Codable, Sendable, Identifiable {
+    var provider: String?
+    var label: String?
+    var samples: Int?
+    var inbox: Int?
+    var promotions: Int?
+    var spam: Int?
+    var other: Int?
+    /// Copies that never arrived.
+    var missing: Int?
+    var inboxRate: Double?
+    var spamRate: Double?
+
+    var id: String { provider ?? label ?? "" }
+
+    var name: String {
+        if let label, !label.isEmpty { return label }
+        switch provider {
+        case "gmail": return "Gmail"
+        case "outlook": return "Outlook"
+        case "smtp_imap": return "IMAP / SMTP"
+        case let value?: return value.isEmpty ? "Other" : value
+        case nil: return "Other"
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case provider, label, samples, inbox, promotions, spam, other, missing
+        case inboxRate = "inbox_rate"
+        case spamRate = "spam_rate"
+    }
+}
+
+/// One recipient mail host's verified warmup arrivals and how many were filed as spam.
+struct AnalyticsWarmupHost: Codable, Sendable, Identifiable {
+    var provider: String?
+    var label: String?
+    var delivered: Int?
+    var spam: Int?
+    var inboxRate: Double?
+    var spamRate: Double?
+
+    var id: String { provider ?? label ?? "" }
+
+    enum CodingKeys: String, CodingKey {
+        case provider, label, delivered, spam
+        case inboxRate = "inbox_rate"
+        case spamRate = "spam_rate"
+    }
+}
+
 // MARK: - Warmup (GET analytics/warmup)
 
 struct WarmupAnalytics: Codable, Sendable {
@@ -388,6 +506,8 @@ struct AnalyticsDateRange: Codable, Sendable {
 struct AnalyticsWarmupSummary: Codable, Sendable {
     var totalSent: Int?
     var totalReplied: Int?
+    /// Verified warmup mail that arrived from partners in the range.
+    var totalReceived: Int?
     var averageDaily: Double?
     var replyRate: Double?
     /// Actual sends divided by planned target volume for the selected active days.
@@ -397,6 +517,7 @@ struct AnalyticsWarmupSummary: Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case totalSent = "total_sent"
         case totalReplied = "total_replied"
+        case totalReceived = "total_received"
         case averageDaily = "average_daily"
         case replyRate = "reply_rate"
         case targetProgress = "target_progress"
@@ -409,11 +530,15 @@ struct AnalyticsWarmupDay: Codable, Sendable {
     var emailsSent: Int?
     var emailsReplied: Int?
     var targetVolume: Int?
+    var emailsReceived: Int?
+    /// Whether the mailboxes had a warmup plan that day.
+    var active: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case date
+        case date, active
         case emailsSent = "emails_sent"
         case emailsReplied = "emails_replied"
+        case emailsReceived = "emails_received"
         case targetVolume = "target_volume"
     }
 }
@@ -433,6 +558,13 @@ struct AccountHealthRow: Codable, Sendable, Identifiable {
     var warmupHealth: AnalyticsWarmupHealthInfo?
     var warmupPlacement: AnalyticsPlacement?
     var inCampaign: Bool?
+    /// Present only while the mailbox is out of cold rotation.
+    var sendLifecycle: AnalyticsSendLifecycle?
+    /// Present only while the graduation ceiling is below the mailbox's own cap.
+    var coldRamp: AnalyticsColdRamp?
+    /// A send safety hold: authentication, permanent, domain_auth, conflict or unknown.
+    var sendRecoveryReason: String?
+    var sendPause: AnalyticsSendPause?
     /// Joined from the mailbox list by the store; this endpoint does not carry them.
     var brand: MailboxBrand?
     var avatarURL: String?
@@ -449,6 +581,60 @@ struct AccountHealthRow: Codable, Sendable, Identifiable {
         case warmupHealth = "warmup_health"
         case warmupPlacement = "warmup_placement"
         case inCampaign = "in_campaign"
+        case sendLifecycle = "send_lifecycle"
+        case coldRamp = "cold_ramp"
+        case sendRecoveryReason = "send_recovery_reason"
+        case sendPause = "send_pause"
+    }
+}
+
+struct AnalyticsSendLifecycle: Codable, Sendable {
+    var state: String?
+    var since: Date?
+    var reason: String?
+}
+
+struct AnalyticsColdRamp: Codable, Sendable {
+    var ceiling: Int?
+    var mailboxCap: Int?
+    var daysToFullCap: Int?
+    /// A recent spam placement is pausing the climb.
+    var held: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case ceiling, held
+        case mailboxCap = "mailbox_cap"
+        case daysToFullCap = "days_to_full_cap"
+    }
+}
+
+/// Why a provider stopped this mailbox sending, as the server recorded it.
+struct AnalyticsSendPause: Codable, Sendable {
+    var reason: String?
+    var held: Bool?
+    var until: Date?
+    var retryAt: Date?
+    var providerMessage: String?
+    var resumable: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case reason, held, until, resumable
+        case retryAt = "retry_at"
+        case providerMessage = "provider_message"
+    }
+
+    var reasonLabel: String {
+        switch reason {
+        case "rate_limited": "The provider is limiting how fast it sends"
+        case "daily_limit": "The provider's daily sending limit was reached"
+        case "sender_blocked": "The provider blocked this sender"
+        case "retry": "A send will be retried"
+        case "domain_auth": "The domain's authentication is failing"
+        case "permanent": "The provider refused sending permanently"
+        case "authentication": "The mailbox needs to sign in again"
+        case let other?: other.isEmpty ? "Sending is paused" : other.replacingOccurrences(of: "_", with: " ").capitalized
+        case nil: "Sending is paused"
+        }
     }
 }
 
@@ -506,6 +692,11 @@ struct AnalyticsWarmupStatusInfo: Codable, Sendable {
     var maxVolume: Int?
     var replyRate: Int?
     var daysActive: Int?
+    var rampHold: AnalyticsRampHold?
+    var partnerLimit: AnalyticsPartnerLimit?
+    /// Present while the newest warmup send failed and none after it was confirmed delivered.
+    var sendFailure: AnalyticsWarmupSendFailure?
+    var nextSendAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case enabled, paused
@@ -516,7 +707,53 @@ struct AnalyticsWarmupStatusInfo: Codable, Sendable {
         case maxVolume = "max_volume"
         case replyRate = "reply_rate"
         case daysActive = "days_active"
+        case rampHold = "ramp_hold"
+        case partnerLimit = "partner_limit"
+        case sendFailure = "send_failure"
+        case nextSendAt = "next_send_at"
     }
+}
+
+struct AnalyticsRampHold: Codable, Sendable {
+    /// Spam placements and sends over the last 48 hours.
+    var placements: Int?
+    var sends: Int?
+    var volumeCut: Bool?
+    var resumesAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case placements, sends
+        case volumeCut = "volume_cut"
+        case resumesAt = "resumes_at"
+    }
+}
+
+struct AnalyticsPartnerLimit: Codable, Sendable {
+    var reachable: Int?
+    var rampTarget: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case reachable
+        case rampTarget = "ramp_target"
+    }
+}
+
+/// Why a warmup send failed. `kind` is mailbox_loading, provider_throttle, or empty for an ordinary failure.
+struct AnalyticsWarmupSendFailure: Codable, Sendable {
+    var message: String?
+    var at: Date?
+    var kind: String?
+    var firstFailureAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case message, at, kind
+        case firstFailureAt = "first_failure_at"
+    }
+
+    static let loadingPrefix = "The sending worker has not loaded this mailbox yet"
+
+    var isLoading: Bool { kind == "mailbox_loading" || (message ?? "").hasPrefix(Self.loadingPrefix) }
+    var isThrottle: Bool { kind == "provider_throttle" }
 }
 
 /// Where verified warmup deliveries landed at the big three providers.
@@ -529,12 +766,17 @@ struct AnalyticsPlacement: Codable, Sendable {
     var spam: Int?
     var inboxRate: Double?
     var band: String?
+    /// Other mail hosts, shown beside the rate and never counted in it.
+    var otherDelivered: Int?
+    var otherInboxRate: Double?
 
     enum CodingKeys: String, CodingKey {
         case delivered, inbox, tabs, spam, band
         case windowDays = "window_days"
         case minSample = "min_sample"
         case inboxRate = "inbox_rate"
+        case otherDelivered = "other_delivered"
+        case otherInboxRate = "other_inbox_rate"
     }
 }
 
@@ -546,12 +788,27 @@ struct AnalyticsWarmupHealthInfo: Codable, Sendable {
     var spamScore: Int?
     var blockedUntil: Date?
     var evaluatedAt: Date?
+    /// premium or free.
+    var poolType: String?
+    /// "cloud" when Warmbly Cloud warms the mailbox and reported this standing.
+    var source: String?
+    var partnerMailboxes7d: Int?
+    var partnerDomains7d: Int?
+    var partnerOrganizations7d: Int?
+    var received7d: Int?
+    var senders7d: Int?
 
     enum CodingKeys: String, CodingKey {
-        case state, score, reason
+        case state, score, reason, source
         case spamScore = "spam_score"
         case blockedUntil = "blocked_until"
         case evaluatedAt = "evaluated_at"
+        case poolType = "pool_type"
+        case partnerMailboxes7d = "partner_mailboxes_7d"
+        case partnerDomains7d = "partner_domains_7d"
+        case partnerOrganizations7d = "partner_organizations_7d"
+        case received7d = "received_7d"
+        case senders7d = "senders_7d"
     }
 }
 

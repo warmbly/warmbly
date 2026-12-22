@@ -45,9 +45,17 @@ export function mergeHead(old: SearchData | undefined, fresh: Page): SearchData 
     };
 }
 
+// A direct first-page refresh is invisible to QueryClient.isFetching.
+const pendingHeads = new WeakMap<QueryClient, number>();
+
+export function isSearchRefreshing(queryClient: QueryClient): boolean {
+    return pendingHeads.has(queryClient) || queryClient.isFetching({ queryKey: ["unibox", "search"] }) > 0;
+}
+
 async function refreshHead(queryClient: QueryClient, query: Query) {
     const [, , params] = query.queryKey as ["unibox", "search", UniboxSearchParams, string];
     const before = query.state.dataUpdatedAt;
+    pendingHeads.set(queryClient, (pendingHeads.get(queryClient) ?? 0) + 1);
     try {
         const fresh = await searchIncoming({ ...params, cursor: undefined, limit: HEAD_LIMIT });
         // Someone edited the list meanwhile (a row filed away); splicing an older read would put it back.
@@ -57,6 +65,10 @@ async function refreshHead(queryClient: QueryClient, query: Query) {
     } catch {
         // A failed head read falls back to the whole refetch it replaced.
         void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
+    } finally {
+        const remaining = (pendingHeads.get(queryClient) ?? 1) - 1;
+        if (remaining) pendingHeads.set(queryClient, remaining);
+        else pendingHeads.delete(queryClient);
     }
 }
 

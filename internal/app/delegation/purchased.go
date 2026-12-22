@@ -29,6 +29,12 @@ type PurchasedTokens interface {
 	Simulated() bool
 }
 
+type LinkedTokens interface {
+	LinkedGoogleToken(ctx context.Context, orgID, connectionID uuid.UUID, email string, scopes []string) (*oauth2.Token, error)
+}
+
+func (s *Service) WireLinkedTokens(l LinkedTokens) { s.linked = l }
+
 // WirePurchasedTokens attaches the store's token broker.
 func (s *Service) WirePurchasedTokens(p PurchasedTokens) { s.purchased = p }
 
@@ -62,25 +68,36 @@ func (s *Service) MicrosoftAppIdentity() (appID string, permissions []string, ok
 }
 
 type purchasedSource struct {
-	s      *Service
-	org    uuid.UUID
-	email  string
-	scopes []string
+	connectionID uuid.UUID
+	s            *Service
+	org          uuid.UUID
+	email        string
+	scopes       []string
 }
 
 func (p purchasedSource) Token() (*oauth2.Token, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return p.s.purchased.GoogleToken(ctx, p.org, p.email, p.scopes)
+	return p.s.brokerToken(ctx, p.org, p.connectionID, p.email, p.scopes)
+}
+
+func (s *Service) brokerToken(ctx context.Context, orgID, connectionID uuid.UUID, email string, scopes []string) (*oauth2.Token, error) {
+	if connectionID != uuid.Nil {
+		if s.linked == nil {
+			return nil, errx.ErrNotFound
+		}
+		return s.linked.LinkedGoogleToken(ctx, orgID, connectionID, email, scopes)
+	}
+	return s.purchased.GoogleToken(ctx, orgID, email, scopes)
 }
 
 // purchasedGoogleSource reuses a brokered token until five minutes before it expires.
-func (s *Service) purchasedGoogleSource(orgID uuid.UUID, email string, scopes ...string) oauth2.TokenSource {
-	key := "p\x00" + orgID.String() + "\x00" + email + "\x00" + strings.Join(scopes, " ")
+func (s *Service) purchasedGoogleSource(orgID, connectionID uuid.UUID, email string, scopes ...string) oauth2.TokenSource {
+	key := "p\x00" + orgID.String() + "\x00" + email + "\x00" + connectionID.String() + "\x00" + strings.Join(scopes, " ")
 	if ts, ok := s.sources.Load(key); ok {
 		return ts.(oauth2.TokenSource)
 	}
-	ts := oauth2.ReuseTokenSourceWithExpiry(nil, purchasedSource{s: s, org: orgID, email: email, scopes: scopes}, 5*time.Minute)
+	ts := oauth2.ReuseTokenSourceWithExpiry(nil, purchasedSource{s: s, org: orgID, connectionID: connectionID, email: email, scopes: scopes}, 5*time.Minute)
 	s.sources.Store(key, ts)
 	return ts
 }
@@ -88,16 +105,16 @@ func (s *Service) purchasedGoogleSource(orgID uuid.UUID, email string, scopes ..
 // purchasedProfile proves a brokered token reaches the mailbox and returns the
 // address Gmail knows it by. The development simulator's tokens are opaque, so
 // there the address stands as given and Google is never called.
-func (s *Service) purchasedProfile(ctx context.Context, orgID uuid.UUID, address string) (string, error) {
+func (s *Service) purchasedProfile(ctx context.Context, orgID, connectionID uuid.UUID, address string) (string, error) {
 	if s.purchased.Simulated() {
 		return address, nil
 	}
-	return s.gmailProfile(ctx, s.purchasedGoogleSource(orgID, address, gmail.GmailModifyScope, gmail.GmailSettingsBasicScope))
+	return s.gmailProfile(ctx, s.purchasedGoogleSource(orgID, connectionID, address, gmail.GmailModifyScope, gmail.GmailSettingsBasicScope))
 }
 
 // provePurchased proves the broker's token opens exactly the named mailbox, never another one it can reach.
-func (s *Service) provePurchased(ctx context.Context, orgID uuid.UUID, address string) *errx.Error {
-	got, err := s.purchasedProfile(ctx, orgID, address)
+func (s *Service) provePurchased(ctx context.Context, orgID, connectionID uuid.UUID, address string) *errx.Error {
+	got, err := s.purchasedProfile(ctx, orgID, connectionID, address)
 	if err != nil {
 		return s.googleErr(err)
 	}
@@ -180,7 +197,7 @@ func (s *Service) gmailProfile(ctx context.Context, ts oauth2.TokenSource) (stri
 // ErrIDMicrosoftTenantConsent until then (StartPurchasedMicrosoftConsent).
 // It reuses the workspace's grant for the domain when one covers it.
 func (s *Service) ConnectPurchased(ctx context.Context, orgID, userID uuid.UUID, provider, address, name, admin string, brokered bool) (*models.Email, *errx.Error) {
-	g, xerr := s.purchasedGrant(ctx, orgID, userID, provider, address, admin, brokered)
+	g, xerr := s.purchasedGrant(ctx, orgID, userID, uuid.Nil, provider, address, admin, brokered)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -188,7 +205,7 @@ func (s *Service) ConnectPurchased(ctx context.Context, orgID, userID uuid.UUID,
 }
 
 func (s *Service) connectPurchased(ctx context.Context, orgID, userID, grantID uuid.UUID, address, name string) (*models.Email, *errx.Error) {
-	acc, _, xerr := s.connect(ctx, orgID, userID.String(), models.NewDelegatedAccount{
+	acc, _, xerr := s.Connect(ctx, orgID, userID.String(), models.NewDelegatedAccount{
 		GrantID: grantID, Email: strings.ToLower(strings.TrimSpace(address)), Name: name, Purchased: true,
 	})
 	return acc, xerr
@@ -196,12 +213,12 @@ func (s *Service) connectPurchased(ctx context.Context, orgID, userID, grantID u
 
 // BrokeredGrant is the workspace's grant over address's domain for a mailbox a vendor mints tokens for (Google) or
 // consented this instance's app on (Microsoft), recorded once the mailbox is proven reachable; it connects nothing.
-func (s *Service) BrokeredGrant(ctx context.Context, orgID, userID uuid.UUID, provider, address string) (*models.DomainGrant, *errx.Error) {
-	return s.purchasedGrant(ctx, orgID, userID, provider, address, "", true)
+func (s *Service) BrokeredGrant(ctx context.Context, orgID, userID, connectionID uuid.UUID, provider, address string) (*models.DomainGrant, *errx.Error) {
+	return s.purchasedGrant(ctx, orgID, userID, connectionID, provider, address, "", true)
 }
 
 // purchasedGrant finds or records the grant ConnectPurchased connects through.
-func (s *Service) purchasedGrant(ctx context.Context, orgID, userID uuid.UUID, provider, address, admin string, brokered bool) (*models.DomainGrant, *errx.Error) {
+func (s *Service) purchasedGrant(ctx context.Context, orgID, userID, connectionID uuid.UUID, provider, address, admin string, brokered bool) (*models.DomainGrant, *errx.Error) {
 	address = strings.ToLower(strings.TrimSpace(address))
 	at := strings.LastIndex(address, "@")
 	if at <= 0 {
@@ -232,7 +249,7 @@ func (s *Service) purchasedGrant(ctx context.Context, orgID, userID uuid.UUID, p
 				subject = address
 			}
 			if brokered {
-				if xerr := s.provePurchased(ctx, orgID, address); xerr != nil {
+				if xerr := s.provePurchased(ctx, orgID, connectionID, address); xerr != nil {
 					return nil, xerr
 				}
 			} else if _, err := s.googleProfile(ctx, subject); err != nil {

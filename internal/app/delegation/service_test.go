@@ -547,17 +547,17 @@ func TestGoogleConnectStoresADelegatedMailbox(t *testing.T) {
 	s, p, _, mb, _ := newTestService(t)
 	org := uuid.New()
 	g := googleGrant(t, s, p, org, uuid.New())
-	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "alex@acme.io", "", false); xerr != nil {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "alex@acme.io"}); xerr != nil {
 		t.Fatal(xerr)
 	}
 	d := mb.connected[0]
 	if d.Provider != models.InboxProviderGoogle || d.Subject != "alex@acme.io" || d.GrantID != g.ID || d.MailHost != "google_workspace" {
 		t.Fatalf("connected = %+v", d)
 	}
-	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "x@elsewhere.io", "", false); xerr == nil || xerr.Identifier != ErrIDNotCovered {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "x@elsewhere.io"}); xerr == nil || xerr.Identifier != ErrIDNotCovered {
 		t.Fatalf("an uncovered domain = %v", xerr)
 	}
-	if _, _, xerr := s.Connect(context.Background(), uuid.New(), uuid.NewString(), g.ID, "alex@acme.io", "", false); xerr == nil {
+	if _, _, xerr := s.Connect(context.Background(), uuid.New(), uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "alex@acme.io"}); xerr == nil {
 		t.Fatal("another workspace used the grant")
 	}
 }
@@ -607,10 +607,10 @@ func TestMicrosoftConnectResolvesTheGraphUser(t *testing.T) {
 	s, p, _, mb, _ := newTestService(t)
 	org := uuid.New()
 	g := microsoftGrant(t, s, p, org)
-	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "sam@contoso.com", "", false); xerr != nil {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "sam@contoso.com"}); xerr != nil {
 		t.Fatal(xerr)
 	}
-	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "sales@contoso.com", "", false); xerr != nil {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "sales@contoso.com"}); xerr != nil {
 		t.Fatal(xerr)
 	}
 	if mb.connected[0].Subject != "u-1" || mb.connected[1].Subject != "u-2" || mb.connected[0].Name != "Sam" {

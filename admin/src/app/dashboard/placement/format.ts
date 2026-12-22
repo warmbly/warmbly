@@ -8,6 +8,7 @@ export function pct(rate: number | null | undefined): string {
 }
 
 export const PANEL_LABEL: Record<string, string> = {
+    managed: "Managed network",
     instance: "Instance",
     workspace: "Workspace",
     cloud: "Warmbly Cloud",

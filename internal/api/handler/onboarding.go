@@ -129,12 +129,11 @@ func (h *Handler) UpdateUserProfile(c *gin.Context) {
 }
 
 type updateSendPreferencesRequest struct {
-	UndoSendSeconds int `json:"undo_send_seconds"`
+	UndoSendSeconds   int   `json:"undo_send_seconds"`
+	DraftOnEmptyReply *bool `json:"draft_on_empty_reply"`
 }
 
-// UpdateSendPreferences persists the user's undo-send window: how long an
-// instant send is held (and still cancellable) before it actually leaves.
-// PUT /me/send-preferences
+// UpdateSendPreferences saves the undo window and optional AI reply shortcut.
 func (h *Handler) UpdateSendPreferences(c *gin.Context) {
 	var req updateSendPreferencesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -156,12 +155,13 @@ func (h *Handler) UpdateSendPreferences(c *gin.Context) {
 		return
 	}
 
-	if xerr := h.UserService.UpdateUndoSendSeconds(c.Request.Context(), uid, req.UndoSendSeconds); xerr != nil {
+	enabled, xerr := h.UserService.UpdateSendPreferences(c.Request.Context(), uid, req.UndoSendSeconds, req.DraftOnEmptyReply)
+	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"undo_send_seconds": req.UndoSendSeconds})
+	c.JSON(http.StatusOK, gin.H{"undo_send_seconds": req.UndoSendSeconds, "draft_on_empty_reply": enabled})
 }
 
 // CompleteProductTour records that the caller finished or skipped the product

@@ -4,6 +4,7 @@
   "root": true,
   "pages": [
     "index",
+    "mobile",
     "---Sending---",
     "mailboxes",
     "mailbox-import",
@@ -38,6 +39,7 @@
     "ai-credits",
     "ai-variables",
     "ai-assistant",
+    "agent-autonomy",
     "ai-contact-research",
     "inbox-agent",
     "inbox-tagging",

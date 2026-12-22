@@ -17,6 +17,21 @@ import (
 // StoreEventsCursorKey is the admin_settings row holding the last GraphKit event applied.
 const StoreEventsCursorKey = "store.events_cursor"
 
+// StoreBillingRun reserves mailboxes and any social seats under one charge key.
+type StoreBillingRun struct {
+	Anchor, Next                time.Time
+	Early                       bool
+	SeatPrice                   *models.Micro
+	SeatPriceErr                error
+	SeatsDueBefore, RetryBefore time.Time
+}
+
+// Pending counts items in the payment batch. Covered seats have already renewed and only need a dashboard update.
+type BillingReservation struct {
+	Pending int
+	Covered []models.SocialAccount
+}
+
 // StoreRepository holds the domains and mailboxes workspaces buy. Every read
 // and write a workspace drives is scoped by organization_id; only the sweeps
 // read across workspaces, and each row they return carries its own.
@@ -144,13 +159,14 @@ type StoreRepository interface {
 	MailboxesPastPeriod(ctx context.Context, now time.Time, limit int) ([]models.StoreMailbox, error)
 	// UncollectedMailboxes are live mailboxes whose GraphKit period runs past what Warmbly collected.
 	UncollectedMailboxes(ctx context.Context, limit int) ([]models.StoreMailbox, error)
+	LockMailboxAction(ctx context.Context, orgID, id uuid.UUID, wait bool) (unlock func(), err error)
+	RecordPaidResume(ctx context.Context, orgID, id uuid.UUID, key, status string) (bool, error)
+	ReadyMailboxResumes(ctx context.Context, limit int) ([]models.StoreMailbox, error)
 	// ReserveMailboxCharge stamps key and the month's price on the listed mailboxes that are in no
 	// batch and still paid through what the listing read, so a month is never reserved twice.
 	ReserveMailboxCharge(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string) (int64, error)
-	// ReserveRun is a billing run: it moves the workspace's next billing date from anchor to next and
-	// reserves the run's mailboxes under key in one write, so a run happens once and leaves none behind.
-	// ran is false when another run already moved the date.
-	ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time) (ran bool, err error)
+	// ReserveRun advances the billing date and reserves the entire bill atomically.
+	ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run StoreBillingRun) (BillingReservation, error)
 	MailboxesByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.StoreMailbox, error)
 	// PendingChargeKeys are the workspace's batches reserved before reservedBefore and not finished.
 	PendingChargeKeys(ctx context.Context, orgID uuid.UUID, reservedBefore time.Time) ([]string, error)
@@ -247,14 +263,16 @@ func noRows[T any](v *T, err error) (*T, error) {
 
 // ---- accounts -----------------------------------------------------------
 
+const storeAutoReloadEnabled = `EXISTS (SELECT 1 FROM org_ai_settings WHERE org_id = $1 AND auto_reload_enabled)`
+
 func (r *storeRepository) GetAccount(ctx context.Context, orgID uuid.UUID) (*models.StoreAccount, error) {
 	var a models.StoreAccount
 	var day *int16
 	err := r.db.QueryRow(ctx, `SELECT organization_id, graphkit_account_id, registrant, identity_digest, plan_notice_at, bill_day, next_bill_anchor,
-		reload_decided, reload_managed, reload_threshold_micros, reload_amount_micros, created_at, updated_at
+		reload_decided, reload_managed, reload_threshold_micros, reload_amount_micros, created_at, updated_at, `+storeAutoReloadEnabled+`
 		FROM store_accounts WHERE organization_id = $1`, orgID).
 		Scan(&a.OrganizationID, &a.GraphKitAccountID, &a.Registrant, &a.IdentityDigest, &a.PlanNoticeAt, &day, &a.NextBillAnchor,
-			&a.ReloadDecided, &a.ReloadManaged, &a.ReloadThreshold, &a.ReloadAmount, &a.CreatedAt, &a.UpdatedAt)
+			&a.ReloadDecided, &a.ReloadManaged, &a.ReloadThreshold, &a.ReloadAmount, &a.CreatedAt, &a.UpdatedAt, &a.AutoReloadEnabled)
 	if day != nil {
 		a.BillDay = int(*day)
 	}
@@ -813,6 +831,72 @@ func (r *storeRepository) SetMailboxNames(ctx context.Context, orgID, id uuid.UU
 		WHERE organization_id = $1 AND id = $2`, orgID, id, first, last)
 }
 
+// Limit direct sessions across all store repositories in the backend process.
+var mailboxActionSlots = make(chan struct{}, 4)
+
+// LockMailboxAction serializes provider requests across replicas without holding a pooled transaction.
+func (r *storeRepository) LockMailboxAction(ctx context.Context, orgID, id uuid.UUID, wait bool) (func(), error) {
+	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if wait {
+		select {
+		case mailboxActionSlots <- struct{}{}:
+		case <-lockCtx.Done():
+			return nil, lockCtx.Err()
+		}
+	} else {
+		select {
+		case mailboxActionSlots <- struct{}{}:
+		default:
+			return nil, nil
+		}
+	}
+	conn, err := r.db.ConnectSession(lockCtx)
+	if err != nil {
+		<-mailboxActionSlots
+		return nil, err
+	}
+	closeConn := func() {
+		defer func() { <-mailboxActionSlots }()
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = conn.Close(closeCtx)
+	}
+	scope := "store:mailbox:" + orgID.String() + ":" + id.String()
+	if wait {
+		_, err = conn.Exec(lockCtx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, scope)
+	} else {
+		var locked bool
+		err = conn.QueryRow(lockCtx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, scope).Scan(&locked)
+		if !locked {
+			closeConn()
+			return nil, err
+		}
+	}
+	if err != nil {
+		closeConn()
+		return nil, err
+	}
+	return closeConn, nil
+}
+
+// ReadyMailboxResumes catches settlements delivered to an older replica or interrupted after crediting.
+func (r *storeRepository) ReadyMailboxResumes(ctx context.Context, limit int) ([]models.StoreMailbox, error) {
+	return r.mailboxes(ctx, `SELECT `+storeMailboxColumns+` FROM store_mailboxes m
+		WHERE pending_charge_key LIKE $1 AND (
+			EXISTS (SELECT 1 FROM credit_ledger_transactions t WHERE t.org_id = m.organization_id
+				AND t.idempotency_key = m.organization_id::text || ':' || m.pending_charge_key AND t.amount_micro < 0)
+			OR EXISTS (SELECT 1 FROM credit_auto_topup_attempts c WHERE c.organization_id = m.organization_id
+				AND c.charge_key = 'store:card:' || m.pending_charge_key AND c.status IN ('succeeded', 'failed')))
+		ORDER BY cancels_at, id LIMIT $2`, models.MailboxResumePrefix+"%", limit)
+}
+
+func (r *storeRepository) RecordPaidResume(ctx context.Context, orgID, id uuid.UUID, key, status string) (bool, error) {
+	n, err := r.affected(ctx, `UPDATE store_mailboxes SET status = $4, cancels_at = NULL, unpaid_cancel = false, updated_at = now()
+		WHERE organization_id = $1 AND id = $2 AND pending_charge_key = $3`, orgID, id, key, status)
+	return n > 0, err
+}
+
 func (r *storeRepository) SetMailboxCancel(ctx context.Context, orgID, id uuid.UUID, status string, cancelsAt *time.Time) error {
 	// Any cancellation recorded here is the customer's or GraphKit's; only SetUnpaidCancel makes one unpaid.
 	return r.exec(ctx, `UPDATE store_mailboxes SET status = $3, cancels_at = $4, unpaid_cancel = false,
@@ -888,23 +972,21 @@ func (r *storeRepository) PendingConnects(ctx context.Context, now time.Time, li
 		WHERE `+connectRetry("$1::timestamptz")+` ORDER BY updated_at LIMIT $2`, now, limit)
 }
 
-// storeMailboxBillable is a mailbox whose months are collected: one the workspace
-// keeps, or one cancelled for an unpaid month while there is still time to pay and resume it.
-const storeMailboxBillable = `pending_charge_key IS NULL AND ` + storeMailboxKept
-
-// storeMailboxKept is a mailbox whose next month will start once paid.
-const storeMailboxKept = `(
+// A provider cancellation for nonpayment can still be reversed up to an hour before it takes effect.
+func storeMailboxKeptAt(at string) string {
+	return `(
 	(status IN ('active', 'suspended') AND cancels_at IS NULL)
-	OR (unpaid_cancel AND status = 'cancelling' AND cancels_at > $2::timestamptz + interval '1 hour'))`
+	OR (unpaid_cancel AND status = 'cancelling' AND cancels_at > ` + at + `::timestamptz + interval '1 hour'))`
+}
 
 func (r *storeRepository) MailboxesDue(ctx context.Context, orgID uuid.UUID, before, now time.Time) ([]models.StoreMailbox, error) {
 	return r.mailboxes(ctx, `SELECT `+storeMailboxColumns+` FROM store_mailboxes
-		WHERE organization_id = $1 AND `+storeMailboxBillable+` AND paid_through < $3 ORDER BY paid_through, id`, orgID, now, before)
+		WHERE organization_id = $1 AND pending_charge_key IS NULL AND `+storeMailboxKeptAt("$2")+` AND paid_through < $3 ORDER BY paid_through, id`, orgID, now, before)
 }
 
 func (r *storeRepository) UnpaidMailboxes(ctx context.Context, orgID uuid.UUID, now, attemptedBefore time.Time, withPending bool) ([]models.StoreMailbox, error) {
 	return r.mailboxes(ctx, `SELECT `+storeMailboxColumns+` FROM store_mailboxes
-		WHERE organization_id = $1 AND (pending_charge_key IS NULL OR $4) AND `+storeMailboxKept+` AND billing_failures > 0
+		WHERE organization_id = $1 AND (pending_charge_key IS NULL OR $4) AND `+storeMailboxKeptAt("$2")+` AND billing_failures > 0
 		  AND (billing_attempted_at IS NULL OR billing_attempted_at < $3 OR $4) ORDER BY paid_through, id`, orgID, now, attemptedBefore, withPending)
 }
 
@@ -943,9 +1025,19 @@ func (r *storeRepository) UncollectedMailboxes(ctx context.Context, limit int) (
 		WHERE `+storeMailboxLive+` AND period_end > paid_through + interval '1 hour' ORDER BY period_end LIMIT $1`, limit)
 }
 
+// The previous worker selects by billing_attempted_at. Only a compatible reader uses pending_reserved_at.
+const reserveBillingTime = `pending_reserved_at = CASE WHEN $6 THEN now() END,
+	billing_attempted_at = CASE WHEN $6 THEN timestamptz '9999-12-31 00:00:00+00' ELSE now() END`
+
+const pendingBillingDue = `(COALESCE(pending_reserved_at, billing_attempted_at) IS NULL
+	OR COALESCE(pending_reserved_at, billing_attempted_at) < $2)`
+
+const clearBillingReservation = `pending_charge_key = NULL, pending_reserved_at = NULL,
+	billing_attempted_at = COALESCE(pending_reserved_at, billing_attempted_at)`
+
 // reserveMailboxes stamps key on the rows still paid through what was read and in no batch.
 const reserveMailboxes = `UPDATE store_mailboxes m SET pending_charge_key = $4, pending_charge_micros = v.price,
-	billing_attempted_at = now(), updated_at = now()
+	` + reserveBillingTime + `, updated_at = now()
 	FROM unnest($2::uuid[], $3::timestamptz[], $5::bigint[]) AS v(id, paid_through, price)
 	WHERE m.organization_id = $1 AND m.id = v.id AND m.paid_through = v.paid_through AND m.pending_charge_key IS NULL`
 
@@ -962,30 +1054,64 @@ func reservation(rows []models.StoreMailbox) ([]uuid.UUID, []time.Time, []int64)
 
 func (r *storeRepository) ReserveMailboxCharge(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string) (int64, error) {
 	ids, paid, prices := reservation(rows)
-	return r.affected(ctx, reserveMailboxes, orgID, ids, paid, key, prices)
+	return r.affected(ctx, reserveMailboxes, orgID, ids, paid, key, prices, strings.HasPrefix(key, models.MailboxResumePrefix))
 }
 
-func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, anchor, next time.Time) (bool, error) {
+func (r *storeRepository) ReserveRun(ctx context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run StoreBillingRun) (BillingReservation, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return false, err
+		return BillingReservation{}, err
 	}
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `UPDATE store_accounts SET next_bill_anchor = $3, updated_at = now()
-		WHERE organization_id = $1 AND next_bill_anchor = $2`, orgID, anchor, next)
+		WHERE organization_id = $1 AND next_bill_anchor = $2`, orgID, run.Anchor, run.Next)
 	if err != nil {
-		return false, err
+		return BillingReservation{}, err
 	}
 	if tag.RowsAffected() == 0 {
-		return false, nil
+		return BillingReservation{}, nil
 	}
-	if len(rows) > 0 {
-		ids, paid, prices := reservation(rows)
-		if _, err := tx.Exec(ctx, reserveMailboxes, orgID, ids, paid, key, prices); err != nil {
-			return false, err
+	if run.Early {
+		// Read a fresh snapshot after locking the same account row as UpsertAutoReload.
+		var enabled bool
+		if err := tx.QueryRow(ctx, `SELECT `+storeAutoReloadEnabled, orgID).Scan(&enabled); err != nil || enabled {
+			return BillingReservation{}, err
 		}
 	}
-	return true, tx.Commit(ctx)
+	var result BillingReservation
+	if len(rows) > 0 {
+		ids, paid, prices := reservation(rows)
+		tag, err = tx.Exec(ctx, reserveMailboxes+` AND `+storeMailboxKeptAt("statement_timestamp()"), orgID, ids, paid, key, prices, run.Early)
+		if err != nil {
+			return BillingReservation{}, err
+		}
+		result.Pending = int(tag.RowsAffected())
+	}
+	if run.Early && result.Pending == 0 {
+		return BillingReservation{}, nil
+	}
+	if run.SeatPriceErr != nil {
+		// Only seats eligible for this reservation need a current price.
+		tag, err = tx.Exec(ctx, `UPDATE social_accounts SET deferred_paid_through = paid_through WHERE `+reservableSocialSeats+` AND `+socialPaymentDue,
+			orgID, run.SeatsDueBefore, run.RetryBefore)
+		if err != nil {
+			return BillingReservation{}, err
+		}
+		if tag.RowsAffected() > 0 && result.Pending == 0 {
+			return BillingReservation{}, run.SeatPriceErr
+		}
+	} else if run.SeatPrice != nil {
+		seats, err := reserveSeats(ctx, tx, orgID, key, *run.SeatPrice, run.SeatsDueBefore, run.RetryBefore, run.Early)
+		if err != nil {
+			return BillingReservation{}, err
+		}
+		result.Pending += seats.Pending
+		result.Covered = seats.Covered
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return BillingReservation{}, err
+	}
+	return result, nil
 }
 
 func (r *storeRepository) MailboxesByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.StoreMailbox, error) {
@@ -995,7 +1121,7 @@ func (r *storeRepository) MailboxesByChargeKey(ctx context.Context, orgID uuid.U
 
 func (r *storeRepository) PendingChargeKeys(ctx context.Context, orgID uuid.UUID, reservedBefore time.Time) ([]string, error) {
 	query := `SELECT DISTINCT pending_charge_key FROM store_mailboxes WHERE organization_id = $1 AND pending_charge_key IS NOT NULL
-		AND (billing_attempted_at IS NULL OR billing_attempted_at < $2)`
+		AND ` + pendingBillingDue
 	rows, err := r.db.Query(ctx, query, orgID, reservedBefore)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
@@ -1014,18 +1140,18 @@ func (r *storeRepository) PendingChargeKeys(ctx context.Context, orgID uuid.UUID
 }
 
 func (r *storeRepository) SettleMailboxCharge(ctx context.Context, orgID uuid.UUID, key string, now time.Time) (int64, error) {
-	return r.affected(ctx, `UPDATE store_mailboxes SET paid_through = paid_through + interval '1 month', pending_charge_key = NULL,
+	return r.affected(ctx, `UPDATE store_mailboxes SET paid_through = paid_through + interval '1 month', `+clearBillingReservation+`,
 		paid_key = $3, paid_micros = pending_charge_micros, billing_failures = 0, last_notice = '', updated_at = now()
-		WHERE organization_id = $1 AND pending_charge_key = $3 AND `+storeMailboxKept, orgID, now, key)
+		WHERE organization_id = $1 AND pending_charge_key = $3 AND `+storeMailboxKeptAt("$2"), orgID, now, key)
 }
 
 func (r *storeRepository) DetachMailboxCharge(ctx context.Context, orgID uuid.UUID, key string, id uuid.UUID) error {
-	return r.exec(ctx, `UPDATE store_mailboxes SET pending_charge_key = NULL, updated_at = now()
+	return r.exec(ctx, `UPDATE store_mailboxes SET `+clearBillingReservation+`, updated_at = now()
 		WHERE organization_id = $1 AND id = $2 AND pending_charge_key = $3`, orgID, id, key)
 }
 
 func (r *storeRepository) ReleaseMailboxCharge(ctx context.Context, orgID uuid.UUID, key string) error {
-	return r.exec(ctx, `UPDATE store_mailboxes SET pending_charge_key = NULL, billing_failures = billing_failures + 1, updated_at = now()
+	return r.exec(ctx, `UPDATE store_mailboxes SET `+clearBillingReservation+`, billing_failures = billing_failures + 1, updated_at = now()
 		WHERE organization_id = $1 AND pending_charge_key = $2`, orgID, key)
 }
 
@@ -1061,7 +1187,8 @@ func (r *storeRepository) OrgsWithLiveMailboxes(ctx context.Context, limit int) 
 const storeUnsettledCancel = `(unpaid_cancel AND billing_failures = 0 AND ` + storeEndedMailbox + `)`
 
 func (r *storeRepository) OrgsWithUnsettledCancels(ctx context.Context, limit int) ([]uuid.UUID, error) {
-	return r.uuids(ctx, `SELECT DISTINCT organization_id FROM store_mailboxes WHERE `+storeUnsettledCancel+` LIMIT $1`, limit)
+	return r.uuids(ctx, `SELECT DISTINCT organization_id FROM store_mailboxes WHERE `+storeUnsettledCancel+`
+		OR (pending_charge_key IS NOT NULL AND `+storeEndedMailbox+`) LIMIT $1`, limit)
 }
 
 func (r *storeRepository) OpenMailboxes(ctx context.Context, orgID uuid.UUID) ([]models.StoreMailbox, error) {

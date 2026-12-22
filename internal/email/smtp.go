@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/smtp"
 	"net/textproto"
-	"strings"
 	"time"
 
 	"github.com/warmbly/warmbly/internal/client/mailtls"
@@ -180,8 +179,8 @@ func smtpAuthReason(err error) string {
 
 // ehloName announces the sender's own domain, as the send path does.
 func ehloName(user string) string {
-	if at := strings.LastIndexByte(user, '@'); at >= 0 && at < len(user)-1 {
-		return user[at+1:]
+	if name := wsmtp.EHLOName(user); name != "" {
+		return name
 	}
 	return "localhost"
 }

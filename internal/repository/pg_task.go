@@ -62,18 +62,19 @@ type WarmupTask struct {
 
 // EmailTask represents email-specific task data
 type EmailTask struct {
-	TaskID    uuid.UUID
-	To        []string
-	CC        []string
-	BCC       []string
-	InReplyTo []string
-	Subject   string
-	Body      string
-	BodyHTML  string
-	BodyPlain string
-	ThreadID  *string
-	SendMode  string
-	Encrypted bool
+	AutomaticReply *AutomaticReplyClaim `json:"-"`
+	TaskID         uuid.UUID
+	To             []string
+	CC             []string
+	BCC            []string
+	InReplyTo      []string
+	Subject        string
+	Body           string
+	BodyHTML       string
+	BodyPlain      string
+	ThreadID       *string
+	SendMode       string
+	Encrypted      bool
 	// Tracked records that this send carries an open pixel and click tickets,
 	// which only happens when the sending mailbox opted in.
 	Tracked bool
@@ -84,6 +85,10 @@ type EmailTask struct {
 	// ForwardThreadID is the Unibox conversation a forward was sent from. Its
 	// sent copy is filed there; ThreadID stays nil so it goes out as no reply.
 	ForwardThreadID *string
+	// QuotedHTML and QuotedPlain are the message a reply quotes, appended after
+	// the body and signature. Kept apart from Forwarded*, which exempts a send from suppression.
+	QuotedHTML  string
+	QuotedPlain string
 }
 
 // TaskFailure represents a task failure record
@@ -308,8 +313,8 @@ func (r *taskRepository) CreateWarmupTask(ctx context.Context, warmupTask *Warmu
 // CreateEmailTask creates email-specific task data
 func (r *taskRepository) CreateEmailTask(ctx context.Context, emailTask *EmailTask) error {
 	query := `
-		INSERT INTO email_tasks (task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted, tracked, forwarded_html, forwarded_plain, forward_thread_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		INSERT INTO email_tasks (task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted, tracked, forwarded_html, forwarded_plain, forward_thread_id, quoted_html, quoted_plain)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 	`
 
 	sendMode := emailTask.SendMode
@@ -334,6 +339,8 @@ func (r *taskRepository) CreateEmailTask(ctx context.Context, emailTask *EmailTa
 		emailTask.ForwardedHTML,
 		emailTask.ForwardedPlain,
 		emailTask.ForwardThreadID,
+		emailTask.QuotedHTML,
+		emailTask.QuotedPlain,
 	)
 
 	return err
@@ -455,7 +462,7 @@ func (r *taskRepository) GetWarmupTask(ctx context.Context, taskID uuid.UUID) (*
 func (r *taskRepository) GetEmailTask(ctx context.Context, taskID uuid.UUID) (*EmailTask, error) {
 	query := `
 		SELECT task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted,
-		       tracked, forwarded_html, forwarded_plain
+		       tracked, forwarded_html, forwarded_plain, quoted_html, quoted_plain
 		FROM email_tasks
 		WHERE task_id = $1
 	`
@@ -477,6 +484,8 @@ func (r *taskRepository) GetEmailTask(ctx context.Context, taskID uuid.UUID) (*E
 		&emailTask.Tracked,
 		&emailTask.ForwardedHTML,
 		&emailTask.ForwardedPlain,
+		&emailTask.QuotedHTML,
+		&emailTask.QuotedPlain,
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -678,6 +687,12 @@ func (r *taskRepository) CreateEmailTaskFull(ctx context.Context, task *Task, em
 	}
 	defer tx.Rollback(ctx)
 
+	if emailTask.AutomaticReply != nil {
+		if err := claimAutomaticReply(ctx, tx, task, emailTask); err != nil {
+			return err
+		}
+	}
+
 	// Create task
 	taskQuery := `
 		INSERT INTO tasks (id, task_type, email_account_id, status, message_id, scheduled_at, created_at, updated_at)
@@ -695,8 +710,8 @@ func (r *taskRepository) CreateEmailTaskFull(ctx context.Context, task *Task, em
 	}
 
 	etQuery := `
-		INSERT INTO email_tasks (task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted, tracked, forwarded_html, forwarded_plain, forward_thread_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		INSERT INTO email_tasks (task_id, to_addrs, cc, bcc, in_reply_to, subject, body, body_html, body_plain, thread_id, send_mode, encrypted, tracked, forwarded_html, forwarded_plain, forward_thread_id, quoted_html, quoted_plain)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 	`
 	_, err = tx.Exec(ctx, etQuery,
 		emailTask.TaskID,
@@ -715,6 +730,8 @@ func (r *taskRepository) CreateEmailTaskFull(ctx context.Context, task *Task, em
 		emailTask.ForwardedHTML,
 		emailTask.ForwardedPlain,
 		emailTask.ForwardThreadID,
+		emailTask.QuotedHTML,
+		emailTask.QuotedPlain,
 	)
 	if err != nil {
 		return err
@@ -1007,7 +1024,9 @@ func (r *taskRepository) RecordTaskFailure(ctx context.Context, taskID uuid.UUID
 	// Then insert failure record
 	query := `
 		INSERT INTO task_failures (task_id, title, message)
-		VALUES ($1, $2, $3)
+		VALUES ($1, $2, CASE WHEN EXISTS (
+		  SELECT 1 FROM placement_results pr JOIN placement_tests pt ON pt.id=pr.test_id
+		  WHERE pr.task_id=$1 AND pt.panel='managed') THEN 'Managed placement send failed' ELSE $3 END)
 		ON CONFLICT (task_id) DO UPDATE
 		SET title = EXCLUDED.title,
 		    message = EXCLUDED.message

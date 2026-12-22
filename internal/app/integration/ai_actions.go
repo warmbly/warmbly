@@ -330,7 +330,7 @@ func (s *service) execAIAction(ctx context.Context, a models.Automation, n model
 	}
 	system, prompt := buildAIPrompt(mode, cfg, instruction, data, web)
 	res, gerr := s.aiProvider.Complete(cctx, generation.CompletionRequest{
-		System:      system,
+		System:      system + generation.LanguageRules(generation.WorkspaceVoice(ctx, s.aiOrgs, a.OrganizationID).Language),
 		Prompt:      prompt,
 		Model:       model,
 		MaxTokens:   maxTokens,
@@ -409,7 +409,7 @@ func (s *service) execAIAgentStep(ctx context.Context, a models.Automation, n mo
 	}
 	system := "You are an automation agent. Follow the instruction and act on the event by calling the available tools. Only take actions the instruction asks for; if none apply, take none. Each tool applies a reversible change to the contact or event. You write any tag, task, or deal details yourself. When done, briefly state what you did." + aiEventGuard
 	res, gerr := s.aiProvider.RunAgent(cctx, generation.AgentRequest{
-		System:        system + "\n\nInstruction: " + instruction,
+		System:        system + generation.LanguageRules(generation.WorkspaceVoice(ctx, s.aiOrgs, a.OrganizationID).Language) + "\n\nInstruction: " + instruction,
 		Messages:      []generation.AgentMessage{{Role: "user", Content: "Event data:\n" + fencedEventContext(data)}},
 		Tools:         tools,
 		Model:         model,

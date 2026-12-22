@@ -85,6 +85,11 @@ export const VariableNode = TiptapNode.create({
     addInputRules() {
         return [
             nodeInputRule({
+                find: /\{\{\s*(?:contact|sender|campaign|step)(?:\.[A-Za-z0-9_]+)+(?:\|[^{}|\s][^{}|]*)?\s*\}\}$/,
+                type: this.type,
+                getAttributes: (match) => ({ token: match[0] }),
+            }),
+            nodeInputRule({
                 find: /\{\{\s*\.([A-Za-z0-9_ -]+(?:\.[A-Za-z0-9_]+)*?)\s*\}\}$/,
                 type: this.type,
                 getAttributes: (match) => ({ token: buildToken(match[1]) }),

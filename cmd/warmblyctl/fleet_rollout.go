@@ -37,7 +37,7 @@ func runFleetRolloutStart(ctx context.Context, args []string) error {
 	bake := fs.Duration("bake", 30*time.Minute, "healthy time on the target before the next stage")
 	deadline := fs.Duration("deadline", 15*time.Minute, "time an admitted node has to report the target")
 	asJSON := fs.Bool("json", false, "machine-readable output")
-	tag, err := parseWithPositional(fs, args)
+	tag, err := parseWithPositional(fs, args, "tag")
 	if err != nil {
 		return err
 	}
@@ -74,30 +74,6 @@ func runFleetRolloutStart(ctx context.Context, args []string) error {
 		return err
 	}
 	return printRollout(state, *asJSON)
-}
-
-// parseWithPositional accepts the one positional argument before or after flags.
-func parseWithPositional(fs interface {
-	Parse([]string) error
-	NArg() int
-	Arg(int) string
-}, args []string) (string, error) {
-	var positional string
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		positional, args = args[0], args[1:]
-	}
-	if err := fs.Parse(args); err != nil {
-		return "", err
-	}
-	if positional == "" && fs.NArg() == 1 {
-		positional = fs.Arg(0)
-	} else if fs.NArg() != 0 {
-		return "", errors.New("expected exactly one tag")
-	}
-	if positional == "" {
-		return "", errors.New("a tag is required")
-	}
-	return positional, nil
 }
 
 func runFleetRolloutStatus(ctx context.Context, args []string) error {

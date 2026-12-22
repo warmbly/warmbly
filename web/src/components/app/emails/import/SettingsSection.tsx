@@ -1,6 +1,7 @@
 // "Settings for every mailbox" and "If a mailbox is already connected": the
 // choices every import asks before it starts, whatever the rows came from.
 import React from "react";
+import { MANAGED_RECEIVING_NOTICE } from "@/lib/diagnosticParticipation";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDownIcon } from "lucide-react";
 import type { MailboxImportSettings, OnExisting } from "@/lib/api/models/app/emails/MailboxImport";
@@ -13,6 +14,8 @@ import { warmupNumbers, type ImportBatch } from "./useImportSettings";
 import { useUserProfile } from "@/hooks/context/user";
 import { cn } from "@/lib/utils";
 import { plural } from "./importFields";
+import { warmupDaysLabel } from "@/lib/warmupSchedule";
+import WarmupDaysPicker from "../WarmupDaysPicker";
 
 // Product defaults for a new mailbox; mirrors internal/config/constants.go.
 const DEFAULTS = {
@@ -32,7 +35,7 @@ function hasWarmupNumbers(settings: MailboxImportSettings) {
 
 function warmupSummary(settings: MailboxImportSettings, fromFile: boolean) {
     if (settings.warmup === false) return "Warmup off for every mailbox";
-    if (!settings.warmup && !hasWarmupNumbers(settings)) return "";
+    if (!settings.warmup && !hasWarmupNumbers(settings) && settings.warmup_days === undefined) return "";
     const parts = [settings.warmup
         ? fromFile ? "Warmup on unless a row says off" : "Warmup on"
         : fromFile ? "Warmup follows each row" : "Warmup status unchanged"];
@@ -40,6 +43,10 @@ function warmupSummary(settings: MailboxImportSettings, fromFile: boolean) {
     if (settings.warmup_max !== undefined) parts.push(`Max ${settings.warmup_max}/day`);
     if (settings.warmup_increase !== undefined) parts.push(`+${settings.warmup_increase}/day`);
     if (settings.warmup_reply_rate !== undefined) parts.push(`${settings.warmup_reply_rate}% replies`);
+    if (settings.warmup_days !== undefined) {
+        const scope = settings.update_existing_warmup_days ? "All mailboxes" : "New mailboxes";
+        parts.push(`${scope} · ${warmupDaysLabel(settings.warmup_days)}`);
+    }
     return parts.join(" · ");
 }
 
@@ -215,12 +222,13 @@ export function SettingsSection({
                                 )}
                                 {canWarmup && warmupChoice !== "off" && (
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                        <p className="col-span-full text-[11.5px] text-slate-500">{MANAGED_RECEIVING_NOTICE}</p>
                                         <p className="col-span-full text-[11.5px] text-slate-600" aria-live="polite">
                                             {warmupChoice === "on"
                                                 ? "Warmup is on for this batch, including existing mailboxes you choose to update."
                                                 : hasWarmupNumbers(settings)
                                                     ? "These values will be saved. Choose On to start warmup for the batch."
-                                                    : "Editing a value below selects On for the batch. You can change that choice before importing."}
+                                                    : "Editing a volume or reply rate selects On. You can change that choice before importing."}
                                         </p>
                                         <div>
                                             <Label>Start</Label>
@@ -237,6 +245,28 @@ export function SettingsSection({
                                         <div>
                                             <Label>Reply rate</Label>
                                             <NumberInput value={settings.warmup_reply_rate ?? DEFAULTS.warmup_reply_rate} min={0} max={100} onChange={(v) => setWarmupNumber("warmup_reply_rate", v)} suffix="%" className="w-full" />
+                                        </div>
+                                        <div className="col-span-full min-w-0 space-y-2">
+                                            <Label>Sending days for new mailboxes</Label>
+                                            <p className="text-[11.5px] text-slate-500">Choosing days alone leaves warmup on or off as selected above.</p>
+                                            <WarmupDaysPicker value={settings.warmup_days ?? 0} onChange={(days) => set("warmup_days", days)} />
+                                            {batch.updateExisting && (
+                                                <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-700">
+                                                    <Checkbox
+                                                        tone="slate"
+                                                        checked={settings.update_existing_warmup_days ?? false}
+                                                        onChange={(e) => {
+                                                            const checked = e.target.checked;
+                                                            setSettings((prev) => ({
+                                                                ...prev,
+                                                                warmup_days: prev.warmup_days ?? 0,
+                                                                update_existing_warmup_days: checked || undefined,
+                                                            }));
+                                                        }}
+                                                    />
+                                                    Also apply these days to existing mailboxes in this import
+                                                </label>
+                                            )}
                                         </div>
                                         {batch.issue && <p role="alert" className="col-span-full text-xs text-red-600">{batch.issue}</p>}
                                     </div>

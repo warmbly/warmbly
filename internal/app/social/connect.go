@@ -14,50 +14,70 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // ConnectQuote is GET /v1/social/connect-quote: what connecting an account takes now.
 type ConnectQuote struct {
-	MonthlyMicros int64         `json:"monthly_micros"`
-	Tier          string        `json:"tier"`
-	DueNowMicros  int64         `json:"due_now_micros"`
-	Payment       store.Payment `json:"payment"`
-	// Free is a reconnect, a linked GraphKit workspace, or an instance that charges nothing.
-	Free bool `json:"free"`
+	MonthlyMicros  int64         `json:"monthly_micros"`
+	Tier           string        `json:"tier"`
+	DueNowMicros   int64         `json:"due_now_micros"`
+	Payment        store.Payment `json:"payment"`
+	Free           bool          `json:"free"`
+	Included       bool          `json:"included,omitempty"`
+	checkAllowance bool
 }
 
-// Quote prices a connect: a new managed seat pays its first month now, a reconnect or a linked workspace nothing.
+// Quote previews a connection without reserving the workspace's allowance.
 func (s *Service) Quote(ctx context.Context, orgID uuid.UUID, accountID *uuid.UUID) (*ConnectQuote, error) {
-	if !s.available() {
+	if !s.availableFor(ctx, orgID) {
 		return nil, errUnavailable
 	}
-	price, err := s.seatPrice(ctx, orgID)
-	if err != nil {
-		return nil, err
-	}
-	q := &ConnectQuote{MonthlyMicros: price.MonthlyMicros, Tier: price.Tier, Free: true}
 	if accountID != nil {
 		if _, err := s.live(ctx, orgID, *accountID); err != nil {
 			return nil, err
 		}
-		return q, nil
 	}
 	mode, err := s.mode(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
-	if mode == models.SocialModeLinked {
+	q, err := s.connectionPrice(ctx, orgID, accountID, mode == models.SocialModeLinked)
+	if err != nil {
+		return nil, err
+	}
+	if !q.Free {
+		q.Payment = s.Store.PaymentFor(ctx, orgID, q.DueNowMicros, 0)
+	}
+	return q, nil
+}
+
+func (s *Service) connectionPrice(ctx context.Context, orgID uuid.UUID, accountID *uuid.UUID, linked bool) (*ConnectQuote, error) {
+	price, first, err := s.seatPricing(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	q := &ConnectQuote{MonthlyMicros: price.MonthlyMicros, Tier: price.Tier, Free: true}
+	if linked {
 		q.MonthlyMicros = 0
 		return q, nil
 	}
-	if err := s.requireBuyer(ctx, orgID); err != nil {
-		return nil, err
+	if accountID == nil {
+		if err := s.requireBuyer(ctx, orgID); err != nil {
+			return nil, err
+		}
 	}
-	if s.Store.Metered() && price.MonthlyMicros > 0 {
+	if price.IncludedAccounts > 0 {
+		q.checkAllowance = accountID == nil && price.MonthlyMicros > 0
+		if (accountID == nil && first == uuid.Nil) || (accountID != nil && first == *accountID) {
+			q.Included, q.MonthlyMicros = true, 0
+			return q, nil
+		}
+	}
+	if accountID == nil && s.Store.Metered() && price.MonthlyMicros > 0 {
 		q.DueNowMicros = price.MonthlyMicros
 		q.Free = false
 	}
-	q.Payment = s.Store.PaymentFor(ctx, orgID, q.DueNowMicros, 0)
 	return q, nil
 }
 
@@ -103,8 +123,7 @@ type ConnectResult struct {
 // seatChargeKey keys a seat's first month to its connect session, so a retry never charges twice.
 func seatChargeKey(sessionID string) string { return "social:seat:" + sessionID }
 
-// CreateConnection starts a connect at GraphKit. A new managed seat's first month is charged here and given
-// back if the session ends without an account; a reconnect and a linked workspace's seat are never charged.
+// CreateConnection collects the first month only for a new paid account.
 func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Requester, in ConnectRequest) (*ConnectResult, error) {
 	if err := s.ready(ctx, orgID); err != nil {
 		return nil, err
@@ -137,23 +156,15 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 		return nil, s.upstream(ctx, "social.workspace", err)
 	}
 	linked := ws.Mode == graphkit.SocialModeLinked
-	var due int64
-	price, err := s.seatPrice(ctx, orgID)
+	quote, err := s.connectionPrice(ctx, orgID, in.AccountID, linked)
 	if err != nil {
 		return nil, err
 	}
-	if !linked && reconnect == nil {
-		if err := s.requireBuyer(ctx, orgID); err != nil {
-			return nil, err
-		}
-		if s.Store.Metered() && price.MonthlyMicros > 0 {
-			due = price.MonthlyMicros
-		}
-		if due > 0 && !in.Accept {
-			return nil, &AcceptRequiredError{Quote: mustJSON(map[string]any{
-				"monthly_micros": price.MonthlyMicros, "currency": "usd", "billed_by": "warmbly",
-			})}
-		}
+	due := quote.DueNowMicros
+	if due > 0 && !in.Accept {
+		return nil, &AcceptRequiredError{Quote: mustJSON(map[string]any{
+			"monthly_micros": due, "currency": "usd", "billed_by": "warmbly",
+		})}
 	}
 	input := graphkit.ConnectInput{
 		Channel: in.Channel, Timezone: in.Timezone, AcceptCharge: linked && in.Accept,
@@ -163,11 +174,12 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 	if reconnect != nil {
 		input.AccountID = &reconnect.GraphKitID
 	}
-	gs, err := s.api().CreateConnection(ctx, ext(orgID), input, opKey("connect"))
+	api := s.api(ctx, orgID)
+	gs, err := api.CreateConnection(ctx, ext(orgID), input, opKey("connect"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect", err)
 	}
-	row := &models.SocialConnectSession{ID: gs.ID, OrganizationID: orgID, UserID: &who.UserID, Channel: in.Channel, Kind: gs.Kind, Status: gs.Status}
+	row := &models.SocialConnectSession{ID: gs.ID, OrganizationID: orgID, UserID: &who.UserID, Channel: in.Channel, Kind: gs.Kind, Status: graphkit.ConnectSignIn}
 	if reconnect != nil {
 		row.AccountID = &reconnect.ID
 	}
@@ -176,8 +188,11 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 		row.ChargeKey, row.ChargedMicros = &key, models.Micro(due)
 	}
 	// The row comes first, so a charge that lands is always found and given back if the session fails.
-	if err := s.Repo.CreateSession(ctx, row); err != nil {
+	if err := s.Repo.CreateSession(ctx, row, quote.checkAllowance); err != nil {
 		s.abandon(ctx, orgID, gs.ID)
+		if errors.Is(err, repository.ErrSocialSeatChanged) {
+			return nil, newErr(errx.Conflict, "social_state_conflict", "Another connection changed your included account. Finish or cancel any open sign-in, then check the price again.")
+		}
 		return nil, err
 	}
 	if due > 0 {
@@ -195,7 +210,7 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 			return nil, paymentError(err)
 		}
 	}
-	out, err := s.observe(ctx, row, gs)
+	out, err := s.observe(ctx, row, api.source, gs)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +219,7 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 
 // abandon cancels a GraphKit session nothing will use.
 func (s *Service) abandon(ctx context.Context, orgID uuid.UUID, id string) {
-	if _, err := s.api().CancelConnection(context.WithoutCancel(ctx), ext(orgID), id, opKey("connect.cancel")); err != nil {
+	if _, err := s.api(context.WithoutCancel(ctx), orgID).CancelConnection(context.WithoutCancel(ctx), ext(orgID), id, opKey("connect.cancel")); err != nil {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Str("session_id", id).Msg("social: cancelling an unused connect session failed; it expires on its own")
 	}
 }
@@ -233,11 +248,12 @@ func (s *Service) GetConnection(ctx context.Context, orgID uuid.UUID, id string)
 	if err != nil {
 		return nil, err
 	}
-	gs, err := s.api().GetConnection(ctx, ext(orgID), id)
+	api := s.api(ctx, orgID)
+	gs, err := api.GetConnection(ctx, ext(orgID), id)
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.get", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // SignInRequest is POST /v1/social/connections/:id/sign-in. The secrets in it are passed to GraphKit once and never kept.
@@ -315,11 +331,12 @@ func (s *Service) SignIn(ctx context.Context, orgID uuid.UUID, id string, who Re
 	}
 	m := in.Method
 	row.Method = &m
-	gs, err := s.api().SignIn(ctx, ext(orgID), id, input, opKey("connect.sign_in"))
+	api := s.api(ctx, orgID)
+	gs, err := api.SignIn(ctx, ext(orgID), id, input, opKey("connect.sign_in"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.sign_in", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // signInCookies checks a cookie sign-in carries the channel's required cookies and no others.
@@ -360,11 +377,12 @@ func (s *Service) Answer(ctx context.Context, orgID uuid.UUID, id string, in gra
 	if in.Secret != "" && in.Choice == "" {
 		return nil, invalid("secret goes with a choice, such as PIN or RECOVERY_CODE.")
 	}
-	gs, err := s.api().AnswerCheckpoint(ctx, ext(orgID), id, in, opKey("connect.answer"))
+	api := s.api(ctx, orgID)
+	gs, err := api.AnswerCheckpoint(ctx, ext(orgID), id, in, opKey("connect.answer"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.answer", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // ChooseMethod picks how a checkpoint's code is delivered.
@@ -379,11 +397,12 @@ func (s *Service) ChooseMethod(ctx context.Context, orgID uuid.UUID, id, challen
 	if challenge = strings.TrimSpace(challenge); challenge == "" || len(challenge) > 64 {
 		return nil, invalid("challenge names how the code is sent.")
 	}
-	gs, err := s.api().ChooseMethod(ctx, ext(orgID), id, challenge, opKey("connect.method"))
+	api := s.api(ctx, orgID)
+	gs, err := api.ChooseMethod(ctx, ext(orgID), id, challenge, opKey("connect.method"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.method", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // Resend sends a checkpoint's code again.
@@ -395,11 +414,12 @@ func (s *Service) Resend(ctx context.Context, orgID uuid.UUID, id string) (*Conn
 	if err != nil {
 		return nil, err
 	}
-	gs, err := s.api().ResendCheckpoint(ctx, ext(orgID), id, opKey("connect.resend"))
+	api := s.api(ctx, orgID)
+	gs, err := api.ResendCheckpoint(ctx, ext(orgID), id, opKey("connect.resend"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect.resend", err)
 	}
-	return s.observe(ctx, row, gs)
+	return s.observe(ctx, row, api.source, gs)
 }
 
 // CancelConnection cancels a connect; a first month it charged is given back.
@@ -411,48 +431,47 @@ func (s *Service) CancelConnection(ctx context.Context, orgID uuid.UUID, id stri
 	if err != nil {
 		return err
 	}
-	gs, err := s.api().CancelConnection(ctx, ext(orgID), id, opKey("connect.cancel"))
+	api := s.api(ctx, orgID)
+	gs, err := api.CancelConnection(ctx, ext(orgID), id, opKey("connect.cancel"))
 	if err != nil {
 		if ge, ok := graphkit.AsError(err); ok && (ge.Code == graphkit.CodeSessionExpired || ge.Code == graphkit.CodeStateConflict) {
-			gs, err = s.api().GetConnection(ctx, ext(orgID), id)
+			gs, err = api.GetConnection(ctx, ext(orgID), id)
 		}
 		if err != nil {
 			return s.upstream(ctx, "social.connect.cancel", err)
 		}
 	}
-	_, err = s.observe(ctx, row, gs)
+	_, err = s.observe(ctx, row, api.source, gs)
 	return err
 }
 
 // observe records what GraphKit says of a session: the account it connected, the seat it starts, a refund it owes.
-func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession, gs *graphkit.ConnectSession) (*ConnectSession, error) {
+func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession, source repository.SocialSource, gs *graphkit.ConnectSession) (*ConnectSession, error) {
 	orgID := row.OrganizationID
 	var acct *models.SocialAccount
 	if gs.Account != nil {
 		// Only the connect itself revives a removed account, never a later read of a session already settled.
-		record := s.record
-		if gs.Status == graphkit.ConnectSucceeded && row.AccountID == nil {
-			record = s.recordConnected
-		}
-		a, err := record(ctx, orgID, gs.Account, row.UserID)
+		revive := gs.Status == graphkit.ConnectSucceeded && row.AccountID == nil
+		a, err := s.record(ctx, orgID, source, gs.Account, row.UserID, revive)
 		if err != nil {
 			return nil, err
 		}
 		acct = a
 	}
-	// A seat whose month did not start keeps the session unsettled, so the reconciler tries again.
-	settled := true
-	if gs.Status == graphkit.ConnectSucceeded && acct != nil {
+	// Keep the session open for reconciliation until the account has a billing period, even at zero cost.
+	succeeded := gs.Status == graphkit.ConnectSucceeded
+	settled := !succeeded || row.Kind == graphkit.ConnectKindReconnect
+	if succeeded && acct != nil {
 		got, ok := s.startSeat(ctx, row, acct)
 		if got != nil {
 			acct = got
 		}
 		settled = ok
 	}
-	if gs.Status != row.Status || (acct != nil && settled && row.AccountID == nil) {
+	if settled && (gs.Status != row.Status || (succeeded && row.AccountID == nil)) {
 		var gkID *string
 		var accountID *uuid.UUID
-		if acct != nil && settled {
+		if succeeded && acct != nil {
 			gkID, accountID = &acct.GraphKitID, &acct.ID
 		}
 		if err := s.Repo.UpdateSession(ctx, orgID, row.ID, gs.Status, gkID, accountID); err != nil {
@@ -465,15 +484,20 @@ func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession,
 		s.publish(ctx, orgID, pubsub.SocialEvent{BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventSocialConnectionUpdated},
 			Channel: row.Channel, SessionID: row.ID, Status: gs.Status})
 	}
-	if gs.Ended() && gs.Status != graphkit.ConnectSucceeded {
+	if gs.Ended() && !succeeded {
 		s.refundSession(ctx, row)
 	}
 	channel := gs.Channel
 	if channel == "" {
 		channel = row.Channel
 	}
+	// Both clients poll a loading checkpoint without submitting credentials again.
+	if !settled {
+		return &ConnectSession{ID: gs.ID, Kind: gs.Kind, Channel: channel, Method: row.Method, Status: graphkit.ConnectCheckpoint,
+			Checkpoint: &graphkit.Checkpoint{Type: graphkit.CheckpointLoading}, ExpiresAt: gs.ExpiresAt, CreatedAt: gs.CreatedAt}, nil
+	}
 	return &ConnectSession{ID: gs.ID, Kind: gs.Kind, Channel: channel, Method: row.Method, Status: gs.Status, Checkpoint: gs.Checkpoint,
-		CanResend: gs.CanResend, Account: toAccount(acct), Error: gs.Error, ExpiresAt: gs.ExpiresAt, CreatedAt: gs.CreatedAt}, nil
+		CanResend: gs.CanResend, Account: s.accountView(ctx, acct), Error: gs.Error, ExpiresAt: gs.ExpiresAt, CreatedAt: gs.CreatedAt}, nil
 }
 
 // startSeat starts the month a connect paid for. An account already paid ahead gives the new charge back;
@@ -482,26 +506,22 @@ func (s *Service) startSeat(ctx context.Context, row *models.SocialConnectSessio
 	if row.Kind != graphkit.ConnectKindConnect || acct.BillingMode != models.SocialBillingStore {
 		return nil, true
 	}
+	// Older backends could attach the account during a checkpoint, before starting its first period.
+	if row.AccountID != nil && (row.Status == graphkit.ConnectSucceeded || acct.PaidThrough != nil || acct.RemovedAt != nil) {
+		return nil, true
+	}
 	orgID := row.OrganizationID
 	if row.ChargeKey != nil && acct.PaidKey != nil && *acct.PaidKey == *row.ChargeKey {
 		return nil, true
 	}
+	// Reactivation clears a prior free period in the database, so a live account keeps its coverage.
 	if acct.PaidThrough != nil && acct.PaidThrough.After(s.now()) {
 		s.refundSession(ctx, row)
 		return nil, true
 	}
-	monthly := models.Micro(0)
-	if s.Store.Metered() {
-		price, err := s.seatPrice(ctx, orgID)
-		if err != nil {
-			log.Warn().Err(err).Str("session_id", row.ID).Msg("social: pricing a seat's month failed; retried on the next pass")
-			return nil, false
-		}
-		monthly = models.Micro(price.MonthlyMicros)
-	}
 	// The month starts now (a paid month that already ran out is behind it), so it never lands in the past.
 	start := s.now()
-	through := addMonth(start)
+	through := shiftMonth(start, 1)
 	var paidKey *string
 	var paid models.Micro
 	if row.ChargeKey != nil && row.ChargedMicros > 0 {
@@ -511,18 +531,18 @@ func (s *Service) startSeat(ctx context.Context, row *models.SocialConnectSessio
 			return nil, false
 		}
 		if charge != nil {
-			paidKey, paid, monthly = row.ChargeKey, row.ChargedMicros, row.ChargedMicros
+			paidKey, paid = row.ChargeKey, row.ChargedMicros
 		} else {
 			through = s.now()
 		}
 	}
-	if err := s.Repo.SetSeatBilling(ctx, orgID, acct.ID, models.SocialBillingStore, monthly, &through, paidKey, paid); err != nil {
+	if err := s.Repo.SetSeatBilling(ctx, orgID, acct.ID, models.SocialBillingStore, row.ChargedMicros, &through, paidKey, paid); err != nil {
 		log.Warn().Err(err).Str("account_id", acct.ID.String()).Msg("social: starting a seat's month failed; retried on the next pass")
 		return nil, false
 	}
 	got, err := s.Repo.GetAccount(ctx, orgID, acct.ID)
 	if err != nil || got == nil {
-		return nil, true
+		return nil, false
 	}
 	s.publishAccount(ctx, got)
 	return got, true
@@ -547,10 +567,10 @@ func (s *Service) refundSession(ctx context.Context, row *models.SocialConnectSe
 	row.RefundedAt = &t
 }
 
-// addMonth is one calendar month on, clamped to the month's last day like Postgres's interval '1 month'.
-func addMonth(t time.Time) time.Time {
+// Match Postgres interval arithmetic at short months for both renewals and refund cutoffs.
+func shiftMonth(t time.Time, months int) time.Time {
 	y, m, d := t.Date()
-	first := time.Date(y, m+1, 1, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+	first := time.Date(y, m+time.Month(months), 1, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
 	last := first.AddDate(0, 1, -1).Day()
 	return first.AddDate(0, 0, min(d, last)-1)
 }

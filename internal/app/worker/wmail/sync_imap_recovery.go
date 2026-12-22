@@ -133,6 +133,11 @@ func (w *WMail) imapRecoverFolders(ctx context.Context, folders []models.Mailbox
 		if view.UIDValidity != 0 && view.UIDValidity != recovery.Generation {
 			return errx.ErrMailResourceNotFound
 		}
+		// A zero count alone can hide history. Skip replay only when no UID has been assigned.
+		if view.Count == 0 && view.UIDNext == 1 && box.UIDNext == 1 {
+			w.imapImportCursor(box.Name, cur.UID, true, recovery)
+			continue
+		}
 		uids, err := client.SearchSince(recovery.Since)
 		if err != nil {
 			return err

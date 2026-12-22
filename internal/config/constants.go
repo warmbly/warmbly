@@ -680,7 +680,7 @@ const (
 	WarmupTopMinMemberDays  = 30
 	WarmupTopEnterInboxRate = 90.0
 	WarmupTopExitInboxRate  = 85.0
-	// No workspace holds more than this share of the Premium pool, except up to the floor.
+	// Fixed Premium pool allocations have a share cap with a floor. Unlimited admits every qualifying mailbox.
 	WarmupTopMaxSharePercent = 15
 	WarmupTopShareFloor      = 250
 	// A big-three spam landing holds the warmup ramp only as part of a pattern:

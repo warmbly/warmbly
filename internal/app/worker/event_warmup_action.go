@@ -553,25 +553,32 @@ func (w *WorkerService) runImapWarmupActions(ctx context.Context, mail *wmail.WM
 		return nil
 	}
 
+	// An interrupted UIDPLUS move can leave both copies. Verify the source before crediting a retry.
+	if hasWarmupAction(action.Actions, models.WarmupActionRescueFromSpam) {
+		if sourceBox == nil {
+			setRescue(rescue, models.WarmupRescueFailed)
+			return nil
+		}
+		if boxName != sourceBox.Name {
+			if strings.TrimSpace(action.RFCMessageID) == "" {
+				setRescue(rescue, models.WarmupRescueFailed)
+				return nil
+			}
+			remaining, err := imapClient.FindUIDInFolder(ctx, sourceBox.Name, action.RFCMessageID)
+			if err != nil || remaining != 0 {
+				setRescue(rescue, models.WarmupRescueFailed)
+				return nil
+			}
+		}
+	}
+
 	// moved is set once the message leaves boxName. Every later action would
 	// address a UID that folder no longer has, and IMAP silently ignores a
 	// STORE on a UID that is gone, so they are skipped rather than aimed at
 	// whatever message inherits the number.
 	moved := false
 
-	// A message still in Junk gets the not-junk keywords once, before either
-	// move takes it out, because its UID is void afterwards.
 	inJunk := sourceBox != nil && boxName == sourceBox.Name && imap.IsSpamMailbox(sourceBox.Name, sourceBox.Attrs)
-	unjunked := false
-	unjunk := func() {
-		if !inJunk || unjunked {
-			return
-		}
-		unjunked = true
-		if err := imapClient.MarkNotJunk(ctx, boxName, uid); err != nil {
-			log.Debug().Err(err).Uint32("uid", uid).Msg("Server refused not-junk keywords (IMAP)")
-		}
-	}
 	for _, act := range action.Actions {
 		if moved {
 			if act == models.WarmupActionRescueFromSpam {
@@ -585,7 +592,11 @@ func (w *WorkerService) runImapWarmupActions(ctx context.Context, mail *wmail.WM
 			if dst == "" || boxName == dst {
 				continue
 			}
-			unjunk()
+			if inJunk {
+				if err := imapClient.MarkNotJunk(ctx, boxName, uid); err != nil {
+					log.Debug().Err(err).Uint32("uid", uid).Msg("Server refused not-junk keywords (IMAP)")
+				}
+			}
 			// A message already in the destination is not moved, and its UID is
 			// still good for the actions after this one.
 			did, err := imapClient.MoveToFolder(ctx, boxName, dst, uid)
@@ -613,11 +624,11 @@ func (w *WorkerService) runImapWarmupActions(ctx context.Context, mail *wmail.WM
 				setRescue(rescue, models.WarmupRescueAlreadyOut)
 				continue
 			}
-			unjunk()
-			if err := imapClient.RemoveFromSpam(ctx, boxName, inboxName, uid); err != nil {
+			if err := imapClient.RemoveFromSpam(ctx, boxName, inboxName, uid, action.MailboxUIDValidity); err != nil {
 				log.Error().Err(err).Uint32("uid", uid).Msg("Failed to remove from spam (IMAP)")
 				setRescue(rescue, models.WarmupRescueFailed)
-				continue
+				// The folder generation or UID may no longer be valid for subsequent actions.
+				return nil
 			}
 			setRescue(rescue, models.WarmupRescueMoved)
 			moved = true
